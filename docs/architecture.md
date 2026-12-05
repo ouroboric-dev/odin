@@ -94,6 +94,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   around the body, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
   `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). A later session reads
   the design with each prototype named by its page in place of its markup.
+  A session in a leaf of a UI realm that declares the design (the implementer and reviewers of a task) gets a copy
+  in its leaf, since no agent mounts the project (UI-T08, `internal/engine/uibuild.go`): `ui.md` and `ui/`, rebuilt
+  from the kept output into `.ygg-inputs/ui-design/` for that session, through a root at the leaf so no link leads a
+  write out, ignored by the leaf's git and removed after the session, as an input over the bound is. A session in a
+  leaf of another realm is told there is none for it. The design input and its reference are the leaf's `design/`.
+  No screenshot of a built screen is captured.
 - Holds the UI gate (change product-ui-from-design-system, spec §7.1, `internal/engine/uigate.go`,
   `internal/gate/uireview`). The `ui` approval point stops in every mode (an operator may set `gates.ui: auto` in
   unattended mode, as for `design`), and a run that skipped the UI design skips it. `ygg review <run> <gate>` serves
