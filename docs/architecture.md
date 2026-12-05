@@ -48,7 +48,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `.factory/design/` and records its hash in the ledger's first line and in `run.json`; a resume reads that copy and
   refuses one that changed. `init` writes the copy to `design/` in each leaf whose recipe declares `leaf.ui`, in a
   commit of its own on `main` that the project records, and refuses a leaves file with such a leaf in a run that has
-  no design input.
+  no design input. Every command of a check or an `exec` node in a leaf's sandbox is told the hash as
+  `YGG_DESIGN_SHA256` (`internal/engine/designcheck.go`), from `run.json`: a UI realm's design-copy check compares
+  the leaf's `design/` with it (spec §9.5).
 - Runs the stages before the code: a scratch agent works in a workspace of its own (an `out/` folder for its
   drafts, and the files of its inputs over the bound); `publish` commits its typed output into the project, after
   checking it holds no secret: the output's JSON, the bytes Odin kept, beside its view, the Markdown Odin renders
