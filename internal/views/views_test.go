@@ -43,6 +43,7 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 	spec := fixture[schema.Spec](t, schema.ContractSpec, "spec-ok-leaves-deviation")
 	plan := fixture[schema.Plan](t, schema.ContractPlan, "plan-ok-two-tasks")
 	reuse := fixture[schema.ReuseReview](t, schema.ContractReuseReview, "reuse-ok-one-item")
+	ui := fixture[schema.UI](t, schema.ContractUI, "ui-ok-gallery")
 	toSpec := Front{Title: "Photo Share tasks", Date: day, Related: []string{"../../specs/2026-10-24-photo-share.md"}}
 	for golden, render := range map[string]func() ([]byte, error){
 		"design.md": func() ([]byte, error) {
@@ -55,6 +56,9 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 			return Render(schema.ContractPlan, plan, Front{Title: "Photo Share plan", Date: day, Related: toSpec.Related})
 		},
 		"tasks.md": func() ([]byte, error) { return Tasks(plan, toSpec) },
+		"ui.md": func() ([]byte, error) {
+			return Render(schema.ContractUI, ui, Front{Title: "Gallery UI design", Date: day})
+		},
 		"reuse-review.md": func() ([]byte, error) {
 			return Render(schema.ContractReuseReview, reuse, Front{Title: "Photo Share reuse review", Date: day, Related: []string{"../plans/2026-10-24-photo-share/plan.md"}})
 		},
@@ -128,6 +132,12 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 			DependsOn: []string{evil}, Text: evil, Contract: evil},
 			{ID: "x-T002", Title: "the task after", Criteria: []string{"a", "b"}, NamedTest: "t", Layer: "l", Size: "S", Text: "The later task."}}}
 	reuse := schema.ReuseReview{Verdict: evil, Items: []schema.ReuseItem{{Task: evil, Adds: evil, AlreadyDoneBy: evil, SmallestChange: evil}}, Notes: []string{evil}}
+	ui := schema.UI{Title: evil, Slug: "x", Summary: evil, Flows: []schema.Flow{{From: evil, To: evil, Action: evil}}, Notes: []string{evil},
+		Screens: []schema.Screen{{ID: evil, Name: evil, Purpose: evil, Layout: evil, Sections: []schema.Section{{Name: evil, Content: evil}},
+			BaseComponents: []string{evil}, ProductComponents: []string{evil}, Prototype: evil},
+			{ID: "later", Name: "The later screen", Purpose: "Later.", Layout: "l"}},
+		Components: []schema.Recipe{{Name: evil, Purpose: evil, Parts: []schema.RecipePart{{Part: evil, State: evil,
+			Tokens: []schema.TokenStyle{{Property: evil, Tokens: []string{evil}}}, Layout: []schema.Layout{{Property: evil, Value: evil}}}}}}}
 	front := Front{Title: title, Date: day, Related: []string{"a.md\n---\nstatus: accepted"}}
 	views := map[string]func() ([]byte, error){
 		"design":       func() ([]byte, error) { return Render(schema.ContractDesign, design, front) },
@@ -135,6 +145,7 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 		"plan":         func() ([]byte, error) { return Render(schema.ContractPlan, plan, front) },
 		"tasks":        func() ([]byte, error) { return Tasks(plan, front) },
 		"reuse review": func() ([]byte, error) { return Render(schema.ContractReuseReview, reuse, front) },
+		"ui":           func() ([]byte, error) { return Render(schema.ContractUI, ui, front) },
 	}
 	// The view's own words after a field, which a fence or an HTML block the field left open would take in.
 	after := map[string][]string{
@@ -142,6 +153,7 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 		"spec":   {"(Owner decisions: a)", "(Owner decisions: b)", "the reason after it", "- Owner decisions: a"},
 		"plan":   {"(Owner decisions: a)", "(Owner decisions: b)", "the reason after it"},
 		"tasks":  {"- **Named test:** " + mdsafe.Line(evil), "The later task."}, "reuse review": {"- Read the plan twice."},
+		"ui": {"### Screen: The later screen (later)", "Later."},
 	}
 	reuse.Notes = append(reuse.Notes, "Read the plan twice.")
 	for name, render := range views {
@@ -254,8 +266,8 @@ func ownHeading(line string) bool {
 		"## Context and constraints", "## The product at user level", "## Decisions", "## Open questions", "## Notes",
 		"## Architecture and components", "## Interfaces and contracts", "## Data model", "## Acceptance criteria per feature",
 		"## Security considerations", "## Testing approach", "## Deviations from the design doc", "## Leaves", "## Goal", "## Order",
-		"## Risks", "### What the plan says", "### The contract", "## Verdict", "## Findings"}
-	return slices.Contains(own, line) || taskHeading.MatchString(line)
+		"## Risks", "### What the plan says", "### The contract", "## Verdict", "## Findings", "## Screens", "## Flows", "## Product components"}
+	return slices.Contains(own, line) || taskHeading.MatchString(line) || strings.HasPrefix(line, "### Screen: ") || strings.HasPrefix(line, "### Component: ")
 }
 
 var taskHeading = regexp.MustCompile(`^## [a-z0-9-]+-T[0-9]{3}: [^\n]*$`)

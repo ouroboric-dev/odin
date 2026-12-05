@@ -107,6 +107,14 @@ const (
 		`"deviations": [], "leaves": {"runtime": {"realm": "niflheim-local", "realm_version": "NIFLHEIM_VERSION"}, "leaves": {` +
 		`"repos/api": {"realm": "helheim-go", "realm_version": "HELHEIM_VERSION", "description": "The API of the gallery."}, ` +
 		`"repos/web": {"realm": "midgard-react", "realm_version": "MIDGARD_VERSION", "description": "The web app of the gallery.", "consumes": ["repos/api"]}}}}`
+	galleryUIDesign = `{"title": "Gallery", "slug": "gallery", "summary": "A family sees its galleries.", "screens": [` +
+		`{"id": "home", "name": "Home", "purpose": "Lists the galleries.", "layout": "A grid under the navigation.", "sections": [{"name": "Galleries", "content": "One tile per gallery; an empty list says so."}], ` +
+		`"base_components": ["navigation", "image"], "product_components": ["gallery-grid"], "prototype": "<main data-component=\"gallery-grid\"><a data-part=\"tile\" href=\"gallery.html\"><img class=\"ds-image\" src=\"placeholder.svg\" alt=\"Sample gallery\"/></a></main>"}, ` +
+		`{"id": "gallery", "name": "Gallery", "purpose": "Shows a gallery.", "layout": "The name above its photos.", "sections": [{"name": "Name", "content": "The name; an unknown gallery shows an error."}], ` +
+		`"base_components": ["message"], "product_components": [], "prototype": "<main><h1>Sample gallery</h1><p class=\"ds-message\" data-variant=\"tint\" data-tone=\"warn\">Sample message</p></main>"}], ` +
+		`"flows": [{"from": "home", "to": "gallery", "action": "Press a gallery."}], "components": [{"name": "gallery-grid", "purpose": "The galleries.", "parts": [` +
+		`{"part": "root", "state": "base", "tokens": [{"property": "gap", "tokens": ["--space-2"]}], "layout": [{"property": "display", "value": "grid"}]}, ` +
+		`{"part": "tile", "state": "hover", "tokens": [{"property": "box-shadow", "tokens": ["--shadow-card"]}], "layout": []}]}]}`
 	galleryContract = `openapi: 3.1.0\ninfo: { title: Gallery, version: 0.1.0 }\npaths:\n  /api/galleries: {}\n`
 	galleryPlan     = `{"title": "Gallery", "slug": "gallery", "goal": "Galleries are stored, listed and shown.", "decisions": [], "risks": [], "tasks": [` +
 		`{"id": "gallery-T001", "title": "The API stores galleries", "criteria": ["A gallery can be created.", "It is listed."], ` +
@@ -131,6 +139,8 @@ const realScript = `steps:
     - result: { status: ok, summary: the spec stays inside the design, usage: { in: 500, out: 50, turns: 1 }, output: '{"deviation": false}' }
   plan:
     - result: { status: ok, summary: wrote the plan, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryPlan + `' }
+  ui-design:
+    - result: { status: ok, summary: designed the screens, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryUIDesign + `' }
   reuse-review:
     - result: { status: ok, summary: nothing to remove, usage: { in: 500, out: 50, turns: 1 }, output: '{"verdict": "Nothing to remove.", "items": []}' }
   gallery-t001-implement:
@@ -146,9 +156,32 @@ const realScript = `steps:
     - result: { status: ok, summary: looked back, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryRetro + `' }
 `
 
+// declareUI makes the copy of the web realm in dir declare that its leaf has a user interface, when it does not
+// yet: the UI design stage runs for such a realm only (spec §4.2).
+func declareUI(t *testing.T, dir string) {
+	t.Helper()
+	p, err := schema.LoadPack(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Leaf.UI {
+		return
+	}
+	path := filepath.Join(dir, "pack.yaml")
+	b, _ := os.ReadFile(path)
+	changed := strings.Replace(string(b), "\nleaf:\n", "\nleaf:\n  ui: true\n", 1)
+	if changed == string(b) {
+		t.Fatalf("%s: no leaf recipe to declare a user interface in", path)
+	}
+	if err := os.WriteFile(path, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	store := t.TempDir()
 	realRealm(t, store, "midgard-react")
+	declareUI(t, filepath.Join(store, "midgard-react"))
 	realRealm(t, store, "helheim-go")
 	copyBesideOdin(t, store, "niflheim-local")          // the runtime realm: it has no check to replace
 	graphs := copyBesideOdin(t, t.TempDir(), "voluspa") // the graph pack's repo: graphs.dir holds software
@@ -193,7 +226,11 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	}
 	dir := treetest.Project(t)
 	brief := writeFile(t, "brief.md", "Build a photo gallery for a family: an API that stores galleries and a web app that lists and shows them.\n")
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "software", "--brief", brief)
+	input, err := filepath.Abs("../../testdata/design-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "software", "--brief", brief, "--design", input)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -211,6 +248,21 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 		"docs/2-engineering/plans/*-gallery/plan.md", "docs/2-engineering/reviews/*-gallery-reuse-review.md"} {
 		if m, _ := filepath.Glob(filepath.Join(dir, f)); len(m) != 1 {
 			t.Errorf("%s was not published once: %q", f, m)
+		}
+	}
+	// The UI design of the gallery's web app, when the graph has the stage: ui.md and one prototype for each screen,
+	// which the planner was told of (change product UI, UI-T06).
+	if g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph)); err != nil {
+		t.Fatal(err)
+	} else if g.Index("ui-design") >= 0 {
+		for pattern, n := range map[string]int{"ui.md": 1, "ui/*.html": 2, "ui/recipes.css": 1} {
+			if m, _ := filepath.Glob(filepath.Join(dir, "docs/2-engineering/ui/*-gallery", pattern)); len(m) != n {
+				t.Errorf("docs/2-engineering/ui/*-gallery/%s: %q, want %d", pattern, m, n)
+			}
+		}
+		plan, err := os.ReadFile(filepath.Join(run.Dir(dir, id), "transcripts", "plan-1.json"))
+		if err != nil || !strings.Contains(string(plan), "ui/gallery.html") {
+			t.Errorf("the plan was not told of the prototypes: %v", err)
 		}
 	}
 	st, err := run.LoadState(run.Dir(dir, id))

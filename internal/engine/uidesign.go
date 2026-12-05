@@ -1,0 +1,171 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/uipage"
+	"github.com/ouroboric-dev/odin/internal/views"
+)
+
+// The UI design stage (spec §4.2): a scratch agent that runs only when the spec names a leaf of a UI realm, reads the
+// run's design input and returns the screens, their prototypes and the product's own components (ygg.ui/v1).
+
+// noUIRealm is why a node with when: ui-realm did not run.
+const noUIRealm = "the spec names no leaf of a UI realm"
+
+// meetsCondition reports whether node n is to run. A node with when: ui-realm runs when the spec among its inputs
+// names a leaf whose realm says it has a user interface (spec §9.4); such a run needs a design input, and one without
+// is stopped here, before the session, as init would stop it later. A node that is not to run is recorded as skipped,
+// with no output: what publishes it is skipped too, and a session that reads it is told there is none.
+func meetsCondition(r *run.Run, n schema.Node) (bool, error) {
+	if n.When != schema.WhenUIRealm {
+		return true, nil
+	}
+	i := slices.IndexFunc(n.Input, func(in string) bool { return schema.Contract(r.State.Outputs[in].Contract) == schema.ContractSpec })
+	if i < 0 {
+		return false, &nodeFailure{fmt.Errorf("node %s runs for a UI realm only, and none of its inputs holds the spec that names the leaves", n.ID)}
+	}
+	spec, err := loadOutput[schema.Spec](r, n.Input[i])
+	if err != nil {
+		return false, &nodeFailure{err}
+	}
+	if spec.Blocked != nil {
+		return false, &nodeFailure{fmt.Errorf("node %s can't tell the leaves: %s is blocked: %s", n.ID, n.Input[i], spec.Blocked.Reason)}
+	}
+	set, _, _, err := planLeafRealms(r, &spec.Leaves)
+	if err != nil {
+		return false, &nodeFailure{err}
+	}
+	ui := slices.ContainsFunc(spec.Leaves.Paths(), func(p string) bool {
+		leaf := set.Realms[spec.Leaves.Leaves[p].Realm].Pack.Leaf
+		return leaf != nil && leaf.UI
+	})
+	if !ui {
+		delete(r.State.Outputs, n.ID) // a design of an earlier spec of this run no longer holds
+		return false, skip(r, n, noUIRealm)
+	}
+	if err := checkDesign(r, set, &spec.Leaves); err != nil {
+		return false, &nodeFailure{err}
+	}
+	return true, nil
+}
+
+// skip records that node n did not run, and why.
+func skip(r *run.Run, n schema.Node, why string) error {
+	r.State.Summaries[n.ID] = "skipped: " + why
+	delete(r.State.Reasons, n.ID)
+	delete(r.State.Refusals, n.ID)
+	return r.Log(gungnir.Event{Name: gungnir.EventNodeFinished, Node: n.ID, Result: r.State.Summaries[n.ID]})
+}
+
+// skipped reports whether node id, which comes before the run's position, did not run for its condition.
+func skipped(r *run.Run, id string) bool {
+	_, kept := r.State.Outputs[id]
+	return !kept && slices.ContainsFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == id && n.When != "" })
+}
+
+// designFolder is where a scratch session finds the run's design input, in its workspace, as a UI leaf holds it.
+const designFolder = designCopy
+
+// designInputBody is the section of the design_input source: where the copy is in the workspace, and what a design
+// built from it may name.
+func designInputBody(r *run.Run) (string, error) {
+	in := r.Setup.Design
+	raw, _ := in.File("tokens.json")
+	var tokens struct {
+		Components json.RawMessage `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &tokens); err != nil {
+		return "", fmt.Errorf("the design input's tokens.json: %w", err)
+	}
+	var variants any
+	if err := json.Unmarshal(tokens.Components, &variants); err != nil {
+		return "", fmt.Errorf("the design input's tokens.json: components: %w", err)
+	}
+	block, err := jsonBlock(variants)
+	if err != nil {
+		return "", err
+	}
+	classes := uipage.Classes(in)
+	for i, c := range classes {
+		classes[i] = "`" + c + "`"
+	}
+	return "The company's design system is in your workspace, in " + designFolder + "/. It is a copy: Odin checks your answer against the original.\n\n" +
+		"- " + designFolder + "/tokens.json: the design system.\n" +
+		"- " + designFolder + "/tokens.css: its custom properties, in light and dark.\n" +
+		"- " + designFolder + "/reference/components.css: the base components, in every variant and state. Read it whole.\n" +
+		"- " + designFolder + "/reference/playground.html and " + designFolder + "/reference/screenshots/, where the input holds them: how they look.\n" +
+		"- " + designFolder + "/fonts.css and " + designFolder + "/logo/: the faces and the logo.\n\n" +
+		"### Component variants\n\nThe variant the company chose for each base component:\n\n" + block +
+		"\n### Tokens\n\nThe custom properties a recipe may name:\n\n" + strings.Join(uipage.Tokens(in), ", ") + "\n" +
+		"\n### Classes\n\nThe classes of components.css, the only ones a prototype may use:\n\n" + strings.Join(classes, ", ") + "\n" +
+		"\n### Pictures\n\nThe only pictures a prototype may show: " + strings.Join(uipage.Pictures(), ", ") +
+		". placeholder.svg stands for a picture a user will bring.\n", nil
+}
+
+// uiForPrompt is the UI design a session reads, with each screen's prototype named by its page in place of its
+// markup: where ui.md was published, or beside ui.md when it was not.
+func uiForPrompt(r *run.Run, node string) (schema.UI, error) {
+	u, err := loadOutput[schema.UI](r, node)
+	if err != nil {
+		return u, err
+	}
+	dir := ""
+	if view := r.State.Outputs[node].View; view != "" {
+		dir = path.Dir(view)
+	}
+	for i, s := range u.Screens {
+		u.Screens[i].Prototype = path.Join(dir, prototypes, s.ID+".html")
+	}
+	return u, nil
+}
+
+// prototypes is the folder of a published UI design that holds its pages, beside ui.md.
+const prototypes = "ui"
+
+// publishUI is the publication of a UI design: its JSON, ui.md, and the folder of its prototype pages with what they
+// load, under 2-engineering/ui/<date>-<slug>.
+func publishUI(r *run.Run, n schema.Node, date string) ([]document, string, error) {
+	u, raw, err := loadOutputBytes[schema.UI](r, n.From)
+	if err != nil {
+		return nil, "", err
+	}
+	if r.Setup.Design == nil {
+		return nil, "", errors.New("the run has no design input to build its prototypes from")
+	}
+	files, err := uipage.Files(u, r.Setup.Design)
+	if err != nil {
+		return nil, "", err
+	}
+	base := path.Join(n.To, "2-engineering", "ui", date+"-"+u.Slug)
+	view := path.Join(base, "ui.md")
+	md, err := views.Render(schema.ContractUI, u, front(r, n, u.Title+" UI design", date, view))
+	if err != nil {
+		return nil, "", err
+	}
+	docs := []document{{path.Join(base, "ui.json"), raw}, {view, md}}
+	for _, f := range files {
+		docs = append(docs, document{path.Join(base, prototypes, f.Path), f.Data})
+	}
+	return docs, view, nil
+}
+
+// verifyUI holds a UI design to the run's design input, beyond what its contract says: the session is asked once more
+// for one that leaves it.
+func verifyUI(r *run.Run) func([]byte) error {
+	return func(raw []byte) error {
+		u, err := schema.Decode[schema.UI](schema.ContractUI, raw)
+		if err != nil || u.Blocked != nil {
+			return err
+		}
+		return uipage.Check(u, r.Setup.Design)
+	}
+}

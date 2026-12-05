@@ -101,8 +101,13 @@ func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (
 	var v T
 	var raw []byte
 	var rerr error
+	read := func() {
+		if v, raw, rerr = readOutput[T](r, sp.role, sp.output, res); rerr == nil && sp.verify != nil {
+			rerr = sp.verify(raw)
+		}
+	}
 	if tl == nil {
-		v, raw, rerr = readOutput[T](r, sp.role, sp.output, res)
+		read()
 	}
 	if tl != nil || rerr != nil {
 		refused := ev
@@ -133,7 +138,7 @@ func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (
 		if err != nil {
 			return zero, res, ev, err
 		}
-		if v, raw, rerr = readOutput[T](r, sp.role, sp.output, res); rerr != nil {
+		if read(); rerr != nil {
 			failure := &jormungandr.AgentFailure{Reason: fmt.Sprintf("the output of %s is not a valid %s, after being asked twice: %v", sp.key, sp.output, rerr)}
 			ev.Name, ev.Result = gungnir.EventNodeFailed, failure.Error()
 			if err := r.Log(ev); err != nil {
@@ -175,6 +180,8 @@ func sessionForOutput(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.
 		_, res, ev, err = sessionWithOutput[schema.Implement](ctx, r, sp)
 	case schema.ContractRetro:
 		_, res, ev, err = sessionWithOutput[schema.Retro](ctx, r, sp)
+	case schema.ContractUI:
+		_, res, ev, err = sessionWithOutput[schema.UI](ctx, r, sp)
 	case schema.ContractCheck:
 		_, res, ev, err = sessionWithOutput[schema.CheckResult](ctx, r, sp)
 	case schema.ContractDecisions:

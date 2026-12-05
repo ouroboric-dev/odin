@@ -31,6 +31,9 @@ import (
 // holds the session's drafts. The documents are scanned for secrets first, when the run has a sandbox to scan in.
 // Odin commits with host git, by explicit paths.
 func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
+	if skipped(r, n.From) {
+		return skip(r, n, n.From+" did not run")
+	}
 	attempt, err := startAttempt(r, n)
 	if err != nil {
 		return err
@@ -151,6 +154,9 @@ func publication(r *run.Run, n schema.Node) ([]document, string, error) {
 		base := path.Join(n.To, "2-engineering", "reviews", date+"-"+slug+"-reuse-review")
 		md, err := views.Render(c, rv, front(r, n, title+" reuse review", date, base+".md"))
 		return []document{{base + ".json", raw}, {base + ".md", md}}, base + ".md", err
+	}
+	if c == schema.ContractUI {
+		return publishUI(r, n, date)
 	}
 	// The graph check refuses a publish node whose source has no view, when the run starts.
 	return nil, "", fmt.Errorf("its output, a %s, has no view", c)

@@ -1,0 +1,53 @@
+{{- /* The UI design (ygg.ui/v1): the screens, the flows between them and the product's own components. */ -}}
+{{front .Front}}
+{{with .Doc.Blocked}}## Blocked
+
+{{text .Reason}}
+
+{{end}}## Summary
+
+{{text .Doc.Summary}}
+
+## Screens
+
+{{range .Doc.Screens}}### Screen: {{line .Name}} ({{line .ID}})
+
+- Prototype: [ui/{{line .ID}}.html](ui/{{line .ID}}.html)
+- Base components: {{with .BaseComponents}}{{list .}}{{else}}none{{end}}
+- The product's own components: {{with .ProductComponents}}{{list .}}{{else}}none{{end}}
+
+{{text .Purpose}}
+
+Layout:
+
+{{text .Layout}}
+
+Sections:
+
+{{range .Sections}}- {{item (print .Name ": " .Content) 2}}
+{{else}}None.
+{{end}}
+{{else}}None.
+
+{{end}}## Flows
+
+{{range .Doc.Flows}}- {{item (print .From " to " .To ": " .Action) 2}}
+{{else}}None.
+{{end}}
+## Product components
+
+{{range .Doc.Components}}### Component: {{line .Name}}
+
+{{text .Purpose}}
+
+| Part | State | Tokens | Layout |
+| --- | --- | --- | --- |
+{{range .Parts}}| {{cell .Part}} | {{cell .State}} | {{cell (styles .Tokens)}} | {{cell (layout .Layout)}} |
+{{end}}
+{{else}}None.
+{{end}}
+{{- with .Doc.Notes}}
+## Notes
+
+{{bullets .}}
+{{- end}}
