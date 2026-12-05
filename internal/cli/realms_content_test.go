@@ -238,7 +238,21 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	// The owner decides at the design gate and answers the design's question: the spec must cite the decision.
 	decisions := writeFile(t, "decisions.json", `{"decisions": [{"id": "guest-download", "text": "Guests may download photos."}], `+
 		`"answers": [{"question": "q1", "text": "Yes, guests may."}]}`)
-	if code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir, "--decisions", decisions); code != ExitDone || !strings.Contains(out, "is done.") {
+	code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir, "--decisions", decisions)
+	// When the graph has the UI gate, the run waits there: the owner chooses on the review page, and ygg approve reads
+	// what she saved (change product UI, UI-T07).
+	uiGate := false
+	if g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph)); err != nil {
+		t.Fatal(err)
+	} else if g.Index("ui-gate") >= 0 {
+		uiGate = true
+		if code != ExitStopped || !strings.Contains(out, "stopped at approval point ui-gate") {
+			t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+		}
+		chooseOnThePage(t, dir, id, screensApproved)
+		code, out, errOut = ygg(t, "approve", id, "ui-gate", "--project", dir)
+	}
+	if code != ExitDone || !strings.Contains(out, "is done.") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
 
@@ -258,6 +272,12 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 		for pattern, n := range map[string]int{"ui.md": 1, "ui/*.html": 2, "ui/recipes.css": 1} {
 			if m, _ := filepath.Glob(filepath.Join(dir, "docs/2-engineering/ui/*-gallery", pattern)); len(m) != n {
 				t.Errorf("docs/2-engineering/ui/*-gallery/%s: %q, want %d", pattern, m, n)
+			}
+		}
+		if uiGate {
+			m, _ := filepath.Glob(filepath.Join(dir, "docs/2-engineering/ui/*-gallery/ui.md"))
+			if md, err := os.ReadFile(m[0]); err != nil || !strings.Contains(string(md), "Keep the grid.") {
+				t.Errorf("ui.md lacks the choice saved on the review page: %v", err)
 			}
 		}
 		plan, err := os.ReadFile(filepath.Join(run.Dir(dir, id), "transcripts", "plan-1.json"))

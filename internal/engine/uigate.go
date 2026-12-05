@@ -1,0 +1,276 @@
+package engine
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/gate/uireview"
+	"github.com/ouroboric-dev/odin/internal/mdsafe"
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// The UI gate (spec §7.1): the run stops after the UI design, before its publication and the plan. ygg review shows
+// the owner the prototypes and saves her choices in the run's gate folder, as the page's own state
+// (gates/<gate>-<n>.choices.json) and as the decisions file (gates/<gate>-<n>.decisions.json) that ygg approve or ygg
+// reject reads. The folder is the run's: no sandbox mounts it. Saving approves nothing.
+
+// savedFile is the path, relative to the run folder, of what the review of attempt n of gate keeps, by its kind:
+// choices or decisions.
+func savedFile(gate string, n int, kind string) string {
+	return filepath.Join("gates", fmt.Sprintf("%s-%d.%s.json", gate, n, kind))
+}
+
+// savedChoices is the page's state as it is kept: the choices, and the design they were made on.
+type savedChoices struct {
+	Design  string           `json:"design"` // the SHA-256 of the UI design's kept output
+	Choices uireview.Choices `json:"choices"`
+}
+
+// maxChoicesFile bounds the file of the page's state, which holds what a save of at most 64 KiB sent.
+const maxChoicesFile = 256 << 10
+
+// UIReview is the review of the UI gate a run is stopped at, and where its choices are kept. It holds no lock on the
+// run: a save takes it, and keeps nothing when the run has moved on.
+type UIReview struct {
+	uireview.Review
+	dir    string // the run folder
+	design string // the SHA-256 of the UI design's kept output
+}
+
+// OpenUIReview opens the review of run id of project at gate, which must be the UI gate the run waits at. It reads the
+// design waiting there and the run's design input, each as Odin kept it, and changes nothing.
+func OpenUIReview(project, id, gate string) (*UIReview, error) {
+	if !run.ValidID(id) {
+		return nil, fmt.Errorf("%q is not a run id", id)
+	}
+	project, err := filepath.Abs(project)
+	if err != nil {
+		return nil, err
+	}
+	dir := run.Dir(project, id)
+	s, err := run.LoadState(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no run %s in %s", id, project)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := waitsForReview(s, gate); err != nil {
+		return nil, err
+	}
+	in, err := design.Load(run.DesignDir(project))
+	if err != nil {
+		return nil, err
+	}
+	if in.SHA256 != s.DesignSHA256 {
+		return nil, fmt.Errorf("the design input changed since the run started (%s); start a new run", run.DesignDir(project))
+	}
+	r := &run.Run{Project: project, Dir: dir, State: s}
+	u, err := loadOutput[schema.UI](r, s.Reviewing)
+	if err != nil {
+		return nil, err
+	}
+	if u.Blocked != nil {
+		return nil, fmt.Errorf("%s designed nothing to review: it is blocked, and %s says why; ygg approve goes on to its publication, which stops for what the stage lacks, and ygg reject designs again", s.Reviewing, filepath.Join(dir, "gates"))
+	}
+	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in},
+		dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
+}
+
+// waitsForReview refuses a run that is not stopped at the UI gate gate.
+func waitsForReview(s *run.State, gate string) error {
+	switch {
+	case s.Status != run.StatusStopped || s.Pending == "":
+		return fmt.Errorf("run %s isn't waiting at an approval point", s.ID)
+	case s.Pending != gate:
+		return fmt.Errorf("run %s is waiting at %s, not %s", s.ID, s.Pending, gate)
+	case s.PendingGate != gungnir.GateUI || s.Reviewing == "":
+		return fmt.Errorf("%s is the approval point %s, which has no review page: only the ui approval point has one", gate, s.PendingGate)
+	}
+	return nil
+}
+
+// Saved is the choices kept on this design, or nil before any.
+func (u *UIReview) Saved() (*uireview.Choices, error) {
+	data, ok, err := readGateFile(u.dir, savedFile(u.Gate, u.Round, "choices"), maxChoicesFile)
+	if err != nil || !ok {
+		return nil, err
+	}
+	var kept savedChoices
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&kept); err != nil {
+		return nil, fmt.Errorf("the choices kept in %s: %w", savedFile(u.Gate, u.Round, "choices"), err)
+	}
+	if kept.Design != u.design {
+		return nil, nil
+	}
+	return &kept.Choices, nil
+}
+
+// Save keeps the choices c: the decisions file ygg approve or ygg reject reads, and the page's state. It holds the
+// run's lock while it writes, and writes nothing when the design no longer waits at the gate (uireview.ErrStale).
+func (u *UIReview) Save(c uireview.Choices) (uireview.Saved, error) {
+	var none uireview.Saved
+	d, err := uireview.Decisions(u.UI, u.Round, c)
+	if err != nil {
+		return none, err
+	}
+	unlock, err := run.Lock(u.dir)
+	if err != nil {
+		return none, err
+	}
+	defer unlock()
+	s, err := run.LoadState(u.dir)
+	if err != nil {
+		return none, err
+	}
+	if waitsForReview(s, u.Gate) != nil || s.Attempts[u.Gate] != u.Round || s.Outputs[s.Reviewing].SHA256 != u.design {
+		return none, uireview.ErrStale
+	}
+	rel := savedFile(u.Gate, u.Round, "decisions")
+	if err := writeGateJSON(u.dir, rel, d); err != nil {
+		return none, err
+	}
+	if err := writeGateJSON(u.dir, savedFile(u.Gate, u.Round, "choices"), savedChoices{Design: u.design, Choices: c}); err != nil {
+		return none, err
+	}
+	return uireview.Saved{Path: filepath.Join(u.dir, rel), Decisions: d}, nil
+}
+
+// SavedDecisions is the decisions file the review of the UI gate gate saved, for the run waiting there, with its path.
+// ok is false at any other stop, and when nothing was saved on the design waiting there.
+func SavedDecisions(r *run.Run, gate string) (d schema.Decisions, path string, ok bool, err error) {
+	s := r.State
+	if waitsForReview(s, gate) != nil {
+		return d, "", false, nil
+	}
+	rel := savedFile(gate, s.Attempts[gate], "decisions")
+	path = filepath.Join(r.Dir, rel)
+	if err := noSymlinks(r.Dir, path); err != nil {
+		return d, path, false, err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return d, "", false, nil
+	}
+	if d, err = ReadDecisions(path); err != nil {
+		return d, path, false, err
+	}
+	return d, path, true, nil
+}
+
+// readGateFile reads the file at rel of the run folder dir, a regular file reached through no link; ok is false when
+// there is none.
+func readGateFile(dir, rel string, limit int64) (data []byte, ok bool, err error) {
+	path := filepath.Join(dir, rel)
+	if err := noSymlinks(dir, path); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("%s is not a regular file", path)
+	}
+	data, err = io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, false, errors.Join(fmt.Errorf("%s is not a file ygg wrote", path), err)
+	}
+	return data, true, nil
+}
+
+// writeGateJSON writes v as JSON at rel of the run folder dir, through no link, replacing what is there at once.
+func writeGateJSON(dir, rel string, v any) error {
+	path := filepath.Join(dir, rel)
+	if err := noSymlinks(dir, path); err != nil {
+		return err
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b.Bytes()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// clearSaved removes what stands where the review of attempt n of gate saves: nothing there before the gate is
+// reached is the owner's.
+func clearSaved(r *run.Run, gate string, n int) error {
+	for _, kind := range []string{"choices", "decisions"} {
+		path := filepath.Join(r.Dir, savedFile(gate, n, kind))
+		if err := noSymlinks(r.Dir, filepath.Dir(path)); err != nil {
+			return &nodeFailure{err}
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return &nodeFailure{err}
+		}
+	}
+	return nil
+}
+
+// uiScreensSection is what the gate file of the UI gate shows of the design of node: its screens, or why there is
+// none.
+func uiScreensSection(r *run.Run, node string) (string, error) {
+	u, err := loadOutput[schema.UI](r, node)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("\n## Screens of the UI design\n\n")
+	if u.Blocked != nil {
+		b.WriteString(mdsafe.Text("The UI design is blocked: "+u.Blocked.Reason) + "\n\n")
+	}
+	if len(u.Screens) == 0 {
+		b.WriteString("None.\n")
+	}
+	for _, s := range u.Screens {
+		b.WriteString("- " + mdsafe.Item(mdsafe.After(mdsafe.Line(s.ID)+": ", s.Purpose), 2) + "\n")
+	}
+	return b.String(), nil
+}
+
+// ownerChoices is what a person gave at the UI gates that review the design of node: ui.md says it.
+func ownerChoices(r *run.Run, node string) schema.Decisions {
+	var out schema.Decisions
+	for _, n := range r.Nodes() {
+		if n.Kind != schema.KindGate || n.Gate != gungnir.GateUI || n.Reruns != node {
+			continue
+		}
+		if i := slices.IndexFunc(r.State.Decisions, func(g run.GateDecisions) bool { return g.Gate == n.ID }); i >= 0 {
+			out.Decisions = append(out.Decisions, r.State.Decisions[i].Decisions.Decisions...)
+			out.Answers = append(out.Answers, r.State.Decisions[i].Decisions.Answers...)
+		}
+	}
+	return out
+}

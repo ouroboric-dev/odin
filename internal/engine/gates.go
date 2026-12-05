@@ -22,9 +22,18 @@ import (
 // block of a task's pointer-contract gate returns a *contractBlock, and the loop gives the task up.
 func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 	s := r.State
+	// The UI gate reviews what the UI design stage designed: a run that skipped the stage has nothing to review.
+	if n.Gate == gungnir.GateUI && skipped(r, n.Reruns) {
+		return false, skip(r, n, n.Reruns+" did not run")
+	}
 	attempt, err := startAttempt(r, n)
 	if err != nil {
 		return false, err
+	}
+	if n.Gate == gungnir.GateUI {
+		if err := clearSaved(r, n.ID, attempt); err != nil {
+			return false, err
+		}
 	}
 	// The spec gate reads the verdict of the design-conformance review (spec §7.1); no gate knows a
 	// contract yet, so ContractInSpec is false. Block only arises for pointer-contract.
@@ -85,6 +94,9 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 		return false, err
 	}
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, n.Gate
+	if n.Gate == gungnir.GateUI {
+		s.Reviewing = n.Reruns
+	}
 	return true, r.Save()
 }
 
@@ -150,6 +162,19 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 			return "", &nodeFailure{err}
 		}
 		b.WriteString(section)
+	}
+	if n.Gate == gungnir.GateUI {
+		section, err := uiScreensSection(r, n.Reruns)
+		if err != nil {
+			return "", &nodeFailure{err}
+		}
+		b.WriteString(section)
+		if action != gate.Auto {
+			fmt.Fprintf(&b, "\n## Review the screens\n\n    ygg review %s %s\n\nIt serves the prototypes, in both modes at phone, tablet and desktop widths, to a browser on this machine, "+
+				"and saves your choices beside this file, where ygg approve and ygg reject read them when they are given neither a file nor a text. "+
+				"For an owner on another device, ygg review %s %s --export <file> writes the page as one file; the decisions file it downloads is given with --decisions.\n",
+				s.ID, n.ID, s.ID, n.ID)
+		}
 	}
 	if verdict != nil {
 		b.WriteString("\n" + conformanceSection(*verdict))
@@ -345,7 +370,7 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	case s.PendingGate == gungnir.GateShrinkGuard:
 		s.Waived[n.ID] = true
 	}
-	s.Pending, s.PendingGate, s.Status = "", "", run.StatusRunning
+	s.Pending, s.PendingGate, s.Reviewing, s.Status = "", "", "", run.StatusRunning
 	return r.Save()
 }
 
@@ -427,7 +452,7 @@ func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) 
 			return err
 		}
 	}
-	s.Pending, s.PendingGate, s.Status = "", "", run.StatusRunning
+	s.Pending, s.PendingGate, s.Reviewing, s.Status = "", "", "", run.StatusRunning
 	return r.Save()
 }
 

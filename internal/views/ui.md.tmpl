@@ -8,6 +8,14 @@
 
 {{text .Doc.Summary}}
 
+{{if or .Owner.Decisions .Owner.Answers}}## The product owner's choices
+
+Given at the approval point of this design. The plan and every later stage hold to them.
+
+{{range .Owner.Decisions}}- {{item (after (print (line .ID) ": ") .Text) 2}}
+{{end}}{{range .Owner.Answers}}- {{item (after (print (line .Question) ": ") .Text) 2}}
+{{end}}
+{{end -}}
 ## Screens
 
 {{range .Doc.Screens}}### Screen: {{line .Name}} ({{line .ID}})

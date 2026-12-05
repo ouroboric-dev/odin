@@ -13,6 +13,7 @@ func TestModeTimesApprovalPointTable(t *testing.T) {
 	table := map[gungnir.Gate]row{
 		"design":           {Stop, Stop, Stop},
 		"spec":             {Stop, Auto, Auto},
+		"ui":               {Stop, Stop, Stop},
 		"plan":             {Stop, Auto, Auto},
 		"feature":          {Stop, Auto, Auto},
 		"merge":            {Stop, Auto, Auto},
@@ -57,6 +58,8 @@ func TestDecideFactsAndOverrides(t *testing.T) {
 		{"a spec deviation stops in key-points", gungnir.ModeKeyPoints, "spec", nil, Facts{Deviation: true}, Stop},
 		{"a spec deviation stops in unattended", gungnir.ModeUnattended, "spec", nil, Facts{Deviation: true}, Stop},
 		{"spec: stop stops in key-points", gungnir.ModeKeyPoints, "spec", map[gungnir.Gate]string{"spec": "stop"}, Facts{}, Stop},
+		{"ui: auto passes in unattended mode, the operator's explicit override", gungnir.ModeUnattended, "ui", map[gungnir.Gate]string{"ui": "auto"}, Facts{}, Auto},
+		{"ui: auto does not pass in key-points", gungnir.ModeKeyPoints, "ui", map[gungnir.Gate]string{"ui": "auto"}, Facts{}, Stop},
 		{"plan: stop stops in unattended", gungnir.ModeUnattended, "plan", map[gungnir.Gate]string{"plan": "stop"}, Facts{}, Stop},
 		{"design: auto passes in unattended", gungnir.ModeUnattended, "design", map[gungnir.Gate]string{"design": "auto"}, Facts{}, Auto},
 		{"design: auto still stops in key-points", gungnir.ModeKeyPoints, "design", map[gungnir.Gate]string{"design": "auto"}, Facts{}, Stop},

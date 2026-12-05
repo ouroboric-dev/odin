@@ -147,7 +147,7 @@ func publishUI(r *run.Run, n schema.Node, date string) ([]document, string, erro
 	}
 	base := path.Join(n.To, "2-engineering", "ui", date+"-"+u.Slug)
 	view := path.Join(base, "ui.md")
-	md, err := views.Render(schema.ContractUI, u, front(r, n, u.Title+" UI design", date, view))
+	md, err := views.UI(u, ownerChoices(r, n.From), front(r, n, u.Title+" UI design", date, view))
 	if err != nil {
 		return nil, "", err
 	}

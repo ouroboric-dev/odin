@@ -94,6 +94,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   around the body, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
   `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). A later session reads
   the design with each prototype named by its page in place of its markup.
+- Holds the UI gate (change product-ui-from-design-system, spec §7.1, `internal/engine/uigate.go`,
+  `internal/gate/uireview`). The `ui` approval point stops in every mode (an operator may set `gates.ui: auto` in
+  unattended mode, as for `design`), and a run that skipped the UI design skips it. `ygg review <run> <gate>` serves
+  its page on `127.0.0.1` only, until interrupted: every prototype in light and dark at 390, 820 and 1280 pixels, a
+  verdict and a reason on each screen and on the whole, reopened on what was saved. A save writes
+  `gates/<gate>-<n>.decisions.json` (`ygg.decisions/v1`: decisions for an approval, a reason for a rejection) and
+  the page's state beside it; `ygg approve` and `ygg reject` read it when given no file and no text. Saving approves
+  nothing. What is given at the gate is written into `ui.md`. `--export FILE` writes the page as one file for an
+  owner on another device, who downloads the decisions file.
+  Neither the prototypes nor the saved choices are trusted. The page's address holds a key, new each time, that
+  reads the page and saves; the frames hold another that reads the prototypes only. A request must name the server
+  as `127.0.0.1` or `localhost` with its port; a save also needs the page's own `Origin`, the key in a header and a
+  JSON body of 64 KiB at most. Each prototype is served as a sandboxed document with no origin and no script, which
+  loads only the design's files (`Content-Security-Policy`), and every file served is built in memory from the kept
+  output and the design input, each checked against its hash: no request reads the disk.
 - Repeats a task shape for every ready task (`foreach`), in the leaf and the realm of the task. A
   merge gate or pointer move that refuses the work's checks sends it back into the loop that made it
   (`back_to`, a few times). An unattended run gives up a task whose loop gave up, keeps its work on a
