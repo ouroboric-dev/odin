@@ -28,6 +28,7 @@ type realmsSetup struct {
 	realms                             []realmFiles
 	leaves                             map[string]string
 	runtime                            string // the realm the project pins as its runtime realm, at its version; "" pins none
+	design                             string // the run's design input folder; "" gives none
 	hooks                              run.Hooks
 	project                            *string              // when set, tryRealms stores the project's folder here, so a test can look at it after a refused Start
 	sandbox                            *sandboxfake.Sandbox // when set, the config has a sandbox section and the fake runs the leaves' commands
@@ -111,7 +112,7 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 			t.Fatal(err)
 		}
 	}
-	r, err := run.Start(context.Background(), run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: lead.name, Hooks: o.hooks})
+	r, err := run.Start(context.Background(), run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: lead.name, Design: o.design, Hooks: o.hooks})
 	if err != nil {
 		return nil, err
 	}

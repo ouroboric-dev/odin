@@ -50,6 +50,9 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err := checkLeaves(r, set, spec); err != nil {
 		return &nodeFailure{err}
 	}
+	if err := checkDesign(r, set, spec); err != nil {
+		return &nodeFailure{err}
+	}
 	// Acceptance checks run over the leaves' realms, so a move that asks for one needs a realm of the leaves
 	// to define it, and a stack to run it on, before any leaf is created (change voluspa). The needs of the
 	// leaves' realms need a runtime realm that provides them (spec §6.1).
@@ -87,6 +90,9 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 		} else {
 			kept = append(kept, p)
 		}
+	}
+	if err := copyDesign(ctx, r, n); err != nil {
+		return err
 	}
 	r.State.Summaries[n.ID] = fmt.Sprintf("created %d leaf(s) (%s); %d already there (%s)", len(created), strings.Join(created, ", "), len(kept), strings.Join(kept, ", "))
 	return r.Log(gungnir.Event{Name: gungnir.EventNodeFinished, Node: n.ID, Attempt: attempt, Result: r.State.Summaries[n.ID]})
@@ -451,6 +457,12 @@ func templateMessage(r *run.Run, n schema.Node, l schema.LeafSpec) string {
 // record does not mean "passed acceptance": it only makes the snapshot hold the template. It is refused,
 // as a pointer move is, when the umbrella has staged changes Odin didn't make.
 func templateToMain(ctx context.Context, r *run.Run, lf *leaf.Leaf, repo, head string) error {
+	return recordOnMain(ctx, r, lf, repo, head, "template")
+}
+
+// recordOnMain moves the leaf's main to head, a commit of init's that what names, and records it in the leaf's
+// parent umbrella, as templateToMain describes.
+func recordOnMain(ctx context.Context, r *run.Run, lf *leaf.Leaf, repo, head, what string) error {
 	if err := mainToTemplate(ctx, r, lf, repo, head); err != nil {
 		return err
 	}
@@ -472,7 +484,7 @@ func templateToMain(ctx context.Context, r *run.Run, lf *leaf.Leaf, repo, head s
 	}
 	ok := func(context.Context) error { return nil }
 	_, err = pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: lf, To: head, Lock: r.LockFile(parentRepo),
-		Check: ok, Acceptance: ok, Message: fmt.Sprintf("Record the template of %s at %.12s (run %s)", child, head, r.State.ID)})
+		Check: ok, Acceptance: ok, Message: fmt.Sprintf("Record the %s of %s at %.12s (run %s)", what, child, head, r.State.ID)})
 	return err
 }
 

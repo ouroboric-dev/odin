@@ -1,0 +1,90 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// designCopy is where a leaf of a UI realm keeps its copy of the run's design input (spec §4.1).
+const designCopy = "design"
+
+// checkDesign refuses, before anything is created, a leaves file that names a leaf of a UI realm in a run with no
+// design input: such a leaf holds a copy of one (spec §4.1, §9.4).
+func checkDesign(r *run.Run, set *realm.Set, spec *schema.Leaves) error {
+	if r.Setup.Design != nil {
+		return nil
+	}
+	var ui []string
+	for _, p := range spec.Paths() {
+		if rl := set.Realms[spec.Leaves[p].Realm]; rl.Pack.Leaf != nil && rl.Pack.Leaf.UI {
+			ui = append(ui, fmt.Sprintf("%s (%s)", p, rl.Name))
+		}
+	}
+	if len(ui) > 0 {
+		return fmt.Errorf("the leaves file names %s, of a realm whose leaf has a user interface, and this run has no design input to copy into it: start a new run with --design, so nothing was created", strings.Join(ui, ", "))
+	}
+	return nil
+}
+
+// copyDesign gives each leaf of the run whose realm is a UI realm the run's design input at design/, in a commit
+// of its own on main, which the project records: a task starts from it, and the leaf builds and releases by itself.
+// A leaf whose copy is the input already gets no commit.
+func copyDesign(ctx context.Context, r *run.Run, n schema.Node) error {
+	in := r.Setup.Design
+	if in == nil {
+		return nil
+	}
+	for _, p := range r.Setup.Leaves() {
+		rl, err := r.Setup.RealmOf(p)
+		if err != nil {
+			return &nodeFailure{err}
+		}
+		if rl.Pack.Leaf == nil || !rl.Pack.Leaf.UI {
+			continue
+		}
+		lf, err := r.Leaf(p)
+		if err != nil {
+			return err
+		}
+		if err := lf.Guard(); err != nil {
+			return &nodeFailure{err}
+		}
+		if err := in.Write(lf.Dir(), designCopy); err != nil {
+			return &nodeFailure{fmt.Errorf("copying the design input into %s: %w", p, err)}
+		}
+		// Added by name first: a .gitignore of the leaf's must not leave a file of the input out.
+		if _, err := lf.Git(ctx, "add", "-f", "--", designCopy); err != nil {
+			return err
+		}
+		message := fmt.Sprintf("ygg: run %s, node %s: the design input %.12s", r.State.ID, n.ID, in.SHA256)
+		head, committed, err := lf.Checkpoint(ctx, message)
+		if err != nil {
+			return err
+		}
+		if !committed {
+			// A stop between the checkpoint and the move of main is finished here; a leaf that has the copy
+			// from before this run is left as it is.
+			if subject, err := lf.Git(ctx, "log", "-1", "--format=%s"); err != nil || subject != message {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		rec := r.State.Leaves[p]
+		rec.Checkpoint = head
+		r.State.Leaves[p] = rec
+		if err := r.Save(); err != nil {
+			return err
+		}
+		if err := recordOnMain(ctx, r, lf, p, head, "design input"); err != nil {
+			return err
+		}
+	}
+	return nil
+}

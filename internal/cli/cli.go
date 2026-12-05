@@ -34,7 +34,7 @@ const (
 )
 
 const usage = `usage:
-  ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--mode <mode>]
+  ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>]
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
@@ -87,12 +87,12 @@ type command struct {
 
 // flags holds every flag; each command reads the ones it defines.
 type flags struct {
-	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary string
-	realms, rollout                                                                         []string        // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, json                                                                         bool            // sandbox build: --all; deps bump: --host; metrics: --json
-	score                                                                                   int             // score: --score
-	well, wrong                                                                             string          // score: --well, --wrong
-	set                                                                                     map[string]bool // the flags given
+	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design string
+	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
+	all, host, json                                                                                 bool            // sandbox build: --all; deps bump: --host; metrics: --json
+	score                                                                                           int             // score: --score
+	well, wrong                                                                                     string          // score: --well, --wrong
+	set                                                                                             map[string]bool // the flags given
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -149,6 +149,7 @@ func (c *command) run(args []string) int {
 		fs.StringVar(&f.graph, "graph", "", "the graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml")
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
+		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
 	})
 	if !ok {
 		return ExitRefused
@@ -163,7 +164,7 @@ func (c *command) run(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Mode: mode})
+	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Mode: mode})
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(failed.ID))
