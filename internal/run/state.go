@@ -84,6 +84,7 @@ type State struct {
 	Attempts        map[string]int         `json:"attempts"`                // node id: attempts started
 	Pending         string                 `json:"pending,omitempty"`       // the node waiting for a decision
 	PendingGate     gungnir.Gate           `json:"pending_gate,omitempty"`  // the approval point it waits at
+	Reviewing       string                 `json:"reviewing,omitempty"`     // at the ui approval point: the node whose UI design waits there for review
 	Reasons         map[string]string      `json:"reasons,omitempty"`       // node id: rejection reason for its next attempt
 	Summaries       map[string]string      `json:"summaries,omitempty"`     // node id: its last result
 	Waived          map[string]bool        `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move

@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gate/uireview"
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -23,7 +27,7 @@ import (
 // stop that runs a stage again, what the person gave is that stage's rejection (rejectionText).
 
 // maxDecisionsFile bounds a decisions file: far more than a person writes at a gate.
-const maxDecisionsFile = 64 << 10
+const maxDecisionsFile = uireview.MaxFile
 
 // ReadDecisions reads the decisions file at path: a regular file, never a symbolic link, of at most 64 KiB, that holds
 // one ygg.decisions/v1 document. Whether it may hold a reason depends on the decision, which Approve and Reject check.
@@ -149,6 +153,9 @@ func checkGiven(r *run.Run, d schema.Decisions, rejection bool) error {
 	if _, err := schema.Decode[schema.Decisions](schema.ContractDecisions, data); err != nil {
 		return err
 	}
+	if err := ofThisDesign(r.State, d); err != nil {
+		return err
+	}
 	// Ruling R46(3): an id means one thing for the run, so the decisions a spec cited cannot be re-worded under it.
 	for _, x := range d.Decisions {
 		if g, k, ok := keptDecision(r.State, x.ID); ok && k.Text != x.Text {
@@ -176,6 +183,25 @@ func checkGiven(r *run.Run, d schema.Decisions, rejection bool) error {
 			return fmt.Errorf("the answer to %s names no open question of this run's design, whose open questions are %s", a.Question, strings.Join(order, ", "))
 		}
 		seen[a.Question] = true
+	}
+	return nil
+}
+
+// pageID is an id the review page of the UI gate gives a decision, which names the design it was made on.
+var pageID = regexp.MustCompile(`^ui-r([0-9]+)-screen(s$|-)`)
+
+// ofThisDesign refuses, at a UI gate, a decision the review page made on another design than the one waiting there: a
+// file of an earlier design approves nothing of this one. A send-back holds a reason only, which names no design.
+func ofThisDesign(s *run.State, d schema.Decisions) error {
+	if s.PendingGate != gungnir.GateUI {
+		return nil
+	}
+	now := strconv.Itoa(s.Attempts[s.Pending])
+	for _, x := range d.Decisions {
+		if m := pageID.FindStringSubmatch(x.ID); m != nil && m[1] != now {
+			return fmt.Errorf("decision %s comes from the review of design %s, and design %s waits at %s: review it (ygg review %s %s), "+
+				"or give your own decisions under other ids", x.ID, m[1], now, s.Pending, s.ID, s.Pending)
+		}
 	}
 	return nil
 }

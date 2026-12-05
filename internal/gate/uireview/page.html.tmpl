@@ -1,0 +1,61 @@
+<body data-round="{{.Round}}" data-run="{{.Run}}" data-screens="{{.IDs}}" data-offline="{{.Offline}}">
+<header>
+<h1>UI review: {{.UI.Title}}</h1>
+<p class="meta">Run {{.Run}}, approval point {{.Gate}}, design {{.Round}}</p>
+<p>{{.UI.Summary}}</p>
+<ol id="progress"></ol>
+</header>
+<div id="views" role="toolbar" aria-label="How the prototype is shown">
+<span>Mode</span>
+<button type="button" data-mode="light" aria-pressed="true">Light</button>
+<button type="button" data-mode="dark" aria-pressed="false">Dark</button>
+<span>Width</span>
+<button type="button" data-width="390" data-height="844" aria-pressed="true">Phone, 390</button>
+<button type="button" data-width="820" data-height="1000" aria-pressed="false">Tablet, 820</button>
+<button type="button" data-width="1280" data-height="800" aria-pressed="false">Desktop, 1280</button>
+</div>
+<main>
+{{range .Screens}}<section class="card" data-screen="{{.ID}}">
+<h2>Screen {{.Number}}: {{.Name}} <span class="badge"></span></h2>
+<p>{{.Purpose}}</p>
+<div class="stage">{{if .Frame.Inline}}<iframe sandbox="" title="Prototype of {{.ID}}" {{.Frame.Inline}}></iframe>{{else}}<iframe sandbox="" title="Prototype of {{.ID}}" data-light="{{.Frame.Light}}" data-dark="{{.Frame.Dark}}" src="{{.Frame.Light}}"></iframe>{{end}}</div>
+<details>
+<summary>What the design says of this screen</summary>
+<p class="text">{{.Layout}}</p>
+<ul>{{range .Sections}}<li><strong>{{.Name}}</strong>: {{.Content}}</li>{{end}}</ul>
+<p>Base components: {{with .BaseComponents}}{{join .}}{{else}}none{{end}}. The product's own: {{with .ProductComponents}}{{join .}}{{else}}none{{end}}.</p>
+</details>
+{{with .Outgoing}}<p>From here:</p>
+<ul>{{range .}}<li>{{.Action}} (to {{.To}})</li>{{end}}</ul>
+{{end}}<fieldset>
+<legend>This screen</legend>
+<label><input type="radio" name="screen-{{.ID}}" value="approve"{{if eq .Verdict "approve"}} checked{{end}}> Approve it as prototyped</label>
+<label><input type="radio" name="screen-{{.ID}}" value="change"{{if eq .Verdict "change"}} checked{{end}}> Change it</label>
+<label>Why (needed for a change)
+<textarea name="reason-{{.ID}}" rows="3" maxlength="4000">{{.Reason}}</textarea></label>
+</fieldset>
+</section>
+{{end}}<section class="card" data-summary>
+<h2>Summary</h2>
+<ul id="decided"></ul>
+<p>The flows:</p>
+<ul>{{range .UI.Flows}}<li>{{.From}} to {{.To}}: {{.Action}}</li>{{else}}<li>None.</li>{{end}}</ul>
+{{with .UI.Components}}<p>The product's own components:</p>
+<ul>{{range .}}<li><strong>{{.Name}}</strong>: {{.Purpose}}</li>{{end}}</ul>
+{{end}}<fieldset>
+<legend>The whole design</legend>
+<label><input type="radio" name="overall" value="approve"{{if eq .Verdict "approve"}} checked{{end}}> Approve the design: planning may start</label>
+<label><input type="radio" name="overall" value="change"{{if eq .Verdict "change"}} checked{{end}}> Send it back to be designed again</label>
+<label>Your reason
+<textarea name="overall-reason" rows="4" maxlength="4000">{{.Reason}}</textarea></label>
+</fieldset>
+<p class="buttons">{{if not .Offline}}<button type="button" id="save">Save my choices</button> {{end}}<button type="button" id="download">Download the decisions file</button></p>
+<p id="result" role="status"></p>
+<p class="meta">Saving approves nothing. The operator then runs ygg approve or ygg reject.</p>
+</section>
+</main>
+<nav>
+<button type="button" id="back">Back</button>
+<button type="button" id="next">Next</button>
+</nav>
+<noscript><p>This page needs its script to save your choices.</p></noscript>

@@ -11,6 +11,9 @@ import (
 // designDir is where the project keeps its run's copy of the design input, from the project (spec §4.1).
 const designDir = ".factory/design"
 
+// DesignDir is the project's copy of the design input of its run, which only Odin writes.
+func DesignDir(project string) string { return filepath.Join(project, designDir) }
+
 // loadDesign reads and checks the run's design input: the folder the operator named, or, on a resume, the project's
 // copy. A graph pack that declares it needs one is refused without it, before any session starts (spec §4.1).
 func (s *Setup) loadDesign(o Options) error {

@@ -64,6 +64,11 @@ func Render(c schema.Contract, v any, f Front) ([]byte, error) {
 	return execute(p.file, f, rv.Interface())
 }
 
+// UI renders ui.md, with what the product owner gave at the approval point of the design, if anything.
+func UI(u schema.UI, owner schema.Decisions, f Front) ([]byte, error) {
+	return execute(pages[schema.ContractUI].file, f, u, owner)
+}
+
 // Tasks renders the plan's tasks.md: one section for each task, in the plan's order.
 func Tasks(p schema.Plan, f Front) ([]byte, error) {
 	return execute("tasks.md.tmpl", f, p)
@@ -85,12 +90,17 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"layout":  layout,
 }).ParseFS(files, "*.md.tmpl"))
 
-func execute(name string, f Front, doc any) ([]byte, error) {
+func execute(name string, f Front, doc any, owner ...schema.Decisions) ([]byte, error) {
 	var b bytes.Buffer
+	var given schema.Decisions
+	if len(owner) > 0 {
+		given = owner[0]
+	}
 	if err := templates.ExecuteTemplate(&b, name, struct {
 		Front Front
 		Doc   any
-	}{f, doc}); err != nil {
+		Owner schema.Decisions
+	}{f, doc, given}); err != nil {
 		return nil, err
 	}
 	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n'), nil

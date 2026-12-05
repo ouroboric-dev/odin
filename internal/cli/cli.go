@@ -38,6 +38,7 @@ const usage = `usage:
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
+  ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]   (the UI gate's page, on 127.0.0.1)
   ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
   ygg grade   <run-id> [--task <id>] [--project <dir>]
   ygg metrics <run-id|first..last> [--json] [--project <dir>]
@@ -68,7 +69,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
-		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject,
+		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "review": c.review,
 		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
 	}
 	f, ok := cmds[args[0]]
@@ -264,10 +265,16 @@ func (c *command) decide(name string, args []string) int {
 		return code
 	}
 	defer r.Close()
-	if name == "approve" && !f.set["decisions"] {
+	saved, used, err := c.savedChoices(r, name, pos[1], f.set["decisions"], f.set[shorthand])
+	if err != nil {
+		return c.refuse(err)
+	}
+	switch {
+	case used:
+		d = saved
+	case name == "approve" && !f.set["decisions"]:
 		d = engine.Note(r, pos[1], f.note) // its id is the next one free in the run (ruling R47)
 	}
-	var err error
 	if name == "approve" {
 		err = engine.Approve(c.ctx, r, pos[1], d)
 	} else {
@@ -311,6 +318,9 @@ func (c *command) advance(r *run.Run) int {
 	case run.StatusStopped:
 		approve, reject := engine.Approvable(r), engine.Rejectable(r)
 		gates := filepath.Join(r.Dir, "gates")
+		if r.State.PendingGate == gungnir.GateUI {
+			fmt.Fprintf(c.out, "Review the screens first: ygg review %s %s. approve and reject then read the choices saved there.\n", id, out.Gate)
+		}
 		switch {
 		case reject && approve:
 			fmt.Fprintf(c.out, "Run %s stopped at approval point %s. Read %s, then run one of:\n"+

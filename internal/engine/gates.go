@@ -22,9 +22,18 @@ import (
 // block of a task's pointer-contract gate returns a *contractBlock, and the loop gives the task up.
 func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 	s := r.State
+	// The UI gate reviews what the UI design stage designed: a run that skipped the stage has nothing to review.
+	if n.Gate == gungnir.GateUI && skipped(r, n.Reruns) {
+		return false, skip(r, n, n.Reruns+" did not run")
+	}
 	attempt, err := startAttempt(r, n)
 	if err != nil {
 		return false, err
+	}
+	if n.Gate == gungnir.GateUI {
+		if err := clearSaved(r, n.ID, attempt); err != nil {
+			return false, err
+		}
 	}
 	// The spec gate reads the verdict of the design-conformance review (spec §7.1); no gate knows a
 	// contract yet, so ContractInSpec is false. Block only arises for pointer-contract.
@@ -85,6 +94,9 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 		return false, err
 	}
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, n.Gate
+	if n.Gate == gungnir.GateUI {
+		s.Reviewing = n.Reruns
+	}
 	return true, r.Save()
 }
 
@@ -114,7 +126,8 @@ func sinceLastGate(r *run.Run) []schema.Node {
 	nodes, at := r.Nodes(), r.State.Position
 	start := 0
 	for i := at - 1; i >= 0; i-- {
-		if nodes[i].Kind == schema.KindGate {
+		// A UI gate that was skipped decided on nothing.
+		if nodes[i].Kind == schema.KindGate && !(nodes[i].Gate == gungnir.GateUI && skipped(r, nodes[i].Reruns)) {
 			start = i + 1
 			break
 		}
@@ -150,6 +163,19 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 			return "", &nodeFailure{err}
 		}
 		b.WriteString(section)
+	}
+	if n.Gate == gungnir.GateUI {
+		section, err := uiScreensSection(r, n.Reruns)
+		if err != nil {
+			return "", &nodeFailure{err}
+		}
+		b.WriteString(section)
+		if action != gate.Auto {
+			fmt.Fprintf(&b, "\n## Review the screens\n\n    ygg review %s %s\n\nIt serves the prototypes, in both modes at phone, tablet and desktop widths, to a browser on this machine, "+
+				"and saves your choices beside this file, where ygg approve and ygg reject read them when they are given neither a file nor a text. "+
+				"For an owner on another device, ygg review %s %s --export <file> writes the page as one file; the decisions file it downloads is given with --decisions.\n",
+				s.ID, n.ID, s.ID, n.ID)
+		}
 	}
 	if verdict != nil {
 		b.WriteString("\n" + conformanceSection(*verdict))
@@ -345,7 +371,7 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	case s.PendingGate == gungnir.GateShrinkGuard:
 		s.Waived[n.ID] = true
 	}
-	s.Pending, s.PendingGate, s.Status = "", "", run.StatusRunning
+	s.Pending, s.PendingGate, s.Reviewing, s.Status = "", "", "", run.StatusRunning
 	return r.Save()
 }
 
@@ -427,7 +453,7 @@ func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) 
 			return err
 		}
 	}
-	s.Pending, s.PendingGate, s.Status = "", "", run.StatusRunning
+	s.Pending, s.PendingGate, s.Reviewing, s.Status = "", "", "", run.StatusRunning
 	return r.Save()
 }
 
@@ -445,7 +471,8 @@ func loopRejectionKey(n schema.Node, e *run.Escalation) string {
 // s.Reasons. Every loop from the target up to where the run stood starts over: the work under a loop that passed
 // changes when a node before it runs again (review I2). The nodes before target are kept. A person's rejection at a
 // gate (rejected) drops what the gates in between were given, as the run meets them again; a re-run from a hard stop
-// (a secret, a blocked output) keeps it, since nobody went back on those decisions (ruling R50).
+// (a secret, a blocked output) keeps it, since nobody went back on those decisions (ruling R50). What was given at a
+// UI gate is the exception: it is about the prototypes it showed, so it goes whenever their design runs again.
 func runAgainFrom(r *run.Run, target string, rejected bool) error {
 	s, nodes := r.State, r.Nodes()
 	at := s.Position
@@ -460,10 +487,23 @@ func runAgainFrom(r *run.Run, target string, rejected bool) error {
 		}
 		delete(s.Returns, m.ID) // a rejection is a fresh start: a refusal may go back again
 	}
-	if rejected {
-		dropDecisions(s, past)
+	if !rejected {
+		past = uiGatesOf(nodes, nodes[s.Position:at])
 	}
+	dropDecisions(s, past)
 	return replan(r, nodes[s.Position:at])
+}
+
+// uiGatesOf are the ids of the UI gates of nodes that are among again and review a node that is too: that design is
+// made again, and the gate is met again.
+func uiGatesOf(nodes, again []schema.Node) map[string]bool {
+	gates := map[string]bool{}
+	for _, m := range again {
+		if m.Kind == schema.KindGate && m.Gate == gungnir.GateUI && indexOf(again, m.Reruns) >= 0 {
+			gates[m.ID] = true
+		}
+	}
+	return gates
 }
 
 // blockedRetry is the rejection of a stage whose blocked output a person sent back with no note.
@@ -513,6 +553,12 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 			"Approving runs %s again, the node whose output this is, with the findings above (the rule and the place, never the text) as its rejection: "+
 			"its agent writes the output again without the flagged text, and Odin keeps it, publishes it and scans it again. "+
 			"The stages before %s are kept. To drop the work, start a new run.\n", n.From, n.From, n.From)
+		for _, m := range r.Nodes()[:s.Position] {
+			if m.Kind == schema.KindGate && m.Gate == gungnir.GateUI && m.Reruns == n.From {
+				fmt.Fprintf(&b, "\nWhat was given at %s was about the design being replaced and no longer holds, so flagged text of yours goes with it: "+
+					"the new design is reviewed there again.\n", m.ID)
+			}
+		}
 	case blockedStop(n, h.gate):
 		if n.Kind == schema.KindTasks {
 			b.WriteString("No task was made. ")

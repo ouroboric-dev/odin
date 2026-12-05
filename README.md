@@ -20,6 +20,7 @@ ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--br
 ygg resume  <run-id> [--project <dir>] [--mode <mode>]
 ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
 ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
+ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
 ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
 ygg grade   <run-id> [--task <id>] [--project <dir>]
 ygg metrics <run-id|first..last> [--json] [--project <dir>]
@@ -43,6 +44,16 @@ The factory ships no defaults, so a config without them runs nothing.
 When any role bills a paid API (an OpenCode role on OpenRouter; a local one bills nothing), the caps also count dollars, and they count what the API billed. The
 cost figure of a Claude Code session is what it would cost on the API; the subscription charges nothing for it, so it does
 not count against `usd`. `ygg status` and `ygg metrics` show both.
+
+At the `ui` approval point a person reviews the prototypes of the UI design. `ygg review <run-id> <gate>` serves the
+review page on `127.0.0.1` only and prints its address, which holds the key that saves choices; it runs until
+interrupted (Ctrl-C). The page shows every screen in light and dark at 390, 820 and 1280 pixels. Saving writes a
+decisions file into the run's gate folder and approves nothing: then run `ygg approve <run-id> <gate>` or
+`ygg reject <run-id> <gate>`, which read that file when given no `--decisions`, `--note` or `--reason`. A note or a
+reason that says the opposite of the saved choices is refused; only a decisions file named with `--decisions`
+overrides them. For an owner
+on another device, `--export <file>` writes the page as one file; she downloads her decisions file from it, and the
+operator gives it with `--decisions`.
 
 `ygg metrics` reads a run's ledger, `run.json` and `score.json` and prints the figures of spec §10.2: tokens, turns and
 cost (with what an adapter only estimated, and sessions that came back with tokens and no cost), the time the factory

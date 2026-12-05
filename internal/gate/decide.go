@@ -45,7 +45,7 @@ func Decide(mode gungnir.Mode, g gungnir.Gate, overrides map[gungnir.Gate]string
 		return Stop
 	}
 	switch g {
-	case gungnir.GateDesign:
+	case gungnir.GateDesign, gungnir.GateUI: // direction: a person decides in every mode, unless the operator said auto
 		if mode == gungnir.ModeUnattended && overrides[g] == "auto" {
 			return Auto
 		}
