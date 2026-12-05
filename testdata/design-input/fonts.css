@@ -1,0 +1,22 @@
+/* Generated from tokens.json and the font files: do not edit. One @font-face for each shipped font file. */
+@font-face {
+  font-family: "Young Serif";
+  src: url("fonts/youngserif/web/YoungSerif-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Figtree";
+  src: url("fonts/figtree/web/Figtree-Italic[wght].woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Figtree";
+  src: url("fonts/figtree/web/Figtree[wght].woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}

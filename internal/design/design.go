@@ -1,0 +1,237 @@
+// Package design reads, checks and copies a design input (spec §4.1): a folder in the shape of a company's
+// identity, as the token contract (brand tools spec §5.5) and the reference (§5.8) define it. The operator names
+// the folder, so Load reads it whole, once, and everything after works on what it read.
+package design
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// A design input is tokens, a few fonts, a logo and a reference. More than this is a folder that is not one.
+const (
+	maxFiles = 500
+	maxBytes = 32 << 20
+)
+
+// Input is a design input that passed the checks.
+type Input struct {
+	SHA256 string // of every file's path and bytes, in path order
+	files  map[string][]byte
+}
+
+var (
+	required    = []string{"tokens.json", "tokens.css", "fonts.css", "logo/logo.svg", "logo/logo-dark.svg", "reference/components.css", "reference/playground.html"}
+	colours     = []string{"bg", "surface", "border", "text", "muted", "accent", "accent-text", "on-accent", "ok", "warn", "crit"}
+	roles       = []string{"wordmark", "display", "heading", "body", "ui"}
+	sections    = map[string][]string{"radius": {"sm", "md", "lg", "button"}, "elevation": {"card", "overlay"}, "motion": nil, "focus": nil, "components": {"button", "link", "card", "message", "nav", "image", "icons"}}
+	hexColour   = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+	cssURL      = regexp.MustCompile(`url\(\s*["']?([^"')]+)["']?\s*\)`)
+	fontExts    = []string{".ttf", ".otf", ".woff", ".woff2"}
+	licenceName = regexp.MustCompile(`(?i)^(OFL\.txt|UFL\.txt|licen[cs]e.*)$`)
+)
+
+// Load reads the design input in dir. It refuses a folder with anything but regular files and folders, and one
+// that breaks the token contract; the error names every problem found.
+func Load(dir string) (*Input, error) {
+	files, err := read(dir)
+	if err != nil {
+		return nil, fmt.Errorf("the design input %s: %w", dir, err)
+	}
+	if problems := check(files); len(problems) > 0 {
+		return nil, fmt.Errorf("the design input %s fails the token contract:\n  %s", dir, strings.Join(problems, "\n  "))
+	}
+	h := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		fmt.Fprintf(h, "%s\x00%d\x00", name, len(files[name]))
+		h.Write(files[name])
+	}
+	return &Input{SHA256: hex.EncodeToString(h.Sum(nil)), files: files}, nil
+}
+
+// read returns every file of dir by its slash path.
+func read(dir string) (map[string][]byte, error) {
+	if st, err := os.Stat(dir); err != nil {
+		return nil, err
+	} else if !st.IsDir() {
+		return nil, fmt.Errorf("it is not a folder")
+	}
+	root, err := os.OpenRoot(dir) // no path below it leads outside, even through a link
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	files, size := map[string][]byte{}, int64(0)
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == "." {
+			return err
+		}
+		if strings.HasPrefix(d.Name(), ".git") {
+			return fmt.Errorf("%s: a design input holds no git file, which would change what the copy commits", p)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		size += info.Size()
+		if len(files) == maxFiles || size > maxBytes {
+			return fmt.Errorf("it holds more than %d files or %d bytes, so it is not an identity folder", maxFiles, maxBytes)
+		}
+		files[p], err = fs.ReadFile(root.FS(), p)
+		return err
+	})
+	return files, err
+}
+
+// check lists what in files breaks the token contract.
+func check(files map[string][]byte) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	for _, name := range required {
+		if _, ok := files[name]; !ok {
+			add("%s is missing", name)
+		}
+	}
+	if css, ok := files["fonts.css"]; ok {
+		for _, m := range cssURL.FindAllStringSubmatch(string(css), -1) {
+			if _, ok := files[path.Clean(m[1])]; !ok {
+				add("fonts.css names %s, which is not a file of the input", m[1])
+			}
+		}
+	}
+	raw, ok := files["tokens.json"]
+	if !ok {
+		return problems
+	}
+	var tokens struct {
+		Light, Dark map[string]any
+		Type        struct {
+			Fonts map[string]*struct {
+				Family, Licence string
+				Files           *string
+			}
+			Scale struct{ Sizes map[string]float64 }
+		}
+		Space, Breakpoints []float64
+		Target             float64
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &tokens); err != nil {
+		add("tokens.json: %v", err)
+		return problems
+	}
+	if err := json.Unmarshal(raw, &all); err != nil {
+		add("tokens.json: %v", err)
+		return problems
+	}
+	css, hasCSS := files["tokens.css"]
+	property := func(name string) {
+		if hasCSS && !strings.Contains(string(css), name+":") {
+			add("tokens.css does not set %s; generate it again from tokens.json", name)
+		}
+	}
+	for _, mode := range []struct {
+		name    string
+		palette map[string]any
+	}{{"light", tokens.Light}, {"dark", tokens.Dark}} {
+		for _, c := range colours {
+			if v, ok := mode.palette[c].(string); !ok || !hexColour.MatchString(v) {
+				add("tokens.json: %s.%s is missing or not #RRGGBB", mode.name, c)
+			}
+		}
+	}
+	for _, c := range colours {
+		property("--color-" + c)
+	}
+	for _, role := range roles {
+		f := tokens.Type.Fonts[role]
+		if f == nil || f.Family == "" {
+			add("tokens.json: type.fonts.%s names no family", role)
+			continue
+		}
+		property("--font-" + role)
+		if f.Files == nil {
+			continue // a font the product does not ship: the reader's device supplies it
+		}
+		folder := path.Clean(*f.Files)
+		if !filepath.IsLocal(folder) {
+			add("tokens.json: type.fonts.%s.files %q must be a folder inside the input", role, *f.Files)
+			continue
+		}
+		var font, licence bool
+		for name := range files {
+			if path.Dir(name) == folder {
+				font = font || slices.Contains(fontExts, strings.ToLower(path.Ext(name)))
+				licence = licence || licenceName.MatchString(path.Base(name))
+			}
+		}
+		if !font {
+			add("%s holds no font file (type.fonts.%s)", folder, role)
+		}
+		if !licence || f.Licence == "" {
+			add("%s holds no licence file, or type.fonts.%s names no licence", folder, role)
+		}
+	}
+	for _, size := range []string{"small", "body", "h3", "h2", "h1", "display"} {
+		if tokens.Type.Scale.Sizes[size] <= 0 {
+			add("tokens.json: type.scale.sizes.%s is missing", size)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(sections)) {
+		var section map[string]any
+		if err := json.Unmarshal(all[name], &section); err != nil || len(section) == 0 {
+			add("tokens.json: %s is missing", name)
+			continue
+		}
+		for _, key := range sections[name] {
+			if section[key] == nil {
+				add("tokens.json: %s.%s is missing", name, key)
+			}
+		}
+	}
+	if len(tokens.Space) == 0 {
+		add("tokens.json: space is missing")
+	}
+	if len(tokens.Breakpoints) == 0 {
+		add("tokens.json: breakpoints is missing")
+	}
+	if tokens.Target <= 0 {
+		add("tokens.json: target is missing")
+	}
+	return problems
+}
+
+// Write makes the folder rel of root hold exactly the input's files. What was at rel goes first: a folder with
+// its contents, or a link without what it points to.
+func (in *Input) Write(root, rel string) error {
+	dst := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.RemoveAll(dst); err != nil {
+		return err
+	}
+	for name, b := range in.files {
+		p := filepath.Join(dst, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}

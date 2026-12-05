@@ -20,6 +20,7 @@ import (
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/budget"
+	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -41,6 +42,7 @@ type Options struct {
 	Realms  map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
 	Leaves  []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
 	Brief   string            // optional
+	Design  string            // the design input's folder (spec §4.1); a resume reads the project's copy instead
 	Resume  *State            // a resume: the run's state, which says whether an init node is still ahead
 	Mode    gungnir.Mode      // "" means the config's mode
 	Hooks   Hooks             // tests only
@@ -71,7 +73,8 @@ type Setup struct {
 	Runtime      *realm.Realm // the project's runtime realm, which provides the needs of its leaves' realms (spec §9.4); nil when the project pins none
 	Graph        *schema.Graph
 	GraphSHA256  string
-	Brief        string // absolute, or ""
+	Design       *design.Input // the run's design input, or nil
+	Brief        string        // absolute, or ""
 	BriefText    string
 	BriefSHA256  string
 	Mode         gungnir.Mode
@@ -150,6 +153,9 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 	}
 	s.GraphSHA256 = sum(graphData)
 	if err := s.findProject(ctx, o.Project); err != nil {
+		return nil, err
+	}
+	if err := s.loadDesign(o); err != nil {
 		return nil, err
 	}
 	s.store, s.recorded = store, o.Realms
@@ -1048,6 +1054,14 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
+	// The project's copy of the design input, before anything that can leave a run to resume: a resume reads it.
+	if setup.Design != nil {
+		if err := setup.Design.Write(project, designDir); err != nil {
+			r.Close()
+			os.RemoveAll(dir)
+			return nil, err
+		}
+	}
 	if err := r.begin(ctx); err != nil {
 		r.State.Status, r.State.Error = StatusFailed, err.Error()
 		r.Log(gungnir.Event{Name: gungnir.EventRunFailed, Result: r.State.Error})
@@ -1130,6 +1144,10 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 	}}
 	started := gungnir.Event{Name: gungnir.EventRunStarted, Mode: setup.Mode, ConfigHash: setup.ConfigSHA256, FactoryVersion: r.State.Factory,
 		Note: graphNote(setup.GraphPack) + "; " + realmNote(setup.Realms)}
+	if setup.Design != nil {
+		r.State.DesignSHA256 = setup.Design.SHA256
+		started.Note += "; design: sha256:" + setup.Design.SHA256
+	}
 	if err := r.Log(started); err != nil {
 		r.Close()
 		return nil, err
@@ -1294,6 +1312,9 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	if setup.BriefSHA256 != s.BriefSHA256 {
 		return nil, errors.New("the brief changed since the run started; a brief is frozen, so start a new run")
+	}
+	if d := setup.Design; d != nil && d.SHA256 != s.DesignSHA256 {
+		return nil, fmt.Errorf("the design input changed since the run started (%s); start a new run", filepath.Join(setup.Project.Dir, designDir))
 	}
 	if setup.Skills.Hash != s.Skills.Hash {
 		return nil, errors.New("the skills the graph names changed since the run started, so results would not compare; start a new run")

@@ -42,6 +42,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   it as `start.sh` at the project's root, mode 0755, in a commit of its own, and adds `.data/` to the
   project's `.gitignore`; a `start.sh` that differs is replaced in a new commit, one that matches adds none,
   and a project with no product start keeps its own `start.sh`.
+- Takes a run's design input (change product-ui-from-design-system, spec §4.1): `ygg run --design DIR` names a
+  folder in the shape of a company's identity, and `internal/design` checks it against the token contract, naming
+  every problem. A graph pack that declares `design_input` is refused at start without one. Start copies it to
+  `.factory/design/` and records its hash in the ledger's first line and in `run.json`; a resume reads that copy and
+  refuses one that changed. `init` writes the copy to `design/` in each leaf whose recipe declares `leaf.ui`, in a
+  commit of its own on `main` that the project records, and refuses a leaves file with such a leaf in a run that has
+  no design input.
 - Runs the stages before the code: a scratch agent works in a workspace of its own (an `out/` folder for its
   drafts, and the files of its inputs over the bound); `publish` commits its typed output into the project, after
   checking it holds no secret: the output's JSON, the bytes Odin kept, beside its view, the Markdown Odin renders
