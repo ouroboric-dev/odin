@@ -49,7 +49,9 @@ At the `ui` approval point a person reviews the prototypes of the UI design. `yg
 review page on `127.0.0.1` only and prints its address, which holds the key that saves choices; it runs until
 interrupted (Ctrl-C). The page shows every screen in light and dark at 390, 820 and 1280 pixels. Saving writes a
 decisions file into the run's gate folder and approves nothing: then run `ygg approve <run-id> <gate>` or
-`ygg reject <run-id> <gate>`, which read that file when given no `--decisions`, `--note` or `--reason`. For an owner
+`ygg reject <run-id> <gate>`, which read that file when given no `--decisions`, `--note` or `--reason`. A note or a
+reason that says the opposite of the saved choices is refused; only a decisions file named with `--decisions`
+overrides them. For an owner
 on another device, `--export <file>` writes the page as one file; she downloads her decisions file from it, and the
 operator gives it with `--decisions`.
 

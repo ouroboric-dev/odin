@@ -147,3 +147,15 @@ func TestThePagesAreWrittenAroundThePrototypes(t *testing.T) {
 		t.Error("the folder holds a font file no page loads")
 	}
 }
+
+// A layout value goes into recipes.css as it is: one that opens a comment, or leaves a bracket unpaired, would take
+// the rules after it with it.
+func TestALayoutValueThatSwallowsTheRulesAfterItIsRefused(t *testing.T) {
+	for _, value := range []string{"grid /*", "grid */", "calc(1px", "1px) calc(2px", "repeat(2, minmax(0, 1fr)"} {
+		u := gallery()
+		u.Components[0].Parts[0].Layout[0].Value = value
+		if err := Check(u, fixture(t)); err == nil || !strings.Contains(err.Error(), "/components/0/parts/0/layout/0/value") {
+			t.Errorf("%q: Check() = %v", value, err)
+		}
+	}
+}

@@ -9,6 +9,7 @@
 package uireview
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,21 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
 )
+
+// MaxFile bounds a decisions file: ygg approve and ygg reject read no larger one.
+const MaxFile = 64 << 10
+
+// Encode writes v as the files of a review are written, and as the script of the exported page writes them.
+func Encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
 
 // The verdicts a person gives, on a screen and on the design as a whole.
 const (
@@ -128,6 +144,13 @@ func Decisions(u schema.UI, round int, c Choices) (schema.Decisions, error) {
 	}
 	if err := schema.Validate(schema.ContractDecisions, raw); err != nil {
 		return schema.Decisions{}, refused("the reasons are too long for a decisions file, which holds 4096 characters in one entry: shorten them")
+	}
+	file, err := Encode(d)
+	if err != nil {
+		return schema.Decisions{}, err
+	}
+	if len(file) > MaxFile {
+		return schema.Decisions{}, refused("the reasons make a decisions file over 64 KiB, which ygg approve does not read: shorten them")
 	}
 	return d, nil
 }

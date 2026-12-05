@@ -30,7 +30,7 @@ function compose(ids, round, c) {
 }
 
 // problem is why the choices c make no decisions file yet, or ''.
-function problem(ids, c) {
+function problem(ids, round, c) {
   const by = new Map(c.screens.map(s => [s.id, s]));
   for (const id of ids) {
     const s = by.get(id);
@@ -41,6 +41,8 @@ function problem(ids, c) {
   const changes = c.screens.some(s => s.verdict === 'change');
   if (c.verdict === 'approve' && changes) return 'A design with a screen to change is sent back, not approved.';
   if (c.verdict === 'change' && !changes && !(c.reason || '').trim()) return 'Say why the design goes back, or what to change on a screen.';
+  // ygg approve reads a decisions file of 64 KiB at most.
+  if (new TextEncoder().encode(JSON.stringify(compose(ids, round, c), null, 2) + '\n').length > 65536) return 'The reasons make a decisions file over 64 KiB: shorten them.';
   return '';
 }
 
@@ -124,7 +126,7 @@ function start() {
   }
   async function save() {
     const c = read();
-    const why = problem(ids, c);
+    const why = problem(ids, round, c);
     if (why) { result.textContent = why; return null; }
     if (offline) {
       const decisions = compose(ids, round, c);

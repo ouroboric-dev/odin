@@ -148,6 +148,13 @@ func read(u schema.UI, in *design.Input) ([]string, []string) {
 					}
 				}
 			}
+			// A layout value goes into recipes.css as it is. The contract refuses these too.
+			for k, l := range p.Layout {
+				if strings.Contains(l.Value, "/*") || strings.Contains(l.Value, "*/") || !paired(l.Value) {
+					add("/components/%d/parts/%d/layout/%d/value: %q holds a comment or a bracket that does not pair, "+
+						"which would take the rules after it with it", i, j, k, l.Value)
+				}
+			}
 		}
 	}
 	screens := map[string]bool{}
@@ -168,6 +175,22 @@ func read(u schema.UI, in *design.Input) ([]string, []string) {
 		}
 	}
 	return bodies, problems
+}
+
+// paired reports whether every bracket of s closes one opened before it, and every one opened is closed.
+func paired(s string) bool {
+	open := 0
+	for _, c := range s {
+		switch c {
+		case '(':
+			open++
+		case ')':
+			if open--; open < 0 {
+				return false
+			}
+		}
+	}
+	return open == 0
 }
 
 // Classes lists the classes the reference's components.css styles, in order, each once.

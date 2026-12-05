@@ -237,7 +237,7 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) {
 	var large *http.MaxBytesError
 	switch {
 	case errors.As(err, &large):
-		answer(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the choices are over 64 KB"})
+		answer(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the choices are over 64 KB: shorten the reasons"})
 		return
 	case err != nil:
 		answer(w, http.StatusBadRequest, map[string]string{"error": "the choices cannot be read: " + err.Error()})

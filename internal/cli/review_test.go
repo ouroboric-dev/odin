@@ -179,13 +179,31 @@ func TestApproveAndRejectReadTheChoicesSavedOnTheReviewPage(t *testing.T) {
 	}
 }
 
-// What the operator gives on the command line wins over the saved choices, and ygg says it left them.
-func TestAGivenDecisionLeavesTheSavedChoices(t *testing.T) {
+// A note or a reason that says the opposite of the saved choices is refused: only a decisions file the operator names
+// overrides them, and ygg says it left them. A note that agrees with them is taken, and ygg says so too.
+func TestOnlyANamedDecisionsFileOverridesTheSavedVerdict(t *testing.T) {
 	dir, id := uiToy(t)
 	chooseOnThePage(t, dir, id, screenToChange)
-	code, out, errOut := ygg(t, "approve", id, "ui-gate", "--project", dir, "--note", "Approved after a call.")
+	for name, args := range map[string][]string{"a note": {"--note", "Approved after a call."}, "an empty note": {"--note", ""}} {
+		code, _, errOut := ygg(t, append([]string{"approve", id, "ui-gate", "--project", dir}, args...)...)
+		if code != ExitRefused || !strings.Contains(errOut, "--decisions") {
+			t.Fatalf("approve with %s over a send-back: exit %d: %s", name, code, errOut)
+		}
+	}
+	file := writeFile(t, "decisions.json", `{"decisions": [{"id": "after-the-call", "text": "Approved after a call."}]}`)
+	code, out, errOut := ygg(t, "approve", id, "ui-gate", "--project", dir, "--decisions", file)
 	if code != ExitDone || !strings.Contains(errOut, "were not used") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+	}
+
+	dir, id = uiToy(t)
+	chooseOnThePage(t, dir, id, screensApproved)
+	if code, _, errOut = ygg(t, "reject", id, "ui-gate", "--project", dir, "--reason", "No."); code != ExitRefused || !strings.Contains(errOut, "--decisions") {
+		t.Fatalf("reject with a reason over an approval: exit %d: %s", code, errOut)
+	}
+	code, out, errOut = ygg(t, "approve", id, "ui-gate", "--project", dir, "--note", "Go.")
+	if code != ExitDone || !strings.Contains(errOut, "were not used") {
+		t.Fatalf("approve with a note over an approval: exit %d:\n%s%s", code, out, errOut)
 	}
 }
 

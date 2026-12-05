@@ -103,6 +103,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the page's state beside it; `ygg approve` and `ygg reject` read it when given no file and no text. Saving approves
   nothing. What is given at the gate is written into `ui.md`. `--export FILE` writes the page as one file for an
   owner on another device, who downloads the decisions file.
+  What was given at the gate holds for the design it was given on: when `ui-design` runs again after the run passed
+  the gate (a hard stop such as a secret or a blocked output), it is dropped; ruling R50 holds for other gates. What
+  a person gives with a rejection at the gate itself is kept, as at any gate.
+  The page's decision ids name the design (`ui-r<n>-`), and a file of another design is refused (a send-back holds a
+  reason only, which names none). Over saved choices, only `--decisions` gives a different verdict. The page refuses
+  choices whose file would be over the 64 KiB `ygg approve` reads. A UI gate that is or will be skipped is no
+  approval point for the owner-citation check.
   Neither the prototypes nor the saved choices are trusted. The page's address holds a key, new each time, that
   reads the page and saves; the frames hold another that reads the prototypes only. A request must name the server
   as `127.0.0.1` or `localhost` with its port; a save also needs the page's own `Origin`, the key in a header and a

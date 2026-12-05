@@ -84,23 +84,36 @@ func (c *command) export(rv *engine.UIReview, path string) int {
 }
 
 // savedChoices is what a decision at the UI gate reads when the operator gave none: the choices saved on the review
-// page. A decision the operator gave wins, and ygg says the saved choices were left.
-func (c *command) savedChoices(r *run.Run, name, gate string, given bool) (d schema.Decisions, used bool, err error) {
+// page. A decisions file the operator names wins, and ygg says the saved choices were left. A note or a reason (text)
+// wins only over saved choices of the same verdict: one that says the opposite is refused, as is the opposite command.
+func (c *command) savedChoices(r *run.Run, name, gate string, file, text bool) (d schema.Decisions, used bool, err error) {
 	d, path, ok, err := engine.SavedDecisions(r, gate)
+	left := func() (schema.Decisions, bool, error) {
+		fmt.Fprintf(c.err, "ygg: the choices saved in %s were not used: what you gave stands.\n", path)
+		return schema.Decisions{}, false, nil
+	}
 	switch {
-	case given:
-		if ok || err != nil {
-			fmt.Fprintf(c.err, "ygg: the choices saved in %s were not used: what you gave stands.\n", path)
-		}
+	case file && (ok || err != nil):
+		return left()
+	case file:
 		return schema.Decisions{}, false, nil
 	case err != nil:
-		return d, false, fmt.Errorf("the choices saved on the review page: %w", err)
+		return d, false, fmt.Errorf("the choices saved on the review page: %w; give the decision as a file with --decisions", err)
 	case !ok:
 		return d, false, nil
-	case name == "approve" && d.Reason != "":
-		return d, false, fmt.Errorf("the choices saved in %s send the design back: run ygg reject %s %s", path, r.State.ID, gate)
-	case name == "reject" && d.Reason == "":
-		return d, false, fmt.Errorf("the choices saved in %s approve the design: run ygg approve %s %s", path, r.State.ID, gate)
+	}
+	saved, other := "approve", "reject"
+	if d.Reason != "" {
+		saved, other = other, saved
+	}
+	switch {
+	case name != saved && text:
+		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg %s %s %s, or give the %s you mean as a decisions file with --decisions",
+			path, saved, other, saved, r.State.ID, gate, name)
+	case name != saved:
+		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg %s %s %s", path, saved, other, saved, r.State.ID, gate)
+	case text:
+		return left()
 	}
 	fmt.Fprintf(c.out, "Using the choices saved in %s.\n", path)
 	return d, true, nil

@@ -80,7 +80,7 @@ func ownerCheck(r *run.Run, n schema.Node) error {
 	s, nodes := r.State, r.Nodes()
 	if s.Returns[n.ID] >= 1 {
 		at := indexOf(nodes, n.ID)
-		if at >= 0 && slices.ContainsFunc(nodes[at+1:], func(m schema.Node) bool { return m.Kind == schema.KindGate }) {
+		if at >= 0 && slices.ContainsFunc(nodes[at+1:], func(m schema.Node) bool { return m.Kind == schema.KindGate && !willSkip(r, n, m) }) {
 			return nil
 		}
 		return &nodeFailure{fmt.Errorf("%s after Odin sent it back once, and no approval point follows for a person to decide", uncitedRefusal(missing))}
@@ -96,6 +96,25 @@ func ownerCheck(r *run.Run, n schema.Node) error {
 		return err
 	}
 	return &sentBack{to: n.ID}
+}
+
+// willSkip reports whether gate g is a UI gate that the run will skip, as far as the spec that node n just kept tells:
+// the design g reviews runs for a UI realm only, reads that spec, and the spec names no such leaf.
+func willSkip(r *run.Run, n, g schema.Node) bool {
+	if g.Gate != gungnir.GateUI {
+		return false
+	}
+	nodes := r.Nodes()
+	i := indexOf(nodes, g.Reruns)
+	if i < 0 || nodes[i].When != schema.WhenUIRealm || !slices.Contains(nodes[i].Input, n.ID) {
+		return false
+	}
+	spec, err := loadOutput[schema.Spec](r, n.ID)
+	if err != nil {
+		return false
+	}
+	ui, _, err := namesUIRealm(r, &spec.Leaves)
+	return err == nil && !ui // an error stops the run at the design, before its gate
 }
 
 // uncitedSince lists the owner decisions that a spec kept by one of nodes still does not cite: the nodes since the

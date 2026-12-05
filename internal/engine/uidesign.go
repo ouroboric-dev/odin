@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/uipage"
 	"github.com/ouroboric-dev/odin/internal/views"
@@ -40,14 +41,10 @@ func meetsCondition(r *run.Run, n schema.Node) (bool, error) {
 	if spec.Blocked != nil {
 		return false, &nodeFailure{fmt.Errorf("node %s can't tell the leaves: %s is blocked: %s", n.ID, n.Input[i], spec.Blocked.Reason)}
 	}
-	set, _, _, err := planLeafRealms(r, &spec.Leaves)
+	ui, set, err := namesUIRealm(r, &spec.Leaves)
 	if err != nil {
 		return false, &nodeFailure{err}
 	}
-	ui := slices.ContainsFunc(spec.Leaves.Paths(), func(p string) bool {
-		leaf := set.Realms[spec.Leaves.Leaves[p].Realm].Pack.Leaf
-		return leaf != nil && leaf.UI
-	})
 	if !ui {
 		delete(r.State.Outputs, n.ID) // a design of an earlier spec of this run no longer holds
 		return false, skip(r, n, noUIRealm)
@@ -56,6 +53,19 @@ func meetsCondition(r *run.Run, n schema.Node) (bool, error) {
 		return false, &nodeFailure{err}
 	}
 	return true, nil
+}
+
+// namesUIRealm reports whether leaves names a leaf whose realm says it has a user interface, and returns the realms
+// they are planned with.
+func namesUIRealm(r *run.Run, leaves *schema.Leaves) (bool, *realm.Set, error) {
+	set, _, _, err := planLeafRealms(r, leaves)
+	if err != nil {
+		return false, nil, err
+	}
+	return slices.ContainsFunc(leaves.Paths(), func(p string) bool {
+		leaf := set.Realms[leaves.Leaves[p].Realm].Pack.Leaf
+		return leaf != nil && leaf.UI
+	}), set, nil
 }
 
 // skip records that node n did not run, and why.

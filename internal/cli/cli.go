@@ -265,7 +265,7 @@ func (c *command) decide(name string, args []string) int {
 		return code
 	}
 	defer r.Close()
-	saved, used, err := c.savedChoices(r, name, pos[1], f.set["decisions"] || f.set[shorthand])
+	saved, used, err := c.savedChoices(r, name, pos[1], f.set["decisions"], f.set[shorthand])
 	if err != nil {
 		return c.refuse(err)
 	}
