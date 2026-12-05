@@ -2,6 +2,9 @@
    tokens.css. */
 /* inputs: sha256:9cc086e7aab9c7f260468b840c9326b0e3210e4912b7679d42757ad5df25aa68 */
 
+/* The pressable parts are a button, a link and a navigation link: hover lowers each one's brightness by 7%, active scales it
+   to 0.97, both over the motion tokens, and a device that asks for reduced motion gets no animation and no scale. */
+
 /* Buttons: filled, outlined, soft. A secondary button is outlined. */
 .ds-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: var(--target); padding: 0 var(--space-4); border: 1.5px solid var(--color-accent); border-radius: var(--radius-button); font-family: var(--font-ui); font-size: var(--text-small); font-weight: var(--weight-ui-strong); line-height: 1; cursor: pointer; text-decoration: none; transition: filter var(--motion-duration) var(--motion-easing), transform var(--motion-duration) var(--motion-easing); }
 .ds-btn[data-variant="filled"] { background: var(--color-accent); color: var(--color-on-accent); }
@@ -12,11 +15,14 @@
 .ds-btn:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
 .ds-btn[aria-disabled="true"], .ds-btn:disabled { opacity: .45; cursor: not-allowed; }
 
-/* Links: underlined, colour (underlined on hover). */
-.ds-link { color: var(--color-accent-text); }
+/* Links: underlined, colour (underlined on hover). A link stays a run of text, so that it wraps with its sentence: CSS
+   scales it only where it is a box of its own, as an item of a flex or grid row is. */
+.ds-link { color: var(--color-accent-text); transition: filter var(--motion-duration) var(--motion-easing), transform var(--motion-duration) var(--motion-easing); }
 .ds-link[data-variant="underlined"] { text-decoration: underline; text-underline-offset: 3px; }
 .ds-link[data-variant="colour"] { text-decoration: none; }
 .ds-link[data-variant="colour"]:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ds-link:hover { filter: brightness(.93); }
+.ds-link:active { transform: scale(.97); }
 .ds-link:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
 .ds-link[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 
@@ -48,8 +54,10 @@
 /* Navigation: left (logo at the start), centre (logo centred, links beneath). */
 .ds-nav { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); background: var(--color-bg); border-bottom: 1px solid var(--color-border); font-family: var(--font-ui); font-size: var(--text-small); font-weight: var(--weight-ui); color: var(--color-text); }
 .ds-nav[data-variant="centre"] { flex-direction: column; justify-content: center; }
-.ds-nav a { color: var(--color-text); text-decoration: none; min-height: var(--target); display: inline-flex; align-items: center; }
+.ds-nav a { color: var(--color-text); text-decoration: none; min-height: var(--target); display: inline-flex; align-items: center; transition: filter var(--motion-duration) var(--motion-easing), transform var(--motion-duration) var(--motion-easing); }
 .ds-nav a[aria-current="page"] { color: var(--color-accent-text); }
+.ds-nav a:hover { filter: brightness(.93); }
+.ds-nav a:active { transform: scale(.97); }
 .ds-nav a:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
 
 /* Images: borderless, rounded, framed. */
@@ -62,4 +70,4 @@
 .ds-icon[data-variant="outline"] path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .ds-icon[data-variant="filled"] path { fill: currentColor; stroke: none; }
 
-@media (prefers-reduced-motion: reduce) { .ds-btn { transition: none; } .ds-btn:active { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ds-btn, .ds-link, .ds-nav a { transition: none; } .ds-btn:active, .ds-link:active, .ds-nav a:active { transform: none; } }
