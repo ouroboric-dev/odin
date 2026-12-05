@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -13,7 +12,6 @@ import (
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/uipage"
-	"github.com/ouroboric-dev/odin/internal/views"
 )
 
 // The UI design stage (spec §4.2): a scratch agent that runs only when the spec names a leaf of a UI realm, reads the
@@ -148,22 +146,15 @@ func publishUI(r *run.Run, n schema.Node, date string) ([]document, string, erro
 	if err != nil {
 		return nil, "", err
 	}
-	if r.Setup.Design == nil {
-		return nil, "", errors.New("the run has no design input to build its prototypes from")
-	}
-	files, err := uipage.Files(u, r.Setup.Design)
-	if err != nil {
-		return nil, "", err
-	}
 	base := path.Join(n.To, "2-engineering", "ui", date+"-"+u.Slug)
 	view := path.Join(base, "ui.md")
-	md, err := views.UI(u, ownerChoices(r, n.From), front(r, n, u.Title+" UI design", date, view))
+	files, err := uiDocuments(r, n.From, u, front(r, n, u.Title+" UI design", date, view))
 	if err != nil {
 		return nil, "", err
 	}
-	docs := []document{{path.Join(base, "ui.json"), raw}, {view, md}}
+	docs := []document{{path.Join(base, "ui.json"), raw}}
 	for _, f := range files {
-		docs = append(docs, document{path.Join(base, prototypes, f.Path), f.Data})
+		docs = append(docs, document{path.Join(base, f.path), f.data})
 	}
 	return docs, view, nil
 }

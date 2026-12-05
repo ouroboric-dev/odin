@@ -79,7 +79,7 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 		}
 	}()
 	for _, name := range inputs {
-		body, err := inputBody(r, n, who, name, extra)
+		body, err := sessionInput(r, n, who, name, extra, files)
 		if err != nil {
 			return "", err
 		}
@@ -174,13 +174,22 @@ func dropInputs(r *run.Run, n schema.Node) error {
 }
 
 func (f *inputFolder) write(name, body string) (string, error) {
-	if f.exclude != nil {
-		if err := f.exclude(); err != nil {
-			return "", err
-		}
-		f.exclude = nil
+	if err := f.prepare(); err != nil {
+		return "", err
 	}
 	return writeInputFile(f.base, f.folder, name, body)
+}
+
+// prepare makes the folder one git ignores, before the first thing written in it.
+func (f *inputFolder) prepare() error {
+	if f.exclude == nil {
+		return nil
+	}
+	if err := f.exclude(); err != nil {
+		return err
+	}
+	f.exclude = nil
+	return nil
 }
 
 // inputName is the name of an input: a node id or a built-in source. It names one file, and never .git or

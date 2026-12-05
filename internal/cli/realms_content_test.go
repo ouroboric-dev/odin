@@ -284,6 +284,20 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 		if err != nil || !strings.Contains(string(plan), "ui/gallery.html") {
 			t.Errorf("the plan was not told of the prototypes: %v", err)
 		}
+		// The sessions of a task in the web leaf that declare the design are given it there (UI-T08): the realm's own
+		// implementer prompt and the graph's spec-compliance and quality reviewers name it. The API's get none.
+		for stem, want := range map[string]string{
+			"gallery-t002-implement-1": ".ygg-inputs/ui-design/ui/gallery.html", "gallery-t002-implement-spec-compliance-1": ".ygg-inputs/ui-design/ui/gallery.html",
+			"gallery-t002-implement-quality-1": ".ygg-inputs/ui-design/ui/gallery.html", "gallery-t001-implement-1": "None: this leaf's realm has no user interface",
+		} {
+			tr, err := os.ReadFile(filepath.Join(run.Dir(dir, id), "transcripts", stem+".json"))
+			if err != nil || !strings.Contains(string(tr), "## Input: ui-design") || !strings.Contains(string(tr), want) {
+				t.Errorf("transcript %s lacks the UI design (%s): %v", stem, want, err)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "repos/web", ".ygg-inputs")); err == nil {
+			t.Error("the UI design is left in the web leaf")
+		}
 	}
 	st, err := run.LoadState(run.Dir(dir, id))
 	if err != nil || st.Status != run.StatusDone {
