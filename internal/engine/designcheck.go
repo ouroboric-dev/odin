@@ -1,0 +1,29 @@
+package engine
+
+import (
+	"context"
+	"maps"
+
+	"github.com/ouroboric-dev/gungnir"
+)
+
+// DesignEnv names to a command in a leaf's sandbox the sha256 of the run's design input, as the run records it
+// (spec §4.1): the design-copy check of a UI leaf compares its design/ with it (spec §9.5). It comes from run.json,
+// never from the leaf, so nothing in the leaf can change what the check compares with.
+const DesignEnv = "YGG_DESIGN_SHA256"
+
+// designRunner is a sandbox's runner that gives every command the run's design hash.
+type designRunner struct {
+	runner gungnir.Runner
+	sha256 string
+}
+
+func (d designRunner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResult, error) {
+	env := maps.Clone(c.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[DesignEnv] = d.sha256
+	c.Env = env
+	return d.runner.Run(ctx, c)
+}

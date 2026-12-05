@@ -369,16 +369,20 @@ func orDefault(timeout time.Duration) time.Duration {
 }
 
 // runCheck runs one command through the check runner: in repo's sandbox when it has one, on the host
-// otherwise. A typed check (spec.Typed) is typed in a sandbox only: the host runner takes no environment, and
-// its /tmp is shared, so a command on the host runs as it is and writes no typed result. A failure of the
-// sandbox, or of the log, fails the node; a context that ended is the context's error.
+// otherwise. In a sandbox, a run with a design input names its hash to the command (DesignEnv). A typed check
+// (spec.Typed) is typed in a sandbox only: the host runner takes no environment, and its /tmp is shared, so a
+// command on the host runs as it is and writes no typed result. A failure of the sandbox, or of the log, fails
+// the node; a context that ended is the context's error.
 func runCheck(ctx context.Context, r *run.Run, node, repo, dir string, spec checks.Spec, logPath string) (checks.Result, error) {
 	runner, err := r.Runner(ctx, repo)
 	if err != nil {
 		return checks.Result{}, sandboxStart(err)
 	}
-	if runner == nil {
+	switch {
+	case runner == nil:
 		runner, spec.Typed = hostRunner{r: r, node: node, dir: dir}, false
+	case r.State.DesignSHA256 != "":
+		runner = designRunner{runner, r.State.DesignSHA256}
 	}
 	return runOn(ctx, runner, spec, logPath)
 }

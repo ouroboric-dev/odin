@@ -56,6 +56,15 @@ func TestLoadTakesAWholeInputAndHashesItsFiles(t *testing.T) {
 	}
 }
 
+// The hash is a contract with the realms' design-copy checks (spec §9.5), which compute it over a leaf's design/:
+// sha256 over every file, in the byte order of the paths, as path, NUL, length, NUL, bytes.
+func TestTheHashOfADesignInputIsTheOneTheRealmsCompute(t *testing.T) {
+	const want = "4c9054503606a7308bf75641824adc6f57948e85e87a7693a8795e5d6edf8a03"
+	if in, err := Load(fixture(t)); err != nil || in.SHA256 != want {
+		t.Errorf("Load() = %v (%v), want the hash %s", in, err, want)
+	}
+}
+
 func TestLoadRefusesWhatBreaksTheTokenContractAndNamesIt(t *testing.T) {
 	cases := map[string]struct {
 		damage func(t *testing.T, dir string)
