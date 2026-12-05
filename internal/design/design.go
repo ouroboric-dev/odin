@@ -4,6 +4,7 @@
 package design
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -215,6 +216,25 @@ func check(files map[string][]byte) []string {
 		add("tokens.json: target is missing")
 	}
 	return problems
+}
+
+// File is the bytes of the input's file at the slash path name, and whether the input holds it.
+func (in *Input) File(name string) ([]byte, bool) {
+	b, ok := in.files[name]
+	return bytes.Clone(b), ok
+}
+
+// Files lists the slash paths of the input's files, in order.
+func (in *Input) Files() []string { return slices.Sorted(maps.Keys(in.files)) }
+
+// FontFiles lists the files fonts.css loads, in order, each once.
+func (in *Input) FontFiles() []string {
+	var out []string
+	for _, m := range cssURL.FindAllStringSubmatch(string(in.files["fonts.css"]), -1) {
+		out = append(out, path.Clean(m[1]))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Write makes the folder rel of root hold exactly the input's files. What was at rel goes first: a folder with

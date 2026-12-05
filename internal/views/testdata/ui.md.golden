@@ -1,0 +1,59 @@
+---
+title: "Gallery UI design"
+status: draft
+date: 2026-10-24
+related: []
+---
+
+## Summary
+
+A family sees its galleries.
+
+## Screens
+
+### Screen: Home (home)
+
+- Prototype: [ui/home.html](ui/home.html)
+- Base components: card
+- The product's own components: photo-grid
+
+Lists the galleries.
+
+Layout:
+
+A grid.
+
+Sections:
+
+- Grid: One tile per gallery.
+
+### Screen: Viewer (viewer)
+
+- Prototype: [ui/viewer.html](ui/viewer.html)
+- Base components: image
+- The product's own components: none
+
+Shows one photo.
+
+Layout:
+
+Centred.
+
+Sections:
+
+- Photo: The photo.
+
+## Flows
+
+- home to viewer: Press a photo.
+
+## Product components
+
+### Component: photo-grid
+
+The photos.
+
+| Part | State | Tokens | Layout |
+| --- | --- | --- | --- |
+| root | base | gap: --space-2 | display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)) |
+| tile | hover | box-shadow: --shadow-card |  |

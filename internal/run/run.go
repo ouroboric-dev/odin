@@ -373,6 +373,14 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 			return fmt.Errorf("%s: node %s: Odin checks that the spec cites every owner decision, and sends it back with the ids it misses, "+
 				"so %s must declare the inputs decisions and refusal", graphPath, n.ID, n.ID)
 		}
+		if slices.Contains(n.Input, schema.SourceDesignInput) && (n.Kind != schema.KindAgent || !n.Scratch) ||
+			slices.ContainsFunc(n.Reviewers, func(rv schema.Reviewer) bool { return slices.Contains(rv.Input, schema.SourceDesignInput) }) {
+			return fmt.Errorf("%s: node %s: design_input is a scratch agent's input; a session in a UI leaf reads the leaf's own copy at design/", graphPath, n.ID)
+		}
+		if schema.Contract(n.Output) == schema.ContractUI && (n.Kind != schema.KindAgent || !n.Scratch || !slices.Contains(n.Input, schema.SourceDesignInput)) {
+			return fmt.Errorf("%s: node %s: Odin checks a UI design against the run's design input, so %s must be a scratch agent that declares the input design_input",
+				graphPath, n.ID, n.ID)
+		}
 		if n.Kind == schema.KindLoop {
 			if !slices.Contains(n.Input, schema.SourceRejection) {
 				return fmt.Errorf("%s: node %s: a loop must declare rejection: a person's rejection of its escalation is sent to its implementer", graphPath, n.ID)

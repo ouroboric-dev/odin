@@ -1,5 +1,5 @@
 // Package views renders the documents people read from the typed outputs of the stages (change typed-boundaries,
-// design §2: Markdown is a view): the design, the spec, the plan and its tasks, and the reuse review. Nothing reads
+// design §2: Markdown is a view): the design, the spec, the plan and its tasks, the reuse review and the UI design. Nothing reads
 // a view back. Every field goes through the one escaping rule of prompts and views (mdsafe), so a field reads as
 // its text and never as a heading, front matter or a fence of its own.
 package views
@@ -38,6 +38,7 @@ var pages = map[schema.Contract]struct {
 	schema.ContractSpec:        {"spec.md.tmpl", reflect.TypeFor[schema.Spec]()},
 	schema.ContractPlan:        {"plan.md.tmpl", reflect.TypeFor[schema.Plan]()},
 	schema.ContractReuseReview: {"reuse-review.md.tmpl", reflect.TypeFor[schema.ReuseReview]()},
+	schema.ContractUI:          {"ui.md.tmpl", reflect.TypeFor[schema.UI]()},
 }
 
 // Has reports whether contract c has a view: a publish node publishes only an output that has one.
@@ -80,6 +81,8 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"after":   mdsafe.After,
 	"list":    list,
 	"deps":    deps,
+	"styles":  styles,
+	"layout":  layout,
 }).ParseFS(files, "*.md.tmpl"))
 
 func execute(name string, f Front, doc any) ([]byte, error) {
@@ -135,6 +138,24 @@ func decided(d schema.Decided) string {
 		s += "\n(Owner decisions: " + list(d.Cites) + ")"
 	}
 	return mdsafe.Item(s, 2)
+}
+
+// styles is the styles of a recipe's rule as one text: each property with its tokens.
+func styles(s []schema.TokenStyle) string {
+	out := make([]string, len(s))
+	for i, x := range s {
+		out[i] = x.Property + ": " + strings.Join(x.Tokens, " ")
+	}
+	return strings.Join(out, "; ")
+}
+
+// layout is the layout of a recipe's rule as one text.
+func layout(l []schema.Layout) string {
+	out := make([]string, len(l))
+	for i, x := range l {
+		out[i] = x.Property + ": " + x.Value
+	}
+	return strings.Join(out, "; ")
 }
 
 // list is texts as one line, separated by commas.

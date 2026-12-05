@@ -17,11 +17,14 @@ import (
 // sessionSpec says what one agent session is. key names its ledger lines, its transcripts and its
 // script: a node's id, or the session key of a loop's reviewer.
 type sessionSpec struct {
-	key       string
-	role      string
-	repo      string
-	text      string          // the whole prompt
-	output    schema.Contract // the contract of the document the session hands back; empty for none
+	key    string
+	role   string
+	repo   string
+	text   string          // the whole prompt
+	output schema.Contract // the contract of the document the session hands back; empty for none
+	// verify, when set, holds an output that is valid for its contract to what only this run knows; what it refuses
+	// is asked for once more, as an output that breaks its contract is.
+	verify    func(raw []byte) error
 	readOnly  bool
 	before    string // a read-only session's snapshot of the leaf before it ran
 	maxTurns  int

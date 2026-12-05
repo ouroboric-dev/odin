@@ -67,6 +67,11 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 		return dateOf(r.Setup) + "\n", nil
 	case schema.SourceRecord:
 		return recordBody(r, who)
+	case schema.SourceDesignInput:
+		if r.Setup.Design == nil {
+			return "", missingInput(who, name)
+		}
+		return designInputBody(r)
 	case schema.SourceChange, schema.SourceOpenFindings, schema.SourceCheckResults:
 		v, ok := extra[name]
 		switch {
@@ -76,6 +81,9 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 			return none, nil
 		}
 		return withNewline(v), nil
+	}
+	if skipped(r, name) {
+		return "None: " + noUIRealm + ", so there is none.\n", nil
 	}
 	c, v, err := keptInput(r, name)
 	if err != nil {
@@ -154,6 +162,8 @@ func keptInput(r *run.Run, node string) (schema.Contract, any, error) {
 		v, err = loadOutput[schema.Implement](r, node)
 	case schema.ContractRetro:
 		v, err = loadOutput[schema.Retro](r, node)
+	case schema.ContractUI:
+		v, err = uiForPrompt(r, node)
 	case schema.ContractCheck:
 		v, err = loadOutput[schema.CheckResult](r, node)
 	case schema.ContractDecisions:

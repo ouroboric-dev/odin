@@ -50,6 +50,9 @@ func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
 	// design-conformance verdict from there (spec §4.6).
 	sp := sessionSpec{key: n.ID, role: n.Role, text: text, output: schema.Contract(n.Output), maxTurns: n.MaxTurns, maxTokens: n.MaxTokens,
 		timeout: time.Duration(n.Timeout), scratch: dir, reseed: reseed}
+	if sp.output == schema.ContractUI {
+		sp.verify = verifyUI(r)
+	}
 	res, ev, err := sessionForOutput(ctx, r, sp)
 	if err != nil {
 		return nodeError(err)
@@ -62,7 +65,8 @@ func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
 	return nil
 }
 
-// seedScratch makes the workspace of node n anew: an empty out/. Nothing of the project is copied in, not even
+// seedScratch makes the workspace of node n anew: an empty out/, and, for a node that declares the design input, a
+// copy of the run's design input in design/. Nothing of the project is copied in, not even
 // the output of a node it reviews: a node's inputs are typed, and reach its prompt (change typed-boundaries); the
 // ones over the bound are written by promptFor, after this. Everything in Odin's own folder is replaced; nothing
 // outside it is touched. The folder itself stays, emptied in place: the scratch sandbox mounts it and stays up
@@ -73,7 +77,13 @@ func seedScratch(r *run.Run, n schema.Node) error {
 	if err := emptyDir(dir); err != nil {
 		return err
 	}
-	return os.MkdirAll(filepath.Join(dir, "out"), 0o755)
+	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o755); err != nil {
+		return err
+	}
+	if in := r.Setup.Design; in != nil && slices.Contains(sessionInputs(n, nil), schema.SourceDesignInput) {
+		return in.Write(dir, designFolder)
+	}
+	return nil
 }
 
 // emptyDir removes everything in dir and keeps dir, so a mount of it stays valid. A dir that is not

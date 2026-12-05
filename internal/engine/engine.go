@@ -122,6 +122,10 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		var err error
 		switch n.Kind {
 		case schema.KindAgent:
+			var runs bool
+			if runs, err = meetsCondition(r, n); !runs || err != nil {
+				break
+			}
 			if n.Scratch {
 				err = runScratch(ctx, r, n)
 			} else {

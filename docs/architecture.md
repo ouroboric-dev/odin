@@ -81,6 +81,19 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the stack every session shares, never on a realm's stack; the model APIs of their adapters are their
   only egress. A loop's implementers and reviewers are no scratch sessions: they run in the leaf's
   sandbox, on the realm's stack.
+- Runs the UI design stage (change product-ui-from-design-system, spec §4.2). A scratch agent with `when: ui-realm`
+  runs only when the spec among its inputs names a leaf whose realm declares `leaf.ui`; otherwise it is recorded as
+  skipped, a publish of it is skipped too, and a session that reads it is told there is none. A UI leaf in a run with
+  no design input stops there, before the session. A session that declares `design_input` (scratch only) gets a copy
+  of the run's design input in `design/` of its workspace, and its prompt names the tokens, classes, pictures and
+  component variants a design may use. An `ygg.ui/v1` answer is held to the input (`internal/uipage`): every token a
+  recipe names is set by `tokens.css`, and each prototype body is well-formed XHTML of listed elements and
+  attributes, with the classes of `reference/components.css`, the design's recipes, links to its own screens and the
+  listed pictures only. What it refuses is asked for once more, as an invalid output is. Publishing writes
+  `2-engineering/ui/<date>-<slug>/`: `ui.json`, `ui.md`, and `ui/` with one page for each screen, which Odin writes
+  around the body, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
+  `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). A later session reads
+  the design with each prototype named by its page in place of its markup.
 - Repeats a task shape for every ready task (`foreach`), in the leaf and the realm of the task. A
   merge gate or pointer move that refuses the work's checks sends it back into the loop that made it
   (`back_to`, a few times). An unattended run gives up a task whose loop gave up, keeps its work on a
