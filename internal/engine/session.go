@@ -37,6 +37,8 @@ type sessionSpec struct {
 	// repair says the session asks again for the answer of the session before it, which did the work: a try that
 	// fails for a reason that is not the agent's is retried on that work, which is not set aside.
 	repair bool
+	// note, when set, is the note of the node_started line of each try: what the session is given that the ledger names.
+	note string
 	// started, when set, runs once, when the first try starts: after the meter let it, so a stop for
 	// a cap or a quota before the session logs nothing that says it started (review I5).
 	started func() error
@@ -102,7 +104,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		}
 		ev := gungnir.Event{Node: sp.key, Attempt: attempt, Role: sp.role, Adapter: role.Agent, Model: role.Model}
 		begin := ev
-		begin.Name = gungnir.EventNodeStarted
+		begin.Name, begin.Note = gungnir.EventNodeStarted, sp.note
 		if err := r.Log(begin); err != nil {
 			return stop(err)
 		}

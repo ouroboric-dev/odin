@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -179,6 +180,9 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 			return nil, err
 		}
 	}
+	if err := checkEarlierUI(graphPath, s.Graph.All()); err != nil {
+		return nil, err
+	}
 	if err := checkPublish(graphPath, s.Graph.Nodes, map[string]schema.Node{}); err != nil {
 		return nil, err
 	}
@@ -338,6 +342,28 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 	return nil
 }
 
+// UIDesignFolders are the folders of the project that the publish nodes of a UI design publish into, their to,
+// sorted: each holds its designs under 2-engineering/ui. nodes is every node of a graph.
+func UIDesignFolders(nodes []schema.Node) []string {
+	var out []string
+	for _, n := range nodes {
+		if n.Kind == schema.KindPublish && slices.ContainsFunc(nodes, func(m schema.Node) bool { return m.ID == n.From && schema.Contract(m.Output) == schema.ContractUI }) {
+			out = append(out, path.Clean(n.To))
+		}
+	}
+	return sortedUnique(out)
+}
+
+// checkEarlierUI refuses a graph that declares earlier_ui and publishes no UI design: the folder of that publication
+// is where the record of the earlier designs is (change screen-model, spec §4.2), so there would be none to read.
+func checkEarlierUI(graphPath string, nodes []schema.Node) error {
+	i := slices.IndexFunc(nodes, func(n schema.Node) bool { return slices.Contains(n.Input, schema.SourceEarlierUI) })
+	if i < 0 || len(UIDesignFolders(nodes)) > 0 {
+		return nil
+	}
+	return fmt.Errorf("%s: node %s declares earlier_ui, and no publish node of the graph publishes a UI design (ygg.ui/v1), whose folder says where the earlier designs are", graphPath, nodes[i].ID)
+}
+
 // checkPublish refuses a publish node that could only fail, before anything runs: one whose source declares no
 // output, or one with no view (Odin publishes an output's JSON and the view it renders from it, change
 // typed-boundaries); and one whose source takes no rejection, which it is given when a person approves its run again
@@ -376,6 +402,10 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 		if slices.Contains(n.Input, schema.SourceDesignInput) && (n.Kind != schema.KindAgent || !n.Scratch) ||
 			slices.ContainsFunc(n.Reviewers, func(rv schema.Reviewer) bool { return slices.Contains(rv.Input, schema.SourceDesignInput) }) {
 			return fmt.Errorf("%s: node %s: design_input is a scratch agent's input; a session in a UI leaf reads the leaf's own copy at design/", graphPath, n.ID)
+		}
+		if slices.Contains(n.Input, schema.SourceEarlierUI) && (n.Kind != schema.KindAgent || !n.Scratch) ||
+			slices.ContainsFunc(n.Reviewers, func(rv schema.Reviewer) bool { return slices.Contains(rv.Input, schema.SourceEarlierUI) }) {
+			return fmt.Errorf("%s: node %s: earlier_ui is a scratch agent's input", graphPath, n.ID)
 		}
 		if schema.Contract(n.Output) == schema.ContractUI && (n.Kind != schema.KindAgent || !n.Scratch || !slices.Contains(n.Input, schema.SourceDesignInput)) {
 			return fmt.Errorf("%s: node %s: Odin checks a UI design against the run's design input, so %s must be a scratch agent that declares the input design_input",
