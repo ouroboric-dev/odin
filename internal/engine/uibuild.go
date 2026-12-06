@@ -30,6 +30,9 @@ const noUILeaf = "None: this leaf's realm has no user interface, so there is no 
 func sessionInput(r *run.Run, n schema.Node, who, name string, extra map[string]string, files *inputFolder) (string, error) {
 	switch name {
 	case schema.SourceEarlierUI:
+		if schema.Contract(n.Output) == schema.ContractUIScreen {
+			return screenEarlierBody(r, n, who, extra, files)
+		}
 		return earlierBody(r, files)
 	case schema.SourceScreens:
 		return screensBody(r, n, who, extra, files)
@@ -178,4 +181,28 @@ func (f *inputFolder) writeFolder(name string, docs []document) (string, error) 
 		}
 	}
 	return at, nil
+}
+
+// screenEarlierBody is the earlier_ui section of a screen session (change ui-design-per-screen): the caller names
+// the screen in extra, and the screen must be one of the outline the session declares. The session is shown the
+// earlier screen of its id and the recipes of the outline's components only.
+func screenEarlierBody(r *run.Run, n schema.Node, who string, extra map[string]string, files *inputFolder) (string, error) {
+	id := extra[extraScreen]
+	if id == "" {
+		return "", &nodeFailure{fmt.Errorf("node %s designs one screen, and nothing says which", who)}
+	}
+	for _, in := range n.Input {
+		if ref, kept := r.State.Outputs[in]; !kept || schema.Contract(ref.Contract) != schema.ContractUIOutline {
+			continue
+		}
+		o, err := loadOutput[schema.UIOutline](r, in)
+		if err != nil {
+			return "", &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, in, err)}
+		}
+		if !slices.ContainsFunc(o.Screens, func(s schema.OutlineScreen) bool { return s.ID == id }) {
+			return "", &nodeFailure{fmt.Errorf("node %s designs the screen %s, which the outline %s does not hold", who, id, in)}
+		}
+		return earlierScreenBody(r, files, o, id)
+	}
+	return "", &nodeFailure{fmt.Errorf("node %s designs one screen, and no outline of this run is among its inputs", who)}
 }
