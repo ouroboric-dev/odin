@@ -149,6 +149,7 @@ func twoRealms() []realmFiles {
 }
 
 func TestANodeReadsItsPromptAndRunsItsChecksFromItsOwnRealm(t *testing.T) {
+	t.Parallel()
 	r := startRealms(t, realmsSetup{realms: twoRealms(), leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"},
 		nodes:  "  - { id: web-build, kind: agent, role: implementer, prompt: p.md, repo: repos/web, input: [rejection], output: ygg.implement/v1 }\n  - { id: api-touch, kind: exec, run: [echo, api], repo: repos/api }\n",
 		script: "steps:\n  api-build:\n    - result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n  web-build:\n    - result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n"})
@@ -186,6 +187,7 @@ func TestANodeReadsItsPromptAndRunsItsChecksFromItsOwnRealm(t *testing.T) {
 // realm has no acceptance check still runs the check of the realm that has it. The realm is now the leaf realm
 // that defines the check; no realm leads a run any more.
 func TestAPointersAcceptanceChecksAreTheRealmsThatDefineThemEvenInALeafOfAnotherRealm(t *testing.T) {
+	t.Parallel()
 	realms := twoRealms()
 	realms[0].pack += "  accept: [sh, -c, \"echo midgard > accepted-by.txt\"]\n"
 	r := startRealms(t, realmsSetup{realms: realms, leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"},
@@ -206,6 +208,7 @@ func TestAPointersAcceptanceChecksAreTheRealmsThatDefineThemEvenInALeafOfAnother
 }
 
 func TestACheckTheRealmDoesNotDefineIsAnErrorNotAPanic(t *testing.T) {
+	t.Parallel()
 	r := startRealms(t, realmsSetup{realms: twoRealms(), leaves: map[string]string{"repos/api": "helheim-go"},
 		nodes: "  - { id: api-touch, kind: exec, run: [echo, api], repo: repos/api }\n", script: "steps: {}\n"})
 	n := schema.Node{ID: "land", Kind: schema.KindMerge, Repo: "repos/api", Realm: "helheim-go", Checks: []string{"nope"}}

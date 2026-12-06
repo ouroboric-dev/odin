@@ -16,6 +16,7 @@ import (
 )
 
 func TestRecordJSONValidates(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	code, out, errOut := ygg(t, "record", id, "--project", dir)
@@ -75,6 +76,7 @@ func TestRecordJSONValidates(t *testing.T) {
 // A run that another ygg process is advancing gets its record printed, not written: that process writes record.json
 // when it stops, and a write here could land between its rebuild and its rename.
 func TestTheRecordOfARunInUseIsPrintedNotWritten(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	runDir := run.Dir(dir, id)
@@ -107,6 +109,7 @@ func TestTheRecordOfARunInUseIsPrintedNotWritten(t *testing.T) {
 }
 
 func TestRecordTakesOneRun(t *testing.T) {
+	t.Parallel()
 	dir, _ := project(t, "script.yaml", "")
 	for name, args := range map[string][]string{
 		"a range":     {"record", "20261015-090000-a1b2c3..20261015-090000-a1b2c4", "--project", dir},
@@ -176,6 +179,7 @@ func sha(b []byte) string {
 // The record's prompt hashes are what the run loaded, kept in run.json when it started: a prompt edited after the
 // run, and not committed, does not change them. A new run on the edited prompt records its new hash.
 func TestTheRecordHoldsThePromptsTheRunUsed(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	graph := filepath.Join(t.TempDir(), "toy")
 	if err := os.CopyFS(graph, os.DirFS(toyRealm(t))); err != nil {
@@ -212,6 +216,7 @@ func TestTheRecordHoldsThePromptsTheRunUsed(t *testing.T) {
 
 // Two runs on the same files have the same setup, field by field.
 func TestTwoRunsOnTheSameFilesRecordTheSameSetup(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	first, _ := walk(t, dir, config)
 	second := anotherRun(t, dir, config)

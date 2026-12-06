@@ -20,6 +20,7 @@ const specAndReviewScript = "steps:\n  spec:\n    - actions: [ { write: { path: 
 // A scratch reviewer reads the typed output of the node it reviews in its prompt: reviews: counts as an input
 // (ruling R12), and nothing of that node's out/ is copied into its workspace.
 func TestAScratchReviewerGetsTheOutputOfTheAgentItReviewsAsItsInput(t *testing.T) {
+	t.Parallel()
 	r, _ := startSandboxedWith(t, specAndReview, specAndReviewScript, run.Hooks{})
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusDone {
@@ -43,6 +44,7 @@ func TestAScratchReviewerGetsTheOutputOfTheAgentItReviewsAsItsInput(t *testing.T
 // What the reviewed node left in its out/, a symlink too, never reaches the reviewer's workspace: nothing is
 // copied there (publish refuses the link when out/ leaves the workspace).
 func TestNothingOfTheReviewedOutputReachesTheReviewersWorkspace(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  spec:\n    - actions:\n        - write: { path: out/docs/spec.md, content: \"# The spec\\n\" }\n        - run: { argv: [ln, -s, /etc/passwd, out/docs/link.md] }\n" +
 		"      result: { status: ok, summary: wrote the spec, output: '{\"summary\": \"done\"}' }\n  conformance:\n    - result: { status: ok, summary: read it, output: '{\"deviation\": false}' }\n"
 	r, _ := startSandboxedWith(t, specAndReview, script, run.Hooks{})

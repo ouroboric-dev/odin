@@ -100,6 +100,7 @@ const okScript = `steps:
 `
 
 func TestAgentAndExecNodesRunInOrder(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n  - { id: check, kind: exec, run: [grep, -q, done, out.txt], repo: repos/app }\n", okScript)
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusDone {
@@ -119,6 +120,7 @@ func TestAgentAndExecNodesRunInOrder(t *testing.T) {
 }
 
 func TestAFailedNodeStopsTheRunAndResumeRerunsIt(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - result: { status: failed, summary: tests fail }\n    - result: { status: ok, summary: fixed, output: '{\"summary\": \"done\"}' }\n"
 	r := start(t, "key-points", "", "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n", script)
 	out, err := Advance(context.Background(), r)
@@ -134,6 +136,7 @@ func TestAFailedNodeStopsTheRunAndResumeRerunsIt(t *testing.T) {
 }
 
 func TestAMalformedAgentResultIsAFailureNotAPass(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - result: { status: ok, usage: { turns: -1 }, output: '{\"summary\": \"done\"}' }\n"
 	r := start(t, "key-points", "", "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n", script)
 	out, err := Advance(context.Background(), r)
@@ -142,6 +145,8 @@ func TestAMalformedAgentResultIsAFailureNotAPass(t *testing.T) {
 	}
 }
 
+// serial: sets the operator credentials in the process environment.
+// serial: changes the process environment or folder.
 func TestExecGetsNoCredentialsFromTheOperator(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "operator-token")
 	t.Setenv("ANTHROPIC_API_KEY", "operator-key")
@@ -164,6 +169,7 @@ func TestExecGetsNoCredentialsFromTheOperator(t *testing.T) {
 }
 
 func TestAnExecTimeoutKillsTheProcessGroup(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "",
 		"  - { id: slow, kind: exec, run: [sh, -c, \"sleep 30 & echo $! > child.pid; wait\"], timeout: 300ms, repo: repos/app }\n", "steps: {}\n")
 	began := time.Now()
@@ -199,6 +205,7 @@ func must(b []byte, err error) []byte {
 }
 
 func TestAnInterruptedAgentCountsItsAttempt(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - hang: true\n    - result: { status: ok, summary: done, output: '{\"summary\": \"done\"}' }\n"
 	r := start(t, "key-points", "", "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n", script)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -218,6 +225,7 @@ func TestAnInterruptedAgentCountsItsAttempt(t *testing.T) {
 }
 
 func TestRunJSONRecordsTheRunningExecProcess(t *testing.T) {
+	t.Parallel()
 	// The node waits up to 5s for the record, since the engine saves it just after the node starts.
 	peek := `for i in $(seq 50); do grep -q pgid ../.factory/runs/*/run.json && break; sleep 0.1; done; cat ../../.factory/runs/*/run.json > seen.json`
 	r := start(t, "key-points", "", "  - { id: peek, kind: exec, run: [sh, -c, '"+peek+"'], repo: repos/app }\n", "steps: {}\n")
@@ -237,6 +245,7 @@ func TestRunJSONRecordsTheRunningExecProcess(t *testing.T) {
 }
 
 func TestEveryNodeInALeafEndsWithACheckpoint(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n  - { id: check, kind: exec, run: [grep, -q, done, out.txt], repo: repos/app }\n", okScript)
 	base := r.State.Leaves["repos/app"].Base
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {

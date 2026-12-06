@@ -49,6 +49,7 @@ func withLeaf(t *testing.T, dir, config string) {
 }
 
 func TestDoctorListsAnUnfinishedBump(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	withLeaf(t, dir, config)
 	plantBump(t, dir, bumpID, "")
@@ -63,6 +64,7 @@ func TestDoctorListsAnUnfinishedBump(t *testing.T) {
 }
 
 func TestDoctorAndStatusAreSilentOnABumpThatEnded(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	plantBump(t, dir, bumpID, "", "pass")
 	if _, out, _ := ygg(t, "doctor", "--project", dir, "--config", config); strings.Contains(out, "bump") {
@@ -77,6 +79,7 @@ func TestDoctorAndStatusAreSilentOnABumpThatEnded(t *testing.T) {
 }
 
 func TestDoctorSkipsABumpThatAYggHolds(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	plantBump(t, dir, bumpID, "")
 	release, err := lock.Take(run.RunsLock(dir))
@@ -89,6 +92,7 @@ func TestDoctorSkipsABumpThatAYggHolds(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorStopsTheContainersOfABump(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -112,6 +116,7 @@ func TestDoctorStopsTheContainersOfABump(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorLeavesTheContainersOfARunningBump(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -129,6 +134,7 @@ func TestDoctorLeavesTheContainersOfARunningBump(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestStatusListsAnUnfinishedBumpAndItsContainers(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -161,6 +167,7 @@ func TestStatusListsAnUnfinishedBumpAndItsContainers(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorAndStatusDoNotOfferGitInAProductWhoseGitWasChanged(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -192,6 +199,7 @@ func TestDoctorAndStatusDoNotOfferGitInAProductWhoseGitWasChanged(t *testing.T) 
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorOffersNoGitWhileTheContainersOfABumpAreNotStopped(t *testing.T) {
 	dir, plain := project(t, "script.yaml", "")
 	config := withSandbox(t, plain)

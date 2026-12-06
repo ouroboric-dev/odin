@@ -23,6 +23,7 @@ const acceptanceNodes = buildNodes + "  - { id: merge, kind: merge, repo: repos/
 	"  - { id: move, kind: pointer, repo: repos/app, checks: [unit], acceptance: [accept] }\n"
 
 func TestAcceptanceChecksRunInASandboxThatHoldsASnapshotOfTheProject(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxedPack(t, acceptancePack("[grep, -q, done, repos/app/build.txt]"), acceptanceNodes, buildScript, run.Hooks{})
 	out, err := Advance(bg, r)
 	if err != nil || out.Status != run.StatusDone {
@@ -68,6 +69,7 @@ func TestAcceptanceChecksRunInASandboxThatHoldsASnapshotOfTheProject(t *testing.
 }
 
 func TestAFailingAcceptanceCheckInTheSnapshotRefusesThePointerMove(t *testing.T) {
+	t.Parallel()
 	r, _ := startSandboxedPack(t, acceptancePack("[grep, -q, never-written, repos/app/build.txt]"), acceptanceNodes, buildScript, run.Hooks{})
 	out, err := Advance(bg, r)
 	if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "check accept") {
@@ -81,6 +83,7 @@ func TestAFailingAcceptanceCheckInTheSnapshotRefusesThePointerMove(t *testing.T)
 // What a leaf holds beyond its commit (ignored build output such as node_modules) never reaches the
 // snapshot, so an acceptance check can't depend on it and the snapshot stays small.
 func TestWhatALeafIgnoresIsNotInTheSnapshot(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - actions:\n        - write: { path: build.txt, content: \"done\\n\" }\n        - write: { path: .gitignore, content: \"ignored.txt\\n\" }\n" +
 		"        - write: { path: ignored.txt, content: \"build output\\n\" }\n      result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n"
 	r, _ := startSandboxedPack(t, acceptancePack("[sh, -c, \"test -f repos/app/build.txt && test ! -e repos/app/ignored.txt\"]"), acceptanceNodes, script, run.Hooks{})

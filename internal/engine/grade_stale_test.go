@@ -14,6 +14,7 @@ import (
 // A score.json left by an attempt that died before grade_finished must not outlive a later attempt that
 // is refused or fails: the last grade_* event of the ledger is authoritative.
 func TestAStaleScoreJSONDoesNotSurviveARefusedOrFailedAttempt(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		results string
 		edit    func(k *tasktest.Task)
@@ -42,6 +43,7 @@ func TestAStaleScoreJSONDoesNotSurviveARefusedOrFailedAttempt(t *testing.T) {
 
 // ygg resume opens the run from disk with the hooks: the reopened run must hold a grader and grade.
 func TestAReopenedRunHoldsAGraderAndGrades(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	g.grader.Err = os.ErrDeadlineExceeded
 	if out := g.advance(t); out.Status != run.StatusFailed {

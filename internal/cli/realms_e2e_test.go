@@ -33,7 +33,6 @@ func realmsDir(t *testing.T) string {
 // galleryConfig writes a factory.yaml for the toy realms with the given mode and script file.
 func galleryConfig(t *testing.T, mode, gates, script string) string {
 	t.Helper()
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	abs, err := filepath.Abs(script)
 	if err != nil {
 		t.Fatal(err)
@@ -41,13 +40,14 @@ func galleryConfig(t *testing.T, mode, gates, script string) string {
 	body := "mode: " + mode + "\n" + gates + "roles:\n  planner: { agent: scripted, model: none, script: " + abs + " }\n  implementer: { agent: scripted, model: none, script: " + abs + " }\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + realmsDir(t) + "\ngraphs:\n  dir: " + realmsDir(t) + "\n"
 	p := filepath.Join(t.TempDir(), "factory.yaml")
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
 func TestARunOfTheToyRealmsBuildsAProductFromTwoRealms(t *testing.T) {
+	t.Parallel()
 	dir := treetest.Project(t)
 	cfg := galleryConfig(t, "key-points", "", "../../testdata/realms-scripts/gallery.yaml")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
@@ -137,6 +137,7 @@ func TestARunOfTheToyRealmsBuildsAProductFromTwoRealms(t *testing.T) {
 }
 
 func TestAnUnattendedRunOfTheToyRealmsGivesUpATaskAndExitsFive(t *testing.T) {
+	t.Parallel()
 	dir := treetest.Project(t)
 	script, err := os.ReadFile("../../testdata/realms-scripts/gallery.yaml")
 	if err != nil {
@@ -180,6 +181,7 @@ func TestAnUnattendedRunOfTheToyRealmsGivesUpATaskAndExitsFive(t *testing.T) {
 }
 
 func TestARunWhoseRealmPinsDisagreeIsRefusedAndCreatesNothing(t *testing.T) {
+	t.Parallel()
 	root := treetest.Node{Owner: "ouroboric-dev", Visibility: "private", GraphPin: treetest.Pin{Realm: "midgard-toy", Version: "0.1.0"}, Children: map[string]treetest.Node{
 		"repos/api": {Owner: "ouroboric-dev", Visibility: "private", Leaf: true, Pin: treetest.Pin{Realm: "helheim-toy", Version: "0.9.0"}}}}
 	dir := treetest.Build(t, root)
@@ -204,6 +206,7 @@ func TestARunWhoseRealmPinsDisagreeIsRefusedAndCreatesNothing(t *testing.T) {
 // A realm's implementer prompt may name only the inputs the loop declares; a run that would start with one that
 // names another is refused before anything is created (ruling R66).
 func TestARunWhoseRealmImplementerPromptNamesAnUndeclaredInputIsRefused(t *testing.T) {
+	t.Parallel()
 	store := t.TempDir()
 	if err := os.CopyFS(store, os.DirFS(realmsDir(t))); err != nil {
 		t.Fatal(err)

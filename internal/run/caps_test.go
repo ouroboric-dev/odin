@@ -43,6 +43,7 @@ func writeConfig(t *testing.T, dir, body string) string {
 }
 
 func TestRunRefusesWithoutCompleteCaps(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, config string
 		missing      []string

@@ -12,6 +12,7 @@ import (
 // loop is the realm of the task's leaf. The leaf's realm holds a reviewer prompt of its own, which no
 // session may read.
 func TestPromptsComeFromTheGraphPackAndTheImplementerFromTheLeafsRealm(t *testing.T) {
+	t.Parallel()
 	graph := realmFiles{name: "graph-toy", version: "0.1.0", files: map[string]string{
 		"prompts/design.md": "GRAPH-PACK design.\n", "prompts/reviewer-spec.md": "GRAPH-PACK reviewer.\n", "p.md": "GRAPH-PACK plan.\n"}}
 	leafRealm := recipeRealm("leaf-toy", "0.2.0", "api.txt", "LEAF-REALM implementer.")

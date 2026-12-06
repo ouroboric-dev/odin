@@ -28,6 +28,7 @@ func readyRun(t *testing.T, leaves string) *run.Run {
 }
 
 func TestReadyStopsOnAnUnmetNeed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := readyRun(t, galleryLeaves)
 	out, err := Advance(ctx, r)

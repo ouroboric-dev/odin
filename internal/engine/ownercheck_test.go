@@ -60,6 +60,7 @@ func ownerScript(specs ...string) string {
 const wantRefusal = "the spec does not cite the product owner's decisions logout-on-change: cite each in a decision or a deviation"
 
 func TestTheSpecMustCiteEveryOwnerDecision(t *testing.T) {
+	t.Parallel()
 	// The check itself: the ids that no decision and no deviation cites, in the order the gates gave them.
 	spec, err := schema.Decode[schema.Spec](schema.ContractSpec, []byte(citesFour))
 	if err != nil {
@@ -141,6 +142,7 @@ func TestTheSpecMustCiteEveryOwnerDecision(t *testing.T) {
 // The check sends the spec its refusal, and the spec must see the decisions it is to cite: a spec node that does
 // not declare both could only fail the check, so the run does not start.
 func TestASpecThatCannotSeeTheOwnerDecisionsIsRefusedWhenTheRunStarts(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"[design, rejection, refusal]", "[design, decisions, rejection]"} {
 		nodes := strings.Replace(ownerNodes, "input: [design, decisions, rejection, refusal]", "input: "+input, 1)
 		_, err := run.Start(bg, startOptions(t, setup{nodes: nodes, script: ownerScript(citesFive)}))
@@ -154,6 +156,7 @@ func TestASpecThatCannotSeeTheOwnerDecisionsIsRefusedWhenTheRunStarts(t *testing
 // A spec that a person rejected and that the check then sends back keeps the person's reason on the run after: the
 // reason goes only once the check passes (review I1). Else the third spec would not know why the person rejected it.
 func TestAnOwnerCheckRerunKeepsThePersonsRejection(t *testing.T) {
+	t.Parallel()
 	citesSix := specCiting("password-reset", "storage-cap", "guest-download", "logout-on-change", "two-users", "album-limit")
 	r := start(t, "key-points", "gates:\n  spec: stop\n", ownerNodes, ownerScript(citesFive, citesFive, citesSix))
 	advanceTo(t, r, "design-gate")
@@ -184,6 +187,7 @@ func TestAnOwnerCheckRerunKeepsThePersonsRejection(t *testing.T) {
 // Ruling R46(6): a spec that still misses a decision after it went back, with no gate after it for a person to
 // decide, fails its node.
 func TestASecondMissWithNoGateAfterTheSpecFailsIt(t *testing.T) {
+	t.Parallel()
 	nodes := strings.SplitAfter(ownerNodes, "\n")
 	noGate := strings.Join(nodes[:3], "") // design, design-gate, spec
 	r := start(t, "key-points", "", noGate, ownerScript(citesFour, citesFour))

@@ -26,6 +26,7 @@ func startToyRun(t *testing.T, config string) *Run {
 }
 
 func TestARunWorksInItsProjectsLeaves(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	r, err := Start(ctx, Options{Project: project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
 	if err != nil {
@@ -54,6 +55,7 @@ func TestARunWorksInItsProjectsLeaves(t *testing.T) {
 }
 
 func TestStartRefusesAProjectOutsideTheTree(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	_, err := Start(ctx, Options{Project: outside, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
 	if err == nil || !strings.Contains(err.Error(), "not inside an instance tree") {
@@ -71,6 +73,7 @@ func TestStartRefusesAProjectOutsideTheTree(t *testing.T) {
 }
 
 func TestPrepareRefusesAGraphTheProjectCantRun(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cases := map[string]struct{ nodes, want string }{
 		"a node with no repo":       {"  - { id: a, kind: exec, run: [echo] }\n", "names no repo"},
@@ -101,6 +104,7 @@ func TestPrepareRefusesAGraphTheProjectCantRun(t *testing.T) {
 }
 
 func TestAFailureAfterTheRunStartedIsRecorded(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	nodes, err := tree.Resolve(ctx, project, "repos/app")
 	if err != nil {
@@ -143,6 +147,7 @@ func TestAFailureAfterTheRunStartedIsRecorded(t *testing.T) {
 }
 
 func TestTheRealmCreatesTheLeavesAProjectLacks(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t) // no leaves yet
 	commits, _ := git.Run(ctx, project, "rev-list", "--count", "HEAD")
 	r, err := Start(ctx, Options{Project: project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
@@ -175,6 +180,7 @@ func TestTheRealmCreatesTheLeavesAProjectLacks(t *testing.T) {
 }
 
 func TestOneRunAdvancesAProjectAtATime(t *testing.T) {
+	t.Parallel()
 	r := startToyRun(t, scriptedRoles+fullCaps)
 	defer r.Close()
 	_, err := Start(ctx, Options{Project: r.Project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
@@ -188,6 +194,7 @@ func TestOneRunAdvancesAProjectAtATime(t *testing.T) {
 }
 
 func TestOpenPutsLeavesBackAtTheirCheckpoints(t *testing.T) {
+	t.Parallel()
 	r := startToyRun(t, scriptedRoles+fullCaps)
 	id, project, app := r.State.ID, r.Project, r.RepoDir("repos/app")
 	r.Close()
@@ -227,6 +234,7 @@ func TestOpenPutsLeavesBackAtTheirCheckpoints(t *testing.T) {
 }
 
 func TestAStricterModeSwitchIsAllowed(t *testing.T) {
+	t.Parallel()
 	r := startToyRun(t, "mode: unattended\ngates: { design: auto }\n"+scriptedRoles+fullCaps)
 	id, project := r.State.ID, r.Project
 	r.Close()
@@ -241,6 +249,7 @@ func TestAStricterModeSwitchIsAllowed(t *testing.T) {
 }
 
 func TestRolesFollowAConfigChange(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	project := treetest.Project(t)
 	r, err := Start(ctx, Options{Project: project, Config: writeConfig(t, cfgDir, scriptedRoles+fullCaps), Graph: toy(t)})
@@ -263,6 +272,7 @@ func TestRolesFollowAConfigChange(t *testing.T) {
 // A project MAY hold sub-projects (change project-is-its-own-tree): a run in one finds the root
 // above it, and works in the sub-project's own leaves.
 func TestARunWorksInASubProject(t *testing.T) {
+	t.Parallel()
 	root, sub := treetest.SubProject(t, "repos/app")
 	r, err := Start(ctx, Options{Project: sub, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
 	if err != nil {

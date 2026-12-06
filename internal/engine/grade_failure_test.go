@@ -17,6 +17,7 @@ import (
 )
 
 func TestAReportThatDoesNotMatchTheManifestIsRefusedAsBadManifest(t *testing.T) {
+	t.Parallel()
 	missing := strings.Replace(tasktest.Results(nil), `{"title":"a thing is private","tests":[{"results":[{"status":"passed"}]}]}`, ``, 1)
 	missing = strings.Replace(missing, `},]`, `}]`, 1)
 	extra := strings.TrimSuffix(tasktest.Results(nil), `]}]}`) + `,{"title":"a new thing","tests":[{"results":[{"status":"passed"}]}]}]}]}`
@@ -39,6 +40,7 @@ func TestAReportThatDoesNotMatchTheManifestIsRefusedAsBadManifest(t *testing.T) 
 }
 
 func TestANodeOfAKindTheEngineDoesNotKnowStopsTheRunAsBadManifest(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	nodes := g.r.Setup.Graph.Nodes
 	nodes[len(nodes)-1].Kind = "teleport" // the graph loader rejects this kind, so the test sets it after the load
@@ -55,6 +57,7 @@ func TestANodeOfAKindTheEngineDoesNotKnowStopsTheRunAsBadManifest(t *testing.T) 
 }
 
 func TestAGradingRunThatFailsFailsTheNodeAndAResumeGradesAgain(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	g.grader.Err = errors.New("the grader timed out after 5m0s")
 	out := g.advance(t)
@@ -76,6 +79,7 @@ func TestAGradingRunThatFailsFailsTheNodeAndAResumeGradesAgain(t *testing.T) {
 // Every way a stdout can fail to hold exactly one keyed report is a failed grade: no score, a ledger that
 // ends at grade_started, and a resume that grades again. It is never a score of 0 and never a refusal.
 func TestAStdoutWithoutExactlyOneKeyedReportIsAFailureNotAPass(t *testing.T) {
+	t.Parallel()
 	const other = "ffffffffffffffffffffffffffffffff"
 	report := tasktest.Results(nil)
 	for name, c := range map[string]struct {
@@ -123,6 +127,7 @@ func TestAStdoutWithoutExactlyOneKeyedReportIsAFailureNotAPass(t *testing.T) {
 // The suite shares its container with the app, and a results.json in the logs folder is the app's to forge.
 // Odin does not open it.
 func TestAResultsFileInTheLogsFolderChangesNothing(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(map[string]string{"a thing is private": "failed"}), nil)
 	g.grader.Forged = tasktest.Results(nil) // every scenario passes
 	if out := g.advance(t); out.Status != run.StatusDone {
@@ -141,6 +146,7 @@ func TestAResultsFileInTheLogsFolderChangesNothing(t *testing.T) {
 
 // A line that carries another key is the app's, and it does not stand next to the suite's line.
 func TestALineOfAnotherKeyIsIgnoredBesideTheSuitesLine(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, "", nil)
 	g.grader.Stdout = func(k string) string {
 		return keyedLine("ffffffffffffffffffffffffffffffff", tasktest.Results(nil)) + keyedLine(k, tasktest.Results(map[string]string{"a thing is private": "failed"}))
@@ -156,6 +162,7 @@ func TestALineOfAnotherKeyIsIgnoredBesideTheSuitesLine(t *testing.T) {
 // The key is Odin's and the container's for one attempt: 32 hex characters, new each time, in no file the
 // run keeps but grade.log (the tail of the container's own output, which the suite may have echoed it into).
 func TestEachGradingAttemptHasItsOwnKeyAndTheKeyIsNotInTheLedgerOrTheState(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, "", nil)
 	g.grader.Stdout = func(string) string { return "" }
 	g.advance(t)
@@ -183,6 +190,7 @@ func TestEachGradingAttemptHasItsOwnKeyAndTheKeyIsNotInTheLedgerOrTheState(t *te
 }
 
 func TestARunBuiltFromAnotherBriefThanTheTasksIsRefused(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	// The task moves to a new version after the run began: the file and its hash agree, but not with the run's.
 	brief := tasktest.Brief + "A newer brief.\n"

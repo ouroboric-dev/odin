@@ -14,6 +14,7 @@ import (
 )
 
 func TestYggMetricsPrintsTheFiguresOfARealRunAsTextAndAsJSON(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	code, out, errOut := ygg(t, "metrics", id, "--project", dir)
@@ -74,6 +75,7 @@ func sameTree(t *testing.T, when string, before, after map[string]string) {
 }
 
 func TestYggMetricsRefusesWhatItCannotTrustOrReadAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	path := filepath.Join(run.Dir(dir, id), "ledger.jsonl")
@@ -108,6 +110,7 @@ func TestYggMetricsRefusesWhatItCannotTrustOrReadAndWritesNothing(t *testing.T) 
 
 // A range with a run whose ledger was changed in the middle is refused whole: no figures for the other runs.
 func TestYggMetricsRangeRefusesWholeWhenTheMiddleRunsLedgerWasChanged(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	first, _ := walk(t, dir, config)
 	second := anotherRun(t, dir, config)
@@ -128,6 +131,7 @@ func TestYggMetricsRangeRefusesWholeWhenTheMiddleRunsLedgerWasChanged(t *testing
 }
 
 func TestYggMetricsCompareRefusals(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	other := anotherRun(t, dir, config)
@@ -147,6 +151,7 @@ func TestYggMetricsCompareRefusals(t *testing.T) {
 }
 
 func TestYggMetricsRangeListsEveryRunBetweenTwoIDsAndTotalsThem(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	first, _ := walk(t, dir, config)
 	second := anotherRun(t, dir, config)
@@ -198,6 +203,7 @@ func anotherRun(t *testing.T, dir, config string) string {
 }
 
 func TestYggMetricsCompareOfTwoRealRunsPrintsTheDeltas(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	first, _ := walk(t, dir, config)
 	second := anotherRun(t, dir, config)

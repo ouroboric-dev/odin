@@ -59,6 +59,7 @@ func today(t *testing.T, r *run.Run) gungnir.Usage {
 }
 
 func TestASessionsUsageIsCountedInTheRunAndInTheDaysJournal(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", twoNodes, spendScript)
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -73,6 +74,7 @@ func TestASessionsUsageIsCountedInTheRunAndInTheDaysJournal(t *testing.T) {
 }
 
 func TestAFailedSessionsUsageStillCounts(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - error: timed out half way\n      usage: { in: 500, out: 50, turns: 4 }\n"
 	r := start(t, "key-points", "", twoNodes, script)
 	out, err := Advance(context.Background(), r)
@@ -91,6 +93,7 @@ func TestAFailedSessionsUsageStillCounts(t *testing.T) {
 }
 
 func TestARunThatReachesItsCapStopsAtBudgetCapInEveryModeBeforeTheNextSession(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"key-points", "unattended", "step-by-step"} {
 		r := startWith(t, setup{mode: mode, nodes: twoNodes, script: spendScript, budget: caps(120, 100, 200000, 200)})
 		out, err := Advance(context.Background(), r)
@@ -112,6 +115,7 @@ func TestARunThatReachesItsCapStopsAtBudgetCapInEveryModeBeforeTheNextSession(t 
 }
 
 func TestApprovingBudgetCapDoesNotWaiveTheCapButRaisingItDoes(t *testing.T) {
+	t.Parallel()
 	r := startWith(t, setup{nodes: twoNodes, script: spendScript, budget: caps(120, 100, 200000, 200)})
 	if out, _ := Advance(context.Background(), r); out.Status != run.StatusStopped {
 		t.Fatalf("Advance() = %+v", out)
@@ -143,6 +147,7 @@ func TestApprovingBudgetCapDoesNotWaiveTheCapButRaisingItDoes(t *testing.T) {
 }
 
 func TestThePerDayCapCountsWhatOtherRunsSpent(t *testing.T) {
+	t.Parallel()
 	journal := filepath.Join(t.TempDir(), "spend")
 	j := &budget.Journal{Dir: journal}
 	if err := j.Append(budget.Entry{Run: "20261016-090000-aaaaaa", Project: "/another/project", Node: "x", Usage: gungnir.Usage{InTok: 1990, OutTok: 10, Turns: 5}}); err != nil {
@@ -159,6 +164,7 @@ func TestThePerDayCapCountsWhatOtherRunsSpent(t *testing.T) {
 }
 
 func TestAJournalThatCannotBeReadStopsTheRun(t *testing.T) {
+	t.Parallel()
 	journal := filepath.Join(t.TempDir(), "spend")
 	os.MkdirAll(journal, 0o700)
 	os.WriteFile((&budget.Journal{Dir: journal}).File(time.Now()), []byte("not json\nnot json\n"), 0o600)
@@ -173,6 +179,7 @@ func TestAJournalThatCannotBeReadStopsTheRun(t *testing.T) {
 }
 
 func TestASessionIsGivenOnlyTheTurnsTheCapsStillAllow(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, max_turns: 50, input: [rejection], output: ygg.implement/v1 }\n  - { id: b, kind: agent, role: planner, prompt: p.md, repo: repos/app, max_turns: 2, input: [rejection], output: ygg.implement/v1 }\n  - { id: c, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n"
 	script := "steps:\n  a:\n    - result: { status: ok, usage: { turns: 3 }, output: '{\"summary\": \"done\"}' }\n  b:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n  c:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
 	r := startWith(t, setup{nodes: nodes, script: script, budget: caps(100000, 10, 200000, 200)})
@@ -209,6 +216,7 @@ func TestASessionIsGivenOnlyTheTurnsTheCapsStillAllow(t *testing.T) {
 }
 
 func TestTheLedgerWarnsOnceWhenACapIsEightyPercentUsed(t *testing.T) {
+	t.Parallel()
 	script := `steps:
   a: [ { result: { status: ok, usage: { in: 70, out: 10, turns: 1 }, output: '{"summary": "done"}' } } ]
   b: [ { result: { status: ok, usage: { in: 5, out: 0, turns: 1 }, output: '{"summary": "done"}' } } ]
@@ -244,6 +252,8 @@ func (b journalBreaker) Run(ctx context.Context, t gungnir.Task) (gungnir.Result
 // per-day cap can't be kept. The spend still counts in the run and stays pending in run.json, the
 // leaf is put back to its checkpoint with what the session wrote set aside, and once the journal is
 // fixed, approving runs the node again and the journal gets the first session's spend.
+// serial: sets the state folder in the process environment.
+// serial: changes the process environment or folder.
 func TestASpendTheJournalCannotTakeStopsAtBudgetCapWithTheWorkSetAside(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	journal := filepath.Join(t.TempDir(), "spend")
@@ -315,6 +325,8 @@ func (c countingAgent) Run(ctx context.Context, t gungnir.Task) (gungnir.Result,
 
 // Review M3: another run can spend the day's last turns after the meter let a session start. The
 // session must not then start with no turn bound, which a MaxTurns of 0 would mean.
+// serial: sets the state folder in the process environment.
+// serial: changes the process environment or folder.
 func TestASessionTheCapsLeaveNoTurnsForDoesNotStart(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	r := startWith(t, setup{nodes: twoNodes, script: spendScript, budget: caps(100000, 100, 200000, 5)})
@@ -355,6 +367,7 @@ func (i interrupter) Run(ctx context.Context, t gungnir.Task) (gungnir.Result, e
 // A session that comes back at its turn cap as the run is interrupted is logged as any failed session is: its
 // usage is on its node_failed line, and the ledger adds up to what run.json counts.
 func TestACappedSessionInterruptedAsItEndsIsLogged(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, max_turns: 20, input: [rejection], output: ygg.implement/v1 }\n"
 	script := "steps:\n  a:\n    - result: { status: failed, failure: turn-limit, summary: \"the session reached its turn cap (20 turns) without handing back its output\", " +
 		"usage: { in: 123, out: 4, turns: 20 }, output: 'reading' }\n"
@@ -388,6 +401,7 @@ func TestACappedSessionInterruptedAsItEndsIsLogged(t *testing.T) {
 // A loop's reviewer with max_turns is told its turn budget after its review request, with the turns the caps still
 // allow; the implementer, with no max_turns of its own, is told none.
 func TestALoopReviewerIsToldItsTurnBudgetAfterItsReviewRequest(t *testing.T) {
+	t.Parallel()
 	nodes := strings.Replace(typedLoop, "output: ygg.review/v1 }", "output: ygg.review/v1, max_turns: 12 }", 1)
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, usage: { turns: 95 }, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, report: [] }\n"
@@ -423,6 +437,7 @@ func (c errCapper) Run(context.Context, gungnir.Task) (gungnir.Result, error) {
 
 // A capped session reported as an error and interrupted as it ends is logged with that error, not an empty report.
 func TestACappedSessionErrorInterruptedAsItEndsIsLoggedWithItsError(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, max_turns: 20, input: [rejection], output: ygg.implement/v1 }\n"
 	r := startWith(t, setup{nodes: nodes, script: "steps:\n  a:\n    - result: { status: ok, output: '{\"summary\": \"unused\"}' }\n"})
 	ctx, cancel := context.WithCancel(context.Background())

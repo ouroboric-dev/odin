@@ -8,6 +8,7 @@ import (
 )
 
 func TestRunTakesTheDesignInput(t *testing.T) {
+	t.Parallel()
 	graph := t.TempDir()
 	if err := os.CopyFS(graph, os.DirFS(toyRealm(t))); err != nil {
 		t.Fatal(err)

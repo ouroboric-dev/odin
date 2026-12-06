@@ -67,6 +67,7 @@ func nothingBuiltPastTheUIGate(t *testing.T, r *run.Run) {
 
 // The ui approval point stops in every mode, and nothing past it runs until a person approves (spec §7.1).
 func TestTheUIGateBlocksUntilApproved(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"step-by-step", "key-points", "unattended"} {
 		t.Run(mode, func(t *testing.T) {
 			r := uiGateRun(t, mode, 1)
@@ -98,6 +99,7 @@ func TestTheUIGateBlocksUntilApproved(t *testing.T) {
 }
 
 func TestARunWithNoUIRealmSkipsTheUIGate(t *testing.T) {
+	t.Parallel()
 	realms := galleryRealms()
 	realms[0].files["u.md"] = "Design the interface.\n"
 	r := startRealms(t, realmsSetup{nodes: uiGateNodes, realms: realms, mode: "step-by-step",
@@ -149,6 +151,7 @@ func approvedChoices() uireview.Choices {
 // A saved choice changes ui.md before the plan is made, and the later sessions read it as the owner's decision. Saving
 // approves nothing.
 func TestASavedChoiceReachesUIMD(t *testing.T) {
+	t.Parallel()
 	r := uiGateRun(t, "key-points", 1)
 	ctx := context.Background()
 	project, id := r.Project, r.State.ID
@@ -209,6 +212,7 @@ func TestASavedChoiceReachesUIMD(t *testing.T) {
 // A choice to change a screen sends the design back with the reasons, and the new design goes through the gate again,
 // with no choice saved for it.
 func TestAChangeSendsTheUIDesignBackThroughTheGate(t *testing.T) {
+	t.Parallel()
 	r := uiGateRun(t, "key-points", 2)
 	ctx := context.Background()
 	project, id := r.Project, r.State.ID
@@ -253,6 +257,7 @@ func TestAChangeSendsTheUIDesignBackThroughTheGate(t *testing.T) {
 
 // What stands where a choice is saved before the gate is reached is not the owner's: the gate removes it.
 func TestTheUIGateDropsAChoicePlantedBeforeIt(t *testing.T) {
+	t.Parallel()
 	dir, _ := designFixture(t)
 	realms := uiRealms(true)
 	realms[0].files["u.md"] = "Design the interface.\n"
@@ -273,6 +278,7 @@ func TestTheUIGateDropsAChoicePlantedBeforeIt(t *testing.T) {
 
 // A choice is saved in the run's own gate folder, never through a link.
 func TestAChoiceIsNotSavedThroughALink(t *testing.T) {
+	t.Parallel()
 	r := uiGateRun(t, "key-points", 1)
 	project, id := r.Project, r.State.ID
 	r.Close()
@@ -298,6 +304,7 @@ func TestAChoiceIsNotSavedThroughALink(t *testing.T) {
 
 // The review holds the run's design to what Odin kept: a changed design input or output opens no page.
 func TestAReviewOfAChangedDesignIsRefused(t *testing.T) {
+	t.Parallel()
 	r := uiGateRun(t, "key-points", 1)
 	project, id := r.Project, r.State.ID
 	r.Close()

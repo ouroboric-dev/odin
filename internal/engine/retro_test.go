@@ -96,6 +96,7 @@ func readRecordJSON(t *testing.T, r *run.Run) map[string]any {
 }
 
 func TestTheRetroRunsAfterTheGradeAndSeesTotalsOnly(t *testing.T) {
+	t.Parallel()
 	g := startRetro(t, retroScript, partialResults)
 	// The first grade is refused: the suite's report misses scenarios, and the refusal names them in the ledger.
 	if out := g.advance(t); out.Status != run.StatusFailed {
@@ -212,6 +213,7 @@ func keysOf(m map[string]string) []string {
 }
 
 func TestTheRetroReachesTheRecord(t *testing.T) {
+	t.Parallel()
 	g := startRetro(t, retroScript, tasktest.Results(map[string]string{"a thing is private": "failed"}))
 	if out := g.advance(t); out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v", out)
@@ -239,6 +241,7 @@ func TestTheRetroReachesTheRecord(t *testing.T) {
 }
 
 func TestAFailingRetroFailsTheRunAndTheGradeStaysInTheRecord(t *testing.T) {
+	t.Parallel()
 	bad := "    - result: { status: ok, summary: looked back, output: '{\"went_well\": \"all of it\"}' }\n"
 	g := startRetro(t, gradedScript+"  retro:\n"+bad+bad, tasktest.Results(nil))
 	out := g.advance(t)
@@ -256,6 +259,7 @@ func TestAFailingRetroFailsTheRunAndTheGradeStaysInTheRecord(t *testing.T) {
 }
 
 func TestAFactoryWithoutTheRetrospectiveRoleIsRefused(t *testing.T) {
+	t.Parallel()
 	_, err := startGradedWith(t, gradedRun{nodes: gradedNodes + retroNode, results: tasktest.Results(nil), script: retroScript})
 	if err == nil || !strings.Contains(err.Error(), "node retro uses role retrospective") || !strings.Contains(err.Error(), "doesn't define") {
 		t.Fatalf("run.Start() = %v, want a refusal naming the role retrospective", err)
@@ -264,6 +268,7 @@ func TestAFactoryWithoutTheRetrospectiveRoleIsRefused(t *testing.T) {
 
 // R54: whichever way a run ends, done, failed or stopped at a gate, its folder holds the record.
 func TestEveryWayARunEndsWritesItsRecord(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		nodes  string
 		status run.Status
@@ -290,6 +295,7 @@ func TestEveryWayARunEndsWritesItsRecord(t *testing.T) {
 }
 
 func TestTheTranscriptsCopyStopsAtTheBound(t *testing.T) {
+	t.Parallel()
 	if maxRetroTranscripts != 2000 || maxRetroTranscriptBytes != 64<<20 {
 		t.Errorf("the bounds are %d files and %d bytes, want 2000 and 64 MiB", maxRetroTranscripts, maxRetroTranscriptBytes)
 	}
@@ -365,6 +371,7 @@ func TestTheTranscriptsCopyStopsAtTheBound(t *testing.T) {
 // A judgements.json that can't be read, or a record.json that can't be written, does not stop the retrospective:
 // its view of the record stands without them, and the operator is warned.
 func TestTheRetroRunsWhenTheFullRecordCannotBeWritten(t *testing.T) {
+	t.Parallel()
 	g := startRetro(t, retroScript, tasktest.Results(nil))
 	g.grader.Before = func(sandbox.GradeSpec) {
 		// The judgement breaks its contract (a score of 11), and record.json is a folder no rename replaces.
@@ -396,6 +403,7 @@ func TestTheRetroRunsWhenTheFullRecordCannotBeWritten(t *testing.T) {
 // The record the end of a run writes stands for any written before it: their warnings go when it is written, and
 // one warning is left when it fails, or when it is not tried because Odin itself failed.
 func TestTheEndOfARunLeavesOneRecordWarningAtMost(t *testing.T) {
+	t.Parallel()
 	early := []string{"a sandbox would not stop", recordWarned + "early; ygg record x writes it", recordWarned + "retry; ygg record x writes it"}
 	for name, c := range map[string]struct {
 		tried bool

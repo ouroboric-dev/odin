@@ -21,6 +21,7 @@ func sha(b []byte) string {
 // A run keeps in run.json, when it starts, the hash of every prompt its graph pack gives a session and of every
 // skill it may load: the record's setup is what the run used, whatever happens to the files later.
 func TestRunJSONKeepsTheHashOfEachPromptAndSkill(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	pack := realmWithSkills(t, "plain-language")
@@ -59,6 +60,7 @@ func TestRunJSONKeepsTheHashOfEachPromptAndSkill(t *testing.T) {
 // A session's prompt is read through the run, which keeps the hash of a prompt it had not hashed yet (a realm's,
 // known only when a task's loop expands) and reads nothing outside the pack or realm.
 func TestAPromptIsReadInsideItsPackAndItsHashKept(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: toy(t)})
@@ -87,6 +89,7 @@ func TestAPromptIsReadInsideItsPackAndItsHashKept(t *testing.T) {
 // A prompt whose bytes are not the ones the run kept is refused with what changed (ruling R56); a realm's prompt,
 // kept the first time it is read, is checked on every later read.
 func TestAPromptThatChangedDuringTheRunIsRefused(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	pack := t.TempDir()
@@ -123,6 +126,7 @@ func TestAPromptThatChangedDuringTheRunIsRefused(t *testing.T) {
 
 // A private skill whose files changed during the run is refused when a session loads it (ruling R56).
 func TestASkillThatChangedDuringTheRunIsRefused(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	private := t.TempDir()
 	skill := filepath.Join(private, "house-style", "SKILL.md")

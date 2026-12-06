@@ -37,6 +37,7 @@ func sandboxConfig(t *testing.T, implementer, extra string) string {
 }
 
 func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := sandboxConfig(t, "{ agent: claude-code, model: sonnet }", "")
 	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t)})
@@ -61,6 +62,7 @@ func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
 }
 
 func TestPrepareWithoutASandboxSectionLeavesTheHost(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	s, err := Prepare(ctx, Options{Project: project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
 	if err != nil || s.Sandbox != nil {
@@ -86,6 +88,7 @@ func variant(t *testing.T, file string, change func(string) string) string {
 }
 
 func TestPrepareRefusesWhatWouldRunOutsideTheSandbox(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	script := "{ agent: scripted, model: none, script: " + filepath.Join(toySandbox(t), "script.yaml") + " }"
 	cfg := sandboxConfig(t, script, "")
@@ -138,6 +141,7 @@ func realmWithSkills(t *testing.T, names string) string {
 }
 
 func TestAGraphNamingASkillNobodyVendoredNeverStarts(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	if _, err := Start(ctx, Options{Project: project, Config: cfg, Graph: realmWithSkills(t, "no-such-skill")}); err == nil || !strings.Contains(err.Error(), "skill") {
@@ -149,6 +153,7 @@ func TestAGraphNamingASkillNobodyVendoredNeverStarts(t *testing.T) {
 }
 
 func TestRunJSONRecordsTheSkillSetAndAResumeNeedsTheSameSkills(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	realm := realmWithSkills(t, "plain-language")
@@ -169,6 +174,7 @@ func TestRunJSONRecordsTheSkillSetAndAResumeNeedsTheSameSkills(t *testing.T) {
 }
 
 func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
+	t.Parallel()
 	smoke, err := filepath.Abs("../../testdata/smoke")
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +200,7 @@ func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 // The pack schema refuses a sandbox block with neither stack nor build, so a realm with an empty Stack should
 // never load. If one reaches SandboxFor all the same, its leaf must not start silently on the factory layer.
 func TestALeafWhoseRealmHasASandboxBlockButNoStackIsRefused(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := sandboxConfig(t, "{ agent: claude-code, model: sonnet }", "")
 	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t)})

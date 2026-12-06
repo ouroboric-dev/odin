@@ -60,6 +60,7 @@ func git1(t *testing.T, dir string, args ...string) string {
 }
 
 func TestInitRecordsTheRuntimePin(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	realms := append(galleryRealms(), runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3"))
 	r := initRun(t, runtimeLine("niflheim-local", "0.1.0")+galleryLeaves, realms...)
@@ -149,6 +150,7 @@ func needyRealms() []realmFiles {
 }
 
 func TestInitStopsOnAnUnmetNeedBeforeItCreatesALeaf(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, c := range []struct {
 		name, runtime, need, want string

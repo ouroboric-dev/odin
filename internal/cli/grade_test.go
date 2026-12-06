@@ -89,6 +89,7 @@ func gradedRunOf(t *testing.T, withGrader bool, more string) (dir, config, id st
 	return dir, config, r.State.ID, tk
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestGradeGradesADoneRunAndPrintsTheScore(t *testing.T) {
 	dir, _, id, _ := gradedRun(t, true)
 	log := engineStub(t, tasktest.Results(map[string]string{"a thing is private": "failed"}), "[]")
@@ -126,6 +127,7 @@ func TestGradeGradesADoneRunAndPrintsTheScore(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestGradeRefusesWithExitTwoAndBuildsNothing(t *testing.T) {
 	dir, _, id, tk := gradedRun(t, true)
 	log := engineStub(t, tasktest.Results(nil), "[]")
@@ -155,6 +157,7 @@ func TestGradeRefusesWithExitTwoAndBuildsNothing(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestGradeNeedsADoneRunAndTheGraderSection(t *testing.T) {
 	dir, _, id, _ := gradedRun(t, false)
 	engineStub(t, tasktest.Results(nil), "[]")
@@ -193,6 +196,7 @@ func TestGradeNeedsADoneRunAndTheGraderSection(t *testing.T) {
 
 // A run whose grade node was skipped, as factory.yaml had no grader (ruling R63), is graded by ygg grade once the
 // grader section is there, and refused as before without it.
+// serial: uses a helper that changes the process environment or a package variable.
 func TestGradeGradesARunWhoseGradeWasSkipped(t *testing.T) {
 	dir, config, id, tk := gradedRunOf(t, false, "  - { id: score, kind: grade }\n")
 	engineStub(t, tasktest.Results(nil), "[]")
@@ -209,6 +213,7 @@ func TestGradeGradesARunWhoseGradeWasSkipped(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorLeavesTheGraderContainerOfARunAliveYggHoldsAlone(t *testing.T) {
 	dir, config, id, _ := gradedRun(t, true)
 	log := engineStub(t, tasktest.Results(nil), `[{"Id":"abc123def456abc","State":"running","Labels":{"ygg.grader":"`+id+`"}}]`)
@@ -229,6 +234,7 @@ func TestDoctorLeavesTheGraderContainerOfARunAliveYggHoldsAlone(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorFindsAndRemovesALeftoverGraderContainer(t *testing.T) {
 	dir, config, id, tk := gradedRun(t, true)
 	other := "20200101-000000-aaaaaa"
@@ -252,6 +258,7 @@ func TestDoctorFindsAndRemovesALeftoverGraderContainer(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorChecksTheGraderSectionsFolders(t *testing.T) {
 	dir, config, _, tk := gradedRun(t, true)
 	engineStub(t, tasktest.Results(nil), "[]")
@@ -268,6 +275,7 @@ func TestDoctorChecksTheGraderSectionsFolders(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorWarnsWhenTheGraderRunsWithNoLimit(t *testing.T) {
 	dir, config, _, _ := gradedRun(t, true)
 	engineStub(t, tasktest.Results(nil), "[]")

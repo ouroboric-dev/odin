@@ -179,6 +179,7 @@ func declareUI(t *testing.T, dir string) {
 }
 
 func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
+	t.Parallel()
 	store := t.TempDir()
 	realRealm(t, store, "midgard-react")
 	declareUI(t, filepath.Join(store, "midgard-react"))
@@ -215,13 +216,12 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	if err := os.WriteFile(path, []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	roles := "{ agent: scripted, model: none, script: " + path + " }"
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
 	// No grader section: the graph's grade is skipped, and the retrospective reads a record with no grade (ruling R63).
 	body := "mode: key-points\nroles:\n  planner: " + roles + "\n  implementer: " + roles + "\n  reviewer: " + roles + "\n  retrospective: " + roles + "\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + store + "\ngraphs:\n  dir: " + graphs + "\n"
-	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dir := treetest.Project(t)

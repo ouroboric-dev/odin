@@ -57,6 +57,7 @@ func nodeEvents(t *testing.T, r *run.Run, node string) []string {
 }
 
 func TestAShrinkGuardStopClosesTheAttemptTheLedgerOpened(t *testing.T) {
+	t.Parallel()
 	r := shrunkRun(t)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateShrinkGuard {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -67,6 +68,7 @@ func TestAShrinkGuardStopClosesTheAttemptTheLedgerOpened(t *testing.T) {
 }
 
 func TestAWaiverIsForOneMoveWhateverBecomesOfIt(t *testing.T) {
+	t.Parallel()
 	r := shrunkRun(t)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -91,6 +93,7 @@ func TestAWaiverIsForOneMoveWhateverBecomesOfIt(t *testing.T) {
 }
 
 func TestAMoveThatCommittedBeforeTheRunRecordedItIsLoggedOnTheNextAttempt(t *testing.T) {
+	t.Parallel()
 	nodes := build + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
 		"  - { id: pointer-gate, kind: gate, gate: pointer }\n  - { id: move, kind: pointer, repo: repos/app }\n"
 	r := startPack(t, "key-points", "gates:\n  pointer: stop\n", packChecks, nodes, okScript)

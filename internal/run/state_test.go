@@ -13,6 +13,7 @@ import (
 )
 
 func TestRunIDs(t *testing.T) {
+	t.Parallel()
 	id, err := NewID(time.Date(2026, 10, 15, 14, 22, 33, 0, time.UTC), bytes.NewReader([]byte{0xa1, 0xb2, 0xc3}))
 	if err != nil || id != "20261015-142233-a1b2c3" {
 		t.Errorf("NewID() = %q, %v", id, err)
@@ -28,6 +29,7 @@ func TestRunIDs(t *testing.T) {
 }
 
 func TestStateSaveIsAtomicAndRoundTrips(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := &State{ID: "20261015-142233-a1b2c3", Status: StatusStopped, Mode: gungnir.ModeKeyPoints,
 		Position: 2, Attempts: map[string]int{"design": 1}, Pending: "design-gate",
@@ -52,6 +54,7 @@ func TestStateSaveIsAtomicAndRoundTrips(t *testing.T) {
 }
 
 func TestLoadStateRefusesWhatOdinDidntWrite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for name, body := range map[string]string{
 		"an unknown field": `{"schema":"ygg.run/v1","id":"x","pwned":true}`,
@@ -66,6 +69,7 @@ func TestLoadStateRefusesWhatOdinDidntWrite(t *testing.T) {
 }
 
 func TestLockAllowsOneProcess(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	unlock, err := Lock(dir)
 	if err != nil {

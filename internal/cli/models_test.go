@@ -9,6 +9,7 @@ import (
 )
 
 func TestModelsServerPrintsShellLines(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := ygg(t, "models", "server", "testdata/models/models.yaml")
 	want := "NAME=ygg-models\nNETWORK=ygg-models\nPORT=8089\nHOST_PORT=8088\nWEIGHTS=/abs/weights\nSTATE=/abs/state\n"
 	if code != ExitDone || out != want {
@@ -17,6 +18,7 @@ func TestModelsServerPrintsShellLines(t *testing.T) {
 }
 
 func TestModelsPresetPrintsTheIni(t *testing.T) {
+	t.Parallel()
 	want, err := os.ReadFile("testdata/models/preset.ini")
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +30,7 @@ func TestModelsPresetPrintsTheIni(t *testing.T) {
 }
 
 func TestModelsRefusesABadList(t *testing.T) {
+	t.Parallel()
 	bad := t.TempDir() + "/models.yaml"
 	os.WriteFile(bad, []byte("server: {}\n"), 0o644)
 	for _, sub := range []string{"preset", "server"} {
@@ -41,6 +44,7 @@ func TestModelsRefusesABadList(t *testing.T) {
 }
 
 func TestModelsImagePrintsTheTagAlone(t *testing.T) {
+	t.Parallel()
 	code, out, _ := ygg(t, "models", "image")
 	if code != ExitDone || out != sandbox.ModelsImage()+"\n" {
 		t.Errorf("exit %d, stdout %q", code, out)
@@ -48,6 +52,7 @@ func TestModelsImagePrintsTheTagAlone(t *testing.T) {
 }
 
 func TestModelsImageTakesTheCUDAArchitectureLikeBuild(t *testing.T) {
+	t.Parallel()
 	def := sandbox.ModelsImage() + "\n"
 	for _, arch := range []string{"89", ""} {
 		args := []string{"models", "image"}
@@ -72,6 +77,7 @@ func TestModelsImageTakesTheCUDAArchitectureLikeBuild(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestModelsBuildPrintsTheTag(t *testing.T) {
 	log := stubEngine(t)
 	_, config := project(t, "script.yaml", sandboxExtra)
@@ -90,6 +96,7 @@ func TestModelsBuildPrintsTheTag(t *testing.T) {
 
 // A shell reads the lines unquoted, so a value that is not a plain path is refused with nothing on stdout.
 func TestModelsServerRefusesAPathAShellCouldMisread(t *testing.T) {
+	t.Parallel()
 	list, err := os.ReadFile("testdata/models/models.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +131,7 @@ func TestModelsServerRefusesAPathAShellCouldMisread(t *testing.T) {
 const modelsList = "testdata/models/models.yaml" // weights /abs/weights, state /abs/state
 
 func TestModelsServerWithConfigPrintsEnginePaths(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", sandboxExtra+"  mounts:\n    - { host: /abs, engine: /mnt/wsl/ygg-bind }\n")
 	code, out, errOut := ygg(t, "models", "server", "--config", config, modelsList)
 	want := "NAME=ygg-models\nNETWORK=ygg-models\nPORT=8089\nHOST_PORT=8088\nWEIGHTS=/abs/weights\nSTATE=/abs/state\n" +
@@ -134,6 +142,7 @@ func TestModelsServerWithConfigPrintsEnginePaths(t *testing.T) {
 }
 
 func TestModelsServerWithConfigRefusesAPathNoMountCovers(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", sandboxExtra+"  mounts:\n    - { host: /elsewhere, engine: /mnt/e }\n")
 	code, out, errOut := ygg(t, "models", "server", "--config", config, modelsList)
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, "weights") || !strings.Contains(errOut, "sandbox.mounts") || !strings.Contains(errOut, "/elsewhere") {
@@ -142,6 +151,7 @@ func TestModelsServerWithConfigRefusesAPathNoMountCovers(t *testing.T) {
 }
 
 func TestModelsServerWithConfigRefusesNoSandboxSection(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "")
 	code, out, errOut := ygg(t, "models", "server", "--config", config, modelsList)
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, "sandbox") {
@@ -150,6 +160,7 @@ func TestModelsServerWithConfigRefusesNoSandboxSection(t *testing.T) {
 }
 
 func TestModelsServerWithConfigRefusesAnEnginePathAShellCouldMisread(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", sandboxExtra+"  mounts:\n    - { host: /abs, engine: '/mnt/my bind' }\n")
 	code, out, errOut := ygg(t, "models", "server", "--config", config, modelsList)
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, "weights") {
@@ -158,6 +169,7 @@ func TestModelsServerWithConfigRefusesAnEnginePathAShellCouldMisread(t *testing.
 }
 
 func TestModelsSourcesPrintsOneLinePerFile(t *testing.T) {
+	t.Parallel()
 	list, err := os.ReadFile("testdata/models/models.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -178,6 +190,7 @@ func TestModelsSourcesPrintsOneLinePerFile(t *testing.T) {
 }
 
 func TestModelsSourcesRefusesABadList(t *testing.T) {
+	t.Parallel()
 	bad := t.TempDir() + "/models.yaml"
 	os.WriteFile(bad, []byte("server: {}\n"), 0o644)
 	if code, out, _ := ygg(t, "models", "sources", bad); code != ExitRefused || out != "" {

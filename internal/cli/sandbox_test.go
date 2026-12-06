@@ -87,6 +87,7 @@ func leftoverJSON(run, leaf, project string) string {
 	return `[{"Id":"c1c1c1c1c1c1c1","State":"running","Labels":{"dev.ouroboric.ygg.run":"` + run + `","dev.ouroboric.ygg.leaf":"` + leaf + `","com.docker.compose.project":"` + project + `"}}]`
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorChecksTheEngineAndStopsLeftoverSandboxes(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -111,6 +112,7 @@ func TestDoctorChecksTheEngineAndStopsLeftoverSandboxes(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorLeavesWhatALiveRunOrAnotherProjectOwns(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -157,6 +159,7 @@ func stoppedRun(t *testing.T, dir, plain string) string {
 	return runID(t, dir)
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorRemovesTheEmptyPodsOfRunsNoYggHolds(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -177,6 +180,7 @@ func TestDoctorRemovesTheEmptyPodsOfRunsNoYggHolds(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorLeavesThePodOfALiveRunAndOfAnotherProject(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -200,6 +204,7 @@ func TestDoctorLeavesThePodOfALiveRunAndOfAnotherProject(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorReportsAPodItCannotRemoveAndGoesOn(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -218,6 +223,7 @@ func TestDoctorReportsAPodItCannotRemoveAndGoesOn(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorSaysNothingOfPodsWhenThereAreNone(t *testing.T) {
 	stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
@@ -227,6 +233,7 @@ func TestDoctorSaysNothingOfPodsWhenThereAreNone(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorRefusesARootfulEngine(t *testing.T) {
 	stubSays(t, stubEngine(t), "rootless", "false")
 	dir, plain := project(t, "script.yaml", "")
@@ -237,6 +244,7 @@ func TestDoctorRefusesARootfulEngine(t *testing.T) {
 }
 
 func TestDoctorSaysWhenThereIsNoSandbox(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
 	if !strings.Contains(out, "WARN  sandbox: no sandbox section") {
@@ -244,6 +252,7 @@ func TestDoctorSaysWhenThereIsNoSandbox(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildPullsAndBuilds(t *testing.T) {
 	log := stubEngine(t)
 	_, plain := project(t, "script.yaml", "")
@@ -270,6 +279,7 @@ func TestSandboxBuildPullsAndBuilds(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildAlsoBuildsTheFactoryLayer(t *testing.T) {
 	log := stubEngine(t)
 	_, plain := project(t, "script.yaml", "")
@@ -304,6 +314,7 @@ func TestSandboxBuildAlsoBuildsTheFactoryLayer(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildStopsWhenTheFactoryLayerFailsToBuild(t *testing.T) {
 	log := stubEngine(t)
 	stubSays(t, log, "fail-factory", "yes")
@@ -327,6 +338,7 @@ func TestSandboxBuildStopsWhenTheFactoryLayerFailsToBuild(t *testing.T) {
 
 // The runtime realm names no stack and starts the services the build realms' leaves need: ygg sandbox build --all
 // pulls its service images, which a sandbox never pulls itself, and still lists it as a realm with no stack.
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildPullsTheRuntimesServices(t *testing.T) {
 	log := stubEngine(t)
 	store, config := realmsStore(t)
@@ -364,6 +376,7 @@ func TestSandboxBuildPullsTheRuntimesServices(t *testing.T) {
 }
 
 // A realm with no stack but with provides, named on purpose, gives its service images, as --all does.
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildRealmWithNoStackPullsItsServices(t *testing.T) {
 	log := stubEngine(t)
 	store, config := realmsStore(t)
@@ -386,6 +399,7 @@ func TestSandboxBuildRealmWithNoStackPullsItsServices(t *testing.T) {
 
 // A build realm named with --realm that declares needs says that its providers' images come from the runtime
 // realm, and which command pulls them.
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildRealmWithNeedsSaysWhereTheServicesAre(t *testing.T) {
 	stubEngine(t)
 	store, config := realmsStore(t)

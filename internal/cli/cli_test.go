@@ -24,12 +24,23 @@ func ygg(t *testing.T, args ...string) (int, string, string) {
 	return code, out.String(), errOut.String()
 }
 
+// withJournal names a spend journal of the test's own in the budget: section of a factory.yaml body, so
+// what one test spends never counts against another's day, and no test has to set the process environment.
+func withJournal(t *testing.T, body string) string {
+	t.Helper()
+	return strings.Replace(body, "budget:\n", "budget:\n  journal: "+filepath.Join(t.TempDir(), "spend")+"\n", 1)
+}
+
 // project makes a project umbrella in a fresh instance tree, and a factory.yaml for the toy realm
 // beside it. Its roles use script, a file in testdata/toy; extra is added to the config as is.
 func project(t *testing.T, script, extra string) (dir, config string) {
 	t.Helper()
-	// Each test has a spend journal of its own, so what one spends never counts against another's day.
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	return projectWith(t, script, extra, true)
+}
+
+// projectWith is project; journal says whether the config names a spend journal of the test's own.
+func projectWith(t *testing.T, script, extra string, journal bool) (dir, config string) {
+	t.Helper()
 	toy, err := filepath.Abs("../../testdata/toy")
 	if err != nil {
 		t.Fatal(err)
@@ -42,10 +53,21 @@ func project(t *testing.T, script, extra string) (dir, config string) {
 	if !strings.Contains(extra, "budget:") {
 		body += "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	}
+	if journal {
+		body = withJournal(t, body)
+	}
 	if err := os.WriteFile(config, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir, config
+}
+
+// projectEnvJournal is project for a test that sets the journal itself, in a line it appends to the config:
+// the test's spend journal is the process's state folder, so the test is serial.
+func projectEnvJournal(t *testing.T, script, extra string) (dir, config string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	return projectWith(t, script, extra, false)
 }
 
 func toyRealm(t *testing.T) string {
@@ -65,6 +87,7 @@ func runID(t *testing.T, dir string) string {
 }
 
 func TestUsageErrorsRefuseAndCreateNothing(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	cases := map[string][]string{
 		"no command":            {},
@@ -87,6 +110,7 @@ func TestUsageErrorsRefuseAndCreateNothing(t *testing.T) {
 }
 
 func TestRunStopsAndApproveContinues(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	code, out, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
@@ -116,6 +140,7 @@ func TestRunStopsAndApproveContinues(t *testing.T) {
 // A refused command exits 2 and changes nothing, even when it asks for another mode and the config
 // changed since the last command (decision 10).
 func TestARefusedCommandChangesNothing(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
@@ -160,6 +185,7 @@ func TestARefusedCommandChangesNothing(t *testing.T) {
 // A run that fails after it started is recorded as failed and exits 1, with the resume hint
 // (decision 16); a refused start exits 2.
 func TestAFailedStartExitsOne(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "")
 	dir := treetest.Project(t, "repos/app")
 	if _, err := tree.Resolve(context.Background(), dir, "repos/app"); err != nil {
@@ -178,6 +204,7 @@ func TestAFailedStartExitsOne(t *testing.T) {
 // A project made before the graph pin pins a realm at the top of umbrella.yaml (the realm that led its
 // runs). It is refused with the way to pin a graph, before anything starts (review focus 1).
 func TestARunOnAProjectThatPinsARealmAtTheTopStopsBeforeAnythingStarts(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	f := filepath.Join(dir, "umbrella.yaml")
 	b, err := os.ReadFile(f)
@@ -198,6 +225,7 @@ func TestARunOnAProjectThatPinsARealmAtTheTopStopsBeforeAnythingStarts(t *testin
 
 // --realm is no flag of a run: a leaf's realm is pinned in the project, and --graph names the graph.
 func TestRunWithRealmStopsAndSaysUseGraph(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	for name, args := range map[string][]string{
 		"realm alone":     {"--realm", "toy"},
@@ -219,6 +247,7 @@ func TestRunWithRealmStopsAndSaysUseGraph(t *testing.T) {
 
 // A run that a realm led (schema ygg.run/v2) is refused by resume and by status, with the way on.
 func TestAResumeOfARunLedByARealmExitsTwoWithTheWayOn(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
@@ -250,6 +279,7 @@ func TestAResumeOfARunLedByARealmExitsTwoWithTheWayOn(t *testing.T) {
 // fixture is that shape, written here by hand: status, report and metrics read it, doctor warns, and resume refuses it
 // with the change's message.
 func TestARunFromBeforeTypedBoundariesStaysReadable(t *testing.T) {
+	t.Parallel()
 	dir, config, id, runDir := preTyped(t)
 	file := filepath.Join(runDir, "run.json")
 	b, err := os.ReadFile(file)
@@ -327,6 +357,7 @@ func preTyped(t *testing.T) (dir, config, id, runDir string) {
 // A judgement of a run from before typed boundaries changes nothing in its run.json but the ledger's anchor: the
 // run still reads as one from before typed boundaries, so resume still refuses it and doctor still warns.
 func TestAScoreKeepsARunFromBeforeTypedBoundariesAsItWas(t *testing.T) {
+	t.Parallel()
 	dir, config, id, runDir := preTyped(t)
 	file := filepath.Join(runDir, "run.json")
 	before := map[string]json.RawMessage{}
@@ -410,6 +441,7 @@ func gateDecisions(t *testing.T, runDir string) []run.GateDecisions {
 }
 
 func TestApproveTakesADecisionsFile(t *testing.T) {
+	t.Parallel()
 	dir, id, runDir := stoppedToy(t)
 	good := writeFile(t, "decisions.json", `{"decisions": [{"id": "password-reset", "text": "The reset link goes by email.\nNever by SMS."}, `+
 		`{"id": "storage-cap", "text": "Each family has 10 GB."}]}`)
@@ -474,6 +506,7 @@ func TestApproveTakesADecisionsFile(t *testing.T) {
 }
 
 func TestANoteIsOneDecision(t *testing.T) {
+	t.Parallel()
 	dir, id, runDir := stoppedToy(t)
 	for _, note := range []string{"a\nb", "a\tb", "a\u2028b"} {
 		if code, _, errOut := ygg(t, "approve", id, "design-gate", "--note", note, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "one line") {
@@ -505,6 +538,7 @@ func TestANoteIsOneDecision(t *testing.T) {
 
 // A warning carries its own next step: a record.json that could not be written names ygg record, not ygg doctor.
 func TestAWarningNamesItsOwnNextStep(t *testing.T) {
+	t.Parallel()
 	dir, id, runDir := stoppedToy(t)
 	if err := os.RemoveAll(filepath.Join(runDir, "record.json")); err != nil {
 		t.Fatal(err)

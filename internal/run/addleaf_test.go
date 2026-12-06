@@ -8,6 +8,7 @@ import (
 )
 
 func TestARunTakesALeafTheGraphDoesNotNameWhenAskedAndKeepsItOnResume(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app", "repos/extra")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: toy(t)})
@@ -44,6 +45,7 @@ func TestARunTakesALeafTheGraphDoesNotNameWhenAskedAndKeepsItOnResume(t *testing
 }
 
 func TestAddLeafRefusesWhatIsNotALeafOfTheProject(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	r, err := Start(ctx, Options{Project: project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
 	if err != nil {

@@ -21,6 +21,7 @@ const packChecks = "checks:\n  unit: [test, -f, out.txt]\n  e2e: [test, -f, umbr
 const build = "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n"
 
 func TestAMergeNodeLandsTheBranchThroughTheGate(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "key-points", "", packChecks, build+"  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n", okScript)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -41,6 +42,7 @@ func TestAMergeNodeLandsTheBranchThroughTheGate(t *testing.T) {
 }
 
 func TestAMergeNodeFailsWhenTheChecksFail(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "key-points", "", packChecks, build+"  - { id: merge, kind: merge, repo: repos/app, checks: [broken] }\n", okScript)
 	base := r.State.Leaves["repos/app"].Base
 	out, err := Advance(bg, r)
@@ -54,6 +56,7 @@ func TestAMergeNodeFailsWhenTheChecksFail(t *testing.T) {
 }
 
 func TestAPointerNodeMovesTheProjectsPointer(t *testing.T) {
+	t.Parallel()
 	nodes := build + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
 		"  - { id: move, kind: pointer, repo: repos/app, checks: [unit], acceptance: [e2e] }\n"
 	r := startPack(t, "key-points", "", packChecks, nodes, okScript)
@@ -71,6 +74,7 @@ func TestAPointerNodeMovesTheProjectsPointer(t *testing.T) {
 }
 
 func TestAShrunkGeneratedFileStopsAtTheShrinkGuard(t *testing.T) {
+	t.Parallel()
 	nodes := build + "  - { id: index, kind: exec, run: [sh, -c, \"echo '| one |' > INDEX.md\"], repo: . }\n" +
 		"  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
 		"  - { id: move, kind: pointer, repo: repos/app, generated: [INDEX.md] }\n"
@@ -105,6 +109,7 @@ func TestAShrunkGeneratedFileStopsAtTheShrinkGuard(t *testing.T) {
 }
 
 func TestAPlantedRepositoryStopsAtPolicyViolation(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - actions:\n        - write: { path: vendor/x/.git/HEAD, content: \"ref: refs/heads/main\\n\" }\n" +
 		"        - write: { path: vendor/x/.git/objects/.keep, content: \"\" }\n        - write: { path: vendor/x/.git/refs/heads/.keep, content: \"\" }\n" +
 		"      result: { status: ok, summary: planted a repo, output: '{\"summary\": \"done\"}' }\n" +
@@ -145,6 +150,7 @@ func TestAPlantedRepositoryStopsAtPolicyViolation(t *testing.T) {
 // in the parent never reads that file, and the rewrite stops the run at policy-violation before
 // anything lands; the pointer stays where it was.
 func TestALeafCheckThatRewritesGitStopsTheRun(t *testing.T) {
+	t.Parallel()
 	nodes := build + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
 		"  - { id: move, kind: pointer, repo: repos/app, checks: [rewrite] }\n"
 	r := startPack(t, "unattended", "", packChecks+"  rewrite: [sh, -c, \"echo 'gitdir: /nonexistent' > .git\"]\n", nodes, okScript)
@@ -159,6 +165,7 @@ func TestALeafCheckThatRewritesGitStopsTheRun(t *testing.T) {
 }
 
 func TestAJudgedCommitThatMainMovedAwayFromSaysWhatTheOperatorCanDo(t *testing.T) {
+	t.Parallel()
 	nodes := build + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
 		"  - { id: move, kind: pointer, repo: repos/app, checks: [unit], acceptance: [e2e] }\n"
 	r := startPack(t, "key-points", "", packChecks, nodes, okScript)

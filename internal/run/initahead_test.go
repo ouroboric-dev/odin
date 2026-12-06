@@ -7,6 +7,7 @@ import (
 )
 
 func TestAnInitNodeIsAheadOnlyAtOrAfterTheRunsPosition(t *testing.T) {
+	t.Parallel()
 	s := &Setup{Graph: &schema.Graph{Nodes: []schema.Node{
 		{ID: "a", Kind: schema.KindGate}, {ID: "leaves", Kind: schema.KindInit}, {ID: "b", Kind: schema.KindGate}}}}
 	cases := []struct {

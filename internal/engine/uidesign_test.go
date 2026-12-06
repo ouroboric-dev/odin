@@ -85,6 +85,7 @@ func uiDesignRun(t *testing.T, ui bool, designDir, script string) *run.Run {
 }
 
 func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
+	t.Parallel()
 	dir, in := designFixture(t)
 	r := uiDesignRun(t, true, dir, "steps:\n"+step("spec", uiSpec(t))+step("ui-design", scriptOutput(t, schema.ContractUI, galleryUI()))+step("plan", "'"+planDone+"'"))
 	ctx := context.Background()
@@ -153,6 +154,7 @@ func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
 
 // The stage runs only when the spec names a leaf of a UI realm (spec §4.2).
 func TestARunWithNoUIRealmSkipsTheUIDesignAndItsPublication(t *testing.T) {
+	t.Parallel()
 	r := uiDesignRun(t, false, "", "steps:\n"+step("spec", uiSpec(t))+step("plan", "'"+planDone+"'"))
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -180,6 +182,7 @@ func TestARunWithNoUIRealmSkipsTheUIDesignAndItsPublication(t *testing.T) {
 // A graph that does not ask for a design input can still name a leaf of a UI realm: the stage then stops before its
 // session, as init would after it.
 func TestAUIDesignWithNoDesignInputStopsBeforeItsSession(t *testing.T) {
+	t.Parallel()
 	realms := uiRealms(false)
 	realms[0].files["u.md"] = "Design the interface.\n"
 	r := startRealms(t, realmsSetup{nodes: uiNodes, script: "steps:\n" + step("spec", uiSpec(t)), realms: realms})
@@ -195,6 +198,7 @@ func TestAUIDesignWithNoDesignInputStopsBeforeItsSession(t *testing.T) {
 // An answer that leaves the design system goes back to the session once, with every problem, before anything is
 // kept; a second one fails the node.
 func TestAUIDesignThatLeavesTheDesignSystemIsAskedForAgain(t *testing.T) {
+	t.Parallel()
 	dir, _ := designFixture(t)
 	bad := galleryUI()
 	bad.Components[0].Parts[0].Tokens[0].Tokens = []string{"--space-42"}
@@ -224,6 +228,7 @@ func TestAUIDesignThatLeavesTheDesignSystemIsAskedForAgain(t *testing.T) {
 
 // Only a scratch session is given the design input: a leaf's session has the leaf's own copy at design/.
 func TestTheDesignInputIsAScratchSessionsInput(t *testing.T) {
+	t.Parallel()
 	_, err := tryRealms(t, realmsSetup{nodes: "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/web, input: [design_input], output: ygg.implement/v1 }\n",
 		script: "steps: {}\n", realms: galleryRealms(), leaves: map[string]string{"repos/web": "midgard-react"}})
 	if err == nil || !strings.Contains(err.Error(), "design_input") || !strings.Contains(err.Error(), "scratch") {
@@ -233,6 +238,7 @@ func TestTheDesignInputIsAScratchSessionsInput(t *testing.T) {
 
 // Odin holds a UI design to the run's design input, so a node whose answer is one must be given it.
 func TestANodeThatAnswersWithAUIDesignDeclaresTheDesignInput(t *testing.T) {
+	t.Parallel()
 	_, err := tryRealms(t, realmsSetup{nodes: "  - { id: a, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.ui/v1 }\n",
 		script: "steps: {}\n", realms: galleryRealms()})
 	if err == nil || !strings.Contains(err.Error(), "design_input") {

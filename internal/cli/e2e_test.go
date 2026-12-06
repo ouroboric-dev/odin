@@ -93,6 +93,7 @@ func count(names []string, name string) int {
 }
 
 func TestToyGraphEndToEnd(t *testing.T) {
+	t.Parallel()
 	modes := []struct {
 		name, extra, mode string
 		stops             []string
@@ -245,6 +246,7 @@ func TestToyGraphEndToEnd(t *testing.T) {
 }
 
 func TestARunThatReachesItsCapStopsAtBudgetCapAndOnlyApproveIsOffered(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "budget:\n  per_run: { tokens: 2500, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n")
 	code, out, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
@@ -277,6 +279,7 @@ func TestARunThatReachesItsCapStopsAtBudgetCapAndOnlyApproveIsOffered(t *testing
 }
 
 func TestAUsedUpQuotaPausesTheRunWithExitCode4AndResumeGoesOn(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script-quota.yaml", "")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	if code != ExitPaused || ExitPaused != 4 || !strings.Contains(errOut, "paused") || !strings.Contains(errOut, "usage limit reached") || !strings.Contains(errOut, "ygg resume") {
@@ -300,6 +303,7 @@ func TestAUsedUpQuotaPausesTheRunWithExitCode4AndResumeGoesOn(t *testing.T) {
 }
 
 func TestStatusShowsHowMuchOfTheCapsTheRunAndTheDayHaveUsed(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)

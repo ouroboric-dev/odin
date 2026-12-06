@@ -48,10 +48,9 @@ func uiToy(t *testing.T) (dir, id string) {
 	}
 	design := "    - result: { status: ok, summary: designed the screens, usage: { in: 1000, out: 100, turns: 2 }, output: '" + galleryUIDesign + "' }\n"
 	steps := strings.Replace(string(script), "steps:\n", "steps:\n  ui-design:\n"+design+design, 1)
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	s := writeFile(t, "script.yaml", steps)
-	config := writeFile(t, "factory.yaml", "mode: key-points\nroles:\n  planner: { agent: scripted, model: none, script: "+s+" }\n  implementer: { agent: scripted, model: none, script: "+s+" }\n"+
-		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: "+realms+"\ngraphs:\n  dir: "+realms+"\n")
+	config := writeFile(t, "factory.yaml", withJournal(t, "mode: key-points\nroles:\n  planner: { agent: scripted, model: none, script: "+s+" }\n  implementer: { agent: scripted, model: none, script: "+s+" }\n"+
+		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: "+realms+"\ngraphs:\n  dir: "+realms+"\n"))
 	input, err := filepath.Abs("../../testdata/design-input")
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +148,7 @@ const (
 
 // ygg review saves the owner's choices; ygg approve and ygg reject read them, and each refuses the file of the other.
 func TestApproveAndRejectReadTheChoicesSavedOnTheReviewPage(t *testing.T) {
+	t.Parallel()
 	dir, id := uiToy(t)
 	chooseOnThePage(t, dir, id, screenToChange)
 	if code, _, errOut := ygg(t, "approve", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg reject "+id+" ui-gate") {
@@ -182,6 +182,7 @@ func TestApproveAndRejectReadTheChoicesSavedOnTheReviewPage(t *testing.T) {
 // A note or a reason that says the opposite of the saved choices is refused: only a decisions file the operator names
 // overrides them, and ygg says it left them. A note that agrees with them is taken, and ygg says so too.
 func TestOnlyANamedDecisionsFileOverridesTheSavedVerdict(t *testing.T) {
+	t.Parallel()
 	dir, id := uiToy(t)
 	chooseOnThePage(t, dir, id, screenToChange)
 	for name, args := range map[string][]string{"a note": {"--note", "Approved after a call."}, "an empty note": {"--note", ""}} {
@@ -208,6 +209,7 @@ func TestOnlyANamedDecisionsFileOverridesTheSavedVerdict(t *testing.T) {
 }
 
 func TestReviewRefusesWhatHasNoPageAndExportsOne(t *testing.T) {
+	t.Parallel()
 	dir, id := uiToy(t)
 	file := filepath.Join(t.TempDir(), "review.html")
 	for name, args := range map[string][]string{

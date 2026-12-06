@@ -66,6 +66,7 @@ func uiBuildRun(t *testing.T, script string) *run.Run {
 // for each session, from what it kept, and removes it after: nothing of it is committed, and a session in a leaf
 // with no user interface gets none.
 func TestTheSessionsOfAUILeafGetTheApprovedUIDesignInTheirLeaf(t *testing.T) {
+	t.Parallel()
 	// The implementer reads the design, keeps copies for the test, and then spoils its own copy.
 	web := "test -f " + delivered + "/ui.md && test -f " + delivered + "/ui/home.html && test -f " + delivered + "/ui/viewer.html" +
 		" && test -f " + delivered + "/ui/recipes.css && test -f " + delivered + "/ui/components.css" +
@@ -139,6 +140,7 @@ func TestTheSessionsOfAUILeafGetTheApprovedUIDesignInTheirLeaf(t *testing.T) {
 
 // A link the leaf holds where Odin writes the design leads nowhere: nothing is written outside the leaf.
 func TestTheUIDesignIsNeverWrittenThroughALinkInTheLeaf(t *testing.T) {
+	t.Parallel()
 	r := uiBuildRun(t, act("web", "test ! -L .ygg-inputs && test -f "+delivered+"/ui.md", implemented)+
 		act("web-spec", "true", noFindings)+act("api", "true", implemented)+act("api-spec", "true", noFindings))
 	outside := outsideDir(t)
