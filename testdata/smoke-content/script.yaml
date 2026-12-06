@@ -33,7 +33,7 @@ steps:
            "data_model": "None: the version is a constant of the API.",
            "acceptance_criteria": "GET /version answers 200 with the JSON {\"version\": \"0.1.0\"}; the home page shows API version: 0.1.0 below the health line.",
            "security": "The route reads nothing and needs no login.",
-           "testing": "A Go test of the handler, a component test of the badge, and the end-to-end smoke test.",
+           "testing": "A Go test of the handler, a unit test of the home page, and the end-to-end smoke test.",
            "decisions": [], "deviations": [],
            "leaves": {"runtime": {"realm": "niflheim-local", "realm_version": "0.1.0"},
                       "leaves": {"repos/api": {"realm": "helheim-go", "realm_version": "0.1.0", "description": "The gallery's API."},
@@ -145,32 +145,42 @@ steps:
               import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
               import { render, screen } from "@testing-library/react";
               import { describe, expect, it, vi } from "vitest";
-              import { VersionBadge } from "@/components/version-badge";
+              import { Home } from "@/routes/index";
 
-              function renderBadge() {
+              function renderHome() {
                 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
                 return render(
                   <QueryClientProvider client={client}>
-                    <VersionBadge />
+                    <Home />
                   </QueryClientProvider>,
                 );
               }
 
-              describe("VersionBadge", () => {
-                it("shows the version the API reports", async () => {
+              const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+
+              describe("the home page's version", () => {
+                it("shows the version the API reports, below the health line", async () => {
                   vi.stubGlobal(
                     "fetch",
-                    vi.fn(async () => new Response(JSON.stringify({ version: "0.1.0" }), { status: 200, headers: { "Content-Type": "application/json" } })),
+                    vi.fn(async (request: Request) => json(request.url.endsWith("/api/version") ? { version: "0.1.0" } : { status: "ok" })),
                   );
-                  renderBadge();
-                  expect(await screen.findByText("API version: 0.1.0")).toBeInTheDocument();
+                  renderHome();
+                  const version = await screen.findByText("API version: 0.1.0");
+                  const health = await screen.findByText("API: ok");
+                  expect(health.compareDocumentPosition(version) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
                 });
               });
         - write:
-            path: src/components/version-badge.tsx
+            path: src/screens/version/screen.ts
+            content: |
+              /** The API's version as the home page shows it, in UI terms. */
+              export type VersionScreen = { state: "unknown" } | { state: "ready"; version: string };
+        - write:
+            path: src/screens/version/hook.ts
             content: |
               import { useQuery } from "@tanstack/react-query";
               import { api } from "@/lib/api";
+              import type { VersionScreen } from "./screen";
 
               /** The API's version, as /version says it. */
               async function readVersion(): Promise<string> {
@@ -179,19 +189,49 @@ steps:
                 return data.version;
               }
 
-              export function VersionBadge() {
+              export function useVersion(): VersionScreen {
                 const version = useQuery({ queryKey: ["version"], queryFn: readVersion });
-                if (!version.data) return null;
-                return <p className="text-sm text-neutral-600">API version: {version.data}</p>;
+                return version.data ? { state: "ready", version: version.data } : { state: "unknown" };
               }
+        - write:
+            path: src/screens/version/view.tsx
+            content: |
+              import type { VersionScreen } from "./screen";
+
+              /** A footer, so that the line is in a landmark wherever the page puts it. */
+              export function VersionView({ screen }: { screen: VersionScreen }) {
+                if (screen.state === "unknown") return null;
+                return (
+                  <footer className="mx-auto max-w-3xl px-s5">
+                    <p className="text-small text-muted-foreground">API version: {screen.version}</p>
+                  </footer>
+                );
+              }
+        - write:
+            path: src/routes/version.tsx
+            content: |
+              import { useVersion } from "@/screens/version/hook";
+              import { VersionView } from "@/screens/version/view";
+
+              export function Version() {
+                return <VersionView screen={useVersion()} />;
+              }
+        # The home page joins the version below the health line. Each pair of edits matches one shape of the web
+        # template's src/routes/index.tsx and does nothing to the other: the one with the screen model, whose route
+        # renders the home screen, and the one before it, whose page holds a HealthBadge. The unit test above renders
+        # the page, so a template that matches neither fails it.
         - run:
             argv:
               - sed
               - -i
               - -e
-              - 's|^import { HealthBadge } from "@/components/health-badge";|&\nimport { VersionBadge } from "@/components/version-badge";|'
+              - 's|^import { HomeView } from "@/screens/home/view";|&\nimport { Version } from "@/routes/version";|'
               - -e
-              - 's|^      <HealthBadge />|&\n      <VersionBadge />|'
+              - 's|^  return <HomeView screen={useHome()} />;|  return (\n    <>\n      <HomeView screen={useHome()} />\n      <Version />\n    </>\n  );|'
+              - -e
+              - 's|^import { HealthBadge } from "@/components/health-badge";|&\nimport { Version } from "@/routes/version";|'
+              - -e
+              - 's|^      <HealthBadge />|&\n      <Version />|'
               - src/routes/index.tsx
         - run:
             argv:

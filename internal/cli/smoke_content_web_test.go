@@ -1,0 +1,94 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/ouroboric-dev/gleipnir/scripted"
+	"github.com/ouroboric-dev/gungnir"
+)
+
+// hostRunner stands in for the sandbox of a scripted session: it runs the script's commands, which are this repo's
+// own, in dir on this machine, and installs packages without their install scripts.
+type hostRunner struct{ dir string }
+
+func (h hostRunner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResult, error) {
+	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = h.dir, c.Stdout, c.Stderr
+	cmd.Env = append(os.Environ(), "npm_config_ignore_scripts=true")
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return gungnir.ExecResult{ExitCode: exit.ExitCode()}, nil
+	}
+	return gungnir.ExecResult{}, err
+}
+
+// runIn runs a command in dir and fails the test with its output when it fails.
+func runIn(t *testing.T, dir string, argv ...string) {
+	t.Helper()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%v: %v\n%s", argv, err, out)
+	}
+}
+
+// The content smoke's web task writes real code into a leaf made from the web template of midgard-react. This test
+// applies those writes and commands to a copy of the template beside odin, and holds the result to the template's
+// type check, lint and unit tests, and to the screen model when the template has it (screen-model.md, the mark by
+// which the realm's boundaries rung applies). The script's own unit test renders the home page, so a write that
+// never reaches the page fails here. It needs midgard-react beside odin, Node, and the npm registry or its cache.
+func TestTheContentSmokeWebWritesHoldOnTheWebTemplate(t *testing.T) {
+	realm := copyBesideOdin(t, t.TempDir(), "midgard-react")
+	for _, tool := range []string{"node", "npm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed: the web template cannot be checked", tool)
+		}
+	}
+	leaf := filepath.Join(realm, "templates", "web")
+	script := filepath.Join("..", "..", "testdata", "smoke-content", "script.yaml")
+	agent, err := scripted.Load(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := t.TempDir()
+	if _, err := agent.Run(context.Background(), gungnir.Task{Node: "version-t002-implement", Attempt: 1, Workdir: leaf,
+		Sandbox: hostRunner{leaf}, TranscriptDir: logs}); err != nil {
+		names, _ := filepath.Glob(filepath.Join(logs, "*.log"))
+		for _, name := range names {
+			b, _ := os.ReadFile(name)
+			t.Logf("%s:\n%s", filepath.Base(name), b)
+		}
+		t.Fatalf("the script's writes: %v", err)
+	}
+	for _, name := range []string{"typecheck", "lint", "test"} {
+		t.Run(name, func(t *testing.T) { runIn(t, leaf, "npm", "run", name) })
+	}
+	t.Run("boundaries", func(t *testing.T) {
+		if _, err := os.Stat(filepath.Join(leaf, "screen-model.md")); errors.Is(err, os.ErrNotExist) {
+			t.Skip("the web template beside odin has no screen-model.md: the screen model does not apply to it")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		// The checker finds TypeScript beside itself, as in the work image.
+		checker := t.TempDir()
+		for _, name := range []string{"check.mjs", "package.json", "package-lock.json"} {
+			b, err := os.ReadFile(filepath.Join(realm, "devcontainer", "screen-model", name))
+			if err != nil {
+				t.Fatalf("the template has the screen model, and its checker cannot be read: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(checker, name), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runIn(t, checker, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+		if !t.Failed() {
+			runIn(t, leaf, "node", filepath.Join(checker, "check.mjs"))
+		}
+	})
+}
