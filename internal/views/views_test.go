@@ -235,6 +235,21 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 	}
 }
 
+// A comparison's names and folders are not Odin's words: none starts a heading or an HTML block of its own, as a
+// CommonMark parser reads the lists, and none hides the lists after it.
+func TestAComparisonNameStaysInItsItem(t *testing.T) {
+	const from = "docs/an-earlier-design"
+	c := Comparison{Unchanged: []Earlier{{Name: "```", From: from}}, Changed: []Earlier{{Name: "# planted", From: from}},
+		Replaced: []Earlier{{Name: "<!-- planted", From: from}, {Name: "home", From: from}}}
+	md := c.Markdown()
+	if headings, html := parsed([]byte(md)); len(headings) != 0 || html != 0 {
+		t.Errorf("goldmark reads the headings %q and %d HTML block(s):\n%s", headings, html, md)
+	}
+	if !strings.Contains(md, "\nScreens that replace an earlier screen:\n\n") || !strings.HasSuffix(md, "\n- home, from "+from+"\n") {
+		t.Errorf("a list is lost:\n%s", md)
+	}
+}
+
 // parsed is what goldmark, a CommonMark parser, reads in a view's body: its headings, as "## text", and the number of
 // HTML blocks.
 func parsed(body []byte) (headings []string, html int) {

@@ -92,11 +92,15 @@ func leafUIDesign(r *run.Run, node string, files *inputFolder) (string, error) {
 		published := path.Join(path.Dir(view), prototypes)
 		text += "\nWhere a task names a prototype by its path in the project, " + published + "/<screen>.html, that page is " + path.Join(at, prototypes) + "/<screen>.html here.\n"
 	}
-	return text + "\n" + fields, nil
+	compared, err := comparedSection(r, u)
+	if err != nil {
+		return "", err
+	}
+	return text + "\n" + fields + compared, nil
 }
 
 // uiDocuments is what a UI design is made of beside its JSON, at paths relative to its folder: ui.md, with what the
-// owner chose at its approval point, and the folder of its prototype pages with what they load.
+// owner chose at its approval point and what it keeps and changes of the earlier designs, and the folder of its prototype pages with what they load.
 func uiDocuments(r *run.Run, node string, u schema.UI, front views.Front) ([]document, error) {
 	if r.Setup.Design == nil {
 		return nil, errors.New("the run has no design input to build its prototypes from")
@@ -105,7 +109,11 @@ func uiDocuments(r *run.Run, node string, u schema.UI, front views.Front) ([]doc
 	if err != nil {
 		return nil, err
 	}
-	md, err := views.UI(u, ownerChoices(r, node), front)
+	compared, err := compareEarlier(r, u)
+	if err != nil {
+		return nil, err
+	}
+	md, err := views.UI(u, ownerChoices(r, node), compared, front)
 	if err != nil {
 		return nil, err
 	}

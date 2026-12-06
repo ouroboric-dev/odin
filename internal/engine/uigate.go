@@ -50,7 +50,8 @@ type UIReview struct {
 }
 
 // OpenUIReview opens the review of run id of project at gate, which must be the UI gate the run waits at. It reads the
-// design waiting there and the run's design input, each as Odin kept it, and changes nothing.
+// design waiting there, the run's design input and what it read of the earlier designs, each as Odin kept it, and
+// changes nothing.
 func OpenUIReview(project, id, gate string) (*UIReview, error) {
 	if !run.ValidID(id) {
 		return nil, fmt.Errorf("%q is not a run id", id)
@@ -85,7 +86,11 @@ func OpenUIReview(project, id, gate string) (*UIReview, error) {
 	if u.Blocked != nil {
 		return nil, fmt.Errorf("%s designed nothing to review: it is blocked, and %s says why; ygg approve goes on to its publication, which stops for what the stage lacks, and ygg reject designs again", s.Reviewing, filepath.Join(dir, "gates"))
 	}
-	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in},
+	compared, err := compareEarlier(r, u)
+	if err != nil {
+		return nil, err
+	}
+	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in, Compared: compared},
 		dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
 }
 
@@ -237,7 +242,8 @@ func clearSaved(r *run.Run, gate string, n int) error {
 }
 
 // uiScreensSection is what the gate file of the UI gate shows of the design of node: its screens, or why there is
-// none.
+// none, and what it keeps and changes of the earlier designs, when there are any: an owner may approve from the file
+// alone.
 func uiScreensSection(r *run.Run, node string) (string, error) {
 	u, err := loadOutput[schema.UI](r, node)
 	if err != nil {
@@ -253,6 +259,13 @@ func uiScreensSection(r *run.Run, node string) (string, error) {
 	}
 	for _, s := range u.Screens {
 		b.WriteString("- " + mdsafe.Item(mdsafe.After(mdsafe.Line(s.ID)+": ", s.Purpose), 2) + "\n")
+	}
+	compared, err := compareEarlier(r, u)
+	if err != nil {
+		return "", err
+	}
+	if compared != nil {
+		b.WriteString("\n## Compared with the earlier designs\n\n" + compared.Markdown())
 	}
 	return b.String(), nil
 }

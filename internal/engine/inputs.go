@@ -92,7 +92,16 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 	if v == nil {
 		return "", missingInput(who, name)
 	}
-	return renderContract(c, v)
+	body, err := renderContract(c, v)
+	u, isUI := v.(schema.UI)
+	if err != nil || !isUI {
+		return body, err
+	}
+	compared, err := comparedSection(r, u)
+	if err != nil {
+		return "", &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, name, err)}
+	}
+	return body + compared, nil
 }
 
 // recordBody is the section of the record input: the view of the run's record that the retrospective has

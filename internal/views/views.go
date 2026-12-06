@@ -64,9 +64,16 @@ func Render(c schema.Contract, v any, f Front) ([]byte, error) {
 	return execute(p.file, f, rv.Interface())
 }
 
-// UI renders ui.md, with what the product owner gave at the approval point of the design, if anything.
-func UI(u schema.UI, owner schema.Decisions, f Front) ([]byte, error) {
-	return execute(pages[schema.ContractUI].file, f, u, owner)
+// UI renders ui.md, with what the product owner gave at the approval point of the design, if anything, and what the
+// design keeps and changes of the earlier ones, when there are any (compared is not nil).
+func UI(u schema.UI, owner schema.Decisions, compared *Comparison, f Front) ([]byte, error) {
+	return execute(pages[schema.ContractUI].file, f, u, extra{owner, compared})
+}
+
+// extra is what a view holds beside its document: ui.md alone has any.
+type extra struct {
+	Owner    schema.Decisions
+	Compared *Comparison
 }
 
 // Tasks renders the plan's tasks.md: one section for each task, in the plan's order.
@@ -90,17 +97,17 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"layout":  layout,
 }).ParseFS(files, "*.md.tmpl"))
 
-func execute(name string, f Front, doc any, owner ...schema.Decisions) ([]byte, error) {
+func execute(name string, f Front, doc any, beside ...extra) ([]byte, error) {
 	var b bytes.Buffer
-	var given schema.Decisions
-	if len(owner) > 0 {
-		given = owner[0]
+	var more extra
+	if len(beside) > 0 {
+		more = beside[0]
 	}
 	if err := templates.ExecuteTemplate(&b, name, struct {
 		Front Front
 		Doc   any
-		Owner schema.Decisions
-	}{f, doc, given}); err != nil {
+		extra
+	}{f, doc, more}); err != nil {
 		return nil, err
 	}
 	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n'), nil
