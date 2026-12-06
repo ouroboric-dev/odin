@@ -92,6 +92,13 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 		}
 		text = strings.TrimRight(text+"\n\n## Input: "+name+"\n\n"+body, "\n")
 	}
+	if rv == nil && schema.Contract(output) == schema.ContractUIScreen {
+		body, err := yourScreen(r, n, who, extra)
+		if err != nil {
+			return "", err
+		}
+		text = strings.TrimRight(text+"\n\n## Your screen\n\n"+body, "\n")
+	}
 	viaSubmit := submits(r, role)
 	if rv != nil {
 		// The review request holds the answer's instructions, and the rules of a finding.
