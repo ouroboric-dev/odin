@@ -10,7 +10,42 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  # The packages that take longest run in a job of their own, in parallel with the rest; every package is in one shard.
+  shards:
+    name: shard ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [engine, cli, others]
+    container:
+      image: >-
+        docker.io/library/golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
+    env:
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: test
+        # As a non-root user: the sandbox code refuses to run as root.
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          useradd -m ci
+          chown -R ci:ci "$GITHUB_WORKSPACE"
+          run() { su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOCACHE=/tmp/gocache $1"; }
+          case "$SHARD" in
+            engine) pkgs=./internal/engine ;;
+            cli) pkgs=./internal/cli ;;
+            *) pkgs=$(run "go list ./..." | grep -v -e /internal/engine$ -e /internal/cli$ | tr '\n' ' ') ;;
+          esac
+          [ -n "$pkgs" ] || { echo "no packages in shard $SHARD"; exit 1; }
+          run "go test -race $pkgs"
+  lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
@@ -28,11 +63,17 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: vet
         run: go vet ./...
-      - name: test
-        # As a non-root user: the sandbox code refuses to run as root.
-        run: |
-          useradd -m ci
-          chown -R ci:ci "$GITHUB_WORKSPACE"
-          su ci -c 'GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOCACHE=/tmp/gocache go test -race ./...'
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+  # The gate: the branch ruleset requires "test", and it passes only when every shard and the lint job passed.
+  test:
+    needs: [shards, lint]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every job passed
+        env:
+          SHARDS: ${{ needs.shards.result }}
+          LINT: ${{ needs.lint.result }}
+        run: '[ "$SHARDS" = success ] && [ "$LINT" = success ]'
