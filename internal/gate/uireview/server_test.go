@@ -121,8 +121,8 @@ func TestTheReviewPage(t *testing.T) {
 		t.Error("another origin may read the page")
 	}
 	frames := regexp.MustCompile(`<iframe[^>]*>`).FindAllString(page, -1)
-	if len(frames) != 2 {
-		t.Fatalf("frames = %q, want one for each screen", frames)
+	if len(frames) != 3 {
+		t.Fatalf("frames = %q, want one for each screen and one for the state", frames)
 	}
 	for _, f := range frames {
 		if !strings.Contains(f, `sandbox=""`) {
@@ -132,6 +132,7 @@ func TestTheReviewPage(t *testing.T) {
 	// Every option is on the page.
 	for _, want := range []string{`data-mode="light"`, `data-mode="dark"`, `data-width="390"`, `data-width="820"`, `data-width="1280"`,
 		`/f/` + s.frames + `/light/home.html`, `/f/` + s.frames + `/dark/home.html`, `/f/` + s.frames + `/dark/viewer.html`,
+		`/f/` + s.frames + `/light/viewer.expired.html`, `/f/` + s.frames + `/dark/viewer.expired.html`, "Address: <code>/photo/1</code>", "An expired link says so.", "Expired &lt;b&gt;link&lt;/b&gt;",
 		`name="screen-home" value="approve"`, `name="screen-home" value="change"`, `name="overall" value="approve"`, `name="overall" value="change"`, "Press a photo."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)

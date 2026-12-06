@@ -90,8 +90,26 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 	if err != nil || refusal != "" {
 		return nil, "", "", nil, refusal, err
 	}
+	var problems []schema.Problem
 	if err := schema.CheckReady(fs, leaves); err != nil {
-		return nil, "", "", nil, err.Error(), nil
+		var re *schema.ReadinessError
+		if !errors.As(err, &re) {
+			return nil, "", "", nil, err.Error(), nil
+		}
+		problems = re.Problems
+	}
+	ui, err := uiDesignOf(r, n.From)
+	if err != nil {
+		return nil, "", "", nil, "", &nodeFailure{err}
+	}
+	hasUI := func(string) bool { return false }
+	if ui != nil || slices.ContainsFunc(fs, func(f schema.Feature) bool { return len(f.Screens) > 0 }) {
+		if hasUI, err = layerHasUI(r, spec); err != nil {
+			return nil, "", "", nil, err.Error(), nil
+		}
+	}
+	if problems = append(problems, viewProblems(fs, ui, hasUI)...); len(problems) > 0 {
+		return nil, "", "", nil, (&schema.ReadinessError{Problems: problems}).Error(), nil
 	}
 	if fs, err = schema.ReadyOrder(fs); err != nil {
 		return nil, "", "", nil, err.Error(), nil

@@ -22,9 +22,13 @@ Given at the approval point of this design. The plan and every later stage hold 
 {{end -}}
 ## Screens
 
-{{range .Doc.Screens}}### Screen: {{line .Name}} ({{line .ID}})
+{{range .Doc.Screens}}{{$screen := .}}### Screen: {{line .Name}} ({{line .ID}})
 
+- Address: {{line .Address}}
 - Prototype: [ui/{{line .ID}}.html](ui/{{line .ID}}.html)
+{{range .States}}- State: {{line .Name}} ({{line .ID}}), prototype [ui/{{line $screen.ID}}.{{line .ID}}.html](ui/{{line $screen.ID}}.{{line .ID}}.html)
+  - Requirement: {{item .Requirement 4}}
+{{end -}}
 - Base components: {{with .BaseComponents}}{{list .}}{{else}}none{{end}}
 - The product's own components: {{with .ProductComponents}}{{list .}}{{else}}none{{end}}
 

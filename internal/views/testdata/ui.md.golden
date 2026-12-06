@@ -13,6 +13,7 @@ A family sees its galleries.
 
 ### Screen: Home (home)
 
+- Address: /
 - Prototype: [ui/home.html](ui/home.html)
 - Base components: card
 - The product's own components: photo-grid
@@ -29,7 +30,10 @@ Sections:
 
 ### Screen: Viewer (viewer)
 
+- Address: /photo/1
 - Prototype: [ui/viewer.html](ui/viewer.html)
+- State: Expired link (expired), prototype [ui/viewer.expired.html](ui/viewer.expired.html)
+  - Requirement: An expired link says that it has expired.
 - Base components: image
 - The product's own components: none
 

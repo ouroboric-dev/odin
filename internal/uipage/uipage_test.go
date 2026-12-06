@@ -159,3 +159,40 @@ func TestALayoutValueThatSwallowsTheRulesAfterItIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A failure state has a page of its own, <screen>.<state>.html, checked as a screen's prototype is, and it need not
+// show every component its screen lists.
+func TestAFailureStateHasAPageOfItsOwn(t *testing.T) {
+	in := fixture(t)
+	ui := gallery()
+	ui.Screens[1].States = []schema.State{{ID: "expired", Name: "Expired link", Requirement: "An expired link says so.",
+		Prototype: `<main><a class="ds-link" data-variant="colour" href="home.html">Back</a><p>This link has expired.</p></main>`}}
+	files, err := Files(ui, in)
+	if err != nil {
+		t.Fatalf("Files() = %v", err)
+	}
+	var page string
+	for _, f := range files {
+		if f.Path == "viewer.expired.html" {
+			page = string(f.Data)
+		}
+	}
+	for _, want := range []string{"<!doctype html>", "<title>Viewer</title>", "This link has expired.", `href="recipes.css"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("viewer.expired.html lacks %q:\n%s", want, page)
+		}
+	}
+
+	// The same rules refuse a state's prototype: a class that the reference lacks, and a script.
+	ui.Screens[1].States[0].Prototype = `<main class="made-up"><script>alert(1)</script></main>`
+	err = Check(ui, in)
+	var bad *schema.ValidationError
+	if !errors.As(err, &bad) {
+		t.Fatalf("Check() = %v, want a validation error", err)
+	}
+	for _, want := range []string{"/screens/1/states/0/prototype", "made-up", "script"} {
+		if !strings.Contains(strings.Join(bad.Errors, "\n"), want) {
+			t.Errorf("the problems lack %q:\n%s", want, strings.Join(bad.Errors, "\n"))
+		}
+	}
+}
