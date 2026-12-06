@@ -62,6 +62,7 @@ func viewRun(t *testing.T, ui schema.UI, plans ...string) *run.Run {
 
 // A screen of the UI design that no task lists would never be built, and never photographed: the plan goes back.
 func TestAScreenInNoTaskSendsThePlanBack(t *testing.T) {
+	t.Parallel()
 	missing := planOf(taskOf("p-T001", "repos/api", "S"), viewTask("p-T002", "repos/web", "", homeView))
 	whole := planOf(taskOf("p-T001", "repos/api", "S"), viewTask("p-T002", "repos/web", "", homeView, viewerView))
 	r := viewRun(t, galleryUI(), missing, whole)
@@ -81,6 +82,7 @@ func TestAScreenInNoTaskSendsThePlanBack(t *testing.T) {
 }
 
 func TestTheReadinessCheckOfViews(t *testing.T) {
+	t.Parallel()
 	web := func(layer string) bool { return layer == "repos/web" }
 	task := func(layer, contract string, views ...schema.View) schema.Feature {
 		return schema.FeaturesFromPlan(schema.Plan{Tasks: []schema.PlanTask{viewTask("p-T001", layer, contract, views...)}})[0]
