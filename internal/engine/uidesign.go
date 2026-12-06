@@ -132,6 +132,10 @@ func uiForPrompt(r *run.Run, node string) (schema.UI, error) {
 	}
 	for i, s := range u.Screens {
 		u.Screens[i].Prototype = path.Join(dir, prototypes, s.ID+".html")
+		u.Screens[i].States = slices.Clone(s.States)
+		for j, st := range s.States {
+			u.Screens[i].States[j].Prototype = path.Join(dir, prototypes, uipage.StatePage(s.ID, st.ID))
+		}
 	}
 	return u, nil
 }

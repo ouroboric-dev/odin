@@ -79,7 +79,7 @@ const svgSpace = "http://www.w3.org/2000/svg"
 // a link or a picture that is not on the lists. Every problem is listed, as a *schema.ValidationError, which goes back
 // to the session that wrote the design.
 func Check(u schema.UI, in *design.Input) error {
-	_, problems := read(u, in)
+	_, _, problems := read(u, in)
 	if len(problems) == 0 {
 		return nil
 	}
@@ -87,17 +87,24 @@ func Check(u schema.UI, in *design.Input) error {
 	return &schema.ValidationError{Contract: schema.ContractUI, Errors: problems[:min(len(problems), 50)]}
 }
 
-// Files is the folder of the prototypes of u: one page for each screen, <id>.html, and beside them what the pages
+// StatePage is the name of the page of a failure state of a screen, in the folder of the prototypes.
+func StatePage(screen, state string) string { return screen + "." + state + ".html" }
+
+// Files is the folder of the prototypes of u: one page for each screen, <id>.html, one for each failure state of a
+// screen, <id>.<state>.html, and beside them what the pages
 // load: tokens.css, fonts.css with the fonts it names and their licences, the reference's components.css, recipes.css,
 // the logo and the placeholder picture. It refuses what Check refuses.
 func Files(u schema.UI, in *design.Input) ([]File, error) {
 	if err := Check(u, in); err != nil {
 		return nil, err
 	}
-	bodies, _ := read(u, in)
+	bodies, states, _ := read(u, in)
 	var out []File
 	for i, s := range u.Screens {
 		out = append(out, File{s.ID + ".html", page(s.Name, bodies[i])})
+		for j, st := range s.States {
+			out = append(out, File{StatePage(s.ID, st.ID), page(s.Name, states[i][j])})
+		}
 	}
 	out = append(out, File{"recipes.css", recipes(u)}, File{"placeholder.svg", []byte(placeholder)})
 	names := []string{"tokens.css", "fonts.css", "logo/logo.svg", "logo/logo-dark.svg"}
@@ -125,8 +132,9 @@ func Files(u schema.UI, in *design.Input) ([]File, error) {
 	return append(out, File{"components.css", ref}), nil
 }
 
-// read checks u and returns the body of each screen's page, as Odin writes it, and the problems found.
-func read(u schema.UI, in *design.Input) ([]string, []string) {
+// read checks u and returns the body of each screen's page and of each of its states' pages, as Odin writes them, and
+// the problems found.
+func read(u schema.UI, in *design.Input) ([]string, [][]string, []string) {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	tokens, ref := map[string]bool{}, map[string]bool{}
@@ -161,7 +169,7 @@ func read(u schema.UI, in *design.Input) ([]string, []string) {
 	for _, s := range u.Screens {
 		screens[s.ID] = true
 	}
-	bodies := make([]string, len(u.Screens))
+	bodies, states := make([]string, len(u.Screens)), make([][]string, len(u.Screens))
 	for i, s := range u.Screens {
 		c := &checker{screen: s, classes: ref, parts: parts, screens: screens, shown: map[string]bool{},
 			add: func(format string, args ...any) {
@@ -173,8 +181,15 @@ func read(u schema.UI, in *design.Input) ([]string, []string) {
 				add("/screens/%d/prototype: the page does not show %s, which the screen lists in product_components", i, name)
 			}
 		}
+		for j, st := range s.States {
+			sc := &checker{screen: s, classes: ref, parts: parts, screens: screens, shown: map[string]bool{},
+				add: func(format string, args ...any) {
+					add("/screens/%d/states/%d/prototype: %s", i, j, fmt.Sprintf(format, args...))
+				}}
+			states[i] = append(states[i], sc.body(st.Prototype))
+		}
 	}
-	return bodies, problems
+	return bodies, states, problems
 }
 
 // paired reports whether every bracket of s closes one opened before it, and every one opened is closed.

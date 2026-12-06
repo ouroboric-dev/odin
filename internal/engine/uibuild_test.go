@@ -49,7 +49,7 @@ func uiBuildRun(t *testing.T, script string) *run.Run {
 	}
 	r := startRealms(t, realmsSetup{nodes: uiBuildNodes, realms: realms, design: dir, sandbox: &sandboxfake.Sandbox{},
 		leaves: map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
-		script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, galleryUI())) + script})
+		script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, stateUI())) + script})
 	ctx := context.Background()
 	if out, err := Advance(ctx, r); err != nil || out.Gate != "ui-gate" {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -68,7 +68,7 @@ func uiBuildRun(t *testing.T, script string) *run.Run {
 func TestTheSessionsOfAUILeafGetTheApprovedUIDesignInTheirLeaf(t *testing.T) {
 	t.Parallel()
 	// The implementer reads the design, keeps copies for the test, and then spoils its own copy.
-	web := "test -f " + delivered + "/ui.md && test -f " + delivered + "/ui/home.html && test -f " + delivered + "/ui/viewer.html" +
+	web := "test -f " + delivered + "/ui.md && test -f " + delivered + "/ui/home.html && test -f " + delivered + "/ui/viewer.html" + " && test -f " + delivered + "/ui/viewer.expired.html" +
 		" && test -f " + delivered + "/ui/recipes.css && test -f " + delivered + "/ui/components.css" +
 		" && cp " + delivered + "/ui.md seen-ui.md && cp " + delivered + "/ui/home.html seen-home.html" +
 		" && git status --porcelain > seen-status.txt && echo spoiled > " + delivered + "/ui/home.html"
@@ -90,13 +90,13 @@ func TestTheSessionsOfAUILeafGetTheApprovedUIDesignInTheirLeaf(t *testing.T) {
 	}
 	for _, session := range []string{"web-1", "web-spec-1"} {
 		prompt := promptOf(t, r, session)
-		for _, want := range []string{"## Input: ui-design", delivered + "/ui.md", delivered + "/ui/home.html", delivered + "/ui/viewer.html",
-			filepath.ToSlash(published) + "/ui/", "design/reference/components.css", "design/reference/screenshots/", "photo-grid", "do not change"} {
+		for _, want := range []string{"## Input: ui-design", delivered + "/ui.md", delivered + "/ui/home.html", delivered + "/ui/viewer.html", delivered + "/ui/viewer.expired.html",
+			"/photo/1", filepath.ToSlash(published) + "/ui/", "design/reference/components.css", "design/reference/screenshots/", "photo-grid", "do not change"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("the prompt of %s lacks %q:\n%s", session, want, prompt)
 			}
 		}
-		if strings.Contains(prompt, "data-part=") {
+		if strings.Contains(prompt, "data-part=") || strings.Contains(prompt, "This link has expired.") {
 			t.Errorf("the prompt of %s holds a prototype's markup:\n%s", session, prompt)
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/gate/uireview"
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/uipage"
 )
 
 // The UI gate (spec §7.1): the run stops after the UI design, before its publication and the plan. ygg review shows
@@ -259,6 +260,10 @@ func uiScreensSection(r *run.Run, node string) (string, error) {
 	}
 	for _, s := range u.Screens {
 		b.WriteString("- " + mdsafe.Item(mdsafe.After(mdsafe.Line(s.ID)+": ", s.Purpose), 2) + "\n")
+		b.WriteString("  - address " + mdsafe.Line(s.Address) + ", prototype " + mdsafe.Line("ui/"+s.ID+".html") + "\n")
+		for _, st := range s.States {
+			b.WriteString("  - state " + mdsafe.Item(mdsafe.After(mdsafe.Line(st.ID)+" ("+mdsafe.Line(st.Name)+"), prototype "+mdsafe.Line("ui/"+uipage.StatePage(s.ID, st.ID))+": ", st.Requirement), 4) + "\n")
+		}
 	}
 	compared, err := compareEarlier(r, u)
 	if err != nil {
