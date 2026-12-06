@@ -69,7 +69,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 	capped := 0         // the turn cap of a try that reached it without handing back its output
 	var cappedErr error // and the error that try ended with, when it reported its turn limit as one
 	meter := r.Meter()
-	retrier := jormungandr.Retrier{Backoff: r.Setup.Backoff, Meter: meter, Sleep: r.Setup.Sleep,
+	retrier := jormungandr.Retrier{Backoff: r.Setup.Backoff, Meter: meter, Sleep: backoffSleep(ctx, r),
 		OnRetry: func(try int, wait time.Duration, why string) error {
 			// The failed try may have left half its work in the leaf: the retry starts from the checkpoint. A repair
 			// session's leaf holds the work of the session it repairs, which is not yet checkpointed: it stays.
@@ -132,7 +132,9 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			actx, cancel = context.WithTimeout(ctx, task.Timeout)
 		}
 		began := time.Now()
-		res, runErr := r.Setup.Agents[sp.role].Run(actx, task)
+		var res gungnir.Result
+		var runErr error
+		released(ctx, func() { res, runErr = r.Setup.Agents[sp.role].Run(actx, task) }) // a parallel fanout's other sessions go on
 		cancel()
 		var spent gungnir.Usage
 		var se *gungnir.SessionError
