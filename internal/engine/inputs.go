@@ -169,6 +169,12 @@ func keptInput(r *run.Run, node string) (schema.Contract, any, error) {
 		v, err = loadOutput[schema.Review](r, node)
 	case schema.ContractImplement:
 		v, err = loadOutput[schema.Implement](r, node)
+	case schema.ContractUIOutline:
+		v, err = loadOutput[schema.UIOutline](r, node)
+	case schema.ContractUIRecipes:
+		v, err = loadOutput[schema.UIRecipes](r, node)
+	case schema.ContractUIScreen:
+		v, err = loadOutput[schema.UIScreen](r, node)
 	case schema.ContractRetro:
 		v, err = loadOutput[schema.Retro](r, node)
 	case schema.ContractUI:
