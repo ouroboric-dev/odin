@@ -4,6 +4,7 @@ package agents
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/ouroboric-dev/gleipnir/claudecode"
 	"github.com/ouroboric-dev/gleipnir/opencode"
@@ -36,6 +37,13 @@ func New(role schema.Role, configDir string, o Options) (gungnir.Agent, error) {
 		// The schema checks Reasoning when factory.yaml loads and opencode.New checks it again, so a bad value
 		// does not pass here unseen. A claude-code or scripted role ignores it, as it does price.
 		cfg := opencode.Config{Privacy: o.Privacy, Reasoning: role.Reasoning}
+		if role.Inactivity != "" {
+			d, err := parseInactivity(role.Inactivity)
+			if err != nil {
+				return nil, err
+			}
+			cfg.Inactivity = &d
+		}
 		if p := role.Price; p != nil {
 			cfg.Price = &opencode.Price{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
 		}
@@ -48,6 +56,21 @@ func New(role schema.Role, configDir string, o Options) (gungnir.Agent, error) {
 	default:
 		return nil, fmt.Errorf("agent %q isn't in this build of ygg", role.Agent)
 	}
+}
+
+// The schema bounds a role's inactivity to 30s..1h when factory.yaml loads. This is the same check again, so a
+// Role built in code does not reach the adapter with a value the schema would refuse (0 would turn the guard off).
+const (
+	minInactivity = 30 * time.Second
+	maxInactivity = time.Hour
+)
+
+func parseInactivity(v string) (time.Duration, error) {
+	d, err := time.ParseDuration(v)
+	if err != nil || d < minInactivity || d > maxInactivity {
+		return 0, fmt.Errorf("inactivity %q must be a duration from %v to %v, such as 5m", v, minInactivity, maxInactivity)
+	}
+	return d, nil
 }
 
 // fillLocal sets the model server and the price of a local model in cfg from the model list. The role's price

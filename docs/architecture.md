@@ -106,6 +106,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   session gets them too). Nothing a session left in that folder reaches the next, and none is committed. A review does
   not start with a picture missing or changed. A run is refused before the UI design when the adapter of a role that
   declares `screens` reads no images (asked of the adapter, `gungnir.ImageReader`); `ygg doctor` warns of it from the config.
+- Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
+  checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
+  event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.
 - Gives a UI design stage the product's earlier designs (change screen-model, spec §4.2,
   `internal/engine/earlierui.go`). The input `earlier_ui` is a scratch agent's only, and a graph that declares it
   must publish a UI design, or the run is refused at start. The record is each `<to>/2-engineering/ui/<folder>/ui.json`
