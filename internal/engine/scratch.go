@@ -28,10 +28,29 @@ import (
 // the approval point, and nothing of out/. A workspace is made again for every attempt and every retry, so a
 // half-written one never reaches the next.
 func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
-	s := r.State
+	sp, err := scratchSession(ctx, r, n, nil)
+	if err != nil {
+		return err
+	}
+	res, ev, err := sessionForOutput(ctx, r, sp)
+	if err != nil {
+		return nodeError(err)
+	}
+	ev.Name, ev.Result = gungnir.EventNodeFinished, res.Summary
+	if err := r.Log(ev); err != nil {
+		return err
+	}
+	r.State.Summaries[n.ID] = res.Summary // its rejection and refusal go once its output passes the owner check (advance)
+	return nil
+}
+
+// scratchSession makes the workspace of scratch agent node n and builds its session: n.ID names the session, the
+// workspace and the ledger lines, so a fanout (change ui-design-per-screen) gives each item a copy of its body with an
+// id of its own. extra holds the values only the caller has, such as the screen the session designs.
+func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[string]string) (sessionSpec, error) {
 	dir := r.ScratchDir(n.ID)
 	if err := seedScratch(r, n); err != nil {
-		return &nodeFailure{err}
+		return sessionSpec{}, &nodeFailure{err}
 	}
 	// The earlier designs are read from the project once in a run, before the first prompt that holds them.
 	note := ""
@@ -41,19 +60,19 @@ func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
 			note, err = earlierNote(r)
 		}
 		if err != nil {
-			return &nodeFailure{fmt.Errorf("node %s needs %s: %w", n.ID, schema.SourceEarlierUI, err)}
+			return sessionSpec{}, &nodeFailure{fmt.Errorf("node %s needs %s: %w", n.ID, schema.SourceEarlierUI, err)}
 		}
 	}
-	text, err := promptFor(r, n, nil, nil)
+	text, err := promptFor(r, n, nil, extra)
 	if err != nil {
-		return err
+		return sessionSpec{}, err
 	}
 	// A try that failed starts again from a fresh workspace, with the same input files.
 	reseed := func() error {
 		if err := seedScratch(r, n); err != nil {
 			return err
 		}
-		_, err := promptFor(r, n, nil, nil)
+		_, err := promptFor(r, n, nil, extra)
 		return err
 	}
 	// The session hands back one document of the node's contract, through the output channel: an output that
@@ -64,16 +83,7 @@ func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
 	if sp.output == schema.ContractUI {
 		sp.verify = verifyUI(r)
 	}
-	res, ev, err := sessionForOutput(ctx, r, sp)
-	if err != nil {
-		return nodeError(err)
-	}
-	ev.Name, ev.Result = gungnir.EventNodeFinished, res.Summary
-	if err := r.Log(ev); err != nil {
-		return err
-	}
-	s.Summaries[n.ID] = res.Summary // its rejection and refusal go once its output passes the owner check (advance)
-	return nil
+	return sp, nil
 }
 
 // seedScratch makes the workspace of node n anew: an empty out/, and, for a node that declares the design input, a

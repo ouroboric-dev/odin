@@ -80,7 +80,10 @@ func skip(r *run.Run, n schema.Node, why string) error {
 // skipped reports whether node id, which comes before the run's position, did not run for its condition.
 func skipped(r *run.Run, id string) bool {
 	_, kept := r.State.Outputs[id]
-	return !kept && slices.ContainsFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == id && n.When != "" })
+	return !kept && slices.ContainsFunc(r.Nodes(), func(n schema.Node) bool {
+		// A fanout runs for the condition of the node it fans out over (change ui-design-per-screen).
+		return n.ID == id && (n.When != "" || n.Kind == schema.KindFanout && n.Over != id && skipped(r, n.Over))
+	})
 }
 
 // designFolder is where a scratch session finds the run's design input, in its workspace, as a UI leaf holds it.

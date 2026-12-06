@@ -154,6 +154,8 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 			err = runTasks(ctx, r, n)
 		case schema.KindForeach:
 			err = expandForeach(ctx, r, n)
+		case schema.KindFanout:
+			err = runFanout(ctx, r, n)
 		case schema.KindPublish:
 			err = runPublish(ctx, r, n)
 		case schema.KindInit:

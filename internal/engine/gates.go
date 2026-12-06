@@ -350,6 +350,12 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 		if err := runAgainFrom(r, n.From, false); err != nil {
 			return err
 		}
+	case n.Kind == schema.KindFanout && blockedStop(n, s.PendingGate):
+		// A blocked screen (change ui-design-per-screen): the node runs again, and the screen that was blocked is
+		// asked again alone, with what the person gave as its rejection. The screens that stand are kept.
+		if rec := s.Fanouts[n.ID]; rec != nil && rec.Blocked != "" && len(n.Body) == 1 {
+			s.Reasons[sessionKey(n, rec.Blocked)] = rejection
+		}
 	case blockedStop(n, s.PendingGate):
 		// A blocked output (ruling R43; a plan at the tasks node, R44): its stage said what only a person can give,
 		// and what the person gave is the answer. The stage runs again with it as its rejection.
@@ -510,9 +516,9 @@ func uiGatesOf(nodes, again []schema.Node) map[string]bool {
 const blockedRetry = "A person read the blocked reason and sent it back to try again."
 
 // blockedStop reports whether node n stopped at gate g for a blocked output of its source: a publish (ruling R43),
-// or the tasks node for a blocked plan (R44). Both stop at external-input: a person gives what the stage lacks.
+// or the tasks node for a blocked plan (R44), or a fanout for the blocked session of one item. All stop at external-input: a person gives what the stage lacks.
 func blockedStop(n schema.Node, g gungnir.Gate) bool {
-	return (n.Kind == schema.KindPublish || n.Kind == schema.KindTasks) && g == gungnir.GateExternalInput
+	return (n.Kind == schema.KindPublish || n.Kind == schema.KindTasks || n.Kind == schema.KindFanout) && g == gungnir.GateExternalInput
 }
 
 // hardStop is a node that stops the run at a hard approval point itself: work it left breaks a
@@ -559,6 +565,10 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 					"the new design is reviewed there again.\n", m.ID)
 			}
 		}
+	case blockedStop(n, h.gate) && n.Kind == schema.KindFanout:
+		b.WriteString("No design was joined. The session of the screen named above says what it needs that only a person can give. " +
+			"Give it in the note: approving runs the node again, and only the screens with no kept answer run: the blocked screen is asked again with the note " +
+			"as its rejection (with no note, it is told that a person read the blocked reason and sent it back to try again). The screens already done are kept.\n")
 	case blockedStop(n, h.gate):
 		if n.Kind == schema.KindTasks {
 			b.WriteString("No task was made. ")
