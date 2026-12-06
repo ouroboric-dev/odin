@@ -69,3 +69,22 @@ func TestALoopThatTakesNoRejectionIsRefused(t *testing.T) {
 		t.Errorf("checkPublish() of a body = %v; want %q", err, want)
 	}
 }
+
+// A publish whose source is a fanout asks the fanout's body, the session that designs one screen, for the rejection
+// (change ui-design-per-screen): the node itself names no input.
+func TestAPublishOfAFanoutNeedsItsBodyToTakeARejection(t *testing.T) {
+	t.Parallel()
+	body := schema.Node{ID: "ui-screen", Kind: schema.KindAgent, Scratch: true, Input: []string{"design_input", "ui-outline"}, Output: string(schema.ContractUIScreen)}
+	fan := schema.Node{ID: "ui-design", Kind: schema.KindFanout, Over: "ui-outline", Assemble: string(schema.ContractUI), Output: string(schema.ContractUI), Body: []schema.Node{body}}
+	nodes := func() []schema.Node {
+		return []schema.Node{fan, {ID: "ui-docs", Kind: schema.KindPublish, From: "ui-design", To: "docs"}}
+	}
+	err := checkPublish("graph.yaml", nodes(), map[string]schema.Node{})
+	if err == nil || !strings.Contains(err.Error(), "must declare the input rejection") {
+		t.Errorf("checkPublish() of a fanout whose body takes no rejection = %v", err)
+	}
+	fan.Body = []schema.Node{{ID: "ui-screen", Kind: schema.KindAgent, Scratch: true, Input: []string{"design_input", "ui-outline", "rejection"}, Output: string(schema.ContractUIScreen)}}
+	if err := checkPublish("graph.yaml", nodes(), map[string]schema.Node{}); err != nil && strings.Contains(err.Error(), "rejection") {
+		t.Errorf("checkPublish() of a fanout whose body takes a rejection = %v", err)
+	}
+}

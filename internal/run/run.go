@@ -382,7 +382,7 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 				return fmt.Errorf("%s: node %s: publish names %s, which declares no output", graphPath, n.ID, n.From)
 			case !views.Has(schema.Contract(from.Output)):
 				return fmt.Errorf("%s: node %s: publish has no view for %s", graphPath, n.ID, from.Output)
-			case !slices.Contains(from.Input, schema.SourceRejection):
+			case !takesRejection(from):
 				return fmt.Errorf("%s: node %s: when the secret scan stops it, publish runs %s again with the finding as its rejection, so %s must declare the input rejection",
 					graphPath, n.ID, n.From, n.From)
 			}
@@ -427,6 +427,15 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 		before[n.ID] = n
 	}
 	return nil
+}
+
+// takesRejection reports whether node n takes a rejection: it declares the input, or it is a fanout whose body, the
+// session that is asked again, does (change ui-design-per-screen).
+func takesRejection(n schema.Node) bool {
+	if n.Kind == schema.KindFanout {
+		return len(n.Body) == 1 && slices.Contains(n.Body[0].Input, schema.SourceRejection)
+	}
+	return slices.Contains(n.Input, schema.SourceRejection)
 }
 
 // readsDesignInput reports whether node n, which gives a UI design, reads the design input that Odin checks it against:
