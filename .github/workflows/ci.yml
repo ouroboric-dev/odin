@@ -37,12 +37,14 @@ jobs:
         run: |
           useradd -m ci
           chown -R ci:ci "$GITHUB_WORKSPACE"
+          run() { su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOCACHE=/tmp/gocache $1"; }
           case "$SHARD" in
             engine) pkgs=./internal/engine ;;
             cli) pkgs=./internal/cli ;;
-            *) pkgs=$(go list ./... | grep -v -e /internal/engine$ -e /internal/cli$ | tr '\n' ' ') ;;
+            *) pkgs=$(run "go list ./..." | grep -v -e /internal/engine$ -e /internal/cli$ | tr '\n' ' ') ;;
           esac
-          su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOCACHE=/tmp/gocache go test -race $pkgs"
+          [ -n "$pkgs" ] || { echo "no packages in shard $SHARD"; exit 1; }
+          run "go test -race $pkgs"
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
