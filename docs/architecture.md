@@ -121,6 +121,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   such session names the publications. The section says the record is data and may not have been built, lists the
   screens and the components with their whole recipes in JSON blocks, or says "None.", and each screen's prototype
   body is a file, `inputs/earlier_ui/<screen>.xhtml`, in the session's workspace, which Odin never renders or runs.
+  A session whose output is `ygg.ui-screen/v1` (change ui-design-per-screen) is shown less, from the same kept copy:
+  the caller names the screen (the extra value `ui-screen`, which must be a screen of the outline the session
+  declares), and the section holds the earlier screen of that id, with its prototype file, and the earlier recipes of
+  the outline's components, and nothing else; the outline and recipes sessions see the record whole.
 - Says what a UI design keeps and changes of those earlier designs (`internal/engine/uikept.go`). From the run's
   kept copy only, it lists the design's components whose recipe equals the earlier one, those whose recipe differs,
   and its screens that replace an earlier screen (same id), each with the earlier design's folder, in the UI gate's
