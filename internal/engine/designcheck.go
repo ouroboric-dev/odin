@@ -27,3 +27,19 @@ func (d designRunner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResul
 	c.Env = env
 	return d.runner.Run(ctx, c)
 }
+
+// envRunner gives every command it runs variables of its own, besides the command's.
+type envRunner struct {
+	runner gungnir.Runner
+	env    map[string]string
+}
+
+func (e envRunner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResult, error) {
+	env := maps.Clone(c.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, e.env)
+	c.Env = env
+	return e.runner.Run(ctx, c)
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/leaf"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -159,13 +160,28 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	if len(argv) == 0 {
 		return jormungandr.CheckOutcome{}, &nodeFailure{fmt.Errorf("the realm %s defines no check %s", rl.Name, name)}
 	}
-	res, err := runCheck(ctx, r, n.ID, n.Repo, r.RepoDir(n.Repo), checks.Spec{Name: name, Argv: argv, Timeout: ExecTimeout, Typed: true},
-		filepath.Join(r.Dir, rel))
+	spec, env, plan, err := l.captureSpec(rl, name, argv)
+	if err != nil {
+		return jormungandr.CheckOutcome{}, err
+	}
+	res, err := runCheckEnv(ctx, r, n.ID, n.Repo, r.RepoDir(n.Repo), spec, filepath.Join(r.Dir, rel), env)
+	if plan != nil { // the prototype pages were Odin's, for this command only
+		if derr := dropInputs(r, n); derr != nil && err == nil {
+			err = derr
+		}
+	}
+	var keepErr error // a refused capture stops the node, after the leaf is put back
+	if err == nil && plan != nil && res.Passed {
+		keepErr = l.keepCapture(ctx, plan, name, attempt, res.Files)
+	}
 	if err == nil {
 		var lf *leaf.Leaf
 		if lf, err = r.Leaf(n.Repo); err == nil {
 			err = tidied(ctx, lf, nil)
 		}
+	}
+	if err == nil {
+		err = keepErr
 	}
 	if err != nil {
 		if leaf.IsPolicy(err) { // a check rewrote the leaf's .git or planted a repository
@@ -197,6 +213,40 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	}
 	l.keepCheck(attempt, run.CheckView{Check: name, Passed: res.Passed, TimedOut: res.TimedOut, FailedTests: out.Failed, PassedTests: out.PassedTests})
 	return out, nil
+}
+
+// captureSpec is the spec of check name of the ladder: the typed check, and for the leaf's capture rung with a task that lists
+// screens, the views and folder it is given, the bounded read of the pictures it must leave, and the prototype pages
+// written for it into the leaf. plan is nil for any other check, which runs as it always did.
+func (l *loopSteps) captureSpec(rl *realm.Realm, name string, argv []string) (spec checks.Spec, env map[string]string, plan *capturePlan, err error) {
+	spec = checks.Spec{Name: name, Argv: argv, Timeout: ExecTimeout, Typed: true}
+	if rl.Pack.Leaf == nil || rl.Pack.Leaf.Captures != name {
+		return spec, nil, nil, nil
+	}
+	if plan, err = planCapture(l.r, l.n); plan == nil || err != nil {
+		return spec, nil, nil, err
+	}
+	if env, err = plan.env(); err != nil {
+		return spec, nil, nil, err
+	}
+	if err = plan.writePrototypes(l.r, l.n); err != nil {
+		dropInputs(l.r, l.n)
+		return spec, nil, nil, err
+	}
+	return plan.captureSpec(name, argv), env, plan, nil
+}
+
+// keepCapture keeps the pictures that the passed capture rung left, from the commit the attempt made, and logs it.
+func (l *loopSteps) keepCapture(ctx context.Context, plan *capturePlan, check string, attempt int, got map[string][]byte) error {
+	commit, err := leafHead(ctx, l.r, l.n.Repo)
+	if err != nil {
+		return err
+	}
+	m, err := plan.keepCaptures(l.r, l.n, attempt, commit, got)
+	if err != nil {
+		return err
+	}
+	return logCapture(l.r, l.n, check, attempt, m)
 }
 
 // keepCheck records how check v ended in attempt, in the loop's record: a check of a new attempt starts the list

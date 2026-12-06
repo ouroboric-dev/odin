@@ -1,10 +1,10 @@
 module github.com/ouroboric-dev/odin
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/ouroboric-dev/gleipnir v0.0.0-20261206005543-361997a8a2ea
+	github.com/ouroboric-dev/gleipnir v0.0.0-20261206110131-81e730f88c31
 	github.com/ouroboric-dev/gungnir v0.0.0-20261206093044-bf714c0786c1
 	github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2
 	github.com/ouroboric-dev/jormungandr v0.0.0-20261027202059-5b660a92390b
@@ -14,5 +14,5 @@ require (
 
 require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
-	golang.org/x/text v0.41.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

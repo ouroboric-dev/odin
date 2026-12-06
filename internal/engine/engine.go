@@ -378,9 +378,21 @@ func orDefault(timeout time.Duration) time.Duration {
 // command on the host runs as it is and writes no typed result. A failure of the sandbox, or of the log, fails
 // the node; a context that ended is the context's error.
 func runCheck(ctx context.Context, r *run.Run, node, repo, dir string, spec checks.Spec, logPath string) (checks.Result, error) {
+	return runCheckEnv(ctx, r, node, repo, dir, spec, logPath, nil)
+}
+
+// runCheckEnv is runCheck with variables for the command to run with: a run with no sandbox has nowhere to give
+// them, nor files to read back, which is a failure of the node.
+func runCheckEnv(ctx context.Context, r *run.Run, node, repo, dir string, spec checks.Spec, logPath string, env map[string]string) (checks.Result, error) {
 	runner, err := r.Runner(ctx, repo)
 	if err != nil {
 		return checks.Result{}, sandboxStart(err)
+	}
+	if runner == nil && (len(env) > 0 || len(spec.ReadFiles) > 0) {
+		return checks.Result{}, &nodeFailure{fmt.Errorf("check %s needs the leaf's sandbox, and this run has none", spec.Name)}
+	}
+	if len(env) > 0 {
+		runner = envRunner{runner, env}
 	}
 	switch {
 	case runner == nil:
@@ -399,6 +411,9 @@ func runOn(ctx context.Context, runner gungnir.Runner, spec checks.Spec, logPath
 		return res, nil
 	case ctx.Err() != nil:
 		return checks.Result{}, ctx.Err()
+	}
+	if len(spec.ReadFiles) > 0 {
+		return checks.Result{}, &nodeFailure{fmt.Errorf("the files of %s could not be collected: %w", spec.Name, err)}
 	}
 	return checks.Result{}, &nodeFailure{fmt.Errorf("the sandbox or its log failed while %s ran: %w", spec.Argv[0], err)}
 }

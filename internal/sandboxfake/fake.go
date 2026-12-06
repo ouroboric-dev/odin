@@ -46,6 +46,10 @@ type Sandbox struct {
 	Fail func(gungnir.Cmd) error
 	// Intercept, if set, sees every command first. A true handled result is the command's result.
 	Intercept func(gungnir.Cmd) (res gungnir.ExecResult, handled bool)
+	// Dirs maps a folder of the real sandbox, such as /tmp/ygg-captures, to a folder of the host: where a command's
+	// argument or variable is exactly that path, the host's folder takes its place, so tests that run at once do
+	// not share one /tmp. Set it before the sandbox is used.
+	Dirs map[string]string
 	// results are what the last typed check of each sandbox wrote to its checks.ResultPath, by sandbox.
 	results map[string][]byte
 }
@@ -119,13 +123,18 @@ func (s *Sandbox) Exec(ctx context.Context, env gungnir.Env, c gungnir.Cmd) (gun
 		defer os.RemoveAll(dir)
 		resultFile = filepath.Join(dir, filepath.Base(checks.ResultPath))
 	}
-	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
+	argv := make([]string, len(c.Argv))
+	for i, a := range c.Argv {
+		argv[i] = s.hostPath(a)
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = filepath.Join(env.Workdir, c.Dir)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.TempDir(), "LANG=C.UTF-8"}
 	for k, v := range c.Env {
 		if k == checks.ResultEnv && resultFile != "" {
 			v = resultFile
 		}
+		v = s.hostPath(v)
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Stdin, c.Stdout, c.Stderr
@@ -141,6 +150,14 @@ func (s *Sandbox) Exec(ctx context.Context, env gungnir.Env, c gungnir.Cmd) (gun
 		return gungnir.ExecResult{ExitCode: ee.ExitCode()}, nil
 	}
 	return gungnir.ExecResult{}, err
+}
+
+// hostPath is a (a folder of Dirs) as the host has it, or a itself.
+func (s *Sandbox) hostPath(a string) string {
+	if h, ok := s.Dirs[a]; ok {
+		return h
+	}
+	return a
 }
 
 // typedResult answers the two commands of a typed check that act on checks.ResultPath, the removal before the check
