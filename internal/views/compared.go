@@ -7,8 +7,8 @@ import (
 )
 
 // Comparison is what a UI design keeps and changes of the earlier designs of its product (change screen-model,
-// spec §4.2), which Odin works out and no agent says: ui.md, the UI gate's page and the ui-design input of later
-// sessions list it.
+// spec §4.2), which Odin works out and no agent says: ui.md, the UI gate's page and file and the ui-design input of
+// later sessions list it.
 type Comparison struct {
 	Unchanged []Earlier // the design's components whose recipe equals the earlier one
 	Changed   []Earlier // the design's components whose recipe differs from the earlier one
@@ -38,7 +38,7 @@ func (c Comparison) Lists() []Listed {
 const ComparedNote = "Odin compared this design with the earlier UI designs approved for this product, which may not have been built. " +
 	"A folder named here is the one in the project that holds the earlier design."
 
-// Markdown is c as ui.md and a prompt hold it, ending in a newline.
+// Markdown is c as ui.md, a prompt and the UI gate's file hold it, ending in a newline.
 func (c Comparison) Markdown() string {
 	var b strings.Builder
 	b.WriteString(ComparedNote + "\n")
@@ -48,7 +48,7 @@ func (c Comparison) Markdown() string {
 			b.WriteString("None.\n")
 		}
 		for _, e := range l.Items {
-			b.WriteString("- " + mdsafe.Line(e.Name) + ", from " + mdsafe.Line(e.From) + "\n")
+			b.WriteString("- " + mdsafe.Item(mdsafe.Line(e.Name)+", from "+mdsafe.Line(e.From), 2) + "\n")
 		}
 	}
 	return b.String()

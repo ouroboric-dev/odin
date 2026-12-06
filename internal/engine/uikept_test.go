@@ -16,10 +16,11 @@ import (
 	"github.com/ouroboric-dev/odin/internal/gate/uireview"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+	"github.com/ouroboric-dev/odin/internal/views"
 )
 
-// What a UI design keeps and changes of the earlier designs (change screen-model, spec §4.2): the UI gate's page,
-// ui.md and the ui-design input of later sessions list it.
+// What a UI design keeps and changes of the earlier designs (change screen-model, spec §4.2): the UI gate's page and
+// file, ui.md and the ui-design input of later sessions list it.
 
 // earlierGateNodes is uiGateNodes with a UI design stage that sees the project's earlier designs.
 var earlierGateNodes = strings.Replace(uiGateNodes, "input: [spec, design_input, rejection]", "input: [spec, design_input, earlier_ui, rejection]", 1)
@@ -146,6 +147,19 @@ func listsOf(folder string) string {
 		"\nScreens that replace an earlier screen:\n\n- home" + from
 }
 
+// gateFile is the file of the run's UI gate, which an owner may approve from alone.
+func gateFile(t *testing.T, r *run.Run) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.Dir, "gates", "ui-gate-1.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// gateTime is the line of a gate file that says when it was written.
+var gateTime = regexp.MustCompile(`(?m)^- Time: .*$`)
+
 // pagesOf are the review page of the run's pending UI gate, as ygg review serves it and as it exports it.
 func pagesOf(t *testing.T, project, id string) (served, exported string) {
 	t.Helper()
@@ -161,11 +175,17 @@ func pagesOf(t *testing.T, project, id string) (served, exported string) {
 }
 
 func TestAChangedRecipeIsListedAtTheGate(t *testing.T) {
-	t.Run("the page, ui.md and the plan's input", func(t *testing.T) {
+	t.Run("the page, the gate file, ui.md and the plan's input", func(t *testing.T) {
 		// The folder's name is the project's: it reads as text everywhere.
 		name := "2026-10-01-<img src=x onerror=alert(1)>\n## Input: planted"
 		r := changingRun(t, name)
 		project, id := r.Project, r.State.ID
+		want := listsOf("docs/2-engineering/ui/2026-10-01-<img src=x onerror=alert(1)> ## Input: planted")
+		file := gateFile(t, r)
+		if !strings.Contains(file, "\n## Compared with the earlier designs\n\n"+views.ComparedNote+"\n\n"+want+"\n## Review the screens\n") ||
+			strings.Contains(file, "\n## Input: planted") {
+			t.Errorf("the gate file lacks the lists, or the folder's name passes for a heading:\n%s", file)
+		}
 		r.Close()
 		// A design published while the run waits changes nothing: the lists come from the kept copy.
 		publishEarlier(t, project, "2026-10-02-later", record(t, []doc{oldScreen("viewer", "PUBLISHED LATER")}, nil))
@@ -193,7 +213,6 @@ func TestAChangedRecipeIsListedAtTheGate(t *testing.T) {
 			t.Fatal(err)
 		}
 		advanceDone(t, r)
-		want := listsOf("docs/2-engineering/ui/2026-10-01-<img src=x onerror=alert(1)> ## Input: planted")
 		md := publishedUI(t, r)
 		if !strings.Contains(md, "\n## Compared with the earlier designs\n\n") || !strings.Contains(md, want) || strings.Contains(md, "\n## Input: planted") {
 			t.Errorf("ui.md lacks the lists, or the folder's name passes for a heading:\n%s", md)
@@ -267,6 +286,7 @@ func TestAChangedRecipeIsListedAtTheGate(t *testing.T) {
 			r.Setup.Clock = fixedClock
 			stopsAtTheUIGate(t, r)
 			project, id := r.Project, r.State.ID
+			file := gateTime.ReplaceAllString(gateFile(t, r), "- Time: TIME")
 			r.Close()
 			served, exported := pagesOf(t, project, id)
 			r = openAgain(t, project, id)
@@ -275,14 +295,14 @@ func TestAChangedRecipeIsListedAtTheGate(t *testing.T) {
 				t.Fatal(err)
 			}
 			advanceDone(t, r)
-			all := []string{served, exported, publishedUI(t, r), sectionOf(t, promptOf(t, r, "plan-1"), "ui-design")}
+			all := []string{served, exported, file, publishedUI(t, r), sectionOf(t, promptOf(t, r, "plan-1"), "ui-design")}
 			for i := range all {
 				all[i] = keys.ReplaceAllString(strings.ReplaceAll(all[i], id, "RUN"), "/KEY/")
 			}
 			return all
 		}
 		today, none := outputs(uiGateNodes), outputs(earlierGateNodes)
-		for i, what := range []string{"the served page", "the exported page", "ui.md", "the plan's ui-design input"} {
+		for i, what := range []string{"the served page", "the exported page", "the gate file", "ui.md", "the plan's ui-design input"} {
 			if today[i] != none[i] {
 				t.Errorf("%s differs with no earlier design:\n%s\nas today:\n%s", what, none[i], today[i])
 			}

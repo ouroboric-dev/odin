@@ -242,7 +242,8 @@ func clearSaved(r *run.Run, gate string, n int) error {
 }
 
 // uiScreensSection is what the gate file of the UI gate shows of the design of node: its screens, or why there is
-// none.
+// none, and what it keeps and changes of the earlier designs, when there are any: an owner may approve from the file
+// alone.
 func uiScreensSection(r *run.Run, node string) (string, error) {
 	u, err := loadOutput[schema.UI](r, node)
 	if err != nil {
@@ -258,6 +259,13 @@ func uiScreensSection(r *run.Run, node string) (string, error) {
 	}
 	for _, s := range u.Screens {
 		b.WriteString("- " + mdsafe.Item(mdsafe.After(mdsafe.Line(s.ID)+": ", s.Purpose), 2) + "\n")
+	}
+	compared, err := compareEarlier(r, u)
+	if err != nil {
+		return "", err
+	}
+	if compared != nil {
+		b.WriteString("\n## Compared with the earlier designs\n\n" + compared.Markdown())
 	}
 	return b.String(), nil
 }
