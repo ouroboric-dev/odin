@@ -295,7 +295,7 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 		return nil
 	case n.Kind == schema.KindGate, n.Kind == schema.KindPublish, n.Kind == schema.KindTasks, n.Kind == schema.KindInit:
 		return nil // they work in the project, not in a leaf
-	case n.Kind == schema.KindForeach:
+	case n.Kind == schema.KindForeach, n.Kind == schema.KindFanout:
 		return s.checkBody(graphPath, n)
 	case n.Kind == schema.KindAgent && n.Scratch:
 		return s.checkSession(graphPath, n.ID, n.Role, n.Prompt) // it works in a workspace of its own
@@ -407,7 +407,7 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 			slices.ContainsFunc(n.Reviewers, func(rv schema.Reviewer) bool { return slices.Contains(rv.Input, schema.SourceEarlierUI) }) {
 			return fmt.Errorf("%s: node %s: earlier_ui is a scratch agent's input", graphPath, n.ID)
 		}
-		if schema.Contract(n.Output) == schema.ContractUI && (n.Kind != schema.KindAgent || !n.Scratch || !slices.Contains(n.Input, schema.SourceDesignInput)) {
+		if schema.Contract(n.Output) == schema.ContractUI && !readsDesignInput(n) {
 			return fmt.Errorf("%s: node %s: Odin checks a UI design against the run's design input, so %s must be a scratch agent that declares the input design_input",
 				graphPath, n.ID, n.ID)
 		}
@@ -427,6 +427,16 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 		before[n.ID] = n
 	}
 	return nil
+}
+
+// readsDesignInput reports whether node n, which gives a UI design, reads the design input that Odin checks it against:
+// a scratch agent that declares it, or a fanout (change ui-design-per-screen) whose body, the session that designs one
+// screen, is such an agent.
+func readsDesignInput(n schema.Node) bool {
+	if n.Kind == schema.KindFanout {
+		return len(n.Body) == 1 && readsDesignInput(schema.Node{Kind: n.Body[0].Kind, Scratch: n.Body[0].Scratch, Input: n.Body[0].Input})
+	}
+	return n.Kind == schema.KindAgent && n.Scratch && slices.Contains(n.Input, schema.SourceDesignInput)
 }
 
 // checkBody checks the roles and prompts of a foreach node's body, which run in leaves the project

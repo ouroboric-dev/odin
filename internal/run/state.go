@@ -60,59 +60,60 @@ type RoleRecord struct {
 
 // State is run.json. Odin is its only writer.
 type State struct {
-	Schema          string                 `json:"schema"`
-	ID              string                 `json:"id"`
-	Status          Status                 `json:"status"`
-	Mode            gungnir.Mode           `json:"mode"`
-	Graph           string                 `json:"graph"`             // the graph pack's name
-	GraphVersion    string                 `json:"graph_version"`     // the graph pack's version
-	GraphDir        string                 `json:"graph_dir"`         // the graph pack's folder, absolute: a resume loads it from there
-	GraphPackSHA256 string                 `json:"graph_pack_sha256"` // of every file of the graph pack a run could read
-	GraphSHA256     string                 `json:"graph_sha256"`      // of graph.yaml
-	Realms          map[string]RealmRecord `json:"realms,omitempty"`  // every realm of the run, by name
-	Factory         string                 `json:"factory,omitempty"` // the build of ygg that started the run (version.Factory)
-	ConfigPath      string                 `json:"config_path"`
-	ConfigSHA256    string                 `json:"config_sha256"`
-	Brief           string                 `json:"brief,omitempty"`
-	BriefSHA256     string                 `json:"brief_sha256,omitempty"`
-	DesignSHA256    string                 `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
-	EarlierUISHA256 string                 `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
-	Roles           map[string]RoleRecord  `json:"roles"`
-	Root            string                 `json:"root"`                    // the tree's root: the project, or an umbrella above it
-	ProjectPath     string                 `json:"project"`                 // the project's path from the root
-	Leaves          map[string]LeafRecord  `json:"leaves"`                  // leaf path from the project: the run's branch and checkpoint in it
-	Position        int                    `json:"position"`                // index of the next node to run
-	Attempts        map[string]int         `json:"attempts"`                // node id: attempts started
-	Pending         string                 `json:"pending,omitempty"`       // the node waiting for a decision
-	PendingGate     gungnir.Gate           `json:"pending_gate,omitempty"`  // the approval point it waits at
-	Reviewing       string                 `json:"reviewing,omitempty"`     // at the ui approval point: the node whose UI design waits there for review
-	Reasons         map[string]string      `json:"reasons,omitempty"`       // node id: rejection reason for its next attempt
-	Summaries       map[string]string      `json:"summaries,omitempty"`     // node id: its last result
-	Waived          map[string]bool        `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
-	Judged          map[string]string      `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
-	Skills          skills.Record          `json:"skills"`                  // every skill the graph names, with the set's hash (spec §5.1)
-	PromptSHA256    map[string]string      `json:"prompt_sha256,omitempty"` // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
-	SkillSHA256     map[string]string      `json:"skill_sha256,omitempty"`  // a skill the run may load: the sha256 of its files, havamal.SetHash of the one skill
-	Sandboxes       map[string]gungnir.Env `json:"sandboxes,omitempty"`     // leaf path: its sandbox, while one is up, so a leftover can be stopped
-	Usage           gungnir.Usage          `json:"usage"`
-	PendingSpend    []budget.Entry         `json:"pending_spend,omitempty"` // spends in Usage the journal couldn't take yet, oldest first
-	Paused          *Pause                 `json:"paused,omitempty"`        // why the run is paused
-	Warned          map[string]bool        `json:"warned,omitempty"`        // the budget warnings already given, so each comes once
-	Loops           map[string]*LoopRecord `json:"loops,omitempty"`         // loop node id: where its loop stands
-	Features        []schema.FeatureRecord `json:"features,omitempty"`      // the plan's tasks in the order they are built, once the tasks node has run
-	PlanSource      string                 `json:"plan_source,omitempty"`   // the plan's kept output they came from (outputs/<node>.json), relative to the project
-	PlanSHA256      string                 `json:"plan_sha256,omitempty"`   // that output's SHA-256, as Odin kept it
-	Expanded        map[string]bool        `json:"expanded,omitempty"`      // foreach node ids already expanded into the nodes of each task
-	NewLeaves       map[string]bool        `json:"new_leaves,omitempty"`    // leaf paths this run's init creates: only these get the realm's template
-	Returns         map[string]int         `json:"returns,omitempty"`       // node id: how many times its refusal went back into an earlier node; a spec node: how many times the owner-decision check sent it back
-	Refusals        map[string]string      `json:"refusals,omitempty"`      // node id: what a later step refused, for the node's next attempt
-	Decisions       []GateDecisions        `json:"decisions,omitempty"`     // what people gave at the gates, in the order given: every later session reads it
-	Outputs         map[string]OutputRef   `json:"outputs"`                 // session key: its last typed output, kept in outputs/ (change typed-boundaries)
-	Ledger          ledger.Anchor          `json:"ledger"`
-	Error           string                 `json:"error,omitempty"`
-	Exec            *ExecProcess           `json:"exec,omitempty"` // the exec node running now, if any
-	Created         time.Time              `json:"created"`
-	Updated         time.Time              `json:"updated"`
+	Schema          string                   `json:"schema"`
+	ID              string                   `json:"id"`
+	Status          Status                   `json:"status"`
+	Mode            gungnir.Mode             `json:"mode"`
+	Graph           string                   `json:"graph"`             // the graph pack's name
+	GraphVersion    string                   `json:"graph_version"`     // the graph pack's version
+	GraphDir        string                   `json:"graph_dir"`         // the graph pack's folder, absolute: a resume loads it from there
+	GraphPackSHA256 string                   `json:"graph_pack_sha256"` // of every file of the graph pack a run could read
+	GraphSHA256     string                   `json:"graph_sha256"`      // of graph.yaml
+	Realms          map[string]RealmRecord   `json:"realms,omitempty"`  // every realm of the run, by name
+	Factory         string                   `json:"factory,omitempty"` // the build of ygg that started the run (version.Factory)
+	ConfigPath      string                   `json:"config_path"`
+	ConfigSHA256    string                   `json:"config_sha256"`
+	Brief           string                   `json:"brief,omitempty"`
+	BriefSHA256     string                   `json:"brief_sha256,omitempty"`
+	DesignSHA256    string                   `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
+	EarlierUISHA256 string                   `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
+	Roles           map[string]RoleRecord    `json:"roles"`
+	Root            string                   `json:"root"`                    // the tree's root: the project, or an umbrella above it
+	ProjectPath     string                   `json:"project"`                 // the project's path from the root
+	Leaves          map[string]LeafRecord    `json:"leaves"`                  // leaf path from the project: the run's branch and checkpoint in it
+	Position        int                      `json:"position"`                // index of the next node to run
+	Attempts        map[string]int           `json:"attempts"`                // node id: attempts started
+	Pending         string                   `json:"pending,omitempty"`       // the node waiting for a decision
+	PendingGate     gungnir.Gate             `json:"pending_gate,omitempty"`  // the approval point it waits at
+	Reviewing       string                   `json:"reviewing,omitempty"`     // at the ui approval point: the node whose UI design waits there for review
+	Reasons         map[string]string        `json:"reasons,omitempty"`       // node id: rejection reason for its next attempt
+	Summaries       map[string]string        `json:"summaries,omitempty"`     // node id: its last result
+	Waived          map[string]bool          `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
+	Judged          map[string]string        `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
+	Skills          skills.Record            `json:"skills"`                  // every skill the graph names, with the set's hash (spec §5.1)
+	PromptSHA256    map[string]string        `json:"prompt_sha256,omitempty"` // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
+	SkillSHA256     map[string]string        `json:"skill_sha256,omitempty"`  // a skill the run may load: the sha256 of its files, havamal.SetHash of the one skill
+	Sandboxes       map[string]gungnir.Env   `json:"sandboxes,omitempty"`     // leaf path: its sandbox, while one is up, so a leftover can be stopped
+	Usage           gungnir.Usage            `json:"usage"`
+	PendingSpend    []budget.Entry           `json:"pending_spend,omitempty"` // spends in Usage the journal couldn't take yet, oldest first
+	Paused          *Pause                   `json:"paused,omitempty"`        // why the run is paused
+	Warned          map[string]bool          `json:"warned,omitempty"`        // the budget warnings already given, so each comes once
+	Loops           map[string]*LoopRecord   `json:"loops,omitempty"`         // loop node id: where its loop stands
+	Features        []schema.FeatureRecord   `json:"features,omitempty"`      // the plan's tasks in the order they are built, once the tasks node has run
+	PlanSource      string                   `json:"plan_source,omitempty"`   // the plan's kept output they came from (outputs/<node>.json), relative to the project
+	PlanSHA256      string                   `json:"plan_sha256,omitempty"`   // that output's SHA-256, as Odin kept it
+	Expanded        map[string]bool          `json:"expanded,omitempty"`      // foreach node ids already expanded into the nodes of each task
+	NewLeaves       map[string]bool          `json:"new_leaves,omitempty"`    // leaf paths this run's init creates: only these get the realm's template
+	Returns         map[string]int           `json:"returns,omitempty"`       // node id: how many times its refusal went back into an earlier node; a spec node: how many times the owner-decision check sent it back
+	Refusals        map[string]string        `json:"refusals,omitempty"`      // node id: what a later step refused, for the node's next attempt
+	Decisions       []GateDecisions          `json:"decisions,omitempty"`     // what people gave at the gates, in the order given: every later session reads it
+	Outputs         map[string]OutputRef     `json:"outputs"`                 // session key: its last typed output, kept in outputs/ (change typed-boundaries)
+	Fanouts         map[string]*FanoutRecord `json:"fanouts,omitempty"`       // fanout node id: the items whose answers it keeps, while it runs (change ui-design-per-screen)
+	Ledger          ledger.Anchor            `json:"ledger"`
+	Error           string                   `json:"error,omitempty"`
+	Exec            *ExecProcess             `json:"exec,omitempty"` // the exec node running now, if any
+	Created         time.Time                `json:"created"`
+	Updated         time.Time                `json:"updated"`
 }
 
 // GateDecisions is what a person gave at a gate node, approving or rejecting it (spec §7.2, change typed-boundaries):
@@ -134,6 +135,17 @@ type OutputRef struct {
 	SHA256   string `json:"sha256"`
 	Attempt  int    `json:"attempt"`
 	View     string `json:"view,omitempty"` // where a publish node put its view in the project, from the project; a later view links to it
+}
+
+// FanoutRecord is where one fanout node stands while it runs (change ui-design-per-screen): which of its items have an
+// accepted answer, so that a resume asks only the others. The answers themselves are kept as outputs of the sessions,
+// under the session key (outputs/<key>.json). The record goes when the node finishes, so a later run of the node, such
+// as the one a rejection at a gate asks for, starts with none.
+type FanoutRecord struct {
+	Basis   string            `json:"basis"`             // what the items came from: the hashes of the outputs the node read; a record of another basis is not used
+	Done    map[string]bool   `json:"done,omitempty"`    // item id: its answer is kept and was not refused
+	Blocked string            `json:"blocked,omitempty"` // the item whose session answered blocked and waits for a person
+	Why     map[string]string `json:"why,omitempty"`     // item id: why its last answer was refused, for its next session
 }
 
 // LoopRecord is where one loop node stands (spec §4.2): Jormungandr's state, which holds the attempt,
