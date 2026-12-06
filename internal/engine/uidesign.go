@@ -50,6 +50,9 @@ func meetsCondition(r *run.Run, n schema.Node) (bool, error) {
 	if err := checkDesign(r, set, &spec.Leaves); err != nil {
 		return false, &nodeFailure{err}
 	}
+	if err := checkScreenReaders(r); err != nil {
+		return false, &nodeFailure{err}
+	}
 	return true, nil
 }
 

@@ -294,6 +294,13 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 		}
 		extra[schema.SourceChange] = change
 	}
+	var images []string
+	if slices.Contains(sessionInputs(n, &rv), schema.SourceScreens) {
+		// The pictures of this attempt's commit, whole, or no review: the section writes them and the session attaches them.
+		if extra[schema.SourceScreens], images, err = screensFor(ctx, r, n, rv.Role, attempt); err != nil {
+			return schema.Review{}, err
+		}
+	}
 	// The prompt is built, and its input files written, before the snapshot: they are Odin's, not the reviewer's.
 	text, err := promptFor(r, n, &rv, extra)
 	if err != nil {
@@ -305,7 +312,7 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 		return schema.Review{}, err
 	}
 	sp := sessionSpec{key: n.SessionKey(rv), role: rv.Role, repo: n.Repo, text: text, output: schema.ContractReview, readOnly: true, before: before,
-		maxTurns: rv.MaxTurns, maxTokens: rv.MaxTokens, timeout: time.Duration(rv.Timeout)}
+		maxTurns: rv.MaxTurns, maxTokens: rv.MaxTokens, timeout: time.Duration(rv.Timeout), images: images}
 	report, res, ev, err := sessionWithOutput[schema.Review](ctx, r, sp)
 	err = checkReadOnly(ctx, r, sp, ev, err)
 	if derr := dropInputs(r, n); derr != nil && err == nil {

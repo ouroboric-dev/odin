@@ -28,8 +28,11 @@ const noUILeaf = "None: this leaf's realm has no user interface, so there is no 
 // in a leaf is written into files, the session's input folder, and so are the prototypes of the earlier designs;
 // every other input is as inputBody renders it.
 func sessionInput(r *run.Run, n schema.Node, who, name string, extra map[string]string, files *inputFolder) (string, error) {
-	if name == schema.SourceEarlierUI {
+	switch name {
+	case schema.SourceEarlierUI:
 		return earlierBody(r, files)
+	case schema.SourceScreens:
+		return screensBody(r, n, who, extra, files)
 	}
 	ref, kept := r.State.Outputs[name]
 	_, inLeaf := r.State.Leaves[n.Repo]
