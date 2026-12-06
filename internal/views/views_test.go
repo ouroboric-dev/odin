@@ -133,7 +133,7 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 			{ID: "x-T002", Title: "the task after", Criteria: []string{"a", "b"}, NamedTest: "t", Layer: "l", Size: "S", Text: "The later task."}}}
 	reuse := schema.ReuseReview{Verdict: evil, Items: []schema.ReuseItem{{Task: evil, Adds: evil, AlreadyDoneBy: evil, SmallestChange: evil}}, Notes: []string{evil}}
 	ui := schema.UI{Title: evil, Slug: "x", Summary: evil, Flows: []schema.Flow{{From: evil, To: evil, Action: evil}}, Notes: []string{evil},
-		Screens: []schema.Screen{{ID: evil, Name: evil, Purpose: evil, Layout: evil, Sections: []schema.Section{{Name: evil, Content: evil}},
+		Screens: []schema.Screen{{ID: evil, Name: evil, Address: evil, States: []schema.State{{ID: evil, Name: evil, Requirement: evil, Prototype: evil}}, Purpose: evil, Layout: evil, Sections: []schema.Section{{Name: evil, Content: evil}},
 			BaseComponents: []string{evil}, ProductComponents: []string{evil}, Prototype: evil},
 			{ID: "later", Name: "The later screen", Purpose: "Later.", Layout: "l"}},
 		Components: []schema.Recipe{{Name: evil, Purpose: evil, Parts: []schema.RecipePart{{Part: evil, State: evil,

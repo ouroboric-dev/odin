@@ -37,10 +37,10 @@ func uiSpec(t *testing.T) string {
 func galleryUI() schema.UI {
 	return schema.UI{Title: "Gallery", Slug: "gallery", Summary: "A family sees its galleries.",
 		Screens: []schema.Screen{
-			{ID: "home", Name: "Home", Purpose: "Lists the galleries.", Layout: "A grid under the navigation.", Sections: []schema.Section{{Name: "Grid", Content: "One tile per gallery."}},
+			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists the galleries.", Layout: "A grid under the navigation.", Sections: []schema.Section{{Name: "Grid", Content: "One tile per gallery."}},
 				BaseComponents: []string{"navigation", "image"}, ProductComponents: []string{"photo-grid"},
 				Prototype: `<main data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="Sample photo one"/></figure></main>`},
-			{ID: "viewer", Name: "Viewer", Purpose: "Shows one photo.", Layout: "Centred.", Sections: []schema.Section{{Name: "Photo", Content: "The photo."}},
+			{ID: "viewer", Name: "Viewer", Address: "/photo/1", Purpose: "Shows one photo.", Layout: "Centred.", Sections: []schema.Section{{Name: "Photo", Content: "The photo."}},
 				BaseComponents: []string{"link"}, ProductComponents: []string{}, Prototype: `<main><a class="ds-link" data-variant="underlined" href="home.html">Back</a></main>`},
 		},
 		Flows: []schema.Flow{{From: "home", To: "viewer", Action: "Press a photo."}},
@@ -87,7 +87,7 @@ func uiDesignRun(t *testing.T, ui bool, designDir, script string) *run.Run {
 func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
 	t.Parallel()
 	dir, in := designFixture(t)
-	r := uiDesignRun(t, true, dir, "steps:\n"+step("spec", uiSpec(t))+step("ui-design", scriptOutput(t, schema.ContractUI, galleryUI()))+step("plan", "'"+planDone+"'"))
+	r := uiDesignRun(t, true, dir, "steps:\n"+step("spec", uiSpec(t))+step("ui-design", scriptOutput(t, schema.ContractUI, stateUI()))+step("plan", "'"+planDone+"'"))
 	ctx := context.Background()
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -120,6 +120,7 @@ func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
 	}
 	md := read("ui.md")
 	for _, want := range []string{`title: "Gallery UI design"`, "## Screens", "### Screen: Home (home)", "[ui/home.html](ui/home.html)", "[ui/viewer.html](ui/viewer.html)",
+		"- Address: /photo/1", "- State: Expired link (expired), prototype [ui/viewer.expired.html](ui/viewer.expired.html)", "- Requirement: An expired link shows that it has expired.",
 		"A grid under the navigation.", "navigation, image", "## Flows", "home to viewer", "## Product components", "### Component: photo-grid", "| tile | hover | box-shadow: --shadow-card |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("ui.md lacks %q:\n%s", want, md)
@@ -133,8 +134,8 @@ func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
 	}
 	read("ui.json")
 	read("ui/fonts/figtree/web/Figtree[wght].woff2")
-	if pages, _ := filepath.Glob(filepath.Join(base, "ui", "*.html")); len(pages) != 2 {
-		t.Errorf("pages = %q, want one for each screen", pages)
+	if pages, _ := filepath.Glob(filepath.Join(base, "ui", "*.html")); len(pages) != 3 || !strings.Contains(read("ui/viewer.expired.html"), "This link has expired.") {
+		t.Errorf("pages = %q, want one for each screen and one for the state", pages)
 	}
 	if st, err := git.Run(ctx, r.Project, "status", "--porcelain", "--", "docs"); err != nil || st != "" {
 		t.Errorf("the publication is not committed whole: %q, %v", st, err)

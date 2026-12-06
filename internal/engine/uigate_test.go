@@ -26,7 +26,7 @@ func uiGateRun(t *testing.T, mode string, designs int) *run.Run {
 	realms[0].files["u.md"] = "Design the interface.\n"
 	outputs := make([]string, designs)
 	for i := range outputs {
-		outputs[i] = scriptOutput(t, schema.ContractUI, galleryUI())
+		outputs[i] = scriptOutput(t, schema.ContractUI, stateUI())
 	}
 	r := startRealms(t, realmsSetup{nodes: uiGateNodes, realms: realms, design: dir, mode: mode,
 		script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", outputs...) + step("plan", "'"+planDone+"'")})
@@ -80,7 +80,7 @@ func TestTheUIGateBlocksUntilApproved(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"## Screens of the UI design", "home", "viewer", "ygg review " + r.State.ID + " ui-gate"} {
+			for _, want := range []string{"## Screens of the UI design", "home", "viewer", "address /photo/1", "state expired", "An expired link shows that it has expired.", "ygg review " + r.State.ID + " ui-gate"} {
 				if !strings.Contains(string(b), want) {
 					t.Errorf("the gate file lacks %q:\n%s", want, b)
 				}

@@ -33,10 +33,17 @@ type frame struct {
 	Inline      template.HTMLAttr
 }
 
+// stateView is a failure state of a screen, with its own prototype.
+type stateView struct {
+	schema.State
+	Frame frame
+}
+
 type screenView struct {
 	schema.Screen
 	Number   int
 	Frame    frame
+	States   []stateView
 	Verdict  string
 	Reason   string
 	Outgoing []schema.Flow
@@ -66,6 +73,9 @@ func document(rv Review, saved *Choices, at func(screen string) frame, policy te
 	var ids []string
 	for i, s := range rv.UI.Screens {
 		v := screenView{Screen: s, Number: i + 1, Frame: at(s.ID), Verdict: by[s.ID].Verdict, Reason: by[s.ID].Reason}
+		for _, st := range s.States {
+			v.States = append(v.States, stateView{State: st, Frame: at(s.ID + "." + st.ID)})
+		}
 		for _, f := range rv.UI.Flows {
 			if f.From == s.ID {
 				v.Outgoing = append(v.Outgoing, f)

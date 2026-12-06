@@ -18,6 +18,7 @@
 {{range .Screens}}<section class="card" data-screen="{{.ID}}">
 <h2>Screen {{.Number}}: {{.Name}} <span class="badge"></span></h2>
 <p>{{.Purpose}}</p>
+<p class="address">Address: <code>{{.Address}}</code></p>
 <div class="stage">{{if .Frame.Inline}}<iframe sandbox="" title="Prototype of {{.ID}}" {{.Frame.Inline}}></iframe>{{else}}<iframe sandbox="" title="Prototype of {{.ID}}" data-light="{{.Frame.Light}}" data-dark="{{.Frame.Dark}}" src="{{.Frame.Light}}"></iframe>{{end}}</div>
 <details>
 <summary>What the design says of this screen</summary>
@@ -25,7 +26,10 @@
 <ul>{{range .Sections}}<li><strong>{{.Name}}</strong>: {{.Content}}</li>{{end}}</ul>
 <p>Base components: {{with .BaseComponents}}{{join .}}{{else}}none{{end}}. The product's own: {{with .ProductComponents}}{{join .}}{{else}}none{{end}}.</p>
 </details>
-{{with .Outgoing}}<p>From here:</p>
+{{range .States}}<h3>Failure state: {{.Name}}</h3>
+<p>The specification calls for it: {{.Requirement}}</p>
+<div class="stage">{{if .Frame.Inline}}<iframe sandbox="" title="Prototype of {{.ID}} state" {{.Frame.Inline}}></iframe>{{else}}<iframe sandbox="" title="Prototype of {{.ID}} state" data-light="{{.Frame.Light}}" data-dark="{{.Frame.Dark}}" src="{{.Frame.Light}}"></iframe>{{end}}</div>
+{{end}}{{with .Outgoing}}<p>From here:</p>
 <ul>{{range .}}<li>{{.Action}} (to {{.To}})</li>{{end}}</ul>
 {{end}}<fieldset>
 <legend>This screen</legend>

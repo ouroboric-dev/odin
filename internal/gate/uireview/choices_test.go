@@ -15,10 +15,10 @@ import (
 func gallery() schema.UI {
 	return schema.UI{Title: "Gallery", Slug: "gallery", Summary: "A family sees its galleries.",
 		Screens: []schema.Screen{
-			{ID: "home", Name: "Home </script><script>alert(1)</script>", Purpose: "Lists the galleries.", Layout: "A grid.", Sections: []schema.Section{{Name: "Grid", Content: "Tiles."}},
+			{ID: "home", Address: "/", Name: "Home </script><script>alert(1)</script>", Purpose: "Lists the galleries.", Layout: "A grid.", Sections: []schema.Section{{Name: "Grid", Content: "Tiles."}},
 				BaseComponents: []string{"image", "link"}, ProductComponents: []string{},
 				Prototype: `<main><img class="ds-image" data-variant="rounded" src="logo/logo.svg" alt="Logo"/><a class="ds-link" href="viewer.html">Open</a></main>`},
-			{ID: "viewer", Name: "Viewer", Purpose: "Shows one photo.", Layout: "Centred.", Sections: []schema.Section{{Name: "Photo", Content: "The photo."}},
+			{ID: "viewer", Address: "/photo/1", Name: "Viewer", States: []schema.State{{ID: "expired", Name: "Expired <b>link</b>", Requirement: "An expired link says so.", Prototype: `<main><p>This link has expired.</p></main>`}}, Purpose: "Shows one photo.", Layout: "Centred.", Sections: []schema.Section{{Name: "Photo", Content: "The photo."}},
 				BaseComponents: []string{"image"}, ProductComponents: []string{}, Prototype: `<main><img class="ds-image" src="placeholder.svg" alt="Photo"/></main>`},
 		},
 		Flows: []schema.Flow{{From: "home", To: "viewer", Action: "Press a photo."}}, Components: []schema.Recipe{}}

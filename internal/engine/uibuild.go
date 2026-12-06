@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -76,6 +77,11 @@ func leafUIDesign(r *run.Run, node string, files *inputFolder) (string, error) {
 	for i, s := range u.Screens {
 		u.Screens[i].Prototype = path.Join(at, prototypes, s.ID+".html")
 		pages = append(pages, "  - "+u.Screens[i].Prototype)
+		u.Screens[i].States = slices.Clone(s.States)
+		for j, st := range s.States {
+			u.Screens[i].States[j].Prototype = path.Join(at, prototypes, uipage.StatePage(s.ID, st.ID))
+			pages = append(pages, "  - "+u.Screens[i].States[j].Prototype+" (the state "+st.ID+" of the screen "+s.ID+")")
+		}
 	}
 	fields, err := renderContract(schema.ContractUI, u)
 	if err != nil {
@@ -84,7 +90,7 @@ func leafUIDesign(r *run.Run, node string, files *inputFolder) (string, error) {
 	text := "The UI design of this product is in your leaf, in " + at + "/. Odin wrote it for this session, with the product owner's choices. " +
 		"It is not part of the leaf: do not change it, do not import from it or link to it. It is removed after the session.\n\n" +
 		"- " + at + "/ui.md: the screens, the flows between them, each screen's layout and sections, the owner's choices, and the product's own components as recipes.\n" +
-		"- The prototypes, one static page for each screen. Each loads the stylesheets beside it, and " + at + "/" + prototypes + "/recipes.css builds the product's own components:\n" +
+		"- The prototypes, one static page for each screen and one for each failure state of a screen. Each loads the stylesheets beside it, and " + at + "/" + prototypes + "/recipes.css builds the product's own components:\n" +
 		strings.Join(pages, "\n") + "\n" +
 		"- The company's design system is the leaf's own copy in " + designCopy + "/: " + designCopy + "/reference/components.css (the base components, in every variant and state) and " +
 		designCopy + "/reference/screenshots/ (how they look, where the design input holds them).\n"
