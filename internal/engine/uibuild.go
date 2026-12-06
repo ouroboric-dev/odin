@@ -187,9 +187,18 @@ func (f *inputFolder) writeFolder(name string, docs []document) (string, error) 
 // the screen in extra, and the screen must be one of the outline the session declares. The session is shown the
 // earlier screen of its id and the recipes of the outline's components only.
 func screenEarlierBody(r *run.Run, n schema.Node, who string, extra map[string]string, files *inputFolder) (string, error) {
+	o, _, err := outlineScreen(r, n, who, extra)
+	if err != nil {
+		return "", err
+	}
+	return earlierScreenBody(r, files, o, extra[extraScreen])
+}
+
+// outlineScreen is the outline among the inputs of node n and the entry of the screen that extra names.
+func outlineScreen(r *run.Run, n schema.Node, who string, extra map[string]string) (schema.UIOutline, schema.OutlineScreen, error) {
 	id := extra[extraScreen]
 	if id == "" {
-		return "", &nodeFailure{fmt.Errorf("node %s designs one screen, and nothing says which", who)}
+		return schema.UIOutline{}, schema.OutlineScreen{}, &nodeFailure{fmt.Errorf("node %s designs one screen, and nothing says which", who)}
 	}
 	for _, in := range n.Input {
 		if ref, kept := r.State.Outputs[in]; !kept || schema.Contract(ref.Contract) != schema.ContractUIOutline {
@@ -197,12 +206,28 @@ func screenEarlierBody(r *run.Run, n schema.Node, who string, extra map[string]s
 		}
 		o, err := loadOutput[schema.UIOutline](r, in)
 		if err != nil {
-			return "", &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, in, err)}
+			return o, schema.OutlineScreen{}, &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, in, err)}
 		}
-		if !slices.ContainsFunc(o.Screens, func(s schema.OutlineScreen) bool { return s.ID == id }) {
-			return "", &nodeFailure{fmt.Errorf("node %s designs the screen %s, which the outline %s does not hold", who, id, in)}
+		i := slices.IndexFunc(o.Screens, func(s schema.OutlineScreen) bool { return s.ID == id })
+		if i < 0 {
+			return o, schema.OutlineScreen{}, &nodeFailure{fmt.Errorf("node %s designs the screen %s, which the outline %s does not hold", who, id, in)}
 		}
-		return earlierScreenBody(r, files, o, id)
+		return o, o.Screens[i], nil
 	}
-	return "", &nodeFailure{fmt.Errorf("node %s designs one screen, and no outline of this run is among its inputs", who)}
+	return schema.UIOutline{}, schema.OutlineScreen{}, &nodeFailure{fmt.Errorf("node %s designs one screen, and no outline of this run is among its inputs", who)}
+}
+
+// yourScreen is the section "Your screen" of a screen session: the id the session designs and that screen's entry
+// of the outline (its address, purpose, states and the components it may use). The outline input is the whole
+// outline, so this section says which entry is the session's.
+func yourScreen(r *run.Run, n schema.Node, who string, extra map[string]string) (string, error) {
+	_, s, err := outlineScreen(r, n, who, extra)
+	if err != nil {
+		return "", err
+	}
+	entry, err := jsonBlock(s)
+	if err != nil {
+		return "", err
+	}
+	return "You design one screen of the outline: the screen `" + s.ID + "`. Its entry of the outline:\n\n" + entry, nil
 }

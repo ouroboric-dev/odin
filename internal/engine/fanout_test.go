@@ -157,6 +157,34 @@ func TestAFanoutRunsEachScreenOnceAndJoinsTheAnswers(t *testing.T) {
 	}
 }
 
+func TestEachScreenSessionIsToldItsOwnScreen(t *testing.T) {
+	t.Parallel()
+	r, outline, _ := fanoutRun(t, fanoutNodes(), goodScreens())
+	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v; want the run done", out, err)
+	}
+	for _, mine := range outline.Screens {
+		p := promptOf(t, r, "ui-screen-"+mine.ID+"-1")
+		_, section, ok := strings.Cut(p, "\n## Your screen\n\n")
+		if !ok {
+			t.Fatalf("the prompt of %s has no section \"Your screen\":\n%s", mine.ID, p)
+		}
+		if i := strings.Index(section, "\n## "); i >= 0 {
+			section = section[:i]
+		}
+		for _, want := range []string{mine.ID, mine.Name, mine.Address, mine.Purpose, stateText(mine)} {
+			if !strings.Contains(section, want) {
+				t.Errorf("the section of %s lacks %q:\n%s", mine.ID, want, section)
+			}
+		}
+		for _, other := range outline.Screens {
+			if other.ID != mine.ID && strings.Contains(section, other.Purpose) {
+				t.Errorf("the section of %s holds the purpose of %s:\n%s", mine.ID, other.ID, section)
+			}
+		}
+	}
+}
+
 func TestOneFailingScreenIsAskedAgainAlone(t *testing.T) {
 	t.Parallel()
 	r, _, _ := fanoutRun(t, fanoutNodes(), withScript("viewer", scriptedBad(t, "viewer"), goodPart(t, "viewer")))
@@ -272,4 +300,12 @@ func TestABlockedScreenStopsTheNodeForAPersonWhoNamesIt(t *testing.T) {
 	if p := promptOf(t, r, "ui-screen-viewer-2"); !strings.Contains(p, "a visitor may download") {
 		t.Errorf("the second session was not given the person's answer:\n%s", p)
 	}
+}
+
+// stateText is the requirement of the first state of s, or its name when it has none: text its section must show.
+func stateText(s schema.OutlineScreen) string {
+	if len(s.States) == 0 {
+		return s.Name
+	}
+	return s.States[0].Requirement
 }
