@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gleipnir/opencode"
 	"github.com/ouroboric-dev/gungnir"
@@ -94,5 +96,51 @@ func TestNewBuildsEachAdapterAndRefusesWhatItCannotTighten(t *testing.T) {
 func TestHostsAreWhatTheModelAPIsNeed(t *testing.T) {
 	if !slices.Equal(Hosts("claude-code", "sonnet"), []string{"api.anthropic.com"}) || !slices.Equal(Hosts("opencode", "openrouter/x/y"), []string{"openrouter.ai"}) || Hosts("scripted", "") != nil {
 		t.Errorf("hosts = %v %v %v", Hosts("claude-code", "sonnet"), Hosts("opencode", "openrouter/x/y"), Hosts("scripted", ""))
+	}
+}
+
+// inactivityOf builds the adapter of role and reads the inactivity time it will use. The adapter keeps it in
+// an unexported field, and reflect may read an unexported number, so this reads the field without a hook in gleipnir.
+func inactivityOf(t *testing.T, role schema.Role) time.Duration {
+	t.Helper()
+	a, err := New(role, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oc, ok := a.(*opencode.Agent)
+	if !ok {
+		t.Fatalf("New(%s) is %T, want the OpenCode adapter", role.Agent, a)
+	}
+	p := reflect.ValueOf(oc).Elem().FieldByName("cfg").FieldByName("Inactivity")
+	if p.IsNil() {
+		return opencode.DefaultInactivity
+	}
+	return time.Duration(p.Elem().Int())
+}
+
+func TestARoleInactivityReachesTheOpenCodeConfig(t *testing.T) {
+	t.Parallel()
+	role := schema.Role{Agent: "opencode", Model: "openrouter/x/y", Inactivity: "45s"}
+	if got := inactivityOf(t, role); got != 45*time.Second {
+		t.Errorf("inactivity = %v, want 45s", got)
+	}
+}
+
+func TestARoleWithoutInactivityKeepsTheAdapterDefault(t *testing.T) {
+	t.Parallel()
+	role := schema.Role{Agent: "opencode", Model: "openrouter/x/y"}
+	if got := inactivityOf(t, role); got != opencode.DefaultInactivity {
+		t.Errorf("inactivity = %v, want the default %v", got, opencode.DefaultInactivity)
+	}
+}
+
+func TestARoleInactivityOutOfRangeIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{"10s", "2h", "0s", "soon"} {
+		role := schema.Role{Agent: "opencode", Model: "openrouter/x/y", Inactivity: v}
+		_, err := New(role, t.TempDir(), Options{})
+		if err == nil || !strings.Contains(err.Error(), "inactivity") {
+			t.Errorf("inactivity %q: err = %v, want a refusal that names inactivity", v, err)
+		}
 	}
 }
