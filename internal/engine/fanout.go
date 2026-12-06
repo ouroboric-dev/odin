@@ -14,8 +14,9 @@ import (
 )
 
 // The fanout node (change ui-design-per-screen, UI-D04; spec §4.2): its one scratch agent runs once for each screen
-// of an earlier node's outline, one at a time, and Odin joins the answers into the node's output (joinUI). Each
-// session has a workspace, ledger lines, usage and retries of its own, under the session key <body id>-<screen id>.
+// of an earlier node's outline, one at a time or parallel at once (fanout_parallel.go), and Odin joins the answers
+// into the node's output (joinUI). Each session has a workspace, ledger lines, usage and retries of its own, under
+// the session key <body id>-<screen id>.
 // An answer is kept as the output of its session; the node's record in run.json says which answers stand, so a
 // resume asks only the screens with none.
 
@@ -93,14 +94,12 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 
 	for round := 1; ; round++ {
-		for _, sc := range outline.Screens {
-			if rec.Done[sc.ID] && keptScreen(r, sessionKey(n, sc.ID)) {
-				continue
-			}
-			delete(rec.Done, sc.ID)
-			if err := askScreen(ctx, r, n, rec, sc.ID); err != nil {
-				return err
-			}
+		ids := make([]string, len(outline.Screens))
+		for i, sc := range outline.Screens {
+			ids[i] = sc.ID
+		}
+		if err := askScreens(ctx, r, n, rec, ids); err != nil {
+			return err
 		}
 		var waiting []string // screens whose answer is not the outline's: they are asked again before any join
 		for _, sc := range outline.Screens {
