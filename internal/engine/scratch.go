@@ -33,6 +33,17 @@ func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err := seedScratch(r, n); err != nil {
 		return &nodeFailure{err}
 	}
+	// The earlier designs are read from the project once in a run, before the first prompt that holds them.
+	note := ""
+	if declaresEarlierUI(n) {
+		err := keepEarlierUI(ctx, r)
+		if err == nil {
+			note, err = earlierNote(r)
+		}
+		if err != nil {
+			return &nodeFailure{fmt.Errorf("node %s needs %s: %w", n.ID, schema.SourceEarlierUI, err)}
+		}
+	}
 	text, err := promptFor(r, n, nil, nil)
 	if err != nil {
 		return err
@@ -49,7 +60,7 @@ func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
 	// does not validate is asked for once more, with the errors, and a second one fails the node. A gate reads a
 	// design-conformance verdict from there (spec §4.6).
 	sp := sessionSpec{key: n.ID, role: n.Role, text: text, output: schema.Contract(n.Output), maxTurns: n.MaxTurns, maxTokens: n.MaxTokens,
-		timeout: time.Duration(n.Timeout), scratch: dir, reseed: reseed}
+		timeout: time.Duration(n.Timeout), scratch: dir, reseed: reseed, note: note}
 	if sp.output == schema.ContractUI {
 		sp.verify = verifyUI(r)
 	}

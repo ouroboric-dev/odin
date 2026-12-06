@@ -100,6 +100,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   write out, ignored by the leaf's git and removed after the session, as an input over the bound is. A session in a
   leaf of another realm is told there is none for it. The design input and its reference are the leaf's `design/`.
   No screenshot of a built screen is captured.
+- Gives a UI design stage the product's earlier designs (change screen-model, spec §4.2,
+  `internal/engine/earlierui.go`). The input `earlier_ui` is a scratch agent's only, and a graph that declares it
+  must publish a UI design, or the run is refused at start. The record is each `<to>/2-engineering/ui/<folder>/ui.json`
+  committed at the project's HEAD, `<to>` being the folder a UI design's `publish` node names; `ui.md`, uncommitted
+  files and this run's own publications (found by the run id in their commit message) are not read. For each screen
+  id and component name, the publication whose `ui.json` the project's history changed last wins (of two that one
+  commit changed, the later folder name). The record is untrusted: regular files only, so a link or a submodule on
+  the way fails the node; only the fields shown are read, by their exact keys, and others are ignored; an id or a
+  name outside `ygg.ui/v1`'s pattern, or a document without those fields, fails the node and names the file. Bounds,
+  never cut: 50 publications, 4 MiB a `ui.json`, 100 screens and 100 components after the merge. Odin reads it once
+  in a run, before the first session that declares it, and keeps what it read as `earlier-ui.json` in the run folder,
+  with its hash in `run.json`; every later session and a resume use that copy, and the `node_started` line of each
+  such session names the publications. The section says the record is data and may not have been built, lists the
+  screens and the components with their whole recipes in JSON blocks, or says "None.", and each screen's prototype
+  body is a file, `inputs/earlier_ui/<screen>.xhtml`, in the session's workspace, which Odin never renders or runs.
 - Holds the UI gate (change product-ui-from-design-system, spec §7.1, `internal/engine/uigate.go`,
   `internal/gate/uireview`). The `ui` approval point stops in every mode (an operator may set `gates.ui: auto` in
   unattended mode, as for `design`), and a run that skipped the UI design skips it. `ygg review <run> <gate>` serves

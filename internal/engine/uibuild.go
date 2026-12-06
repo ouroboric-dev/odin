@@ -24,8 +24,12 @@ import (
 const noUILeaf = "None: this leaf's realm has no user interface, so there is no UI design to read here.\n"
 
 // sessionInput is the body of the section of input name for session who of node n. A UI design read by a session
-// in a leaf is written into files, the session's input folder; every other input is as inputBody renders it.
+// in a leaf is written into files, the session's input folder, and so are the prototypes of the earlier designs;
+// every other input is as inputBody renders it.
 func sessionInput(r *run.Run, n schema.Node, who, name string, extra map[string]string, files *inputFolder) (string, error) {
+	if name == schema.SourceEarlierUI {
+		return earlierBody(r, files)
+	}
 	ref, kept := r.State.Outputs[name]
 	_, inLeaf := r.State.Leaves[n.Repo]
 	if n.Scratch || !inLeaf || !kept || schema.Contract(ref.Contract) != schema.ContractUI {

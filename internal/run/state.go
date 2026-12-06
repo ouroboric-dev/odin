@@ -75,7 +75,8 @@ type State struct {
 	ConfigSHA256    string                 `json:"config_sha256"`
 	Brief           string                 `json:"brief,omitempty"`
 	BriefSHA256     string                 `json:"brief_sha256,omitempty"`
-	DesignSHA256    string                 `json:"design_sha256,omitempty"` // of the design input copied to .factory/design (spec §4.1)
+	DesignSHA256    string                 `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
+	EarlierUISHA256 string                 `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
 	Roles           map[string]RoleRecord  `json:"roles"`
 	Root            string                 `json:"root"`                    // the tree's root: the project, or an umbrella above it
 	ProjectPath     string                 `json:"project"`                 // the project's path from the root

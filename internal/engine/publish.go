@@ -76,7 +76,7 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	if changed, err := git.Run(ctx, project, "diff", "--cached", "--name-only"); err != nil {
 		return err
 	} else if changed != "" {
-		msg := fmt.Sprintf("Publish %s's documents (run %s, node %s)", n.From, r.State.ID, n.ID)
+		msg := fmt.Sprintf("Publish %s's documents %s%s)", n.From, runMark(r.State.ID), n.ID)
 		if _, err := git.Run(ctx, project, append([]string{"commit", "-q", "-m", msg, "--"}, paths...)...); err != nil {
 			return err
 		}
@@ -95,6 +95,9 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	r.State.Summaries[n.ID] = ev.Note
 	return r.Log(ev)
 }
+
+// runMark is the part of a publication's commit message that names the run that made it.
+func runMark(id string) string { return "(run " + id + ", node " }
 
 // document is one file a publish node writes: its path in the project, as a slash path, and its bytes.
 type document struct {
