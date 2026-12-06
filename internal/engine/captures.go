@@ -66,10 +66,22 @@ type captureView struct {
 	Answer    *schema.ViewAnswer `json:"answer,omitempty"`
 }
 
-// pictureNames are the names of the pictures of views, in the order the reviewers read them: each view, then each
-// mode, each width, the built picture then its prototype's. The rung writes <screen>.<state or _>.<mode>.<width>.<side>.png.
-func pictureNames(vs []captureView) []string {
-	var names []string
+// pictureEntry is one picture of a view: the name the rung writes and what it shows, in the order the reviewers read them.
+type pictureEntry struct {
+	Name    string `json:"-"`
+	Picture string `json:"picture,omitempty"` // where the picture is in the reviewer's leaf; set by the section
+	Screen  string `json:"screen"`
+	State   string `json:"state"` // "" is the screen's success state
+	Address string `json:"address"`
+	Mode    string `json:"mode"`
+	Width   int    `json:"width"`
+	Side    string `json:"side"`
+}
+
+// pictureEntries are the pictures of views, in the order the reviewers read them: each view, then each mode, each
+// width, the built picture then its prototype's. The rung writes <screen>.<state or _>.<mode>.<width>.<side>.png.
+func pictureEntries(vs []captureView) []pictureEntry {
+	var es []pictureEntry
 	for _, v := range vs {
 		state := v.State
 		if state == "" {
@@ -78,10 +90,20 @@ func pictureNames(vs []captureView) []string {
 		for _, m := range captureModes {
 			for _, w := range captureWidths {
 				for _, side := range captureSides {
-					names = append(names, v.ID+"."+state+"."+m+"."+strconv.Itoa(w)+"."+side+".png")
+					es = append(es, pictureEntry{Name: v.ID + "." + state + "." + m + "." + strconv.Itoa(w) + "." + side + ".png",
+						Screen: v.ID, State: v.State, Address: v.Address, Mode: m, Width: w, Side: side})
 				}
 			}
 		}
+	}
+	return es
+}
+
+// pictureNames are the names of the pictures of views, in the order of pictureEntries.
+func pictureNames(vs []captureView) []string {
+	var names []string
+	for _, e := range pictureEntries(vs) {
+		names = append(names, e.Name)
 	}
 	return names
 }
@@ -284,34 +306,42 @@ func writeKept(dir string, m *captureManifest, got map[string][]byte) error {
 // exactly the pictures the manifest names, each of the hash it says, and it is of commit. A resume that finds it
 // otherwise captures again.
 func keptCaptures(r *run.Run, n schema.Node, attempt int, commit string) (*captureManifest, error) {
+	m, _, err := readKept(r, n, attempt, commit)
+	return m, err
+}
+
+// readKept is keptCaptures that also returns the bytes of each picture, by name, as they were checked.
+func readKept(r *run.Run, n schema.Node, attempt int, commit string) (*captureManifest, map[string][]byte, error) {
 	dir := keptDir(r, n.ID, attempt)
 	raw, err := os.ReadFile(filepath.Join(dir, manifestName))
 	if err != nil {
-		return nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
+		return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
 	}
 	var m captureManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
+		return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
 	}
 	if m.Commit != commit {
-		return nil, fmt.Errorf("the kept pictures of %s, attempt %d are of the commit %s, not %s", n.ID, attempt, m.Commit, commit)
+		return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d are of the commit %s, not %s", n.ID, attempt, m.Commit, commit)
 	}
+	got := map[string][]byte{}
 	for _, f := range m.Files {
 		if path.Base(f.Name) != f.Name {
-			return nil, fmt.Errorf("the manifest of %s names %q", n.ID, f.Name)
+			return nil, nil, fmt.Errorf("the manifest of %s names %q", n.ID, f.Name)
 		}
 		data, err := os.ReadFile(filepath.Join(dir, f.Name))
 		if err != nil {
-			return nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
+			return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
 		}
 		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != f.SHA256 {
-			return nil, fmt.Errorf("the kept picture %s of %s, attempt %d, is not the one that was kept", f.Name, n.ID, attempt)
+			return nil, nil, fmt.Errorf("the kept picture %s of %s, attempt %d, is not the one that was kept", f.Name, n.ID, attempt)
 		}
+		got[f.Name] = data
 	}
 	if es, err := os.ReadDir(dir); err != nil || len(es) != len(m.Files)+1 {
-		return nil, fmt.Errorf("the kept folder of %s, attempt %d, holds files that the manifest does not name", n.ID, attempt)
+		return nil, nil, fmt.Errorf("the kept folder of %s, attempt %d, holds files that the manifest does not name", n.ID, attempt)
 	}
-	return &m, nil
+	return &m, got, nil
 }
 
 // captureSpec is the check spec of the capture rung: the typed rung, and the bounded read of each expected picture.

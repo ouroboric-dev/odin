@@ -30,6 +30,8 @@ type sessionSpec struct {
 	maxTurns  int
 	maxTokens int
 	timeout   time.Duration
+	// images are the PNG files, relative to the leaf, that the session's first message carries, in order.
+	images []string
 	// scratch, when set, is the workspace a scratch agent works in, in place of a leaf: the session runs
 	// there, in the scratch sandbox of key, and a try that failed starts again from reseed's fresh copy.
 	scratch string
@@ -124,7 +126,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		turns := turnsFor(sp.maxTurns, left)
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
 			Model: role.Model, ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
-			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Sandbox: runner}
+			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
 		actx, cancel := ctx, context.CancelFunc(func() {})
 		if task.Timeout > 0 {
 			actx, cancel = context.WithTimeout(ctx, task.Timeout)

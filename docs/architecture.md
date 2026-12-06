@@ -99,7 +99,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   from the kept output into `.ygg-inputs/ui-design/` for that session, through a root at the leaf so no link leads a
   write out, ignored by the leaf's git and removed after the session, as an input over the bound is. A session in a
   leaf of another realm is told there is none for it. The design input and its reference are the leaf's `design/`.
-  No screenshot of a built screen is captured.
+  Odin photographs the screens of a task with the capture rung (`internal/engine/captures.go`) and delivers the kept
+  pictures to the reviewers that declare the input `screens` (RS-T11, `internal/engine/screens.go`): after checking them
+  whole against the manifest and the attempt's commit, it writes them into `.ygg-inputs/screens/` before the read-only
+  snapshot, lists them in the section and attaches them in that order, and removes them after the session (a repair
+  session gets them too). Nothing a session left in that folder reaches the next, and none is committed. A review does
+  not start with a picture missing or changed. A run is refused before the UI design when the adapter of a role that
+  declares `screens` reads no images (asked of the adapter, `gungnir.ImageReader`); `ygg doctor` warns of it from the config.
 - Gives a UI design stage the product's earlier designs (change screen-model, spec §4.2,
   `internal/engine/earlierui.go`). The input `earlier_ui` is a scratch agent's only, and a graph that declares it
   must publish a UI design, or the run is refused at start. The record is each `<to>/2-engineering/ui/<folder>/ui.json`

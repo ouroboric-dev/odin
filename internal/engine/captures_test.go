@@ -62,6 +62,12 @@ type captureRun struct {
 
 func newCaptureRun(t *testing.T, fixture, skip, extra string) *captureRun {
 	t.Helper()
+	return newCaptureRunOf(t, uiBuildNodes, "", nil, fixture, skip, extra)
+}
+
+// newCaptureRunOf is newCaptureRun for a graph of nodes, with the steps of more after the design's, and agents, when set, to change the run's adapters before it advances.
+func newCaptureRunOf(t *testing.T, nodes, more string, agents func(*run.Run), fixture, skip, extra string) *captureRun {
+	t.Helper()
 	dir, _ := designFixture(t)
 	realms := uiRealms(true)
 	realms[0].files["u.md"] = "Design the interface.\n"
@@ -78,9 +84,12 @@ func newCaptureRun(t *testing.T, fixture, skip, extra string) *captureRun {
 	}
 	host := t.TempDir()
 	sb := &sandboxfake.Sandbox{Dirs: map[string]string{CapturesDir: host}}
-	r := startRealms(t, realmsSetup{nodes: uiBuildNodes, realms: realms, design: dir, sandbox: sb,
+	r := startRealms(t, realmsSetup{nodes: nodes, realms: realms, design: dir, sandbox: sb,
 		leaves: map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
-		script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, stateUI()))})
+		script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, stateUI())) + more})
+	if agents != nil {
+		agents(r)
+	}
 	ctx := context.Background()
 	if out, err := Advance(ctx, r); err != nil || out.Gate != "ui-gate" {
 		t.Fatalf("Advance() = %+v, %v", out, err)

@@ -14,6 +14,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -526,6 +527,13 @@ func checkGraphPrompts(f *schema.Factory, pack *realm.Realm, report func(level, 
 	}
 	if err := g.CheckPrompts(pack.Dir); err != nil {
 		report("ERROR", "graphs", pack.Name+": "+err.Error())
+	}
+	// A role that declares screens needs an adapter that reads images: a run with a user interface is refused without one.
+	for _, role := range engine.ScreenRoles(g) {
+		if cfg, ok := f.Roles[role]; ok && !engine.ReadsImages(cfg) {
+			report("WARN", "graphs", fmt.Sprintf("%s: the role %s (model %s) declares the input screens, and its adapter %s reads no images, so a run with a user interface is refused; "+
+				"give the role a model that reads images (an opencode role says so with images: true)", pack.Name, role, cfg.Model, cfg.Agent))
+		}
 	}
 	// A store that cannot be read, a realm that does not load, and a config with no realms section are reported by
 	// checkRealms, so this walk leaves them out rather than report them twice.
