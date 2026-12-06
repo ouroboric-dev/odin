@@ -14,6 +14,7 @@ import (
 )
 
 func TestStatusShowsEachLeafsRealmAndTheTasksStartingWithTheOnesGivenUp(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
@@ -48,6 +49,7 @@ func TestStatusShowsEachLeafsRealmAndTheTasksStartingWithTheOnesGivenUp(t *testi
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorListsTheRealmsOfTheStoreAndChecksEachLoads(t *testing.T) {
 	stubEngine(t)
 	store, config := realmsStore(t)
@@ -75,6 +77,7 @@ func TestDoctorListsTheRealmsOfTheStoreAndChecksEachLoads(t *testing.T) {
 }
 
 func TestDoctorSaysWhenThereAreNoRealms(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	if _, out, _ := ygg(t, "doctor", "--project", dir, "--config", config); !strings.Contains(out, "WARN  realms: no realms section: a project can't pin a realm leaf") {
 		t.Errorf("doctor's output:\n%s", out)
@@ -89,6 +92,7 @@ func TestDoctorSaysWhenThereAreNoRealms(t *testing.T) {
 }
 
 func TestStatusListsAnOverruledFindingWithBothSides(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
@@ -121,6 +125,7 @@ func TestStatusListsAnOverruledFindingWithBothSides(t *testing.T) {
 // A blocked task's reason, a pause's reason and a run's error are agent text: status prints each on one line,
 // with no control character.
 func TestStatusCleansAgentTextOnOneLine(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)

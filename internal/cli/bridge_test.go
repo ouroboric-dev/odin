@@ -95,6 +95,7 @@ func bridgeStart(budget string) string {
 }
 
 func TestBridgeRunsTheFactoryOnTheBriefAndUploadsTheCommittedProductThenSaysDone(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
 	work := filepath.Join(t.TempDir(), "work")
 	h := runBridge(t, bridgeStart("100"), "--config", config, "--graph", toyRealm(t), "--work", work)
@@ -118,6 +119,7 @@ func TestBridgeRunsTheFactoryOnTheBriefAndUploadsTheCommittedProductThenSaysDone
 
 // Standard output is the bridge. A line that is not a request fails the adapter's run.
 func TestBridgeWritesNothingToStandardOutputButRequests(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
 	h := runBridge(t, bridgeStart("100"), "--config", config, "--graph", toyRealm(t), "--work", filepath.Join(t.TempDir(), "w"))
 	if len(h.stdout) == 0 || len(h.stdout) != len(h.requests) {
@@ -135,6 +137,7 @@ func TestBridgeWritesNothingToStandardOutputButRequests(t *testing.T) {
 
 // Harbor has no one to approve a gate. The run stops, and the bridge still hands over what exists and ends.
 func TestBridgeSendsWhatExistsAndDoneWhenTheRunStopsAtAGate(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: key-points\n")
 	h := runBridge(t, bridgeStart("100"), "--config", config, "--graph", toyRealm(t), "--work", filepath.Join(t.TempDir(), "w"))
 	if h.code != ExitStopped {
@@ -149,6 +152,7 @@ func TestBridgeSendsWhatExistsAndDoneWhenTheRunStopsAtAGate(t *testing.T) {
 }
 
 func TestBridgeRefusesWhatItCannotRunBeforeItStartsAnything(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: unattended\n")
 	for name, c := range map[string]struct {
 		start string
@@ -170,6 +174,7 @@ func TestBridgeRefusesWhatItCannotRunBeforeItStartsAnything(t *testing.T) {
 
 // The adapter stops the factory when spend passes its budget, but the factory should never plan to.
 func TestACapOfThePaidRolesAboveTheTasksBudgetIsRefused(t *testing.T) {
+	t.Parallel()
 	paid := &schema.Factory{Roles: map[string]schema.Role{"implementer": {Agent: "opencode", Model: "openrouter/x"}}, Budget: schema.Budget{PerRun: schema.Cap{USD: 50}}}
 	if err := checkTaskBudget(paid, 10); err == nil || !strings.Contains(err.Error(), "50") {
 		t.Errorf("checkTaskBudget(paid $50, $10) = %v; want a refusal that names the cap", err)
@@ -185,6 +190,7 @@ func TestACapOfThePaidRolesAboveTheTasksBudgetIsRefused(t *testing.T) {
 
 // The dollar caps count what a paid adapter billed (plan decision 4); a subscription's figure is not spent money.
 func TestBridgeReportsTheBilledDollarsAndNotTheCostFigure(t *testing.T) {
+	t.Parallel()
 	s := &run.State{Usage: gungnir.Usage{CostUSD: 4.5, CostEstimated: true, BilledUSD: 0.5}}
 	if got := spentUSD(s); got != 0.5 {
 		t.Errorf("spentUSD = %v; want the billed 0.5, not the cost figure 4.5", got)
@@ -192,6 +198,7 @@ func TestBridgeReportsTheBilledDollarsAndNotTheCostFigure(t *testing.T) {
 }
 
 func TestBridgeRefusesProject(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: unattended\n")
 	h := runBridge(t, bridgeStart("100"), "--config", config, "--graph", toyRealm(t), "--project", t.TempDir())
 	if h.code != ExitRefused || len(h.requests) != 0 || !strings.Contains(h.stderr, "--project") {
@@ -224,6 +231,7 @@ func waitCode(t *testing.T, code chan int) int {
 
 // An adapter that goes away mid-run leaves no one to hand the product to: the run stops, and nothing more is sent.
 func TestBridgeStopsTheRunAndSendsNothingWhenTheAdapterClosesItsOutput(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
 	inW, outR, code, stderr := bridgeAlone(t, context.Background(), filepath.Join(t.TempDir(), "w"), "--config", config, "--graph", toyRealm(t))
 	fmt.Fprintln(inW, bridgeStart("100"))
@@ -251,6 +259,7 @@ func TestBridgeStopsTheRunAndSendsNothingWhenTheAdapterClosesItsOutput(t *testin
 }
 
 // An adapter that stops replying cannot be told from a slow one, but a signal must end the command all the same.
+// serial: swaps the package variable spendEvery.
 func TestBridgeEndsOnASignalWhileTheAdapterDoesNotReply(t *testing.T) {
 	old := spendEvery
 	spendEvery = 5 * time.Millisecond
@@ -279,6 +288,7 @@ func TestBridgeEndsOnASignalWhileTheAdapterDoesNotReply(t *testing.T) {
 
 // A refused spend stops the run, but the bridge lives on to hand over; a signal must still end it when the adapter
 // then stops replying.
+// serial: swaps the package variable spendEvery.
 func TestBridgeEndsOnASignalAfterARefusedSpendWhenTheAdapterStopsReplying(t *testing.T) {
 	old := spendEvery
 	spendEvery = 5 * time.Millisecond
@@ -317,6 +327,7 @@ func TestBridgeEndsOnASignalAfterARefusedSpendWhenTheAdapterStopsReplying(t *tes
 }
 
 func TestAStoppedBridgeNeverExitsAsDoneOrRefusedOrDoneWithGivenUpTasks(t *testing.T) {
+	t.Parallel()
 	for code, want := range map[int]int{ExitDone: ExitFailed, ExitRefused: ExitFailed, ExitBlocked: ExitFailed, ExitFailed: ExitFailed, ExitStopped: ExitStopped, ExitPaused: ExitPaused} {
 		if got := stoppedCode(code); got != want {
 			t.Errorf("stoppedCode(%d) = %d; want %d", code, got, want)
@@ -326,6 +337,7 @@ func TestAStoppedBridgeNeverExitsAsDoneOrRefusedOrDoneWithGivenUpTasks(t *testin
 
 // A Harbor teardown can SIGKILL the bridge: the folder it works in must be findable afterwards.
 func TestBridgeNamesItsWorkFolderOnStandardErrorAtTheStart(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
 	work := filepath.Join(t.TempDir(), "work")
 	h := runBridge(t, bridgeStart("100"), "--config", config, "--graph", toyRealm(t), "--work", work)
@@ -346,6 +358,7 @@ func TestBridgeNamesItsWorkFolderOnStandardErrorAtTheStart(t *testing.T) {
 
 // The adapter's self-check detail is data from another program: no control character reaches the terminal.
 func TestBridgeCleansTheAdaptersSelfCheckDetail(t *testing.T) {
+	t.Parallel()
 	_, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
 	h := runBridgeWithDetail(t, "bad\x1b[2J\u202eevil\nsecond", bridgeStart("100"), "--config", config, "--graph", toyRealm(t), "--work", filepath.Join(t.TempDir(), "w"))
 	if !strings.Contains(h.stderr, "self-check: passed=true bad [2J evil second\n") {

@@ -52,6 +52,7 @@ func buildContext(t *testing.T, store, name string) string {
 }
 
 func TestARealmWhoseStackIsBuiltFromItsContextGivesItsLeavesTheTagOfTheBuild(t *testing.T) {
+	t.Parallel()
 	store := t.TempDir()
 	sandboxRealm(t, store, "midgard-react", "0.1.0", nodeStack, "registry.npmjs.org", "")
 	sandboxRealm(t, store, "helheim-go", "0.2.0", nodeStack, "proxy.golang.org", "")

@@ -43,6 +43,7 @@ func pinned(graph, version string, leaves map[string]treetest.Pin) treetest.Node
 }
 
 func TestARealmIsNamedAndFoundInTheStore(t *testing.T) {
+	t.Parallel()
 	_, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0"})
 	project := treetest.Project(t, "repos/app")
 	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: "midgard-react"})
@@ -58,6 +59,7 @@ func TestARealmIsNamedAndFoundInTheStore(t *testing.T) {
 }
 
 func TestAGraphNameWithNoStoreIsRefusedWithAHint(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	if _, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: "midgard-react"}); err == nil || !strings.Contains(err.Error(), "graphs section") {
@@ -67,6 +69,7 @@ func TestAGraphNameWithNoStoreIsRefusedWithAHint(t *testing.T) {
 
 // A realm pack is a leaf's flavor: --graph refuses it, by name and by path, however much it holds.
 func TestARealmPackIsRefusedAsAGraph(t *testing.T) {
+	t.Parallel()
 	store, cfg := realmStore(t, map[string]string{"helheim-go": "0.1.0"})
 	pack := filepath.Join(store, "helheim-go", "pack.yaml")
 	b, _ := os.ReadFile(pack)
@@ -83,6 +86,7 @@ func TestARealmPackIsRefusedAsAGraph(t *testing.T) {
 }
 
 func TestEachLeafUsesTheRealmTheProjectPinsForIt(t *testing.T) {
+	t.Parallel()
 	_, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0", "helheim-go": "0.2.0"})
 	project := treetest.Build(t, pinned("midgard-react", "0.1.0", map[string]treetest.Pin{
 		"repos/app": {Realm: "midgard-react", Version: "0.1.0"}, "repos/api": {Realm: "helheim-go", Version: "0.2.0"}, "repos/old": {}}))
@@ -108,6 +112,7 @@ func TestEachLeafUsesTheRealmTheProjectPinsForIt(t *testing.T) {
 }
 
 func TestPinsThatDisagreeStopTheRunBeforeAnythingIsWritten(t *testing.T) {
+	t.Parallel()
 	_, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0", "helheim-go": "0.1.0"})
 	disagree := treetest.Build(t, pinned("midgard-react", "0.1.0", map[string]treetest.Pin{
 		"repos/app": {Realm: "midgard-react", Version: "0.1.0"}, "repos/web": {Realm: "midgard-react", Version: "0.2.0"}, "repos/api": {Realm: "helheim-go", Version: "0.1.0"}}))
@@ -129,6 +134,7 @@ func TestPinsThatDisagreeStopTheRunBeforeAnythingIsWritten(t *testing.T) {
 }
 
 func TestRunJSONRecordsEveryRealmAndAResumeRefusesOneThatChanged(t *testing.T) {
+	t.Parallel()
 	store, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0", "helheim-go": "0.2.0"})
 	project := treetest.Build(t, pinned("midgard-react", "0.1.0", map[string]treetest.Pin{
 		"repos/app": {Realm: "midgard-react", Version: "0.1.0"}, "repos/api": {Realm: "helheim-go", Version: "0.2.0"}}))
@@ -192,6 +198,7 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 }
 
 func TestTheFirstRunPinsTheGraphItWasGivenByName(t *testing.T) {
+	t.Parallel()
 	_, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0"})
 	project := treetest.Project(t, "repos/app")
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: "midgard-react"})
@@ -254,6 +261,7 @@ func sandboxedPack(t *testing.T, store, name, version string) string {
 }
 
 func TestARunWhoseGraphIsNotTheProjectsPinStopsBeforeAnythingStarts(t *testing.T) {
+	t.Parallel()
 	// The packs have a sandbox section, so a run that starts opens a sandbox and the fake counts it.
 	store := t.TempDir()
 	sandboxedPack(t, store, "midgard-react", "0.2.0")
@@ -300,6 +308,7 @@ func TestARunWhoseGraphIsNotTheProjectsPinStopsBeforeAnythingStarts(t *testing.T
 }
 
 func TestARealmGivenByPathIsNotPinned(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	before := gitOut(t, project, "rev-parse", "HEAD")
 	r, err := Start(ctx, Options{Project: project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
@@ -313,6 +322,7 @@ func TestARealmGivenByPathIsNotPinned(t *testing.T) {
 }
 
 func TestARunWontPinOverUncommittedWork(t *testing.T) {
+	t.Parallel()
 	_, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0"})
 	project := treetest.Project(t, "repos/app")
 	f := filepath.Join(project, "umbrella.yaml")
@@ -330,6 +340,7 @@ func TestARunWontPinOverUncommittedWork(t *testing.T) {
 }
 
 func TestARunTakesTheRealmsNewPinsNameAfterItStarted(t *testing.T) {
+	t.Parallel()
 	store, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0", "helheim-go": "0.2.0"})
 	project := treetest.Build(t, pinned("midgard-react", "0.1.0", nil))
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: "midgard-react"})
@@ -366,6 +377,7 @@ func TestARunTakesTheRealmsNewPinsNameAfterItStarted(t *testing.T) {
 // A run that started with no realm records none. A project that names a realm after that is not the project the
 // run began with, and the first resume says so: the check does not skip a state whose realms are empty.
 func TestAResumeRefusesARealmTheProjectNamesAndTheRunDidNotStartWith(t *testing.T) {
+	t.Parallel()
 	_, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0", "helheim-go": "0.2.0"})
 	project := treetest.Build(t, pinned("midgard-react", "0.1.0", map[string]treetest.Pin{"repos/api": {Realm: "helheim-go", Version: "0.2.0"}}))
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: "midgard-react"})

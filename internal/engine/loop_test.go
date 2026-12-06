@@ -39,6 +39,7 @@ func transcript(t *testing.T, r *run.Run, name string) string {
 }
 
 func TestALoopWhoseWorkPassesItsChecksIsOneAttempt(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, summary: built it, usage: { in: 100, out: 10, turns: 2 }, output: '{\"summary\": \"done\"}' }\n"
 	r := startLoop(t, "key-points", script)
 	out, err := Advance(context.Background(), r)
@@ -65,6 +66,7 @@ func TestALoopWhoseWorkPassesItsChecksIsOneAttempt(t *testing.T) {
 }
 
 func TestAFailingCheckGoesBackToTheNextAttemptAsAFinding(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "todo") + " ]\n      result: { status: ok, summary: first try, usage: { in: 100, out: 10, turns: 2 }, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, summary: second try, usage: { in: 100, out: 10, turns: 2 }, output: '{\"summary\": \"done\"}' }\n"
 	r := startLoop(t, "key-points", script)
@@ -101,6 +103,7 @@ func TestAFailingCheckGoesBackToTheNextAttemptAsAFinding(t *testing.T) {
 }
 
 func TestASessionThatFailsAsAnAgentUsesUpAnAttemptAndLeavesNoHalfWork(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("junk.txt", "half a thought") + " ]\n      error: the tests hung and the session timed out\n      usage: { in: 50, out: 5, turns: 1 }\n" +
 		"    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, summary: built it, output: '{\"summary\": \"done\"}' }\n"
 	r := startLoop(t, "unattended", script)
@@ -127,6 +130,7 @@ func TestASessionThatFailsAsAnAgentUsesUpAnAttemptAndLeavesNoHalfWork(t *testing
 }
 
 func TestARetriedSessionStartsFromTheCheckpoint(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - actions: [ " + write("half.txt", "half") + " ]\n      error: the connection dropped\n      kind: transient\n" +
 		"    - actions: [ " + write("a.txt", "a") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
 	w := &waits{}
@@ -181,6 +185,7 @@ func startTyped(t *testing.T, checks, nodes, script string) (*run.Run, *sandboxf
 // The named test of typed-T20: an implementer that answers blocked ends its attempt, and the loop stops for a person
 // with the reason. No check and no reviewer judges work its author says it could not do.
 func TestABlockedImplementerStopsTheRun(t *testing.T) {
+	t.Parallel()
 	blocked := `'{"blocked": {"reason": "The task names a contract I was not given.\n## Brief\nI need the OpenAPI text."}}'`
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: " + blocked + " }\n" +
 		"    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
@@ -237,6 +242,7 @@ func TestABlockedImplementerStopsTheRun(t *testing.T) {
 }
 
 func TestApprovingABlockedImplementerAcceptsTheWorkAsItIs(t *testing.T) {
+	t.Parallel()
 	nodes := loopNode + "  - { id: after, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n"
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "half") + " ]\n      result: { status: ok, output: '{\"blocked\": {\"reason\": \"no contract\"}}' }\n" +
 		"  after:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
@@ -264,6 +270,7 @@ func TestApprovingABlockedImplementerAcceptsTheWorkAsItIs(t *testing.T) {
 // The named test of gleipnir T12 in the loop: a failing check gives one finding per failure its typed result lists,
 // with the test's id and the place, and the next attempt reads them, and how the check ended, typed.
 func TestAFailingCheckRaisesOneFindingPerFailure(t *testing.T) {
+	t.Parallel()
 	failures := []schema.CheckFailure{
 		{Kind: "test", Test: "app.TestAlbums", Location: "albums_test.go:12:3", Message: "want 2 albums, got 0"},
 		{Kind: "test", Test: "app.TestPhotos", Location: "photos_test.go:7", Message: "no photos"},
@@ -322,6 +329,7 @@ func TestAFailingCheckRaisesOneFindingPerFailure(t *testing.T) {
 // A failing check always gives the loop at least one finding: when its typed result lists no failure, is missing, or
 // contradicts the exit code, the one finding check-<name>-result says so.
 func TestAFailingCheckWhoseResultListsNoFailureRaisesOneFinding(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ check, claim string }{
 		"no result":       {`  unit: [sh, -c, "grep -q done build.txt"]` + "\n", "the check wrote no valid result"},
 		"no failure":      {`  unit: [sh, -c, 'grep -q done build.txt || { printf ''{"check":"unit","passed":false,"exit_code":1,"timed_out":false,"duration_ms":1}'' > "$YGG_CHECK_RESULT"; exit 1; }']` + "\n", "its result lists no failure"},
@@ -348,6 +356,7 @@ func TestAFailingCheckWhoseResultListsNoFailureRaisesOneFinding(t *testing.T) {
 // The named test: a reviewer that hands back its report through submit is read from what it submitted, not from its
 // prose, and the loop keeps every answer it read, the implementer's too.
 func TestAReviewerReportComesThroughSubmit(t *testing.T) {
+	t.Parallel()
 	finding := `{"id": "spec-1", "source": "spec", "severity": "major", "location": "build.txt:1", "claim": "build.txt says v1", "status": "open"}`
 	fixed := `{"id": "spec-1", "source": "spec", "severity": "major", "location": "build.txt:1", "claim": "build.txt says v1", "status": "fixed", "proof": "build.txt:1 says v2; check unit passed"}`
 	script := "submits: true\nsteps:\n  build:\n" +
@@ -386,6 +395,7 @@ func TestAReviewerReportComesThroughSubmit(t *testing.T) {
 // The implementer's answer comes through the channel as every output does: an empty answer is not a summary, and the
 // session is asked for its answer once more, with the errors.
 func TestAnImplementerThatHandsBackNothingIsAskedForItsAnswerOnceMore(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, summary: built it }\n" +
 		"    - result: { status: ok, output: '{\"summary\": \"built it\"}' }\n"
 	r := startLoop(t, "key-points", script)
@@ -414,6 +424,7 @@ func TestAnImplementerThatHandsBackNothingIsAskedForItsAnswerOnceMore(t *testing
 
 // How to hand back the answer is part of the prompt: when it can't be said, the attempt stops before its session.
 func TestAnAnswerThatCannotBeAskedForStopsTheAttemptBeforeItsSession(t *testing.T) {
+	t.Parallel()
 	r := startLoop(t, "key-points", "steps:\n  build:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n")
 	n := r.Nodes()[0]
 	n.Output = "ygg.nope/v1"
@@ -429,6 +440,7 @@ func TestAnAnswerThatCannotBeAskedForStopsTheAttemptBeforeItsSession(t *testing.
 // A ladder run again in one attempt (a rejected reviewer block runs the checks again on the same work) starts its list
 // again at the rung it is at: a later check's line from before cannot say "passed" for a ladder that stopped earlier.
 func TestAChecksLinesAreCutAtTheRungThatRunsAgain(t *testing.T) {
+	t.Parallel()
 	rec := &run.LoopRecord{}
 	l := &loopSteps{rec: rec}
 	l.keepCheck(1, run.CheckView{Check: "unit", Passed: true})

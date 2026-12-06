@@ -44,6 +44,7 @@ func initRun(t *testing.T, leaves string, realms ...realmFiles) *run.Run {
 }
 
 func TestInitCreatesEachLeafFromTheTemplateOfItsRealmAndRecordsThePin(t *testing.T) {
+	t.Parallel()
 	r := initRun(t, galleryLeaves)
 	ctx := context.Background()
 	out, err := Advance(ctx, r)
@@ -123,6 +124,7 @@ func TestInitCreatesEachLeafFromTheTemplateOfItsRealmAndRecordsThePin(t *testing
 }
 
 func TestInitCreatesWhatALeafConsumesFirst(t *testing.T) {
+	t.Parallel()
 	leaves := strings.NewReplacer("repos/api", "repos/z-api", "repos/web", "repos/a-web").Replace(galleryLeaves)
 	r := initRun(t, leaves)
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
@@ -135,6 +137,7 @@ func TestInitCreatesWhatALeafConsumesFirst(t *testing.T) {
 }
 
 func TestInitRefusesBeforeItCreatesAnything(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ leaves, want string }{
 		"a pin at another version than the store holds": {strings.Replace(galleryLeaves, "realm_version: 0.1.0", "realm_version: 0.3.0", 1), "the realm store holds midgard-react 0.1.0, but repos/web pins 0.3.0"},
 		"a realm the store lacks":                       {strings.Replace(galleryLeaves, "helheim-go", "asgard", 1), "asgard"},
@@ -158,6 +161,7 @@ func TestInitRefusesBeforeItCreatesAnything(t *testing.T) {
 }
 
 func TestInitRefusesARealmWithNoLeafRecipe(t *testing.T) {
+	t.Parallel()
 	bare := realmFiles{name: "helheim-go", version: "0.2.0"}
 	r := initRun(t, galleryLeaves, recipeRealm("midgard-react", "0.1.0", "web.txt", "Web."), bare)
 	out, err := Advance(context.Background(), r)
@@ -170,6 +174,7 @@ func TestInitRefusesARealmWithNoLeafRecipe(t *testing.T) {
 }
 
 func TestInitLeavesALeafThatExistsAsItIsAndRefusesToRepinIt(t *testing.T) {
+	t.Parallel()
 	r := initRun(t, galleryLeaves)
 	ctx := context.Background()
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
@@ -204,6 +209,7 @@ func TestInitLeavesALeafThatExistsAsItIsAndRefusesToRepinIt(t *testing.T) {
 }
 
 func TestAnInitThatStopsHalfWayCanBeResumedAndFinishes(t *testing.T) {
+	t.Parallel()
 	r := initRun(t, galleryLeaves)
 	ctx := context.Background()
 	// repos/web is taken by a folder the project doesn't list, so creating it is refused after repos/api is made.
@@ -239,6 +245,7 @@ func TestAnInitThatStopsHalfWayCanBeResumedAndFinishes(t *testing.T) {
 }
 
 func TestARefusedLeavesFileDoesNotMakeTheRunTakeItsRealms(t *testing.T) {
+	t.Parallel()
 	r := initRun(t, strings.Replace(galleryLeaves, "consumes: [repos/api]", "consumes: [repos/db]", 1))
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusFailed {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -249,6 +256,7 @@ func TestARefusedLeavesFileDoesNotMakeTheRunTakeItsRealms(t *testing.T) {
 }
 
 func TestInitRefusesALeafInsideOrHoldingAChildTheProjectHasBeforeItCreatesAnything(t *testing.T) {
+	t.Parallel()
 	// aa/api sorts first, so a refusal that came from the remote, leaf by leaf, would come after it was made.
 	first := "leaves:\n  aa/api:\n    realm: helheim-go\n    realm_version: 0.2.0\n    description: The API.\n"
 	for name, path := range map[string]string{"inside a leaf": "repos/app/sub", "holding a leaf": "repos"} {
@@ -276,6 +284,7 @@ func TestInitRefusesALeafInsideOrHoldingAChildTheProjectHasBeforeItCreatesAnythi
 // The leaves file is read by init and by the tasks node through one check: a regular file, reached with no
 // symlink, of at most maxLeavesFile bytes. A longer one is refused, never parsed cut short (review M-3).
 func TestTheLeavesFileIsARegularFileWithinTheLimitForInitAndForTheTasksNode(t *testing.T) {
+	t.Parallel()
 	r := initRun(t, galleryLeaves)
 	file := filepath.Join(r.Project, "docs", "leaves.yaml")
 	initNode := schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"}
@@ -328,6 +337,7 @@ func galleryRealms() []realmFiles {
 // left as it is, even one with a single commit, which is what a leaf just created also looks like (review
 // M-8).
 func TestInitLeavesAnExistingLeafWithOneCommitUntouched(t *testing.T) {
+	t.Parallel()
 	r := startRealms(t, realmsSetup{nodes: initNode, script: "steps: {}\n", realms: galleryRealms(), leaves: map[string]string{"repos/api": "helheim-go"}})
 	os.MkdirAll(filepath.Join(r.Project, "docs"), 0o755)
 	if err := os.WriteFile(filepath.Join(r.Project, "docs", "leaves.yaml"), []byte(galleryLeaves), 0o644); err != nil {
@@ -397,6 +407,7 @@ func halfInit(t *testing.T) *run.Run {
 // A resume of an init that stopped after creating a leaf and before committing its template still adds
 // the template: run.json says this run created the leaf.
 func TestAResumedInitStillAddsTheTemplateToALeafItCreated(t *testing.T) {
+	t.Parallel()
 	r := halfInit(t)
 	ctx := context.Background()
 	api, _ := r.Leaf("repos/api")
@@ -419,6 +430,7 @@ func TestAResumedInitStillAddsTheTemplateToALeafItCreated(t *testing.T) {
 
 // The template is never written through a symlink in the leaf: the write would land outside it.
 func TestInitWritesNoTemplateThroughASymlinkInTheLeaf(t *testing.T) {
+	t.Parallel()
 	r := halfInit(t)
 	ctx := context.Background()
 	api, _ := r.Leaf("repos/api")
@@ -438,6 +450,7 @@ func TestInitWritesNoTemplateThroughASymlinkInTheLeaf(t *testing.T) {
 // A first task that is blocked puts the leaf back to the template, not to a main that holds only the
 // first commit (final review I-2): the next task in the leaf still has its go.mod or package.json.
 func TestABlockedFirstTaskKeepsTheTemplateOfANewLeaf(t *testing.T) {
+	t.Parallel()
 	r := initRun(t, galleryLeaves)
 	ctx := context.Background()
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
@@ -474,6 +487,7 @@ func recordedAt(t *testing.T, r *run.Run, rel string) string {
 // pointer move's acceptance snapshot reads every other leaf at the recorded commit, so a new leaf recorded
 // at its first commit would be seen without its template (B-061).
 func TestInitRecordsEachNewLeafInTheUmbrellaAtItsTemplate(t *testing.T) {
+	t.Parallel()
 	for name, leaves := range map[string]string{
 		"paths sort in the order the leaves are made": galleryLeaves,
 		"the consumer's path sorts first":             strings.NewReplacer("repos/api", "repos/z-api", "repos/web", "repos/a-web").Replace(galleryLeaves),
@@ -503,6 +517,7 @@ func TestInitRecordsEachNewLeafInTheUmbrellaAtItsTemplate(t *testing.T) {
 // main moved to the template, finishes the record when run again: the umbrella ends at the template of every
 // leaf, not at its first commit (B-061).
 func TestAnInitWhoseRecordFailedRecordsTheTemplateWhenRunAgain(t *testing.T) {
+	t.Parallel()
 	r := initRun(t, galleryLeaves)
 	ctx := context.Background()
 	if err := os.WriteFile(filepath.Join(r.Project, "notes.txt"), []byte("n\n"), 0o644); err != nil {
@@ -532,6 +547,7 @@ func TestAnInitWhoseRecordFailedRecordsTheTemplateWhenRunAgain(t *testing.T) {
 // Prepare refuses an unpinned leaf the project has when the run starts, so init's own check guards a leaf
 // that joins the project after that. The test adds one to the run's view of the project, and runs init.
 func TestInitRefusesAnExistingLeafThatPinsNoRealmUnderAGraphPackWithNoRecipe(t *testing.T) {
+	t.Parallel()
 	graph := realmFiles{name: "graph-toy", version: "0.1.0"}
 	r := startRealms(t, realmsSetup{nodes: initNode, script: "steps: {}\n",
 		realms: []realmFiles{graph, recipeRealm("helheim-go", "0.2.0", "api.txt", "API.")}})
@@ -553,6 +569,7 @@ func TestInitRefusesAnExistingLeafThatPinsNoRealmUnderAGraphPackWithNoRecipe(t *
 }
 
 func TestInitIgnoresTheFactoryFolderOfTheProject(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, before := range map[string]string{"no .gitignore": "", "an existing one": "node_modules/\n", "one with the line": "node_modules/\n.factory/\n", "one with no final newline": "node_modules/"} {
 		t.Run(name, func(t *testing.T) {
@@ -590,6 +607,7 @@ func TestInitIgnoresTheFactoryFolderOfTheProject(t *testing.T) {
 }
 
 func TestInitRefusesAnUncommittedGitignoreAndCommitsNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := initRun(t, galleryLeaves)
 	path := filepath.Join(r.Project, ".gitignore")
@@ -615,6 +633,7 @@ func TestInitRefusesAnUncommittedGitignoreAndCommitsNothing(t *testing.T) {
 // the rule of the prompts too (ruling R66): a prompt that names an input the loop does not declare is refused
 // before any leaf is created.
 func TestInitRefusesARealmWhoseImplementerPromptNamesAnInputTheLoopDoesNotDeclare(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: plan, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection, refusal], output: ygg.plan/v1 }\n" +
 		"  - { id: ready, kind: tasks, from: plan }\n" + initNode +
 		"  - id: tasks\n    kind: foreach\n    over: tasks\n    nodes:\n" +

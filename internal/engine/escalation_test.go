@@ -32,6 +32,7 @@ func passesAt(done int) string {
 func neverPasses() string { return passesAt(0) }
 
 func TestALoopThatRunsOutOfAttemptsStopsTheRunForAPersonInEveryMode(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"step-by-step", "key-points", "unattended"} {
 		r := startLoop(t, mode, neverPasses())
 		out, err := Advance(context.Background(), r)
@@ -64,6 +65,7 @@ func TestALoopThatRunsOutOfAttemptsStopsTheRunForAPersonInEveryMode(t *testing.T
 }
 
 func TestRejectingAnEscalatedLoopGivesItAFullSetOfAttemptsWithTheOperatorsGuidance(t *testing.T) {
+	t.Parallel()
 	// Attempts 1 to 3 fail; so do 4 and 5, which the rejection allows; the sixth, the last it allows, passes.
 	r := startLoop(t, "key-points", passesAt(6))
 	if out, _ := Advance(context.Background(), r); out.Status != run.StatusStopped {
@@ -92,6 +94,7 @@ func TestRejectingAnEscalatedLoopGivesItAFullSetOfAttemptsWithTheOperatorsGuidan
 }
 
 func TestApprovingAnExhaustedLoopGoesOnWithTheFindingsOpen(t *testing.T) {
+	t.Parallel()
 	nodes := loopNode + "  - { id: after, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n"
 	script := neverPasses() + "  after:\n    - result: { status: ok, summary: went on, output: '{\"summary\": \"done\"}' }\n"
 	r := startWith(t, setup{pack: unitCheck, nodes: nodes, script: script})
@@ -117,6 +120,7 @@ func TestApprovingAnExhaustedLoopGoesOnWithTheFindingsOpen(t *testing.T) {
 // The exit criterion: a malformed reviewer output stops the loop, and is never a pass. Each time the reviewer is
 // asked, an answer that is not valid is asked for once more with its errors; asked twice, it escalates.
 func TestAMalformedReviewerOutputStopsTheLoopAndIsNeverAPass(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, output: \"LGTM, ship it\" }\n    - result: { status: ok, output: \"Looks fine to me.\" }\n" +
 		"    - result: { status: ok, output: \"Still fine.\" }\n    - result: { status: ok, output: \"Fine.\" }\n" +
@@ -159,6 +163,7 @@ func TestAMalformedReviewerOutputStopsTheLoopAndIsNeverAPass(t *testing.T) {
 }
 
 func TestAReviewerReportThatDropsAFindingOrClosesItWithoutProofStopsTheLoopToo(t *testing.T) {
+	t.Parallel()
 	for name, second := range map[string]string{
 		"dropped":         "[]",
 		"closed no proof": `[ { id: spec-1, source: spec, severity: major, location: "build.txt:1", claim: c, status: fixed, proof: "it is fine now" } ]`,
@@ -179,6 +184,7 @@ func TestAReviewerReportThatDropsAFindingOrClosesItWithoutProofStopsTheLoopToo(t
 }
 
 func TestASendBackAfterAPassedLoopStartsTheLoopOver(t *testing.T) {
+	t.Parallel()
 	nodes := loopNode + "  - { id: feature-gate, kind: gate, gate: feature }\n"
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done, with the footer") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
@@ -204,6 +210,7 @@ func TestASendBackAfterAPassedLoopStartsTheLoopOver(t *testing.T) {
 }
 
 func TestAnEscalatedLoopSurvivesAReopenedRun(t *testing.T) {
+	t.Parallel()
 	r := startLoop(t, "key-points", neverPasses())
 	Advance(context.Background(), r)
 	r = reopen(t, r)
@@ -226,6 +233,7 @@ const blockedReview = `'{"blocked": {"reason": "I cannot read the diff."}}'`
 // A reviewer that answers twice in a row that it could not review stops the loop with its own reason (ruling R19,
 // amended), and a person may accept the work without its report.
 func TestAReviewerThatIsBlockedTwiceStopsTheLoopForAPersonWhoMayApprove(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, output: " + blockedReview + " }\n    - result: { status: ok, output: " + blockedReview + " }\n"
 	r := startReview(t, "key-points", script)
@@ -263,6 +271,7 @@ func TestAReviewerThatIsBlockedTwiceStopsTheLoopForAPersonWhoMayApprove(t *testi
 
 // Rejecting a blocked reviewer asks it again on the same work: the implementer does not run again.
 func TestRejectingABlockedReviewerAsksItAgainOnTheSameWork(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, output: " + blockedReview + " }\n    - result: { status: ok, output: " + blockedReview + " }\n" +
 		"    - result: { status: ok, report: [] }\n"
@@ -281,6 +290,7 @@ func TestRejectingABlockedReviewerAsksItAgainOnTheSameWork(t *testing.T) {
 // Ruling R52: a person's rejection of a blocked reviewer answers that reviewer: its re-run's rejection input holds the
 // reason, and the implementer's next attempt does not. The gate file says so.
 func TestARejectionOfABlockedReviewerGoesToThatReviewer(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done v2") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, output: " + blockedReview + " }\n    - result: { status: ok, output: " + blockedReview + " }\n" +
@@ -315,6 +325,7 @@ func TestARejectionOfABlockedReviewerGoesToThatReviewer(t *testing.T) {
 // A finding's fields are a reviewer's words: in the gate file its claim is its text, and cannot start a heading or an
 // HTML block that would hide the Decide section.
 func TestAFindingCannotForgeASectionOfTheEscalationFile(t *testing.T) {
+	t.Parallel()
 	hostile := `{ id: "spec-1", source: spec, severity: major, location: "build.txt:1", claim: "wrong\n## x\n<!-- open", status: open }`
 	script := "steps:\n  build:\n"
 	for i := 0; i < 3; i++ {
@@ -345,6 +356,7 @@ func TestAFindingCannotForgeASectionOfTheEscalationFile(t *testing.T) {
 // Ruling R52 (amended): a person's rejection of an unreadable reviewer answers that reviewer too: its re-run's
 // rejection input holds the reason, and the implementer's next attempt does not. The gate file says so.
 func TestARejectionOfAnUnreadableReviewerGoesToThatReviewer(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done v2") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, output: \"LGTM, ship it\" }\n    - result: { status: ok, output: \"Looks fine to me.\" }\n" +
@@ -380,6 +392,7 @@ func TestARejectionOfAnUnreadableReviewerGoesToThatReviewer(t *testing.T) {
 // Each escalation's Decide section says who gets a rejection's reason: the reviewer that could not answer, or the
 // implementer's next attempt.
 func TestEachDecideTextSaysWhoGetsTheReason(t *testing.T) {
+	t.Parallel()
 	n := schema.Node{ID: "build", Attempts: 3}
 	for reason, want := range map[string]string{
 		jormungandr.ReasonExhausted:       "The reason goes to the implementer's next attempt",

@@ -36,6 +36,7 @@ func commitFile(t *testing.T, project, name, body string, mode os.FileMode) {
 }
 
 func TestInitWritesProductStart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	runtime := runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3")
 	realms := append(galleryRealms(), withProduct(runtime, realmStart))
@@ -143,6 +144,7 @@ func productRun(t *testing.T) (*run.Run, schema.Node) {
 }
 
 func TestInitRefusesAStartShWithUncommittedChanges(t *testing.T) {
+	t.Parallel()
 	r, node := productRun(t)
 	commitFile(t, r.Project, "start.sh", "#!/bin/sh\necho mine\n", 0o755)
 	mine := "#!/bin/sh\necho mine, edited\n"
@@ -160,6 +162,7 @@ func TestInitRefusesAStartShWithUncommittedChanges(t *testing.T) {
 }
 
 func TestInitCommitsAStartShThatIsTheRealmsButNotTracked(t *testing.T) {
+	t.Parallel()
 	for name, stage := range map[string]func(t *testing.T, project string){
 		"untracked": func(t *testing.T, project string) {},
 		"in the index only": func(t *testing.T, project string) {
@@ -188,6 +191,7 @@ func TestInitCommitsAStartShThatIsTheRealmsButNotTracked(t *testing.T) {
 }
 
 func TestInitRefusesASymlinkedStartSh(t *testing.T) {
+	t.Parallel()
 	r, node := productRun(t)
 	target := filepath.Join(t.TempDir(), "elsewhere.sh")
 	if err := os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -206,6 +210,7 @@ func TestInitRefusesASymlinkedStartSh(t *testing.T) {
 }
 
 func TestInitWritesProductStartOfTheRuntimeTheUmbrellaPins(t *testing.T) {
+	t.Parallel()
 	realms := append(galleryRealms(), withProduct(runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3"), realmStart))
 	r := startRealms(t, realmsSetup{nodes: initNode, script: "steps: {}\n", realms: realms, runtime: "niflheim-local"})
 	writeLeaves(t, r, galleryLeaves) // the leaves file names no runtime

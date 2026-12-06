@@ -76,6 +76,7 @@ func advanceTo(t *testing.T, r *run.Run, gate string) {
 }
 
 func TestApprovalNoteReachesLaterStages(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", decisionNodes, decisionScript)
 	advanceTo(t, r, "design-gate")
 	if err := Approve(bg, r, "design-gate", Note(r, "design-gate", "Use the warm palette.")); err != nil {
@@ -110,6 +111,7 @@ func TestApprovalNoteReachesLaterStages(t *testing.T) {
 }
 
 func TestBlockComesAfterTheBrief(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", strings.ReplaceAll(decisionNodes, "input: [decisions,", "input: [brief, decisions,"), decisionScript)
 	r.Setup.BriefText = "Build a gallery."
 	advanceTo(t, r, "design-gate")
@@ -142,6 +144,7 @@ const decisionLoop = `  - { id: design, kind: agent, role: planner, prompt: p.md
 `
 
 func TestNoteReachesLoopSessions(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  design:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, report: [] }\n" +
@@ -162,6 +165,7 @@ func TestNoteReachesLoopSessions(t *testing.T) {
 }
 
 func TestApprovalWithoutANoteAddsNothing(t *testing.T) {
+	t.Parallel()
 	for _, note := range []string{"", "   "} {
 		r := start(t, "step-by-step", "", decisionNodes, decisionScript)
 		advanceTo(t, r, "design-gate")
@@ -179,6 +183,7 @@ func TestApprovalWithoutANoteAddsNothing(t *testing.T) {
 }
 
 func TestOnlyAGateNoteIsADecision(t *testing.T) {
+	t.Parallel()
 	// A loop that gave up.
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "todo") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "todo") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
@@ -235,6 +240,7 @@ func TestOnlyAGateNoteIsADecision(t *testing.T) {
 // gate, is not kept twice (Approve refuses one with another text, ruling R46(3)); an answer to a question answered
 // before replaces it. Nothing given restates nothing, and the earlier decisions hold.
 func TestAGateMetAgainAddsToWhatItWasGiven(t *testing.T) {
+	t.Parallel()
 	s := &run.State{}
 	keepDecisions := func(s *run.State, gate string, d schema.Decisions) {
 		if err := keepDecisions(&run.Run{State: s}, gate, d); err != nil {
@@ -274,6 +280,7 @@ func TestAGateMetAgainAddsToWhatItWasGiven(t *testing.T) {
 // A decision or an answer reads as its text in the decisions input: a fence it opens is closed in its item, and no
 // line of it starts an HTML block or a heading (review focus 4).
 func TestADecisionCannotBreakTheDecisionsInput(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", ownerNodes, ownerScript(specCiting("fenced", "html")))
 	advanceTo(t, r, "design-gate")
 	given := schema.Decisions{Decisions: []schema.Decision{{ID: "fenced", Text: "```\nan open fence"}, {ID: "html", Text: "Plain.\n<!-- never closed\n\n## after"}},
@@ -303,6 +310,7 @@ func TestADecisionCannotBreakTheDecisionsInput(t *testing.T) {
 }
 
 func TestRejectionDropsTheNotesOfGatesItGoesBackPast(t *testing.T) {
+	t.Parallel()
 	// spec-gate reruns design, which is before design-gate: the run meets design-gate again.
 	back := strings.Replace(decisionNodes, "gate: spec, reruns: spec }", "gate: spec, reruns: design }", 1)
 	r := start(t, "step-by-step", "", back, decisionScript)
@@ -343,6 +351,7 @@ func TestRejectionDropsTheNotesOfGatesItGoesBackPast(t *testing.T) {
 }
 
 func TestDecisionsSurviveAResume(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", decisionNodes, decisionScript)
 	advanceTo(t, r, "design-gate")
 	if err := Approve(bg, r, "design-gate", Note(r, "design-gate", "Warm.")); err != nil {
@@ -389,6 +398,7 @@ func parsedMarkdown(body []byte) (headings []string, html int) {
 // Ruling R47: a --note takes the next free id, note-<gate>, then note-<gate>-2 and on, so a gate met again after a
 // back_to return past it can take a new note. Both are kept, and the spec cites each by its id.
 func TestANoteAtAGateMetAgainTakesTheNextFreeId(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: plan, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [decisions, rejection, refusal], output: ygg.plan/v1 }\n" +
 		"  - { id: plan-gate, kind: gate, gate: design, reruns: plan }\n" +
 		"  - { id: ready, kind: tasks, from: plan, back_to: plan }\n" +
@@ -427,6 +437,7 @@ func TestANoteAtAGateMetAgainTakesTheNextFreeId(t *testing.T) {
 // Ruling R51: an answer keeps the text of the question it answered, as the design asked it when the answer was given.
 // A redesign renumbers its questions; the answer still reads with its own.
 func TestAnAnswerKeepsItsQuestion(t *testing.T) {
+	t.Parallel()
 	redesign := strings.Replace(designDoc, "May guests download photos?", "Do albums expire?", 1)
 	script := "steps:\n  design:\n    - result: { status: ok, summary: designed, output: '" + designDoc + "' }\n" +
 		"    - result: { status: ok, summary: designed again, output: '" + redesign + "' }\n" +

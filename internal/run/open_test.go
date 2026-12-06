@@ -12,6 +12,7 @@ import (
 )
 
 func TestOpenRefusesWhatWouldMisleadARun(t *testing.T) {
+	t.Parallel()
 	start := func(t *testing.T) (project, id, realm string) {
 		project = treetest.Project(t, "repos/app")
 		realm = t.TempDir()

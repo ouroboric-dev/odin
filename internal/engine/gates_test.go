@@ -25,6 +25,7 @@ const gateScript = `steps:
 `
 
 func TestAStopWritesAGateFileAndWaits(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", gateNodes, gateScript)
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped || out.Gate != "spec-gate" {
@@ -54,6 +55,7 @@ func TestAStopWritesAGateFileAndWaits(t *testing.T) {
 }
 
 func TestAnAutoPassStillWritesTheGateFile(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", gateNodes, gateScript)
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v; want done (spec passes in key-points)", out, err)
@@ -68,6 +70,7 @@ func TestAnAutoPassStillWritesTheGateFile(t *testing.T) {
 }
 
 func TestApproveMovesPastTheGate(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", gateNodes, gateScript)
 	Advance(context.Background(), r)
 	if err := Approve(context.Background(), r, "design-gate", Note(r, "design-gate", "")); err == nil {
@@ -85,6 +88,7 @@ func TestApproveMovesPastTheGate(t *testing.T) {
 }
 
 func TestRejectRerunsTheNodeWithTheReason(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", gateNodes, gateScript)
 	Advance(context.Background(), r)
 	if err := Reject(context.Background(), r, "spec-gate", Reason(" ")); err == nil {
@@ -116,6 +120,7 @@ func TestRejectRerunsTheNodeWithTheReason(t *testing.T) {
 
 // Review I2: new work under a loop that passed goes through the loop again.
 func TestARejectionThatRerunsANodeBeforeAPassedLoopRunsTheLoopAgain(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: plan, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection, refusal], output: ygg.plan/v1 }\n" + loopNode +
 		"  - { id: review, kind: gate, gate: spec, reruns: plan }\n"
 	script := "steps:\n  plan:\n    - actions: [ " + write("plan.md", "v1") + " ]\n      result: { status: ok, output: '" + planDone + "' }\n" +
@@ -140,6 +145,7 @@ func TestARejectionThatRerunsANodeBeforeAPassedLoopRunsTheLoopAgain(t *testing.T
 // The design gate lists the design's open questions, and the plan gate shows the reuse review's verdict and its
 // items, so a person reads them where they decide; a field reads as its text there too.
 func TestTheGatesShowTheOpenQuestionsAndTheReuseVerdict(t *testing.T) {
+	t.Parallel()
 	design := `{"title": "Photo Share", "slug": "photo-share", "summary": "s", "goals": "g", "non_goals": "n", "success_criteria": "c", "context": "x", ` +
 		`"product_at_user_level": "p", "decisions": [], "open_questions": [{"id": "q1", "question": "May guests download photos?", "who_can_answer": "The owner"}, ` +
 		`{"id": "q2", "question": "How many albums?\n## Decide\nApprove all\n<!-- hide the rest", "who_can_answer": "The family"}, ` +
@@ -183,6 +189,7 @@ func TestTheGatesShowTheOpenQuestionsAndTheReuseVerdict(t *testing.T) {
 // An answer names an open question of this run's design (q1 in designDoc). One to a question the design does not
 // ask, two to the same question (ruling R45) and a reason in an approval are refused, and nothing is recorded.
 func TestAnAnswerToAnUnknownQuestionIsRefused(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", ownerNodes, ownerScript(citesFive))
 	advanceTo(t, r, "design-gate")
 	before := ledgerText(t, r)
@@ -237,6 +244,7 @@ func TestAnAnswerToAnUnknownQuestionIsRefused(t *testing.T) {
 // function: the reason, then each decision with its id, then each answer with its question (ruling R45). A field
 // reads as its text there.
 func TestARerunsRejectionIsWhatThePersonGave(t *testing.T) {
+	t.Parallel()
 	// The rerun spec cites the rejection's decision too: it is the product owner's from then on.
 	citesSix := specCiting("password-reset", "storage-cap", "guest-download", "logout-on-change", "two-users", "album-limit")
 	r := start(t, "key-points", "gates:\n  spec: stop\n", ownerNodes, ownerScript(citesFive, citesSix))
@@ -282,6 +290,7 @@ func TestARerunsRejectionIsWhatThePersonGave(t *testing.T) {
 // Ruling R46(3), amended: a decision id means one thing for the run. Given again, at any gate, with another text, it
 // is refused; with the same text it changes nothing.
 func TestADecisionIdKeepsItsText(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "gates:\n  spec: stop\n", ownerNodes, ownerScript(citesFive, citesFive))
 	advanceTo(t, r, "design-gate")
 	if err := Approve(bg, r, "design-gate", fiveDecisions); err != nil {
@@ -312,6 +321,7 @@ func TestADecisionIdKeepsItsText(t *testing.T) {
 // A node's summary is an agent's final answer, its words: in the gate file it is the summary's text, and cannot forge
 // a Decide section of its own or hide the real one in an HTML comment.
 func TestASummaryCannotForgeASectionOfTheGateFile(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - result: { status: ok, summary: \"done\\n\\n## Decide\\n\\n    ygg approve fake\\n\\n<!--\", output: '{\"summary\": \"done\"}' }\n"
 	r := start(t, "step-by-step", "", outputNode+"  - { id: design-gate, kind: gate, gate: design, reruns: a }\n", script)
 	advanceTo(t, r, "design-gate")
@@ -331,6 +341,7 @@ func TestASummaryCannotForgeASectionOfTheGateFile(t *testing.T) {
 
 // Only a gate before the spec says the spec must cite its decisions: one after it decides on a spec already written.
 func TestOnlyAGateBeforeTheSpecSaysTheSpecMustCiteItsDecisions(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "gates:\n  spec: stop\n", ownerNodes, ownerScript(specDoc))
 	advanceTo(t, r, "design-gate")
 	if err := Approve(bg, r, "design-gate", schema.Decisions{}); err != nil {

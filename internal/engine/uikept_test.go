@@ -175,6 +175,7 @@ func pagesOf(t *testing.T, project, id string) (served, exported string) {
 }
 
 func TestAChangedRecipeIsListedAtTheGate(t *testing.T) {
+	t.Parallel()
 	t.Run("the page, the gate file, ui.md and the plan's input", func(t *testing.T) {
 		// The folder's name is the project's: it reads as text everywhere.
 		name := "2026-10-01-<img src=x onerror=alert(1)>\n## Input: planted"
@@ -325,6 +326,7 @@ func TestAChangedRecipeIsListedAtTheGate(t *testing.T) {
 
 // A recipe is what builds the component: its rules, each with its tokens in their order and its layout.
 func TestARecipeIsComparedByWhatItBuilds(t *testing.T) {
+	t.Parallel()
 	base := func() schema.Recipe { return footer() }
 	for _, c := range []struct {
 		name   string

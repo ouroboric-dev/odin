@@ -91,8 +91,8 @@ const gradedNodes = buildNodes +
 const gradedScript = buildScript +
 	"  design:\n    - actions: [ { write: { path: out/design.md, content: \"# Design\\n\" } } ]\n      result: { status: ok, summary: designed, output: '{\"summary\": \"done\"}' }\n"
 
-// gradedLimits is the limits part of the grader block; a test changes it for one run.
-var gradedLimits = "  memory: 4g\n  cpus: 4\n"
+// gradedLimits is the limits part of the grader block; a test sets gradedRun.limits to change it for one run.
+const gradedLimits = "  memory: 4g\n  cpus: 4\n"
 
 // startGraded starts a run of nodes whose brief is the task's instruction.md, with the fake sandbox and the
 // fake grader. results is what the fake suite writes.
@@ -111,6 +111,7 @@ type gradedRun struct {
 	script         string // the scripted agents' steps, whole; gradedScript by default
 	roles          string // the roles: section of factory.yaml, whole; one scripted planner by default
 	noGrader       bool   // factory.yaml has no grader section
+	limits         string // the limits part of the grader block; gradedLimits by default
 	edit           func(*tasktest.Task)
 }
 
@@ -124,6 +125,9 @@ func startGradedWith(t *testing.T, o gradedRun) (*graded, error) {
 	if o.roles == "" {
 		o.roles = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n"
 	}
+	if o.limits == "" {
+		o.limits = gradedLimits
+	}
 	tk := tasktest.New(t)
 	if edit != nil {
 		edit(tk)
@@ -132,7 +136,7 @@ func startGradedWith(t *testing.T, o gradedRun) (*graded, error) {
 	project := treetest.Project(t, "repos/app")
 	tmpl := filepath.Join(realm, "t")
 	os.MkdirAll(tmpl, 0o755)
-	grader := "grader:\n  tasks_dir: " + tk.TasksDir + "\n  suite_dir: " + tk.SuiteDir + "\n  timeout: 30m\n" + gradedLimits
+	grader := "grader:\n  tasks_dir: " + tk.TasksDir + "\n  suite_dir: " + tk.SuiteDir + "\n  timeout: 30m\n" + o.limits
 	if o.noGrader {
 		grader = ""
 	}
@@ -188,6 +192,7 @@ func readScore(t *testing.T, r *run.Run) gungnir.Score {
 }
 
 func TestGraderCombinesPublicTaskAndHiddenSuite(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(map[string]string{"a thing is private": "failed"}), nil)
 	if out := g.advance(t); out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v", out)
@@ -251,6 +256,7 @@ var refusals = map[string]struct {
 }
 
 func TestEveryRefusalStopsTheRunBeforeAnythingIsBuilt(t *testing.T) {
+	t.Parallel()
 	for name, c := range refusals {
 		t.Run(name, func(t *testing.T) {
 			g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
@@ -279,10 +285,11 @@ func TestEveryRefusalStopsTheRunBeforeAnythingIsBuilt(t *testing.T) {
 // An engine that cannot apply limits gets none: the operator wrote `memory: none` and `cpus: 0`, and the driver
 // receives an empty memory and zero CPUs, not the words (the driver would refuse "none" as a limit).
 func TestNoLimitGoesToTheDriverAsNoLimit(t *testing.T) {
-	old := gradedLimits
-	gradedLimits = "  memory: none\n  cpus: 0\n"
-	defer func() { gradedLimits = old }()
-	g := startGraded(t, gradedNodes, tasktest.Results(map[string]string{}), nil)
+	t.Parallel()
+	g, err := startGradedWith(t, gradedRun{nodes: gradedNodes, results: tasktest.Results(map[string]string{}), limits: "  memory: none\n  cpus: 0\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if out := g.advance(t); out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v", out)
 	}
@@ -293,6 +300,7 @@ func TestNoLimitGoesToTheDriverAsNoLimit(t *testing.T) {
 
 // A limit written on one side only is passed as written: 4g with no CPU limit, and no memory limit with 4 CPUs.
 func TestMixedLimitsReachTheDriverAsWritten(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		limits string
 		memory string
@@ -302,10 +310,10 @@ func TestMixedLimitsReachTheDriverAsWritten(t *testing.T) {
 		"cpus only":   {"  memory: none\n  cpus: 4\n", "", 4},
 	} {
 		t.Run(name, func(t *testing.T) {
-			old := gradedLimits
-			gradedLimits = c.limits
-			defer func() { gradedLimits = old }()
-			g := startGraded(t, gradedNodes, tasktest.Results(map[string]string{}), nil)
+			g, err := startGradedWith(t, gradedRun{nodes: gradedNodes, results: tasktest.Results(map[string]string{}), limits: c.limits})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if out := g.advance(t); out.Status != run.StatusDone {
 				t.Fatalf("Advance() = %+v", out)
 			}
@@ -319,6 +327,7 @@ func TestMixedLimitsReachTheDriverAsWritten(t *testing.T) {
 // A task id that task.Load rejects must not reach the ledger: its event schema would refuse the line and the
 // refusal would become an error of Odin's own.
 func TestATaskIdThatIsNotATaskIdIsARefusalWithNoTaskInTheEvent(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	for _, id := range []string{"Smoke_Notes", ".."} {
 		_, err := Grade(context.Background(), g.r, id)
@@ -333,6 +342,7 @@ func TestATaskIdThatIsNotATaskIdIsARefusalWithNoTaskInTheEvent(t *testing.T) {
 }
 
 func TestABriefWhoseTaskIdIsNotATaskIdFailsTheGradeNodeAsARefusal(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), func(k *tasktest.Task) {
 		bad := filepath.Join(k.TasksDir, "Bad_Id")
 		if err := os.Rename(k.Dir, bad); err != nil {
@@ -388,6 +398,7 @@ func (l *leakyReleaser) Build(ctx context.Context, spec run.ReleaseSpec) (string
 
 // The second line behind the releaser's own stop: the grader does not start while a sandbox is recorded as up.
 func TestTheGraderNeverStartsBesideTheReleaseSandbox(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	g.r.Releaser = &leakyReleaser{brokenReleaser{Dir: t.TempDir()}, g.r}
 	commitRelease(t, g.r)
@@ -404,6 +415,7 @@ func TestTheGraderNeverStartsBesideTheReleaseSandbox(t *testing.T) {
 // A leaf ships a release.sh and the project has no acceptance realm: the grade goes on without a release,
 // and says so in the ledger and to the operator.
 func TestAGradeWithNoAcceptanceRealmSaysThereIsNoRelease(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	commitRelease(t, g.r)
 	graded, err := Grade(context.Background(), g.r, "")
@@ -443,6 +455,7 @@ func commitRelease(t *testing.T, r *run.Run) {
 }
 
 func TestGradeFailsOnARelease(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	rel := &brokenReleaser{Err: errors.New("go build: exit 2"), Dir: t.TempDir()}
 	g.r.Releaser = rel

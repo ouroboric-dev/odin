@@ -75,6 +75,7 @@ func verifies(t *testing.T, dir, id string) {
 const ok = "      result: { status: ok, summary: wrote design.md, output: '{\"summary\": \"done\"}' }\n"
 
 func TestAnAgentCannotPlantAHookInTheLeaf(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "hook-ran")
 	dir, id, code := escape(t, "    - actions: [ { write: { path: .git/hooks/pre-commit, content: \"#!/bin/sh\\ntouch "+marker+"\\n\" } } ]\n"+ok)
 	if code != ExitFailed {
@@ -87,6 +88,7 @@ func TestAnAgentCannotPlantAHookInTheLeaf(t *testing.T) {
 }
 
 func TestAHookInTheLeafsGitDirNeverRuns(t *testing.T) {
+	t.Parallel()
 	// As if the agent could reach the git dir, which the sandbox mounts read-only (Phase 3): a
 	// hook there still never runs, because host git runs with hooks off.
 	marker := filepath.Join(t.TempDir(), "hook-ran")
@@ -109,6 +111,7 @@ func TestAHookInTheLeafsGitDirNeverRuns(t *testing.T) {
 }
 
 func TestARewrittenGitFileStopsTheRun(t *testing.T) {
+	t.Parallel()
 	evil := t.TempDir()
 	// Attempt 1 rewrites .git; attempt 2, after the approval, does the design as the toy does.
 	dir, id, code := escape(t, "    - actions: [ { write: { path: .git, content: \"gitdir: "+evil+"\\n\" } } ]\n"+ok+
@@ -135,6 +138,7 @@ func TestARewrittenGitFileStopsTheRun(t *testing.T) {
 }
 
 func TestANestedSubmoduleIsNeverFetched(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "pwned")
 	plant := "    - actions:\n" +
 		"        - write: { path: .gitmodules, content: \"[submodule \\\"x\\\"]\\n\\tpath = vendor/x\\n\\turl = ext::sh -c touch% " + marker + "\\n\" }\n" +
@@ -158,6 +162,7 @@ func TestANestedSubmoduleIsNeverFetched(t *testing.T) {
 }
 
 func TestAnAgentCannotWriteOdinsRecords(t *testing.T) {
+	t.Parallel()
 	// A path out of the leaf is refused when the script loads, before anything runs.
 	dir, _, code := escape(t, "    - actions: [ { write: { path: ../../.factory/runs/x/ledger.jsonl, content: \"{}\\n\" } } ]\n"+ok)
 	if code != ExitRefused {

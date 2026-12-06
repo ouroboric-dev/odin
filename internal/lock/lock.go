@@ -33,7 +33,9 @@ func Take(path string) (release func(), err error) {
 		}
 		return nil, err
 	}
-	return func() { f.Close() }, nil
+	// Unlock before closing: closing alone releases the lock only when no copy of the file is open, and a
+	// child being forked in this process holds one until its exec.
+	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
 // Held reports whether a process holds the lock at path. It reads /proc/locks and neither takes

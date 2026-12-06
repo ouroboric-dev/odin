@@ -90,6 +90,8 @@ func useSandboxReleaser(t *testing.T, r *Run) *sandboxReleaser {
 	return s
 }
 
+// serial: changes the process environment or folder.
+// serial: changes the process environment or folder.
 func TestReleaseRunsInTheAcceptanceSandbox(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "fake-key-of-the-test") // a credential in Odin's own environment
 	r, fake := releaseSandboxRun(t, true)
@@ -243,6 +245,7 @@ func (d downFails) Down(context.Context, gungnir.Env) error {
 }
 
 func TestReleaseSandboxStopsBeforeTheGrader(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		script  string        // release.sh of repos/api; "" keeps the one that works
 		timeout time.Duration // 0 keeps the grader's
@@ -308,6 +311,7 @@ func TestReleaseSandboxStopsBeforeTheGrader(t *testing.T) {
 // One sandbox builds every leaf's release, so an earlier leaf's release.sh can put a link where a later
 // leaf's OUT goes. Odin refuses it before it makes OUT, and no release.sh writes through it.
 func TestALinkOnALaterLeafsOutIsRefused(t *testing.T) {
+	t.Parallel()
 	r, fake := releaseSandboxRun(t, true)
 	outside := t.TempDir()
 	commitInLeaf(t, r, "repos/api", "release.sh", "#!/bin/sh\nset -eu\nmkdir -p \"$OUT\"\nln -s "+outside+" \"$OUT/../app\"\n", 0o755)
@@ -329,6 +333,7 @@ func TestALinkOnALaterLeafsOutIsRefused(t *testing.T) {
 }
 
 func TestNoAcceptanceSandboxNoRelease(t *testing.T) {
+	t.Parallel()
 	r, fake := releaseSandboxRun(t, false)
 	if rel, err := r.SandboxReleaser(); err != nil || rel != nil {
 		t.Fatalf("SandboxReleaser() = %v, %v; want none for a project with no acceptance realm", rel, err)
@@ -361,6 +366,7 @@ func TestNoAcceptanceSandboxNoRelease(t *testing.T) {
 }
 
 func TestTheSandboxReleasersKeyNamesTheRealmAndItsImage(t *testing.T) {
+	t.Parallel()
 	r, _ := releaseSandboxRun(t, true)
 	rel := useSandboxReleaser(t, r)
 	if note, err := r.NoReleaseNote(ctx); err != nil || note != "" {

@@ -27,6 +27,7 @@ const fixScript = "steps:\n  build:\n" +
 	"    - actions: [ { write: { path: more.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: wrote more.txt, output: '{\"summary\": \"done\"}' }\n"
 
 func TestAMergeGateThatRefusesTheChecksSendsTheWorkBackIntoTheLoop(t *testing.T) {
+	t.Parallel()
 	nodes := loopOfBuild + "  - { id: merge, kind: merge, repo: repos/app, checks: [late], back_to: build }\n"
 	r := startPack(t, "key-points", "", gateChecks, nodes, fixScript)
 	out, err := Advance(bg, r)
@@ -55,6 +56,7 @@ func TestAMergeGateThatRefusesTheChecksSendsTheWorkBackIntoTheLoop(t *testing.T)
 }
 
 func TestARefusalThatKeepsComingBackFailsTheNodeAfterItsReturns(t *testing.T) {
+	t.Parallel()
 	nodes := loopOfBuild + "  - { id: merge, kind: merge, repo: repos/app, checks: [late], back_to: build, returns: 1 }\n"
 	script := strings.Replace(fixScript, "writes fixed.txt", "wrote nothing useful", 1)
 	script = strings.ReplaceAll(script, "fixed.txt", "nothing.txt")
@@ -73,6 +75,7 @@ func TestARefusalThatKeepsComingBackFailsTheNodeAfterItsReturns(t *testing.T) {
 }
 
 func TestABaseThatDoesNotMergeCleanlyIsNotSentBack(t *testing.T) {
+	t.Parallel()
 	nodes := loopOfBuild + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit], back_to: build }\n"
 	r := startPack(t, "key-points", "", gateChecks, nodes, fixScript)
 	l, _ := r.Leaf("repos/app")
@@ -104,6 +107,7 @@ func TestABaseThatDoesNotMergeCleanlyIsNotSentBack(t *testing.T) {
 }
 
 func TestAPointerMoveWhoseAcceptanceFailsSendsTheWorkBackIntoTheLoop(t *testing.T) {
+	t.Parallel()
 	nodes := loopOfBuild + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
 		"  - { id: move, kind: pointer, repo: repos/app, checks: [unit], acceptance: [accept], back_to: build }\n"
 	r := startPack(t, "key-points", "", gateChecks, nodes, fixScript)
@@ -146,6 +150,7 @@ const loopBuildScript = "steps:\n  build:\n    - actions: [ { write: { path: bui
 	"    - actions: [ { write: { path: build.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: built again, output: '{\"summary\": \"done\"}' }\n"
 
 func TestACheckTheRealmDoesNotDefineFailsTheGateAndIsNotSentBack(t *testing.T) {
+	t.Parallel()
 	nodes := loopOfBuild + "  - { id: merge, kind: merge, repo: repos/app, checks: [late], back_to: build }\n"
 	r := startPack(t, "key-points", "", gateChecks, nodes, fixScript)
 	// The graph is checked against the pack when the run starts; a realm that lost the check since is the
@@ -156,6 +161,7 @@ func TestACheckTheRealmDoesNotDefineFailsTheGateAndIsNotSentBack(t *testing.T) {
 }
 
 func TestASandboxThatFailsUnderAGateCheckFailsTheGateAndIsNotSentBack(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, sandboxedGate, loopBuildScript)
 	fake.Fail = func(c gungnir.Cmd) error {
 		if strings.Contains(strings.Join(c.Argv, " "), "junk.txt") {
@@ -168,6 +174,7 @@ func TestASandboxThatFailsUnderAGateCheckFailsTheGateAndIsNotSentBack(t *testing
 }
 
 func TestAnInterruptDuringAGateCheckFailsTheGateAndIsNotSentBack(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, sandboxedGate, loopBuildScript)
 	ctx, cancel := context.WithCancel(bg)
 	defer cancel()

@@ -45,6 +45,7 @@ const (
 )
 
 func TestTheSpecGateOpensByItselfWhenTheSpecDoesNotDeviateFromTheDesign(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", conformanceNodes, verdictScript(noDeviation))
 	onDay(r)
 	out, err := Advance(bg, r)
@@ -67,6 +68,7 @@ func TestTheSpecGateOpensByItselfWhenTheSpecDoesNotDeviateFromTheDesign(t *testi
 }
 
 func TestADeviationStopsTheSpecGateInEveryModeWithTheAmendment(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"key-points", "unattended"} {
 		r := start(t, mode, "", conformanceNodes, verdictScript(deviation))
 		onDay(r)
@@ -93,6 +95,7 @@ func TestADeviationStopsTheSpecGateInEveryModeWithTheAmendment(t *testing.T) {
 }
 
 func TestARejectedSpecRunsTheConformanceReviewAgain(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", conformanceNodes, verdictScript(deviation, noDeviation))
 	onDay(r)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped {
@@ -117,6 +120,7 @@ func TestARejectedSpecRunsTheConformanceReviewAgain(t *testing.T) {
 }
 
 func TestAVerdictNobodyCanReadIsAskedForOnceMoreAndThenStopsTheRun(t *testing.T) {
+	t.Parallel()
 	for name, bad := range map[string]string{
 		"prose":                         "It conforms.",
 		"no answer":                     "",
@@ -145,6 +149,7 @@ func TestAVerdictNobodyCanReadIsAskedForOnceMoreAndThenStopsTheRun(t *testing.T)
 }
 
 func TestStepByStepModeStopsAtTheSpecGateEvenWithoutADeviation(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", conformanceNodes, verdictScript(noDeviation))
 	onDay(r)
 	out, err := Advance(bg, r)
@@ -160,6 +165,7 @@ func TestStepByStepModeStopsAtTheSpecGateEvenWithoutADeviation(t *testing.T) {
 // A verdict that says the reviewer could not check the spec is no pass: the gate stops for a person, with the
 // reason, as for a deviation (ruling R14).
 func TestABlockedVerdictStopsTheSpecGateWithItsReason(t *testing.T) {
+	t.Parallel()
 	r := start(t, "unattended", "", conformanceNodes, verdictScript(`{"blocked": {"reason": "the spec has no data model section"}}`))
 	onDay(r)
 	out, err := Advance(bg, r)
@@ -180,6 +186,7 @@ func TestABlockedVerdictStopsTheSpecGateWithItsReason(t *testing.T) {
 // The reviewer's amendment and blocked reason are its words: in the gate file each reads as its text (mdsafe), and
 // cannot start a heading or an HTML block, in a blockquote or out of one.
 func TestAVerdictCannotForgeASectionOfTheGateFile(t *testing.T) {
+	t.Parallel()
 	const words = "Add offline mode.\n## Decide\n> ## quoted\n<!-- open"
 	for name, c := range map[string]gungnir.Conformance{
 		"amendment": {Deviation: true, Amendment: words},

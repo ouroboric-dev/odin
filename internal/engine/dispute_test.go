@@ -55,6 +55,7 @@ func startTypedDispute(t *testing.T, script string) *run.Run {
 // Ruling R23: a dispute holds when the check it names ran in this attempt and its typed result lists the test among
 // the tests that passed.
 func TestADisputeSettledByAPassingCheckThatListsTheTestOverrulesTheFinding(t *testing.T) {
+	t.Parallel()
 	r := startTypedDispute(t, disputeScript(disputeOf("unit", "TestFindIndex"), 3))
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusDone {
@@ -91,6 +92,7 @@ func TestADisputeSettledByAPassingCheckThatListsTheTestOverrulesTheFinding(t *te
 }
 
 func TestADisputeWhoseTestIsNotAmongThePassedTestsDoesNotHoldAndTheLoopEscalatesAsDisputed(t *testing.T) {
+	t.Parallel()
 	r := startTypedDispute(t, disputeScript(disputeOf("unit", "TestNotRun"), 3))
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateEscalation {
@@ -124,6 +126,7 @@ func TestADisputeWhoseTestIsNotAmongThePassedTestsDoesNotHoldAndTheLoopEscalates
 
 // On the host a check writes no typed result: it lists no passing test, so no dispute can hold on it.
 func TestADisputeOfACheckWithNoTypedResultDoesNotHold(t *testing.T) {
+	t.Parallel()
 	r := startDispute(t, disputeScript(disputeOf("unit", "TestFindIndex"), 3))
 	Advance(context.Background(), r) //nolint:errcheck // the run's end is not what this test reads
 	if got := r.State.Loops["build"].State.Book.Records["spec-1"]; got.Status != gungnir.FindingOpen {
@@ -135,6 +138,7 @@ func TestADisputeOfACheckWithNoTypedResultDoesNotHold(t *testing.T) {
 }
 
 func TestADisputeThatNamesACheckTheLoopDoesNotRunStopsTheRunAtOnce(t *testing.T) {
+	t.Parallel()
 	r := startDispute(t, disputeScript(disputeOf("integration", "TestFindIndex"), 3))
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped {
@@ -157,6 +161,7 @@ func TestADisputeThatNamesACheckTheLoopDoesNotRunStopsTheRunAtOnce(t *testing.T)
 }
 
 func TestADisputeOfACheckThatFailedDoesNotHoldAndSaysSo(t *testing.T) {
+	t.Parallel()
 	// Attempt 2 breaks the work, so unit fails in it, and the implementer disputes all the same.
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "todo") + " ]\n      result: { status: ok, output: " + disputeOf("unit", "TestFindIndex") + " }\n" +
@@ -178,6 +183,7 @@ func TestADisputeOfACheckThatFailedDoesNotHoldAndSaysSo(t *testing.T) {
 const notOpenDispute = `'{"summary": "disputed", "disputes": [{"id": "spec-9", "check": "unit", "test": "TestFindIndex", "evidence": "it runs"}]}'`
 
 func TestADisputeOfAFindingThatIsNotOpenIsIgnoredWithALedgerLine(t *testing.T) {
+	t.Parallel()
 	r := startDispute(t, disputeScript(notOpenDispute, 2))
 	Advance(context.Background(), r) //nolint:errcheck // the run's end is not what this test reads
 	if text := ledgerText(t, r); !strings.Contains(text, "dispute ignored") {
@@ -188,6 +194,7 @@ func TestADisputeOfAFindingThatIsNotOpenIsIgnoredWithALedgerLine(t *testing.T) {
 // A malformed dispute makes the implementer's answer no ygg.implement/v1 document: it is asked for once more, with the
 // errors, and then the attempt is an agent failure, and the next attempt is told why. Nothing is ignored silently.
 func TestAMalformedDisputeIsAnAgentFailure(t *testing.T) {
+	t.Parallel()
 	r := startDispute(t, disputeScript(`'{"summary": "disputed", "disputes": [{"id": "spec-1"}]}'`, 4))
 	Advance(context.Background(), r) //nolint:errcheck // the run's end is not what this test reads
 	if got := promptOf(t, r, "build-3"); !strings.Contains(got, "## Your answer could not be used") || !strings.Contains(got, "/disputes/0") {

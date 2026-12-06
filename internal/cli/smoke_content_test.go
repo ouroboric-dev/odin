@@ -15,6 +15,7 @@ import (
 // The content smoke run (v0-H15) reads these files on a real engine; this test keeps them loadable, and every
 // scripted answer a valid document of its session's contract.
 func TestTheContentSmokeFilesLoad(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("..", "..", "testdata", "smoke-content")
 	if _, err := scripted.Load(filepath.Join(dir, "script.yaml")); err != nil {
 		t.Errorf("script.yaml does not load: %v", err)

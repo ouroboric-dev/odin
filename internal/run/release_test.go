@@ -116,6 +116,7 @@ func commitInLeaf(t *testing.T, r *Run, leaf, name, body string, mode os.FileMod
 }
 
 func TestExportAppAddsTheRelease(t *testing.T) {
+	t.Parallel()
 	r, f := releaseRun(t)
 	commitInLeaf(t, r, "repos/api", "release.sh", "#!/bin/sh\n", 0o755)
 	commitInLeaf(t, r, "repos/web", "release.sh", "#!/bin/sh\n", 0o644) // not executable: no release
@@ -151,6 +152,7 @@ func TestExportAppAddsTheRelease(t *testing.T) {
 }
 
 func TestReleaseIsReused(t *testing.T) {
+	t.Parallel()
 	r, f := releaseRun(t)
 	commitInLeaf(t, r, "repos/api", "release.sh", "#!/bin/sh\n", 0o755)
 	dst := filepath.Join(r.GradeDir(), "app")
@@ -176,6 +178,7 @@ func TestReleaseIsReused(t *testing.T) {
 
 // A release kept from another releaser (another acceptance realm, version or image) is built again.
 func TestReleaseIsKeptByItsReleaser(t *testing.T) {
+	t.Parallel()
 	r, f := releaseRun(t)
 	commitInLeaf(t, r, "repos/api", "release.sh", "#!/bin/sh\n", 0o755)
 	dst := filepath.Join(r.GradeDir(), "app")
@@ -192,6 +195,7 @@ func TestReleaseIsKeptByItsReleaser(t *testing.T) {
 
 // release.log holds what the build printed, and the failure after it; past its bound it is cut.
 func TestReleaseLogHoldsTheBuildsOutput(t *testing.T) {
+	t.Parallel()
 	r, f := releaseRun(t)
 	commitInLeaf(t, r, "repos/api", "release.sh", "#!/bin/sh\n", 0o755)
 	f.Output, f.Err = "npm ci: added 12 packages\n", errors.New("vite: exit 1")
@@ -213,6 +217,7 @@ func TestReleaseLogHoldsTheBuildsOutput(t *testing.T) {
 	}
 }
 
+// serial: swaps the package variable maxReleaseFile.
 func TestReleaseRefused(t *testing.T) {
 	cases := map[string]func(f *fakeReleaser){
 		"a symlink": func(f *fakeReleaser) {
@@ -266,6 +271,7 @@ func TestReleaseRefused(t *testing.T) {
 	}
 }
 
+// serial: swaps the package variable maxReleaseFile.
 func TestReleaseBound(t *testing.T) {
 	if maxReleaseFileBytes != 128<<20 || maxReleaseTotalBytes != 512<<20 {
 		t.Fatalf("the bounds are %d and %d, want 128 MiB and 512 MiB", maxReleaseFileBytes, maxReleaseTotalBytes)
@@ -298,6 +304,7 @@ func TestReleaseBound(t *testing.T) {
 
 // A kept release is copied under the same bounds as a new one, counted across its leaves, and a copy that
 // fails says so in release.log.
+// serial: swaps the package variable maxReleaseTotal.
 func TestAKeptReleaseIsBoundedInAll(t *testing.T) {
 	r, f := releaseRun(t)
 	f.Make = func(t *testing.T, d string) {
@@ -358,6 +365,7 @@ func (l linkReleaser) Build(context.Context, ReleaseSpec) (string, error) {
 // A link anywhere on the path from the release's folder down to a leaf's would take the copy outside the
 // release: it is refused, and it is named, before anything is copied.
 func TestALinkOnTheReleasesPathIsRefused(t *testing.T) {
+	t.Parallel()
 	r, _ := releaseRun(t)
 	r.Releaser = linkReleaser{Parent: t.TempDir()}
 	commitInLeaf(t, r, "repos/api", "release.sh", "#!/bin/sh\n", 0o755)

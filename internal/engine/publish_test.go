@@ -85,6 +85,7 @@ func readProject(t *testing.T, r *run.Run, rel string) []byte {
 }
 
 func TestPublishWritesTheJSONAndItsView(t *testing.T) {
+	t.Parallel()
 	nodes := publishNodes +
 		"  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, input: [design, decisions, rejection, refusal], output: ygg.spec/v1 }\n" +
 		"  - { id: spec-docs, kind: publish, from: spec, to: docs }\n" +
@@ -181,6 +182,7 @@ func decodeDoc[T any](t *testing.T, c schema.Contract, doc string) T {
 }
 
 func TestPublishingTheSameDocumentsAgainCommitsNothing(t *testing.T) {
+	t.Parallel()
 	r := start(t, "unattended", "gates:\n  design: auto\n", publishNodes, publishScript)
 	onDay(r)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
@@ -202,6 +204,7 @@ func TestPublishingTheSameDocumentsAgainCommitsNothing(t *testing.T) {
 // Ruling R43: a blocked output of a stage stops the run for a person at its publish, in every mode, before anything
 // is published or scanned; approving runs the stage again with the person's note as its rejection.
 func TestABlockedOutputStopsAtItsPublishForAPerson(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ node, contract, doc string }{
 		{"design", "ygg.design/v1", designDoc},
 		{"spec", "ygg.spec/v1", specDoc},
@@ -281,6 +284,7 @@ func TestABlockedOutputStopsAtItsPublishForAPerson(t *testing.T) {
 // A publish node publishes an output that has a view; any other is refused when the run starts, not when the
 // node is reached.
 func TestAPublishNodeWithNoViewIsRefusedWhenTheRunStarts(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.implement/v1 }\n" +
 		"  - { id: a-docs, kind: publish, from: a, to: docs }\n"
 	_, err := run.Start(bg, startOptions(t, setup{nodes: nodes, script: "steps: {}\n"}))
@@ -292,6 +296,7 @@ func TestAPublishNodeWithNoViewIsRefusedWhenTheRunStarts(t *testing.T) {
 // A publish that the secret scan stops re-runs its source with the finding as its rejection, so the source must
 // take a rejection.
 func TestAPublishOfANodeThatTakesNoRejectionIsRefusedWhenTheRunStarts(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, scratch: true, input: [brief], output: ygg.design/v1 }\n" +
 		"  - { id: a-docs, kind: publish, from: a, to: docs }\n"
 	_, err := run.Start(bg, startOptions(t, setup{nodes: nodes, script: "steps: {}\n"}))
@@ -301,6 +306,7 @@ func TestAPublishOfANodeThatTakesNoRejectionIsRefusedWhenTheRunStarts(t *testing
 }
 
 func TestPublishWontCommitOverStagedWorkItDidNotMake(t *testing.T) {
+	t.Parallel()
 	r := start(t, "unattended", "gates:\n  design: auto\n", publishNodes, publishScript)
 	os.WriteFile(filepath.Join(r.Project, "notes.txt"), []byte("mine\n"), 0o644)
 	if _, err := git.Run(bg, r.Project, "add", "notes.txt"); err != nil {
@@ -346,6 +352,7 @@ var leakyDesign = strings.Replace(designDoc, `"summary": "Albums of photos."`, `
 // A secret in a stage's output stops its publish, and nothing is published. Approving runs the stage again, with the
 // finding (its rule and place, never its text) as its rejection; the new output is kept, scanned again and published.
 func TestASecretInAnOutputRunsItsStageAgainAndNothingIsPublishedWhileItStands(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  design:\n    - result: { status: ok, summary: wrote the design, output: '" + leakyDesign + "' }\n" +
 		"    - result: { status: ok, summary: wrote the design again, output: '" + designDoc + "' }\n"
 	r, fake := startSandboxed(t, publishNodes, script)
@@ -407,6 +414,7 @@ func TestASecretInAnOutputRunsItsStageAgainAndNothingIsPublishedWhileItStands(t 
 
 // An output that still holds the secret stops the publish again: nothing is ever published while a finding stands.
 func TestASecretThatIsStillThereStopsThePublishAgain(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  design:\n    - result: { status: ok, summary: wrote the design, output: '" + leakyDesign + "' }\n" +
 		"    - result: { status: ok, summary: wrote it again, output: '" + leakyDesign + "' }\n"
 	r, fake := startSandboxed(t, publishNodes, script)
@@ -435,6 +443,7 @@ func TestASecretThatIsStillThereStopsThePublishAgain(t *testing.T) {
 // and the view it rendered from them, and writes those bytes, so a file changed after the scan read it is not what
 // lands in the project (review M-2).
 func TestPublishCommitsTheBytesTheScanRead(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, publishNodes, publishScript)
 	onDay(r)
 	scanned := map[string]string{}
@@ -467,6 +476,7 @@ func TestPublishCommitsTheBytesTheScanRead(t *testing.T) {
 // source and the stop. The spec gate stops on a deviation and is approved with dark-mode; the spec's publish then
 // stops; approving it runs the spec again, whose prompt holds dark-mode, and the owner check still requires it.
 func TestAReRunFromAHardStopKeepsTheDecisionsOfTheGatesBetween(t *testing.T) {
+	t.Parallel()
 	darkMode := schema.Decisions{Decisions: []schema.Decision{{ID: "dark-mode", Text: "No dark mode."}}}
 	nodes := "  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, input: [decisions, rejection, refusal], output: ygg.spec/v1 }\n" +
 		"  - { id: conformance, kind: agent, role: planner, prompt: p.md, scratch: true, reviews: spec, input: [spec], output: ygg.conformance/v1 }\n" +

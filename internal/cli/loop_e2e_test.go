@@ -14,7 +14,6 @@ import (
 // returns the toy loop realm with them. caps is the budget: section.
 func loopProject(t *testing.T, script, caps string) (dir, config, realm string) {
 	t.Helper()
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	realm, err := filepath.Abs("../../testdata/toy-loop")
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +29,7 @@ func loopProject(t *testing.T, script, caps string) (dir, config, realm string) 
 		caps = "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	}
 	body := "roles:\n  implementer: { agent: scripted, model: none, script: " + scriptPath + " }\n  reviewer: { agent: scripted, model: none, script: " + scriptPath + " }\n" + caps
-	if err := os.WriteFile(config, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(config, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir, config, realm
@@ -46,6 +45,7 @@ const implementOnce = `steps:
 // approval is refused, and sending the work back asks the reviewer again. Each time it is asked, an answer that is
 // not valid is asked for once more, with its errors.
 func TestAMalformedReviewerOutputStopsTheLoopForAPerson(t *testing.T) {
+	t.Parallel()
 	script := implementOnce + `  build-spec:
     - result: { status: ok, output: "LGTM, ship it.", usage: { in: 100, out: 10, turns: 1 } }
     - result: { status: ok, output: "Looks fine to me.", usage: { in: 100, out: 10, turns: 1 } }
@@ -83,6 +83,7 @@ func TestAMalformedReviewerOutputStopsTheLoopForAPerson(t *testing.T) {
 
 // The exit criterion: a run that hits a cap stops, with everything resumable.
 func TestARunThatHitsACapStopsResumableAndGoesOnWhenTheCapIsRaised(t *testing.T) {
+	t.Parallel()
 	script := `steps:
   build:
     - actions: [ { write: { path: build.txt, content: "todo\n" } } ]
@@ -123,6 +124,7 @@ func TestARunThatHitsACapStopsResumableAndGoesOnWhenTheCapIsRaised(t *testing.T)
 // The exit criterion: a finding closes only with proof from its source. The implementer saying it fixed
 // the problem changes nothing; the reviewer closes it, with a file and line and a check that passed.
 func TestAFindingClosesOnlyWhenItsSourceConfirmsItWithProof(t *testing.T) {
+	t.Parallel()
 	major := `{ id: spec-1, source: spec, severity: major, location: "build.txt:1", claim: "build.txt doesn't say done twice", status: open }`
 	script := `steps:
   build:

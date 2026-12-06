@@ -35,6 +35,7 @@ func withInputs(t *testing.T, r *run.Run) {
 }
 
 func TestAScratchAgentWorksInAWorkspaceOfItsOwnAndWritesUnderOut(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", strings.Replace(scratchNode, "input: [rejection]", "input: [brief, rejection]", 1), designScript)
 	withInputs(t, r)
 	r.Setup.BriefText = "Build a gallery."
@@ -75,6 +76,7 @@ func TestAScratchAgentWorksInAWorkspaceOfItsOwnAndWritesUnderOut(t *testing.T) {
 }
 
 func TestEachAttemptOfAScratchAgentStartsFromAFreshWorkspace(t *testing.T) {
+	t.Parallel()
 	nodes := scratchNode + "  - { id: design-gate, kind: gate, gate: design }\n"
 	r := start(t, "key-points", "", nodes, designScript)
 	withInputs(t, r)
@@ -105,6 +107,7 @@ func TestEachAttemptOfAScratchAgentStartsFromAFreshWorkspace(t *testing.T) {
 }
 
 func TestAScratchAgentRunsInAScratchSandboxWithNoGitDir(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxedWith(t, scratchNode,
 		"steps:\n  design:\n    - actions:\n        - write: { path: out/design.md, content: \"# Design\\n\" }\n        - run: { argv: [sh, -c, \"echo ok > ran-in-sandbox.txt\"] }\n      result: { status: ok, summary: wrote, output: '{\"summary\": \"done\"}' }\n", run.Hooks{})
 	out, err := Advance(context.Background(), r)
@@ -133,6 +136,7 @@ func TestAScratchAgentRunsInAScratchSandboxWithNoGitDir(t *testing.T) {
 }
 
 func TestARetryOfAScratchAgentReseedsTheWorkspaceItsSandboxMounts(t *testing.T) {
+	t.Parallel()
 	// The scratch sandbox mounts the workspace folder and stays up across tries: the retry must find its
 	// fresh copy in that same folder, not in a new one the container doesn't see (review I-3).
 	script := "steps:\n  design:\n" +
@@ -189,6 +193,7 @@ func TestARetryOfAScratchAgentReseedsTheWorkspaceItsSandboxMounts(t *testing.T) 
 const stackImage = "docker.io/library/golang:1.26.7-bookworm@sha256:e8c859f5632dcfde7b32d2012b4351728f6437930887c2f6a91ea242459e5514"
 
 func TestAScratchSandboxStartsOnTheFactoryLayerWithTheModelAPIsAsItsOnlyEgress(t *testing.T) {
+	t.Parallel()
 	fake := &sandboxfake.Sandbox{}
 	r := startRealms(t, realmsSetup{
 		roles:  "roles:\n  planner: { agent: claude-code, model: sonnet }\n  implementer: { agent: scripted, model: none, script: script.yaml }\n",
@@ -246,6 +251,7 @@ func TestAScratchSandboxStartsOnTheFactoryLayerWithTheModelAPIsAsItsOnlyEgress(t
 }
 
 func TestTheRoutingThresholdComesFromTheGraphPack(t *testing.T) {
+	t.Parallel()
 	const nodes = build + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
 		"  - { id: move, kind: pointer, repo: repos/app, generated: [REPOS.md, .ygg/impact.json] }\n"
 	const routingBlock = "routing:\n  threshold: 1.0\n"
@@ -281,6 +287,7 @@ func TestTheRoutingThresholdComesFromTheGraphPack(t *testing.T) {
 
 // describeMode names what stands where the transcripts folder should be.
 func TestDescribeModeNamesWhatIsThere(t *testing.T) {
+	t.Parallel()
 	for m, want := range map[fs.FileMode]string{0o644: "a regular file", fs.ModeSymlink | 0o777: "a link", fs.ModeNamedPipe | 0o644: "a p--------- file"} {
 		if got := describeMode(m); got != want {
 			t.Errorf("describeMode(%v) = %q, want %q", m, got, want)

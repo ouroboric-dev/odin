@@ -43,6 +43,7 @@ func contractTaskRun(t *testing.T, mode, nodes string) *run.Run {
 	return r
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAnUnattendedRunBlocksTheTaskWhoseMoveChangesAContractAndGoesOn(t *testing.T) {
 	r := contractTaskRun(t, "unattended", contractTaskShape)
 	before, _ := git.Run(bg, r.Project, "rev-parse", "HEAD:repos/api")
@@ -104,6 +105,7 @@ func TestAnUnattendedRunBlocksTheTaskWhoseMoveChangesAContractAndGoesOn(t *testi
 	}
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAContractGateOutsideATaskStillStopsUnattended(t *testing.T) {
 	// the gate sits in the one-off shape of contract_test.go: no task, so nothing to block
 	r := startPack(t, "unattended", "", packChecks, contractNodes, scriptWriting("api.openapi.yaml"))
@@ -119,6 +121,7 @@ func TestAContractGateOutsideATaskStillStopsUnattended(t *testing.T) {
 	}
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAContractGateInATaskStopsInKeyPoints(t *testing.T) {
 	r := contractTaskRun(t, "key-points", contractTaskShape)
 	out, err := Advance(bg, r)

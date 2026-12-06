@@ -25,6 +25,7 @@ const shipNodes = build + "  - { id: merge, kind: merge, repo: repos/app, checks
 	"  - { id: move, kind: pointer, repo: repos/app, generated: [REPOS.md, .ygg/impact.json] }\n"
 
 func TestAPointerMoveShipsBothIndexesAndLogsThem(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "key-points", "", packChecks, shipNodes, goModScript)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -48,6 +49,7 @@ func TestAPointerMoveShipsBothIndexesAndLogsThem(t *testing.T) {
 // Review focus: an index that lost more than half of its edges against the last shipped one stops the
 // move at the hard approval point shrink-guard, in every mode.
 func TestAnIndexThatLostEdgesStopsAtTheShrinkGuard(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "unattended", "", packChecks, shipNodes, goModScript)
 	var es []routing.Edge
 	for _, to := range []string{"a", "b", "c", "d", "e", "f"} {
@@ -100,6 +102,7 @@ const rightBench = "  - { id: who-requires-chi, kind: pin, about: repos/app, arg
 	"  - { id: who-consumes-app, kind: consumers, about: repos/app, answer: [] }\n"
 
 func TestAnIndexAtTheThresholdShipsAndTheLedgerKeepsTheScore(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "key-points", "", benchPack, shipNodes, goModScript)
 	writeBench(t, r, rightBench)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
@@ -112,6 +115,7 @@ func TestAnIndexAtTheThresholdShipsAndTheLedgerKeepsTheScore(t *testing.T) {
 
 // Review focus: an index under the pack's threshold does not ship. Nothing is written and the pointer stays.
 func TestAnIndexUnderTheThresholdDoesNotShip(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"a wrong answer":  rightBench + "  - { id: who-consumes-nothing, kind: consumers, about: repos/app, answer: [ghost] }\n",
 		"no bench at all": "",
@@ -136,6 +140,7 @@ func TestAnIndexUnderTheThresholdDoesNotShip(t *testing.T) {
 }
 
 func TestAPackWithoutARoutingBlockShipsUnmeasured(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "key-points", "", packChecks, shipNodes, goModScript)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -144,6 +149,7 @@ func TestAPackWithoutARoutingBlockShipsUnmeasured(t *testing.T) {
 
 // The bench is data in the project: a link where it should be is not followed, and the index does not ship.
 func TestAnIndexDoesNotShipOnABenchThatIsALink(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "key-points", "", benchPack, shipNodes, goModScript)
 	elsewhere := filepath.Join(t.TempDir(), "bench.yaml")
 	if err := os.WriteFile(elsewhere, []byte("schema: ygg.routing-bench/v1\nquestions:\n"+rightBench), 0o644); err != nil {

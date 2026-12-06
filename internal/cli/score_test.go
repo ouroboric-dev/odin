@@ -74,6 +74,7 @@ func judgedLines(t *testing.T, runDir string) []gungnir.Event {
 	return out
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestAJudgementReplacesTheLastAndTheLedgerKeepsEach(t *testing.T) {
 	dir, id, runDir := scored(t)
 	score := func(args ...string) (int, string) {
@@ -132,6 +133,7 @@ func TestAJudgementReplacesTheLastAndTheLedgerKeepsEach(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestAScoreThatTheContractRefusesChangesNothing(t *testing.T) {
 	dir, id, runDir := scored(t)
 	good := []string{"--well", "a", "--wrong", "b"}
@@ -172,6 +174,7 @@ func TestAScoreThatTheContractRefusesChangesNothing(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestARunInUseIsNotJudgedBehindItsBack(t *testing.T) {
 	dir, id, runDir := scored(t)
 	unlock, err := run.Lock(runDir) // a ygg process is advancing the run: its ledger is not ours to write
@@ -185,6 +188,7 @@ func TestARunInUseIsNotJudgedBehindItsBack(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestAStoppedRunWithNoLockIsJudged(t *testing.T) {
 	dir, id, runDir := scored(t)
 	st, err := run.LoadState(runDir)
@@ -203,6 +207,7 @@ func TestAStoppedRunWithNoLockIsJudged(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestAJudgementIsKeptWhenTheRecordCannotBeRebuilt(t *testing.T) {
 	dir, id, runDir := scored(t)
 	if err := os.Remove(filepath.Join(runDir, "record.json")); err != nil { // the record the run wrote when it ended
@@ -240,6 +245,7 @@ func TestAJudgementIsKeptWhenTheRecordCannotBeRebuilt(t *testing.T) {
 
 // A judgement the ledger took, whose judgements.json then could not be written, is not refused: the ledger holds it,
 // and the command says so, and that a second score would log it twice.
+// serial: swaps the package variable writeJudgements.
 func TestAJudgementInTheLedgerOnlyIsAFailureNotARefusal(t *testing.T) {
 	dir, id, runDir := scored(t)
 	was := writeJudgements

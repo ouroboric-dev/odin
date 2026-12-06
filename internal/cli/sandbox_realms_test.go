@@ -68,6 +68,7 @@ func pulls(log string) []string {
 	return out
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildBuildsTheStackOfEveryRealmNamed(t *testing.T) {
 	log := stubEngine(t)
 	_, config := realmsStore(t)
@@ -87,6 +88,7 @@ func TestSandboxBuildBuildsTheStackOfEveryRealmNamed(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildAllBuildsEachStackOnceAndSkipsRealmsWithNone(t *testing.T) {
 	log := stubEngine(t)
 	_, config := realmsStore(t)
@@ -105,6 +107,7 @@ func TestSandboxBuildAllBuildsEachStackOnceAndSkipsRealmsWithNone(t *testing.T) 
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildNeedsARealmOrAllAndAStoreForNames(t *testing.T) {
 	stubEngine(t)
 	store, config := realmsStore(t)

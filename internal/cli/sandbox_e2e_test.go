@@ -22,6 +22,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
+// serial: changes the process environment or folder.
 func TestSandboxEscapes(t *testing.T) {
 	socket, tree, engineTree := os.Getenv("YGG_SANDBOX_ENGINE"), os.Getenv("YGG_SANDBOX_TREE"), os.Getenv("YGG_SANDBOX_TREE_ENGINE")
 	if socket == "" || tree == "" || engineTree == "" {

@@ -44,6 +44,7 @@ func gradeRealm(t *testing.T) string {
 // A grade node with a grader needs the sandbox section, which names the engine the grader runs on; with no grader
 // section, the node is skipped and needs neither (ruling R63).
 func TestAGradeNodeWithAGraderNeedsTheSandboxSection(t *testing.T) {
+	t.Parallel()
 	tk := tasktest.New(t)
 	script := filepath.Join(toySandbox(t), "script.yaml")
 	head := "roles:\n  planner: { agent: scripted, model: none, script: " + script + " }\n  implementer: { agent: scripted, model: none, script: " + script + " }\n" + fullCaps
@@ -69,6 +70,7 @@ func TestAGradeNodeWithAGraderNeedsTheSandboxSection(t *testing.T) {
 }
 
 func TestTheRunHoldsAGraderOnlyWithBothSections(t *testing.T) {
+	t.Parallel()
 	tk := tasktest.New(t)
 	for name, c := range map[string]struct {
 		extra string
@@ -94,6 +96,7 @@ func TestTheRunHoldsAGraderOnlyWithBothSections(t *testing.T) {
 }
 
 func TestExportAppIsTheProjectAsCommittedAndNothingMore(t *testing.T) {
+	t.Parallel()
 	realm := toySandbox(t)
 	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}
 	r, err := Start(ctx, Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, "{ agent: scripted, model: none, script: "+filepath.Join(realm, "script.yaml")+" }", ""), Graph: realm, Hooks: h})
@@ -130,6 +133,7 @@ func TestExportAppIsTheProjectAsCommittedAndNothingMore(t *testing.T) {
 }
 
 func TestNoSandboxesLeftRefusesWhileOneIsRecordedAsUp(t *testing.T) {
+	t.Parallel()
 	r := &Run{State: &State{}}
 	if err := r.NoSandboxesLeft(); err != nil {
 		t.Errorf("NoSandboxesLeft() = %v on a run with none", err)

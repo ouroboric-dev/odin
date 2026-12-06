@@ -12,6 +12,7 @@ import (
 
 // A run that a process holds is live. The test holds the run's lock itself, as ygg does.
 func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	runDir := run.Dir(dir, id)
@@ -46,6 +47,7 @@ func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T
 }
 
 func TestStatusWatchOfARunNoProcessHoldsPrintsOnceAndReturns(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	runDir := run.Dir(dir, id)
@@ -69,6 +71,7 @@ func TestStatusWatchOfARunNoProcessHoldsPrintsOnceAndReturns(t *testing.T) {
 }
 
 func TestStatusWatchNeedsAPositiveIntervalAndOnlyWithWatch(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	for name, args := range map[string][]string{

@@ -16,6 +16,7 @@ import (
 // declared; scripted agents never read prompts, so no other test caught it. This walks every graph pack in
 // testdata and holds each agent, loop and reviewer session to it.
 func TestEveryTestPackSessionThatNamesTheBriefDeclaresIt(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "testdata")
 	var graphs []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

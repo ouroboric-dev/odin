@@ -179,6 +179,7 @@ func merged(s shown) []string {
 }
 
 func TestEarlierDesignsAreMergedByTheProjectsHistory(t *testing.T) {
+	t.Parallel()
 	t.Run("the publication the history changed last wins", func(t *testing.T) {
 		r := earlierRun(t, earlierNodes, "")
 		// Two publications of one date: the second by name is committed first.
@@ -535,6 +536,7 @@ func filesUnder(t *testing.T, dir string) []string {
 // Only a scratch agent may declare earlier_ui, and a graph that does must publish a UI design: its folder says where
 // the records are.
 func TestEarlierUIIsAScratchAgentsInput(t *testing.T) {
+	t.Parallel()
 	leaf := map[string]string{"repos/web": "midgard-react"}
 	publish := "  - { id: ui-design, kind: agent, role: planner, prompt: p.md, scratch: true, input: [design_input, rejection], output: ygg.ui/v1 }\n" +
 		"  - { id: ui-docs, kind: publish, from: ui-design, to: docs }\n"

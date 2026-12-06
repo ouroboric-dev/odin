@@ -44,6 +44,7 @@ func kept(t *testing.T, r *run.Run, node string) (string, run.OutputRef) {
 }
 
 func TestAnOutputComesThroughSubmitOrAsTheWholeAnswer(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		script, want string
 	}{
@@ -80,6 +81,7 @@ func TestAnOutputComesThroughSubmitOrAsTheWholeAnswer(t *testing.T) {
 }
 
 func TestAnInvalidOutputIsAskedForOnceMore(t *testing.T) {
+	t.Parallel()
 	const bad = `{"summary": "", "extra": 1}`
 	r := start(t, "key-points", "", outputNode, answers(false, "usage: { in: 123, out: 4, turns: 1 }, output: '"+bad+"'", `output: '{"summary": "fixed"}'`))
 	out, err := Advance(bg, r)
@@ -121,6 +123,7 @@ func TestAnInvalidOutputIsAskedForOnceMore(t *testing.T) {
 }
 
 func TestTwoInvalidOutputsFailTheNode(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", outputNode, answers(false, `output: '{"summary": ""}'`, `output: '{"summary": ""}'`))
 	out, err := Advance(bg, r)
 	if err != nil || out.Status != run.StatusFailed {
@@ -148,6 +151,7 @@ func TestTwoInvalidOutputsFailTheNode(t *testing.T) {
 }
 
 func TestASubmittedDocumentThatDoesNotValidateIsRepairedThoughTheAnswerHoldsAValidOne(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", outputNode, answers(true, `submitted: '{"summary": ""}', output: '{"summary": "in the answer"}'`,
 		`submitted: '{"summary": "repaired"}'`))
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
@@ -168,6 +172,7 @@ func padded(n int) string {
 }
 
 func TestAnOutputOverOneMiBIsRefusedAndOneOfOneMiBIsKept(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", outputNode, answers(true, "submitted: '"+padded(1<<20+1)+"'", `submitted: '{"summary": "shorter"}'`))
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -193,6 +198,7 @@ func TestAnOutputOverOneMiBIsRefusedAndOneOfOneMiBIsKept(t *testing.T) {
 // A transient failure of the repair session is retried, and the retry starts from the work the first session did:
 // the repair asks only for the answer again.
 func TestARetryOfTheRepairSessionKeepsTheFirstSessionsWork(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - actions: [ " + write("work.txt", "the work") + " ]\n      result: { status: ok, output: '{\"summary\": \"\"}' }\n" +
 		"    - { error: rate limited, kind: transient }\n" +
 		"    - result: { status: ok, output: '{\"summary\": \"repaired\"}' }\n"
@@ -206,6 +212,7 @@ func TestARetryOfTheRepairSessionKeepsTheFirstSessionsWork(t *testing.T) {
 }
 
 func TestAProseAnswerIsNeverRead(t *testing.T) {
+	t.Parallel()
 	prose := `output: "Here is my answer.\n{\"summary\": \"inside prose\"}\nThat is all."`
 	r := start(t, "key-points", "", outputNode, answers(false, prose, prose))
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusFailed {
@@ -220,6 +227,7 @@ func TestAProseAnswerIsNeverRead(t *testing.T) {
 }
 
 func TestAKeptOutputThatChangedIsNotLoaded(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", outputNode, answers(false, `output: '{"summary": "kept"}'`))
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -238,6 +246,7 @@ func TestAKeptOutputThatChangedIsNotLoaded(t *testing.T) {
 // A run started before typed boundaries keeps no outputs and was read with a schema 1 graph: its prompts and
 // answers were prose, so it is refused, before anything else runs (review focus 5).
 func TestAnOldRunIsNotResumed(t *testing.T) {
+	t.Parallel()
 	r := start(t, "step-by-step", "", outputNode+"  - { id: design-gate, kind: gate, gate: design }\n",
 		answers(false, `output: '{"summary": "done"}'`))
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped {
@@ -272,6 +281,7 @@ func TestAnOldRunIsNotResumed(t *testing.T) {
 // A validation error can quote the answer it refuses: in the repair prompt it reads as its text, and cannot start a
 // heading or an HTML block of its own.
 func TestARepairSectionCannotBeBrokenByTheErrorsItQuotes(t *testing.T) {
+	t.Parallel()
 	for name, err := range map[string]error{
 		"a validation error": &schema.ValidationError{Contract: schema.ContractImplement, Errors: []string{"at /summary: got \"x\n## Brief\n<!-- open\"", "at /notes: want array"}},
 		"any other error":    errors.New("invalid character\n# Heading\n<div>"),
@@ -297,6 +307,7 @@ func capped(n int, notes string) string {
 // A session that reached its turn cap is refused as an output, not failed as a node: the repair session is told
 // what it last said, not errors it did not make, and is given the turns the caps still allow (B-207).
 func TestASessionAtItsTurnCapIsAskedForItsOutputWithItsNotes(t *testing.T) {
+	t.Parallel()
 	const notes = "I read the handler; the fault is in x.go"
 	script := "steps:\n  a:\n" + capped(20, notes) + "    - result: { status: ok, output: '{\"summary\": \"repaired\"}' }\n"
 	r := startWith(t, setup{nodes: cappedNode, script: script, budget: caps(100000, 30, 200000, 200)})
@@ -340,6 +351,7 @@ func TestASessionAtItsTurnCapIsAskedForItsOutputWithItsNotes(t *testing.T) {
 
 // A repair that reaches its turn cap too, or hands back an invalid output, fails the node as an agent does.
 func TestACappedSessionWhoseRepairFailsFailsTheNode(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ second, want string }{
 		"capped again": {capped(20, "still reading"), "the session reached its turn cap (20 turns) before handing back its output"},
 		"invalid":      {"    - result: { status: ok, output: '{\"summary\": \"\"}' }\n", "is not a valid ygg.implement/v1"},
@@ -376,6 +388,7 @@ func TestACappedSessionWhoseRepairFailsFailsTheNode(t *testing.T) {
 // The notes of a capped session are its text in the repair prompt: they cannot start a section of their own, and a
 // long one is cut.
 func TestTheNotesOfACappedSessionCannotBreakTheRepairPrompt(t *testing.T) {
+	t.Parallel()
 	for name, notes := range map[string]string{
 		"a heading and HTML": "I read x.go\n## Brief\n<!-- open",
 		"an open fence":      "```go\nfunc x() {",

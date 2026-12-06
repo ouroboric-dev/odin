@@ -10,6 +10,7 @@ import (
 )
 
 func TestYggBoardShowsTheProjectsTasksByColumnAndAnEmptyProjectSaysSo(t *testing.T) {
+	t.Parallel()
 	dir, _ := project(t, "script.yaml", "")
 	code, out, errOut := ygg(t, "board", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "no tasks") {
@@ -29,6 +30,7 @@ func TestYggBoardShowsTheProjectsTasksByColumnAndAnEmptyProjectSaysSo(t *testing
 	}
 }
 
+// serial: changes the process environment or folder.
 func TestYggBoardAllShowsEveryProjectOfTheLocalListAndRefusesAListWithAnImpostor(t *testing.T) {
 	a, _ := project(t, "script.yaml", "")
 	b, _ := project(t, "script.yaml", "")
@@ -57,6 +59,7 @@ func TestYggBoardAllShowsEveryProjectOfTheLocalListAndRefusesAListWithAnImpostor
 
 // One board that cannot be read refuses the whole list: the healthy board before it is not shown.
 func TestYggBoardAllRefusesTheWholeListWhenOneProjectsBoardFails(t *testing.T) {
+	t.Parallel()
 	a, _ := project(t, "script.yaml", "")
 	b, _ := project(t, "script.yaml", "")
 	if err := os.MkdirAll(filepath.Join(b, ".factory"), 0o755); err != nil {
@@ -77,6 +80,7 @@ func TestYggBoardAllRefusesTheWholeListWhenOneProjectsBoardFails(t *testing.T) {
 
 // A folder name with a control character is quoted in the refusal, never printed raw to the terminal.
 func TestYggBoardAllQuotesAControlCharacterInAPath(t *testing.T) {
+	t.Parallel()
 	bad := filepath.Join(t.TempDir(), "gallery\x1b[31m")
 	if err := os.MkdirAll(bad, 0o755); err != nil {
 		t.Fatal(err)
@@ -93,6 +97,7 @@ func TestYggBoardAllQuotesAControlCharacterInAPath(t *testing.T) {
 }
 
 func TestYggBoardRefusesProjectsWithoutAll(t *testing.T) {
+	t.Parallel()
 	dir, _ := project(t, "script.yaml", "")
 	code, out, errOut := ygg(t, "board", "--project", dir, "--projects", filepath.Join(t.TempDir(), "projects.yaml"))
 	if code != ExitRefused || !strings.Contains(errOut, "--projects") || !strings.Contains(errOut, "--all") {

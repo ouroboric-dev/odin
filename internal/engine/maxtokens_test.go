@@ -50,6 +50,7 @@ func tasksOf(tasks []gungnir.Task, node string) []gungnir.Task {
 }
 
 func TestALoopSessionOverItsTokenLimitIsOneAttemptAndTheLoopGoesOn(t *testing.T) {
+	t.Parallel()
 	// The scripted agent counts sessions: the stopped first one never reaches it, so step 1 is a placeholder.
 	script := "steps:\n  build:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, summary: built it, output: '{\"summary\": \"done\"}' }\n"
 	r := startLoop(t, "unattended", script)
@@ -73,6 +74,7 @@ func TestALoopSessionOverItsTokenLimitIsOneAttemptAndTheLoopGoesOn(t *testing.T)
 }
 
 func TestAnAgentNodeOverItsTokenLimitFailsAndIsNotRetried(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
 	w := &waits{}
 	r := startWith(t, setup{nodes: oneNode, script: script, hooks: hooks(w)})
@@ -90,6 +92,7 @@ func TestAnAgentNodeOverItsTokenLimitFailsAndIsNotRetried(t *testing.T) {
 }
 
 func TestATokenLimitedSessionsUsageCountsInTheRunsTotals(t *testing.T) {
+	t.Parallel()
 	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n"})
 	limited(r, map[string]int{"a": 1}, false)
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusFailed {
@@ -110,6 +113,7 @@ func TestATokenLimitedSessionsUsageCountsInTheRunsTotals(t *testing.T) {
 }
 
 func TestMaxTokensReachesTheTaskOfAnAgentNode(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, max_tokens: 1234, input: [rejection], output: ygg.implement/v1 }\n  - { id: b, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n"
 	script := "steps:\n  a:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n  b:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
 	r := startWith(t, setup{nodes: nodes, script: script})
@@ -123,6 +127,7 @@ func TestMaxTokensReachesTheTaskOfAnAgentNode(t *testing.T) {
 }
 
 func TestMaxTokensReachesTheTasksOfALoopsImplementerAndReviewer(t *testing.T) {
+	t.Parallel()
 	nodes := strings.Replace(reviewLoop, "    attempts: 3\n", "    attempts: 3\n    max_tokens: 2000\n", 1)
 	nodes = strings.Replace(nodes, "output: ygg.review/v1 }\n", "output: ygg.review/v1, max_tokens: 900 }\n", 1)
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
@@ -138,6 +143,7 @@ func TestMaxTokensReachesTheTasksOfALoopsImplementerAndReviewer(t *testing.T) {
 }
 
 func TestAReviewerSessionOverItsTokenLimitIsAskedOnceMoreAndNeverAHardStop(t *testing.T) {
+	t.Parallel()
 	nodes := strings.Replace(reviewLoop, "prompt: p.md }\n", "prompt: p.md, max_tokens: 900 }\n", 1)
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n    - result: { status: ok, report: [] }\n"

@@ -55,6 +55,7 @@ func noOasdiff(t *testing.T) {
 	t.Cleanup(func() { contractDiffer = old })
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAMoveThatChangesNoContractPassesTheGate(t *testing.T) {
 	noOasdiff(t)
 	r := startPack(t, "unattended", "", packChecks, contractNodes, scriptWriting())
@@ -69,6 +70,7 @@ func TestAMoveThatChangesNoContractPassesTheGate(t *testing.T) {
 	}
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAMoveThatChangesAContractAnExtractedEdgeReachesStopsAtTheGate(t *testing.T) {
 	noOasdiff(t)
 	for _, mode := range []string{"key-points", "unattended"} {
@@ -103,6 +105,7 @@ func TestAMoveThatChangesAContractAnExtractedEdgeReachesStopsAtTheGate(t *testin
 }
 
 // Review focus: a contract that only an inferred edge reaches is never a pass; it goes to a person.
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAContractOnlyAGuessReachesEscalatesInEveryMode(t *testing.T) {
 	noOasdiff(t)
 	for _, mode := range []string{"key-points", "unattended"} {
@@ -133,6 +136,7 @@ func mainOf(t *testing.T, r *run.Run) string {
 
 // An index that can't be read is data we can't judge by: the move goes to a person, never to a pass, even
 // when it changes no contract.
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestACorruptShippedIndexEscalatesTheMove(t *testing.T) {
 	noOasdiff(t)
 	r := startPack(t, "unattended", "", packChecks, contractNodes, scriptWriting())
@@ -158,6 +162,7 @@ func TestACorruptShippedIndexEscalatesTheMove(t *testing.T) {
 
 // A name git lists with a leading space is a different file. A trim of the -z list would map it to the
 // listed contract, and a contract the index never heard of would pass as one nobody reads.
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAContractWithALeadingSpaceIsNotTheListedContract(t *testing.T) {
 	noOasdiff(t)
 	r := startPack(t, "unattended", "", packChecks, contractNodes, scriptWriting(" api.openapi.yaml"))
@@ -173,6 +178,7 @@ func TestAContractWithALeadingSpaceIsNotTheListedContract(t *testing.T) {
 
 // The gate judges one commit. If main moves on before the pointer does (another run, a later merge), the
 // pointer must not carry the unjudged change along.
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestThePointerDoesNotMoveToACommitTheGateDidNotJudge(t *testing.T) {
 	noOasdiff(t)
 	r := startPack(t, "unattended", "", packChecks, contractNodes, scriptWriting("api.openapi.yaml"))
@@ -233,6 +239,7 @@ func scriptWritingRaw(files map[string]string) string {
 	return s + "      result: { status: ok, summary: wrote files, usage: { in: 1, out: 1, cache: 0, turns: 1, cost_usd: 0.01 }, output: '{\"summary\": \"done\"}' }\n"
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestAYAMLFileInAContractsFolderStopsTheGateInEveryMode(t *testing.T) {
 	noOasdiff(t)
 	for _, mode := range []string{"step-by-step", "key-points", "unattended"} {
@@ -259,6 +266,7 @@ func TestAYAMLFileInAContractsFolderStopsTheGateInEveryMode(t *testing.T) {
 	}
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestTheFolderRuleSelectsByTheFoldersOfTheShippedIndex(t *testing.T) {
 	noOasdiff(t)
 	cases := []struct {
@@ -288,6 +296,7 @@ func TestTheFolderRuleSelectsByTheFoldersOfTheShippedIndex(t *testing.T) {
 	}
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestASymlinkInAContractsFolderStopsTheGate(t *testing.T) {
 	noOasdiff(t)
 	for _, mode := range []string{"key-points", "unattended"} {
@@ -319,6 +328,7 @@ func TestASymlinkInAContractsFolderStopsTheGate(t *testing.T) {
 
 // An absent index lists no contract, so no folder is watched; a corrupt one escalates the whole move
 // (TestACorruptShippedIndexEscalatesTheMove).
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestNoIndexWatchesNoFolder(t *testing.T) {
 	noOasdiff(t)
 	r := startPack(t, "unattended", "", packChecks, contractNodes, scriptWritingRaw(map[string]string{"sqlc.yaml": "a: 1\\n"}))
@@ -327,6 +337,7 @@ func TestNoIndexWatchesNoFolder(t *testing.T) {
 	}
 }
 
+// serial: noOasdiff swaps the package variable contractDiffer.
 func TestMoreThanTheCapOfFolderFilesEscalates(t *testing.T) {
 	noOasdiff(t)
 	files := map[string]string{}
@@ -345,6 +356,7 @@ func TestMoreThanTheCapOfFolderFilesEscalates(t *testing.T) {
 }
 
 func TestParseRawDiffKeepsNamesAndModes(t *testing.T) {
+	t.Parallel()
 	raw := ":000000 100644 0000000 abc1234 A\x00my schéma.yaml\x00:120000 100644 abc1234 def5678 T\x00a/link\x00:100644 000000 abc1234 0000000 D\x00x.json\x00"
 	got, err := parseRawDiff([]byte(raw))
 	want := []rawChange{{"my schéma.yaml", "000000", "100644"}, {"a/link", "120000", "100644"}, {"x.json", "100644", "000000"}}

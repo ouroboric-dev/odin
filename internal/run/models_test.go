@@ -103,6 +103,7 @@ func noRunFolder(t *testing.T, project string) {
 }
 
 func TestLocalRunRefusesTwoModels(t *testing.T) {
+	t.Parallel()
 	t.Run("a planner and an implementer", func(t *testing.T) {
 		l := newLocalSetup(t, "alpha", "beta")
 		cfg := l.config(t, "{ agent: opencode, model: local/alpha }", "{ agent: opencode, model: local/beta }", "")
@@ -144,6 +145,7 @@ func TestLocalRunRefusesTwoModels(t *testing.T) {
 }
 
 func TestLocalStartLeavesNothingWhenTheServerIsDown(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha")
 	l.server.err = errors.New(`model "alpha": the model server does not answer at http://127.0.0.1:18081 (start it: scripts/ygg-models.sh start)`)
 	cfg := l.config(t, scriptedRole(t), "{ agent: opencode, model: local/alpha }", "")
@@ -165,6 +167,7 @@ func TestLocalStartLeavesNothingWhenTheServerIsDown(t *testing.T) {
 }
 
 func TestLocalStartReadiesTheModelBeforeTheRunIsRecorded(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha")
 	cfg := l.config(t, scriptedRole(t), "{ agent: opencode, model: local/alpha }", "")
 	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks})
@@ -178,6 +181,7 @@ func TestLocalStartReadiesTheModelBeforeTheRunIsRecorded(t *testing.T) {
 }
 
 func TestLocalResumeLoadsTheModel(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha")
 	cfg := l.config(t, scriptedRole(t), "{ agent: opencode, model: local/alpha }", "")
 	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks})
@@ -212,6 +216,7 @@ func TestLocalResumeLoadsTheModel(t *testing.T) {
 }
 
 func TestLocalResumeRefusesAModelGoneFromTheList(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha", "beta")
 	cfg := l.config(t, scriptedRole(t), "{ agent: opencode, model: local/alpha }", "")
 	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks})
@@ -233,6 +238,7 @@ func TestLocalResumeRefusesAModelGoneFromTheList(t *testing.T) {
 }
 
 func TestLocalSandboxesHoldTheModelNetwork(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha")
 	store := t.TempDir()
 	sandboxRealm(t, store, "toy-local", "0.1.0", nodeStack, "registry.npmjs.org", "")
@@ -277,6 +283,7 @@ func TestLocalSandboxesHoldTheModelNetwork(t *testing.T) {
 }
 
 func TestRunWithoutLocalRolesIsUnchanged(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha") // a model list, and no role on it
 	cfg := l.config(t, scriptedRole(t), scriptedRole(t), "")
 	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks})
@@ -311,6 +318,7 @@ func TestRunWithoutLocalRolesIsUnchanged(t *testing.T) {
 
 // A done run starts no session: opening it, as the bridge's export does, asks the model server nothing.
 func TestLocalDoneRunNeedsNoModel(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha")
 	cfg := l.config(t, scriptedRole(t), "{ agent: opencode, model: local/alpha }", "")
 	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks})
@@ -337,6 +345,7 @@ func TestLocalDoneRunNeedsNoModel(t *testing.T) {
 // Export runs no session: opening a failed local run the way it does asks the model server nothing, and a resume
 // still asks it once.
 func TestLocalExportOpenNeedsNoModelServer(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha")
 	cfg := l.config(t, scriptedRole(t), "{ agent: opencode, model: local/alpha }", "")
 	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks})
@@ -372,6 +381,7 @@ func TestLocalExportOpenNeedsNoModelServer(t *testing.T) {
 // A model list is read for a local role only: a config that has a models section and no local role in the graph
 // loads without the list.
 func TestPrepareReadsNoModelListWithoutALocalRole(t *testing.T) {
+	t.Parallel()
 	l := newLocalSetup(t, "alpha")
 	cfg := l.config(t, scriptedRole(t), scriptedRole(t), "")
 	if err := os.Remove(l.list); err != nil {

@@ -64,6 +64,7 @@ func alive(pid int) bool {
 }
 
 func TestOpenStopsAnExecProcessAKilledYggLeftBehind(t *testing.T) {
+	t.Parallel()
 	project, id := startToy(t)
 	pgid, child := leftover(t, project, id, "sleep 30 & echo $! > pid; wait")
 	r, err := Open(ctx, project, id, "")
@@ -82,6 +83,7 @@ func TestOpenStopsAnExecProcessAKilledYggLeftBehind(t *testing.T) {
 }
 
 func TestOpenRefusesWhenItCantTellALeftoverGroupIsTheRuns(t *testing.T) {
+	t.Parallel()
 	project, id := startToy(t)
 	// The leader exits at once, so only its background child keeps the group alive.
 	_, child := leftover(t, project, id, "sleep 30 & echo $! > pid")
@@ -94,6 +96,7 @@ func TestOpenRefusesWhenItCantTellALeftoverGroupIsTheRuns(t *testing.T) {
 }
 
 func TestDoctorsExportsFindAndStopALeftoverGroup(t *testing.T) {
+	t.Parallel()
 	project, id := startToy(t)
 	pgid, child := leftover(t, project, id, "sleep 30 & echo $! > pid; wait")
 	s, err := LoadState(Dir(project, id))

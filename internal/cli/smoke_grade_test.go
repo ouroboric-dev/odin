@@ -13,6 +13,7 @@ import (
 // test keeps it loadable: a loop, then the merge and the pointer, then the grade node last, with the prompts
 // and the template it names, and a sandbox stack pinned by digest.
 func TestTheGradeSmokeRealmLoads(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("..", "..", "testdata", "smoke-grade")
 	pack, err := schema.LoadPack(dir)
 	if err != nil {
@@ -38,6 +39,7 @@ func TestTheGradeSmokeRealmLoads(t *testing.T) {
 
 // An agent that is told it is graded can work for the grade. The prompts of the realm never say so.
 func TestTheGradeSmokePromptsNeverMentionTheGrading(t *testing.T) {
+	t.Parallel()
 	words := regexp.MustCompile(`(?i)grader|grade|grading|benchmark|hidden|score`)
 	prompts, err := filepath.Glob(filepath.Join("..", "..", "testdata", "smoke-grade", "prompts", "*.md"))
 	if err != nil || len(prompts) != 2 {

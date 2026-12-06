@@ -23,6 +23,7 @@ func lstat(t *testing.T, dir, name string) fs.FileInfo {
 // A file listed as a regular file and then replaced by another file at the same name is refused: what is
 // read must be the file the listing found, not whatever is at the name when it is read (review m-1).
 func TestReadingAFileRefusesAFileReplacedAfterTheListing(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a.md"), []byte("listed\n"), 0o644)
 	listed := lstat(t, dir, "a.md")
@@ -42,6 +43,7 @@ func TestReadingAFileRefusesAFileReplacedAfterTheListing(t *testing.T) {
 // listing found: a symlink or anything else put at its name in between is refused, not followed (review
 // M-2). The tests call the read directly on what a swap would leave.
 func TestReadingAFileRefusesWhatIsNotARegularFileOfTheProject(t *testing.T) {
+	t.Parallel()
 	dir, outside := t.TempDir(), outsideDir(t)
 	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o755); err != nil {
 		t.Fatal(err)
@@ -82,6 +84,7 @@ func TestReadingAFileRefusesWhatIsNotARegularFileOfTheProject(t *testing.T) {
 
 // A file over the limit is refused, never read cut short, and never read whole first.
 func TestReadingAFileRefusesOneOverTheLimit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "exact.md"), []byte(strings.Repeat("x", 10)), 0o644)
 	os.WriteFile(filepath.Join(dir, "big.md"), []byte(strings.Repeat("x", 11)), 0o644)
