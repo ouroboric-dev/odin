@@ -50,7 +50,8 @@ type UIReview struct {
 }
 
 // OpenUIReview opens the review of run id of project at gate, which must be the UI gate the run waits at. It reads the
-// design waiting there and the run's design input, each as Odin kept it, and changes nothing.
+// design waiting there, the run's design input and what it read of the earlier designs, each as Odin kept it, and
+// changes nothing.
 func OpenUIReview(project, id, gate string) (*UIReview, error) {
 	if !run.ValidID(id) {
 		return nil, fmt.Errorf("%q is not a run id", id)
@@ -85,7 +86,11 @@ func OpenUIReview(project, id, gate string) (*UIReview, error) {
 	if u.Blocked != nil {
 		return nil, fmt.Errorf("%s designed nothing to review: it is blocked, and %s says why; ygg approve goes on to its publication, which stops for what the stage lacks, and ygg reject designs again", s.Reviewing, filepath.Join(dir, "gates"))
 	}
-	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in},
+	compared, err := compareEarlier(r, u)
+	if err != nil {
+		return nil, err
+	}
+	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in, Compared: compared},
 		dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
 }
 

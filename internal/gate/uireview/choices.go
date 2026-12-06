@@ -18,6 +18,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/views"
 )
 
 // MaxFile bounds a decisions file: ygg approve and ygg reject read no larger one.
@@ -49,6 +50,8 @@ type Review struct {
 	Round int
 	UI    schema.UI
 	Input *design.Input
+	// Compared is what the design keeps and changes of the earlier designs of the product; nil when there is none.
+	Compared *views.Comparison
 }
 
 // Choices is what the person chose on the page, and why: what the page saves and reopens on.

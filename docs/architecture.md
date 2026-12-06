@@ -115,6 +115,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   such session names the publications. The section says the record is data and may not have been built, lists the
   screens and the components with their whole recipes in JSON blocks, or says "None.", and each screen's prototype
   body is a file, `inputs/earlier_ui/<screen>.xhtml`, in the session's workspace, which Odin never renders or runs.
+- Says what a UI design keeps and changes of those earlier designs (`internal/engine/uikept.go`). From the run's
+  kept copy only, it lists the design's components whose recipe equals the earlier one, those whose recipe differs,
+  and its screens that replace an earlier screen (same id), each with the earlier design's folder, in the UI gate's
+  page, in `ui.md` (published and in a leaf) and at the end of the UI design input of later sessions. A recipe is
+  its rules, one for each part and state, with the tokens of each property in their order and the layout; its
+  purpose's words and the order in which rules and properties are written do not make it differ. A changed recipe
+  stops nothing. With no earlier design, or in a run that read none, nothing is added anywhere.
 - Holds the UI gate (change product-ui-from-design-system, spec §7.1, `internal/engine/uigate.go`,
   `internal/gate/uireview`). The `ui` approval point stops in every mode (an operator may set `gates.ui: auto` in
   unattended mode, as for `design`), and a run that skipped the UI design skips it. `ygg review <run> <gate>` serves

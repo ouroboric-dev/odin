@@ -16,6 +16,10 @@ Given at the approval point of this design. The plan and every later stage hold 
 {{end}}{{range .Owner.Answers}}- {{item (after (print (line .Question) ": ") .Text) 2}}
 {{end}}
 {{end -}}
+{{with .Compared}}## Compared with the earlier designs
+
+{{.Markdown}}
+{{end -}}
 ## Screens
 
 {{range .Doc.Screens}}### Screen: {{line .Name}} ({{line .ID}})

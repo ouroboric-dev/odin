@@ -42,7 +42,10 @@
 <ul>{{range .UI.Flows}}<li>{{.From}} to {{.To}}: {{.Action}}</li>{{else}}<li>None.</li>{{end}}</ul>
 {{with .UI.Components}}<p>The product's own components:</p>
 <ul>{{range .}}<li><strong>{{.Name}}</strong>: {{.Purpose}}</li>{{end}}</ul>
-{{end}}<fieldset>
+{{end}}{{with .Compared}}<p>Compared with the earlier designs approved for this product, which may not have been built.</p>
+{{range .Lists}}<p>{{.Label}}</p>
+<ul>{{range .Items}}<li>{{.Name}}, from {{.From}}</li>{{else}}<li>None.</li>{{end}}</ul>
+{{end}}{{end}}<fieldset>
 <legend>The whole design</legend>
 <label><input type="radio" name="overall" value="approve"{{if eq .Verdict "approve"}} checked{{end}}> Approve the design: planning may start</label>
 <label><input type="radio" name="overall" value="change"{{if eq .Verdict "change"}} checked{{end}}> Send it back to be designed again</label>
