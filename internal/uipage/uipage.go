@@ -6,11 +6,9 @@
 package uipage
 
 import (
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -40,39 +38,11 @@ h2 { font-size: var(--text-h2); }
 h3 { font-size: var(--text-h3); }
 `
 
-// The elements a prototype may use, each with the attributes it takes beside the ones every element takes.
-var elements = map[string][]string{
-	"div": nil, "span": nil, "p": nil, "h1": nil, "h2": nil, "h3": nil, "h4": nil, "h5": nil, "h6": nil,
-	"ul": nil, "ol": {"start"}, "li": nil, "dl": nil, "dt": nil, "dd": nil,
-	"nav": nil, "header": nil, "main": nil, "footer": nil, "section": nil, "article": nil, "aside": nil,
-	"figure": nil, "figcaption": nil, "strong": nil, "em": nil, "small": nil, "br": nil, "hr": nil, "time": {"datetime"},
-	"a":        {"href"},
-	"img":      {"src", "alt", "width", "height"},
-	"button":   {"type", "disabled"},
-	"label":    {"for"},
-	"input":    {"type", "name", "value", "placeholder", "checked", "disabled", "readonly", "required"},
-	"textarea": {"name", "placeholder", "rows", "disabled", "readonly", "required"},
-	"select":   {"name", "disabled", "required"},
-	"option":   {"value", "selected", "disabled"},
-	"table":    nil, "caption": nil, "thead": nil, "tbody": nil, "tr": nil, "th": {"colspan", "rowspan", "scope"}, "td": {"colspan", "rowspan"},
-	"svg":  {"viewBox", "width", "height", "focusable"},
-	"path": {"d"},
-}
-
-// every names the attributes every element takes, beside data-* and aria-*.
-var every = []string{"class", "id", "role", "title", "tabindex", "lang", "hidden"}
-
 var (
-	voids        = []string{"br", "hr", "img", "input"}
-	prefixed     = regexp.MustCompile(`^(data|aria)-[a-z0-9-]+$`)
-	fragmentName = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
-	cssComment   = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	cssClass     = regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_-]*)`)
-	cssProperty  = regexp.MustCompile(`(--[a-z0-9-]+)\s*:`)
-	imageSources = []string{"logo/logo.svg", "logo/logo-dark.svg", "placeholder.svg"}
+	cssComment  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	cssClass    = regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_-]*)`)
+	cssProperty = regexp.MustCompile(`(--[a-z0-9-]+)\s*:`)
 )
-
-const svgSpace = "http://www.w3.org/2000/svg"
 
 // Check refuses a UI design that leaves the design system of in: a recipe that names a token in's tokens.css does not
 // set, and a prototype that is not well-formed XHTML or holds an element, an attribute, a class, a component, a part,
@@ -137,18 +107,12 @@ func Files(u schema.UI, in *design.Input) ([]File, error) {
 func read(u schema.UI, in *design.Input) ([]string, [][]string, []string) {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
-	tokens, ref := map[string]bool{}, map[string]bool{}
+	tokens := map[string]bool{}
 	for _, t := range Tokens(in) {
 		tokens[t] = true
 	}
-	for _, c := range Classes(in) {
-		ref[c] = true
-	}
-	parts := map[string]map[string]bool{} // a product component's parts
 	for i, c := range u.Components {
-		parts[c.Name] = map[string]bool{}
 		for j, p := range c.Parts {
-			parts[c.Name][p.Part] = true
 			for k, s := range p.Tokens {
 				for _, t := range s.Tokens {
 					if !tokens[t] {
@@ -165,28 +129,37 @@ func read(u schema.UI, in *design.Input) ([]string, [][]string, []string) {
 			}
 		}
 	}
-	screens := map[string]bool{}
-	for _, s := range u.Screens {
-		screens[s.ID] = true
-	}
 	bodies, states := make([]string, len(u.Screens)), make([][]string, len(u.Screens))
+	classes := Classes(in)
+	var ids []string
+	for _, s := range u.Screens {
+		ids = append(ids, s.ID)
+	}
+	partNames := map[string][]string{} // a product component's parts
+	for _, c := range u.Components {
+		partNames[c.Name] = []string{}
+		for _, p := range c.Parts {
+			partNames[c.Name] = append(partNames[c.Name], p.Part)
+		}
+	}
 	for i, s := range u.Screens {
-		c := &checker{screen: s, classes: ref, parts: parts, screens: screens, shown: map[string]bool{},
-			add: func(format string, args ...any) {
-				add("/screens/%d/prototype: %s", i, fmt.Sprintf(format, args...))
-			}}
-		bodies[i] = c.body(s.Prototype)
+		ctx := schema.PrototypeContext{Classes: classes, Parts: partNames, Screens: ids, ProductComponents: s.ProductComponents}
+		r := schema.CheckPrototype(s.Prototype, ctx)
+		bodies[i] = r.Body
+		for _, p := range r.Problems {
+			add("/screens/%d/prototype: %s", i, p)
+		}
 		for _, name := range s.ProductComponents {
-			if !c.shown[name] {
+			if !slices.Contains(r.Shown, name) {
 				add("/screens/%d/prototype: the page does not show %s, which the screen lists in product_components", i, name)
 			}
 		}
 		for j, st := range s.States {
-			sc := &checker{screen: s, classes: ref, parts: parts, screens: screens, shown: map[string]bool{},
-				add: func(format string, args ...any) {
-					add("/screens/%d/states/%d/prototype: %s", i, j, fmt.Sprintf(format, args...))
-				}}
-			states[i] = append(states[i], sc.body(st.Prototype))
+			sr := schema.CheckPrototype(st.Prototype, ctx)
+			for _, p := range sr.Problems {
+				add("/screens/%d/states/%d/prototype: %s", i, j, p)
+			}
+			states[i] = append(states[i], sr.Body)
 		}
 	}
 	return bodies, states, problems
@@ -234,162 +207,7 @@ func Tokens(in *design.Input) []string {
 }
 
 // Pictures are the pictures a prototype may show.
-func Pictures() []string { return slices.Clone(imageSources) }
-
-// checker reads the prototype of one screen.
-type checker struct {
-	screen  schema.Screen
-	classes map[string]bool
-	parts   map[string]map[string]bool
-	screens map[string]bool
-	shown   map[string]bool // the product components the page holds
-	add     func(string, ...any)
-}
-
-// body reads src, a page's body, and returns it as Odin writes it. It stops at markup that is not well formed.
-func (c *checker) body(src string) string {
-	d := xml.NewDecoder(strings.NewReader("<body>" + src + "</body>"))
-	d.Entity = xml.HTMLEntity
-	var out strings.Builder
-	var open []string   // the names of the open elements, the wrapping body first
-	var within []string // for each open element, the data-component it is, or ""
-	closed := false
-	for {
-		t, err := d.Token()
-		if errors.Is(err, io.EOF) {
-			return out.String()
-		}
-		if err != nil {
-			c.add("the markup is not well-formed XHTML (%v): close every element, as <br/> and <img ... />, and quote every attribute", err)
-			return ""
-		}
-		switch x := t.(type) {
-		case xml.StartElement:
-			if closed {
-				c.add("the markup is not well-formed XHTML: it closes the body the page puts it in")
-				return ""
-			}
-			if len(open) == 0 {
-				open, within = append(open, "body"), append(within, "")
-				continue
-			}
-			name := x.Name.Local
-			svg := name == "svg" || name == "path"
-			allowed, ok := elements[name]
-			if !ok || (x.Name.Space != "" && !(svg && x.Name.Space == svgSpace)) {
-				if x.Name.Space != "" {
-					name = x.Name.Space + ":" + name
-				}
-				c.add("<%s> is not an element a prototype may use", name)
-				ok = false
-			}
-			if parent := open[len(open)-1]; slices.Contains(voids, parent) {
-				c.add("<%s> holds nothing", parent)
-			}
-			out.WriteString("<" + name)
-			component := c.attributes(&out, name, allowed, x.Attr, within)
-			out.WriteString(">")
-			open, within = append(open, x.Name.Local), append(within, component)
-		case xml.EndElement:
-			name := open[len(open)-1]
-			open, within = open[:len(open)-1], within[:len(within)-1]
-			if len(open) == 0 {
-				closed = true
-				continue
-			}
-			if !slices.Contains(voids, name) {
-				out.WriteString("</" + name + ">")
-			}
-		case xml.CharData:
-			if closed && strings.TrimSpace(string(x)) != "" {
-				c.add("the markup is not well-formed XHTML: it closes the body the page puts it in")
-				return ""
-			}
-			if len(open) > 0 && slices.Contains(voids, open[len(open)-1]) && len(x) > 0 {
-				c.add("<%s> holds nothing", open[len(open)-1])
-			}
-			out.WriteString(html.EscapeString(string(x)))
-		case xml.Comment: // dropped: it shows nothing
-		case xml.ProcInst:
-			c.add("a prototype holds no processing instruction (<?%s)", x.Target)
-		case xml.Directive:
-			c.add("a prototype holds no declaration (<!...>)")
-		}
-	}
-}
-
-// attributes checks the attributes of element name and writes the ones it may keep. It returns the data-component the
-// element is, or "". within holds the components of the elements around it.
-func (c *checker) attributes(out *strings.Builder, name string, allowed []string, attrs []xml.Attr, within []string) string {
-	component, part := "", ""
-	seen := map[string]bool{}
-	for _, a := range attrs {
-		key := a.Name.Local
-		if key == "xmlns" && a.Name.Space == "" && name == "svg" && a.Value == svgSpace {
-			continue // HTML knows an inline svg without it
-		}
-		if a.Name.Space != "" {
-			key = a.Name.Space + ":" + key
-		}
-		if seen[key] {
-			c.add("<%s> gives the attribute %s twice", name, key)
-			continue
-		}
-		seen[key] = true
-		if !slices.Contains(allowed, key) && !slices.Contains(every, key) && !prefixed.MatchString(key) {
-			c.add("<%s> may not have the attribute %s", name, key)
-			continue
-		}
-		switch key {
-		case "class":
-			for _, class := range strings.Fields(a.Value) {
-				if !c.classes[class] {
-					c.add("the class %s is not one of the reference's components.css; style a part of your own with a recipe", class)
-				}
-			}
-		case "href":
-			if !c.link(a.Value) {
-				c.add("href %q: a link goes to a place on the page (#id) or to the page of a screen (<id>.html)", a.Value)
-			}
-		case "src":
-			if !slices.Contains(imageSources, a.Value) {
-				c.add("src %q: a picture is one of %s", a.Value, strings.Join(imageSources, ", "))
-			}
-		case "data-component":
-			component = a.Value
-		case "data-part":
-			part = a.Value
-		}
-		out.WriteString(" " + key + `="` + html.EscapeString(a.Value) + `"`)
-	}
-	if part != "" && !slices.ContainsFunc(within, func(n string) bool { return c.parts[n][part] }) {
-		c.add("data-part %s is no part of the recipe of a component around it", part)
-	}
-	if component != "" && !slices.Contains(schema.BaseComponents(), component) {
-		switch {
-		case c.parts[component] == nil:
-			c.add("data-component %s is neither a base component nor a recipe of the design", component)
-		case !slices.Contains(c.screen.ProductComponents, component):
-			c.add("the page shows %s, which the screen does not list in product_components", component)
-		default:
-			c.shown[component] = true
-		}
-	}
-	return component
-}
-
-// link reports whether href goes to a place on the page, or to the page of a screen, or a place on it.
-func (c *checker) link(href string) bool {
-	file, fragment, found := strings.Cut(href, "#")
-	if found && !fragmentName.MatchString(fragment) {
-		return false
-	}
-	if file == "" {
-		return found
-	}
-	id, ok := strings.CutSuffix(file, ".html")
-	return ok && c.screens[id]
-}
+func Pictures() []string { return schema.PrototypeImages() }
 
 // page is the static page of a screen: Odin's head, and the body as read wrote it.
 func page(title, body string) []byte {
