@@ -24,7 +24,7 @@ import (
 func sessionKey(n schema.Node, id string) string { return n.Body[0].ID + "-" + id }
 
 // runFanout runs fanout node n. A screen whose answer the join refuses is asked again alone, with the join's reason,
-// until the node's attempts are used (schema.DefaultAttempts: the sessions of one screen in one run of the node); a
+// until the node's attempts are used (the node's Attempts: the sessions of one screen in one run of the node); a
 // screen that answers blocked stops the node for a person, who is named it.
 func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 	s := r.State
@@ -134,7 +134,7 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 		if err := r.Save(); err != nil {
 			return err
 		}
-		if round >= schema.DefaultAttempts {
+		if round >= n.Attempts {
 			err := joinErr
 			if err == nil {
 				err = fmt.Errorf("the answers for %s are not for the screen asked", strings.Join(waiting, ", "))
