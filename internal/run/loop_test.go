@@ -45,6 +45,7 @@ func loopConfig(t *testing.T, roles string) string {
 const loopRoles = "roles:\n  implementer: { agent: scripted, model: none, script: SCRIPT }\n  reviewer: { agent: scripted, model: none, script: SCRIPT }\n"
 
 func TestPrepareAcceptsALoopAndBuildsTheRolesOfItsReviewers(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	s, err := Prepare(ctx, Options{Project: project, Config: loopConfig(t, loopRoles), Graph: loopRealm(t, nil)})
 	if err != nil {
@@ -59,6 +60,7 @@ func TestPrepareAcceptsALoopAndBuildsTheRolesOfItsReviewers(t *testing.T) {
 }
 
 func TestPrepareRefusesALoopThatCouldNotRun(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cases := map[string]struct {
 		roles string
@@ -86,6 +88,7 @@ func TestPrepareRefusesALoopThatCouldNotRun(t *testing.T) {
 }
 
 func TestTheSkillsOfALoopsReviewersAreInTheRecord(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	realm := loopRealm(t, map[string]func(string) string{"graph.yaml": func(s string) string {
 		return strings.Replace(s, "prompts/review-quality.md, input: [change, open_findings, check_results, rejection], output: ygg.review/v1 }", "prompts/review-quality.md, input: [change, open_findings, check_results, rejection], output: ygg.review/v1, skills: [plain-language] }", 1)
@@ -101,6 +104,7 @@ func TestTheSkillsOfALoopsReviewersAreInTheRecord(t *testing.T) {
 }
 
 func TestDiscardWorkPutsALeafBackToItsCheckpointAndSavesWhatItRemoved(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	r, err := Start(ctx, Options{Project: project, Config: loopConfig(t, loopRoles), Graph: loopRealm(t, nil)})
 	if err != nil {
@@ -127,6 +131,7 @@ func TestDiscardWorkPutsALeafBackToItsCheckpointAndSavesWhatItRemoved(t *testing
 }
 
 func TestALoopsStateSurvivesInRunJSON(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	r, err := Start(ctx, Options{Project: project, Config: loopConfig(t, loopRoles), Graph: loopRealm(t, nil)})
 	if err != nil {
@@ -153,6 +158,7 @@ func TestALoopsStateSurvivesInRunJSON(t *testing.T) {
 }
 
 func TestTheLoopSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("ygg refuses to prepare a sandbox as root: the sandbox's user is the operator's own")
 	}

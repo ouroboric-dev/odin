@@ -40,6 +40,7 @@ func designInput(t *testing.T) string {
 }
 
 func TestARunOfAGraphThatNeedsADesignInputIsRefusedWithoutAValidOne(t *testing.T) {
+	t.Parallel()
 	broken := designInput(t)
 	if err := os.Rename(filepath.Join(broken, "tokens.css"), filepath.Join(t.TempDir(), "tokens.css")); err != nil {
 		t.Fatal(err)
@@ -61,6 +62,7 @@ func TestARunOfAGraphThatNeedsADesignInputIsRefusedWithoutAValidOne(t *testing.T
 }
 
 func TestARunCopiesItsDesignInputIntoTheProjectAndRecordsItsHash(t *testing.T) {
+	t.Parallel()
 	input, graph := designInput(t), designGraph(t)
 	in, err := design.Load(input)
 	if err != nil {

@@ -73,6 +73,7 @@ func serviceNames(ss []gungnir.Service) string {
 }
 
 func TestLeafSandboxGetsTheProvidersOfItsNeeds(t *testing.T) {
+	t.Parallel()
 	r, fake := needsRun(t, true)
 	both := "postgres=" + pgImage + ",s3=" + s3Image
 	for _, repo := range []string{"repos/api", "repos/app"} {
@@ -104,6 +105,7 @@ func TestLeafSandboxGetsTheProvidersOfItsNeeds(t *testing.T) {
 }
 
 func TestSnapshotSandboxGetsTheProvidersOfEveryLeafsNeeds(t *testing.T) {
+	t.Parallel()
 	r, fake := needsRun(t, false)
 	if _, err := r.SnapshotRunner(ctx, "move", webRealm(t, r), nil); err != nil {
 		t.Fatalf("SnapshotRunner() = %v", err)
@@ -124,6 +126,7 @@ func TestSnapshotSandboxGetsTheProvidersOfEveryLeafsNeeds(t *testing.T) {
 // sandbox starts, unless an init node is ahead, which pins the runtime realm the leaves file names and refuses
 // an unmet need before any leaf sandbox starts.
 func TestALeafSandboxWithAnUnmetNeedNeverStarts(t *testing.T) {
+	t.Parallel()
 	o, fake := needsProject(t, true, false, false)
 	if _, err := Start(ctx, o); err == nil || !strings.Contains(err.Error(), "the realm helheim-go needs postgres") || len(fake.Ups) != 0 {
 		t.Errorf("no runtime realm: Start() = %v, %d sandboxes up; want the unmet need and none", err, len(fake.Ups))

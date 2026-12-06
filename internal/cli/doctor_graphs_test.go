@@ -48,6 +48,7 @@ func withGraphs(t *testing.T, config, dir string) string {
 }
 
 func TestDoctorListsTheGraphsOfTheStore(t *testing.T) {
+	t.Parallel()
 	dir, plain := project(t, "script.yaml", "")
 	if _, out, _ := ygg(t, "doctor", "--project", dir, "--config", plain); !strings.Contains(out, "WARN  graphs: no graphs section: --graph takes a path, and a project can't pin a graph") {
 		t.Errorf("doctor with no graphs section:\n%s", out)
@@ -84,6 +85,7 @@ func TestDoctorListsTheGraphsOfTheStore(t *testing.T) {
 
 // A run folder from before graphs is not an ERROR for as long as it stays: doctor says how to be rid of it.
 func TestDoctorWarnsOfARunFromBeforeGraphsAndStopsItsLeftoverProcess(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	id := "20261001-120000-abcdef"
 	runDir := filepath.Join(dir, ".factory", "runs", id)
@@ -129,6 +131,7 @@ func TestDoctorWarnsOfARunFromBeforeGraphsAndStopsItsLeftoverProcess(t *testing.
 // run.json is data: an exec record with a process group of 1 or less is a corrupt one, never a kill of
 // every process the user owns. The start time is 0 so that a doctor that did not refuse it would not kill either.
 func TestDoctorRefusesAnExecRecordWithAProcessGroupOfOneOrLess(t *testing.T) {
+	t.Parallel()
 	for i, pgid := range []int{0, 1} {
 		dir, config := project(t, "script.yaml", "")
 		id := fmt.Sprintf("20261001-12000%d-abcdef", i)
@@ -163,6 +166,7 @@ func withStores(t *testing.T, config, realms, graphs string) string {
 
 // Ruling R16: when graphs.dir is realms.dir, a pack with no graph is a realm, not a broken graph pack.
 func TestDoctorTakesAPackWithNoGraphForARealmWhenTheTwoStoresAreOneFolder(t *testing.T) {
+	t.Parallel()
 	dir, plain := project(t, "script.yaml", "")
 	store := graphStore(t) // holds the graph pack software
 	realmDir := filepath.Join(store, "api-leaf")
@@ -227,6 +231,7 @@ func TestDoctorTakesAPackWithNoGraphForARealmWhenTheTwoStoresAreOneFolder(t *tes
 
 // The layout the smoke-realms example ships: one folder holds the graph pack and the leaf realms.
 func TestDoctorGivesNoErrorForTheSmokeRealmsExampleLayout(t *testing.T) {
+	t.Parallel()
 	dir, plain := project(t, "script.yaml", "")
 	store, err := filepath.Abs("../../testdata/smoke-realms")
 	if err != nil {
@@ -246,6 +251,7 @@ func TestDoctorGivesNoErrorForTheSmokeRealmsExampleLayout(t *testing.T) {
 // A run from before graphs that a process still holds is being run by an older ygg: doctor says so, and does not
 // tell the operator to remove the folder of a run that is still going.
 func TestDoctorSaysAnOlderYggIsStillRunningARunBeforeGraphsAndKeepsItsFolder(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	id := "20261001-130000-abcdef"
 	runDir := filepath.Join(dir, ".factory", "runs", id)
@@ -275,6 +281,7 @@ func TestDoctorSaysAnOlderYggIsStillRunningARunBeforeGraphsAndKeepsItsFolder(t *
 // A prompt that backticks an input its session does not declare, in a graph pack or in the implementer prompt
 // of a realm, is an error of doctor's, naming the file and the input (ruling R66).
 func TestDoctorReportsAPromptThatNamesAnInputItsSessionDoesNotDeclare(t *testing.T) {
+	t.Parallel()
 	dir, plain := project(t, "script.yaml", "")
 	store := t.TempDir()
 	write := func(name, body string) {

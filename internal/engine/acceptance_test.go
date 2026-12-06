@@ -68,6 +68,7 @@ func acceptanceLines(t *testing.T, r *run.Run) [][2]string {
 func asString(v any) string { s, _ := v.(string); return s }
 
 func TestEveryMoveRunsTheAcceptanceCheckOfEveryLeafRealmThatHasOne(t *testing.T) {
+	t.Parallel()
 	apiRealm := acceptanceRealm("api-toy", "", false, "proxy.golang.org", "services:\n  seaweedfs:\n    image: "+toyS3+"\n    ports: [8333]\n")
 	webRealm := acceptanceRealm("web-toy", webAccept, true, "registry.npmjs.org",
 		"services:\n  postgres:\n    image: "+toyPG+"\n    env: { POSTGRES_DB: app }\n    ports: [5432]\n")
@@ -135,6 +136,7 @@ func TestEveryMoveRunsTheAcceptanceCheckOfEveryLeafRealmThatHasOne(t *testing.T)
 }
 
 func TestAcceptanceRunsInRealmNameOrderAndStopsAtTheFirstFailure(t *testing.T) {
+	t.Parallel()
 	nodes := strings.ReplaceAll(strings.ReplaceAll(toyMoveNodes, "repos/api", "repos/a"), "repos/web", "repos/b")
 	start := func(aAccept string) (*run.Run, *sandboxfake.Sandbox) {
 		fake := &sandboxfake.Sandbox{}
@@ -224,6 +226,7 @@ func initRefused(t *testing.T, r *run.Run, want string) {
 }
 
 func TestAProjectWhereNoLeafRealmHasTheAcceptanceCheckIsRefused(t *testing.T) {
+	t.Parallel()
 	const want = "no realm of this project has an acceptance check"
 	t.Run("Prepare, when the project has leaves", func(t *testing.T) {
 		var project string
@@ -265,6 +268,7 @@ func TestAProjectWhereNoLeafRealmHasTheAcceptanceCheckIsRefused(t *testing.T) {
 // A project whose current leaves lack the acceptance check may add a leaf whose realm has it: Prepare
 // defers to init when an init node is still ahead, and init counts the leaves it is about to create.
 func TestAnExistingProjectCanAddALeafWithTheAcceptanceCheckThroughInit(t *testing.T) {
+	t.Parallel()
 	web := recipeRealm("web-toy", "0.1.0", "web.txt", "Web.")
 	web.pack = strings.Replace(web.pack, "checks:\n", "checks:\n  accept: [\"true\"]\n", 1)
 	r, err := tryRealms(t, realmsSetup{mode: "unattended", nodes: initNode + taskShapeWithAcceptance, script: "steps: {}\n",
@@ -295,6 +299,7 @@ func TestAnExistingProjectCanAddALeafWithTheAcceptanceCheckThroughInit(t *testin
 }
 
 func TestARealmWithAnAcceptanceCheckAndNoAcceptanceStackIsRefusedBeforeTheRunStarts(t *testing.T) {
+	t.Parallel()
 	const want = "names no acceptance stack"
 	noStack := func() realmFiles { return acceptanceRealm("api-toy", `["true"]`, false, "proxy.golang.org", "") }
 	t.Run("Prepare", func(t *testing.T) {
@@ -322,6 +327,7 @@ func TestARealmWithAnAcceptanceCheckAndNoAcceptanceStackIsRefusedBeforeTheRunSta
 }
 
 func TestALeafWhoseRealmDoesNotResolveAtMoveTimeFailsTheMove(t *testing.T) {
+	t.Parallel()
 	realms := twoRealms()
 	realms[0].pack += "  accept: [sh, -c, \"echo midgard > accepted-by.txt\"]\n"
 	r := startRealms(t, realmsSetup{realms: realms, leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"},

@@ -45,6 +45,7 @@ func realExample(t *testing.T, edit func(string) string) (config string, tasks, 
 // The grader smoke realm (v0-H16, v0-H17) is a loop and a grade node. With the real example config it must
 // prepare with the two real adapters, real caps in every dimension, and a grade node at the end.
 func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("ygg refuses to prepare a sandbox as root: the sandbox's user is the operator's own")
 	}
@@ -81,6 +82,7 @@ func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
 
 // A paid reviewer needs a dollar cap: the existing rule (change require-budget-caps) refuses the example without one.
 func TestTheRealExampleNeedsItsDollarCaps(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]func(string) string{
 		"the run's dollar cap": func(s string) string { return strings.Replace(s, ", usd: 3", "", 1) },
 		"the day's dollar cap": func(s string) string { return strings.Replace(s, ", usd: 6", "", 1) },
@@ -99,6 +101,7 @@ func TestTheRealExampleNeedsItsDollarCaps(t *testing.T) {
 // A role's reasoning is checked when factory.yaml loads: a value the schema does not list is refused with the
 // setting named, and the four it lists load into the role.
 func TestTheFactoryFileRefusesAnUnknownReasoning(t *testing.T) {
+	t.Parallel()
 	reviewer := "reviewer: { agent: opencode, model: openrouter/qwen/qwen3.8-27b }"
 	for _, v := range []string{"low", "medium", "high", "off"} {
 		config, _, _ := realExample(t, func(s string) string {

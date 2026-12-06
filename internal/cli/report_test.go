@@ -12,6 +12,7 @@ import (
 )
 
 func TestYggReportWritesReportMDInTheRunFolderAndWritesItTheSameWayTwice(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	code, out, errOut := ygg(t, "report", id, "--project", dir)
@@ -35,6 +36,7 @@ func TestYggReportWritesReportMDInTheRunFolderAndWritesItTheSameWayTwice(t *test
 }
 
 func TestYggReportCommitCopiesTheReportIntoTheProjectAndCommitsOnlyIt(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	os.WriteFile(filepath.Join(dir, "unrelated.txt"), []byte("not mine"), 0o644)
@@ -63,6 +65,7 @@ func TestYggReportCommitCopiesTheReportIntoTheProjectAndCommitsOnlyIt(t *testing
 }
 
 func TestYggReportRefusesWhatItCannotTrust(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	for name, args := range map[string][]string{

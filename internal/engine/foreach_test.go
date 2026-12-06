@@ -46,6 +46,7 @@ func galleryRun(t *testing.T, mode, script string) *run.Run {
 }
 
 func TestEveryTaskRunsItsShapeInItsLeafWithTheRecipeOfItsRealm(t *testing.T) {
+	t.Parallel()
 	r := galleryRun(t, "key-points", writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusDone {
@@ -106,6 +107,7 @@ func taskEvents(t *testing.T, r *run.Run) []string {
 }
 
 func TestAResumeMakesTheSameNodesAndGoesOnWhereTheRunStopped(t *testing.T) {
+	t.Parallel()
 	r := galleryRun(t, "step-by-step", writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
 	ctx := context.Background()
 	out, err := Advance(ctx, r)
@@ -147,6 +149,7 @@ func TestAResumeMakesTheSameNodesAndGoesOnWhereTheRunStopped(t *testing.T) {
 }
 
 func TestAForeachNodeWithNoPlanFailsInsteadOfDoingNothing(t *testing.T) {
+	t.Parallel()
 	r := startRealms(t, realmsSetup{nodes: taskShape[strings.Index(taskShape, "  - id: tasks"):], script: "steps: {}\n",
 		realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web.")}, leaves: map[string]string{"repos/web": "midgard-react"}})
 	out, err := Advance(context.Background(), r)
@@ -156,6 +159,7 @@ func TestAForeachNodeWithNoPlanFailsInsteadOfDoingNothing(t *testing.T) {
 }
 
 func TestATaskInALeafWhoseRealmOffersNoRecipeFailsTheNode(t *testing.T) {
+	t.Parallel()
 	lead := recipeRealm("midgard-react", "0.1.0", "web.txt", "Web.")
 	bare := realmFiles{name: "notes", version: "0.1.0"}
 	r := startRealms(t, realmsSetup{nodes: taskShape, script: withPlan(planOf(taskOf("p-T001", "repos/docs", "S")), "steps: {}\n"), realms: []realmFiles{lead, bare},
@@ -170,6 +174,7 @@ func TestATaskInALeafWhoseRealmOffersNoRecipeFailsTheNode(t *testing.T) {
 }
 
 func TestTheTaskIsInThePromptOfItsImplementerAndItsReviewer(t *testing.T) {
+	t.Parallel()
 	shape := strings.Replace(taskShape, "      - { id: implement, kind: loop, realm: leaf, role: implementer, input: [rejection, refusal], output: ygg.implement/v1 }\n",
 		"      - { id: implement, kind: loop, realm: leaf, role: implementer, reviewers: [ { id: spec, role: reviewer, prompt: p.md, input: [task, rejection], output: ygg.review/v1 } ], input: [task, rejection, refusal], output: ygg.implement/v1 }\n", 1)
 	task := schema.PlanTask{ID: "p-T001", Title: "the API stores galleries", Criteria: []string{"a gallery can be created", "a name is required"},
@@ -195,6 +200,7 @@ func TestTheTaskIsInThePromptOfItsImplementerAndItsReviewer(t *testing.T) {
 // A task's words reach its prompt whole: the plan's schema and the readiness check bound them, and Odin never cuts
 // one (B-176).
 func TestATasksWordsAreWholeInAPrompt(t *testing.T) {
+	t.Parallel()
 	r := startRealms(t, realmsSetup{nodes: taskShape, script: "steps: {}\n", realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web.")},
 		leaves: map[string]string{"repos/web": "midgard-react"}})
 	title, criterion, test, text := strings.Repeat("t", 200), strings.Repeat("c", 2000), strings.Repeat("n", 500), strings.Repeat("w", schema.MaxTaskText)
@@ -256,6 +262,7 @@ func checkReplanned(t *testing.T, r *run.Run) {
 }
 
 func TestARejectionBeforeTheTasksNodeExpandsTheTasksAgainAgainstTheNewPlan(t *testing.T) {
+	t.Parallel()
 	r := replanRun(t, "  - { id: final, kind: gate, gate: design, reruns: plan }\n", "")
 	ctx := context.Background()
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusStopped || out.Gate != "final" {
@@ -288,6 +295,7 @@ func TestARejectionBeforeTheTasksNodeExpandsTheTasksAgainAgainstTheNewPlan(t *te
 }
 
 func TestARefusalSentBackBeforeTheTasksNodeExpandsTheTasksAgainAgainstTheNewPlan(t *testing.T) {
+	t.Parallel()
 	r := replanRun(t, "  - { id: tail, kind: merge, repo: repos/web, checks: [late], back_to: plan }\n", "  late: [test, -f, web2.txt]\n")
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v; want done", out, err)

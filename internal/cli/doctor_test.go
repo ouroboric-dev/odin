@@ -14,6 +14,7 @@ import (
 )
 
 func TestDoctorReportsMissingCaps(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "budget:\n  per_run: { tokens: 100000, turns: 100 }\n")
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
 	if code != ExitFailed || !strings.Contains(out, "ERROR caps:") || !strings.Contains(out, "budget.per_day") {
@@ -22,6 +23,7 @@ func TestDoctorReportsMissingCaps(t *testing.T) {
 }
 
 func TestDoctorFindsAChangedLedger(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
@@ -38,6 +40,7 @@ func TestDoctorFindsAChangedLedger(t *testing.T) {
 }
 
 func TestDoctorChecksTheInstanceTree(t *testing.T) {
+	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
 	if code != ExitDone || !strings.Contains(out, "OK    tree: ") || !strings.Contains(out, "nodes") {
@@ -50,6 +53,7 @@ func TestDoctorChecksTheInstanceTree(t *testing.T) {
 }
 
 func TestDoctorWarnsWhenAPublicUmbrellaListsAPrivateChild(t *testing.T) {
+	t.Parallel()
 	root := treetest.Build(t, treetest.Node{Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPublic, Children: map[string]treetest.Node{
 		"projects/secret": {Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPrivate}}})
 	code, out, _ := ygg(t, "doctor", "--root", root)
@@ -61,8 +65,9 @@ func TestDoctorWarnsWhenAPublicUmbrellaListsAPrivateChild(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorChecksTheSpendJournal(t *testing.T) {
-	dir, config := project(t, "script.yaml", "")
+	dir, config := projectEnvJournal(t, "script.yaml", "")
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
 	if code != ExitDone || !strings.Contains(out, "OK    budget: this run 0 of 100000 tokens, 0 of 100 turns; today 0 of 200000 tokens, 0 of 200 turns (journal ") {
 		t.Errorf("doctor: exit %d:\n%s", code, out)
@@ -91,11 +96,12 @@ func TestDoctorChecksTheSpendJournal(t *testing.T) {
 
 // Review I4: the journal folder can be fine while today's file can't take a line; doctor opens today's
 // file for appending, as a session's spend does.
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorOpensTodaysJournalFileForAppending(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root writes to a file of mode 0400")
 	}
-	dir, config := project(t, "script.yaml", "")
+	dir, config := projectEnvJournal(t, "script.yaml", "")
 	journal := filepath.Join(t.TempDir(), "spend")
 	os.MkdirAll(journal, 0o700)
 	today := filepath.Join(journal, time.Now().Format("2006-01-02")+".jsonl")
@@ -122,6 +128,7 @@ func TestDoctorOpensTodaysJournalFileForAppending(t *testing.T) {
 // B-107: OpenRouter reports cost 0 for Claude models, so an unpriced role on one would add nothing to the
 // dollar caps. Doctor says so before a run, instead of the session failing after it spent tokens.
 func TestDoctorWarnsOfAClaudeRoleOnOpenRouterWithoutAPrice(t *testing.T) {
+	t.Parallel()
 	f := &schema.Factory{Roles: map[string]schema.Role{
 		"reviewer":    {Agent: "opencode", Model: "openrouter/anthropic/claude-sonnet-5.5"},
 		"implementer": {Agent: "opencode", Model: "openrouter/anthropic/claude-haiku-5.5", Price: &schema.Price{Input: 1, Output: 5}},

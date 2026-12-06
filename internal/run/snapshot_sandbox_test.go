@@ -61,6 +61,7 @@ func webRealm(t *testing.T, r *Run) *realm.Realm {
 }
 
 func TestTheSnapshotSandboxGetsTheServicesAndRegistriesOfEveryLeafsRealm(t *testing.T) {
+	t.Parallel()
 	r, fake, err := snapshotRun(t, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +87,7 @@ func TestTheSnapshotSandboxGetsTheServicesAndRegistriesOfEveryLeafsRealm(t *test
 }
 
 func TestTheSnapshotIsMadeAgainEveryTimeAndTheSandboxStartsOnce(t *testing.T) {
+	t.Parallel()
 	r, fake, err := snapshotRun(t, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +132,7 @@ func TestTheSnapshotIsMadeAgainEveryTimeAndTheSandboxStartsOnce(t *testing.T) {
 }
 
 func TestRealmsThatDisagreeOnAServiceCannotShareASnapshotSandbox(t *testing.T) {
+	t.Parallel()
 	clash := "services:\n  postgres:\n    image: " + pgImage + "\n    env: { POSTGRES_DB: other }\n    ports: [5432]\n"
 	r, _, err := snapshotRun(t, clash, true)
 	if err != nil {
@@ -143,6 +146,7 @@ func TestRealmsThatDisagreeOnAServiceCannotShareASnapshotSandbox(t *testing.T) {
 // Prepare and init refuse such a realm before the run starts (TestARealmWithAnAcceptanceCheckAndNoAcceptanceStack...);
 // this is the second line: a sandbox is never started for it.
 func TestASnapshotSandboxIsNeverStartedForARealmWithNoAcceptanceStack(t *testing.T) {
+	t.Parallel()
 	r, fake, err := snapshotRun(t, "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +162,7 @@ func TestASnapshotSandboxIsNeverStartedForARealmWithNoAcceptanceStack(t *testing
 // B-048 M-1: the snapshot takes a leaf at the commit the umbrella records (the gitlink), not at the commit
 // the leaf's working copy happens to be on. The leaf the node moves is the exception: revs names its commit.
 func TestTheSnapshotTakesAnotherLeafAtTheCommitTheUmbrellaRecords(t *testing.T) {
+	t.Parallel()
 	r, _, err := snapshotRun(t, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +192,7 @@ func TestTheSnapshotTakesAnotherLeafAtTheCommitTheUmbrellaRecords(t *testing.T) 
 }
 
 func TestTheSnapshotRefusesALeafThatIsNotCheckedOut(t *testing.T) {
+	t.Parallel()
 	r, fake, err := snapshotRun(t, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +211,7 @@ func TestTheSnapshotRefusesALeafThatIsNotCheckedOut(t *testing.T) {
 }
 
 func TestTheSnapshotRefusesALeafThatLacksTheRecordedCommit(t *testing.T) {
+	t.Parallel()
 	r, _, err := snapshotRun(t, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -227,6 +234,7 @@ func TestTheSnapshotRefusesALeafThatLacksTheRecordedCommit(t *testing.T) {
 // Init hands the run realms it planned, which are not the pointers the run loaded; the same realm reached
 // twice is one realm, and its check runs once.
 func TestTheSameRealmReachedThroughTwoPointersIsOneAcceptanceRealm(t *testing.T) {
+	t.Parallel()
 	r, _, err := snapshotRun(t, "", true)
 	if err != nil {
 		t.Fatal(err)

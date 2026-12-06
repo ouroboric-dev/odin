@@ -44,6 +44,7 @@ func runIn(t *testing.T, dir string, argv ...string) {
 // which the realm's boundaries rung applies). The script's own unit test renders the home page, so a write that
 // never reaches the page fails here. It needs midgard-react beside odin, Node, and the npm registry or its cache.
 func TestTheContentSmokeWebWritesHoldOnTheWebTemplate(t *testing.T) {
+	t.Parallel()
 	realm := copyBesideOdin(t, t.TempDir(), "midgard-react")
 	for _, tool := range []string{"node", "npm"} {
 		if _, err := exec.LookPath(tool); err != nil {

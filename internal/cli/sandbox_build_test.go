@@ -27,6 +27,7 @@ func contextRealm(t *testing.T, store, name string) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildBuildsARealmsStackFromItsContextThenTheLayersOnIt(t *testing.T) {
 	log := stubEngine(t)
 	store, config := realmsStore(t)

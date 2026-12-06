@@ -86,6 +86,7 @@ func leafStatus(t *testing.T, r *run.Run) string {
 }
 
 func TestLeafCommandsRunInTheSandboxAndUmbrellaCommandsOnTheHost(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, buildNodes+
 		"  - { id: check, kind: exec, run: [grep, -q, done, build.txt], repo: repos/app }\n"+
 		"  - { id: gen, kind: exec, run: [\"true\"], repo: . }\n", buildScript)
@@ -112,6 +113,7 @@ func TestLeafCommandsRunInTheSandboxAndUmbrellaCommandsOnTheHost(t *testing.T) {
 }
 
 func TestChecksRunInTheSandboxAndTheLeafIsTidiedAfterThem(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, buildNodes+
 		"  - { id: merge, kind: merge, repo: repos/app, checks: [junk] }\n"+
 		"  - { id: pointer, kind: pointer, repo: repos/app, checks: [junk] }\n", buildScript)
@@ -138,6 +140,7 @@ func TestChecksRunInTheSandboxAndTheLeafIsTidiedAfterThem(t *testing.T) {
 
 // The merge node's own checks are tidied, whatever the pointer node does after them.
 func TestAMergesChecksTidyTheLeaf(t *testing.T) {
+	t.Parallel()
 	r, _ := startSandboxed(t, buildNodes+"  - { id: merge, kind: merge, repo: repos/app, checks: [junk] }\n", buildScript)
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)
@@ -148,6 +151,7 @@ func TestAMergesChecksTidyTheLeaf(t *testing.T) {
 }
 
 func TestAPlantedRepositoryFromAChecksStopsTheRunAndIsKept(t *testing.T) {
+	t.Parallel()
 	r, _ := startSandboxed(t, buildNodes+"  - { id: merge, kind: merge, repo: repos/app, checks: [plant] }\n", buildScript)
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GatePolicyViolation {
@@ -159,6 +163,7 @@ func TestAPlantedRepositoryFromAChecksStopsTheRunAndIsKept(t *testing.T) {
 }
 
 func TestASandboxThatBreaksTheRulesIsAHardStopAndOneThatWontStartAFailure(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, buildNodes+"  - { id: check, kind: exec, run: [\"true\"], repo: repos/app }\n", buildScript)
 	fake.UpErr = &sandbox.PolicyError{Problems: []string{"devcontainer.json has initializeCommand"}}
 	out, err := Advance(context.Background(), r)
@@ -174,6 +179,7 @@ func TestASandboxThatBreaksTheRulesIsAHardStopAndOneThatWontStartAFailure(t *tes
 }
 
 func TestACommandThatRunsTooLongIsStoppedInTheSandbox(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, buildNodes+"  - { id: slow, kind: exec, run: [sleep, \"30\"], repo: repos/app, timeout: 1s }\n", buildScript)
 	began := time.Now()
 	out, err := Advance(context.Background(), r)
@@ -186,6 +192,7 @@ func TestACommandThatRunsTooLongIsStoppedInTheSandbox(t *testing.T) {
 }
 
 func TestAnAgentSessionGetsTheSandboxItsSkillsAndReportsItsProvider(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - actions:\n        - run: { argv: [touch, from-the-agent.txt] }\n        - write: { path: build.txt, content: \"done\\n\" }\n" +
 		"      result: { status: ok, summary: built, provider: anthropic, cli_version: 2.1.284, usage: { in: 10, out: 5, turns: 1, cost_usd: 0.01 }, output: '{\"summary\": \"done\"}' }\n"
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, skills: [plain-language], input: [rejection], output: ygg.implement/v1 }\n"
@@ -213,6 +220,7 @@ func TestAnAgentSessionGetsTheSandboxItsSkillsAndReportsItsProvider(t *testing.T
 }
 
 func TestAnAgentThatNamesNoSkillsLoadsNone(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n"
 	r, _ := startSandboxedWith(t, nodes, buildScript, run.Hooks{Libs: skillfake.Libraries(t, "plain-language", "Use short words.")})
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
@@ -227,6 +235,7 @@ func TestAnAgentThatNamesNoSkillsLoadsNone(t *testing.T) {
 const secretReport = `[{"RuleID":"aws-access-token","File":"/config/prod.env","StartLine":3,"Secret":"REDACTED","Match":"REDACTED"}]`
 
 func TestASecretInAnAgentsWorkStopsTheRunBeforeAnythingIsCommitted(t *testing.T) {
+	t.Parallel()
 	script := buildScript + "    - actions: [ { write: { path: build.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: built again, output: '{\"summary\": \"done\"}' }\n"
 	r, fake := startSandboxed(t, buildNodes, script)
 	fake.Scan.Exit, fake.Scan.Report = 7, secretReport
@@ -272,6 +281,7 @@ func TestASecretInAnAgentsWorkStopsTheRunBeforeAnythingIsCommitted(t *testing.T)
 }
 
 func TestAScanThatCannotRunIsNeverACleanTree(t *testing.T) {
+	t.Parallel()
 	r, fake := startSandboxed(t, buildNodes, buildScript)
 	fake.Scan.Exit = 3
 	out, err := Advance(context.Background(), r)
@@ -284,6 +294,7 @@ func TestAScanThatCannotRunIsNeverACleanTree(t *testing.T) {
 }
 
 func TestAReadOnlyRoleThatChangesTheLeafIsAHardStop(t *testing.T) {
+	t.Parallel()
 	r, _ := startSandboxed(t, "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, read_only: true, input: [rejection], output: ygg.implement/v1 }\n", buildScript)
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GatePolicyViolation {
@@ -301,6 +312,7 @@ func TestAReadOnlyRoleThatChangesTheLeafIsAHardStop(t *testing.T) {
 // Backlog B-017: a sandbox that fails under a command is an infrastructure failure of the node. The
 // run stops failed and resumes; it is neither a failed command nor an abort of ygg.
 func TestASandboxThatFailsUnderACommandFailsTheNodeAndAResumeGoesOn(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("ygg refuses to prepare a sandbox as root: the sandbox's user is the operator's own")
 	}
@@ -326,6 +338,7 @@ func TestASandboxThatFailsUnderACommandFailsTheNodeAndAResumeGoesOn(t *testing.T
 }
 
 func TestAProgramThatCannotStartOnTheHostIsAFailedCommand(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", "  - { id: x, kind: exec, run: [no-such-program-anywhere], repo: repos/app }\n", "steps: {}\n")
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "exit status 127") {
@@ -338,6 +351,7 @@ func TestAProgramThatCannotStartOnTheHostIsAFailedCommand(t *testing.T) {
 }
 
 func TestACommandOnTheHostTakesNoEnvironmentOfItsOwn(t *testing.T) {
+	t.Parallel()
 	r := start(t, "key-points", "", oneNode, "steps: {}\n")
 	_, err := hostRunner{r: r, node: "x", dir: t.TempDir()}.Run(context.Background(),
 		gungnir.Cmd{Argv: []string{"true"}, Env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "x"}})

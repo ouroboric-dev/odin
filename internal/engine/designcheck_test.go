@@ -30,6 +30,7 @@ func designChecked(t *testing.T, dir string) (*run.Run, *sandboxfake.Sandbox) {
 // The design-copy check of a UI leaf compares design/ with the hash the run records (spec §9.5): every command Odin
 // runs in a leaf's sandbox for a check or an exec node is given it, from run.json, never from anything the leaf holds.
 func TestEveryCheckInALeafSandboxIsGivenTheRunsDesignHash(t *testing.T) {
+	t.Parallel()
 	dir, in := designFixture(t)
 	r, fake := designChecked(t, dir)
 	if r.State.DesignSHA256 != in.SHA256 {
@@ -61,6 +62,7 @@ func TestEveryCheckInALeafSandboxIsGivenTheRunsDesignHash(t *testing.T) {
 }
 
 func TestARunWithNoDesignInputGivesNoDesignHash(t *testing.T) {
+	t.Parallel()
 	_, fake := designChecked(t, "")
 	for _, c := range fake.Execs {
 		if v, ok := c.Env[DesignEnv]; ok {

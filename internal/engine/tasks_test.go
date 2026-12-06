@@ -61,6 +61,7 @@ const planScratch = "  - { id: plan, kind: agent, role: planner, prompt: p.md, s
 const planNodes = "  - { id: plan, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection, refusal], output: ygg.plan/v1 }\n"
 
 func TestAReadyPlanBecomesFeaturesInTheOrderTheyAreBuilt(t *testing.T) {
+	t.Parallel()
 	plan := planOf(taskOf("gallery-T002", "repos/app", "M", "gallery-T001"), taskOf("gallery-T001", "repos/app", "S"))
 	r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan }\n", planScript(plan))
 	out, err := Advance(context.Background(), r)
@@ -81,6 +82,7 @@ func TestAReadyPlanBecomesFeaturesInTheOrderTheyAreBuilt(t *testing.T) {
 }
 
 func TestAPlanThatIsNotReadyGoesBackToThePlannerWithEveryProblem(t *testing.T) {
+	t.Parallel()
 	notOpenAPI := taskOf("p-T001", "repos/app", "L")
 	notOpenAPI.Contract = "openapi: 3.0.3\ninfo: { title: x, version: 1.0.0 }\n"
 	bad := planOf(notOpenAPI, taskOf("p-T002", "repos/db", "S", "p-T009"))
@@ -112,6 +114,7 @@ func TestAPlanThatIsNotReadyGoesBackToThePlannerWithEveryProblem(t *testing.T) {
 }
 
 func TestARefusalGoesBackOnlyAsOftenAsTheNodeAllows(t *testing.T) {
+	t.Parallel()
 	bad := planOf(taskOf("p-T001", "repos/app", "L"))
 	r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan, back_to: plan, returns: 1 }\n", planScript(bad, bad, bad))
 	out, err := Advance(context.Background(), r)
@@ -127,6 +130,7 @@ func TestARefusalGoesBackOnlyAsOftenAsTheNodeAllows(t *testing.T) {
 }
 
 func TestAPlanWithNoBackToFailsTheNode(t *testing.T) {
+	t.Parallel()
 	untested := taskOf("p-T001", "repos/app", "S")
 	untested.NamedTest = " "
 	r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan }\n", planScript(planOf(untested)))
@@ -138,6 +142,7 @@ func TestAPlanWithNoBackToFailsTheNode(t *testing.T) {
 
 // The plan is the output Odin kept, as it validated it: a changed file is not read, and a tasks.md is never read.
 func TestThePlanIsTheOutputOdinKept(t *testing.T) {
+	t.Parallel()
 	nodes := planScratch + "  - { id: plan-gate, kind: gate, gate: plan }\n  - { id: ready, kind: tasks, from: plan }\n"
 	r := start(t, "key-points", "gates:\n  plan: stop\n", nodes, "steps:\n  plan:\n    - result: { status: ok, output: '"+planDone+"' }\n")
 	advanceTo(t, r, "plan-gate")
@@ -158,6 +163,7 @@ func TestThePlanIsTheOutputOdinKept(t *testing.T) {
 }
 
 func TestATaskMayWorkInALeafTheSpecStageNamedAndInitHasNotCreatedYet(t *testing.T) {
+	t.Parallel()
 	leaves := "leaves:\n  repos/api: { realm: helheim-go, realm_version: 0.1.0, description: The API. }\n"
 	plan := planOf(taskOf("p-T001", "repos/api", "S"))
 	script := planScript(plan) + "  leaves-file:\n    - actions: [ { write: { path: leaves.yaml, content: " + quote(leaves) + " } } ]\n      result: { status: ok, summary: wrote leaves.yaml, output: '{\"summary\": \"done\"}' }\n"
@@ -196,6 +202,7 @@ func promptOf(t *testing.T, r *run.Run, stem string) string {
 }
 
 func TestARejectionGivesARefusalItsReturnsAgain(t *testing.T) {
+	t.Parallel()
 	bad := planOf(taskOf("p-T001", "repos/app", "L"))
 	good := planOf(taskOf("p-T001", "repos/app", "S"))
 	nodes := planNodes + "  - { id: ready, kind: tasks, from: plan, back_to: plan, returns: 1 }\n  - { id: plan-gate, kind: gate, gate: plan }\n"
@@ -217,6 +224,7 @@ func TestARejectionGivesARefusalItsReturnsAgain(t *testing.T) {
 }
 
 func TestAPlanInAProjectWithNoLeafIsCheckedAgainstNoLeavesNotNotAtAll(t *testing.T) {
+	t.Parallel()
 	r := startRealms(t, realmsSetup{nodes: planScratch + "  - { id: ready, kind: tasks, from: plan }\n", script: withPlan(planOf(taskOf("p-T001", "repos/anything", "S")), "steps: {}\n"),
 		realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web.")}})
 	out, err := Advance(context.Background(), r)

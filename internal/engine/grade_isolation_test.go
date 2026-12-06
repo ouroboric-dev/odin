@@ -19,6 +19,7 @@ import (
 )
 
 func TestGradingStartsOnlyAfterEverySandboxHasStopped(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	if _, err := g.r.SnapshotRunner(context.Background(), "move", g.r.Setup.GraphPack, nil); err != nil { // a snapshot sandbox, as an acceptance check starts
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestGradingStartsOnlyAfterEverySandboxHasStopped(t *testing.T) {
 }
 
 func TestTheGraderGetsTheCommittedProjectAsAppAndNothingElse(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	os.WriteFile(filepath.Join(g.r.Project, "stray.txt"), []byte("not committed\n"), 0o644)
 	if out := g.advance(t); out.Status != run.StatusDone {
@@ -58,6 +60,7 @@ func TestTheGraderGetsTheCommittedProjectAsAppAndNothingElse(t *testing.T) {
 }
 
 func TestScoreJSONIsInNoLeafAndNoTree(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	if out := g.advance(t); out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v", out)
@@ -142,6 +145,7 @@ func under(v any, dir string) []string {
 }
 
 func TestTheWalkerThatGuardsTheSuiteFolderFindsItWhereItIs(t *testing.T) {
+	t.Parallel()
 	spec := gungnir.SandboxSpec{Run: "r", Name: "repos/app", Parent: "/p", Leaf: "/p/repos/app", GitDir: "/p/.git/modules/app"}
 	if hit := under(spec, "/suites"); len(hit) != 0 {
 		t.Errorf("found %v in a clean spec", hit)
@@ -157,6 +161,7 @@ func TestTheWalkerThatGuardsTheSuiteFolderFindsItWhereItIs(t *testing.T) {
 }
 
 func TestNoAgentSandboxOrCommandEverHoldsTheSuiteFolder(t *testing.T) {
+	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)
 	if _, err := g.r.SnapshotRunner(context.Background(), "move", g.r.Setup.GraphPack, nil); err != nil {
 		t.Fatal(err)

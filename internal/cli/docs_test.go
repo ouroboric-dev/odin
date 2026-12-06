@@ -11,6 +11,7 @@ import (
 // Every command of the usage text is in the README, and the architecture page names the commands and the
 // node of the grader and the routing and dependency work. A new command with no line in the README fails here.
 func TestTheDocsNameEveryCommand(t *testing.T) {
+	t.Parallel()
 	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +40,7 @@ func TestTheDocsNameEveryCommand(t *testing.T) {
 
 // The architecture page says what the dollar caps count.
 func TestTheDocsSayWhatTheDollarCapsCount(t *testing.T) {
+	t.Parallel()
 	arch, err := os.ReadFile(filepath.Join("..", "..", "docs", "architecture.md"))
 	if err != nil {
 		t.Fatal(err)

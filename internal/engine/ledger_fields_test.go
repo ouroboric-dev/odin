@@ -11,6 +11,7 @@ import (
 // Spec §10.2 counts a reviewer's veto and an ignored dispute. The ledger names which raised a finding, and a
 // dispute that could not be used has an event of its own, so ygg metrics reads fields and parses no text.
 func TestTheLedgerSaysWhetherACheckOrAReviewerRaisedAFinding(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done again") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, report: [ " + majorFinding + " ] }\n" +
@@ -36,6 +37,7 @@ func TestTheLedgerSaysWhetherACheckOrAReviewerRaisedAFinding(t *testing.T) {
 }
 
 func TestACheckFindingHasTheOriginCheck(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "todo") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
 	r := startLoop(t, "key-points", script)
@@ -48,6 +50,7 @@ func TestACheckFindingHasTheOriginCheck(t *testing.T) {
 }
 
 func TestAnIgnoredDisputeIsADisputeIgnoredEventNotALoopAttemptWithText(t *testing.T) {
+	t.Parallel()
 	r := startDispute(t, disputeScript(notOpenDispute, 2))
 	Advance(context.Background(), r) //nolint:errcheck // the run's end is not what this test reads
 	text := ledgerText(t, r)
@@ -60,6 +63,7 @@ func TestAnIgnoredDisputeIsADisputeIgnoredEventNotALoopAttemptWithText(t *testin
 }
 
 func TestTheLedgerKeepsTheBenchScoreAsNumbersAndAnUnmeasuredIndexCarriesNone(t *testing.T) {
+	t.Parallel()
 	r := startPack(t, "key-points", "", benchPack, shipNodes, goModScript)
 	writeBench(t, r, rightBench)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {

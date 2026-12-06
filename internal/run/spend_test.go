@@ -31,6 +31,7 @@ func journalNodes(t *testing.T, j *budget.Journal) []string {
 // Review I4: a spend the journal can't take is kept in run.json as pending, counted once in the run's
 // usage, and written to the journal first, in order, when the journal takes lines again.
 func TestASpendTheJournalMissedIsKeptPendingAndWrittenLater(t *testing.T) {
+	t.Parallel()
 	journal := filepath.Join(t.TempDir(), "spend")
 	r := startToyRun(t, scriptedRoles+fullCaps+"  journal: "+journal+"\n")
 	id, project := r.State.ID, r.Project
@@ -93,6 +94,7 @@ func TestASpendTheJournalMissedIsKeptPendingAndWrittenLater(t *testing.T) {
 // Cleanup review: a spend is written only after every pending one, even when a save failed after a
 // pending one was written, so the journal keeps the order.
 func TestASpendWaitsBehindThePendingOnesWhenASaveFails(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root writes into a folder of mode 0500")
 	}
@@ -132,6 +134,7 @@ func TestASpendWaitsBehindThePendingOnesWhenASaveFails(t *testing.T) {
 // Cleanup review: a pending entry the journal already holds, because the process stopped between its
 // append and the save that dropped it, is not written again.
 func TestAPendingEntryTheJournalHoldsIsNotWrittenTwice(t *testing.T) {
+	t.Parallel()
 	journal := filepath.Join(t.TempDir(), "spend")
 	r := startToyRun(t, scriptedRoles+fullCaps+"  journal: "+journal+"\n")
 	defer r.Close()
@@ -154,6 +157,7 @@ func TestAPendingEntryTheJournalHoldsIsNotWrittenTwice(t *testing.T) {
 // Cleanup review: a resume refused because a pending spend still can't be written changes nothing in
 // the leaves.
 func TestAResumeRefusedForAPendingSpendLeavesTheLeavesAlone(t *testing.T) {
+	t.Parallel()
 	journal := filepath.Join(t.TempDir(), "spend")
 	r := startToyRun(t, scriptedRoles+fullCaps+"  journal: "+journal+"\n")
 	id, project, app := r.State.ID, r.Project, r.RepoDir("repos/app")

@@ -125,6 +125,7 @@ func bumpLedger(t *testing.T, dir string) string {
 	return string(b)
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestALeafThatPinsNoRealmIsRefusedWhateverTheUmbrellaPins(t *testing.T) {
 	dir, config := depsProject(t, "")
 	u, err := schema.LoadUmbrella(dir)
@@ -147,6 +148,7 @@ func TestALeafThatPinsNoRealmIsRefusedWhateverTheUmbrellaPins(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpMovesTheCanaryThenTheRolloutProduct(t *testing.T) {
 	dir, config := depsProject(t, "")
 	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host",
@@ -165,6 +167,7 @@ func TestDepsBumpMovesTheCanaryThenTheRolloutProduct(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpPutsAFailedCanaryBackAndTouchesNoRolloutProduct(t *testing.T) {
 	dir, config := depsProject(t, "")
 	if err := os.Remove(filepath.Join(dir, "repos/api/ok.txt")); err != nil { // the unit rung of api now fails
@@ -183,6 +186,7 @@ func TestDepsBumpPutsAFailedCanaryBackAndTouchesNoRolloutProduct(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpRefusalsExitTwoAndLeaveNoTrace(t *testing.T) {
 	dir, config := depsProject(t, "")
 	common := []string{"--project", dir, "--config", config, "--host"}
@@ -214,6 +218,7 @@ func TestDepsBumpRefusalsExitTwoAndLeaveNoTrace(t *testing.T) {
 	}
 }
 
+// serial: swaps the package variable newDepsSandbox.
 func TestDepsBumpRunsToolAndChecksInTheSandboxOfEachLeafAndStopsIt(t *testing.T) {
 	dir, config := depsProject(t, goStack)
 	fake := &sandboxfake.Sandbox{}
@@ -261,6 +266,7 @@ func commitFixtures(t *testing.T, dir string) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpRefusesALeafWhoseManifestHasUncommittedChanges(t *testing.T) {
 	for _, file := range []string{"go.mod", "go.sum"} {
 		dir, config := depsProject(t, "")
@@ -281,6 +287,7 @@ func TestDepsBumpRefusesALeafWhoseManifestHasUncommittedChanges(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpWritesAStartedLineBeforeTheToolRuns(t *testing.T) {
 	dir, config := depsProject(t, "")
 	if code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api"); code != ExitDone {
@@ -293,6 +300,7 @@ func TestDepsBumpWritesAStartedLineBeforeTheToolRuns(t *testing.T) {
 	}
 }
 
+// serial: swaps the package variable newDepsSandbox.
 func TestDepsBumpRefusalsWithASandboxStartNoSandboxAndLeaveNoTrace(t *testing.T) {
 	dir, config := depsProject(t, goStack)
 	started := 0
@@ -316,6 +324,7 @@ func TestDepsBumpRefusalsWithASandboxStartNoSandboxAndLeaveNoTrace(t *testing.T)
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpFailsAToolThatPlantsAGitRepositoryUnderNodeModulesAndRemovesIt(t *testing.T) {
 	depsFakeGoExtra = "mkdir -p node_modules/.c/.git && echo '[core]' > node_modules/.c/.git/config\n"
 	t.Cleanup(func() { depsFakeGoExtra = "" })
@@ -332,6 +341,7 @@ func TestDepsBumpFailsAToolThatPlantsAGitRepositoryUnderNodeModulesAndRemovesIt(
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpWithNoSandboxAndNoHostIsRefusedBeforeTheLockAndLeavesNoTrace(t *testing.T) {
 	dir, config := depsProject(t, "")
 	release, err := lock.Take(run.RunsLock(dir)) // held: a refusal that came after the lock would say the project is busy
@@ -352,6 +362,7 @@ func TestDepsBumpWithNoSandboxAndNoHostIsRefusedBeforeTheLockAndLeavesNoTrace(t 
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpOnTheHostStartsItsLedgerWithTheHostLine(t *testing.T) {
 	dir, config := depsProject(t, "")
 	if code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api", "--host"); code != ExitDone {
@@ -369,6 +380,7 @@ func TestDepsBumpOnTheHostStartsItsLedgerWithTheHostLine(t *testing.T) {
 	}
 }
 
+// serial: swaps the package variable newDepsSandbox.
 func TestDepsBumpWithASandboxNeedsNoHostAndWritesNoHostLine(t *testing.T) {
 	for _, extra := range [][]string{nil, {"--host"}} {
 		dir, config := depsProject(t, goStack)
@@ -389,6 +401,7 @@ func TestDepsBumpWithASandboxNeedsNoHostAndWritesNoHostLine(t *testing.T) {
 	}
 }
 
+// serial: swaps the package variable newDepsSandbox.
 func TestDepsBumpWhoseSandboxDoesNotStartIsNotReportedUnfinished(t *testing.T) {
 	dir, config := depsProject(t, goStack)
 	old := newDepsSandbox
@@ -418,6 +431,7 @@ func depsServices(t *testing.T, dir, config string) (fake *sandboxfake.Sandbox, 
 	return fake, code, errOut, started
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsSandboxGetsTheRuntimesServices(t *testing.T) {
 	dir, config := depsProjectWith(t, goStack, "needs: [postgres, s3]\n", true)
 	fake, code, errOut, _ := depsServices(t, dir, config)
@@ -434,6 +448,7 @@ func TestDepsSandboxGetsTheRuntimesServices(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsRefusesAnUnmetNeed(t *testing.T) {
 	dir, config := depsProjectWith(t, goStack, "needs: [postgres, s3]\n", false)
 	_, code, errOut, started := depsServices(t, dir, config)
@@ -446,6 +461,7 @@ func TestDepsRefusesAnUnmetNeed(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsSandboxOfALeafThatNeedsNothingHasNoService(t *testing.T) {
 	dir, config := depsProjectWith(t, goStack, "", true) // a runtime realm is pinned, and nothing asks for it
 	fake, code, errOut, _ := depsServices(t, dir, config)
@@ -454,6 +470,7 @@ func TestDepsSandboxOfALeafThatNeedsNothingHasNoService(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDepsRefusesAPinThePackOfTheStoreDoesNotMatch(t *testing.T) {
 	for name, c := range map[string]struct{ leaf, runtime, want string }{
 		"the runtime pin": {"0.1.0", "0.9.0", "the realm store holds niflheim-local 0.1.0, but runtime pins 0.9.0"},

@@ -30,6 +30,7 @@ func changeSection(t *testing.T, prompt string) string {
 }
 
 func TestAReviewerSeesTheTasksDiffAndNotTheTemplates(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n" + templateStep +
 		"  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, report: [] }\n"
@@ -53,6 +54,7 @@ func TestAReviewerSeesTheTasksDiffAndNotTheTemplates(t *testing.T) {
 }
 
 func TestTheChangeStartsAtTheLoopsBaseAcrossAResume(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n" + templateStep +
 		"  build:\n    - actions: [ " + write("first.txt", "one") + " ]\n      result: { status: ok, usage: { in: 100, out: 10, turns: 2 }, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, usage: { in: 100, out: 10, turns: 2 }, output: '{\"summary\": \"done\"}' }\n" +
@@ -126,6 +128,7 @@ func finish(t *testing.T, r *run.Run) {
 // Each driver writes its own marker, so a failure says which one ran. The drivers are scripts the config points
 // to (a ; or a quote in a config value would be cut by git and the driver could never run).
 func TestComputingTheChangeRunsNothingFromTheLeaf(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	drivers := map[string]string{"textconv": "diff.x.textconv", "command": "diff.x.command", "external": "diff.external"}
 	conf := "[diff \"x\"]\n"
@@ -157,6 +160,7 @@ func TestComputingTheChangeRunsNothingFromTheLeaf(t *testing.T) {
 
 // A * -diff or binary attribute in the work tree must not hide text.
 func TestAnAttributeThatHidesTheDiffDoesNotHideTheText(t *testing.T) {
+	t.Parallel()
 	r := oneReview(t, write(".gitattributes", "* -diff")+", "+write("build.txt", "done"))
 	finish(t, r)
 	got := changeSection(t, promptOf(t, r, "build-spec-1"))
@@ -175,6 +179,7 @@ func bigFile(name string, kib int) string {
 }
 
 func TestACappedChangeSkipsWhatDoesNotFitAndKeepsLaterFiles(t *testing.T) {
+	t.Parallel()
 	r := oneReview(t, strings.Join([]string{write("build.txt", "done"), bigFile("a.big", 90), bigFile("b.big", 90), bigFile("c.big", 90), bigFile("d.big", 250), write("z.txt", "small")}, ", "))
 	finish(t, r)
 	// A change this large is over the bound of an input in a prompt: the reviewer reads it from its file.
@@ -214,6 +219,7 @@ func TestACappedChangeSkipsWhatDoesNotFitAndKeepsLaterFiles(t *testing.T) {
 }
 
 func TestAFirstFileOverTheCapIsNamedNotClipped(t *testing.T) {
+	t.Parallel()
 	r := oneReview(t, write("build.txt", "done")+", "+bigFile("a.big", 250)+", "+write("z.txt", "small"))
 	finish(t, r)
 	got := changeSection(t, promptOf(t, r, "build-spec-1"))
@@ -223,6 +229,7 @@ func TestAFirstFileOverTheCapIsNamedNotClipped(t *testing.T) {
 }
 
 func TestTheStatIsBounded(t *testing.T) {
+	t.Parallel()
 	var acts []string
 	for i := 0; i < maxChangeStat+40; i++ {
 		acts = append(acts, write(fmt.Sprintf("f%04d.txt", i), "x"))
@@ -237,6 +244,7 @@ func TestTheStatIsBounded(t *testing.T) {
 }
 
 func TestAFailedDiffDoesNotFailTheReview(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n  build-spec:\n    - result: { status: ok, report: [] }\n"
 	r := startReview(t, "key-points", script)
 	node := schema.Node{Attempts: 3, Checks: []string{"unit"}, Reviewers: []schema.Reviewer{{ID: "spec"}}}
@@ -252,6 +260,7 @@ func TestAFailedDiffDoesNotFailTheReview(t *testing.T) {
 }
 
 func TestAPatchLineWithBackticksCannotCloseTheFence(t *testing.T) {
+	t.Parallel()
 	fence := strings.Repeat("`", 3)
 	r := oneReview(t, write("build.txt", "done")+", "+`{ write: { path: notes.md, content: "`+fence+`\ncode\n`+fence+`\n" } }`)
 	finish(t, r)
@@ -262,6 +271,7 @@ func TestAPatchLineWithBackticksCannotCloseTheFence(t *testing.T) {
 }
 
 func TestPieceNamesComeFromTheirHeaders(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"diff --git a/src/x.go b/src/x.go\nindex 1..2\n":                 "src/x.go",
 		"diff --git a/my file.txt b/my file.txt\nnew file mode 100644\n": "my file.txt",
@@ -280,6 +290,7 @@ func TestPieceNamesComeFromTheirHeaders(t *testing.T) {
 }
 
 func TestABinaryFileInTheChangeIsNamedNotShown(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + ", " + `{ write: { path: pic.bin, content: "a\u0000b\u0000c" } }` + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"  build-spec:\n    - result: { status: ok, report: [] }\n"
 	r := startReview(t, "key-points", script)
@@ -293,6 +304,7 @@ func TestABinaryFileInTheChangeIsNamedNotShown(t *testing.T) {
 }
 
 func TestOnlyTheTaskReviewersGetTheChange(t *testing.T) {
+	t.Parallel()
 	// The conformance and reuse reviewers are agent nodes outside the loop (scratch or read-only): no change section.
 	nodes := reviewLoop +
 		"  - { id: conformance, kind: agent, role: planner, prompt: p.md, repo: repos/app, read_only: true, input: [rejection], output: ygg.conformance/v1 }\n" +

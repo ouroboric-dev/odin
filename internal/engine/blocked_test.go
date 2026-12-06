@@ -30,6 +30,7 @@ func blockedRunOf(t *testing.T, mode, plan string) *run.Run {
 }
 
 func TestAnUnattendedRunGivesUpATaskWhoseLoopGaveUpAndGoesOnWithTheRest(t *testing.T) {
+	t.Parallel()
 	r := blockedRun(t, "unattended")
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusDone {
@@ -80,6 +81,7 @@ func TestAnUnattendedRunGivesUpATaskWhoseLoopGaveUpAndGoesOnWithTheRest(t *testi
 }
 
 func TestOtherModesStopAtTheLoopThatGaveUp(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"step-by-step", "key-points"} {
 		r := blockedRun(t, mode)
 		if mode == "step-by-step" {
@@ -113,6 +115,7 @@ func TestOtherModesStopAtTheLoopThatGaveUp(t *testing.T) {
 }
 
 func TestATaskDoneJustBeforeTasksThatAreSkippedIsStillDone(t *testing.T) {
+	t.Parallel()
 	// T3 is the last task that runs: T4 comes after it and depends on the blocked T2, so the walk skips it.
 	r := blockedRunOf(t, "unattended", planOf(taskOf("p-T001", "repos/api", "S"), taskOf("p-T002", "repos/web", "M", "p-T001"), taskOf("p-T003", "repos/api", "S", "p-T001"), taskOf("p-T004", "repos/web", "S", "p-T002")))
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
@@ -128,6 +131,7 @@ func TestATaskDoneJustBeforeTasksThatAreSkippedIsStillDone(t *testing.T) {
 }
 
 func TestATaskBlockedAfterItsMergeLandedPutsTheLeafsMainBackToWhereTheTaskFoundIt(t *testing.T) {
+	t.Parallel()
 	// The task's work passes its loop and lands on the leaf's main; the pointer's acceptance refuses it and
 	// sends it back, and the loop then gives up. Its work must not stay on main for a later task to build on.
 	shape := strings.Replace(taskShape, "realm: leaf, role: implementer, input:", "realm: leaf, role: implementer, attempts: 2, input:", 1)

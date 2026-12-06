@@ -66,6 +66,7 @@ const reviewedTasks = `  - { id: plan, kind: agent, role: planner, prompt: p.md,
 // B-176: run 1 stopped because a Markdown parser of tasks.md dropped T002's text and its OpenAPI contract. The tasks
 // node reads the plan's typed output, so every session of the task gets both whole.
 func TestTheImplementerGetsTheTasksTextAndContract(t *testing.T) {
+	t.Parallel()
 	good := planFixture(t, "run1-t002")
 	t002 := good.Tasks[1]
 	over := good
@@ -170,6 +171,7 @@ func TestTheImplementerGetsTheTasksTextAndContract(t *testing.T) {
 // A blocked plan names what only a person can give: the run stops for one, whatever the mode, and the planner is
 // not asked again as if the plan were only not ready.
 func TestABlockedPlanStopsForAPerson(t *testing.T) {
+	t.Parallel()
 	blocked := func(reason string) string {
 		return "    - result: { status: ok, summary: blocked, output: '{\"blocked\": {\"reason\": \"" + reason + "\"}}' }\n"
 	}
@@ -233,6 +235,7 @@ func TestABlockedPlanStopsForAPerson(t *testing.T) {
 // A tasks node sends a blocked plan back to its planner with a person's note as its rejection (ruling R44), so a
 // planner that takes no rejection is refused when the run starts: the note would be lost.
 func TestATasksNodeWhosePlannerTakesNoRejectionIsRefusedWhenTheRunStarts(t *testing.T) {
+	t.Parallel()
 	nodes := "  - { id: plan, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [refusal], output: ygg.plan/v1 }\n" +
 		"  - { id: ready, kind: tasks, from: plan, back_to: plan }\n"
 	_, err := run.Start(bg, startOptions(t, setup{nodes: nodes, script: "steps: {}\n"}))

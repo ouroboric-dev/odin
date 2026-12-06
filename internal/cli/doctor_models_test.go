@@ -39,6 +39,7 @@ func serverPort(t *testing.T, s *httptest.Server) string {
 	return u.Port()
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorModelsWarnsWhenTheServerIsDown(t *testing.T) {
 	dir, config := localProject(t, "local/qwen3.8-27b", "1", "true") // nothing listens on port 1
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
@@ -50,6 +51,7 @@ func TestDoctorModelsWarnsWhenTheServerIsDown(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorModelsFailsOnAMissingModel(t *testing.T) {
 	dir, config := localProject(t, "local/nope", "1", "true")
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
@@ -58,6 +60,7 @@ func TestDoctorModelsFailsOnAMissingModel(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorModelsWarnsWhenTheNetworkIsNotInternal(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"data":[]}`)) }))
 	defer srv.Close()
@@ -68,6 +71,7 @@ func TestDoctorModelsWarnsWhenTheNetworkIsNotInternal(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorModelsIsOKWhenTheServerAnswersOnAnInternalNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"data":[]}`)) }))
 	defer srv.Close()
@@ -78,6 +82,7 @@ func TestDoctorModelsIsOKWhenTheServerAnswersOnAnInternalNetwork(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorModelsAddsNothingWithoutALocalRole(t *testing.T) {
 	stubEngine(t)
 	dir, config := project(t, "script.yaml", sandboxExtra)
@@ -87,6 +92,7 @@ func TestDoctorModelsAddsNothingWithoutALocalRole(t *testing.T) {
 	}
 }
 
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorModelsWarnsWhenRolesNameMoreThanOneModel(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"data":[]}`)) }))
 	defer srv.Close()

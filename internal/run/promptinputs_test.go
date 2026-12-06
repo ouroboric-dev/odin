@@ -13,6 +13,7 @@ import (
 
 // A prompt that backticks an input its session does not declare is refused before the run starts (ruling R66).
 func TestPrepareRefusesAPromptThatNamesAnInputItsSessionDoesNotDeclare(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	graph := loopRealm(t, map[string]func(string) string{"prompts/review-quality.md": func(s string) string {
 		return s + "\nThe work is described by the `task`.\n"
@@ -46,6 +47,7 @@ func midgardToy(t *testing.T, implementer string) *realm.Realm {
 // A loop with no prompt of its own takes its implementer's from the realm; that prompt may name only what the
 // loop declares.
 func TestARealmImplementerPromptMayNameOnlyWhatTheLoopDeclares(t *testing.T) {
+	t.Parallel()
 	r := midgardToy(t, "Build the `task` you are given. Read the `brief` too.\n")
 	g, err := schema.LoadGraph(filepath.Join(r.Dir, "graph.yaml"))
 	if err != nil {

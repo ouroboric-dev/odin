@@ -14,6 +14,7 @@ import (
 
 // A factory with no grader section skips the grade node, and the run goes on to the retrospective (ruling R63).
 func TestAGradeNodeWithoutAGraderIsSkippedAndTheRunGoesOn(t *testing.T) {
+	t.Parallel()
 	const skipped = "graded: skipped, no grader in factory.yaml"
 	g, err := startGradedWith(t, gradedRun{nodes: buildNodes + "  - { id: score, kind: grade }\n" + retroNode, results: tasktest.Results(nil),
 		script: buildScript + "  retro:\n    - result: { status: ok, summary: looked back, output: '" + retroOutput + "' }\n", roles: retroRoles, noGrader: true})

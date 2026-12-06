@@ -50,6 +50,7 @@ func indentBlock(s string, n int) string {
 // scripted agents that answer exactly what the prompts ask for. If a prompt asked for a document that Odin
 // would refuse, the founder's run with real tokens would fail on it, and this test fails first.
 func TestTheSmokeRealmsRunWithScriptedAgentsThatWriteWhatThePromptsAsk(t *testing.T) {
+	t.Parallel()
 	lead := filepath.Join(smokeRealms(t), "smoke-lead")
 	spec := exactContent(t, filepath.Join(lead, "prompts", "spec.md"))
 	plan := exactContent(t, filepath.Join(lead, "prompts", "plan.md"))
@@ -61,11 +62,10 @@ func TestTheSmokeRealmsRunWithScriptedAgentsThatWriteWhatThePromptsAsk(t *testin
 	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
 	body := "mode: unattended\ngates:\n  design: auto\nroles:\n  planner: { agent: scripted, model: none, script: " + scriptPath + " }\n  implementer: { agent: scripted, model: none, script: " + scriptPath + " }\n" +
 		"budget:\n  per_run: { tokens: 600000, turns: 80 }\n  per_day: { tokens: 1500000, turns: 200 }\nrealms:\n  dir: " + smokeRealms(t) + "\ngraphs:\n  dir: " + smokeRealms(t) + "\n"
-	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dir := treetest.Project(t)
@@ -88,6 +88,7 @@ func TestTheSmokeRealmsRunWithScriptedAgentsThatWriteWhatThePromptsAsk(t *testin
 }
 
 // The example config, with the placeholders filled, prepares with the real adapter and finds both realms.
+// serial: changes the process environment or folder.
 func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(smokeRealms(t), "factory.example.yaml"))
 	if err != nil {
@@ -115,6 +116,7 @@ func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
 // findings and how the checks ended, so a second attempt can fix a failing check; each reviewer the task, the change,
 // the findings, the checks and a person's answer to its block.
 func TestTheRealmSmokeLoopsDeclareWhatALoopIsFor(t *testing.T) {
+	t.Parallel()
 	implementer := []string{schema.SourceTask, schema.SourceOpenFindings, schema.SourceCheckResults, schema.SourceRejection}
 	reviewer := []string{schema.SourceTask, schema.SourceChange, schema.SourceOpenFindings, schema.SourceCheckResults, schema.SourceRejection}
 	for _, p := range []string{"../../testdata/smoke-realms/smoke-lead/graph.yaml", "../../testdata/realms/midgard-toy/graph.yaml"} {

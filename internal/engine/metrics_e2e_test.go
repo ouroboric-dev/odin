@@ -11,6 +11,7 @@ import (
 // major, and the loop gives up. The true veto rate is 1 of 1 reviewed attempts: the metrics must read the ledger
 // the engine writes, where a reviewer's counter and the loop's attempt drift apart.
 func TestMetricsReadTheVetoRateOfARealLoopWhereTheReviewerFirstRunsInAttempt3(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "todo") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "todo again") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
 		"    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
@@ -43,6 +44,7 @@ func usedStep(node, file string) string {
 
 // A session line carries no task id; the metrics attribute it to its task by the node's slug prefix.
 func TestMetricsAttributeTheSessionsOfARealRunToTheirTasks(t *testing.T) {
+	t.Parallel()
 	r := galleryRun(t, "unattended", usedStep("p-t001-implement", "api.txt")+usedStep("p-t002-implement", "web.txt"))
 	if out, err := Advance(context.Background(), r); err != nil {
 		t.Fatalf("Advance() = %+v, %v", out, err)

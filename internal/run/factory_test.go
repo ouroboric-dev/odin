@@ -11,6 +11,7 @@ import (
 )
 
 func TestARunRecordsTheBuildOfYggThatStartedAndResumedIt(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	realm := t.TempDir()
 	if err := os.CopyFS(realm, os.DirFS(toy(t))); err != nil {

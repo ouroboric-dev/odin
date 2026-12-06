@@ -71,6 +71,7 @@ func holdsDesign(t *testing.T, r *run.Run, p string, in *design.Input) {
 }
 
 func TestInitCommitsTheDesignInputInEachLeafOfAUIRealm(t *testing.T) {
+	t.Parallel()
 	dir, in := designFixture(t)
 	realms := uiRealms(true)
 	// The template ignores a kind of file the input holds: the copy is whole all the same.
@@ -114,6 +115,7 @@ func TestInitCommitsTheDesignInputInEachLeafOfAUIRealm(t *testing.T) {
 }
 
 func TestAResumedInitFinishesADesignCopyThatStoppedBeforeMainMoved(t *testing.T) {
+	t.Parallel()
 	dir, in := designFixture(t)
 	r := uiRun(t, dir, uiRealms(true))
 	ctx := context.Background()
@@ -134,6 +136,7 @@ func TestAResumedInitFinishesADesignCopyThatStoppedBeforeMainMoved(t *testing.T)
 // A graph that does not ask for a design input can still make a leaf of a UI realm; that leaf holds a copy of a
 // design input, so the run needs one to make it.
 func TestInitRefusesALeafOfAUIRealmInARunWithNoDesignInput(t *testing.T) {
+	t.Parallel()
 	r := uiRun(t, "", uiRealms(false))
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "repos/web") || !strings.Contains(out.Err.Error(), "--design") {

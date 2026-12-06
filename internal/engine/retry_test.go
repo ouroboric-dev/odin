@@ -24,6 +24,7 @@ func hooks(w *waits) run.Hooks {
 }
 
 func TestATransientFailureIsRetriedWithABackoffAndLeavesNoTraceInTheAttempts(t *testing.T) {
+	t.Parallel()
 	script := `steps:
   a:
     - error: the CLI crashed at start
@@ -51,6 +52,7 @@ func TestATransientFailureIsRetriedWithABackoffAndLeavesNoTraceInTheAttempts(t *
 }
 
 func TestTransientFailuresThatOutlastTheRetriesFailTheRunAndAResumeTriesAgain(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - { error: down, kind: transient }\n    - { error: down, kind: transient }\n    - { error: down, kind: transient }\n    - { error: down, kind: transient }\n    - result: { status: ok, summary: did a, output: '{\"summary\": \"done\"}' }\n"
 	w := &waits{}
 	r := startWith(t, setup{nodes: oneNode, script: script, hooks: hooks(w)})
@@ -64,6 +66,7 @@ func TestTransientFailuresThatOutlastTheRetriesFailTheRunAndAResumeTriesAgain(t 
 }
 
 func TestAnAgentFailureIsNotRetried(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - { error: tests fail }\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
 	w := &waits{}
 	r := startWith(t, setup{nodes: oneNode, script: script, hooks: hooks(w)})
@@ -74,6 +77,7 @@ func TestAnAgentFailureIsNotRetried(t *testing.T) {
 }
 
 func TestAnInfrastructureFailureStopsTheRunWithNoRetry(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - { error: podman is gone, kind: infra }\n    - result: { status: ok, output: '{\"summary\": \"done\"}' }\n"
 	w := &waits{}
 	r := startWith(t, setup{nodes: oneNode, script: script, hooks: hooks(w)})
@@ -84,6 +88,7 @@ func TestAnInfrastructureFailureStopsTheRunWithNoRetry(t *testing.T) {
 }
 
 func TestAUsedUpQuotaPausesTheRunAndAResumeStartsTheNodeAgain(t *testing.T) {
+	t.Parallel()
 	script := `steps:
   a:
     - actions: [ { write: { path: half.txt, content: "half\n" } } ]

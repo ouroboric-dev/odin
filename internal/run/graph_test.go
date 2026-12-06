@@ -32,6 +32,8 @@ func graphStore(t *testing.T, packs map[string]string) (store, cfg string) {
 	return store, writeConfig(t, t.TempDir(), scriptedRoles+fullCaps+"graphs:\n  dir: "+store+"\n")
 }
 
+// serial: changes the process environment or folder.
+// serial: changes the process environment or folder.
 func TestAGraphIsNamedAndFoundInTheGraphStore(t *testing.T) {
 	store, cfg := graphStore(t, map[string]string{"software": "software", "wrong": "other"})
 	project := treetest.Project(t, "repos/app")
@@ -73,6 +75,7 @@ func TestAGraphIsNamedAndFoundInTheGraphStore(t *testing.T) {
 }
 
 func TestAPackWithNoGraphCannotBeTheGraph(t *testing.T) {
+	t.Parallel()
 	store, cfg := graphStore(t, map[string]string{"software": "software"})
 	pack := filepath.Join(store, "software", "pack.yaml")
 	b, _ := os.ReadFile(pack)
@@ -86,6 +89,7 @@ func TestAPackWithNoGraphCannotBeTheGraph(t *testing.T) {
 }
 
 func TestRunJSONRecordsTheGraphAndAResumeRefusesOneThatChanged(t *testing.T) {
+	t.Parallel()
 	store, cfg := graphStore(t, map[string]string{"toy": "toy"})
 	project := treetest.Project(t, "repos/app")
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: "toy"})
@@ -133,6 +137,7 @@ func TestRunJSONRecordsTheGraphAndAResumeRefusesOneThatChanged(t *testing.T) {
 }
 
 func TestAResumeOfARunLedByARealmIsRefusedAndTouchesNothing(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	fake := &sandboxfake.Sandbox{}
 	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }}

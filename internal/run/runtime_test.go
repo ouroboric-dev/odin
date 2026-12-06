@@ -63,6 +63,7 @@ func apiProject() treetest.Node {
 }
 
 func TestRuntimeRealmIsLoaded(t *testing.T) {
+	t.Parallel()
 	store, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0", "helheim-go": "0.2.0"})
 	runtimeRealm(t, store, "niflheim-local", "0.1.0", "postgres", "s3")
 
@@ -143,6 +144,7 @@ func unmet(t *testing.T, what string, err error, need, realmName string) {
 }
 
 func TestNeedsWithoutAProviderStop(t *testing.T) {
+	t.Parallel()
 	store, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0", "helheim-go": "0.2.0"})
 	needing(t, store, "helheim-go", "postgres", "s3")
 	runtimeRealm(t, store, "niflheim-local", "0.1.0", "postgres")

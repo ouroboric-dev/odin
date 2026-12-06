@@ -50,6 +50,7 @@ func events(t *testing.T, r *Run) []string {
 }
 
 func TestRunnerStartsOneSandboxPerLeafAndRecordsIt(t *testing.T) {
+	t.Parallel()
 	r, fake, project, _ := startSandboxed(t)
 	defer r.Close()
 	first, err := r.Runner(ctx, "repos/app")
@@ -83,6 +84,7 @@ func TestRunnerStartsOneSandboxPerLeafAndRecordsIt(t *testing.T) {
 }
 
 func TestDownStopsWhatWasStartedAndForgetsIt(t *testing.T) {
+	t.Parallel()
 	r, fake, _, _ := startSandboxed(t)
 	defer r.Close()
 	if _, err := r.Runner(ctx, "repos/app"); err != nil {
@@ -103,6 +105,7 @@ func TestDownStopsWhatWasStartedAndForgetsIt(t *testing.T) {
 }
 
 func TestResumeStopsASandboxAKilledYggLeft(t *testing.T) {
+	t.Parallel()
 	r, fake, project, h := startSandboxed(t)
 	if _, err := r.Runner(ctx, "repos/app"); err != nil {
 		t.Fatal(err)
@@ -123,6 +126,7 @@ func TestResumeStopsASandboxAKilledYggLeft(t *testing.T) {
 // putting it in git: it was never scanned for secrets (decision 12). Commits a person made on the
 // run's branch are already in git, and stay reachable from a ref.
 func TestResumeNeverSavesUnscannedWorkToARef(t *testing.T) {
+	t.Parallel()
 	r, _, project, h := startSandboxed(t)
 	id, app := r.State.ID, r.RepoDir("repos/app")
 	l, err := r.Leaf("repos/app")
@@ -163,6 +167,7 @@ func TestResumeNeverSavesUnscannedWorkToARef(t *testing.T) {
 }
 
 func TestASandboxThatWontStartIsAnError(t *testing.T) {
+	t.Parallel()
 	r, fake, _, _ := startSandboxed(t)
 	defer r.Close()
 	fake.UpErr = &sandbox.PolicyError{Problems: []string{"devcontainer.json has initializeCommand"}}
@@ -177,6 +182,7 @@ func TestASandboxThatWontStartIsAnError(t *testing.T) {
 }
 
 func TestAScriptedOnlyRunHasNoRunner(t *testing.T) {
+	t.Parallel()
 	r := startToyRun(t, scriptedRoles+fullCaps)
 	defer r.Close()
 	if run, err := r.Runner(ctx, "repos/app"); run != nil || err != nil {

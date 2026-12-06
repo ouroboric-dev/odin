@@ -13,6 +13,7 @@ import (
 // Backlog B-036: a realm whose output is documents has no code leaves, no stack layer and no leaf recipe
 // (the Asgard realm is the first). A run of it works in a project umbrella with no leaves.
 func TestARealmWithNoLeavesNoStackAndNoRecipeRunsInAnUmbrellaWithNoLeaves(t *testing.T) {
+	t.Parallel()
 	r := startRealms(t, realmsSetup{mode: "unattended", nodes: publishNodes, script: publishScript,
 		roles:  "gates:\n  design: auto\n" + defaultRoles,
 		realms: []realmFiles{{name: "asgard", version: "0.1.0", files: map[string]string{"p.md": "Write the charter.\n"}}}})

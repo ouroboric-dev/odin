@@ -62,6 +62,7 @@ func gallery(t *testing.T, webServices string) (*Run, *sandboxfake.Sandbox) {
 }
 
 func TestEachLeafsSandboxGetsItsRealmsStackAndEgress(t *testing.T) {
+	t.Parallel()
 	r, fake := gallery(t, "")
 	for _, repo := range []string{"repos/app", "repos/api"} {
 		if _, err := r.Runner(ctx, repo); err != nil {
@@ -88,6 +89,7 @@ func TestEachLeafsSandboxGetsItsRealmsStackAndEgress(t *testing.T) {
 }
 
 func TestASandboxGetsTheServicesOfEachLeafItConsumes(t *testing.T) {
+	t.Parallel()
 	r, fake := gallery(t, "")
 	for _, repo := range []string{"repos/app", "repos/api"} {
 		if _, err := r.Runner(ctx, repo); err != nil {
@@ -121,6 +123,7 @@ func TestASandboxGetsTheServicesOfEachLeafItConsumes(t *testing.T) {
 }
 
 func TestTwoRealmsOfferingDifferentServicesOfOneNameStopTheRunBeforeASandboxStarts(t *testing.T) {
+	t.Parallel()
 	store := t.TempDir()
 	clash := "services:\n  postgres:\n    image: " + pgImage + "\n    env: { POSTGRES_DB: other }\n    ports: [5432]\n"
 	sandboxRealm(t, store, "midgard-react", "0.1.0", nodeStack, "registry.npmjs.org", clash)
@@ -138,6 +141,7 @@ func TestTwoRealmsOfferingDifferentServicesOfOneNameStopTheRunBeforeASandboxStar
 }
 
 func TestARealmThatNamesNoStackCannotProvideALeafWhenASandboxIsOn(t *testing.T) {
+	t.Parallel()
 	store := t.TempDir()
 	sandboxRealm(t, store, "midgard-react", "0.1.0", nodeStack, "registry.npmjs.org", "")
 	sandboxRealm(t, store, "helheim-go", "0.2.0", nodeStack, "proxy.golang.org", "")

@@ -7,6 +7,7 @@ import (
 )
 
 func TestOnlyASessionOfAPaidAdapterIsBilled(t *testing.T) {
+	t.Parallel()
 	u := gungnir.Usage{InTok: 100, CostUSD: 0.30, CostEstimated: true}
 	for adapter, want := range map[string]float64{"opencode": 0.30, "claude-code": 0, "scripted": 0, "a-new-adapter": 0.30} {
 		if got := billed(adapter, "openrouter/x/y", u); got.BilledUSD != want || got.CostUSD != 0.30 || got.InTok != 100 {
@@ -16,6 +17,7 @@ func TestOnlyASessionOfAPaidAdapterIsBilled(t *testing.T) {
 }
 
 func TestLocalSessionBillsNothing(t *testing.T) {
+	t.Parallel()
 	u := gungnir.Usage{InTok: 100, CostUSD: 0.30, CostEstimated: true}
 	local := billed("opencode", "local/qwen", u)
 	if local.BilledUSD != 0 || local.CostUSD != 0.30 {

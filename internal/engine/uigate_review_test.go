@@ -46,6 +46,7 @@ func pageDecisions(t *testing.T, r *run.Run, c uireview.Choices) schema.Decision
 // given at other gates holds (ruling R50). So text of the owner's that the secret scan flags is gone with the design
 // it was said of, and the run can finish.
 func TestADesignRunAgainDropsWhatWasSaidAtItsGate(t *testing.T) {
+	t.Parallel()
 	r := scannedUIRun(t, 3)
 	ctx := context.Background()
 	other := run.GateDecisions{Gate: "earlier", Decisions: schema.Decisions{Decisions: []schema.Decision{{ID: "storage-cap", Text: "Each family has 10 GB."}}}}
@@ -94,6 +95,7 @@ func TestADesignRunAgainDropsWhatWasSaidAtItsGate(t *testing.T) {
 // The page's decision ids name the design they were made on: a file of another design approves nothing. A file the
 // operator wrote under ids of her own stays good.
 func TestADecisionsFileOfAnotherDesignIsRefused(t *testing.T) {
+	t.Parallel()
 	r := uiGateRun(t, "key-points", 2)
 	ctx := context.Background()
 	old := pageDecisions(t, r, approvedChoices())
@@ -123,6 +125,7 @@ func TestADecisionsFileOfAnotherDesignIsRefused(t *testing.T) {
 // A UI gate that will be skipped decides on nothing: a spec that misses an owner decision goes to the next approval
 // point a person meets, and fails when there is none.
 func TestASkippedUIGateDoesNotTakeUncitedDecisions(t *testing.T) {
+	t.Parallel()
 	kept := []run.GateDecisions{{Gate: "earlier", Decisions: schema.Decisions{Decisions: []schema.Decision{{ID: "must-cite", Text: "Cite me."}}}}}
 	start := func(nodes string, specs ...string) *run.Run {
 		realms := galleryRealms()

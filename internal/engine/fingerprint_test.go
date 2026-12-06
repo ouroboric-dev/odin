@@ -39,6 +39,7 @@ func hexSum(b []byte) string {
 // A run uses one set of instructions (ruling R56): a prompt changed between two sessions of one process fails the
 // next session's node before that session starts, and says to start a new run.
 func TestAPromptChangedDuringTheRunFailsTheNextSessionBeforeItStarts(t *testing.T) {
+	t.Parallel()
 	script := "steps:\n  a:\n    - result: { status: ok, summary: a, output: '{\"summary\": \"a\"}' }\n" +
 		"  b:\n    - result: { status: ok, summary: b, output: '{\"summary\": \"b\"}' }\n"
 	nodes := "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }\n" +

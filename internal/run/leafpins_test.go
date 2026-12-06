@@ -36,6 +36,7 @@ func graphOnlyStoreWith(t *testing.T, nodes string) (cfg string) {
 }
 
 func TestALeafWithNoPinStopsTheRunBeforeAnythingStarts(t *testing.T) {
+	t.Parallel()
 	project := treetest.Build(t, pinned("softy", "0.1.0", map[string]treetest.Pin{"repos/api": {}}))
 	_, err := Start(ctx, Options{Project: project, Config: graphOnlyStore(t), Graph: "softy"})
 	if err == nil || !strings.Contains(err.Error(), "the leaf repos/api pins no realm") || !strings.Contains(err.Error(), "realm and realm_version in umbrella.yaml") {
@@ -47,6 +48,7 @@ func TestALeafWithNoPinStopsTheRunBeforeAnythingStarts(t *testing.T) {
 }
 
 func TestAPackThatHoldsAGraphAndARecipeServesTheLeavesThatPinNone(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := writeConfig(t, t.TempDir(), scriptedRoles+fullCaps)
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: toy(t)})
@@ -76,6 +78,7 @@ func TestAPackThatHoldsAGraphAndARecipeServesTheLeavesThatPinNone(t *testing.T) 
 // The real graph names no repo: its leaves come from the project and the plan. An unpinned leaf the project
 // already has must stop the run at Prepare, before a run folder or a session, not at init or at expansion.
 func TestAnUnpinnedLeafTheGraphDoesNotNameStopsTheRunBeforeAnythingStarts(t *testing.T) {
+	t.Parallel()
 	cfg := graphOnlyStoreWith(t, "  - { id: plan, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection, refusal], output: ygg.plan/v1 }\n  - { id: ready, kind: tasks, from: plan }\n")
 	project := treetest.Build(t, pinned("softy", "0.1.0", map[string]treetest.Pin{"repos/api": {}}))
 	_, err := Start(ctx, Options{Project: project, Config: cfg, Graph: "softy"})
@@ -88,6 +91,7 @@ func TestAnUnpinnedLeafTheGraphDoesNotNameStopsTheRunBeforeAnythingStarts(t *tes
 }
 
 func TestAPromptFileOfARealmThatIsNotLoadedIsAnError(t *testing.T) {
+	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	s, err := Prepare(ctx, Options{Project: project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: toy(t)})
 	if err != nil {
