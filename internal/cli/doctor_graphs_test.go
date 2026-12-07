@@ -330,52 +330,69 @@ func TestDoctorReportsAPromptThatNamesAnInputItsSessionDoesNotDeclare(t *testing
 
 // A role that declares the input screens and whose adapter reads no images is a warning of doctor: a run with a user
 // interface would be refused for it before the UI design. A role that does not declare them is not warned of
-// (engine.ReadsImages says which adapters read images, and has its own test).
+// (engine.ReadsImages says which adapters read images, and has its own test). The role is found where the software
+// graph holds it too, in the body of the foreach: a reviewer of the body's loop, or the loop's own role.
 func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 	t.Parallel()
-	dir, plain := project(t, "script.yaml", "")
-	store := t.TempDir()
-	pack := filepath.Join(store, "software")
-	if err := os.MkdirAll(pack, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	reviewer := func(id, role string) string {
 		return "{ id: " + id + ", role: " + role + ", prompt: p.md, input: [ui-design, screens], output: ygg.review/v1 }"
 	}
-	graph := "name: software\nversion: 0.1.0\nschema: 2\nnodes:\n" +
+	plain := "{ id: plain, role: seer, prompt: p.md, input: [ui-design], output: ygg.review/v1 }"
+	head := "name: software\nversion: 0.1.0\nschema: 2\nnodes:\n" +
 		"  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, input: [decisions, refusal], output: ygg.spec/v1 }\n" +
-		"  - { id: ui-design, kind: agent, role: planner, prompt: p.md, scratch: true, when: ui-realm, input: [spec, design_input, rejection], output: ygg.ui/v1 }\n" +
-		"  - { id: web, kind: loop, repo: repos/web, role: implementer, prompt: p.md, attempts: 1, input: [ui-design, rejection], output: ygg.implement/v1, reviewers: [ " +
-		strings.Join([]string{reviewer("blind", "blind"), "{ id: plain, role: seer, prompt: p.md, input: [ui-design], output: ygg.review/v1 }"}, ", ") + " ] }\n"
-	for name, body := range map[string]string{"pack.yaml": "name: software\nversion: 0.1.0\ngraph: graph.yaml\n", "graph.yaml": graph, "p.md": "Build.\n"} {
-		if err := os.WriteFile(filepath.Join(pack, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	b, err := os.ReadFile(plain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	roles := "roles:\n  blind: { agent: scripted, model: none, script: " + filepath.Join(t.TempDir(), "s.yaml") + " }\n" +
-		"  seer: { agent: scripted, model: opus, script: " + filepath.Join(t.TempDir(), "s.yaml") + " }\n"
-	config := filepath.Join(t.TempDir(), "factory.yaml")
-	body := strings.Replace(string(b), "roles:\n", roles, 1)
-	body += "graphs:\n  dir: " + store + "\n"
-	if err := os.WriteFile(config, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-	for _, w := range []string{"WARN  graphs: software: the role blind (model none) declares the input screens"} {
-		if !strings.Contains(out, w) {
-			t.Errorf("doctor's output lacks %q:\n%s", w, out)
-		}
-	}
-	for _, w := range []string{"role seer"} {
-		if strings.Contains(out, w) {
-			t.Errorf("doctor warns of %q, whose adapter reads images:\n%s", w, out)
-		}
-	}
-	if strings.Contains(out, "ERROR graphs") && strings.Contains(out, "software:") && !strings.Contains(out, "WARN  graphs: software") {
-		t.Errorf("the graph did not load:\n%s", out)
+		"  - { id: ui-design, kind: agent, role: planner, prompt: p.md, scratch: true, when: ui-realm, input: [spec, design_input, rejection], output: ygg.ui/v1 }\n"
+	tasks := "  - { id: plan, kind: agent, role: planner, prompt: p.md, scratch: true, input: [spec, ui-design, rejection, refusal], output: ygg.plan/v1 }\n" +
+		"  - { id: ready, kind: tasks, from: plan, back_to: plan }\n" +
+		"  - id: tasks\n    kind: foreach\n    over: tasks\n    nodes:\n"
+	for _, tc := range []struct{ name, graph string }{
+		{"a reviewer of a loop of the graph", head +
+			"  - { id: web, kind: loop, repo: repos/web, role: implementer, prompt: p.md, attempts: 1, input: [ui-design, rejection], output: ygg.implement/v1, reviewers: [ " +
+			strings.Join([]string{reviewer("blind", "blind"), plain}, ", ") + " ] }\n"},
+		{"a reviewer of a loop in the body of a foreach", head + tasks +
+			"      - { id: implement, kind: loop, realm: leaf, role: implementer, attempts: 1, input: [task, ui-design, rejection], output: ygg.implement/v1, reviewers: [ " +
+			strings.Join([]string{reviewer("blind", "blind"), plain}, ", ") + " ] }\n"},
+		{"a loop in the body of a foreach", head + tasks +
+			"      - { id: implement, kind: loop, realm: leaf, role: blind, attempts: 1, input: [task, ui-design, screens, rejection], output: ygg.implement/v1, reviewers: [ " + plain + " ] }\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := project(t, "script.yaml", "")
+			store := t.TempDir()
+			pack := filepath.Join(store, "software")
+			if err := os.MkdirAll(pack, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range map[string]string{"pack.yaml": "name: software\nversion: 0.1.0\ngraph: graph.yaml\n", "graph.yaml": tc.graph, "p.md": "Build.\n"} {
+				if err := os.WriteFile(filepath.Join(pack, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, err := os.ReadFile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			roles := "roles:\n  blind: { agent: scripted, model: none, script: " + filepath.Join(t.TempDir(), "s.yaml") + " }\n" +
+				"  seer: { agent: scripted, model: opus, script: " + filepath.Join(t.TempDir(), "s.yaml") + " }\n"
+			config = filepath.Join(t.TempDir(), "factory.yaml")
+			body := strings.Replace(string(b), "roles:\n", roles, 1)
+			body += "graphs:\n  dir: " + store + "\n"
+			if err := os.WriteFile(config, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+			for _, w := range []string{"WARN  graphs: software: the role blind (model none) declares the input screens"} {
+				if !strings.Contains(out, w) {
+					t.Errorf("doctor's output lacks %q:\n%s", w, out)
+				}
+			}
+			for _, w := range []string{"role seer"} {
+				if strings.Contains(out, w) {
+					t.Errorf("doctor warns of %q, whose adapter reads images:\n%s", w, out)
+				}
+			}
+			if strings.Contains(out, "ERROR graphs") {
+				t.Errorf("the graph did not load:\n%s", out)
+			}
+		})
 	}
 }
