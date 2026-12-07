@@ -115,6 +115,24 @@ const (
 		`"flows": [{"from": "home", "to": "gallery", "action": "Press a gallery."}], "components": [{"name": "gallery-grid", "purpose": "The galleries.", "parts": [` +
 		`{"part": "root", "state": "base", "tokens": [{"property": "gap", "tokens": ["--space-2"]}], "layout": [{"property": "display", "value": "grid"}]}, ` +
 		`{"part": "tile", "state": "hover", "tokens": [{"property": "box-shadow", "tokens": ["--shadow-card"]}], "layout": []}]}]}`
+	// The same design as the three stages of the graph write it (changes ui-design-per-screen and ui-design-quality): the
+	// outline, with a brief for each screen and the shell Odin writes around the prototypes, the recipes, and the answer
+	// of each screen's session, which Odin joins into the design. A graph whose ui-design is one session reads
+	// galleryUIDesign, and a graph with the three stages reads these.
+	galleryUIOutline = `{"title": "Gallery", "slug": "gallery", "summary": "A family sees its galleries.", ` +
+		`"shells": [{"name": "site", "header": "<nav class=\"ds-nav\" data-variant=\"left\"><a href=\"home.html\">Galleries</a></nav>"}], "screens": [` +
+		`{"id": "home", "name": "Home", "address": "/", "purpose": "Lists the galleries.", "first_read": "The galleries of the family.", "primary_action": "Open a gallery", ` +
+		`"density": "balanced", "shell": "site", "components": ["gallery-grid"]}, ` +
+		`{"id": "gallery", "name": "Gallery", "address": "/galleries/1", "purpose": "Shows a gallery.", "first_read": "The name of the gallery.", "primary_action": "", ` +
+		`"density": "spacious", "shell": "site", "components": []}], ` +
+		`"flows": [{"from": "home", "to": "gallery", "action": "Press a gallery."}], "components": [{"name": "gallery-grid", "purpose": "The galleries."}]}`
+	galleryUIRecipes = `{"components": [{"name": "gallery-grid", "purpose": "The galleries.", "parts": [` +
+		`{"part": "root", "state": "base", "tokens": [{"property": "gap", "tokens": ["--space-2"]}], "layout": [{"property": "display", "value": "grid"}]}, ` +
+		`{"part": "tile", "state": "hover", "tokens": [{"property": "box-shadow", "tokens": ["--shadow-card"]}], "layout": []}]}]}`
+	galleryUIHome = `{"id": "home", "layout": "A grid under the navigation.", "sections": [{"name": "Galleries", "content": "One tile per gallery; an empty list says so."}], ` +
+		`"base_components": ["navigation", "image"], "product_components": ["gallery-grid"], "prototype": "<main class=\"ds-page\" data-component=\"gallery-grid\"><a data-part=\"tile\" href=\"gallery.html\"><img class=\"ds-image\" src=\"placeholder.svg\" alt=\"Sample gallery\"/></a></main>"}`
+	galleryUIGallery = `{"id": "gallery", "layout": "The name above its photos.", "sections": [{"name": "Name", "content": "The name; an unknown gallery shows an error."}], ` +
+		`"base_components": ["message"], "product_components": [], "prototype": "<main class=\"ds-page\"><h1>Sample gallery</h1><p class=\"ds-message\" data-variant=\"tint\" data-tone=\"warn\">Sample message</p></main>"}`
 	galleryContract = `openapi: 3.1.0\ninfo: { title: Gallery, version: 0.1.0 }\npaths:\n  /api/galleries: {}\n`
 	galleryPlan     = `{"title": "Gallery", "slug": "gallery", "goal": "Galleries are stored, listed and shown.", "decisions": [], "risks": [], "tasks": [` +
 		`{"id": "gallery-T001", "title": "The API stores galleries", "criteria": ["A gallery can be created.", "It is listed."], ` +
@@ -122,10 +140,10 @@ const (
 		`"text": "POST /api/galleries stores a gallery with a name; GET lists them.", "contract": "` + galleryContract + `"}, ` +
 		`{"id": "gallery-T002", "title": "The web app lists them", "criteria": ["The home page lists galleries.", "An empty list says so."], ` +
 		`"named_test": "e2e/galleries.spec.ts", "layer": "repos/web", "size": "M", "depends_on": ["gallery-T001"], ` +
-		`"text": "The home page calls GET /api/galleries and lists each name.", "contract": "` + galleryContract + `"}, ` +
+		`"text": "The home page calls GET /api/galleries and lists each name.", "contract": "` + galleryContract + `"HOME_VIEW}, ` +
 		`{"id": "gallery-T003", "title": "The web app shows a gallery", "criteria": ["A gallery page shows its name.", "An unknown gallery shows an error."], ` +
 		`"named_test": "src/gallery.test.tsx", "layer": "repos/web", "size": "S", "depends_on": ["gallery-T002"], ` +
-		`"text": "A gallery page shows the name of the gallery."}]}`
+		`"text": "A gallery page shows the name of the gallery."GALLERY_VIEW}]}`
 	galleryRetro = `{"went_well": [{"category": "automated-checks", "severity": "low", "text": "Each task passed its ladder first time.", ` +
 		`"block": "implement", "evidence": ["task:gallery-T001"]}], "went_wrong": [], "suggestions": []}`
 )
@@ -141,6 +159,14 @@ const realScript = `steps:
     - result: { status: ok, summary: wrote the plan, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryPlan + `' }
   ui-design:
     - result: { status: ok, summary: designed the screens, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryUIDesign + `' }
+  ui-outline:
+    - result: { status: ok, summary: outlined the screens, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryUIOutline + `' }
+  ui-recipes:
+    - result: { status: ok, summary: wrote the recipes, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryUIRecipes + `' }
+  ui-screen-home:
+    - result: { status: ok, summary: designed the home, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryUIHome + `' }
+  ui-screen-gallery:
+    - result: { status: ok, summary: designed the gallery, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryUIGallery + `' }
   reuse-review:
     - result: { status: ok, summary: nothing to remove, usage: { in: 500, out: 50, turns: 1 }, output: '{"verdict": "Nothing to remove.", "items": []}' }
   gallery-t001-implement:
@@ -208,7 +234,17 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 			t.Errorf("the software graph's spec prompt does not offer %s %s", name, v)
 		}
 	}
-	script := strings.NewReplacer("HELHEIM_VERSION", versions["helheim-go"], "NIFLHEIM_VERSION", versions["niflheim-local"], "MIDGARD_VERSION", versions["midgard-react"]).Replace(realScript)
+	// A task lists the screens of the UI design that it builds (spec §4.2), and a screen in no task keeps the plan from
+	// being ready. So the plan names the two screens when the graph has the stage. With no stage there is no design,
+	// and a view of none is refused.
+	homeView, galleryView := "", ""
+	if g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph)); err != nil {
+		t.Fatal(err)
+	} else if g.Index("ui-design") >= 0 {
+		homeView, galleryView = `, "screens": [{"screen": "home"}]`, `, "screens": [{"screen": "gallery"}]`
+	}
+	script := strings.NewReplacer("HELHEIM_VERSION", versions["helheim-go"], "NIFLHEIM_VERSION", versions["niflheim-local"], "MIDGARD_VERSION", versions["midgard-react"],
+		"HOME_VIEW", homeView, "GALLERY_VIEW", galleryView).Replace(realScript)
 	for i := 1; i <= 3; i++ {
 		script += fmt.Sprintf(leafReviewers, i)
 	}
@@ -219,7 +255,7 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	roles := "{ agent: scripted, model: none, script: " + path + " }"
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
 	// No grader section: the graph's grade is skipped, and the retrospective reads a record with no grade (ruling R63).
-	body := "mode: key-points\nroles:\n  planner: " + roles + "\n  implementer: " + roles + "\n  reviewer: " + roles + "\n  retrospective: " + roles + "\n" +
+	body := "mode: key-points\nroles:\n  planner: " + roles + "\n  designer: " + roles + "\n  implementer: " + roles + "\n  reviewer: " + roles + "\n  retrospective: " + roles + "\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + store + "\ngraphs:\n  dir: " + graphs + "\n"
 	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
