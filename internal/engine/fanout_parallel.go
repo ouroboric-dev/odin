@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -61,7 +60,8 @@ func backoffSleep(ctx context.Context, r *run.Run) func(context.Context, time.Du
 // askScreens runs the sessions of the screens in ids that have no answer that stands, up to n.Parallel at once, in
 // the order of ids. It returns the error of the first screen, in that order, that stopped the node: the sessions
 // running when one stops finish, and no other starts.
-func askScreens(ctx context.Context, r *run.Run, n schema.Node, rec *run.FanoutRecord, ids []string) error {
+func askScreens(ctx context.Context, r *run.Run, f *fanout, ids []string) error {
+	n, rec := f.n, f.rec
 	var pending []string
 	for _, id := range ids {
 		if rec.Done[id] && keptScreen(r, sessionKey(n, id)) {
@@ -72,7 +72,7 @@ func askScreens(ctx context.Context, r *run.Run, n schema.Node, rec *run.FanoutR
 	}
 	if n.Parallel <= 1 {
 		for _, id := range pending {
-			if err := askScreen(ctx, r, n, rec, id); err != nil {
+			if err := askScreen(ctx, r, f, id); err != nil {
 				return err
 			}
 		}
@@ -104,7 +104,7 @@ launch:
 			if stopped.Load() {
 				return
 			}
-			if errs[i] = askScreen(wctx, r, n, rec, id); errs[i] != nil {
+			if errs[i] = askScreen(wctx, r, f, id); errs[i] != nil {
 				stopped.Store(true)
 			}
 		}()

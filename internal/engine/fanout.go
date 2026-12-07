@@ -19,13 +19,31 @@ import (
 // the session key <body id>-<screen id>.
 // An answer is kept as the output of its session; the node's record in run.json says which answers stand, so a
 // resume asks only the screens with none.
+//
+// An answer stands when it passed the steps of its screen (change ui-design-quality, spec §4.2), which run when the
+// answer comes and not at the join: the structure check (checkStructure), then the steps that are not built yet
+// (stepsAfterStructure). A step that refuses the answer sends the screen's session back with the reasons in the next
+// round, as one attempt of the node, and the other screens are not asked again. The join still checks the whole
+// design.
+
+// fanout is one run of a fanout node: what the sessions of its screens share.
+type fanout struct {
+	n       schema.Node
+	outline schema.UIOutline
+	recipes schema.UIRecipes
+	rec     *run.FanoutRecord // the node's record in run.json
+	// refused is, by screen id, what a step of the screen refused of the last answer of its session in this round. The
+	// record holds the same as the sentence for the next session (Why); this is for the node's failure, when the
+	// attempts are used.
+	refused map[string][]joinProblem
+}
 
 // sessionKey names the session of the body of fanout node n that designs item id.
 func sessionKey(n schema.Node, id string) string { return n.Body[0].ID + "-" + id }
 
-// runFanout runs fanout node n. A screen whose answer the join refuses is asked again alone, with the join's reason,
-// until the node's attempts are used (the node's Attempts: the sessions of one screen in one run of the node); a
-// screen that answers blocked stops the node for a person, who is named it.
+// runFanout runs fanout node n. A screen whose answer a step of the screen or the join refuses is asked again alone,
+// with the reasons, until the node's attempts are used (the node's Attempts: the sessions of one screen in one run of
+// the node); a screen that answers blocked stops the node for a person, who is named it.
 func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 	s := r.State
 	if skipped(r, n.Over) { // the outline did not run: the product has no UI realm
@@ -98,23 +116,36 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 		return err
 	}
 
+	f := &fanout{n: n, outline: outline, recipes: recipes, rec: rec, refused: map[string][]joinProblem{}}
 	for round := 1; ; round++ {
 		ids := make([]string, len(outline.Screens))
 		for i, sc := range outline.Screens {
 			ids[i] = sc.ID
 		}
-		if err := askScreens(ctx, r, n, rec, ids); err != nil {
+		if err := askScreens(ctx, r, f, ids); err != nil {
 			return err
 		}
-		var waiting []string // screens whose answer is not the outline's: they are asked again before any join
+		// A screen with no answer that stands is asked again before any join: a step refused its answer, or the answer
+		// is for another screen.
+		var refused []joinProblem
+		var other []string
 		for _, sc := range outline.Screens {
-			if !rec.Done[sc.ID] {
-				waiting = append(waiting, sc.ID)
+			if rec.Done[sc.ID] {
+				continue
 			}
+			if len(f.refused[sc.ID]) == 0 {
+				other = append(other, sc.ID)
+			}
+			refused = append(refused, f.refused[sc.ID]...)
 		}
-		var joinErr error
-		if len(waiting) == 0 {
-			var u schema.UI
+		var failed []error // why the node fails if this was its last attempt
+		if len(refused) > 0 {
+			failed = append(failed, &joinError{refused})
+		}
+		if len(other) > 0 {
+			failed = append(failed, fmt.Errorf("the answers for %s are not for the screen asked", strings.Join(other, ", ")))
+		}
+		if len(failed) == 0 { // every screen has an answer that stands
 			var parts []schema.UIScreen
 			for _, sc := range outline.Screens {
 				part, err := loadOutput[schema.UIScreen](r, sessionKey(n, sc.ID))
@@ -123,7 +154,8 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 				}
 				parts = append(parts, part)
 			}
-			if u, joinErr = joinUI(outline, recipes, parts, r.Setup.Design); joinErr == nil {
+			u, joinErr := joinUI(outline, recipes, parts, r.Setup.Design)
+			if joinErr == nil {
 				return finishFanout(r, n, u, len(parts), attempt)
 			}
 			var je *joinError
@@ -134,15 +166,15 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 				delete(rec.Done, id)
 				rec.Why[id] = joinReason(je, id)
 			}
-			waiting = je.screens()
+			failed = []error{joinErr}
 		}
 		if err := r.Save(); err != nil {
 			return err
 		}
 		if round >= n.Attempts {
-			err := joinErr
-			if err == nil {
-				err = fmt.Errorf("the answers for %s are not for the screen asked", strings.Join(waiting, ", "))
+			err := failed[0]
+			if len(failed) > 1 {
+				err = fmt.Errorf("%w; %w", failed[0], failed[1])
 			}
 			return &nodeFailure{fmt.Errorf("after %d tries: %w", round, err)}
 		}
@@ -167,16 +199,17 @@ func joinReason(je *joinError, id string) string {
 	return "The screen " + id + " cannot be joined into the design: " + strings.Join(rules, "; ") + "."
 }
 
-// askScreen runs the session that designs screen id of fanout node n, and records what came of it in rec: the answer
-// stands (Done), or it is for another screen (and is asked again), or it is blocked, which stops the node for a person
-// who is told the screen.
-func askScreen(ctx context.Context, r *run.Run, n schema.Node, rec *run.FanoutRecord, id string) error {
-	s := r.State
+// askScreen runs the session that designs screen id of the fanout f, and records what came of it in the node's
+// record: the answer stands (Done), or it is for another screen or a step of the screen refuses it (and the screen is
+// asked again, with the reasons), or it is blocked, which stops the node for a person who is told the screen.
+func askScreen(ctx context.Context, r *run.Run, f *fanout, id string) error {
+	s, n, rec := r.State, f.n, f.rec
 	key := sessionKey(n, id)
 	if _, err := outputPath(key); err != nil {
 		return &nodeFailure{err}
 	}
-	sn := n.Body[0] // the body, as the session of this screen: its id is the session's
+	delete(f.refused, id) // what was refused is of the answer before
+	sn := n.Body[0]       // the body, as the session of this screen: its id is the session's
 	sn.ID = key
 	sp, err := scratchSession(ctx, r, sn, map[string]string{extraScreen: id})
 	if err != nil {
@@ -206,9 +239,29 @@ func askScreen(ctx context.Context, r *run.Run, n schema.Node, rec *run.FanoutRe
 		return nil
 	}
 	delete(s.Reasons, key) // a person's answer to its block, used
+	// The steps of the screen, in order: the answer stands when none refuses it.
+	screen, refused := checkStructure(f.outline, f.recipes, r.Setup.Design, id, part)
+	if refused == nil {
+		if refused, err = stepsAfterStructure(ctx, r, f, screen); err != nil {
+			return err
+		}
+	}
+	if refused != nil {
+		rec.Why[id], f.refused[id] = joinReason(refused, id), refused.problems
+		return r.Save()
+	}
 	delete(rec.Why, id)
 	rec.Done[id] = true
 	return r.Save()
+}
+
+// stepsAfterStructure is where the steps of a screen that follow the structure check go (change ui-design-quality,
+// spec §4.2): the measured check, which draws the pages of screen (uipage.ScreenFiles with sharedBy) and measures
+// them, and then the review, when the body of the fanout has one. A step refuses as the structure check does: it
+// returns what is wrong with the screen, and the screen's session is asked again with it, as one attempt. Neither
+// step is built yet, so no answer is refused here.
+func stepsAfterStructure(_ context.Context, _ *run.Run, _ *fanout, _ schema.Screen) (*joinError, error) {
+	return nil, nil
 }
 
 // finishFanout keeps the joined design as the output of node n, and forgets the node's record.
