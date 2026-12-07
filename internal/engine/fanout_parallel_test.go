@@ -128,3 +128,25 @@ func TestACapStopsTheNextLaunchOnly(t *testing.T) {
 		t.Errorf("the node's record = %+v; the two answers that came stand, the third screen has none", rec)
 	}
 }
+
+// The structure check of a screen runs in its session's turn, under the lock of the sessions that run together: a
+// screen it refuses is asked again alone in the next round, and the answers of the others stand.
+func TestAParallelFanoutAsksARefusedScreenAgainAlone(t *testing.T) {
+	t.Parallel()
+	bad := scriptedBad(t, "viewer")
+	nodes := strings.Replace(fanoutNodes(), "parallel: 1", "parallel: 3", 1)
+	r, _, _ := fanoutRun(t, nodes, withScript("viewer", bad, goodPart(t, "viewer")))
+	r.Setup.Agents["planner"] = newTogether(r.Setup.Agents["planner"], 3)
+	advanceDone(t, r)
+	for id, want := range map[string]int{"home": 1, "viewer": 2, "login": 1} {
+		if got := r.State.Attempts["ui-screen-"+id]; got != want {
+			t.Errorf("sessions of %s = %d, want %d: only the refused screen is asked again", id, got, want)
+		}
+	}
+	if again := promptOf(t, r, "ui-screen-viewer-2"); !strings.Contains(again, joinRefusal(t, "viewer", bad)) {
+		t.Errorf("the second prompt of the viewer lacks the reasons:\n%s", again)
+	}
+	if got, err := loadOutput[schema.UI](r, "ui-design"); err != nil || len(got.Screens) != 3 {
+		t.Errorf("the output of ui-design = %+v, %v; want the three screens joined", got, err)
+	}
+}

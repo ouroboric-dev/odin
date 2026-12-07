@@ -63,7 +63,12 @@ func contextOf(in *design.Input, screens []string) schema.PrototypeContext {
 // names a shell the design does not list, and a page that shows a mark the company does not have. Every problem is
 // listed, as a *schema.ValidationError, which goes back to the session that wrote the design.
 func Check(u schema.UI, in *design.Input) error {
-	_, _, _, problems := read(u, in)
+	_, err := read(u, in)
+	return err
+}
+
+// refusal is problems as the error of a design that is refused, or nil when there is none.
+func refusal(problems []string) error {
 	if len(problems) == 0 {
 		return nil
 	}
@@ -80,19 +85,21 @@ func StatePage(screen, state string) string { return screen + "." + state + ".ht
 // the logo of each mode, the mark of each mode when the company has one, and the placeholder picture. A page holds the
 // shell of its screen around the prototype, and a state's page holds its screen's. It refuses what Check refuses.
 func Files(u schema.UI, in *design.Input) ([]File, error) {
-	if err := Check(u, in); err != nil {
+	out, err := read(u, in)
+	if err != nil {
 		return nil, err
 	}
-	bodies, states, frames, _ := read(u, in)
-	var out []File
-	for i, s := range u.Screens {
-		f := frames[s.Shell] // the zero frame for a screen that names no shell: nothing around the prototype
-		out = append(out, File{s.ID + ".html", page(s.Name, f.around(s.ID, bodies[i]))})
-		for j, st := range s.States {
-			out = append(out, File{StatePage(s.ID, st.ID), page(s.Name, f.around(s.ID, states[i][j]))})
-		}
+	beside, err := loaded(u.Components, in)
+	if err != nil {
+		return nil, err
 	}
-	out = append(out, File{"recipes.css", recipes(u)}, File{"placeholder.svg", []byte(placeholder)})
+	return append(out, beside...), nil
+}
+
+// loaded is what the pages of a design with the recipes components load, beside them in their folder: recipes.css and
+// the placeholder picture, which Odin writes, and the files of in.
+func loaded(components []schema.Recipe, in *design.Input) ([]File, error) {
+	out := []File{{"recipes.css", recipes(components)}, {"placeholder.svg", []byte(placeholder)}}
 	names := []string{"tokens.css", "fonts.css", logo, schema.DarkImage(logo)}
 	for _, name := range []string{mark, schema.DarkImage(mark)} { // a company may have no mark
 		if _, ok := in.File(name); ok {
@@ -123,16 +130,41 @@ func Files(u schema.UI, in *design.Input) ([]File, error) {
 	return append(out, File{"components.css", ref}), nil
 }
 
-// read checks u and returns the main of each screen's prototype and of each of its states' prototypes, as Odin writes
-// them, the frame of each shell by its name, and the problems found.
-func read(u schema.UI, in *design.Input) ([]string, [][]string, map[string]frame, []string) {
+// read checks u and returns the pages of its screens, in their order, each screen's before its states': what is
+// common to the screens once (recipeProblems, newReader), then each screen as it is read alone (reader.screen). The
+// error is the one of Check.
+func read(u schema.UI, in *design.Input) ([]File, error) {
+	problems := recipeProblems(u.Components, in)
+	sh := Shared{Shells: u.Shells, Components: u.Components}
+	for _, s := range u.Screens {
+		sh.Screens = append(sh.Screens, s.ID)
+	}
+	rd := newReader(in, sh) // what the design input lists is read once, for every screen
+	problems = append(problems, rd.shellProblems...)
+	var pages []File
+	for i, s := range u.Screens {
+		mine, found := rd.screen(s)
+		pages = append(pages, mine...)
+		for _, p := range found {
+			problems = append(problems, fmt.Sprintf("/screens/%d%s", i, p))
+		}
+	}
+	if err := refusal(problems); err != nil {
+		return nil, err
+	}
+	return pages, nil
+}
+
+// recipeProblems lists what is wrong with the recipes components for the design input in: a token in's tokens.css does
+// not set, and a layout value that would take the rules after it with it. Each starts with its place, /components/<n>.
+func recipeProblems(components []schema.Recipe, in *design.Input) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	tokens := map[string]bool{}
 	for _, t := range Tokens(in) {
 		tokens[t] = true
 	}
-	for i, c := range u.Components {
+	for i, c := range components {
 		for j, p := range c.Parts {
 			for k, s := range p.Tokens {
 				for _, t := range s.Tokens {
@@ -150,46 +182,7 @@ func read(u schema.UI, in *design.Input) ([]string, [][]string, map[string]frame
 			}
 		}
 	}
-	bodies, states := make([]string, len(u.Screens)), make([][]string, len(u.Screens))
-	var ids []string
-	for _, s := range u.Screens {
-		ids = append(ids, s.ID)
-	}
-	partNames := map[string][]string{} // a product component's parts
-	for _, c := range u.Components {
-		partNames[c.Name] = []string{}
-		for _, p := range c.Parts {
-			partNames[c.Name] = append(partNames[c.Name], p.Part)
-		}
-	}
-	base := contextOf(in, ids) // what the design input lists is read once, for every screen
-	frames, shellProblems := readShells(u.Shells, ids, in)
-	problems = append(problems, shellProblems...)
-	for i, s := range u.Screens {
-		if _, ok := frames[s.Shell]; s.Shell != "" && !ok {
-			add("/screens/%d/shell: the screen %s names the shell %s, which the design's shells do not list", i, s.ID, s.Shell)
-		}
-		ctx := base
-		ctx.Parts, ctx.ProductComponents = partNames, s.ProductComponents
-		r := schema.CheckPrototype(s.Prototype, ctx)
-		bodies[i] = r.Body
-		for _, p := range append(r.Problems, logoProblems(r.Body, in)...) {
-			add("/screens/%d/prototype: %s", i, p)
-		}
-		for _, name := range s.ProductComponents {
-			if !slices.Contains(r.Shown, name) {
-				add("/screens/%d/prototype: the page does not show %s, which the screen lists in product_components", i, name)
-			}
-		}
-		for j, st := range s.States {
-			sr := schema.CheckPrototype(st.Prototype, ctx)
-			for _, p := range append(sr.Problems, logoProblems(sr.Body, in)...) {
-				add("/screens/%d/states/%d/prototype: %s", i, j, p)
-			}
-			states[i] = append(states[i], sr.Body)
-		}
-	}
-	return bodies, states, frames, problems
+	return problems
 }
 
 // paired reports whether every bracket of s closes one opened before it, and every one opened is closed.
@@ -261,10 +254,10 @@ var pseudo = map[string][]string{
 
 // recipes is the stylesheet of the design's own components: one rule for each part and state, from its tokens and its
 // layout. Every value is a token or a value the contract's schema and Check allow.
-func recipes(u schema.UI) []byte {
+func recipes(components []schema.Recipe) []byte {
 	var b strings.Builder
 	b.WriteString(pageStyles)
-	for _, c := range u.Components {
+	for _, c := range components {
 		for _, p := range c.Parts {
 			at := `[data-component="` + c.Name + `"]`
 			if p.Part != "root" {

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,6 +206,137 @@ func TestOneFailingScreenIsAskedAgainAlone(t *testing.T) {
 	}
 	if _, err := loadOutput[schema.UI](r, "ui-design"); err != nil {
 		t.Errorf("the output of ui-design: %v", err)
+	}
+}
+
+// joinRefusal is what the join says of the screen id when its answer is bad and every other answer is good: the
+// sentence its next session is given.
+func joinRefusal(t *testing.T, id string, bad schema.UIScreen) string {
+	t.Helper()
+	outline, recipes, parts := joinParts()
+	parts[slices.IndexFunc(parts, func(p schema.UIScreen) bool { return p.ID == id })] = bad
+	_, err := joinUI(outline, recipes, parts, joinInput(t))
+	var je *joinError
+	if !errors.As(err, &je) || !slices.Equal(je.screens(), []string{id}) {
+		t.Fatalf("joinUI() = %v, want it to refuse the screen %s alone", err, id)
+	}
+	return joinReason(je, id)
+}
+
+// screenSessions lists the screen sessions that finished, in the order of the ledger.
+func screenSessions(t *testing.T, r *run.Run) []string {
+	t.Helper()
+	return slices.DeleteFunc(ledgerNodes(t, r, gungnir.EventNodeFinished), func(n string) bool { return !strings.HasPrefix(n, "ui-screen-") })
+}
+
+// The structure check of a screen runs when its answer comes (change ui-design-quality, spec §4.2: the first step of
+// a screen), not at the join. Here the sign-in screen first answers for another screen, so no join can run after the
+// first round: the viewer, whose prototype the design input refuses, is asked again in the second round all the
+// same, with the reasons the join gave before. A join would have asked it one round later.
+func TestAScreenThePrototypeCheckRefusesIsAskedAgainBeforeTheJoin(t *testing.T) {
+	t.Parallel()
+	bad := scriptedBad(t, "viewer")
+	other := goodPart(t, "login")
+	other.ID = "home"
+	screens := withScript("viewer", bad, goodPart(t, "viewer"))
+	screens["login"] = []schema.UIScreen{other, goodPart(t, "login")}
+	r, _, _ := fanoutRun(t, fanoutNodes(), screens)
+	advanceDone(t, r)
+	if got, want := screenSessions(t, r), []string{"ui-screen-home", "ui-screen-viewer", "ui-screen-login", "ui-screen-viewer", "ui-screen-login"}; !slices.Equal(got, want) {
+		t.Errorf("screen sessions = %v, want %v: the viewer is asked again in the second round, before any join", got, want)
+	}
+	for id, want := range map[string]int{"home": 1, "viewer": 2, "login": 2} {
+		if got := r.State.Attempts["ui-screen-"+id]; got != want {
+			t.Errorf("sessions of %s = %d, want %d: a screen whose answer stands is not asked again", id, got, want)
+		}
+	}
+	again := promptOf(t, r, "ui-screen-viewer-2")
+	for _, want := range []string{"## Your answer could not be used", joinRefusal(t, "viewer", bad), "/screens/1/prototype: ", "script"} {
+		if !strings.Contains(again, want) {
+			t.Errorf("the second prompt of the viewer lacks %q:\n%s", want, again)
+		}
+	}
+	for _, stem := range []string{"ui-screen-home-1", "ui-screen-viewer-1", "ui-screen-login-1", "ui-screen-login-2"} {
+		if strings.Contains(promptOf(t, r, stem), "/screens/1/prototype") {
+			t.Errorf("the prompt %s holds the reasons of the viewer", stem)
+		}
+	}
+	got, err := loadOutput[schema.UI](r, "ui-design")
+	if err != nil || len(got.Screens) != 3 || got.Screens[1].Prototype != goodPart(t, "viewer").Prototype {
+		t.Errorf("the output of ui-design = %+v, %v; want the three screens joined, with the viewer's second answer", got, err)
+	}
+}
+
+// The join still checks the whole design, and what it refuses of a screen still sends that screen back alone. An
+// answer kept as accepted is not read again when it comes, so the join is where a bad one is found: here the
+// viewer's, kept by an earlier process of the run.
+func TestAKeptAnswerTheJoinRefusesIsAskedAgainAlone(t *testing.T) {
+	t.Parallel()
+	bad := scriptedBad(t, "viewer")
+	r, outline, recipes := fanoutRun(t, fanoutNodes(), map[string][]schema.UIScreen{"viewer": {goodPart(t, "viewer")}})
+	keepKept(t, r, "spec", schema.ContractSpec, json.RawMessage(strings.ReplaceAll(strings.Trim(uiSpec(t), "'"), "''", "'")))
+	keepKept(t, r, "ui-outline", schema.ContractUIOutline, outline)
+	keepKept(t, r, "ui-recipes", schema.ContractUIRecipes, recipes)
+	keepKept(t, r, "ui-screen-home", schema.ContractUIScreen, goodPart(t, "home"))
+	keepKept(t, r, "ui-screen-viewer", schema.ContractUIScreen, bad)
+	keepKept(t, r, "ui-screen-login", schema.ContractUIScreen, goodPart(t, "login"))
+	r.State.Fanouts = map[string]*run.FanoutRecord{"ui-design": {Basis: r.State.Outputs["ui-outline"].SHA256 + "+" + r.State.Outputs["ui-recipes"].SHA256,
+		Done: map[string]bool{"home": true, "viewer": true, "login": true}}}
+	r.State.Position = slices.IndexFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == "ui-design" })
+	advanceDone(t, r)
+	if got, want := screenSessions(t, r), []string{"ui-screen-viewer"}; !slices.Equal(got, want) {
+		t.Errorf("screen sessions = %v, want %v: the join refuses the viewer's kept answer, and only the viewer is asked", got, want)
+	}
+	if again := promptOf(t, r, "ui-screen-viewer-1"); !strings.Contains(again, "## Your answer could not be used") || !strings.Contains(again, joinRefusal(t, "viewer", bad)) {
+		t.Errorf("the viewer's session was not given the join's reasons:\n%s", again)
+	}
+	if got, err := loadOutput[schema.UI](r, "ui-design"); err != nil || len(got.Screens) != 3 {
+		t.Errorf("the output of ui-design = %+v, %v; want the three screens joined", got, err)
+	}
+}
+
+// A screen whose answer is refused on the node's last attempt fails the node, and the failure says what the join
+// said before: the screen and the rules its answer breaks.
+func TestAScreenRefusedOnTheLastAttemptFailsTheNodeWithTheRules(t *testing.T) {
+	t.Parallel()
+	bad := scriptedBad(t, "viewer")
+	r, _, _ := fanoutRun(t, fanoutNodes(), withScript("viewer", bad, bad, bad))
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusFailed {
+		t.Fatalf("Advance() = %+v, %v; want the run failed", out, err)
+	}
+	for _, want := range []string{"after 3 tries: the parts of the UI design do not join: screen viewer: /screens/1/prototype: ", "script"} {
+		if !strings.Contains(out.Err.Error(), want) {
+			t.Errorf("the run failed with %q, want it to say %q", out.Err, want)
+		}
+	}
+	rec := r.State.Fanouts["ui-design"]
+	if rec == nil || rec.Done["viewer"] || rec.Why["viewer"] != joinRefusal(t, "viewer", bad) || !rec.Done["home"] || !rec.Done["login"] {
+		t.Errorf("the fanout record = %+v, want the viewer not done with the reasons for its next session, and the others done", rec)
+	}
+}
+
+// The failure names every screen with no answer that stands: the one a step refused, with the rules, and the one
+// whose answer is for another screen.
+func TestTheFailureOfTheNodeNamesARefusedScreenAndOneThatAnsweredForAnother(t *testing.T) {
+	t.Parallel()
+	bad := scriptedBad(t, "viewer")
+	other := goodPart(t, "login")
+	other.ID = "home"
+	screens := withScript("viewer", bad, bad, bad)
+	screens["login"] = []schema.UIScreen{other, other, other}
+	r, _, _ := fanoutRun(t, fanoutNodes(), screens)
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusFailed {
+		t.Fatalf("Advance() = %+v, %v; want the run failed", out, err)
+	}
+	for _, want := range []string{"after 3 tries: the parts of the UI design do not join: screen viewer: /screens/1/prototype: ", "; the answers for login are not for the screen asked"} {
+		if !strings.Contains(out.Err.Error(), want) {
+			t.Errorf("the run failed with %q, want it to say %q", out.Err, want)
+		}
+	}
+	if strings.Contains(out.Err.Error(), "\n") {
+		t.Errorf("the failure is not one line: %q", out.Err)
 	}
 }
 
