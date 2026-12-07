@@ -47,7 +47,9 @@ func ReadsImages(role schema.Role) bool {
 	return false
 }
 
-// ScreenRoles lists the roles of g whose sessions declare the input screens, each once, in the graph's order.
+// ScreenRoles lists the roles of g whose sessions declare the input screens, each once, in the graph's order. It reads
+// every node of the graph (schema.Graph.All), so the loop in the body of a foreach and its reviewers too: the software
+// graph declares screens only there.
 func ScreenRoles(g *schema.Graph) []string {
 	var roles []string
 	add := func(role string, input []string) {
@@ -55,7 +57,7 @@ func ScreenRoles(g *schema.Graph) []string {
 			roles = append(roles, role)
 		}
 	}
-	for _, n := range g.Nodes {
+	for _, n := range g.All() {
 		add(n.Role, n.Input)
 		for _, rv := range n.Reviewers {
 			add(rv.Role, rv.Input)
