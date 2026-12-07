@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,21 +21,41 @@ import (
 
 // The exit criterion of Phase 5b, with scripted agents: the real graph pack software (Voluspa) and the real
 // realms midgard-react and helheim-go build a product from a brief, end to end, through Odin's real code: the
-// graph and prompts of the graph pack, the templates and leaf recipes of the realms. Only two things are not
-// the realms': the agents, which answer from a script, and the check ladder's commands, which are replaced by
+// graph and prompts of the graph pack, the templates and leaf recipes of the realms. Only three things are not
+// the realms': the agents, which answer from a script; the check ladder's commands, which are replaced by
 // plain ones because the ladder's tools live in the stack images (the ladder runs on a real engine, v0-H14
-// and v0-H15). The test needs voluspa and the realms beside odin, as they are in the yggdrasil umbrella; it
-// skips without them.
+// and v0-H15); and the container engine, which stubEngine plays, because the graph draws each screen's prototype
+// pages and the web realm photographs a task's screens in a sandbox only. The two commands that do it keep the
+// names the realm gives them, and the stub engine's image holds a program for each (sandboxTools). The test needs
+// voluspa and the realms beside odin, as they are in the yggdrasil umbrella; it skips without them.
 
 // realRealm copies the realm repo at src into store/name, leaving out git, packages and build output, and
-// swaps the ladder's scripts for commands any machine runs.
+// swaps the ladder's scripts for commands any machine runs, but for the two that write files for Odin.
 func realRealm(t *testing.T, store, name string) {
 	t.Helper()
 	dst := copyBesideOdin(t, store, name)
 	pack := filepath.Join(dst, "pack.yaml")
 	b, _ := os.ReadFile(pack)
-	plain := regexp.MustCompile(`\[/opt/ygg/checks/accept-e2e\.sh\]`).ReplaceAllString(string(b), "[test, -f, umbrella.yaml]")
-	plain = regexp.MustCompile(`\[/opt/ygg/checks/[a-z0-9-]+\.sh\]`).ReplaceAllString(plain, "[test, -f, AGENTS.md]")
+	p, err := schema.LoadPack(dst)
+	if err != nil {
+		t.Fatalf("the realm %s does not load: %v", name, err)
+	}
+	// The commands that write files for Odin stay the realm's: no plain command draws a page or photographs a
+	// screen, so the stub engine's image holds a program for each (sandboxTools).
+	kept := map[string]bool{}
+	if p.Leaf != nil {
+		kept[p.Leaf.Captures], kept[p.Leaf.Renders] = true, true
+	}
+	plain := regexp.MustCompile(`(?m)^  ([a-z0-9-]+): \[/opt/ygg/checks/[a-z0-9-]+\.sh\]$`).ReplaceAllStringFunc(string(b), func(line string) string {
+		check, command, _ := strings.Cut(line, ": ")
+		switch {
+		case kept[strings.TrimSpace(check)]:
+			return line
+		case command == "[/opt/ygg/checks/accept-e2e.sh]":
+			return check + ": [test, -f, umbrella.yaml]"
+		}
+		return check + ": [test, -f, AGENTS.md]"
+	})
 	if plain == string(b) {
 		t.Fatalf("%s: no check to replace", pack)
 	}
@@ -148,7 +171,10 @@ const (
 		`"block": "implement", "evidence": ["task:gallery-T001"]}], "went_wrong": [], "suggestions": []}`
 )
 
-const realScript = `steps:
+// The script says that it reads images: the two reviewers that declare screens are given the pictures of a task's
+// views, and a session of an adapter that reads none does not start.
+const realScript = `images: true
+steps:
   design:
     - result: { status: ok, summary: wrote the design, usage: { in: 1000, out: 100, turns: 2 }, output: '` + galleryDesign + `' }
   spec:
@@ -204,11 +230,73 @@ func declareUI(t *testing.T, dir string) {
 	}
 }
 
+// sandboxTools writes into the stub engine's image the two programs of the web realm that write files for Odin, at
+// the paths its pack gives them, when the pack names them. Each stands for the realm's: it reads its job as the
+// realm's does, and writes the same small picture for every file Odin asked for.
+//
+// The draw command (leaf.renders) reads the job in YGG_RENDER: it finds the rules and each page in its folder, writes
+// the picture of each draw into YGG_RENDER_OUT, and a measure.json that names each draw, its page, and no finding. The
+// capture rung (leaf.captures) reads the task's views in YGG_SCREENS: it finds the prototype page of each view in the
+// leaf's input folder, and writes into YGG_CAPTURES the built and the prototype picture of each view, in each mode,
+// at each width. A task with no screen gives it no view, and it writes nothing.
+func sandboxTools(t *testing.T, log, realm string) {
+	t.Helper()
+	p, err := schema.LoadPack(realm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	picture := filepath.Join(t.TempDir(), "picture.png")
+	if err := os.WriteFile(picture, b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if argv := p.Checks[p.Leaf.Renders]; len(argv) == 1 {
+		stubTool(t, log, argv[0], `set -e
+test -f rules.js
+mkdir -p "$YGG_RENDER_OUT"
+out="$YGG_RENDER_OUT/measure.json"
+printf '{"browser":"none: the stub engine draws nothing","draws":[' > "$out"
+sep=
+for draw in $(printf '%s' "$YGG_RENDER" | grep -o '"page":"[^"]*","name":"[^"]*"'); do
+  page=${draw#'"page":"'}; page=${page%%'"'*}
+  name=${draw##*'"name":"'}; name=${name%'"'}
+  test -f "pages/$page"
+  cp `+picture+` "$YGG_RENDER_OUT/$name"
+  printf '%s{"name":"%s","target":"%s","findings":[]}' "$sep" "$name" "$page" >> "$out"
+  sep=,
+done
+printf ']}\n' >> "$out"
+`)
+	}
+	if argv := p.Checks[p.Leaf.Captures]; len(argv) == 1 {
+		stubTool(t, log, argv[0], `set -e
+test -f AGENTS.md
+[ -n "${YGG_SCREENS-}" ] || exit 0
+mkdir -p "$YGG_CAPTURES"
+for view in $(printf '%s' "$YGG_SCREENS" | grep -o '"id":"[^"]*"\(,"state":"[^"]*"\)\{0,1\},"address":"[^"]*","prototype":"[^"]*"'); do
+  id=${view#'"id":"'}; id=${id%%'"'*}
+  state=_
+  case "$view" in *'"state":"'*) state=${view#*'"state":"'}; state=${state%%'"'*} ;; esac
+  page=${view##*'"prototype":"'}; page=${page%'"'}
+  test -f ".ygg-inputs/ui-design/ui/$page"
+  for mode in light dark; do for width in 390 820 1280; do for side in built prototype; do
+    cp `+picture+` "$YGG_CAPTURES/$id.$state.$mode.$width.$side.png"
+  done; done; done
+done
+`)
+	}
+}
+
+// serial: the stub engine is first on PATH, which is the process's.
 func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
-	t.Parallel()
+	engine := stubEngine(t)
 	store := t.TempDir()
 	realRealm(t, store, "midgard-react")
 	declareUI(t, filepath.Join(store, "midgard-react"))
+	sandboxTools(t, engine, filepath.Join(store, "midgard-react"))
 	realRealm(t, store, "helheim-go")
 	copyBesideOdin(t, store, "niflheim-local")          // the runtime realm: it has no check to replace
 	graphs := copyBesideOdin(t, t.TempDir(), "voluspa") // the graph pack's repo: graphs.dir holds software
@@ -255,8 +343,10 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	roles := "{ agent: scripted, model: none, script: " + path + " }"
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
 	// No grader section: the graph's grade is skipped, and the retrospective reads a record with no grade (ruling R63).
+	// The sandbox section names no real engine: the stub engine plays the sandboxes, so the run draws the screens'
+	// prototype pages and photographs a task's screens as the graph and the web realm ask.
 	body := "mode: key-points\nroles:\n  planner: " + roles + "\n  designer: " + roles + "\n  implementer: " + roles + "\n  reviewer: " + roles + "\n  retrospective: " + roles + "\n" +
-		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + store + "\ngraphs:\n  dir: " + graphs + "\n"
+		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + store + "\ngraphs:\n  dir: " + graphs + "\n" + sandboxExtra
 	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -335,9 +425,51 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 			t.Error("the UI design is left in the web leaf")
 		}
 	}
+	// What the web realm's two commands wrote in the stub engine's sandboxes, Odin read back and kept, when the graph
+	// and the realm ask for it: the drawing of each screen passed the measured check with its three pictures, and the
+	// twelve pictures of each web task's one view reached the two reviewers that declare screens, and not the third.
+	web, err := schema.LoadPack(filepath.Join(store, "midgard-react"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, _ := os.ReadFile(filepath.Join(run.Dir(dir, id), "ledger.jsonl"))
+	if i := g.Index("ui-design"); i >= 0 && g.Nodes[i].Kind == schema.KindFanout && web.Leaf.Renders != "" {
+		// Each screen is looked for by its own node, not by a count of the run's drawings: a drawing that is no
+		// screen's, a shell drawn alone, writes the same result.
+		for _, screen := range []string{"home", "gallery"} {
+			if m, _ := filepath.Glob(filepath.Join(run.Dir(dir, id), "renders", "ui-screen-"+screen, "1", screen+".*.png")); len(m) != 3 {
+				t.Errorf("the drawing of the screen %s kept %q, want its 3 pictures", screen, m)
+			}
+			passed := `"ygg.node.id":"ui-screen-` + screen + `","event":"check_result","ygg.attempt":1,"ygg.result":"` + web.Leaf.Renders + `: kept 3 pictures, passed"`
+			if n := strings.Count(string(events), passed); n != 1 {
+				t.Errorf("the drawing of the screen %s passed the measured check %d time(s), want once", screen, n)
+			}
+		}
+	}
+	if g.Index("ui-design") >= 0 && web.Leaf.Captures != "" {
+		if n := strings.Count(string(events), `"ygg.result":"`+web.Leaf.Captures+`: kept 12 pictures"`); n != 2 {
+			t.Errorf("%d capture(s) kept 12 pictures, want the 2 web tasks'", n)
+		}
+		for stem, want := range map[string]int{"gallery-t002-implement-spec-compliance-1": 12, "gallery-t002-implement-quality-1": 12,
+			"gallery-t003-implement-quality-1": 12, "gallery-t002-implement-simplicity-1": 0, "gallery-t001-implement-quality-1": 0} {
+			var session struct{ Images []string }
+			if b, err := os.ReadFile(filepath.Join(run.Dir(dir, id), "transcripts", stem+".json")); err != nil || json.Unmarshal(b, &session) != nil {
+				t.Errorf("transcript %s: %v", stem, err)
+			} else if len(session.Images) != want {
+				t.Errorf("the session %s was given %d picture(s), want %d", stem, len(session.Images), want)
+			}
+		}
+	}
 	st, err := run.LoadState(run.Dir(dir, id))
 	if err != nil || st.Status != run.StatusDone {
 		t.Fatalf("run.json: %+v, %v", st, err)
+	}
+	if len(st.Sandboxes) != 0 {
+		t.Errorf("the run is done and %d sandbox(es) are recorded as up: %v", len(st.Sandboxes), st.Sandboxes)
 	}
 	if _, ok := st.Realms["niflheim-local"]; !ok {
 		t.Errorf("run.json records the realms %v, want niflheim-local among them", st.Realms)

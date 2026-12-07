@@ -18,6 +18,21 @@ const sandboxExtra = "sandbox:\n  engine: unix:///run/ygg-test.sock\n"
 // stubEngine puts a podman and a devcontainer that log their calls first on PATH. The engine tools get
 // none of the test's variables but PATH and the folders, so what they answer is in files beside them,
 // which stubSays writes: rootless and left.
+//
+// The two also play a sandbox, with no container (the real driver starts one with devcontainer up and runs
+// commands in it with podman exec). devcontainer up makes a box: a folder beside the stubs that holds the host's
+// folder of the leaf, the folder the leaf has in the sandbox, and a tmp folder for the sandbox's /tmp. It makes
+// the leaf's folder when there is none yet, as compose does for the folder a sandbox mounts. podman exec runs a
+// command in the box's leaf on the host, and only a command it knows:
+//
+//   - test, as it is: the plain commands that stand for a realm's checks;
+//   - a program of the stub's image, which stubTool writes: the name is the path the realm's pack gives;
+//   - the driver's own commands, which do nothing here: the firewall's ready file, the emptied HOME, the killed
+//     processes, the proof that the network is closed (it ends as if nothing was reached), the secret scan
+//     (it finds nothing) and the removal of a typed check's last result (no command here writes one);
+//   - the bounded read of a file a check left, with a path under /tmp taken from the box's tmp folder.
+//
+// Any other command ends with 127, as a program that the image lacks.
 func stubEngine(t *testing.T) (log string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -52,12 +67,88 @@ case "$1" in
       [ "$prev" = -t ] && case "$a" in localhost/ygg-stack-*) touch "$d/built-$(echo "$a" | tr '/:' '__')" ;; esac
       prev=$a
     done ;;
+  exec)
+    shift
+    [ "$1" = -i ] || exit 0 # the driver's own: the firewall's ready file, the emptied HOME, the killed processes
+    shift
+    w=
+    while :; do
+      case "$1" in
+        -w) w=$2; shift 2 ;;
+        -e) shift 2 ;;
+        *) break ;;
+      esac
+    done
+    box="$d/box/$1"
+    shift
+    [ -f "$box/leaf" ] || { echo "the stub engine has no container of that name" >&2; exit 125; }
+    top=$(cat "$box/workdir")
+    cd "$(cat "$box/leaf")${w#"$top"}" || exit 126
+    # A path under /tmp is the box's: the folder a command writes its files to, and each file read back from it.
+    for v in YGG_RENDER_OUT YGG_CAPTURES; do
+      eval "x=\${$v-}"
+      case "$x" in /tmp/*) eval "$v=\$box\$x" ;; esac
+    done
+    n=$#
+    while [ "$n" -gt 0 ]; do
+      a=$1; shift
+      case "$a" in /tmp/*) a="$box$a" ;; esac
+      set -- "$@" "$a"
+      n=$((n - 1))
+    done
+    case "$1" in
+      test) exec "$@" ;;
+      # The proof that the network is closed: nothing was reached.
+      timeout) case "$*" in *" bash -c exec 3<>/dev/tcp/"*) exit 1 ;; esac ;;
+      # The removal of a typed check's last result: no command here writes one.
+      rm) [ "$*" = "rm -f -- $box/tmp/ygg-check-result.json" ] && exit 0 ;;
+      # The secret scan: it finds nothing.
+      /bin/bash) case "$3" in *gitleaks*) cat > /dev/null; exit 0 ;; esac ;;
+      # The bounded read of a file a check left.
+      sh) case "$2 $3" in "-c "*"exec head -c"*) exec "$@" ;; esac ;;
+      /*) if [ -x "$d/image$1" ]; then tool="$d/image$1"; shift; exec "$tool" "$@"; fi ;;
+    esac
+    echo "the stub engine's image has no $1" >&2
+    exit 127 ;;
 esac
 exit 0
 `)
-	write("devcontainer", "echo 0.89.0\n")
+	write("devcontainer", `d=$(dirname "$0")
+[ "$1" = up ] || { echo 0.89.0; exit 0; }
+echo "devcontainer $*" >> "$d/calls.log"
+leaf=; config=; prev=
+for a in "$@"; do
+  case "$prev" in
+    --workspace-folder) leaf=$a ;;
+    --config) config=$a ;;
+  esac
+  prev=$a
+done
+mkdir -p "$d/box"
+n=1
+while ! mkdir "$d/box/box$n" 2>/dev/null; do n=$((n + 1)); done
+box="$d/box/box$n"
+mkdir "$box/tmp"
+mkdir -p "$leaf" # compose makes the source folder of a bind mount that is not there yet
+printf '%s\n' "$leaf" > "$box/leaf"
+sed -n 's/.*"workspaceFolder": *"\([^"]*\)".*/\1/p' "$config" > "$box/workdir"
+echo "{\"outcome\":\"success\",\"containerId\":\"box$n\"}"
+`)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	return log
+}
+
+// stubTool writes a program of the stub engine's image, whose log is log: the shell script body, which podman exec
+// runs when a command's program is path, in the folder of the leaf, with the variables the command was given.
+func stubTool(t *testing.T, log, path, body string) {
+	t.Helper()
+	p := filepath.Join(filepath.Dir(log), "image", filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // stubSays sets what the stub engine whose log is log answers for name.
