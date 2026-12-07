@@ -274,6 +274,18 @@ func (in *Input) PrimaryButton() string {
 	return variant
 }
 
+// Target is the target height of the design system in pixels (tokens.json, target): how high a button or a field is
+// at least. Load refuses an input that sets none, so there is no other number to fall back on.
+func (in *Input) Target() float64 {
+	var tokens struct {
+		Target float64 `json:"target"`
+	}
+	if err := json.Unmarshal(in.files["tokens.json"], &tokens); err != nil {
+		return 0
+	}
+	return tokens.Target
+}
+
 // Files lists the slash paths of the input's files, in order.
 func (in *Input) Files() []string { return slices.Sorted(maps.Keys(in.files)) }
 
