@@ -144,7 +144,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and for the files of the folder. The `design_input` section of a prompt names the layout classes and the gap steps
   of the stylesheet, the company's button variant with the sentence that every other button is `outlined`, and the
   pictures, `schema.PrototypeImages` without `logo/mark.svg` for a company that has no mark (`uipage.Pictures`). The
-  session's own `check` is Gleipnir's; drawing the pages in a browser and the review are not here yet.
+  session's own `check` is Gleipnir's; the fanout does not draw the pages yet, and the review is not here yet.
 - Holds the rendered rules of the measured check (change ui-design-quality, UI-Q07, `internal/uimeasure`). The rules
   are one function a browser evaluates in a drawn prototype page (`rules.js`, embedded), the same for every realm: a
   copy of the function of `scripts/ygg-ui-measure.js` in `ouroboric-dev/ouroboric`, changed only together with it (a
@@ -153,7 +153,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   command's `measure.json` with bounds, refusing an unknown field, an unknown rule and a draw nobody asked for;
   merges a page's draws so the same fault at 390 and 1280 pixels is one fault that names both; says whether a
   fault's elements are of `main`, of the shell or not named by its key; and writes one bounded line of reason for
-  each fault, at most 50 for a screen. It starts no browser: nothing draws in a run yet.
+  each fault, at most 50 for a screen. It starts no browser and no sandbox: the engine does (the item after the next).
 - Runs the structure check of a screen when its answer comes, not at the join (change ui-design-quality, UI-Q07,
   spec §4.2: the first step of a screen). In the fanout of the UI design, `askScreen` reads the answer of a screen
   session alone, before the screen is recorded as done (`checkStructure` in `internal/engine/uijoin.go`): the answer
@@ -169,6 +169,47 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   what the screens of a design share (`uipage.Shared`: the shells, the recipes and the ids of the screens), and reads
   the whole design one screen after the other with the same code (`screen.go`), so `uipage.ScreenFiles` writes for
   one screen the pages and the files `uipage.Files` writes for it.
+- Draws a screen's prototype pages in a sandbox and keeps the result (change ui-design-quality, UI-Q07, spec §4.2,
+  `internal/engine/renders.go`). The fanout does not call it yet. The realm that draws is the first UI realm of the
+  spec's leaves, in path order, whose pack names `leaf.renders`, a check that is no rung (`newRenderer`). A run with
+  no such realm, a realm with no stack or a run with no sandbox gets a `*cannotDraw` with the reason, before any
+  screen session.
+  - The render sandbox (`run.RenderRunner`). It is a scratch sandbox on the UI realm's stack, named
+    `render/<fanout>/<realm>`. It mounts one folder that only Odin writes, `render/<fanout>/` in the run folder. It
+    has no egress host, no model API, no model server, no service and no git dir. It is recorded in `run.json` like
+    a leaf's sandbox, so Advance, a resume and `ygg doctor` stop it. A command that ends kills every process of the
+    container, so one sandbox draws one screen at a time: a lock for each render folder guards it. In a parallel
+    fanout the command runs with the lock of the run's state let go.
+  - The job. Before each drawing Odin empties the folder and writes `pages/` (the screen's page, each state's and
+    what they load) and `rules.js` (`uimeasure.Rules()`). The command gets two variables. `YGG_RENDER` is the job:
+    `{"pages": "pages", "rules": "rules.js", "config": {…}, "draws": [{"page", "name", "width", "mode",
+    "measure"}]}`. `YGG_RENDER_OUT` is `/tmp/ygg-render`. The draws of a screen (`planDraws`) are its page and each
+    state's page in light mode at `schema.ReviewWidths()`, measured, and then its page in dark mode at
+    `schema.DarkWidth`, for the picture only: at most 15 draws, the screen and six states. The config is
+    `uimeasure.NewConfig` with Gungnir's numbers, `schema.LineChars` of the design input's `components.css` (0
+    switches the line rule off, and the ledger says so) and `design.Input.Target`. The command writes one PNG for
+    each draw, under its name, and `measure.json`. Odin reads each of them by a name it built, through
+    `checks.Spec.ReadFiles` with the capture rung's bounds (2 MiB a file, 18 MiB together, 1280 by 1632 pixels a
+    picture). It never lists the folder. `uimeasure.Decode` reads `measure.json`, and a draw's `target` must be its
+    page.
+  - A drawing that fails. A non-zero exit, a timeout, a picture that is missing or out of bounds, and a
+    `measure.json` that is unreadable or refused are failures of the drawing, never faults of the screen. Odin draws
+    once more, whatever the exit status. A second failure is a `*drawFailed`, which names the screen, the log
+    (`logs/<session key>-<attempt>-<check>-<try>.log`) and the command's last `render:` line. It keeps nothing and
+    gives no reasons.
+  - The kept folder, `renders/<session key>/<attempt>/` in the run folder: the pictures and `manifest.json`, written
+    with the capture rung's swap (`writeKept`). The manifest holds the fanout node, the screen, its states, the
+    session key and the attempt; the SHA-256 of the screen's answer; the design input's hash (`basis`); the realm's
+    name, version, hash and stack; the hash of the rules, the config as the job held it and the browser's name; each
+    file of `pages/` with its hash; `passed`, the reasons and the faults with their place; and each picture with its
+    hash, size and pixels. An attempt with faults is kept too, with `passed: false`. `keptRender` reads it back with
+    the capture rung's checks (`readKeptDir`: every file has its hash, and no file is there that the manifest does
+    not name) and gives the kept verdict only when the answer, the pages, the basis, the realm, the rules and the
+    config are the request's. Anything else is drawn again (`renderScreen`). The reasons of a kept verdict are
+    written again from its faults. `renderPictures` lists the kept pictures for the review and the UI gate, in the
+    order the delta gives: the screen and each state at 390 and 1280 pixels in light mode, then the screen at 390
+    pixels in dark mode. `renderResult` offers the faults split by place (`ofScreen`, `ofShell`); what a fault does
+    to a screen is the fanout's to decide.
 - Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
   checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
   event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -253,4 +254,46 @@ func (r *Run) DownSandboxes(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// RenderDir is the folder the render sandbox of fanout node fanout holds: a folder of the run, which only Odin
+// writes (the prototype pages of one screen and the rules), made new for each drawing.
+func (r *Run) RenderDir(fanout string) string { return filepath.Join(r.Dir, "render", fanout) }
+
+// RenderRunner returns what runs commands in the sandbox that draws the prototype pages of fanout node fanout, on
+// the stack of the UI realm rl, starting it the first time (change ui-design-quality, the measured check). It
+// returns nil when the run has no sandbox. The command it runs is the realm's, and the pages it opens are a
+// session's markup, so the sandbox is given the least there is: the run's render folder and nothing else of the
+// run, no git dir, no host to reach, no model API, no model server and no service. A realm with no stack has no
+// pinned browser, and no sandbox starts for it. It is recorded under its own name (render/<fanout>/<realm>) so that
+// Advance, a resume and doctor stop it like a leaf's.
+func (r *Run) RenderRunner(ctx context.Context, fanout string, rl *realm.Realm) (gungnir.Runner, error) {
+	if r.Sandbox == nil {
+		return nil, nil
+	}
+	key, dir := "render/"+fanout+"/"+rl.Name, r.RenderDir(fanout)
+	if env, ok := r.State.Sandboxes[key]; ok {
+		return gungnir.Bind(r.Sandbox, env), nil
+	}
+	if rl.Stack == "" {
+		return nil, fmt.Errorf("the realm %s names no sandbox stack in its pack.yaml, so there is no image to draw prototype pages on", rl.Name)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil { // the sandbox mounts it, so it is there before the sandbox
+		return nil, err
+	}
+	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: dir, Scratch: true, Stack: rl.Stack})
+	if err != nil {
+		return nil, err
+	}
+	if r.State.Sandboxes == nil {
+		r.State.Sandboxes = map[string]gungnir.Env{}
+	}
+	r.State.Sandboxes[key] = env
+	if err := r.Log(gungnir.Event{Name: gungnir.EventSandboxUp, Note: fmt.Sprintf("%s: container %.12s", key, env.Container)}); err != nil {
+		return nil, err
+	}
+	if err := r.Save(); err != nil {
+		return nil, err
+	}
+	return gungnir.Bind(r.Sandbox, env), nil
 }
