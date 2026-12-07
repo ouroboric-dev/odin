@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -213,8 +214,8 @@ func publishUI(r *run.Run, n schema.Node, date string) ([]document, string, erro
 
 // verifyUI holds a UI design to the run's design input, beyond what its contract says: the session is asked once more
 // for one that leaves it.
-func verifyUI(r *run.Run) func([]byte) error {
-	return func(raw []byte) error {
+func verifyUI(r *run.Run) func([]byte, bool) error {
+	return func(raw []byte, _ bool) error {
 		u, err := schema.Decode[schema.UI](schema.ContractUI, raw)
 		if err != nil || u.Blocked != nil {
 			return err
@@ -223,17 +224,24 @@ func verifyUI(r *run.Run) func([]byte) error {
 	}
 }
 
-// verifyOutline holds the shells of an outline to the run's design input (spec §4.2), before any screen session
-// starts: the contract's check reads a shell without the classes, the gap steps and the button variant, which only the
-// design input holds. An outline with a shell the design input refuses goes back to its session once, with the
-// reasons, as one that fails its check does.
-func verifyOutline(r *run.Run) func([]byte) error {
-	return func(raw []byte) error {
+// verifyOutline holds the shells of the outline of node n to the run's design input (spec §4.2), before any screen
+// session starts. First the static check: the contract's check reads a shell without the classes, the gap steps and
+// the button variant, which only the design input holds. An outline with a shell the design input refuses goes back
+// to its session once, with the reasons, as one that fails its check does, and a second one fails the node.
+//
+// Then the measured check: each shell is drawn alone and measured (measureOutlineShells in fanout_shells.go). A
+// fault goes back to the session on the same path, with what was measured. A shell that still has one on the second
+// answer does not fail the node: the outline is kept, with the shell's open findings.
+func verifyOutline(ctx context.Context, r *run.Run, n schema.Node) func([]byte, bool) error {
+	return func(raw []byte, again bool) error {
 		o, err := schema.Decode[schema.UIOutline](schema.ContractUIOutline, raw)
 		if err != nil || o.Blocked != nil {
 			return err
 		}
-		return checkShells(r, o)
+		if err := checkShells(r, o); err != nil {
+			return err
+		}
+		return measureOutlineShells(ctx, r, n, o, again)
 	}
 }
 

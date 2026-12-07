@@ -26,10 +26,12 @@ const (
 	NoPlace Place = "page"
 )
 
-// Fault is one fault of one page of a screen, named once for all the widths it shows at.
+// Fault is one fault of one page, named once for all the widths it shows at. The page is a screen's, its own or a
+// state's, or the page of a shell drawn alone: then Shell names the shell, and Screen and State are empty.
 type Fault struct {
 	Screen  string
 	State   string          // "" is the screen's own page
+	Shell   string          // the shell whose own page shows the fault; "" for a page of a screen
 	Rule    string          // one of the rendered rules
 	Key     string          // the rule and the place of its elements: what makes it the same fault at another width
 	Element string          // the elements' names, as the function wrote them at the narrowest width
@@ -62,17 +64,17 @@ func placeOf(key string) Place {
 	return InShell
 }
 
-// Merge is the faults of the draws of one screen, its own page and each state's: a fault is the same at another
+// Merge is the faults of the draws of one screen, its own page and each state's, or of one shell drawn alone: a fault is the same at another
 // width of its page when its key is the same, and is then one fault that names both widths. The same key on
 // another page is another fault. Only the draws of light mode are read: the layout of dark mode is that of light
 // mode, and its draw is for the pictures. The order is fixed: the pages as the draws first name them, then the
 // rules in the reference's order, then the element. No finding is left out, wherever its elements are.
 func Merge(draws []Draw) []Fault {
-	type page struct{ screen, state string }
+	type page struct{ screen, state, shell string }
 	var pages []page
 	found := map[page]map[string]*Fault{}
 	for _, d := range draws {
-		p := page{d.Screen, d.State}
+		p := page{d.Screen, d.State, d.Shell}
 		if found[p] == nil {
 			pages = append(pages, p)
 			found[p] = map[string]*Fault{}
@@ -83,7 +85,7 @@ func Merge(draws []Draw) []Fault {
 		for _, f := range d.Findings {
 			one := found[p][f.Key]
 			if one == nil {
-				one = &Fault{Screen: d.Screen, State: d.State, Rule: f.Rule, Key: f.Key, Values: map[int]float64{}, Place: placeOf(f.Key)}
+				one = &Fault{Screen: d.Screen, State: d.State, Shell: d.Shell, Rule: f.Rule, Key: f.Key, Values: map[int]float64{}, Place: placeOf(f.Key)}
 				found[p][f.Key] = one
 			}
 			if _, twice := one.Values[d.Width]; twice {
@@ -119,11 +121,13 @@ func ruleIndex(rule string) int {
 	return len(ruleOrder)
 }
 
-// Reasons are the reasons a screen's session reads, one line for each fault, in the order given (Merge's). Each
-// names the screen, and the state when the page is a state's, the width or widths, the rule and the element:
+// Reasons are the reasons a session reads, one line for each fault, in the order given (Merge's). Each names the
+// screen, and the state when the page is a state's, or the shell when the page is a shell's own; then the width or
+// widths, the rule and the element:
 //
 //	The screen home at 390 px, touches-the-side: <h2> "Pick a day" touches the side of the window (needs 12)
 //	The state full of the screen booking at 390 and 1280 px, low-link: <a> "Terms" stands alone and is 18px high (needs 24)
+//	The shell site at 390 px, touches-the-side: <a> "Albums" touches the side of the window (needs 12)
 //
 // At most MaxReasons faults are written; one more line then says how many are left out. The words and the element
 // come from a session's markup and go into a prompt: each reason is one line with a bound.
@@ -135,11 +139,18 @@ func Reasons(faults []Fault) []string {
 			if more == 1 {
 				s = ""
 			}
-			reasons = append(reasons, fmt.Sprintf("And %d more fault%s of the screen %s that this list leaves out.", more, s, safe(faults[0].Screen, 60)))
+			of := "the screen " + safe(faults[0].Screen, 60)
+			if faults[0].Shell != "" {
+				of = "the shell " + safe(faults[0].Shell, 60)
+			}
+			reasons = append(reasons, fmt.Sprintf("And %d more fault%s of %s that this list leaves out.", more, s, of))
 			break
 		}
 		page := "The screen " + safe(f.Screen, 60)
-		if f.State != "" {
+		switch {
+		case f.Shell != "":
+			page = "The shell " + safe(f.Shell, 60)
+		case f.State != "":
 			page = "The state " + safe(f.State, 60) + " of the screen " + safe(f.Screen, 60)
 		}
 		what := safe(f.What, 400)

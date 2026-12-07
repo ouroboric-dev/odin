@@ -110,11 +110,15 @@ type State struct {
 	Outputs         map[string]OutputRef     `json:"outputs"`                 // session key: its last typed output, kept in outputs/ (change typed-boundaries)
 	Fanouts         map[string]*FanoutRecord `json:"fanouts,omitempty"`       // fanout node id: the items whose answers it keeps, while it runs (change ui-design-per-screen)
 	Measured        map[string]OpenFindings  `json:"measured,omitempty"`      // fanout node id: the open findings of the measured check on the design it joined, which the UI gate shows (change ui-design-quality)
-	Ledger          ledger.Anchor            `json:"ledger"`
-	Error           string                   `json:"error,omitempty"`
-	Exec            *ExecProcess             `json:"exec,omitempty"` // the exec node running now, if any
-	Created         time.Time                `json:"created"`
-	Updated         time.Time                `json:"updated"`
+	// MeasuredShells is, by fanout node id and then by shell name, the open findings of the measured check on the
+	// shells of the node's outline, each drawn alone, which the UI gate shows once (change ui-design-quality). A run
+	// record written before it has none, and loads as it is.
+	MeasuredShells map[string]OpenFindings `json:"measured_shells,omitempty"`
+	Ledger         ledger.Anchor           `json:"ledger"`
+	Error          string                  `json:"error,omitempty"`
+	Exec           *ExecProcess            `json:"exec,omitempty"` // the exec node running now, if any
+	Created        time.Time               `json:"created"`
+	Updated        time.Time               `json:"updated"`
 }
 
 // GateDecisions is what a person gave at a gate node, approving or rejecting it (spec §7.2, change typed-boundaries):
@@ -157,14 +161,15 @@ type FanoutRecord struct {
 	Measured OpenFindings `json:"measured,omitempty"`
 }
 
-// Measured is the faults the measured check found of one screen's answer, and where the pictures of that drawing are
-// kept (change ui-design-quality, spec §4.2 and §7.1).
+// Measured is the faults the measured check found of one screen's answer, or of one shell drawn alone, and where the
+// pictures of that drawing are kept (change ui-design-quality, spec §4.2 and §7.1).
 type Measured struct {
-	Reasons  []string `json:"reasons"`  // one line for each fault of the screen, as its session reads it
+	Reasons  []string `json:"reasons"`  // one line for each fault of the screen or the shell, as its session reads it
 	Pictures string   `json:"pictures"` // the folder of the kept pictures and their manifest, from the run folder: renders/<session key>/<attempt>
 }
 
-// OpenFindings is, by screen id, what the measured check found of the screens of one fanout node.
+// OpenFindings is, by screen id, what the measured check found of the screens of one fanout node; or, by shell name,
+// what it found of the shells of the node's outline, each drawn alone (State.MeasuredShells).
 type OpenFindings map[string]Measured
 
 // LoopRecord is where one loop node stands (spec §4.2): Jormungandr's state, which holds the attempt,

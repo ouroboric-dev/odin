@@ -35,6 +35,9 @@ import (
 //
 // A drawing that fails is no fault of the screen: Odin draws once more, and a second failure is a *drawFailed, never
 // a reason for a session. Nothing here decides what a fault does to a screen: the fanout does.
+//
+// A shell of the outline is drawn the same way, on a page of its own (renderRequest.Shell; fanout_shells.go): one
+// page, in light mode at each width with the rules run, and in dark mode for the picture.
 
 const (
 	// RendersDir is the folder of the sandbox the draw command writes its pictures and its measure.json to, and
@@ -64,17 +67,22 @@ type cannotDraw struct{ why string }
 func (e *cannotDraw) Error() string { return e.why }
 
 // drawFailed is a drawing that failed twice: the command ended badly or ran out of time, a picture is missing or out
-// of bounds, or the measure.json is unreadable or refused. It names the screen and the log of the second drawing,
-// from the run folder. It is a failure of the realm's drawing, never a fault of the screen: a caller tells the two
-// apart by this type, and sends no session back for it.
+// of bounds, or the measure.json is unreadable or refused. It names the screen, or the shell that was drawn alone,
+// and the log of the second drawing, from the run folder. It is a failure of the realm's drawing, never a fault of
+// the screen or of the shell: a caller tells the two apart by this type, and sends no session back for it.
 type drawFailed struct {
 	Screen string
+	Shell  string // the shell that was drawn alone; "" for a screen
 	Log    string
 	Err    error
 }
 
 func (e *drawFailed) Error() string {
-	return fmt.Sprintf("the drawing of the screen %s failed twice: %v (its log is %s)", e.Screen, e.Err, e.Log)
+	of := "the screen " + e.Screen
+	if e.Shell != "" {
+		of = "the shell " + e.Shell
+	}
+	return fmt.Sprintf("the drawing of %s failed twice: %v (its log is %s)", of, e.Err, e.Log)
 }
 func (e *drawFailed) Unwrap() error { return e.Err }
 
@@ -87,6 +95,7 @@ type renderer struct {
 	argv   []string     // its command
 	config []byte       // the config of the rules as the job holds it, a uimeasure.Config as JSON
 	basis  string       // the hash of the design input the config and the pages come from
+	noLine bool         // the design input sets no character limit of a line: the line rule is off
 }
 
 // newRenderer says whether the run can draw the prototypes of fanout node fanout, for a spec whose leaves are leaves:
@@ -95,6 +104,23 @@ type renderer struct {
 // character limit of a line that the design input's stylesheet sets (none switches that one rule off, and the ledger
 // says so) and the target height of its tokens.
 func newRenderer(r *run.Run, fanout string, leaves *schema.Leaves) (*renderer, error) {
+	d, err := rendererOf(r, fanout, leaves)
+	if err != nil {
+		return nil, err
+	}
+	if d.noLine {
+		err := r.Log(gungnir.Event{Name: gungnir.EventCheckResult, Node: fanout, Realm: d.realm.Name, Result: d.check + ": the line rule is off",
+			Note: "the design input's reference/components.css sets no character limit of a line in ds-page, so no line is measured"})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
+}
+
+// rendererOf is newRenderer with no line of the ledger: the node of the outline, which draws the shells with the
+// renderer of the fanout before the fanout runs, leaves the saying to the fanout.
+func rendererOf(r *run.Run, fanout string, leaves *schema.Leaves) (*renderer, error) {
 	uis, _, err := uiRealmsOf(r, leaves)
 	if err != nil {
 		return nil, err
@@ -132,14 +158,7 @@ func newRenderer(r *run.Run, fanout string, leaves *schema.Leaves) (*renderer, e
 	if d.config, err = json.Marshal(cfg); err != nil {
 		return nil, err
 	}
-	d.basis = in.SHA256
-	if chars == 0 {
-		err := r.Log(gungnir.Event{Name: gungnir.EventCheckResult, Node: fanout, Realm: rl.Name, Result: d.check + ": the line rule is off",
-			Note: "the design input's reference/components.css sets no character limit of a line in ds-page, so no line is measured"})
-		if err != nil {
-			return nil, err
-		}
-	}
+	d.basis, d.noLine = in.SHA256, chars == 0
 	return d, nil
 }
 
@@ -186,6 +205,30 @@ func planDraws(screen string, states []string) ([]renderDraw, error) {
 	return append(draws, renderDraw{Page: screen + ".html", Name: uimeasure.DrawName(screen, "", schema.ModeDark, schema.DarkWidth), Width: schema.DarkWidth, Mode: schema.ModeDark}), nil
 }
 
+// planShellDraws are the draws of the page of a shell drawn alone, in the order the pictures are read: in light mode
+// at each of schema.ReviewWidths() with the rules run, and last in dark mode at schema.DarkWidth, for the picture
+// only. The page and the pictures have names that no screen's have (uipage.ShellPage, uimeasure.ShellDrawName).
+func planShellDraws(shell string) []renderDraw {
+	page := uipage.ShellPage(shell)
+	var draws []renderDraw
+	for _, w := range schema.ReviewWidths() {
+		draws = append(draws, renderDraw{Page: page, Name: uimeasure.ShellDrawName(shell, schema.ModeLight, w), Width: w, Mode: schema.ModeLight, Measure: true})
+	}
+	return append(draws, renderDraw{Page: page, Name: uimeasure.ShellDrawName(shell, schema.ModeDark, schema.DarkWidth), Width: schema.DarkWidth, Mode: schema.ModeDark})
+}
+
+// drawsOf are the draws of what a kept folder or a request is of: the screen with its states, or, when shell is set,
+// the shell drawn alone, which has neither.
+func drawsOf(screen string, states []string, shell string) ([]renderDraw, error) {
+	if shell == "" {
+		return planDraws(screen, states)
+	}
+	if screen != "" || len(states) > 0 {
+		return nil, fmt.Errorf("the drawing of the shell %s names the screen %q or a state, and a shell is drawn alone", shell, screen)
+	}
+	return planShellDraws(shell), nil
+}
+
 // job is what the draw command is given for draws: the job and the folder it writes to. A job of no draw, or of more
 // than one screen can have, is refused.
 func (d *renderer) job(draws []renderDraw) (map[string]string, error) {
@@ -199,14 +242,23 @@ func (d *renderer) job(draws []renderDraw) (map[string]string, error) {
 	return map[string]string{RenderEnv: string(raw), RenderOutEnv: RendersDir}, nil
 }
 
-// renderRequest asks for the pictures and the verdict of one attempt of one screen.
+// renderRequest asks for the pictures and the verdict of one attempt of one screen, or of one shell drawn alone.
 type renderRequest struct {
-	Key     string        // the session key of the screen: <body id>-<screen id>
-	Attempt int           // the attempt of the screen's session, from 1
+	Key     string        // the session key of the screen: <body id>-<screen id>; of a shell, shellKey
+	Attempt int           // the attempt of the screen's session, from 1; for a shell, that of the outline's session
 	Screen  string        // the screen's id
+	Shell   string        // the name of a shell, for the drawing of its own page: then there is no screen and no state
 	States  []string      // the ids of its states, in the answer's order
-	Answer  string        // the SHA-256 of the screen's answer file (outputs/<key>.json)
-	Files   []uipage.File // the pages folder: the page of the screen, of each state, and what they load
+	Answer  string        // the SHA-256 of the screen's answer file (outputs/<key>.json); for a shell, of the shell as the outline holds it
+	Files   []uipage.File // the pages folder: the page of the screen, of each state, and what they load; or the page of the shell
+}
+
+// of names what the request draws, in an error: the screen, or the shell.
+func (req renderRequest) of() string {
+	if req.Shell != "" {
+		return "the shell " + req.Shell
+	}
+	return "the screen " + req.Screen
 }
 
 // renderedFile is a file of the pages folder as it was drawn: its slash path in the folder and its hash.
@@ -231,7 +283,7 @@ func (d *renderer) plan(req renderRequest) (*renderPlan, error) {
 	if req.Attempt < 1 || req.Answer == "" {
 		return nil, fmt.Errorf("the drawing of %s needs an attempt from 1 and the hash of its answer", req.Key)
 	}
-	draws, err := planDraws(req.Screen, req.States)
+	draws, err := drawsOf(req.Screen, req.States, req.Shell)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +291,7 @@ func (d *renderer) plan(req renderRequest) (*renderPlan, error) {
 	held := map[string]bool{}
 	for _, f := range req.Files {
 		if f.Path == "" || strings.Contains(f.Path, `\`) || !filepath.IsLocal(filepath.FromSlash(f.Path)) || path.Clean(f.Path) != f.Path || held[f.Path] {
-			return nil, fmt.Errorf("the pages of the screen %s hold %q, which is no path inside their folder, or is there twice", req.Screen, f.Path)
+			return nil, fmt.Errorf("the pages of %s hold %q, which is no path inside their folder, or is there twice", req.of(), f.Path)
 		}
 		held[f.Path] = true
 		sum := sha256.Sum256(f.Data)
@@ -247,7 +299,7 @@ func (d *renderer) plan(req renderRequest) (*renderPlan, error) {
 	}
 	for _, dr := range draws {
 		if !held[dr.Page] {
-			return nil, fmt.Errorf("the pages of the screen %s do not hold %s", req.Screen, dr.Page)
+			return nil, fmt.Errorf("the pages of %s do not hold %s", req.of(), dr.Page)
 		}
 		p.names = append(p.names, dr.Name)
 	}
@@ -266,6 +318,7 @@ type renderRealm struct {
 type keptFault struct {
 	Screen  string          `json:"screen"`
 	State   string          `json:"state"`
+	Shell   string          `json:"shell,omitempty"`
 	Rule    string          `json:"rule"`
 	Key     string          `json:"key"`
 	Element string          `json:"element"`
@@ -279,11 +332,13 @@ type keptFault struct {
 // fanout node, the screen and its states, the session key and the attempt; the hash of the screen's answer and of the
 // design input (basis); the realm that drew; the hash of the rules, the config as the job held it and the browser as
 // the command named it; each file of the pages folder with its hash; the verdict, its reasons and its faults; and
-// each picture with its hash, in the order they are read.
+// each picture with its hash, in the order they are read. The manifest of a shell drawn alone names the shell, and no
+// screen: its answer is the hash of the shell.
 type renderManifest struct {
 	Node    string          `json:"node"`
 	Screen  string          `json:"screen"`
 	States  []string        `json:"states"`
+	Shell   string          `json:"shell,omitempty"`
 	Key     string          `json:"session"`
 	Attempt int             `json:"attempt"`
 	Answer  string          `json:"answer_sha256"`
@@ -378,10 +433,10 @@ func (d *renderer) differs(m *renderManifest, req renderRequest, p *renderPlan) 
 		faults[i] = uimeasure.Fault(f)
 	}
 	switch {
-	case m.Node != d.fanout || m.Key != req.Key || m.Attempt != req.Attempt || m.Screen != req.Screen || !slices.Equal(m.States, req.States):
-		return "is of another screen or attempt"
+	case m.Node != d.fanout || m.Key != req.Key || m.Attempt != req.Attempt || m.Screen != req.Screen || m.Shell != req.Shell || !slices.Equal(m.States, req.States):
+		return "is of another screen, shell or attempt"
 	case m.Answer != req.Answer:
-		return "is of another answer of the screen"
+		return "is of another answer of the screen, or of a shell that changed"
 	case !slices.Equal(m.Pages, p.pages):
 		return "was drawn from other pages"
 	case m.Basis != d.basis:
@@ -393,7 +448,7 @@ func (d *renderer) differs(m *renderManifest, req renderRequest, p *renderPlan) 
 	case !sameJSON(m.Config, d.config):
 		return "was measured with another config"
 	case !slices.Equal(pictureNamesOf(m.Files), p.names):
-		return "does not hold the pictures of the screen"
+		return "does not hold the pictures of " + req.of()
 	case m.Passed != (len(faults) == 0) || !slices.Equal(m.Reasons, uimeasure.Reasons(faults)):
 		return "holds a verdict that is not that of its faults"
 	}
@@ -474,7 +529,7 @@ func drawScreen(ctx context.Context, r *run.Run, d *renderer, req renderRequest)
 			return nil, err
 		}
 		if try == 2 {
-			return nil, &drawFailed{Screen: req.Screen, Log: rel, Err: why}
+			return nil, &drawFailed{Screen: req.Screen, Shell: req.Shell, Log: rel, Err: why}
 		}
 	}
 }
@@ -488,7 +543,7 @@ func (d *renderer) drawOnce(ctx context.Context, r *run.Run, runner gungnir.Runn
 	mu.Lock()
 	defer mu.Unlock()
 	if err := writeRenderFolder(dir, req.Files); err != nil {
-		return nil, measured, nil, fmt.Errorf("writing the pages of the screen %s to draw them: %w", req.Screen, err)
+		return nil, measured, nil, fmt.Errorf("writing the pages of %s to draw them: %w", req.of(), err)
 	}
 	spec := checks.Spec{Name: d.check, Argv: d.argv, Timeout: ExecTimeout, Typed: true,
 		ReadDir: RendersDir, ReadFiles: append(slices.Clone(p.names), measureName), MaxFile: maxPicture, MaxTotal: maxPictures}
@@ -564,7 +619,7 @@ func writeRenderFolder(dir string, files []uipage.File) error {
 // the verdict as it reads back from the kept folder, which is what a resume gets.
 func (d *renderer) keep(r *run.Run, req renderRequest, p *renderPlan, got map[string][]byte, measured uimeasure.Measure) (*renderResult, error) {
 	faults := uimeasure.Merge(measured.Draws)
-	m := &renderManifest{Node: d.fanout, Screen: req.Screen, States: append([]string{}, req.States...), Key: req.Key, Attempt: req.Attempt,
+	m := &renderManifest{Node: d.fanout, Screen: req.Screen, States: append([]string{}, req.States...), Shell: req.Shell, Key: req.Key, Attempt: req.Attempt,
 		Answer: req.Answer, Basis: d.basis, Realm: d.realmRef(), Rules: uimeasure.RulesHash(), Config: d.config, Browser: measured.Browser,
 		Pages: p.pages, Passed: len(faults) == 0, Reasons: reasonsOf(faults), Faults: []keptFault{}}
 	for _, f := range faults {
@@ -596,12 +651,12 @@ func (d *renderer) keep(r *run.Run, req renderRequest, p *renderPlan, got map[st
 	return keptRender(r, d, req)
 }
 
-// renderPicture is one kept picture of a screen: its name, where it is in the run folder, what it shows, and its
-// bytes as they were checked against the manifest.
+// renderPicture is one kept picture of a screen, or of a shell drawn alone: its name, where it is in the run folder,
+// what it shows, and its bytes as they were checked against the manifest.
 type renderPicture struct {
 	Name   string
 	Path   string
-	Screen string
+	Screen string // "" for a picture of a shell drawn alone, which the manifest names
 	State  string // "" is the screen's own page
 	Mode   string
 	Width  int
@@ -610,7 +665,7 @@ type renderPicture struct {
 
 // renderPictures lists the pictures that the attempt of the session key kept, in the order the review and the UI gate
 // read them: the screen and then each state at 390 and 1280 pixels in light mode, and last the screen at 390 pixels
-// in dark mode. Each picture is checked against the manifest's hash, as a reviewer's screenshots are: a kept folder
+// in dark mode. Of a shell drawn alone they are its page at the same widths and in the same order. Each picture is checked against the manifest's hash, as a reviewer's screenshots are: a kept folder
 // with a picture that is missing or changed, or with a file the manifest does not name, gives none.
 func renderPictures(r *run.Run, key string, attempt int) (*renderManifest, []renderPicture, error) {
 	if _, err := outputPath(key); err != nil || attempt < 1 {
@@ -620,11 +675,11 @@ func renderPictures(r *run.Run, key string, attempt int) (*renderManifest, []ren
 	var draws []renderDraw
 	m, got, err := readKeptDir(dir, of, func(m *renderManifest) ([]capturedFile, error) {
 		var err error
-		if draws, err = planDraws(m.Screen, m.States); err != nil {
+		if draws, err = drawsOf(m.Screen, m.States, m.Shell); err != nil {
 			return nil, err
 		}
 		if !slices.EqualFunc(draws, m.Files, func(d renderDraw, f capturedFile) bool { return d.Name == f.Name }) {
-			return nil, fmt.Errorf("the kept drawing of %s does not hold the pictures of the screen %s", of, m.Screen)
+			return nil, fmt.Errorf("the kept drawing of %s does not hold the pictures of %s", of, renderRequest{Screen: m.Screen, Shell: m.Shell}.of())
 		}
 		return m.Files, nil
 	})

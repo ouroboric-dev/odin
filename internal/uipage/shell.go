@@ -66,16 +66,64 @@ func readShells(shells []schema.Shell, screens []string, in *design.Input) (map[
 	frames := map[string]frame{}
 	var problems []string
 	for i, sh := range shells {
-		header, footer := schema.CheckShell(sh.Header, ctx), schema.CheckShell(sh.Footer, ctx)
-		frames[sh.Name] = frame{header.Body, footer.Body}
-		for _, part := range []struct {
-			name string
-			r    schema.PrototypeResult
-		}{{"header", header}, {"footer", footer}} {
-			for _, p := range append(part.r.Problems, logoProblems(part.r.Body, in)...) {
-				problems = append(problems, fmt.Sprintf("/shells/%d/%s: %s", i, part.name, p))
-			}
+		f, found := readShell(sh, ctx, in)
+		frames[sh.Name] = f
+		for _, p := range found {
+			problems = append(problems, fmt.Sprintf("/shells/%d%s", i, p))
 		}
 	}
 	return frames, problems
+}
+
+// readShell checks one shell and returns its frame, and the problems found, each from its place in the shell: /header
+// or /footer.
+func readShell(sh schema.Shell, ctx schema.PrototypeContext, in *design.Input) (frame, []string) {
+	header, footer := schema.CheckShell(sh.Header, ctx), schema.CheckShell(sh.Footer, ctx)
+	var problems []string
+	for _, part := range []struct {
+		name string
+		r    schema.PrototypeResult
+	}{{"header", header}, {"footer", footer}} {
+		for _, p := range append(part.r.Problems, logoProblems(part.r.Body, in)...) {
+			problems = append(problems, "/"+part.name+": "+p)
+		}
+	}
+	return frame{header.Body, footer.Body}, problems
+}
+
+// The page of a shell drawn alone (spec §4.2, the measured check). A fault that lives only in a shell is on the page
+// of every screen that names it, and no screen session can mend it. So Odin draws each shell on a page of its own,
+// before any screen session, and a fault of it goes to the session of the outline, which wrote the shell.
+
+// emptyFrame is the main of the page of a shell drawn alone: the page frame, with nothing in it. It is the smallest
+// main the prototype check accepts, and the check writes it as it is. An empty frame keeps the shell where it is on a
+// screen's page, the header before a main and the footer after it, and has no element of its own that a rule could
+// find a fault in.
+const emptyFrame = `<main class="ds-page"></main>`
+
+// shellMark is what the name of the page of a shell holds where the page of a state holds the state's id. An id has
+// no underscore, so the page of a shell has the name of no page of a screen, whatever the two are called.
+const shellMark = "_shell"
+
+// ShellPage is the name of the page of the shell name drawn alone: <name>._shell.html.
+func ShellPage(name string) string { return name + "." + shellMark + ".html" }
+
+// ShellFiles is the folder of the page of the shell sh drawn alone: the page, ShellPage(sh.Name), and beside it what
+// a screen's page loads. The page is written as a screen's is: Odin's head, the header as the check wrote it, the
+// empty page frame, the footer, and the logo of each mode. No link is marked as the current page: the page is the page
+// of no screen. recipes.css holds the page's own styles and no recipe, since a shell shows base components only and is
+// drawn before the recipes are written: the page of a shell is the same before and after them.
+//
+// screens are the ids a link of the shell may go to. A shell that ShellProblems refuses has no page: the error is a
+// *schema.ValidationError, and each problem starts with its place in the shell, /header or /footer.
+func ShellFiles(in *design.Input, sh schema.Shell, screens []string) ([]File, error) {
+	f, problems := readShell(sh, contextOf(in, screens), in)
+	if err := refusal(problems); err != nil {
+		return nil, err
+	}
+	beside, err := loaded(nil, in)
+	if err != nil {
+		return nil, err
+	}
+	return append([]File{{ShellPage(sh.Name), page(sh.Name, f.around("", emptyFrame))}}, beside...), nil
 }

@@ -65,6 +65,7 @@ type drawnSetup struct {
 	nodes     string
 	noRenders bool
 	screens   map[string][]schema.UIScreen
+	outlines  []schema.UIOutline // the answers of the outline's session, in order; nil is the outline of joinParts
 }
 
 // drawnRun is a run of the three stages of the UI design with a sandbox, whose web realm names a draw command. The
@@ -73,6 +74,10 @@ type drawnSetup struct {
 // touches-the-side finding when the screen's page holds touchWord. The file draw-<screen> changes what it does: fail
 // makes it end badly, and shell makes it write a finding of the shell. It writes a line when it starts and when it
 // ends, so a test sees which screens were drawn, in what order, and that no two were drawn at once.
+//
+// A job of a shell drawn alone is told by the name of its first picture, and has its own fixtures (shellFixtures) and
+// its own log, shells: the file draw-shell-<name> says fail or wide, and the measure.json holds the touches-the-side
+// finding when the shell's page holds shellTouchWord.
 type drawnRun struct {
 	r       *run.Run
 	sandbox *sandboxfake.Sandbox
@@ -98,7 +103,16 @@ func newDrawnRun(t *testing.T, o drawnSetup) *drawnRun {
 			Key: "pressables-too-near body1/nav0/a1 body1/nav0/a2", Element: `<a> "Albums" and <a> "A photo"`, What: `<a> "Albums" and <a> "A photo" are 2px apart (needs 8)`, Value: 2}}}))
 	}
 	c.fixture(t, "picture.png", pictureOf(t, 8, 8))
-	script := `set -e; case "$YGG_RENDER" in *viewer._.light.390.png*) s=viewer;; *login._.light.390.png*) s=login;; *) s=home;; esac; ` +
+	c.shellFixtures(t, "signed-in")
+	// The name of the shell is what stands before ._shell.light.390.png in the job, after the quote that opens the name.
+	shell := `set -e; case "$YGG_RENDER" in *._shell.light.390.png*) x=${YGG_RENDER%%._shell.light.390.png*}; s=${x##*\"}; ` +
+		`echo "start $s" >> ` + fix + `/shells; test -f rules.js; test -f pages/$s._shell.html; test -f pages/tokens.css; test -f pages/recipes.css; ` +
+		`test ! -f pages/home.html; how=$(cat ` + fix + `/draw-shell-$s); ` +
+		`if test "$how" = fail; then echo "render: the browser stopped"; echo "end $s" >> ` + fix + `/shells; exit 3; fi; ` +
+		`mkdir -p "$YGG_RENDER_OUT"; for n in $s._shell.light.390.png $s._shell.light.1280.png $s._shell.dark.390.png; do cp ` + fix + `/picture.png "$YGG_RENDER_OUT/$n"; done; ` +
+		`m=clean; if grep -q ` + shellTouchWord + ` pages/$s._shell.html; then m=touch; fi; if test "$how" = wide; then m=wide; fi; ` +
+		`cp ` + fix + `/measure-shell-$s-$m.json "$YGG_RENDER_OUT/measure.json"; echo "end $s" >> ` + fix + `/shells; exit 0;; esac; `
+	script := shell + `case "$YGG_RENDER" in *viewer._.light.390.png*) s=viewer;; *login._.light.390.png*) s=login;; *) s=home;; esac; ` +
 		`echo "start $s" >> ` + fix + `/log; if test -f ` + fix + `/slow; then sleep 0.05; fi; ` +
 		`test -f rules.js; test -f pages/$s.html; test -f pages/tokens.css; how=$(cat ` + fix + `/draw-$s); ` +
 		`if test "$how" = fail; then echo "render: the browser stopped"; echo "end $s" >> ` + fix + `/log; exit 3; fi; ` +
@@ -122,8 +136,14 @@ func newDrawnRun(t *testing.T, o drawnSetup) *drawnRun {
 		o.screens = goodScreens()
 	}
 	outline, recipes, _ := joinParts()
-	steps := "steps:\n" + step("spec", uiSpec(t)) + step("ui-outline", scriptOutput(t, schema.ContractUIOutline, outline)) +
-		step("ui-recipes", scriptOutput(t, schema.ContractUIRecipes, recipes))
+	if o.outlines == nil {
+		o.outlines = []schema.UIOutline{outline}
+	}
+	var outlines []string
+	for _, answer := range o.outlines {
+		outlines = append(outlines, scriptOutput(t, schema.ContractUIOutline, answer))
+	}
+	steps := "steps:\n" + step("spec", uiSpec(t)) + step("ui-outline", outlines...) + step("ui-recipes", scriptOutput(t, schema.ContractUIRecipes, recipes))
 	for _, s := range outline.Screens {
 		steps += "  ui-screen-" + s.ID + ":\n"
 		for _, p := range o.screens[s.ID] {
@@ -143,10 +163,44 @@ func (c *drawnRun) fixture(t *testing.T, name string, data []byte) {
 	}
 }
 
+// shellFixtures writes what the command needs to draw the shell name alone: that it draws, and its measure.json with
+// no finding (clean), with the touches-the-side finding of the shell's link (touch), and with that finding and two
+// that are not of the shell's own elements (wide): one of the page as a whole and one whose key names the main.
+func (c *drawnRun) shellFixtures(t *testing.T, name string) {
+	t.Helper()
+	names := shellNames(name)
+	touch := uimeasure.Finding{Rule: uimeasure.RuleTouchesTheSide, Key: "touches-the-side body1/nav0/a0", Element: `<a> "` + shellTouchWord + `"`,
+		What: `<a> "` + shellTouchWord + `" touches the side of the window (needs 12)`, Value: 4}
+	c.fixture(t, "draw-shell-"+name, []byte("ok\n"))
+	c.fixture(t, "measure-shell-"+name+"-clean.json", measureOf(t, names, nil))
+	c.fixture(t, "measure-shell-"+name+"-touch.json", measureOf(t, names, map[string][]uimeasure.Finding{names[0]: {touch}}))
+	c.fixture(t, "measure-shell-"+name+"-wide.json", measureOf(t, names, map[string][]uimeasure.Finding{names[0]: {touch,
+		{Rule: uimeasure.RuleWiderThanWindow, Key: "wider-than-window", Element: `<nav> "Albums"`, What: `the page is 30px wider than the window: <nav> "Albums" is widest`, Value: 30},
+		{Rule: uimeasure.RuleBlocksTouch, Key: "blocks-touch body1/nav0 body1/main1", Element: `<nav> "Albums" and <main>`, What: `<nav> "Albums" and <main> are 0px apart (needs 4)`, Value: 0}}}))
+}
+
+// shellNames are the names of the pictures of a shell drawn alone: at 390 then 1280 pixels in light mode, then at 390
+// pixels in dark mode.
+func shellNames(shell string) []string {
+	return []string{shell + "._shell.light.390.png", shell + "._shell.light.1280.png", shell + "._shell.dark.390.png"}
+}
+
 // drawn lists the screens the command was started for, in order: one entry for each drawing.
 func (c *drawnRun) drawn(t *testing.T) []string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(c.fix, "log"))
+	return c.started(t, "log")
+}
+
+// drawnShells lists the shells the command was started for, in order: one entry for each drawing of a shell alone.
+func (c *drawnRun) drawnShells(t *testing.T) []string {
+	t.Helper()
+	return c.started(t, "shells")
+}
+
+// started lists what the command wrote that it started, in the log name.
+func (c *drawnRun) started(t *testing.T, name string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(c.fix, name))
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
@@ -404,7 +458,8 @@ func TestAScreenThatFailsTheStructureCheckOnTheLastAttemptStillFailsTheNode(t *t
 }
 
 // A fault that lives only in the shell is not a reason for a screen (the founder, 2026-12-07): no session is asked
-// again for it. It stays in the kept manifest as it was measured, and the ledger says so.
+// again for it. It stays in the kept manifest as it was measured, and the ledger says so, and where the verdict of
+// the shell drawn alone is: that one is the outline's, and here the shell alone has no fault, so nothing is open.
 func TestAFaultOfTheShellAloneAsksNoScreenAgain(t *testing.T) {
 	t.Parallel()
 	c := newDrawnRun(t, drawnSetup{})
@@ -423,8 +478,14 @@ func TestAFaultOfTheShellAloneAsksNoScreenAgain(t *testing.T) {
 	if !strings.Contains(text, "pressables-too-near") {
 		t.Errorf("the ledger does not name the fault of the shell:\n%s", text)
 	}
-	if len(r.State.Measured) != 0 {
-		t.Errorf("the run keeps open findings %+v, and the fault is the shell's", r.State.Measured)
+	if want := "The shell signed-in was measured alone, before any screen session: its own verdict is in renders/ui-outline--shell-signed-in/1/manifest.json"; strings.Count(text, want) != 1 {
+		t.Errorf("the ledger does not say once that the shell was measured alone, and where its verdict is:\n%s", text)
+	}
+	if m := c.manifest(t, "ui-outline--shell-signed-in", 1); !m.Passed || m.Shell != "signed-in" {
+		t.Errorf("the verdict the ledger names is passed %t, of the shell %q; want the pass of the shell drawn alone", m.Passed, m.Shell)
+	}
+	if len(r.State.Measured) != 0 || len(r.State.MeasuredShells) != 0 {
+		t.Errorf("the run keeps open findings %+v and %+v: the fault is the shell's, and the shell drawn alone has none", r.State.Measured, r.State.MeasuredShells)
 	}
 	for _, stem := range []string{"ui-screen-home-1", "ui-screen-viewer-1", "ui-screen-login-1"} {
 		if strings.Contains(promptOf(t, r, stem), "pressables-too-near") {

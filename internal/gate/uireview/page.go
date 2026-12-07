@@ -43,6 +43,14 @@ type stateView struct {
 var stateLabels = map[string]string{"": "Failure state", schema.StateFailure: "Failure state", schema.StateEmpty: "Empty state",
 	schema.StateError: "Error state", schema.StateStep: "Step"}
 
+// shellView is a shell of the design as the page names it, once: the screens it is written around, and what the
+// measured check left open of it, drawn alone.
+type shellView struct {
+	Name    string
+	Screens []string
+	Open    *ShellFindings // nil for a shell with no open finding
+}
+
 type screenView struct {
 	schema.Screen
 	Number   int
@@ -66,8 +74,21 @@ func document(rv Review, saved *Choices, at func(screen string) frame, policy te
 		Offline         bool
 		Verdict, Reason string
 		Screens         []screenView
+		Shells          []shellView
 		IDs             string
 	}{Review: rv, Offline: policy != ""}
+	for _, sh := range rv.UI.Shells {
+		v := shellView{Name: sh.Name}
+		for _, s := range rv.UI.Screens {
+			if s.Shell == sh.Name {
+				v.Screens = append(v.Screens, s.ID)
+			}
+		}
+		if open, ok := rv.Shells[sh.Name]; ok && len(open.Reasons) > 0 {
+			v.Open = &open
+		}
+		view.Shells = append(view.Shells, v)
+	}
 	by := map[string]ScreenChoice{}
 	if saved != nil {
 		view.Verdict, view.Reason = saved.Verdict, saved.Reason
