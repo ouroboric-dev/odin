@@ -145,6 +145,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   of the stylesheet, the company's button variant with the sentence that every other button is `outlined`, and the
   pictures, `schema.PrototypeImages` without `logo/mark.svg` for a company that has no mark (`uipage.Pictures`). The
   session's own `check` is Gleipnir's; drawing the pages in a browser and the review are not here yet.
+- Holds the rendered rules of the measured check (change ui-design-quality, UI-Q07, `internal/uimeasure`). The rules
+  are one function a browser evaluates in a drawn prototype page (`rules.js`, embedded), the same for every realm: a
+  copy of the function of `scripts/ygg-ui-measure.js` in `ouroboric-dev/ouroboric`, changed only together with it (a
+  test pins its hash, and compares the two where the reference is checked out). The package writes the config with
+  `static` false, so only the rendered rules run (Gungnir's prototype check owns the static ones); reads a draw
+  command's `measure.json` with bounds, refusing an unknown field, an unknown rule and a draw nobody asked for;
+  merges a page's draws so the same fault at 390 and 1280 pixels is one fault that names both; says whether a
+  fault's elements are of `main`, of the shell or not named by its key; and writes one bounded line of reason for
+  each fault, at most 50 for a screen. It starts no browser: nothing draws in a run yet.
 - Runs the structure check of a screen when its answer comes, not at the join (change ui-design-quality, UI-Q07,
   spec §4.2: the first step of a screen). In the fanout of the UI design, `askScreen` reads the answer of a screen
   session alone, before the screen is recorded as done (`checkStructure` in `internal/engine/uijoin.go`): the answer
