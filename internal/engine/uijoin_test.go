@@ -223,3 +223,117 @@ func TestAFlowToAnExistingScreenIsLeftOutAndNoted(t *testing.T) {
 }
 
 var schemaBlocked = gungnir.Blocked{Reason: "no way to tell"}
+
+// One screen's answer becomes its screen of the design without the other screens (change ui-design-quality, spec
+// §4.2): the fanout reads an answer when it comes. The screen is the one the join of every answer holds.
+func TestOneScreenJoinsWithoutTheOthers(t *testing.T) {
+	t.Parallel()
+	outline, recipes, parts := briefParts()
+	whole, err := joinUI(outline, recipes, parts, joinInput(t))
+	if err != nil {
+		t.Fatalf("joinUI() = %v", err)
+	}
+	for i, p := range parts {
+		got, rules := joinScreen(outline, p.ID, p)
+		if len(rules) != 0 || !reflect.DeepEqual(got, whole.Screens[i]) {
+			t.Errorf("joinScreen(%s) = %+v, %q; want the screen of the joined design, %+v", p.ID, got, rules, whole.Screens[i])
+		}
+	}
+	// The brief, the name of the shell and the kind of each state are the outline's.
+	if home, _ := joinScreen(outline, "home", parts[0]); home.FirstRead != "The albums of the family." || home.Shell != "signed-in" || len(home.States) != 1 ||
+		home.States[0].Kind != schema.StateFailure || home.States[0].Prototype != joinEmpty {
+		t.Errorf("home = %+v, want the outline's brief, shell and kind of state with the session's prototypes", home)
+	}
+	// An answer that does not fit its screen of the outline is no screen, and the rules say why.
+	for name, tc := range map[string]struct {
+		id     string
+		change func(*schema.UIScreen)
+		rule   string
+	}{
+		"a state the outline lacks":   {"home", func(p *schema.UIScreen) { p.States = []schema.ScreenState{{ID: "offline", Prototype: joinEmpty}} }, "the state offline is not a state of the outline"},
+		"a state with no prototype":   {"home", func(p *schema.UIScreen) { p.States = nil }, "the state empty of the outline has no prototype"},
+		"a component not given":       {"viewer", func(p *schema.UIScreen) { p.ProductComponents = []string{"photo-grid"} }, "the screen uses photo-grid, which the outline does not give it"},
+		"a state used twice":          {"home", func(p *schema.UIScreen) { p.States = append(p.States, p.States[0]) }, "the state empty is used twice"},
+		"a blocked session":           {"viewer", func(p *schema.UIScreen) { *p = schema.UIScreen{ID: "viewer", Blocked: &schemaBlocked} }, "the session is blocked: no way to tell"},
+		"a screen the outline lacks":  {"settings", func(*schema.UIScreen) {}, "the screen settings is not in the outline"},
+		"an answer for another one":   {"viewer", func(p *schema.UIScreen) { p.ID = "login" }, `the answer is for the screen "login"`},
+		"an answer with no id at all": {"viewer", func(p *schema.UIScreen) { p.ID = "" }, `the answer is for the screen ""`},
+	} {
+		outline, _, parts := joinParts()
+		p := parts[max(0, slices.IndexFunc(parts, func(p schema.UIScreen) bool { return p.ID == tc.id }))]
+		p.States = slices.Clone(p.States)
+		tc.change(&p)
+		got, rules := joinScreen(outline, tc.id, p)
+		if !strings.Contains(strings.Join(rules, "\n"), tc.rule) || !reflect.DeepEqual(got, schema.Screen{}) {
+			t.Errorf("%s: joinScreen() = %+v, %q; want no screen and the rule %q", name, got, rules, tc.rule)
+		}
+	}
+}
+
+// The structure check of one screen's answer is what the join does to that screen alone: the fit with the outline,
+// then the prototypes against the design input. It says of the screen what the join said of it, in the same words,
+// so the session reads the same reasons whichever refused its answer.
+func TestTheStructureCheckOfAScreenSaysWhatTheJoinSays(t *testing.T) {
+	t.Parallel()
+	in := joinInput(t)
+	outline, recipes, parts := briefParts()
+	whole, err := joinUI(outline, recipes, parts, in)
+	if err != nil {
+		t.Fatalf("joinUI() = %v", err)
+	}
+	for i, p := range parts {
+		got, refused := checkStructure(outline, recipes, in, p.ID, p)
+		if refused != nil || !reflect.DeepEqual(got, whole.Screens[i]) {
+			t.Errorf("checkStructure(%s) = %+v, %v; want the screen of the joined design", p.ID, got, refused)
+		}
+	}
+	for name, tc := range map[string]struct {
+		screen int
+		change func(*schema.UIScreen)
+		rule   string
+	}{
+		"a script in a prototype": {1, func(p *schema.UIScreen) { p.Prototype = `<main class="ds-page"><script>alert(1)</script></main>` }, "/screens/1/prototype: "},
+		"a style in a state's prototype": {0, func(p *schema.UIScreen) {
+			p.States[0].Prototype = `<main class="ds-page"><p style="color:red">x</p></main>`
+		}, "/screens/0/states/0/prototype: "},
+		"a link to no screen": {2, func(p *schema.UIScreen) {
+			p.Prototype = `<main class="ds-page"><a class="ds-link" href="cart.html">Cart</a></main>`
+		}, "/screens/2/prototype: "},
+		"a listed component not shown":    {0, func(p *schema.UIScreen) { p.Prototype = joinEmpty }, "/screens/0/prototype: the page does not show photo-grid"},
+		"a state the outline lacks":       {0, func(p *schema.UIScreen) { p.States[0].ID = "offline" }, "the state offline is not a state of the outline"},
+		"a state with no prototype":       {0, func(p *schema.UIScreen) { p.States = nil }, "the state empty of the outline has no prototype"},
+		"a component the outline did not": {1, func(p *schema.UIScreen) { p.ProductComponents = []string{"photo-grid"} }, "which the outline does not give it"},
+		"a prototype and its fit at once": {0, func(p *schema.UIScreen) { p.States, p.Prototype = nil, `<main><script>x</script></main>` }, "the state empty of the outline has no prototype"},
+	} {
+		outline, recipes, parts := joinParts()
+		parts[0].States = slices.Clone(parts[0].States)
+		tc.change(&parts[tc.screen])
+		id := outline.Screens[tc.screen].ID
+		_, err := joinUI(outline, recipes, parts, in)
+		var je *joinError
+		if !errors.As(err, &je) || !slices.Equal(je.screens(), []string{id}) {
+			t.Fatalf("%s: joinUI() = %v, want it to refuse the screen %s alone", name, err, id)
+		}
+		got, refused := checkStructure(outline, recipes, in, id, parts[tc.screen])
+		if refused == nil || !reflect.DeepEqual(got, schema.Screen{}) {
+			t.Errorf("%s: checkStructure() = %+v, %v; want the answer refused", name, got, refused)
+			continue
+		}
+		if got, want := joinReason(refused, id), joinReason(je, id); got != want || !strings.Contains(got, tc.rule) {
+			t.Errorf("%s: the structure check says\n%s\nwant the words of the join, with %q:\n%s", name, got, tc.rule, want)
+		}
+		if refused.Error() != je.Error() {
+			t.Errorf("%s: the refusal reads %q, want the join's %q", name, refused, je)
+		}
+	}
+	// A link may go to a screen of the outline whose answer has not come: the check of one screen needs no other.
+	if _, refused := checkStructure(outline, recipes, in, "login", parts[2]); refused != nil {
+		t.Errorf("the sign-in screen, which links to the home, is refused with no other answer: %v", refused)
+	}
+	// A problem of the recipes is not the screen's: the join says it of the whole design.
+	broken := recipes
+	broken.Components = nil
+	if _, refused := checkStructure(outline, broken, in, "viewer", parts[1]); refused != nil {
+		t.Errorf("the viewer is refused for the recipes: %v", refused)
+	}
+}

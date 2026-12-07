@@ -136,7 +136,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`design.Input.Classes`), the steps `data-gap` takes, read from the stylesheet's `[data-gap="N"]` rules with
   `schema.GapSteps` (`GapSteps`), and the button variant of `tokens.json` `components.button` (`PrimaryButton`). An
   input that names no variant, a value that is no text, has its buttons not counted. Every check passes them: the
-  one-session design and the join (`uipage.Check`), the pages (`uipage.Files`) and the shells of an outline
+  one-session design and the join (`uipage.Check`), one screen's answer (`uipage.CheckScreen`), the pages
+  (`uipage.Files`, `uipage.ScreenFiles`) and the shells of an outline
   (`uipage.ShellProblems`, from `verifyOutline` and before the fanout). The check returns the prototype's `main`, and
   the page's body is the shell's header, the `main` and the shell's footer, each on its own line: Odin puts no
   element of its own around the `main`. The file of dark mode of a logo is named by `schema.DarkImage`, for the page
@@ -153,6 +154,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   merges a page's draws so the same fault at 390 and 1280 pixels is one fault that names both; says whether a
   fault's elements are of `main`, of the shell or not named by its key; and writes one bounded line of reason for
   each fault, at most 50 for a screen. It starts no browser: nothing draws in a run yet.
+- Runs the structure check of a screen when its answer comes, not at the join (change ui-design-quality, UI-Q07,
+  spec §4.2: the first step of a screen). In the fanout of the UI design, `askScreen` reads the answer of a screen
+  session alone, before the screen is recorded as done (`checkStructure` in `internal/engine/uijoin.go`): the answer
+  fits its screen of the outline (`joinScreen`, which makes the `schema.Screen` with the outline's brief, shell and
+  kinds of state, and which the join uses for every screen), and its prototypes pass the design input's check
+  (`uipage.CheckScreen`). The check needs no other answer: a link may go to every screen of the outline, answered or
+  not. An answer it refuses leaves the screen not done, with the reasons in the node's record in the words the join
+  uses (`joinReason`, each rule at `/screens/<n>` by the outline's order), and the next round asks that screen again
+  alone, as one attempt of the node; a screen refused on the last attempt fails the node with its rules. The steps
+  that follow, the measured check and the review, go in `stepsAfterStructure`, which refuses nothing yet. The join
+  still checks the whole design (`joinUI`, `uipage.Check`), and what it refuses of a screen sends that screen back
+  the same way: an answer kept as done by an earlier process is read there. `internal/uipage` reads one screen with
+  what the screens of a design share (`uipage.Shared`: the shells, the recipes and the ids of the screens), and reads
+  the whole design one screen after the other with the same code (`screen.go`), so `uipage.ScreenFiles` writes for
+  one screen the pages and the files `uipage.Files` writes for it.
 - Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
   checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
   event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.
