@@ -1,0 +1,80 @@
+---
+title: "Gallery UI design"
+status: draft
+date: 2026-10-24
+related: []
+---
+
+## Summary
+
+A family sees its galleries.
+
+## Shells
+
+Odin writes the header of a shell before the prototype of every screen that names it, and its footer after it. The
+markup of each is in ui.json, once.
+
+- site: a header and a footer
+- bare: a header
+
+## Screens
+
+### Screen: Home (home)
+
+- Address: /
+- Prototype: [ui/home.html](ui/home.html)
+- First read: The galleries of the family.
+- Primary action: Open a gallery
+- Density: balanced
+- Shell: site
+- Base components: card
+- The product's own components: photo-grid
+
+Lists the galleries.
+
+Layout:
+
+A grid.
+
+Sections:
+
+- Grid: One tile per gallery.
+
+### Screen: Viewer (viewer)
+
+- Address: /photo/1
+- Prototype: [ui/viewer.html](ui/viewer.html)
+- First read: The photo.
+- Primary action: none
+- Density: spacious
+- Shell: none
+- State: Expired link (expired), failure, prototype [ui/viewer.expired.html](ui/viewer.expired.html)
+  - Requirement: An expired link says that it has expired.
+- State: The photo is loading (loading), step, prototype [ui/viewer.loading.html](ui/viewer.loading.html)
+- Base components: image
+- The product's own components: none
+
+Shows one photo.
+
+Layout:
+
+Centred.
+
+Sections:
+
+- Photo: The photo.
+
+## Flows
+
+- home to viewer: Press a photo.
+
+## Product components
+
+### Component: photo-grid
+
+The photos.
+
+| Part | State | Tokens | Layout |
+| --- | --- | --- | --- |
+| root | base | gap: --space-2 | display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)) |
+| tile | hover | box-shadow: --shadow-card |  |

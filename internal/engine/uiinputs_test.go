@@ -31,11 +31,12 @@ func stagedRun(t *testing.T) *run.Run {
 	publishEarlier(t, r.Project, "2026-12-01-alpha", record(t,
 		[]doc{oldScreen("home", "the old home", "album-card"), oldScreen("about", "the old about"), oldScreen("contact", "the old contact")},
 		[]doc{oldComponent("album-card", "the old card"), oldComponent("site-footer", "the old footer"), oldComponent("old-widget", "a widget no screen of this outline uses")}))
-	outline := schema.UIOutline{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.", Shell: "A header and a footer.",
+	outline := schema.UIOutline{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.",
+		Shells: []schema.Shell{{Name: "site", Header: `<nav class="ds-nav"><a href="home.html">Albums</a></nav>`, Footer: `<footer><p>The studio</p></footer>`}},
 		Screens: []schema.OutlineScreen{
-			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists the albums.", Components: []string{"album-card"}},
-			{ID: "about", Name: "About", Address: "/about", Purpose: "Tells who the studio is.", Components: []string{"site-footer"}},
-			{ID: "pricing", Name: "Pricing", Address: "/pricing", Purpose: "Lists the prices.", Components: []string{"album-card"}},
+			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists the albums.", FirstRead: "The albums.", Density: "balanced", Shell: "site", Components: []string{"album-card"}},
+			{ID: "about", Name: "About", Address: "/about", Purpose: "Tells who the studio is.", FirstRead: "Who the studio is.", Density: "spacious", Shell: "site", Components: []string{"site-footer"}},
+			{ID: "pricing", Name: "Pricing", Address: "/pricing", Purpose: "Lists the prices.", FirstRead: "The prices.", Density: "compact", Shell: "site", Components: []string{"album-card"}},
 		},
 		Flows:      []schema.Flow{{From: "home", To: "about", Action: "Reads about the studio"}},
 		Components: []schema.OutlineComp{{Name: "album-card", Purpose: "An album."}, {Name: "site-footer", Purpose: "The footer."}}}
@@ -145,8 +146,8 @@ func TestAScreenSessionSeesOnlyItsOwnEarlierScreen(t *testing.T) {
 	t.Run("a project with no earlier design", func(t *testing.T) {
 		r := earlierRun(t, stagedNodes, "steps: {}\n")
 		keepKept(t, r, "ui-outline", schema.ContractUIOutline, schema.UIOutline{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.",
-			Shell: "A header.", Flows: []schema.Flow{}, Components: []schema.OutlineComp{},
-			Screens: []schema.OutlineScreen{{ID: "home", Name: "Home", Address: "/", Purpose: "Lists.", Components: []string{}}}})
+			Shells: []schema.Shell{}, Flows: []schema.Flow{}, Components: []schema.OutlineComp{},
+			Screens: []schema.OutlineScreen{{ID: "home", Name: "Home", Address: "/", Purpose: "Lists.", FirstRead: "The list.", Density: "balanced", Components: []string{}}}})
 		if got := sectionOf(t, stagedPrompt(t, r, "ui-screen", map[string]string{extraScreen: "home"}), "earlier_ui"); got != "None.\n" {
 			t.Errorf("the section = %q", got)
 		}
@@ -184,7 +185,7 @@ func TestTheOutlineAndRecipesSessionsSeeTheEarlierDesignsWhole(t *testing.T) {
 	// The recipes session reads the outline as a typed input, field by field.
 	prompt := stagedPrompt(t, r, "ui-recipes", nil)
 	o := sectionOf(t, prompt, "ui-outline")
-	for _, want := range []string{"### shell", "A header and a footer.", "### screens", `"address": "/pricing"`, "### components"} {
+	for _, want := range []string{"### shells", `"name": "site"`, "The studio", "### screens", `"address": "/pricing"`, `"first_read": "The prices."`, "### components"} {
 		if !strings.Contains(o, want) {
 			t.Errorf("the outline section lacks %q:\n%s", want, o)
 		}
@@ -195,10 +196,10 @@ func TestTheOutlineAndRecipesSessionsSeeTheEarlierDesignsWhole(t *testing.T) {
 func TestAKeptOutlineThatFailsItsCheckIsNotAnInput(t *testing.T) {
 	t.Parallel()
 	r := stagedRun(t)
-	bad := schema.UIOutline{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.", Shell: "A header.", Flows: []schema.Flow{}, Components: []schema.OutlineComp{},
+	bad := schema.UIOutline{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.", Shells: []schema.Shell{}, Flows: []schema.Flow{}, Components: []schema.OutlineComp{},
 		Screens: []schema.OutlineScreen{
-			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists.", Components: []string{}},
-			{ID: "home", Name: "Again", Address: "/again", Purpose: "Lists.", Components: []string{}}}}
+			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists.", FirstRead: "The list.", Density: "balanced", Components: []string{}},
+			{ID: "home", Name: "Again", Address: "/again", Purpose: "Lists.", FirstRead: "The list.", Density: "balanced", Components: []string{}}}}
 	raw, err := json.Marshal(bad)
 	if err != nil {
 		t.Fatal(err)

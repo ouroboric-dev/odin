@@ -25,17 +25,26 @@ func joinInput(t *testing.T) *design.Input {
 	return in
 }
 
-const joinHomeBody = `<nav class="ds-nav" data-variant="left"><img class="ds-image" src="logo/logo.svg" alt="Example Studio"/><a href="viewer.html" aria-current="page">Galleries</a></nav>
-<main data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="A sample photo"/></figure></main>`
+// The shell of the screens a signed-in person sees: the logo and the navigation, then the footer.
+const (
+	joinHeader = `<nav class="ds-nav" data-variant="left"><img class="ds-image" src="logo/logo.svg" alt="Example Studio"/><a href="home.html">Albums</a><a href="viewer.html">A photo</a></nav>`
+	joinFooter = `<footer><p>Example Studio</p></footer>`
+)
+
+const joinHomeBody = `<main data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="A sample photo"/></figure></main>`
 
 // joinParts is an outline of Example Studio with three screens, its recipes, and the answer of each screen.
 func joinParts() (schema.UIOutline, schema.UIRecipes, []schema.UIScreen) {
-	outline := schema.UIOutline{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.", Shell: "A left navigation.",
+	outline := schema.UIOutline{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.",
+		Shells: []schema.Shell{{Name: "signed-in", Header: joinHeader, Footer: joinFooter}},
 		Screens: []schema.OutlineScreen{
-			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists the albums.", Components: []string{"photo-grid"},
-				States: []schema.OutlineState{{ID: "empty", Name: "No albums", Requirement: "An empty list says so."}}},
-			{ID: "viewer", Name: "Viewer", Address: "/photo/1", Purpose: "Shows one photo.", Components: []string{}},
-			{ID: "login", Name: "Sign in", Address: "/login", Purpose: "Signs a visitor in.", Components: []string{}},
+			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists the albums.", FirstRead: "The albums of the family.", PrimaryAction: "Open an album",
+				Density: "balanced", Shell: "signed-in", Components: []string{"photo-grid"},
+				States: []schema.OutlineState{{ID: "empty", Name: "No albums", Kind: schema.StateFailure, Requirement: "An empty list says so."}}},
+			{ID: "viewer", Name: "Viewer", Address: "/photo/1", Purpose: "Shows one photo.", FirstRead: "The photo.", Density: "spacious", Shell: "signed-in",
+				Components: []string{}},
+			{ID: "login", Name: "Sign in", Address: "/login", Purpose: "Signs a visitor in.", FirstRead: "The two fields.", PrimaryAction: "Sign in",
+				Density: "compact", Components: []string{}},
 		},
 		Flows: []schema.Flow{
 			{From: "home", To: "viewer", Action: "Press a photo."},
@@ -84,6 +93,17 @@ func TestTheSamePartsInAnyOrderGiveTheSameDesign(t *testing.T) {
 	}
 	if want.Title != "Example Studio" || want.Slug != "example-studio" || len(want.Components) != 1 || len(want.Flows) != 2 {
 		t.Errorf("design = %+v, want the outline's title, slug and flows and the recipes", want)
+	}
+	// The brief, the name of the shell and the kind of each state are the outline's, and the shells are held once.
+	if home.FirstRead != "The albums of the family." || home.PrimaryAction != "Open an album" || home.Density != "balanced" || home.Shell != "signed-in" ||
+		home.States[0].Kind != schema.StateFailure {
+		t.Errorf("home = %+v, want the outline's brief, shell and kind of state", home)
+	}
+	if login := want.Screens[2]; login.FirstRead != "The two fields." || login.Density != "compact" || login.Shell != "" {
+		t.Errorf("login = %+v, want the outline's brief and no shell", login)
+	}
+	if !reflect.DeepEqual(want.Shells, outline.Shells) || len(want.Shells) != 1 {
+		t.Errorf("shells = %+v, want the outline's", want.Shells)
 	}
 	wantJSON, _ := json.Marshal(want)
 	for _, order := range [][]int{{2, 1, 0}, {1, 2, 0}, {0, 2, 1}} {

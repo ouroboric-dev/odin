@@ -3,6 +3,9 @@
 // writes the body of a page, as XHTML; Odin reads it as a tree, refuses whatever is not on its lists, and writes the
 // tree again inside a page of its own. So a page holds no style and no script of the session's, and loads nothing but
 // the files beside it.
+//
+// Odin writes two more things into a page (change ui-design-quality): the shell of its screen, the header before the
+// prototype and the footer after it (shell.go), and the logo of each mode where the markup names the logo (logo.go).
 package uipage
 
 import (
@@ -28,7 +31,8 @@ type File struct {
 // both backgrounds. It is sample content, so it is no token.
 const placeholder = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3" width="400" height="300"><rect width="4" height="3" fill="#808080" fill-opacity="0.25"/></svg>` + "\n"
 
-// pageStyles is what every page sets before its recipes, from the tokens only: the page's colours and type.
+// pageStyles is what every page sets before its recipes, from the tokens only: the page's colours and type, and the
+// rules that show the logo of the mode (logoStyles).
 const pageStyles = `/* Written by Odin from the UI design: do not edit. */
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--color-bg); color: var(--color-text); font-family: var(--font-body); font-size: var(--text-body); font-weight: var(--weight-body); line-height: var(--leading-body); }
@@ -36,7 +40,7 @@ h1, h2, h3 { font-family: var(--font-heading); font-weight: var(--weight-heading
 h1 { font-size: var(--text-h1); }
 h2 { font-size: var(--text-h2); }
 h3 { font-size: var(--text-h3); }
-`
+` + logoStyles
 
 var (
 	cssComment  = regexp.MustCompile(`(?s)/\*.*?\*/`)
@@ -46,10 +50,11 @@ var (
 
 // Check refuses a UI design that leaves the design system of in: a recipe that names a token in's tokens.css does not
 // set, and a prototype that is not well-formed XHTML or holds an element, an attribute, a class, a component, a part,
-// a link or a picture that is not on the lists. Every problem is listed, as a *schema.ValidationError, which goes back
-// to the session that wrote the design.
+// a link or a picture that is not on the lists. It refuses a shell the same way (ShellProblems), a screen that names a
+// shell the design does not list, and a page that shows a mark the company does not have. Every problem is listed, as
+// a *schema.ValidationError, which goes back to the session that wrote the design.
 func Check(u schema.UI, in *design.Input) error {
-	_, _, problems := read(u, in)
+	_, _, _, problems := read(u, in)
 	if len(problems) == 0 {
 		return nil
 	}
@@ -57,27 +62,34 @@ func Check(u schema.UI, in *design.Input) error {
 	return &schema.ValidationError{Contract: schema.ContractUI, Errors: problems[:min(len(problems), 50)]}
 }
 
-// StatePage is the name of the page of a failure state of a screen, in the folder of the prototypes.
+// StatePage is the name of the page of a state of a screen, in the folder of the prototypes.
 func StatePage(screen, state string) string { return screen + "." + state + ".html" }
 
-// Files is the folder of the prototypes of u: one page for each screen, <id>.html, one for each failure state of a
-// screen, <id>.<state>.html, and beside them what the pages
+// Files is the folder of the prototypes of u: one page for each screen, <id>.html, one for each state of a screen,
+// <id>.<state>.html, and beside them what the pages
 // load: tokens.css, fonts.css with the fonts it names and their licences, the reference's components.css, recipes.css,
-// the logo and the placeholder picture. It refuses what Check refuses.
+// the logo of each mode, the mark of each mode when the company has one, and the placeholder picture. A page holds the
+// shell of its screen around the prototype, and a state's page holds its screen's. It refuses what Check refuses.
 func Files(u schema.UI, in *design.Input) ([]File, error) {
 	if err := Check(u, in); err != nil {
 		return nil, err
 	}
-	bodies, states, _ := read(u, in)
+	bodies, states, frames, _ := read(u, in)
 	var out []File
 	for i, s := range u.Screens {
-		out = append(out, File{s.ID + ".html", page(s.Name, bodies[i])})
+		f := frames[s.Shell] // the zero frame for a screen that names no shell: nothing around the prototype
+		out = append(out, File{s.ID + ".html", page(s.Name, f.around(s.ID, bodies[i]))})
 		for j, st := range s.States {
-			out = append(out, File{StatePage(s.ID, st.ID), page(s.Name, states[i][j])})
+			out = append(out, File{StatePage(s.ID, st.ID), page(s.Name, f.around(s.ID, states[i][j]))})
 		}
 	}
 	out = append(out, File{"recipes.css", recipes(u)}, File{"placeholder.svg", []byte(placeholder)})
 	names := []string{"tokens.css", "fonts.css", "logo/logo.svg", "logo/logo-dark.svg"}
+	for _, name := range []string{mark, darkFile(mark)} { // a company may have no mark
+		if _, ok := in.File(name); ok {
+			names = append(names, name)
+		}
+	}
 	fonts := in.FontFiles()
 	names = append(names, fonts...)
 	// A font travels with its licence: the licence sits in the font's folder, or in the one above its web files.
@@ -102,9 +114,9 @@ func Files(u schema.UI, in *design.Input) ([]File, error) {
 	return append(out, File{"components.css", ref}), nil
 }
 
-// read checks u and returns the body of each screen's page and of each of its states' pages, as Odin writes them, and
-// the problems found.
-func read(u schema.UI, in *design.Input) ([]string, [][]string, []string) {
+// read checks u and returns the body of each screen's prototype and of each of its states' prototypes, as Odin writes
+// them, the frame of each shell by its name, and the problems found.
+func read(u schema.UI, in *design.Input) ([]string, [][]string, map[string]frame, []string) {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	tokens := map[string]bool{}
@@ -142,11 +154,16 @@ func read(u schema.UI, in *design.Input) ([]string, [][]string, []string) {
 			partNames[c.Name] = append(partNames[c.Name], p.Part)
 		}
 	}
+	frames, shellProblems := readShells(u.Shells, ids, in)
+	problems = append(problems, shellProblems...)
 	for i, s := range u.Screens {
+		if _, ok := frames[s.Shell]; s.Shell != "" && !ok {
+			add("/screens/%d/shell: the screen %s names the shell %s, which the design's shells do not list", i, s.ID, s.Shell)
+		}
 		ctx := schema.PrototypeContext{Classes: classes, Parts: partNames, Screens: ids, ProductComponents: s.ProductComponents}
 		r := schema.CheckPrototype(s.Prototype, ctx)
 		bodies[i] = r.Body
-		for _, p := range r.Problems {
+		for _, p := range append(r.Problems, logoProblems(r.Body, in)...) {
 			add("/screens/%d/prototype: %s", i, p)
 		}
 		for _, name := range s.ProductComponents {
@@ -156,13 +173,13 @@ func read(u schema.UI, in *design.Input) ([]string, [][]string, []string) {
 		}
 		for j, st := range s.States {
 			sr := schema.CheckPrototype(st.Prototype, ctx)
-			for _, p := range sr.Problems {
+			for _, p := range append(sr.Problems, logoProblems(sr.Body, in)...) {
 				add("/screens/%d/states/%d/prototype: %s", i, j, p)
 			}
 			states[i] = append(states[i], sr.Body)
 		}
 	}
-	return bodies, states, problems
+	return bodies, states, frames, problems
 }
 
 // paired reports whether every bracket of s closes one opened before it, and every one opened is closed.
@@ -209,8 +226,9 @@ func Tokens(in *design.Input) []string {
 // Pictures are the pictures a prototype may show.
 func Pictures() []string { return schema.PrototypeImages() }
 
-// page is the static page of a screen: Odin's head, and the body as read wrote it.
+// page is the static page of a screen: Odin's head, and the body as read wrote it, with the logo of each mode.
 func page(title, body string) []byte {
+	body = modeLogos(body)
 	return []byte(`<!doctype html>
 <html lang="en">
 <head>

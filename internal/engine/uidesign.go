@@ -146,6 +146,16 @@ func uiForPrompt(r *run.Run, node string) (schema.UI, error) {
 	return u, nil
 }
 
+// failuresOnly is u as the session that writes the plan reads it (spec §4.2): each screen with its failure states, and
+// none of the states of the design only, which no task builds from a requirement.
+func failuresOnly(u schema.UI) schema.UI {
+	u.Screens = slices.Clone(u.Screens)
+	for i, s := range u.Screens {
+		u.Screens[i].States = slices.DeleteFunc(slices.Clone(s.States), func(st schema.State) bool { return !st.IsFailure() })
+	}
+	return u
+}
+
 // prototypes is the folder of a published UI design that holds its pages, beside ui.md.
 const prototypes = "ui"
 
@@ -179,4 +189,33 @@ func verifyUI(r *run.Run) func([]byte) error {
 		}
 		return uipage.Check(u, r.Setup.Design)
 	}
+}
+
+// verifyOutline holds the shells of an outline to the run's design input (spec §4.2), before any screen session
+// starts: the contract's check reads a shell without the classes, which only the design input holds. An outline with a
+// shell the design input refuses goes back to its session once, with the reasons, as one that fails its check does.
+func verifyOutline(r *run.Run) func([]byte) error {
+	return func(raw []byte) error {
+		o, err := schema.Decode[schema.UIOutline](schema.ContractUIOutline, raw)
+		if err != nil || o.Blocked != nil {
+			return err
+		}
+		return checkShells(r, o)
+	}
+}
+
+// checkShells refuses an outline whose shells the run's design input refuses (uipage.ShellProblems). A run with no
+// design input has nothing to read them with: the join stops it.
+func checkShells(r *run.Run, o schema.UIOutline) error {
+	if r.Setup.Design == nil {
+		return nil
+	}
+	ids := make([]string, len(o.Screens))
+	for i, s := range o.Screens {
+		ids[i] = s.ID
+	}
+	if problems := uipage.ShellProblems(o.Shells, ids, r.Setup.Design); len(problems) > 0 {
+		return &schema.ValidationError{Contract: schema.ContractUIOutline, Errors: problems[:min(len(problems), 50)]}
+	}
+	return nil
 }

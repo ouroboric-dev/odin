@@ -46,9 +46,10 @@ func (e *joinError) screens() []string {
 	return out
 }
 
-// joinUI joins the parts into ygg.ui/v1, in the order of the outline: the outline's title, slug, summary and flows,
-// the recipes, and for each screen the outline's id, name, address, purpose and states with the session's other
-// fields. It refuses parts that do not fit the outline, then runs the checks of a one-session design on the whole.
+// joinUI joins the parts into ygg.ui/v1, in the order of the outline: the outline's title, slug, summary, shells and
+// flows, the recipes, and for each screen the outline's id, name, address, purpose, brief (first_read, primary_action,
+// density), shell and states (each with its kind) with the session's other fields. It refuses parts that do not fit
+// the outline, then runs the checks of a one-session design on the whole.
 //
 // A flow of the outline that starts or ends at #existing-<id> is a screen the project already has; ygg.ui/v1 holds
 // flows between its own screens only, so the join leaves such a flow out and says so in notes.
@@ -136,10 +137,14 @@ func joinUI(o schema.UIOutline, rc schema.UIRecipes, parts []schema.UIScreen, in
 	}
 
 	u := schema.UI{Title: o.Title, Slug: o.Slug, Summary: o.Summary, Components: rc.Components}
+	if len(o.Shells) > 0 { // a design with no shell holds none, as one written before the shells does
+		u.Shells = slices.Clone(o.Shells)
+	}
 	u.Notes = slices.Concat(o.Notes, rc.Notes)
 	for _, s := range o.Screens {
 		p := byID[s.ID]
-		screen := schema.Screen{ID: s.ID, Name: s.Name, Address: s.Address, Purpose: s.Purpose, Layout: p.Layout, Sections: p.Sections,
+		screen := schema.Screen{ID: s.ID, Name: s.Name, Address: s.Address, Purpose: s.Purpose,
+			FirstRead: s.FirstRead, PrimaryAction: s.PrimaryAction, Density: s.Density, Shell: s.Shell, Layout: p.Layout, Sections: p.Sections,
 			BaseComponents: p.BaseComponents, ProductComponents: p.ProductComponents, Prototype: p.Prototype}
 		if screen.Sections == nil {
 			screen.Sections = []schema.Section{}
@@ -152,7 +157,7 @@ func joinUI(o schema.UIOutline, rc schema.UIRecipes, parts []schema.UIScreen, in
 		}
 		for _, os := range s.States { // the outline's order
 			i := slices.IndexFunc(p.States, func(st schema.ScreenState) bool { return st.ID == os.ID })
-			screen.States = append(screen.States, schema.State{ID: os.ID, Name: os.Name, Requirement: os.Requirement, Prototype: p.States[i].Prototype})
+			screen.States = append(screen.States, schema.State{ID: os.ID, Name: os.Name, Kind: os.Kind, Requirement: os.Requirement, Prototype: p.States[i].Prototype})
 		}
 		u.Screens = append(u.Screens, screen)
 		u.Notes = append(u.Notes, p.Notes...)

@@ -92,8 +92,12 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 	if v == nil {
 		return "", missingInput(who, name)
 	}
-	body, err := renderContract(c, v)
 	u, isUI := v.(schema.UI)
+	if isUI && schema.Contract(n.Output) == schema.ContractPlan {
+		u = failuresOnly(u)
+		v = u
+	}
+	body, err := renderContract(c, v)
 	if err != nil || !isUI {
 		return body, err
 	}

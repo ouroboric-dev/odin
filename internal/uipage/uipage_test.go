@@ -2,6 +2,8 @@ package uipage
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -194,5 +196,218 @@ func TestAFailureStateHasAPageOfItsOwn(t *testing.T) {
 		if !strings.Contains(strings.Join(bad.Errors, "\n"), want) {
 			t.Errorf("the problems lack %q:\n%s", want, strings.Join(bad.Errors, "\n"))
 		}
+	}
+}
+
+// The shell of the gallery: the logo and the navigation, then a footer. The outline marked a link as the current page,
+// which is true on one page at most.
+const (
+	siteHeader = `<header><img class="ds-image" id="brand" src="logo/logo.svg" alt="Example Studio" width="120"/>` +
+		`<nav class="ds-nav" data-variant="left"><a href="home.html">Galleries</a><a href="viewer.html#top" aria-current="page">A photo</a><a href="#help">Help</a></nav></header>`
+	siteFooter = `<footer><p>Example Studio</p><a class="ds-link" href="home.html">Start</a></footer>`
+	homeMain   = `<main data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="A sample photo"/></figure></main>`
+)
+
+// shelled is the gallery with one shell around the home and the viewer, a failure state of the viewer, and a
+// sign-in screen that names no shell.
+func shelled() schema.UI {
+	u := gallery()
+	u.Shells = []schema.Shell{{Name: "site", Header: siteHeader, Footer: siteFooter}}
+	u.Screens[0].Shell, u.Screens[0].Prototype = "site", homeMain
+	u.Screens[1].Shell, u.Screens[1].Prototype = "site", `<main><p>One photo.</p></main>`
+	u.Screens[1].States = []schema.State{{ID: "expired", Name: "Expired link", Kind: schema.StateFailure, Requirement: "An expired link says so.",
+		Prototype: `<main><p>This link has expired.</p></main>`}}
+	u.Screens = append(u.Screens, schema.Screen{ID: "login", Name: "Sign in", Purpose: "Signs a visitor in.", Layout: "A form.", Sections: []schema.Section{},
+		BaseComponents: []string{"button"}, ProductComponents: []string{}, Prototype: `<main><button class="ds-btn" data-variant="filled" type="button">Sign in</button></main>`})
+	return u
+}
+
+// pagesOf is every file Files writes for u, by its path.
+func pagesOf(t *testing.T, u schema.UI, in *design.Input) map[string]string {
+	t.Helper()
+	files, err := Files(u, in)
+	if err != nil {
+		t.Fatalf("Files() = %v", err)
+	}
+	by := map[string]string{}
+	for _, f := range files {
+		by[f.Path] = string(f.Data)
+	}
+	return by
+}
+
+// around cuts the body of a page into what is before its main, its main, and what is after it.
+func around(t *testing.T, name, page string) (before, main, after string) {
+	t.Helper()
+	_, body, ok := strings.Cut(page, "<body>\n")
+	body, _, closed := strings.Cut(body, "\n</body>")
+	i, j := strings.Index(body, "<main"), strings.Index(body, "</main>")
+	if !ok || !closed || i < 0 || j < i {
+		t.Fatalf("%s has no body with a main:\n%s", name, page)
+	}
+	return body[:i], body[i : j+len("</main>")], body[j+len("</main>"):]
+}
+
+// Odin writes the shell of a screen around its prototype (spec §4.2): the header before it and the footer after it, the
+// same on every page of the shell, with the link to the screen itself marked as the current page.
+func TestEveryPageOfAShellHasTheSameNavigation(t *testing.T) {
+	in := fixture(t)
+	by := pagesOf(t, shelled(), in)
+	const mark = ` aria-current="page"`
+	headers, footers := map[string]string{}, map[string]string{}
+	for name, current := range map[string][]string{
+		"home.html":           {`<a href="home.html" aria-current="page">Galleries</a>`, `<a class="ds-link" href="home.html" aria-current="page">Start</a>`},
+		"viewer.html":         {`<a href="viewer.html#top" aria-current="page">A photo</a>`},
+		"viewer.expired.html": {`<a href="viewer.html#top" aria-current="page">A photo</a>`}, // a state's page is its screen's
+	} {
+		before, main, after := around(t, name, by[name])
+		if !strings.HasPrefix(before, "<header>") || !strings.Contains(before, `<nav class="ds-nav" data-variant="left">`) || !strings.Contains(after, "<footer><p>Example Studio</p>") {
+			t.Errorf("%s does not hold the header before its main and the footer after it:\n%s", name, by[name])
+		}
+		if strings.Contains(main, "<nav") || strings.Contains(main, "<footer") {
+			t.Errorf("the main of %s holds the shell:\n%s", name, main)
+		}
+		if got := strings.Count(by[name], mark); got != len(current) {
+			t.Errorf("%s marks %d links as the current page, want %d:\n%s", name, got, len(current), by[name])
+		}
+		for _, want := range current {
+			if !strings.Contains(by[name], want) {
+				t.Errorf("%s lacks %s:\n%s", name, want, by[name])
+			}
+		}
+		headers[strings.ReplaceAll(before, mark, "")], footers[strings.ReplaceAll(after, mark, "")] = name, name
+	}
+	if len(headers) != 1 || len(footers) != 1 {
+		t.Errorf("the pages of one shell hold %d headers and %d footers, want the same on each", len(headers), len(footers))
+	}
+	// A screen that names no shell gets none.
+	before, _, after := around(t, "login.html", by["login.html"])
+	if before != "" || strings.TrimSpace(after) != "" || strings.Contains(by["login.html"], "ds-nav") {
+		t.Errorf("login.html names no shell and holds one:\n%s", by["login.html"])
+	}
+	// A shell with no footer puts nothing after the main.
+	u := shelled()
+	u.Shells[0].Footer = ""
+	if _, _, after := around(t, "home.html", pagesOf(t, u, in)["home.html"]); strings.TrimSpace(after) != "" {
+		t.Errorf("a shell with no footer wrote %q after the main", after)
+	}
+}
+
+// A shell is prototype markup that shows base components only, with the classes of the design input (CheckShell): a
+// shell that leaves them is refused by its place in the design.
+func TestAShellThatLeavesTheDesignSystemIsRefused(t *testing.T) {
+	in := fixture(t)
+	for name, c := range map[string]struct {
+		change func(*schema.UI)
+		want   []string
+	}{
+		"a class of its own": {func(u *schema.UI) {
+			u.Shells[0].Header = `<nav class="top-bar"><a href="home.html">Galleries</a></nav>`
+		}, []string{"/shells/0/header", "top-bar"}},
+		"a product component":    {func(u *schema.UI) { u.Shells[0].Footer = `<footer data-component="photo-grid"></footer>` }, []string{"/shells/0/footer", "base components only"}},
+		"a script":               {func(u *schema.UI) { u.Shells[0].Header = `<script>alert(1)</script>` }, []string{"/shells/0/header", "<script>"}},
+		"a link to no screen":    {func(u *schema.UI) { u.Shells[0].Header = `<nav class="ds-nav"><a href="cart.html">Cart</a></nav>` }, []string{"/shells/0/header", "href"}},
+		"a shell the list lacks": {func(u *schema.UI) { u.Screens[2].Shell = "signed-out" }, []string{"/screens/2/shell", "signed-out"}},
+		"a mark the company lacks": {func(u *schema.UI) {
+			u.Shells[0].Header = `<header><img src="logo/mark.svg" alt="Example Studio"/></header>`
+		}, []string{"/shells/0/header", "holds no mark"}},
+	} {
+		u := shelled()
+		c.change(&u)
+		err := Check(u, in)
+		var ve *schema.ValidationError
+		if !errors.As(err, &ve) {
+			t.Errorf("%s: Check() = %v, want a validation error", name, err)
+			continue
+		}
+		for _, want := range c.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: Check() = %v, want it to name %q", name, err, want)
+			}
+		}
+		if got := ShellProblems(u.Shells, []string{"home", "viewer", "login"}, in); name != "a shell the list lacks" && (len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), c.want[1])) {
+			t.Errorf("%s: ShellProblems() = %q, want it to name %q", name, got, c.want[1])
+		}
+	}
+	if got := ShellProblems(shelled().Shells, []string{"home", "viewer", "login"}, in); len(got) != 0 {
+		t.Errorf("ShellProblems() of a good shell = %q", got)
+	}
+}
+
+// logoRules are the rules of the page's own stylesheet that show the logo of the mode: they hide the other one, for a
+// mode the person set (data-theme on the root, as tokens.css reads it) and for the system's mode when none is set.
+const logoRules = `:root[data-theme="dark"] [data-logo="light"], :root[data-theme="light"] [data-logo="dark"] { display: none !important; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) [data-logo="light"] { display: none !important; } }
+@media not all and (prefers-color-scheme: dark) { :root:not([data-theme="dark"]) [data-logo="dark"] { display: none !important; } }
+`
+
+// A page names a logo by its file of light mode, and Odin's page shows the file of the mode (spec §4.2): the picture of
+// dark mode is written after it, and the page's stylesheet hides the one that is not of the mode. No script does it.
+func TestTheLogoIsTheOneOfTheMode(t *testing.T) {
+	in := fixture(t)
+	u := shelled()
+	u.Screens[2].Prototype = `<main data-logo="dark"><img class="ds-image" src="logo/logo.svg" alt="Example Studio" data-logo="mine"/><img class="ds-image" src="placeholder.svg" alt="A sample photo"/></main>`
+	by := pagesOf(t, u, in)
+	// In a shell: both pictures, each marked with its mode. The second has no id, which a page holds once.
+	const inShell = `<img class="ds-image" id="brand" src="logo/logo.svg" alt="Example Studio" width="120" data-logo="light">` +
+		`<img class="ds-image" src="logo/logo-dark.svg" alt="Example Studio" width="120" data-logo="dark">`
+	for _, name := range []string{"home.html", "viewer.html", "viewer.expired.html"} {
+		if !strings.Contains(by[name], inShell) || strings.Count(by[name], "data-logo=") != 2 {
+			t.Errorf("%s does not show the logo of each mode once:\n%s", name, by[name])
+		}
+	}
+	// In a prototype: the same, and a mark of the session's own is not kept. Another picture is left as it is.
+	login := by["login.html"]
+	const inMain = `<main><img class="ds-image" src="logo/logo.svg" alt="Example Studio" data-logo="light"><img class="ds-image" src="logo/logo-dark.svg" alt="Example Studio" data-logo="dark">` +
+		`<img class="ds-image" src="placeholder.svg" alt="A sample photo"></main>`
+	if !strings.Contains(login, inMain) {
+		t.Errorf("login.html does not show the logo of each mode:\n%s", login)
+	}
+	for name, page := range by {
+		if strings.HasSuffix(name, ".html") && (strings.Contains(page, "<script") || strings.Contains(page, "<style") || strings.Contains(page, " style=")) {
+			t.Errorf("%s holds a script or a style of its own:\n%s", name, page)
+		}
+	}
+	if !strings.Contains(by["recipes.css"], logoRules) {
+		t.Errorf("recipes.css lacks the rules of the logo of the mode:\n%s", by["recipes.css"])
+	}
+	if by["logo/logo.svg"] == "" || by["logo/logo-dark.svg"] == "" || by["logo/logo.svg"] == by["logo/logo-dark.svg"] {
+		t.Error("the folder does not hold the logo of each mode")
+	}
+	if _, ok := by["logo/mark.svg"]; ok {
+		t.Error("the folder holds a mark the company does not have")
+	}
+
+	// A company with no mark: the page's check refuses a page that names it, and says why.
+	u.Screens[2].Prototype = `<main><img class="ds-image" src="logo/mark.svg" alt="Example Studio"/></main>`
+	if err := Check(u, in); err == nil || !strings.Contains(err.Error(), "/screens/2/prototype: the page shows logo/mark.svg, and the company's design input holds no mark") {
+		t.Errorf("Check() of a page with a mark the company lacks = %v", err)
+	}
+	// A company with a mark: its two files are in the folder, the reason is not given, and the mark is written as the
+	// logo is.
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../testdata/design-input")); err != nil {
+		t.Fatal(err)
+	}
+	for name, colour := range map[string]string{"mark.svg": "#111111", "mark-dark.svg": "#eeeeee"} {
+		svg := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="` + colour + `"/></svg>`
+		if err := os.WriteFile(filepath.Join(dir, "logo", name), []byte(svg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marked, err := design.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(u, marked); err != nil && strings.Contains(err.Error(), "holds no mark") {
+		t.Errorf("Check() with a company that has a mark = %v", err)
+	}
+	by = pagesOf(t, shelled(), marked)
+	if by["logo/mark.svg"] == "" || by["logo/mark-dark.svg"] == "" {
+		t.Error("the folder lacks the mark of each mode")
+	}
+	if got, want := modeLogos(`<img src="logo/mark.svg" alt="Example Studio">`),
+		`<img src="logo/mark.svg" alt="Example Studio" data-logo="light"><img src="logo/mark-dark.svg" alt="Example Studio" data-logo="dark">`; got != want {
+		t.Errorf("modeLogos() of a mark = %s, want %s", got, want)
 	}
 }
