@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -91,8 +92,24 @@ func OpenUIReview(project, id, gate string) (*UIReview, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in, Compared: compared},
-		dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
+	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in, Compared: compared,
+		Measured: openFindings(s, s.Reviewing)}, dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
+}
+
+// openFindings are, by screen id, the open findings of the measured check on the design of node: the reasons of each
+// screen the fanout kept with faults on its last attempt (spec §7.1). nil when there is none.
+func openFindings(s *run.State, node string) map[string][]string {
+	var out map[string][]string
+	for id, m := range s.Measured[node] {
+		if len(m.Reasons) == 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string][]string{}
+		}
+		out[id] = m.Reasons
+	}
+	return out
 }
 
 // waitsForReview refuses a run that is not stopped at the UI gate gate.
@@ -245,7 +262,9 @@ func clearSaved(r *run.Run, gate string, n int) error {
 // uiScreensSection is what the gate file of the UI gate shows of the design of node: its screens, each with its brief,
 // the name of its shell and its states with their kinds, or why there is none, and what it keeps and changes of the
 // earlier designs, when there are any: an owner may approve from the file alone. A requirement is shown for a failure
-// state only, and a screen of a design written before the brief shows none.
+// state only, and a screen of a design written before the brief shows none. A screen that was kept with open findings
+// of the measured check is marked before its prototype, with each finding as its text and the folder of the pictures
+// of that drawing; a screen with none shows nothing of it.
 func uiScreensSection(r *run.Run, node string) (string, error) {
 	u, err := loadOutput[schema.UI](r, node)
 	if err != nil {
@@ -261,6 +280,13 @@ func uiScreensSection(r *run.Run, node string) (string, error) {
 	}
 	for _, s := range u.Screens {
 		b.WriteString("- " + mdsafe.Item(mdsafe.After(mdsafe.Line(s.ID)+": ", s.Purpose), 2) + "\n")
+		if open := r.State.Measured[node][s.ID]; len(open.Reasons) > 0 {
+			b.WriteString("  - OPEN FINDINGS of the measured check, " + strconv.Itoa(len(open.Reasons)) + ": the screen was kept with them on the last attempt of its design. " +
+				"The pictures of that drawing are in " + mdsafe.Line(open.Pictures) + ".\n")
+			for _, reason := range open.Reasons {
+				b.WriteString("    - " + mdsafe.Item(reason, 6) + "\n")
+			}
+		}
 		b.WriteString("  - address " + mdsafe.Line(s.Address) + ", prototype " + mdsafe.Line("ui/"+s.ID+".html") + "\n")
 		if s.FirstRead != "" || s.Density != "" || s.Shell != "" {
 			action, shell := "primary action: none", "no shell"

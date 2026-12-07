@@ -144,7 +144,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and for the files of the folder. The `design_input` section of a prompt names the layout classes and the gap steps
   of the stylesheet, the company's button variant with the sentence that every other button is `outlined`, and the
   pictures, `schema.PrototypeImages` without `logo/mark.svg` for a company that has no mark (`uipage.Pictures`). The
-  session's own `check` is Gleipnir's; the fanout does not draw the pages yet, and the review is not here yet.
+  session's own `check` is Gleipnir's; the fanout draws the pages (the measured check, below), and the review is not
+  here yet.
 - Holds the rendered rules of the measured check (change ui-design-quality, UI-Q07, `internal/uimeasure`). The rules
   are one function a browser evaluates in a drawn prototype page (`rules.js`, embedded), the same for every realm: a
   copy of the function of `scripts/ygg-ui-measure.js` in `ouroboric-dev/ouroboric`, changed only together with it (a
@@ -155,10 +156,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   fault's elements are of `main`, of the shell or not named by its key; and writes one bounded line of reason for
   each fault, at most 50 for a screen. It starts no browser and no sandbox: the engine does (the next item).
 - Draws a screen's prototype pages in a sandbox and keeps the result (change ui-design-quality, UI-Q07, spec §4.2,
-  `internal/engine/renders.go`). The fanout does not call it yet. The realm that draws is the first UI realm of the
-  spec's leaves, in path order, whose pack names `leaf.renders`, a check that is no rung (`newRenderer`). A run with
-  no such realm, a realm with no stack or a run with no sandbox gets a `*cannotDraw` with the reason, before any
-  screen session.
+  `internal/engine/renders.go`). The fanout calls it for each screen (two items below). The realm that draws is the
+  first UI realm of the spec's leaves, in path order, whose pack names `leaf.renders`, a check that is no rung
+  (`newRenderer`). A run with no such realm, a realm with no stack or a run with no sandbox gets a `*cannotDraw` with
+  the reason, before any screen session.
   - The render sandbox (`run.RenderRunner`). It is a scratch sandbox on the UI realm's stack, named
     `render/<fanout>/<realm>`. It mounts one folder that only Odin writes, `render/<fanout>/` in the run folder. It
     has no egress host, no model API, no model server, no service and no git dir. It is recorded in `run.json` like
@@ -204,12 +205,51 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   not. An answer it refuses leaves the screen not done, with the reasons in the node's record in the words the join
   uses (`joinReason`, each rule at `/screens/<n>` by the outline's order), and the next round asks that screen again
   alone, as one attempt of the node; a screen refused on the last attempt fails the node with its rules. The steps
-  that follow, the measured check and the review, go in `stepsAfterStructure`, which refuses nothing yet. The join
-  still checks the whole design (`joinUI`, `uipage.Check`), and what it refuses of a screen sends that screen back
-  the same way: an answer kept as done by an earlier process is read there. `internal/uipage` reads one screen with
-  what the screens of a design share (`uipage.Shared`: the shells, the recipes and the ids of the screens), and reads
-  the whole design one screen after the other with the same code (`screen.go`), so `uipage.ScreenFiles` writes for
-  one screen the pages and the files `uipage.Files` writes for it.
+  that follow go in `stepsAfterStructure`: the measured check (the next item), and the review, which is not built
+  yet. The join still checks the whole design (`joinUI`, `uipage.Check`), and what it refuses of a screen sends that
+  screen back the same way: an answer kept as done by an earlier process is read there. `internal/uipage` reads one
+  screen with what the screens of a design share (`uipage.Shared`: the shells, the recipes and the ids of the
+  screens), and reads the whole design one screen after the other with the same code (`screen.go`), so
+  `uipage.ScreenFiles` writes for one screen the pages and the files `uipage.Files` writes for it.
+- Runs the measured check of a screen in the fanout of the UI design (change ui-design-quality, UI-Q07, spec §4.2
+  and §7.1, `internal/engine/fanout_render.go`). The steps of a screen run in this order when its answer comes
+  (`askScreen`), and the answer stands (`FanoutRecord.Done`) when none refuses it:
+  1. the structure check (`checkStructure`, the item above);
+  2. the measured check (`measuredStep`): Odin writes the screen's pages (`uipage.ScreenFiles`) and asks for the
+     verdict of this answer (`renderScreen`, with the session key, the session's attempt and the hash of the kept
+     answer), which is the kept one or a new drawing;
+  3. the review, when the body has one: not built yet (`stepsAfterStructure`).
+  - The switch (`fanoutRenderer`) is read at the start of the node, beside the check of the shells and before any
+    screen session. A fanout that sets `render: skip` (`schema.RenderSkip`) gets no renderer: no sandbox starts,
+    nothing is drawn, the ledger says once that the rendered check is off, and the static rules still hold, since the
+    structure check runs them. Any other fanout needs `newRenderer`, with the leaves of the spec among the inputs of
+    the node it fans out over (`outlineLeaves`). A `*cannotDraw` fails the node there, with the reason and both ways
+    out: `leaf.renders` in the UI realm's pack, or `render: skip` on the fanout.
+  - What a fault does. Only the faults of the screen count (`renderResult.ofScreen`: every fault whose place is not
+    the shell), and their reasons are `uimeasure.Reasons`. With none the answer stands. With some, on a round that is
+    not the node's last, the screen is not done, the record holds the reasons and the kept folder
+    (`FanoutRecord.Measured`), and the next round asks that screen's session again, alone, as one attempt of the node
+    and with no session of its own in the round. Its prompt holds, under "## Your answer could not be used", the
+    sentence that the screen was drawn at 390 and 1280 pixels and one bullet for each reason (`measuredSection`,
+    through `mdsafe`). On the node's last attempt (`fanout.last`) such a screen is kept: it is done, the record keeps
+    its reasons as its open findings, and the ledger says so. The two steps differ there: a screen the structure check
+    refuses on the last attempt, and a screen that answered for another, still fail the node.
+  - A fault that lives only in a shell is no reason for a screen: no session is asked for it. It stays in the kept
+    manifest as it was measured, with `passed: false`, and the ledger says once for the screen that a fault of the
+    shell is no reason for it. Odin does not draw a shell alone yet, and does not send a shell's fault to the outline.
+  - A drawing that fails twice (`*drawFailed`) fails the node, and the failure names the screen, the cause and the
+    log. No session is asked for it. The record says that the answer is kept (`FanoutRecord.Answered`) from before
+    the drawing until the step ends, so a resume reads the answer in place of a session (`keptAnswer`) and only draws.
+    A resume draws nothing it kept: a screen that is done is not read again, and an answer whose drawing was kept
+    gets the kept verdict.
+  - The open findings and the UI gate. The fanout's record goes when the node finishes, so `finishFanout` moves the
+    open findings of the screens it kept to `State.Measured`, by the fanout node and the screen: the reasons and the
+    folder of that drawing (`renders/<session key>/<attempt>`). A run of the node that keeps no such screen leaves
+    none, and the node's summary counts the screens kept. The gate file marks such a screen before its prototype
+    ("OPEN FINDINGS of the measured check"), lists each finding as its text and names the folder of the pictures
+    (`uiScreensSection`). `ygg review` and its export show the mark and the list before the screen's frame
+    (`uireview.Review.Measured`, escaped by the page's template). A screen with none shows nothing of it. The gate
+    stops, and is approved and rejected, as before.
 - Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
   checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
   event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.

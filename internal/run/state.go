@@ -109,6 +109,7 @@ type State struct {
 	Decisions       []GateDecisions          `json:"decisions,omitempty"`     // what people gave at the gates, in the order given: every later session reads it
 	Outputs         map[string]OutputRef     `json:"outputs"`                 // session key: its last typed output, kept in outputs/ (change typed-boundaries)
 	Fanouts         map[string]*FanoutRecord `json:"fanouts,omitempty"`       // fanout node id: the items whose answers it keeps, while it runs (change ui-design-per-screen)
+	Measured        map[string]OpenFindings  `json:"measured,omitempty"`      // fanout node id: the open findings of the measured check on the design it joined, which the UI gate shows (change ui-design-quality)
 	Ledger          ledger.Anchor            `json:"ledger"`
 	Error           string                   `json:"error,omitempty"`
 	Exec            *ExecProcess             `json:"exec,omitempty"` // the exec node running now, if any
@@ -140,13 +141,31 @@ type OutputRef struct {
 // FanoutRecord is where one fanout node stands while it runs (change ui-design-per-screen): which of its items have an
 // accepted answer, so that a resume asks only the others. The answers themselves are kept as outputs of the sessions,
 // under the session key (outputs/<key>.json). The record goes when the node finishes, so a later run of the node, such
-// as the one a rejection at a gate asks for, starts with none.
+// as the one a rejection at a gate asks for, starts with none: the open findings of the screens it kept go to
+// State.Measured then. A record written before Answered and Measured has neither, and loads as it is.
 type FanoutRecord struct {
 	Basis   string            `json:"basis"`             // what the items came from: the hashes of the outputs the node read; a record of another basis is not used
 	Done    map[string]bool   `json:"done,omitempty"`    // item id: its answer is kept and was not refused
 	Blocked string            `json:"blocked,omitempty"` // the item whose session answered blocked and waits for a person
 	Why     map[string]string `json:"why,omitempty"`     // item id: why its last answer was refused, for its next session
+	// Answered is, by item id, an answer that is kept and passed the structure check, whose measured check did not
+	// end: its drawing failed, or the process stopped. A resume draws it and asks no session for it.
+	Answered map[string]bool `json:"answered,omitempty"`
+	// Measured is, by item id, what the measured check found of the item's last answer (change ui-design-quality).
+	// For an item that is not done, its next session is told. For one that is done, they are its open findings: the
+	// item was kept with them on the node's last attempt. An answer that passes has none.
+	Measured OpenFindings `json:"measured,omitempty"`
 }
+
+// Measured is the faults the measured check found of one screen's answer, and where the pictures of that drawing are
+// kept (change ui-design-quality, spec §4.2 and §7.1).
+type Measured struct {
+	Reasons  []string `json:"reasons"`  // one line for each fault of the screen, as its session reads it
+	Pictures string   `json:"pictures"` // the folder of the kept pictures and their manifest, from the run folder: renders/<session key>/<attempt>
+}
+
+// OpenFindings is, by screen id, what the measured check found of the screens of one fanout node.
+type OpenFindings map[string]Measured
 
 // LoopRecord is where one loop node stands (spec §4.2): Jormungandr's state, which holds the attempt,
 // the phase and every finding, and why the loop waits for a person, if it does.

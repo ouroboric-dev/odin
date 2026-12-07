@@ -15,6 +15,8 @@ button[aria-pressed="true"] { background: Highlight; color: HighlightText; }
 .card[hidden] { display: none; }
 .badge { font-size: .65em; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; vertical-align: middle; }
 .badge:empty { display: none; }
+.open { border-left: 4px solid #d9822b; padding-left: 12px; margin: 12px 0; }
+.mark { padding: 2px 8px; border-radius: 99px; border: 2px solid #d9822b; }
 .stage { overflow: hidden; height: 844px; margin: 12px 0; }
 iframe { width: 390px; height: 844px; border: 1px dashed GrayText; transform-origin: top left; background: Canvas; }
 fieldset { display: grid; gap: 10px; border: 1px solid GrayText; border-radius: 8px; }
