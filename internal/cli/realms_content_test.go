@@ -438,13 +438,16 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	}
 	events, _ := os.ReadFile(filepath.Join(run.Dir(dir, id), "ledger.jsonl"))
 	if i := g.Index("ui-design"); i >= 0 && g.Nodes[i].Kind == schema.KindFanout && web.Leaf.Renders != "" {
+		// Each screen is looked for by its own node, not by a count of the run's drawings: a drawing that is no
+		// screen's, a shell drawn alone, writes the same result.
 		for _, screen := range []string{"home", "gallery"} {
 			if m, _ := filepath.Glob(filepath.Join(run.Dir(dir, id), "renders", "ui-screen-"+screen, "1", screen+".*.png")); len(m) != 3 {
 				t.Errorf("the drawing of the screen %s kept %q, want its 3 pictures", screen, m)
 			}
-		}
-		if n := strings.Count(string(events), `"ygg.result":"`+web.Leaf.Renders+`: kept 3 pictures, passed"`); n != 2 {
-			t.Errorf("%d drawing(s) passed the measured check, want the 2 screens'", n)
+			passed := `"ygg.node.id":"ui-screen-` + screen + `","event":"check_result","ygg.attempt":1,"ygg.result":"` + web.Leaf.Renders + `: kept 3 pictures, passed"`
+			if n := strings.Count(string(events), passed); n != 1 {
+				t.Errorf("the drawing of the screen %s passed the measured check %d time(s), want once", screen, n)
+			}
 		}
 	}
 	if g.Index("ui-design") >= 0 && web.Leaf.Captures != "" {
