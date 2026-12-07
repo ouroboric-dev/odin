@@ -76,7 +76,7 @@ func scriptedBad(t *testing.T, id string) schema.UIScreen {
 	_, _, parts := joinParts()
 	i := slices.IndexFunc(parts, func(p schema.UIScreen) bool { return p.ID == id })
 	bad := parts[i]
-	bad.Prototype = `<main><script>alert(1)</script></main>`
+	bad.Prototype = `<main class="ds-page"><script>alert(1)</script></main>`
 	return bad
 }
 
@@ -377,6 +377,58 @@ func TestAShellWithAnUnknownClassSendsTheOutlineBack(t *testing.T) {
 		out, err := Advance(context.Background(), r)
 		if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "/shells/0/header") || !strings.Contains(out.Err.Error(), "top-bar") {
 			t.Fatalf("Advance() = %+v, %v; want the run failed, naming the shell and the class", out, err)
+		}
+		if text := ledgerText(t, r); strings.Contains(text, `"ygg.node.id":"ui-screen-`) {
+			t.Errorf("a screen session started on a shell the design input refuses:\n%s", text)
+		}
+	})
+}
+
+// A shell is checked with the gap steps and the button variant of the design input too (spec §4.2), which the
+// outline's own check does not have: a gap that is no step of the stylesheet, and a second button of the company's
+// variant, send the outline back with the reasons, and stop a kept outline before any screen session.
+func TestAShellWithAGapOrAButtonTheDesignInputRefusesSendsTheOutlineBack(t *testing.T) {
+	t.Parallel()
+	good, recipes, _ := joinParts()
+	bad := good
+	bad.Shells = []schema.Shell{{Name: "signed-in", Footer: joinFooter, Header: `<header class="ds-row" data-gap="9">` +
+		`<button class="ds-btn" data-variant="filled" type="button">Sign in</button><button class="ds-btn" data-variant="filled" type="button">Join</button></header>`}}
+	if err := bad.Check(); err != nil {
+		t.Fatalf("the outline's own check refuses the shell, so the test proves nothing: %v", err)
+	}
+	wants := []string{`/shells/0/header: data-gap "9" is not a step of the spacing scale: use one of 1, 2, 3, 4, 5, 6, 7`,
+		`/shells/0/header: the markup outside any section holds 2 filled buttons ("Sign in", "Join"), and it holds at most one`}
+	script := "steps:\n" + step("spec", uiSpec(t)) + step("ui-outline", scriptOutput(t, schema.ContractUIOutline, bad), scriptOutput(t, schema.ContractUIOutline, good)) +
+		step("ui-recipes", scriptOutput(t, schema.ContractUIRecipes, recipes))
+	for _, sc := range good.Screens {
+		script += "  ui-screen-" + sc.ID + ":\n" + screenStep(t, goodPart(t, sc.ID))
+	}
+	t.Run("the outline is asked again with the reasons", func(t *testing.T) {
+		t.Parallel()
+		r := earlierRun(t, fanoutNodes(), script)
+		advanceDone(t, r)
+		again := promptOf(t, r, "ui-outline-2")
+		for _, want := range append([]string{"## Your answer could not be used"}, wants...) {
+			if !strings.Contains(again, want) {
+				t.Errorf("the second prompt of the outline lacks %q:\n%s", want, again)
+			}
+		}
+	})
+	t.Run("a kept outline with such a shell stops the fanout before any session", func(t *testing.T) {
+		t.Parallel()
+		r := earlierRun(t, fanoutNodes(), script)
+		keepKept(t, r, "spec", schema.ContractSpec, json.RawMessage(strings.ReplaceAll(strings.Trim(uiSpec(t), "'"), "''", "'")))
+		keepKept(t, r, "ui-outline", schema.ContractUIOutline, bad)
+		keepKept(t, r, "ui-recipes", schema.ContractUIRecipes, recipes)
+		r.State.Position = slices.IndexFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == "ui-design" })
+		out, err := Advance(context.Background(), r)
+		if err != nil || out.Status != run.StatusFailed {
+			t.Fatalf("Advance() = %+v, %v; want the run failed", out, err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(out.Err.Error(), want) {
+				t.Errorf("the run failed with %v, want it to say %q", out.Err, want)
+			}
 		}
 		if text := ledgerText(t, r); strings.Contains(text, `"ygg.node.id":"ui-screen-`) {
 			t.Errorf("a screen session started on a shell the design input refuses:\n%s", text)

@@ -21,7 +21,7 @@ const viewNodes = `  - { id: spec, kind: agent, role: planner, prompt: p.md, scr
 func stateUI() schema.UI {
 	u := galleryUI()
 	u.Screens[1].States = []schema.State{{ID: "expired", Name: "Expired link", Requirement: "An expired link shows that it has expired.",
-		Prototype: `<main><p>This link has expired.</p></main>`}}
+		Prototype: `<main class="ds-page"><p>This link has expired.</p></main>`}}
 	return u
 }
 
@@ -123,7 +123,7 @@ func TestTheReadinessCheckOfViews(t *testing.T) {
 func designStateUI() schema.UI {
 	u := stateUI()
 	u.Screens[1].States[0].Kind = schema.StateFailure
-	u.Screens[0].States = []schema.State{{ID: "none", Name: "No gallery yet", Kind: schema.StateEmpty, Prototype: `<main><p>No gallery yet.</p></main>`}}
+	u.Screens[0].States = []schema.State{{ID: "none", Name: "No gallery yet", Kind: schema.StateEmpty, Prototype: `<main class="ds-page"><p>No gallery yet.</p></main>`}}
 	return u
 }
 

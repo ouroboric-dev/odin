@@ -31,7 +31,13 @@ const (
 	joinFooter = `<footer><p>Example Studio</p></footer>`
 )
 
-const joinHomeBody = `<main data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="A sample photo"/></figure></main>`
+// The prototypes of the join: each is one main, the page frame, and holds no navigation, which is the shell's.
+const (
+	joinEmpty = `<main class="ds-page"><p>No albums yet.</p></main>`
+	joinBack  = `<main class="ds-page"><a class="ds-link" data-variant="colour" href="home.html">Back</a></main>`
+)
+
+const joinHomeBody = `<main class="ds-page" data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="A sample photo"/></figure></main>`
 
 // joinParts is an outline of Example Studio with three screens, its recipes, and the answer of each screen.
 func joinParts() (schema.UIOutline, schema.UIRecipes, []schema.UIScreen) {
@@ -56,10 +62,10 @@ func joinParts() (schema.UIOutline, schema.UIRecipes, []schema.UIScreen) {
 		{Part: "root", State: "base", Tokens: []schema.TokenStyle{{Property: "gap", Tokens: []string{"--space-2"}}}, Layout: []schema.Layout{{Property: "display", Value: "grid"}}},
 		{Part: "tile", State: "hover", Tokens: []schema.TokenStyle{{Property: "box-shadow", Tokens: []string{"--shadow-card"}}}, Layout: []schema.Layout{}},
 	}}}}
-	link := `<a class="ds-link" data-variant="colour" href="home.html">Back</a>`
+	link := joinBack
 	parts := []schema.UIScreen{
 		{ID: "home", Layout: "A grid.", Sections: []schema.Section{{Name: "Grid", Content: "Tiles."}}, BaseComponents: []string{"navigation", "image"},
-			ProductComponents: []string{"photo-grid"}, Prototype: joinHomeBody, States: []schema.ScreenState{{ID: "empty", Prototype: "<p>No albums yet.</p>"}}},
+			ProductComponents: []string{"photo-grid"}, Prototype: joinHomeBody, States: []schema.ScreenState{{ID: "empty", Prototype: joinEmpty}}},
 		{ID: "viewer", Layout: "Centred.", Sections: []schema.Section{{Name: "Photo", Content: "The photo."}}, BaseComponents: []string{"link"},
 			ProductComponents: []string{}, Prototype: link},
 		{ID: "login", Layout: "A form.", Sections: []schema.Section{{Name: "Form", Content: "Fields."}}, BaseComponents: []string{"link"},
@@ -88,7 +94,7 @@ func TestTheSamePartsInAnyOrderGiveTheSameDesign(t *testing.T) {
 	}
 	home := want.Screens[0]
 	if home.Name != "Home" || home.Address != "/" || home.Purpose != "Lists the albums." || home.Layout != "A grid." || len(home.States) != 1 ||
-		home.States[0].Requirement != "An empty list says so." || home.States[0].Prototype != "<p>No albums yet.</p>" {
+		home.States[0].Requirement != "An empty list says so." || home.States[0].Prototype != joinEmpty {
 		t.Errorf("home = %+v, want the outline's fields and the session's", home)
 	}
 	if want.Title != "Example Studio" || want.Slug != "example-studio" || len(want.Components) != 1 || len(want.Flows) != 2 {
@@ -131,10 +137,10 @@ func TestAFailingPartIsNamedByItsScreen(t *testing.T) {
 		rule    string
 	}{
 		{"a script in a prototype", func(_ *schema.UIOutline, _ *schema.UIRecipes, p *[]schema.UIScreen) {
-			(*p)[1].Prototype = `<main><script>alert(1)</script></main>`
+			(*p)[1].Prototype = `<main class="ds-page"><script>alert(1)</script></main>`
 		}, []string{"viewer"}, "script"},
 		{"a script in a state's prototype", func(_ *schema.UIOutline, _ *schema.UIRecipes, p *[]schema.UIScreen) {
-			(*p)[0].States[0].Prototype = `<p style="color:red">x</p>`
+			(*p)[0].States[0].Prototype = `<main class="ds-page"><p style="color:red">x</p></main>`
 		}, []string{"home"}, "style"},
 		{"a screen with no answer", func(_ *schema.UIOutline, _ *schema.UIRecipes, p *[]schema.UIScreen) {
 			*p = (*p)[:2]

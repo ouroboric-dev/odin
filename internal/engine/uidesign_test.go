@@ -39,9 +39,9 @@ func galleryUI() schema.UI {
 		Screens: []schema.Screen{
 			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists the galleries.", Layout: "A grid under the navigation.", Sections: []schema.Section{{Name: "Grid", Content: "One tile per gallery."}},
 				BaseComponents: []string{"navigation", "image"}, ProductComponents: []string{"photo-grid"},
-				Prototype: `<main data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="Sample photo one"/></figure></main>`},
+				Prototype: `<main class="ds-page" data-component="photo-grid"><figure data-part="tile"><img class="ds-image" data-variant="rounded" src="placeholder.svg" alt="Sample photo one"/></figure></main>`},
 			{ID: "viewer", Name: "Viewer", Address: "/photo/1", Purpose: "Shows one photo.", Layout: "Centred.", Sections: []schema.Section{{Name: "Photo", Content: "The photo."}},
-				BaseComponents: []string{"link"}, ProductComponents: []string{}, Prototype: `<main><a class="ds-link" data-variant="underlined" href="home.html">Back</a></main>`},
+				BaseComponents: []string{"link"}, ProductComponents: []string{}, Prototype: `<main class="ds-page"><a class="ds-link" data-variant="underlined" href="home.html">Back</a></main>`},
 		},
 		Flows: []schema.Flow{{From: "home", To: "viewer", Action: "Press a photo."}},
 		Components: []schema.Recipe{{Name: "photo-grid", Purpose: "The photos of a gallery.", Parts: []schema.RecipePart{
@@ -99,7 +99,8 @@ func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
 	}
 	prompt := promptOf(t, r, "ui-design-1")
 	for _, want := range []string{"Design the interface.", "## Input: spec", "## Input: design_input", "design/reference/components.css", "design/tokens.css",
-		"design/reference/screenshots/", "--color-accent", "--space-1", "ds-btn", "ds-image", `"button"`} {
+		"design/reference/screenshots/", "--color-accent", "--space-1", "ds-btn", "ds-image", `"button"`,
+		"### Layout", "`ds-page`", "`data-gap` takes a step of the spacing scale: 1, 2, 3, 4, 5, 6, 7.", "The company's button is `filled`: every other button is `outlined`."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt of ui-design lacks %q:\n%s", want, prompt)
 		}
@@ -150,6 +151,115 @@ func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
 	}
 	if strings.Contains(plan, "data-part=") {
 		t.Errorf("the plan's prompt holds a prototype's markup:\n%s", plan)
+	}
+}
+
+// designWith is the design fixture with a change: another company's design input.
+func designWith(t *testing.T, change func(dir string)) *design.Input {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../testdata/design-input")); err != nil {
+		t.Fatal(err)
+	}
+	change(dir)
+	in, err := design.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+// replaceIn replaces old by new, once, in the file name of the design input in dir.
+func replaceIn(t *testing.T, dir, name, old, new string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(b), old) != 1 {
+		t.Fatalf("%s holds %q %d times, want once", name, old, strings.Count(string(b), old))
+	}
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The design_input section tells a session what the check will hold its prototype to (spec §4.2), from the design
+// input itself: the layout classes and the gap steps of the stylesheet, the company's button variant, and the pictures,
+// without a mark the company does not have. It stays short: a screen's prompt has a limit.
+func TestTheDesignInputSectionNamesTheLayoutTheButtonAndThePictures(t *testing.T) {
+	t.Parallel()
+	section := func(in *design.Input) string {
+		body, err := designInputBody(&run.Run{Setup: &run.Setup{Design: in}})
+		if err != nil {
+			t.Fatalf("designInputBody() = %v", err)
+		}
+		return body
+	}
+	const (
+		layout   = "\n### Layout\n\nThe layout classes: `ds-page`, `ds-stack`, `ds-row`, `ds-grid`. `data-gap` takes a step of the spacing scale: "
+		button   = "The company's button is `filled`: every other button is `outlined`.\n"
+		pictures = "\n### Pictures\n\nThe only pictures a prototype may show: "
+		modes    = ". Odin's page shows the logo of the mode: do not name a -dark file. placeholder.svg stands for a picture a user will bring.\n"
+	)
+	_, in := designFixture(t)
+	body := section(in)
+	for _, want := range []string{layout + "1, 2, 3, 4, 5, 6, 7.\n", button, pictures + "logo/logo.svg, placeholder.svg" + modes} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the section lacks %q:\n%s", want, body)
+		}
+	}
+	// The fixture has no mark, and a file of dark mode is never a picture of a prototype.
+	if _, after, _ := strings.Cut(body, "### Pictures"); strings.Contains(after, "mark") || strings.Contains(after, "-dark.svg") {
+		t.Errorf("the pictures name a mark the company lacks, or a file of dark mode:\n%s", after)
+	}
+
+	// A company with a mark may show it.
+	marked := section(designWith(t, func(dir string) {
+		for _, name := range []string{"mark.svg", "mark-dark.svg"} {
+			if err := os.WriteFile(filepath.Join(dir, "logo", name), []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}))
+	if want := pictures + "logo/logo.svg, logo/mark.svg, placeholder.svg" + modes; !strings.Contains(marked, want) {
+		t.Errorf("the section of a company with a mark lacks %q:\n%s", want, marked)
+	}
+	// A mark with no file of dark mode is not one Odin's page can show.
+	half := section(designWith(t, func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "logo", "mark.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	if !strings.Contains(half, pictures+"logo/logo.svg, placeholder.svg"+modes) {
+		t.Errorf("the section of a company whose mark has no file of dark mode names it:\n%s", half)
+	}
+
+	// The steps and the variant are the design input's own.
+	const seventh = `:is(.ds-stack, .ds-row, .ds-grid)[data-gap="7"] { gap: var(--space-7); }` + "\n"
+	other := section(designWith(t, func(dir string) {
+		replaceIn(t, dir, "reference/components.css", seventh, seventh+`:is(.ds-stack, .ds-row, .ds-grid)[data-gap="8"] { gap: var(--space-8); }`+"\n")
+		replaceIn(t, dir, "tokens.json", `"button": "filled"`, `"button": "soft"`)
+	}))
+	for _, want := range []string{layout + "1, 2, 3, 4, 5, 6, 7, 8.\n", "The company's button is `soft`: every other button is `outlined`.\n"} {
+		if !strings.Contains(other, want) {
+			t.Errorf("the section of another company lacks %q:\n%s", want, other)
+		}
+	}
+	// A company that names no variant is told nothing of one, and one whose button is outlined has one kind of button.
+	none := section(designWith(t, func(dir string) { replaceIn(t, dir, "tokens.json", `"button": "filled"`, `"button": ""`) }))
+	if strings.Contains(none, "The company's button") || strings.Contains(none, "every other button") {
+		t.Errorf("the section of a company that names no button variant names one:\n%s", none)
+	}
+	outlined := section(designWith(t, func(dir string) { replaceIn(t, dir, "tokens.json", `"button": "filled"`, `"button": "outlined"`) }))
+	if !strings.Contains(outlined, "The company's button is `outlined`, and so is every other button.\n") || strings.Contains(outlined, "every other button is") {
+		t.Errorf("the section of a company whose button is outlined does not say that every button is:\n%s", outlined)
+	}
+
+	// The section stays short: what this change adds to it is a few lines.
+	if added := len(layout+"1, 2, 3, 4, 5, 6, 7.\n") + len(button) + len(modes); added > 400 {
+		t.Errorf("the layout, the button and the logo's sentence add %d bytes to the section, want at most 400", added)
 	}
 }
 

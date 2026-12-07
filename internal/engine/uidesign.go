@@ -90,7 +90,8 @@ func skipped(r *run.Run, id string) bool {
 const designFolder = designCopy
 
 // designInputBody is the section of the design_input source: where the copy is in the workspace, and what a design
-// built from it may name.
+// built from it may name. The lists are the ones Odin's check reads from the same input (uipage.Check): the classes,
+// the layout classes and the gap steps of its stylesheet, the company's button variant, and the pictures.
 func designInputBody(r *run.Run) (string, error) {
 	in := r.Setup.Design
 	raw, _ := in.File("tokens.json")
@@ -108,7 +109,26 @@ func designInputBody(r *run.Run) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	classes := uipage.Classes(in)
+	classes := in.Classes()
+	// The stylesheet is the list of the layout classes and of the steps of data-gap, and tokens.json names the button.
+	var layout []string
+	for _, c := range schema.LayoutClasses() {
+		if slices.Contains(classes, c) {
+			layout = append(layout, "`"+c+"`")
+		}
+	}
+	laidOut := "The layout classes: " + strings.Join(layout, ", ") + "."
+	if steps := in.GapSteps(); len(steps) > 0 {
+		laidOut += " `data-gap` takes a step of the spacing scale: " + strings.Join(steps, ", ") + "."
+	}
+	button := ""
+	switch variant := in.PrimaryButton(); variant {
+	case "": // the input names none: the check does not count the buttons
+	case "outlined":
+		button = "\nThe company's button is `outlined`, and so is every other button.\n"
+	default:
+		button = "\nThe company's button is `" + variant + "`: every other button is `outlined`.\n"
+	}
 	for i, c := range classes {
 		classes[i] = "`" + c + "`"
 	}
@@ -118,11 +138,12 @@ func designInputBody(r *run.Run) (string, error) {
 		"- " + designFolder + "/reference/components.css: the base components, in every variant and state. Read it whole.\n" +
 		"- " + designFolder + "/reference/playground.html and " + designFolder + "/reference/screenshots/, where the input holds them: how they look.\n" +
 		"- " + designFolder + "/fonts.css and " + designFolder + "/logo/: the faces and the logo.\n\n" +
-		"### Component variants\n\nThe variant the company chose for each base component:\n\n" + block +
+		"### Component variants\n\nThe variant the company chose for each base component:\n\n" + block + button +
 		"\n### Tokens\n\nThe custom properties a recipe may name:\n\n" + strings.Join(uipage.Tokens(in), ", ") + "\n" +
 		"\n### Classes\n\nThe classes of components.css, the only ones a prototype may use:\n\n" + strings.Join(classes, ", ") + "\n" +
-		"\n### Pictures\n\nThe only pictures a prototype may show: " + strings.Join(uipage.Pictures(), ", ") +
-		". placeholder.svg stands for a picture a user will bring.\n", nil
+		"\n### Layout\n\n" + laidOut + "\n" +
+		"\n### Pictures\n\nThe only pictures a prototype may show: " + strings.Join(uipage.Pictures(in), ", ") +
+		". Odin's page shows the logo of the mode: do not name a -dark file. placeholder.svg stands for a picture a user will bring.\n", nil
 }
 
 // uiForPrompt is the UI design a session reads, with each screen's prototype named by its page in place of its
@@ -192,8 +213,9 @@ func verifyUI(r *run.Run) func([]byte) error {
 }
 
 // verifyOutline holds the shells of an outline to the run's design input (spec §4.2), before any screen session
-// starts: the contract's check reads a shell without the classes, which only the design input holds. An outline with a
-// shell the design input refuses goes back to its session once, with the reasons, as one that fails its check does.
+// starts: the contract's check reads a shell without the classes, the gap steps and the button variant, which only the
+// design input holds. An outline with a shell the design input refuses goes back to its session once, with the
+// reasons, as one that fails its check does.
 func verifyOutline(r *run.Run) func([]byte) error {
 	return func(raw []byte) error {
 		o, err := schema.Decode[schema.UIOutline](schema.ContractUIOutline, raw)

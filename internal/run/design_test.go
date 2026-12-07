@@ -45,10 +45,26 @@ func TestARunOfAGraphThatNeedsADesignInputIsRefusedWithoutAValidOne(t *testing.T
 	if err := os.Rename(filepath.Join(broken, "tokens.css"), filepath.Join(t.TempDir(), "tokens.css")); err != nil {
 		t.Fatal(err)
 	}
+	// A reference written before the layout classes: its stylesheet lists none, so no prototype can be laid out with it.
+	unlaid := designInput(t)
+	sheet := filepath.Join(unlaid, "reference", "components.css")
+	css, err := os.ReadFile(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, rest, found := strings.Cut(string(css), "/* Layout:")
+	_, after, _ := strings.Cut(rest, "\n\n")
+	if !found || strings.Contains(before+after, "ds-page") {
+		t.Fatal("the fixture's stylesheet does not hold its layout classes in one part, so the test proves nothing")
+	}
+	if err := os.WriteFile(sheet, []byte(before+after), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct{ design, want string }{
-		"none":    {"", "--design"},
-		"no file": {broken, "tokens.css is missing"},
-		"nowhere": {filepath.Join(t.TempDir(), "absent"), "absent"},
+		"none":      {"", "--design"},
+		"no file":   {broken, "tokens.css is missing"},
+		"nowhere":   {filepath.Join(t.TempDir(), "absent"), "absent"},
+		"no layout": {unlaid, "the reference's components.css has no ds-page, ds-stack, ds-row, ds-grid: a design input holds the layout classes ds-page, ds-stack, ds-row, ds-grid, so regenerate its reference"},
 	} {
 		project := treetest.Project(t, "repos/app")
 		_, err := Start(ctx, Options{Project: project, Config: writeConfig(t, t.TempDir(), scriptedRoles+fullCaps), Graph: designGraph(t), Design: c.design})
@@ -98,8 +114,16 @@ func TestARunCopiesItsDesignInputIntoTheProjectAndRecordsItsHash(t *testing.T) {
 		t.Errorf("the resumed run's design input is %+v", again.Setup.Design)
 	}
 	again.Close()
-	if err := os.WriteFile(filepath.Join(copied, "reference", "components.css"), []byte("edited\n"), 0o644); err != nil {
+	// The copy is still a design input, with its layout classes: it is its hash that refuses it.
+	edited, err := os.ReadFile(filepath.Join(copied, "reference", "components.css"))
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copied, "reference", "components.css"), append(edited, "/* edited */\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := design.Load(copied); err != nil {
+		t.Fatalf("the edited copy is not a design input, so the test proves nothing about its hash: %v", err)
 	}
 	if _, err := Open(ctx, project, r.State.ID, ""); err == nil || !strings.Contains(err.Error(), "the design input changed") {
 		t.Errorf("Open() = %v, want a refusal because the project's copy changed", err)

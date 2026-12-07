@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 // fixture is a copy of the made-up company's identity folder (midgard-react's testdata/design-input): its text
@@ -59,7 +61,7 @@ func TestLoadTakesAWholeInputAndHashesItsFiles(t *testing.T) {
 // The hash is a contract with the realms' design-copy checks (spec §9.5), which compute it over a leaf's design/:
 // sha256 over every file, in the byte order of the paths, as path, NUL, length, NUL, bytes.
 func TestTheHashOfADesignInputIsTheOneTheRealmsCompute(t *testing.T) {
-	const want = "71f0c25f7672fb58fea4abfefb11c0bcb1e7781b6fedf58077b512d94d1ce51c"
+	const want = "a517201e4c13f9fe67035f3d5f375e0b7a1e64c9e4ab27629b977c42f875c3ee"
 	if in, err := Load(fixture(t)); err != nil || in.SHA256 != want {
 		t.Errorf("Load() = %v (%v), want the hash %s", in, err, want)
 	}
@@ -115,6 +117,61 @@ func TestLoadRefusesWhatBreaksTheTokenContractAndNamesIt(t *testing.T) {
 		if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: Load() = %v, want an error naming %q", name, err, c.want)
 		}
+	}
+}
+
+// The reference stylesheet is the list of the layout classes (brand tools spec §5.5): a design input whose stylesheet
+// lacks one was generated before they were, and no prototype can be laid out with it. The operator is told before any
+// session starts, with Gungnir's reason, which says what to do.
+func TestADesignInputWithoutLayoutIsRefused(t *testing.T) {
+	const all = "ds-page, ds-stack, ds-row, ds-grid"
+	for name, c := range map[string]struct {
+		damage func(css string) string
+		lacks  string
+	}{
+		"a reference from before the layout classes": {func(css string) string {
+			before, rest, _ := strings.Cut(css, "/* Layout:")
+			_, after, _ := strings.Cut(rest, "\n\n")
+			return before + after
+		}, all},
+		"a stylesheet with no grid": {func(css string) string { return strings.ReplaceAll(css, "ds-grid", "ds-columns") }, "ds-grid"},
+		"a class named in a comment only": {func(css string) string {
+			return strings.ReplaceAll(css, "ds-page", "ds-frame") + "/* .ds-page is the page frame. */\n"
+		}, "ds-page"},
+	} {
+		dir := fixture(t)
+		p := filepath.Join(dir, "reference", "components.css")
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		css := c.damage(string(b))
+		for _, class := range strings.Split(c.lacks, ", ") {
+			if strings.Contains(strings.ReplaceAll(css, "/* ."+class, ""), "."+class) {
+				t.Fatalf("%s: the stylesheet still holds .%s, so the test proves nothing", name, class)
+			}
+		}
+		if err := os.WriteFile(p, []byte(css), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want := "the reference's components.css has no " + c.lacks + ": a design input holds the layout classes " + all + ", so regenerate its reference"
+		if got := schema.LayoutRefusal(Classes([]byte(css))); got != want {
+			t.Errorf("%s: Gungnir's reason is %q, want %q", name, got, want)
+		}
+		if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: Load() = %v, want a refusal that says %q", name, err, want)
+		}
+	}
+	// The fixture, which holds them all, loads, and lists them with the steps of its gap.
+	in, err := Load(fixture(t))
+	if err != nil {
+		t.Fatalf("Load() of a design input with the layout classes = %v", err)
+	}
+	if missing := schema.MissingLayoutClasses(in.Classes()); len(missing) != 0 {
+		t.Errorf("Classes() lacks %q", missing)
+	}
+	if got := strings.Join(in.GapSteps(), ", "); got != "1, 2, 3, 4, 5, 6, 7" {
+		t.Errorf("GapSteps() = %q, want the seven steps of the fixture's spacing scale", got)
 	}
 }
 

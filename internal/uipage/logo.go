@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
 )
 
@@ -12,15 +13,13 @@ import (
 // writes two pictures, the file of light mode and then the file of dark mode, each marked with its mode, and the
 // page's stylesheet hides the one that is not of the mode. No script chooses.
 
-// The pictures of light mode that have one of dark mode. The file names are the list (brand tools spec): the file of
-// dark mode is the file of light mode with -dark before .svg. A company always has a logo, and may have a mark.
+// The pictures of light mode that have one of dark mode. A company always has a logo, and may have a mark. The file
+// names are the list (brand tools spec), and Gungnir holds the rule that names the file of dark mode
+// (schema.DarkImage), so the check that refuses that file in a prototype and the page that shows it read one source.
 const (
 	logo = "logo/logo.svg"
 	mark = "logo/mark.svg"
 )
-
-// darkFile is the file of dark mode of light, a picture of light mode.
-func darkFile(light string) string { return strings.TrimSuffix(light, ".svg") + "-dark.svg" }
 
 // logoStyles are the rules of the page's stylesheet that hide the picture that is not of the mode. The mode is dark as
 // tokens.css has it: when the person set it (data-theme="dark" on the root), or when the system's is dark and the
@@ -44,17 +43,27 @@ var (
 func modeLogos(body string) string {
 	body = logoMark.ReplaceAllString(body, "")
 	return imgTag.ReplaceAllStringFunc(body, func(tag string) string {
-		for _, light := range []string{logo, mark} {
-			src := ` src="` + light + `"`
-			if !strings.Contains(tag, src) {
+		for _, light := range schema.PrototypeImages() {
+			src, darkFile := ` src="`+light+`"`, schema.DarkImage(light)
+			if darkFile == "" || !strings.Contains(tag, src) { // a picture with one file for both modes, or another picture
 				continue
 			}
 			open := strings.TrimSuffix(tag, ">")
-			dark := strings.Replace(idAttr.ReplaceAllString(open, ""), src, ` src="`+darkFile(light)+`"`, 1)
+			dark := strings.Replace(idAttr.ReplaceAllString(open, ""), src, ` src="`+darkFile+`"`, 1)
 			return open + ` data-logo="light">` + dark + ` data-logo="dark">`
 		}
 		return tag
 	})
+}
+
+// missingMark is the first file of the mark that in lacks, or "" for a company that has a mark: its file of each mode.
+func missingMark(in *design.Input) string {
+	for _, name := range []string{mark, schema.DarkImage(mark)} {
+		if _, ok := in.File(name); !ok {
+			return name
+		}
+	}
+	return ""
 }
 
 // logoProblems says why body, markup as the check wrote it, may not show the mark: the company has none.
@@ -62,10 +71,8 @@ func logoProblems(body string, in *design.Input) []string {
 	if !strings.Contains(body, ` src="`+mark+`"`) {
 		return nil
 	}
-	for _, name := range []string{mark, darkFile(mark)} {
-		if _, ok := in.File(name); !ok {
-			return []string{"the page shows " + mark + ", and the company's design input holds no mark (it has no " + name + "): show " + logo}
-		}
+	if name := missingMark(in); name != "" {
+		return []string{"the page shows " + mark + ", and the company's design input holds no mark (it has no " + name + "): show " + logo}
 	}
 	return nil
 }

@@ -1,11 +1,15 @@
 // Package uipage checks a UI design (ygg.ui/v1) against the run's design input and writes its static prototype pages
 // (spec §4.2): each page is built only from the reference's components.css and the design's recipes. The session
-// writes the body of a page, as XHTML; Odin reads it as a tree, refuses whatever is not on its lists, and writes the
-// tree again inside a page of its own. So a page holds no style and no script of the session's, and loads nothing but
-// the files beside it.
+// writes the main of a page, one main element, as XHTML; Odin reads it as a tree, refuses whatever is not on its
+// lists, and writes the tree again inside a page of its own. So a page holds no style and no script of the session's,
+// and loads nothing but the files beside it.
+//
+// The rules of the markup are Gungnir's (schema.CheckPrototype, schema.CheckShell). The design input is what only
+// Odin holds, so Odin gives each check what the input lists (contextOf): the classes of its stylesheet, the steps
+// data-gap takes, and the company's button variant.
 //
 // Odin writes two more things into a page (change ui-design-quality): the shell of its screen, the header before the
-// prototype and the footer after it (shell.go), and the logo of each mode where the markup names the logo (logo.go).
+// main and the footer after it (shell.go), and the logo of each mode where the markup names the logo (logo.go).
 package uipage
 
 import (
@@ -42,17 +46,22 @@ h2 { font-size: var(--text-h2); }
 h3 { font-size: var(--text-h3); }
 ` + logoStyles
 
-var (
-	cssComment  = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	cssClass    = regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_-]*)`)
-	cssProperty = regexp.MustCompile(`(--[a-z0-9-]+)\s*:`)
-)
+var cssProperty = regexp.MustCompile(`(--[a-z0-9-]+)\s*:`)
+
+// contextOf is what the design input in gives every check of a prototype and of a shell (schema.CheckPrototype,
+// schema.CheckShell): the classes its stylesheet styles, the steps data-gap takes, which are the stylesheet's too, and
+// the button variant the company chose. screens are the ids a link may go to.
+func contextOf(in *design.Input, screens []string) schema.PrototypeContext {
+	return schema.PrototypeContext{Classes: in.Classes(), Screens: screens, GapSteps: in.GapSteps(), PrimaryButton: in.PrimaryButton()}
+}
 
 // Check refuses a UI design that leaves the design system of in: a recipe that names a token in's tokens.css does not
 // set, and a prototype that is not well-formed XHTML or holds an element, an attribute, a class, a component, a part,
-// a link or a picture that is not on the lists. It refuses a shell the same way (ShellProblems), a screen that names a
-// shell the design does not list, and a page that shows a mark the company does not have. Every problem is listed, as
-// a *schema.ValidationError, which goes back to the session that wrote the design.
+// a link or a picture that is not on the lists. A prototype is one main with its content in one page frame, and the
+// measured check's static rules hold in it: its words, a data-gap that is a step of in's stylesheet, and one button of
+// in's variant in a section (schema.CheckPrototype). It refuses a shell the same way (ShellProblems), a screen that
+// names a shell the design does not list, and a page that shows a mark the company does not have. Every problem is
+// listed, as a *schema.ValidationError, which goes back to the session that wrote the design.
 func Check(u schema.UI, in *design.Input) error {
 	_, _, _, problems := read(u, in)
 	if len(problems) == 0 {
@@ -84,8 +93,8 @@ func Files(u schema.UI, in *design.Input) ([]File, error) {
 		}
 	}
 	out = append(out, File{"recipes.css", recipes(u)}, File{"placeholder.svg", []byte(placeholder)})
-	names := []string{"tokens.css", "fonts.css", "logo/logo.svg", "logo/logo-dark.svg"}
-	for _, name := range []string{mark, darkFile(mark)} { // a company may have no mark
+	names := []string{"tokens.css", "fonts.css", logo, schema.DarkImage(logo)}
+	for _, name := range []string{mark, schema.DarkImage(mark)} { // a company may have no mark
 		if _, ok := in.File(name); ok {
 			names = append(names, name)
 		}
@@ -114,7 +123,7 @@ func Files(u schema.UI, in *design.Input) ([]File, error) {
 	return append(out, File{"components.css", ref}), nil
 }
 
-// read checks u and returns the body of each screen's prototype and of each of its states' prototypes, as Odin writes
+// read checks u and returns the main of each screen's prototype and of each of its states' prototypes, as Odin writes
 // them, the frame of each shell by its name, and the problems found.
 func read(u schema.UI, in *design.Input) ([]string, [][]string, map[string]frame, []string) {
 	var problems []string
@@ -142,7 +151,6 @@ func read(u schema.UI, in *design.Input) ([]string, [][]string, map[string]frame
 		}
 	}
 	bodies, states := make([]string, len(u.Screens)), make([][]string, len(u.Screens))
-	classes := Classes(in)
 	var ids []string
 	for _, s := range u.Screens {
 		ids = append(ids, s.ID)
@@ -154,13 +162,15 @@ func read(u schema.UI, in *design.Input) ([]string, [][]string, map[string]frame
 			partNames[c.Name] = append(partNames[c.Name], p.Part)
 		}
 	}
+	base := contextOf(in, ids) // what the design input lists is read once, for every screen
 	frames, shellProblems := readShells(u.Shells, ids, in)
 	problems = append(problems, shellProblems...)
 	for i, s := range u.Screens {
 		if _, ok := frames[s.Shell]; s.Shell != "" && !ok {
 			add("/screens/%d/shell: the screen %s names the shell %s, which the design's shells do not list", i, s.ID, s.Shell)
 		}
-		ctx := schema.PrototypeContext{Classes: classes, Parts: partNames, Screens: ids, ProductComponents: s.ProductComponents}
+		ctx := base
+		ctx.Parts, ctx.ProductComponents = partNames, s.ProductComponents
 		r := schema.CheckPrototype(s.Prototype, ctx)
 		bodies[i] = r.Body
 		for _, p := range append(r.Problems, logoProblems(r.Body, in)...) {
@@ -198,17 +208,6 @@ func paired(s string) bool {
 	return open == 0
 }
 
-// Classes lists the classes the reference's components.css styles, in order, each once.
-func Classes(in *design.Input) []string {
-	css, _ := in.File("reference/components.css")
-	var out []string
-	for _, m := range cssClass.FindAllStringSubmatch(cssComment.ReplaceAllString(string(css), ""), -1) {
-		out = append(out, m[1])
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
 // Tokens lists the custom properties of in's tokens.css that a recipe may name, in order, each once: not the logo's
 // colours, which are for the logo, nor the breakpoints and the distance of an entrance, which no recipe's style takes.
 func Tokens(in *design.Input) []string {
@@ -223,10 +222,14 @@ func Tokens(in *design.Input) []string {
 	return slices.Compact(out)
 }
 
-// Pictures are the pictures a prototype may show.
-func Pictures() []string { return schema.PrototypeImages() }
+// Pictures are the pictures a prototype may show with the design input in: Gungnir's list (schema.PrototypeImages),
+// without the mark of a company that has none. A logo and a mark are named by their file of light mode.
+func Pictures(in *design.Input) []string {
+	return slices.DeleteFunc(schema.PrototypeImages(), func(name string) bool { return name == mark && missingMark(in) != "" })
+}
 
-// page is the static page of a screen: Odin's head, and the body as read wrote it, with the logo of each mode.
+// page is the static page of a screen: Odin's head, and body, the main as read wrote it with its shell around it
+// (frame.around), with the logo of each mode. Odin puts no element of its own around the main.
 func page(title, body string) []byte {
 	body = modeLogos(body)
 	return []byte(`<!doctype html>

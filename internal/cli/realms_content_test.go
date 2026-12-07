@@ -109,9 +109,9 @@ const (
 		`"repos/web": {"realm": "midgard-react", "realm_version": "MIDGARD_VERSION", "description": "The web app of the gallery.", "consumes": ["repos/api"]}}}}`
 	galleryUIDesign = `{"title": "Gallery", "slug": "gallery", "summary": "A family sees its galleries.", "screens": [` +
 		`{"id": "home", "name": "Home", "address": "/", "purpose": "Lists the galleries.", "layout": "A grid under the navigation.", "sections": [{"name": "Galleries", "content": "One tile per gallery; an empty list says so."}], ` +
-		`"base_components": ["navigation", "image"], "product_components": ["gallery-grid"], "prototype": "<main data-component=\"gallery-grid\"><a data-part=\"tile\" href=\"gallery.html\"><img class=\"ds-image\" src=\"placeholder.svg\" alt=\"Sample gallery\"/></a></main>"}, ` +
+		`"base_components": ["navigation", "image"], "product_components": ["gallery-grid"], "prototype": "<main class=\"ds-page\" data-component=\"gallery-grid\"><a data-part=\"tile\" href=\"gallery.html\"><img class=\"ds-image\" src=\"placeholder.svg\" alt=\"Sample gallery\"/></a></main>"}, ` +
 		`{"id": "gallery", "name": "Gallery", "address": "/galleries/1", "purpose": "Shows a gallery.", "layout": "The name above its photos.", "sections": [{"name": "Name", "content": "The name; an unknown gallery shows an error."}], ` +
-		`"base_components": ["message"], "product_components": [], "prototype": "<main><h1>Sample gallery</h1><p class=\"ds-message\" data-variant=\"tint\" data-tone=\"warn\">Sample message</p></main>"}], ` +
+		`"base_components": ["message"], "product_components": [], "prototype": "<main class=\"ds-page\"><h1>Sample gallery</h1><p class=\"ds-message\" data-variant=\"tint\" data-tone=\"warn\">Sample message</p></main>"}], ` +
 		`"flows": [{"from": "home", "to": "gallery", "action": "Press a gallery."}], "components": [{"name": "gallery-grid", "purpose": "The galleries.", "parts": [` +
 		`{"part": "root", "state": "base", "tokens": [{"property": "gap", "tokens": ["--space-2"]}], "layout": [{"property": "display", "value": "grid"}]}, ` +
 		`{"part": "tile", "state": "hover", "tokens": [{"property": "box-shadow", "tokens": ["--shadow-card"]}], "layout": []}]}]}`

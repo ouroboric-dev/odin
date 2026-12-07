@@ -24,12 +24,12 @@ var (
 	currentMark = regexp.MustCompile(` aria-current="[^"]*"`)
 )
 
-// around is the body of the page of screen: the shell's header, then body, then the shell's footer. The page of a
-// state is its screen's, so it takes the screen's id.
-func (f frame) around(screen, body string) string {
-	parts := []string{body}
+// around is the body of the page of screen: the shell's header, then main, the prototype's one main element as the
+// check wrote it, then the shell's footer. The page of a state is its screen's, so it takes the screen's id.
+func (f frame) around(screen, main string) string {
+	parts := []string{main}
 	if f.header != "" {
-		parts = []string{current(f.header, screen), body}
+		parts = []string{current(f.header, screen), main}
 	}
 	if f.footer != "" {
 		parts = append(parts, current(f.footer, screen))
@@ -50,10 +50,11 @@ func current(markup, screen string) string {
 }
 
 // ShellProblems lists what is wrong with shells for the design input in: a header or a footer that the prototype check
-// refuses with the classes of in's components.css (schema.CheckShell), and one that shows a mark the company does not
-// have. screens are the ids a link of a shell may go to. Each problem starts with its place, /shells/<n>/header or
-// /shells/<n>/footer. The contract's own check reads a shell without the classes, which only the design input holds:
-// Odin runs this one on the outline before any screen session starts, and on the joined design.
+// refuses with the classes and the gap steps of in's components.css and with in's button variant (schema.CheckShell),
+// and one that shows a mark the company does not have. screens are the ids a link of a shell may go to. Each problem
+// starts with its place, /shells/<n>/header or /shells/<n>/footer. The contract's own check reads a shell without the
+// classes, the steps and the variant, which only the design input holds: Odin runs this one on the outline before any
+// screen session starts, and on the joined design.
 func ShellProblems(shells []schema.Shell, screens []string, in *design.Input) []string {
 	_, problems := readShells(shells, screens, in)
 	return problems
@@ -61,7 +62,7 @@ func ShellProblems(shells []schema.Shell, screens []string, in *design.Input) []
 
 // readShells checks shells and returns the frame of each by its name, and the problems found.
 func readShells(shells []schema.Shell, screens []string, in *design.Input) (map[string]frame, []string) {
-	ctx := schema.PrototypeContext{Classes: Classes(in), Screens: screens}
+	ctx := contextOf(in, screens)
 	frames := map[string]frame{}
 	var problems []string
 	for i, sh := range shells {

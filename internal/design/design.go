@@ -1,6 +1,10 @@
 // Package design reads, checks and copies a design input (spec §4.1): a folder in the shape of a company's
 // identity, as the token contract (brand tools spec §5.5) and the reference (§5.8) define it. The operator names
 // the folder, so Load reads it whole, once, and everything after works on what it read.
+//
+// The reference's stylesheet is the list of what a prototype is built from: the classes it styles, among them the
+// layout classes, and the steps data-gap takes. Load refuses a stylesheet that lacks a layout class, with Gungnir's
+// reason (schema.LayoutRefusal), so the operator learns it when the run starts and not from a screen session.
 package design
 
 import (
@@ -17,6 +21,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 // A design input is tokens, a few fonts, a logo and a reference. More than this is a folder that is not one.
@@ -32,7 +38,7 @@ type Input struct {
 }
 
 var (
-	required    = []string{"tokens.json", "tokens.css", "fonts.css", "logo/logo.svg", "logo/logo-dark.svg", "reference/components.css", "reference/playground.html"}
+	required    = []string{"tokens.json", "tokens.css", "fonts.css", "logo/logo.svg", "logo/logo-dark.svg", stylesheet, "reference/playground.html"}
 	colours     = []string{"bg", "surface", "border", "text", "muted", "accent", "accent-text", "on-accent", "ok", "warn", "crit"}
 	roles       = []string{"wordmark", "display", "heading", "body", "ui"}
 	sections    = map[string][]string{"radius": {"sm", "md", "lg", "button"}, "elevation": {"card", "overlay"}, "motion": nil, "focus": nil, "components": {"button", "link", "card", "message", "nav", "image", "icons"}}
@@ -114,6 +120,12 @@ func check(files map[string][]byte) []string {
 			if _, ok := files[path.Clean(m[1])]; !ok {
 				add("fonts.css names %s, which is not a file of the input", m[1])
 			}
+		}
+	}
+	// The stylesheet is the list of the layout classes: one written before them lays out no prototype.
+	if css, ok := files[stylesheet]; ok {
+		if why := schema.LayoutRefusal(Classes(css)); why != "" {
+			add("%s", why)
 		}
 	}
 	raw, ok := files["tokens.json"]
@@ -222,6 +234,44 @@ func check(files map[string][]byte) []string {
 func (in *Input) File(name string) ([]byte, bool) {
 	b, ok := in.files[name]
 	return bytes.Clone(b), ok
+}
+
+// stylesheet is the reference's stylesheet, which lists what a prototype may use (brand tools spec §5.5).
+const stylesheet = "reference/components.css"
+
+var (
+	cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	cssClass   = regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_-]*)`)
+)
+
+// Classes lists the classes that css, the text of a reference's components.css, styles, in order, each once.
+func Classes(css []byte) []string {
+	var out []string
+	for _, m := range cssClass.FindAllStringSubmatch(cssComment.ReplaceAllString(string(css), ""), -1) {
+		out = append(out, m[1])
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Classes lists the classes the reference's components.css styles: the only ones a prototype may use.
+func (in *Input) Classes() []string { return Classes(in.files[stylesheet]) }
+
+// GapSteps lists the steps data-gap takes: the stylesheet holds one [data-gap="N"] rule for each step of the company's
+// spacing scale, and no other file lists them.
+func (in *Input) GapSteps() []string { return schema.GapSteps(string(in.files[stylesheet])) }
+
+// PrimaryButton is the button variant the company chose (tokens.json, components.button), or "" when the input names
+// none: a value that is no text. Every other button of the company is outlined (brand tools spec §5.5).
+func (in *Input) PrimaryButton() string {
+	var tokens struct {
+		Components map[string]any `json:"components"`
+	}
+	if err := json.Unmarshal(in.files["tokens.json"], &tokens); err != nil {
+		return ""
+	}
+	variant, _ := tokens.Components["button"].(string)
+	return variant
 }
 
 // Files lists the slash paths of the input's files, in order.
