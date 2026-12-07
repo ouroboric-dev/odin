@@ -20,6 +20,8 @@
 <p>{{.Purpose}}</p>
 <p class="address">Address: <code>{{.Address}}</code></p>
 {{if or .FirstRead .Density .Shell}}<ul class="brief"><li>First read: {{.FirstRead}}</li><li>Primary action: {{with .PrimaryAction}}{{.}}{{else}}none{{end}}</li><li>Density: {{.Density}}</li><li>Shell: {{with .Shell}}{{.}}{{else}}none{{end}}</li></ul>
+{{end}}{{with .Measured}}<div class="open" data-open-findings><p><strong class="mark">Open findings</strong> The measured check still found these on the last attempt of this screen, and the screen was kept with them:</p>
+<ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>
 {{end}}<div class="stage">{{if .Frame.Inline}}<iframe sandbox="" title="Prototype of {{.ID}}" {{.Frame.Inline}}></iframe>{{else}}<iframe sandbox="" title="Prototype of {{.ID}}" data-light="{{.Frame.Light}}" data-dark="{{.Frame.Dark}}" src="{{.Frame.Light}}"></iframe>{{end}}</div>
 <details>
 <summary>What the design says of this screen</summary>

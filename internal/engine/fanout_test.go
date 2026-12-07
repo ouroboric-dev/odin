@@ -19,6 +19,9 @@ import (
 // The fanout node of the UI design (change ui-design-per-screen, UI-D04): one scratch agent runs once for each
 // screen of the outline, one at a time, and Odin joins the answers into the node's output.
 
+// fanoutNodes is the graph of these tests. Its fanout sets render: skip (change ui-design-quality): these tests are of
+// the sessions, the structure check and the join, in runs with no sandbox and no realm that draws. The tests of the
+// measured check take the line out (drawnNodes in fanout_render_test.go).
 func fanoutNodes() string {
 	return `  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, input: [decisions, refusal], output: ygg.spec/v1 }
   - { id: ui-outline, kind: agent, role: planner, prompt: u.md, scratch: true, when: ui-realm, input: [spec, design_input, rejection], output: ygg.ui-outline/v1 }
@@ -28,6 +31,7 @@ func fanoutNodes() string {
     over: ui-outline
     assemble: ygg.ui/v1
     parallel: 1
+    render: skip
     nodes:
       - { id: ui-screen, kind: agent, role: planner, prompt: u.md, scratch: true, input: [design_input, ui-outline, ui-recipes, rejection, date], output: ygg.ui-screen/v1 }
 `

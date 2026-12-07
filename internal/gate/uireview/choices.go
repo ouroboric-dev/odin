@@ -52,6 +52,9 @@ type Review struct {
 	Input *design.Input
 	// Compared is what the design keeps and changes of the earlier designs of the product; nil when there is none.
 	Compared *views.Comparison
+	// Measured is, by screen id, the open findings of the measured check: the screen was kept with them (spec §7.1).
+	// A screen with none is not in it.
+	Measured map[string][]string
 }
 
 // Choices is what the person chose on the page, and why: what the page saves and reopens on.

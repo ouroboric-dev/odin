@@ -51,6 +51,7 @@ type screenView struct {
 	Verdict  string
 	Reason   string
 	Outgoing []schema.Flow
+	Measured []string // the open findings of the measured check: the screen is marked before its prototype
 }
 
 // render is the review page of rv, open on saved, with each screen's prototype at what at says. Everything of the
@@ -76,7 +77,7 @@ func document(rv Review, saved *Choices, at func(screen string) frame, policy te
 	}
 	var ids []string
 	for i, s := range rv.UI.Screens {
-		v := screenView{Screen: s, Number: i + 1, Frame: at(s.ID), Verdict: by[s.ID].Verdict, Reason: by[s.ID].Reason}
+		v := screenView{Screen: s, Number: i + 1, Frame: at(s.ID), Verdict: by[s.ID].Verdict, Reason: by[s.ID].Reason, Measured: rv.Measured[s.ID]}
 		for _, st := range s.States {
 			label, ok := stateLabels[st.Kind]
 			if !ok {
