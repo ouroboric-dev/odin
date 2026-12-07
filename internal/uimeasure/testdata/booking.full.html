@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example Studio: Book a session</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<!-- The state "full" of the screen booking. Eight faults, one for each of the other rules, and the logo rule in the
+     other mode. The comments name them. page-words: main has 111 words, and no paragraph over 30. -->
+<header class="ds-nav">
+<!-- logo-of-the-mode: the dark file, so light mode shows it -->
+<div><img class="logo" src="logo/logo-dark.svg" alt="Example Studio"></div>
+<nav class="ds-row"><a href="home.html">Home</a><a href="booking.html" aria-current="page">Book a session</a></nav>
+</header>
+<main>
+<!-- page-frame: the content is in no ds-page -->
+<div class="frame">
+<h1>This week is full</h1>
+<!-- long-line: at 1280 nothing limits its width -->
+<p class="wide">Every session of this week is taken, from Monday morning to Friday afternoon, and we would rather tell you now than let you pick a time that is gone.</p>
+<p>The studio has one room and one photographer, so a week holds ten sessions and no more than that.</p>
+<p>Next week opens on Sunday evening, and the people on the waiting list hear about it first by email.</p>
+<p>If your date cannot move, write to us and say why: now and then a session is given back.</p>
+<!-- wider-than-window: 500 pixels in a window of 390 -->
+<div class="fixed">Monday to Friday, nine to five</div>
+<!-- pressables-too-near: 5 pixels between two links -->
+<div class="close"><a class="ds-link" href="#">Directions</a><a class="ds-link" href="#">Parking</a></div>
+<!-- low-link: a link that stands alone, 18 pixels high -->
+<div><a class="tiny" href="#">Terms of booking</a></div>
+<!-- blocks-touch: a heading and a paragraph with no space between them -->
+<div class="tight"><h2>Waiting list</h2><p>We write to you when a day opens.</p></div>
+</div>
+</main>
+</body>
+</html>
