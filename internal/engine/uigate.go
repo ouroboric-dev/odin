@@ -279,7 +279,7 @@ func uiScreensSection(r *run.Run, node string) (string, error) {
 func ownerChoices(r *run.Run, node string) schema.Decisions {
 	var out schema.Decisions
 	for _, n := range r.Nodes() {
-		if n.Kind != schema.KindGate || n.Gate != gungnir.GateUI || n.Reruns != node {
+		if n.Kind != schema.KindGate || n.Gate != gungnir.GateUI || designOf(r, n) != node {
 			continue
 		}
 		if i := slices.IndexFunc(r.State.Decisions, func(g run.GateDecisions) bool { return g.Gate == n.ID }); i >= 0 {

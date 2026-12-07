@@ -54,3 +54,21 @@ func TestEarlierUIIsReadAndTheDesignPublishedFromAFanout(t *testing.T) {
 		t.Errorf("published files = %v, want ui.json and ui.md of the joined design", found)
 	}
 }
+
+// The UI gate of a graph with a per-screen design reruns the outline but reviews the design the fanout joined:
+// it stops with the joined design to review, and the design is what ui.md is published from after it.
+func TestTheUIGateReviewsTheJoinedDesignWhileRejectionRerunsTheOutline(t *testing.T) {
+	t.Parallel()
+	nodes := fanoutNodes() + "  - { id: ui-gate, kind: gate, gate: ui, reruns: ui-outline }\n  - { id: ui-docs, kind: publish, from: ui-design, to: docs }\n"
+	r, _, _ := fanoutRun(t, nodes, goodScreens())
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusStopped || out.Gate != "ui-gate" {
+		t.Fatalf("Advance() = %+v, %v; want the run stopped at ui-gate", out, err)
+	}
+	if r.State.Reviewing != "ui-design" {
+		t.Errorf("the gate reviews %q, want the joined design ui-design", r.State.Reviewing)
+	}
+	if _, err := OpenUIReview(r.Project, r.State.ID, "ui-gate"); err != nil {
+		t.Errorf("the review of the joined design does not load: %v", err)
+	}
+}

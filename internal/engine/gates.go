@@ -95,9 +95,27 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 	}
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, n.Gate
 	if n.Gate == gungnir.GateUI {
-		s.Reviewing = n.Reruns
+		s.Reviewing = designOf(r, n)
 	}
 	return true, r.Save()
+}
+
+// designOf is the node whose UI design the UI gate g waits to have reviewed: the last node before the gate that kept a
+// ygg.ui/v1 output. That is the node a rejection reruns when the design is one session, and the fanout that joined the
+// screens when it is not: there a rejection reruns the outline, which holds no design. Without a design, it is g's
+// reruns node.
+func designOf(r *run.Run, g schema.Node) string {
+	nodes := r.Nodes()
+	end := slices.IndexFunc(nodes, func(m schema.Node) bool { return m.ID == g.ID })
+	if end < 0 {
+		end = len(nodes)
+	}
+	for i := end - 1; i >= 0; i-- {
+		if ref, ok := r.State.Outputs[nodes[i].ID]; ok && schema.Contract(ref.Contract) == schema.ContractUI {
+			return nodes[i].ID
+		}
+	}
+	return g.Reruns
 }
 
 // contractBlock is a pointer-contract gate that an unattended run answered by blocking the task: the
@@ -165,7 +183,7 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 		b.WriteString(section)
 	}
 	if n.Gate == gungnir.GateUI {
-		section, err := uiScreensSection(r, n.Reruns)
+		section, err := uiScreensSection(r, designOf(r, n))
 		if err != nil {
 			return "", &nodeFailure{err}
 		}
