@@ -1,0 +1,175 @@
+{
+ "browser": "chromium 156.0.8078.4",
+ "draws": [
+  {
+   "name": "home._.light.390.png",
+   "target": 44,
+   "findings": []
+  },
+  {
+   "name": "home._.light.1280.png",
+   "target": 44,
+   "findings": []
+  },
+  {
+   "name": "home._.dark.390.png",
+   "target": 44,
+   "findings": []
+  },
+  {
+   "name": "booking._.light.390.png",
+   "target": 44,
+   "findings": [
+    {
+     "rule": "touches-the-side",
+     "key": "touches-the-side body1/main1/div0/h21",
+     "element": "<h2.bleed> \"Pick a day\"",
+     "what": "<h2.bleed> \"Pick a day\" touches the side of the window (needs 12)",
+     "value": 0
+    },
+    {
+     "rule": "low-target",
+     "key": "low-target body1/main1/div0/section4/button2",
+     "element": "<button.ds-btn.small> \"Hold\"",
+     "what": "<button.ds-btn.small> \"Hold\" is 30px high (target 44)",
+     "value": 30
+    }
+   ]
+  },
+  {
+   "name": "booking._.light.1280.png",
+   "target": 44,
+   "findings": [
+    {
+     "rule": "low-target",
+     "key": "low-target body1/main1/div0/section4/button2",
+     "element": "<button.ds-btn.small> \"Hold\"",
+     "what": "<button.ds-btn.small> \"Hold\" is 30px high (target 44)",
+     "value": 30
+    }
+   ]
+  },
+  {
+   "name": "booking._.dark.390.png",
+   "target": 44,
+   "findings": [
+    {
+     "rule": "touches-the-side",
+     "key": "touches-the-side body1/main1/div0/h21",
+     "element": "<h2.bleed> \"Pick a day\"",
+     "what": "<h2.bleed> \"Pick a day\" touches the side of the window (needs 12)",
+     "value": 0
+    },
+    {
+     "rule": "low-target",
+     "key": "low-target body1/main1/div0/section4/button2",
+     "element": "<button.ds-btn.small> \"Hold\"",
+     "what": "<button.ds-btn.small> \"Hold\" is 30px high (target 44)",
+     "value": 30
+    }
+   ]
+  },
+  {
+   "name": "booking.full.light.390.png",
+   "target": 44,
+   "findings": [
+    {
+     "rule": "wider-than-window",
+     "key": "wider-than-window",
+     "element": "<div.fixed> \"Monday to Friday, nine to five\"",
+     "what": "the page is 134px wider than the window; the widest is <div.fixed> \"Monday to Friday, nine to five\"",
+     "value": 134
+    },
+    {
+     "rule": "pressables-too-near",
+     "key": "pressables-too-near body1/main1/div0/div6/a0 body1/main1/div0/div6/a1",
+     "element": "<a.ds-link> \"Directions\" and <a.ds-link> \"Parking\"",
+     "what": "<a.ds-link> \"Directions\" and <a.ds-link> \"Parking\" are 5px apart (needs 8)",
+     "value": 5
+    },
+    {
+     "rule": "low-link",
+     "key": "low-link body1/main1/div0/div7/a0",
+     "element": "<a.tiny> \"Terms of booking\"",
+     "what": "<a.tiny> \"Terms of booking\" stands alone and is 18px high (needs 24)",
+     "value": 18
+    },
+    {
+     "rule": "blocks-touch",
+     "key": "blocks-touch body1/main1/div0/div8/h20 body1/main1/div0/div8/p1",
+     "element": "<h2> \"Waiting list\" and <p> \"We write to you when a\"",
+     "what": "<h2> \"Waiting list\" and <p> \"We write to you when a\" are 0px apart (needs 4)",
+     "value": 0
+    }
+   ]
+  },
+  {
+   "name": "booking.full.light.1280.png",
+   "target": 44,
+   "findings": [
+    {
+     "rule": "long-line",
+     "key": "long-line body1/main1/div0/p1",
+     "element": "<p.wide> \"Every session of this week is\"",
+     "what": "<p.wide> \"Every session of this week is\" has a line about 99 characters wide (limit 65)",
+     "value": 99
+    },
+    {
+     "rule": "pressables-too-near",
+     "key": "pressables-too-near body1/main1/div0/div6/a0 body1/main1/div0/div6/a1",
+     "element": "<a.ds-link> \"Directions\" and <a.ds-link> \"Parking\"",
+     "what": "<a.ds-link> \"Directions\" and <a.ds-link> \"Parking\" are 5px apart (needs 8)",
+     "value": 5
+    },
+    {
+     "rule": "low-link",
+     "key": "low-link body1/main1/div0/div7/a0",
+     "element": "<a.tiny> \"Terms of booking\"",
+     "what": "<a.tiny> \"Terms of booking\" stands alone and is 18px high (needs 24)",
+     "value": 18
+    },
+    {
+     "rule": "blocks-touch",
+     "key": "blocks-touch body1/main1/div0/div8/h20 body1/main1/div0/div8/p1",
+     "element": "<h2> \"Waiting list\" and <p> \"We write to you when a\"",
+     "what": "<h2> \"Waiting list\" and <p> \"We write to you when a\" are 0px apart (needs 4)",
+     "value": 0
+    }
+   ]
+  },
+  {
+   "name": "booking.full.dark.390.png",
+   "target": 44,
+   "findings": [
+    {
+     "rule": "wider-than-window",
+     "key": "wider-than-window",
+     "element": "<div.fixed> \"Monday to Friday, nine to five\"",
+     "what": "the page is 134px wider than the window; the widest is <div.fixed> \"Monday to Friday, nine to five\"",
+     "value": 134
+    },
+    {
+     "rule": "pressables-too-near",
+     "key": "pressables-too-near body1/main1/div0/div6/a0 body1/main1/div0/div6/a1",
+     "element": "<a.ds-link> \"Directions\" and <a.ds-link> \"Parking\"",
+     "what": "<a.ds-link> \"Directions\" and <a.ds-link> \"Parking\" are 5px apart (needs 8)",
+     "value": 5
+    },
+    {
+     "rule": "low-link",
+     "key": "low-link body1/main1/div0/div7/a0",
+     "element": "<a.tiny> \"Terms of booking\"",
+     "what": "<a.tiny> \"Terms of booking\" stands alone and is 18px high (needs 24)",
+     "value": 18
+    },
+    {
+     "rule": "blocks-touch",
+     "key": "blocks-touch body1/main1/div0/div8/h20 body1/main1/div0/div8/p1",
+     "element": "<h2> \"Waiting list\" and <p> \"We write to you when a\"",
+     "what": "<h2> \"Waiting list\" and <p> \"We write to you when a\" are 0px apart (needs 4)",
+     "value": 0
+    }
+   ]
+  }
+ ]
+}

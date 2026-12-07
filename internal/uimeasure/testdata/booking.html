@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example Studio: Book a session</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<!-- Six faults, one for each of six rules. The comments name them. -->
+<header class="ds-nav">
+<!-- logo-of-the-mode: the light file only, so dark mode shows it too -->
+<div><img class="logo" src="logo/logo.svg" alt="Example Studio"></div>
+<nav class="ds-row"><a href="home.html">Home</a><a href="booking.html" aria-current="page">Book a session</a></nav>
+</header>
+<main>
+<div class="ds-page">
+<h1>Book a session</h1>
+<!-- touches-the-side: at 390 its words start at the window's side -->
+<h2 class="bleed">Pick a day</h2>
+<!-- paragraph-words: 37 words -->
+<p>We open the studio on weekdays from nine to five, and each session is two hours long, so pick the day first and then one of the times that are still free in the list below, please.</p>
+<section class="ds-stack">
+<h2>Morning</h2>
+<!-- filled-buttons: two in one section -->
+<div class="ds-row"><button class="ds-btn" data-variant="filled" type="button">Book nine o'clock</button><button class="ds-btn" data-variant="filled" type="button">Book eleven o'clock</button></div>
+</section>
+<section class="ds-stack">
+<h2>Afternoon</h2>
+<!-- link-beside-button: the two are in a row that is no ds-row -->
+<div class="pair"><a class="ds-link" href="#">Ask for another time</a><button class="ds-btn" type="button">Book two o'clock</button></div>
+<!-- low-target: a button 30 pixels high, at both widths -->
+<button class="ds-btn small" type="button">Hold</button>
+</section>
+</div>
+</main>
+</body>
+</html>

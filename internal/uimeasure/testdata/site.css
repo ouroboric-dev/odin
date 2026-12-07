@@ -1,0 +1,41 @@
+/* The stylesheet of the test's pages, written by hand for a made-up Example Studio. It holds just enough of the
+   design system's names (ds-page, ds-stack, ds-row, ds-btn, ds-link, ds-field, ds-nav, --target) for the rules of
+   ygg-ui-measure.sh to have something to read. The classes after "the faults" make one fault each. */
+:root { --target: 44px; --bg: #ffffff; --text: #1d1d1d; --accent: #24506b; }
+html[data-theme="dark"] { --bg: #121416; --text: #ececec; --accent: #9cc7e0; }
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 sans-serif; }
+h1, h2, p, ul { margin: 0; }
+h1 { font-size: 28px; line-height: 1.2; }
+h2 { font-size: 20px; line-height: 1.3; }
+p { max-width: 60ch; }
+ul { padding-left: 20px; }
+li + li { margin-top: 8px; }
+a { color: var(--accent); }
+footer { padding: 24px; }
+.ds-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; }
+.ds-nav a { display: inline-flex; align-items: center; min-height: var(--target); }
+.ds-page { max-width: 960px; margin: 0 auto; padding: 24px; }
+.ds-page > * + *, section > * + * { margin-top: 16px; }
+.ds-stack { display: grid; gap: 16px; justify-items: start; }
+.ds-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.ds-btn { display: inline-flex; align-items: center; min-height: var(--target); padding: 0 24px; border: 1px solid var(--accent); border-radius: 6px; background: transparent; color: var(--accent); font: inherit; text-decoration: none; }
+.ds-btn[data-variant="filled"] { background: var(--accent); color: var(--bg); }
+.ds-link { display: inline-flex; align-items: center; min-height: 24px; }
+.ds-field { display: grid; gap: 8px; }
+.ds-field input { min-height: var(--target); max-width: 100%; padding: 0 16px; font: inherit; }
+.logo { display: block; height: 32px; }
+/* A page that shows the logo of the mode holds both files and hides one. */
+.logo[data-mode="dark"], html[data-theme="dark"] .logo[data-mode="light"] { display: none; }
+html[data-theme="dark"] .logo[data-mode="dark"] { display: block; }
+
+/* The faults. */
+.bleed { margin-left: -24px; }                                /* touches-the-side, at 390 only */
+.pair { display: flex; align-items: center; gap: 16px; }      /* link-beside-button: a row that is no ds-row */
+.small { min-height: 0; height: 30px; }                       /* low-target */
+.frame { max-width: 960px; margin: 0 auto; padding: 24px; }   /* page-frame: a frame that is no ds-page */
+.frame > * + * { margin-top: 16px; }
+.wide { max-width: none; }                                    /* long-line, at 1280 only */
+.fixed { width: 500px; }                                      /* wider-than-window, at 390 only */
+.close { display: flex; gap: 5px; }                           /* pressables-too-near */
+.tiny { display: inline-block; height: 18px; font-size: 12px; line-height: 18px; }   /* low-link */

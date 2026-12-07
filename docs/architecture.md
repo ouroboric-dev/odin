@@ -124,6 +124,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   once. The plan's `ui-design` input, the readiness check of views and the capture rung read only the states of kind
   failure (`schema.State.IsFailure`; a state with no kind, of a design written before the kinds, is one): a task that
   lists a state of the design only is refused.
+- Holds the rendered rules of the measured check (change ui-design-quality, UI-Q07, `internal/uimeasure`). The rules
+  are one function a browser evaluates in a drawn prototype page (`rules.js`, embedded), the same for every realm: a
+  copy of the function of `scripts/ygg-ui-measure.js` in `ouroboric-dev/ouroboric`, changed only together with it (a
+  test pins its hash, and compares the two where the reference is checked out). The package writes the config with
+  `static` false, so only the rendered rules run (Gungnir's prototype check owns the static ones); reads a draw
+  command's `measure.json` with bounds, refusing an unknown field, an unknown rule and a draw nobody asked for;
+  merges a page's draws so the same fault at 390 and 1280 pixels is one fault that names both; says whether a
+  fault's elements are of `main`, of the shell or not named by its key; and writes one bounded line of reason for
+  each fault, at most 50 for a screen. It starts no browser: nothing draws in a run yet.
 - Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
   checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
   event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.
