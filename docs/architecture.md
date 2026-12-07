@@ -154,24 +154,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   command's `measure.json` with bounds, refusing an unknown field, an unknown rule and a draw nobody asked for;
   merges a page's draws so the same fault at 390 and 1280 pixels is one fault that names both; says whether a
   fault's elements are of `main`, of the shell or not named by its key; and writes one bounded line of reason for
-  each fault, at most 50 for a screen. It starts no browser and no sandbox: the engine does (two items below).
-- Runs the structure check of a screen when its answer comes, not at the join (change ui-design-quality, UI-Q07,
-  spec §4.2: the first step of a screen). In the fanout of the UI design, `askScreen` reads the answer of a screen
-  session alone, before the screen is recorded as done (`checkStructure` in `internal/engine/uijoin.go`): the answer
-  fits its screen of the outline (`joinScreen`, which makes the `schema.Screen` with the outline's brief, shell and
-  kinds of state, and which the join uses for every screen), and its prototypes pass the design input's check
-  (`uipage.CheckScreen`). The check needs no other answer: a link may go to every screen of the outline, answered or
-  not. An answer it refuses leaves the screen not done, with the reasons in the node's record in the words the join
-  uses (`joinReason`, each rule at `/screens/<n>` by the outline's order), and the next round asks that screen again
-  alone, as one attempt of the node; a screen refused on the last attempt fails the node with its rules. The steps
-  that follow go in `stepsAfterStructure`: the measured check (two items below), and the review, which is not built
-  yet. The join still checks the whole design (`joinUI`, `uipage.Check`), and what it refuses of a screen sends that
-  screen back the same way: an answer kept as done by an earlier process is read there. `internal/uipage` reads one
-  screen with what the screens of a design share (`uipage.Shared`: the shells, the recipes and the ids of the
-  screens), and reads the whole design one screen after the other with the same code (`screen.go`), so
-  `uipage.ScreenFiles` writes for one screen the pages and the files `uipage.Files` writes for it.
+  each fault, at most 50 for a screen. It starts no browser and no sandbox: the engine does (the next item).
 - Draws a screen's prototype pages in a sandbox and keeps the result (change ui-design-quality, UI-Q07, spec §4.2,
-  `internal/engine/renders.go`). The fanout calls it for each screen (the next item). The realm that draws is the
+  `internal/engine/renders.go`). The fanout calls it for each screen (two items below). The realm that draws is the
   first UI realm of the spec's leaves, in path order, whose pack names `leaf.renders`, a check that is no rung
   (`newRenderer`). A run with no such realm, a realm with no stack or a run with no sandbox gets a `*cannotDraw` with
   the reason, before any screen session.
@@ -211,10 +196,25 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     order the delta gives: the screen and each state at 390 and 1280 pixels in light mode, then the screen at 390
     pixels in dark mode. `renderResult` offers the faults split by place (`ofScreen`, `ofShell`); what a fault does
     to a screen is the fanout's to decide.
+- Runs the structure check of a screen when its answer comes, not at the join (change ui-design-quality, UI-Q07,
+  spec §4.2: the first step of a screen). In the fanout of the UI design, `askScreen` reads the answer of a screen
+  session alone, before the screen is recorded as done (`checkStructure` in `internal/engine/uijoin.go`): the answer
+  fits its screen of the outline (`joinScreen`, which makes the `schema.Screen` with the outline's brief, shell and
+  kinds of state, and which the join uses for every screen), and its prototypes pass the design input's check
+  (`uipage.CheckScreen`). The check needs no other answer: a link may go to every screen of the outline, answered or
+  not. An answer it refuses leaves the screen not done, with the reasons in the node's record in the words the join
+  uses (`joinReason`, each rule at `/screens/<n>` by the outline's order), and the next round asks that screen again
+  alone, as one attempt of the node; a screen refused on the last attempt fails the node with its rules. The steps
+  that follow go in `stepsAfterStructure`: the measured check (the next item), and the review, which is not built
+  yet. The join still checks the whole design (`joinUI`, `uipage.Check`), and what it refuses of a screen sends that
+  screen back the same way: an answer kept as done by an earlier process is read there. `internal/uipage` reads one
+  screen with what the screens of a design share (`uipage.Shared`: the shells, the recipes and the ids of the
+  screens), and reads the whole design one screen after the other with the same code (`screen.go`), so
+  `uipage.ScreenFiles` writes for one screen the pages and the files `uipage.Files` writes for it.
 - Runs the measured check of a screen in the fanout of the UI design (change ui-design-quality, UI-Q07, spec §4.2
   and §7.1, `internal/engine/fanout_render.go`). The steps of a screen run in this order when its answer comes
   (`askScreen`), and the answer stands (`FanoutRecord.Done`) when none refuses it:
-  1. the structure check (`checkStructure`, two items above);
+  1. the structure check (`checkStructure`, the item above);
   2. the measured check (`measuredStep`): Odin writes the screen's pages (`uipage.ScreenFiles`) and asks for the
      verdict of this answer (`renderScreen`, with the session key, the session's attempt and the hash of the kept
      answer), which is the kept one or a new drawing;
