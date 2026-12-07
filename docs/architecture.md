@@ -144,8 +144,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and for the files of the folder. The `design_input` section of a prompt names the layout classes and the gap steps
   of the stylesheet, the company's button variant with the sentence that every other button is `outlined`, and the
   pictures, `schema.PrototypeImages` without `logo/mark.svg` for a company that has no mark (`uipage.Pictures`). The
-  session's own `check` is Gleipnir's; the fanout draws the pages (the measured check, below), and the review is not
-  here yet.
+  session's own `check` is Gleipnir's `ygg-submit`, which the work image holds at the commit `go.mod` pins. At that
+  commit it holds Gungnir's rules of the outline, the shells and the prototype, read with the classes, the gap steps
+  and the button variant of the session's copy of the design input, and a design's own screens and recipes; it knows
+  the review contract `ygg.ui-review/v1`. A screen's session holds neither the recipes nor the outline, so what
+  needs them stays with Odin's check. A test keeps the contracts of the pinned tool those of the pinned Gungnir
+  (`internal/run/session_tool_test.go`); a move of the pin is a new work image, built again before a run. The fanout
+  draws the pages (the measured check, below), and the review is not here yet.
 - Holds the rendered rules of the measured check (change ui-design-quality, UI-Q07, `internal/uimeasure`). The rules
   are one function a browser evaluates in a drawn prototype page (`rules.js`, embedded), the same for every realm: a
   copy of the function of `scripts/ygg-ui-measure.js` in `ouroboric-dev/ouroboric`, changed only together with it (a
