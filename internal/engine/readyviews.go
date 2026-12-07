@@ -12,7 +12,8 @@ import (
 )
 
 // The readiness of a plan's views (spec §4.2, change reviewer screenshots): a task lists the screens of the UI design
-// that it builds, and a screen or a state that no task lists would never be built or photographed.
+// that it builds, and a screen or a failure state that no task lists would never be built or photographed. Only the
+// states of kind failure are read (change ui-design-quality): a state of the design only is in no task.
 
 // viewProblems applies the Definition of Ready to the views of fs. ui is the run's UI design, nil when the run has
 // none; hasUI says whether the leaf at a path has a user interface. Every problem is listed.
@@ -44,8 +45,12 @@ func viewProblems(fs []schema.Feature, ui *schema.UI, hasUI func(layer string) b
 				listed[v.Screen] = true
 				continue
 			}
-			if !slices.ContainsFunc(s.States, func(st schema.State) bool { return st.ID == v.State }) {
+			switch i := slices.IndexFunc(s.States, func(st schema.State) bool { return st.ID == v.State }); {
+			case i < 0:
 				add(f, "the state %s of the screen %s is not in the UI design", v.State, v.Screen)
+				continue
+			case !s.States[i].IsFailure():
+				add(f, "the state %s of the screen %s is a state of the design only (%s): a task lists a screen and its failure states, so take it out", v.State, v.Screen, s.States[i].Kind)
 				continue
 			}
 			listed[v.Screen+"/"+v.State] = true
@@ -64,7 +69,7 @@ func viewProblems(fs []schema.Feature, ui *schema.UI, hasUI func(layer string) b
 				add(last, "the screen %s is in no task: list it in the screens of the task that builds it", s.ID)
 			}
 			for _, st := range s.States {
-				if !listed[s.ID+"/"+st.ID] {
+				if st.IsFailure() && !listed[s.ID+"/"+st.ID] {
 					add(last, "the state %s of the screen %s is in no task: list it, with the answer that brings it about, in the screens of the task that builds it", st.ID, s.ID)
 				}
 			}

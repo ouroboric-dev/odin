@@ -242,9 +242,10 @@ func clearSaved(r *run.Run, gate string, n int) error {
 	return nil
 }
 
-// uiScreensSection is what the gate file of the UI gate shows of the design of node: its screens, or why there is
-// none, and what it keeps and changes of the earlier designs, when there are any: an owner may approve from the file
-// alone.
+// uiScreensSection is what the gate file of the UI gate shows of the design of node: its screens, each with its brief,
+// the name of its shell and its states with their kinds, or why there is none, and what it keeps and changes of the
+// earlier designs, when there are any: an owner may approve from the file alone. A requirement is shown for a failure
+// state only, and a screen of a design written before the brief shows none.
 func uiScreensSection(r *run.Run, node string) (string, error) {
 	u, err := loadOutput[schema.UI](r, node)
 	if err != nil {
@@ -261,8 +262,27 @@ func uiScreensSection(r *run.Run, node string) (string, error) {
 	for _, s := range u.Screens {
 		b.WriteString("- " + mdsafe.Item(mdsafe.After(mdsafe.Line(s.ID)+": ", s.Purpose), 2) + "\n")
 		b.WriteString("  - address " + mdsafe.Line(s.Address) + ", prototype " + mdsafe.Line("ui/"+s.ID+".html") + "\n")
+		if s.FirstRead != "" || s.Density != "" || s.Shell != "" {
+			action, shell := "primary action: none", "no shell"
+			if s.PrimaryAction != "" {
+				action = mdsafe.Item(mdsafe.After("primary action: ", s.PrimaryAction), 4)
+			}
+			if s.Shell != "" {
+				shell = "shell " + mdsafe.Line(s.Shell)
+			}
+			b.WriteString("  - " + mdsafe.Item(mdsafe.After("first read: ", s.FirstRead), 4) + "\n  - " + action + "\n" +
+				"  - density " + mdsafe.Line(s.Density) + ", " + shell + "\n")
+		}
 		for _, st := range s.States {
-			b.WriteString("  - state " + mdsafe.Item(mdsafe.After(mdsafe.Line(st.ID)+" ("+mdsafe.Line(st.Name)+"), prototype "+mdsafe.Line("ui/"+uipage.StatePage(s.ID, st.ID))+": ", st.Requirement), 4) + "\n")
+			kind := schema.StateFailure // a state with no kind is one, as a design written before the kinds holds it
+			if !st.IsFailure() {
+				kind = mdsafe.Line(st.Kind)
+			}
+			state := mdsafe.Line(st.ID) + " (" + mdsafe.Line(st.Name) + "), " + kind + ", prototype " + mdsafe.Line("ui/"+uipage.StatePage(s.ID, st.ID))
+			if st.IsFailure() {
+				state = mdsafe.Item(mdsafe.After(state+": ", st.Requirement), 4)
+			}
+			b.WriteString("  - state " + state + "\n")
 		}
 	}
 	compared, err := compareEarlier(r, u)

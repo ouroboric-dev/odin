@@ -106,6 +106,24 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   session gets them too). Nothing a session left in that folder reaches the next, and none is committed. A review does
   not start with a picture missing or changed. A run is refused before the UI design when the adapter of a role that
   declares `screens` reads no images (asked of the adapter, `gungnir.ImageReader`); `ygg doctor` warns of it from the config.
+- Writes the shell and the logo of the mode into every page, and shows the brief (change ui-design-quality, UI-Q06,
+  spec §4.2 and §7.1). The join copies from the outline into `ygg.ui/v1` each screen's brief (`first_read`,
+  `primary_action`, `density`) and the name of its shell, each state's `kind`, and the `shells` once. Every page that
+  `internal/uipage` writes (the published `ui/`, a leaf's copy, the capture rung's, and the pages of `ygg review` and
+  its export) holds the shell of its screen (`shell.go`): the header before the prototype and the footer after it, as
+  `schema.CheckShell` wrote them again, with each link to the screen itself marked `aria-current="page"` and no other
+  element marked. A state's page holds its screen's shell, and a screen that names none gets none. A shell is checked
+  with the classes of the design input, which the contract's check does not have: on the outline's own answer, which
+  goes back to its session once with the reasons (`verifyOutline`), again before the fanout starts any screen session,
+  and in the joined design. Where markup shows `logo/logo.svg` or `logo/mark.svg`, the page holds two pictures
+  (`logo.go`): the file of light mode marked `data-logo="light"`, then the file of dark mode (`-dark` before `.svg`)
+  marked `data-logo="dark"`, and `recipes.css` hides the one that is not of the mode, for `data-theme` on the root and
+  for the system's mode when none is set, as `tokens.css` reads them. No script chooses. A page that names the mark
+  of a company with none is refused with a reason. `ui.md`, the UI gate's file and the review page show each screen's
+  brief and shell and each state's kind, and print a `requirement` for a failure state only; `ui.md` lists the shells
+  once. The plan's `ui-design` input, the readiness check of views and the capture rung read only the states of kind
+  failure (`schema.State.IsFailure`; a state with no kind, of a design written before the kinds, is one): a task that
+  lists a state of the design only is refused.
 - Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
   checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
   event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.

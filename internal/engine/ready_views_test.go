@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,5 +116,70 @@ func TestTheReadinessCheckOfViews(t *testing.T) {
 				t.Errorf("problems = %q; want %q", all, c.want)
 			}
 		})
+	}
+}
+
+// designStateUI is stateUI with a state of the design only on the home screen: the list before any gallery.
+func designStateUI() schema.UI {
+	u := stateUI()
+	u.Screens[1].States[0].Kind = schema.StateFailure
+	u.Screens[0].States = []schema.State{{ID: "none", Name: "No gallery yet", Kind: schema.StateEmpty, Prototype: `<main><p>No gallery yet.</p></main>`}}
+	return u
+}
+
+// The plan, the readiness check and the capture rung read only the states of kind failure (spec §4.2): a state of the
+// design only is drawn and shown at the UI gate, and it is in no task and in no picture of the built product.
+func TestThePlanReadsOnlyFailureStates(t *testing.T) {
+	t.Parallel()
+	ui := designStateUI()
+	noneView := schema.View{Screen: "home", State: "none", Answer: expiredView.Answer}
+	web := func(layer string) bool { return layer == "repos/web" }
+	feature := func(views ...schema.View) []schema.Feature {
+		return schema.FeaturesFromPlan(schema.Plan{Tasks: []schema.PlanTask{viewTask("p-T001", "repos/web", viewContract(true), views...)}})
+	}
+	// The readiness check: the plan is whole without the state of the design only, and a task may not list it.
+	if got := viewProblems(feature(homeView, viewerView, expiredView), &ui, web); len(got) != 0 {
+		t.Errorf("problems of a plan that lists the screens and the failure state = %+v, want none", got)
+	}
+	got := viewProblems(feature(homeView, viewerView, expiredView, noneView), &ui, web)
+	if len(got) != 1 || !strings.Contains(got[0].Text, "the state none of the screen home is a state of the design only (empty)") {
+		t.Errorf("problems of a task that lists a state of the design only = %+v, want one that says so", got)
+	}
+
+	// The plan session is shown the failure state and not the other, and its plan is ready at once.
+	plan := planOf(taskOf("p-T001", "repos/api", "S"), viewTask("p-T002", "repos/web", viewContract(true), homeView, viewerView, expiredView))
+	r := viewRun(t, ui, plan)
+	advanceDone(t, r)
+	if r.State.Attempts["plan"] != 1 || r.State.Returns["ready"] != 0 {
+		t.Errorf("the planner ran %d times and the plan went back %d times; want 1 and 0", r.State.Attempts["plan"], r.State.Returns["ready"])
+	}
+	section := sectionOf(t, promptOf(t, r, "plan-1"), "ui-design")
+	for _, want := range []string{`"id": "expired"`, `"kind": "failure"`, "An expired link shows that it has expired."} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the plan's input lacks %q:\n%s", want, section)
+		}
+	}
+	for _, bad := range []string{"No gallery yet", `"kind": "empty"`, "home.none.html"} {
+		if strings.Contains(section, bad) {
+			t.Errorf("the plan's input holds %q, of a state of the design only:\n%s", bad, section)
+		}
+	}
+
+	// The capture rung: the views of the task, and no picture of the state of the design only.
+	i := slices.IndexFunc(r.State.Features, func(f schema.FeatureRecord) bool { return len(f.Screens) > 0 })
+	if i < 0 {
+		t.Fatalf("features = %+v, want the task with the views", r.State.Features)
+	}
+	n := schema.Node{ID: "web", Task: r.State.Features[i].Slug()}
+	p, err := planCapture(r, n)
+	if err != nil || p == nil || len(p.views) != 3 {
+		t.Fatalf("planCapture() = %+v, %v; want the three views of the task", p, err)
+	}
+	if names := strings.Join(p.names, " "); !strings.Contains(names, "viewer.expired.") || strings.Contains(names, "home.none.") {
+		t.Errorf("the pictures = %s, want the failure state's and none of the state of the design only", names)
+	}
+	r.State.Features[i].Screens = append(r.State.Features[i].Screens, noneView)
+	if _, err := planCapture(r, n); err == nil || !strings.Contains(err.Error(), "home/none") || !strings.Contains(err.Error(), "not a failure state") {
+		t.Errorf("planCapture() of a task that lists a state of the design only = %v, want it refused", err)
 	}
 }

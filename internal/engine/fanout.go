@@ -66,6 +66,11 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 	if r.Setup.Design == nil {
 		return &nodeFailure{fmt.Errorf("node %s joins a UI design, and the run has no design input to check it against", n.ID)}
 	}
+	// The outline's own session was held to this already (verifyOutline). A shell is on the page of every screen that
+	// names it, so no screen session could mend one: none starts.
+	if err := checkShells(r, outline); err != nil {
+		return &nodeFailure{fmt.Errorf("node %s: the outline %s holds a shell the design input refuses: %w", n.ID, n.Over, err)}
+	}
 	attempt, err := startAttempt(r, n)
 	if err != nil {
 		return err

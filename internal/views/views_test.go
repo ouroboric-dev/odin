@@ -43,7 +43,8 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 	spec := fixture[schema.Spec](t, schema.ContractSpec, "spec-ok-leaves-deviation")
 	plan := fixture[schema.Plan](t, schema.ContractPlan, "plan-ok-two-tasks")
 	reuse := fixture[schema.ReuseReview](t, schema.ContractReuseReview, "reuse-ok-one-item")
-	ui := fixture[schema.UI](t, schema.ContractUI, "ui-ok-gallery")
+	ui := fixture[schema.UI](t, schema.ContractUI, "ui-ok-gallery")  // written before the brief, the shells and the kinds
+	brief := fixture[schema.UI](t, schema.ContractUI, "ui-ok-brief") // with them
 	toSpec := Front{Title: "Photo Share tasks", Date: day, Related: []string{"../../specs/2026-10-24-photo-share.md"}}
 	for golden, render := range map[string]func() ([]byte, error){
 		"design.md": func() ([]byte, error) {
@@ -58,6 +59,9 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 		"tasks.md": func() ([]byte, error) { return Tasks(plan, toSpec) },
 		"ui.md": func() ([]byte, error) {
 			return Render(schema.ContractUI, ui, Front{Title: "Gallery UI design", Date: day})
+		},
+		"ui-brief.md": func() ([]byte, error) {
+			return Render(schema.ContractUI, brief, Front{Title: "Gallery UI design", Date: day})
 		},
 		"reuse-review.md": func() ([]byte, error) {
 			return Render(schema.ContractReuseReview, reuse, Front{Title: "Photo Share reuse review", Date: day, Related: []string{"../plans/2026-10-24-photo-share/plan.md"}})
@@ -133,8 +137,12 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 			{ID: "x-T002", Title: "the task after", Criteria: []string{"a", "b"}, NamedTest: "t", Layer: "l", Size: "S", Text: "The later task."}}}
 	reuse := schema.ReuseReview{Verdict: evil, Items: []schema.ReuseItem{{Task: evil, Adds: evil, AlreadyDoneBy: evil, SmallestChange: evil}}, Notes: []string{evil}}
 	ui := schema.UI{Title: evil, Slug: "x", Summary: evil, Flows: []schema.Flow{{From: evil, To: evil, Action: evil}}, Notes: []string{evil},
-		Screens: []schema.Screen{{ID: evil, Name: evil, Address: evil, States: []schema.State{{ID: evil, Name: evil, Requirement: evil, Prototype: evil}}, Purpose: evil, Layout: evil, Sections: []schema.Section{{Name: evil, Content: evil}},
+		Shells: []schema.Shell{{Name: evil, Header: evil, Footer: evil}},
+		Screens: []schema.Screen{{ID: evil, Name: evil, Address: evil, FirstRead: evil, PrimaryAction: evil, Density: evil, Shell: evil,
+			States:  []schema.State{{ID: evil, Name: evil, Requirement: evil, Prototype: evil}, {ID: evil, Name: evil, Kind: evil, Requirement: evil, Prototype: evil}},
+			Purpose: evil, Layout: evil, Sections: []schema.Section{{Name: evil, Content: evil}},
 			BaseComponents: []string{evil}, ProductComponents: []string{evil}, Prototype: evil},
+			{ID: "fenced", Name: "Fenced", FirstRead: fenceFirst, PrimaryAction: fenceFirst, Density: "compact", Purpose: "p", Layout: "l"},
 			{ID: "later", Name: "The later screen", Purpose: "Later.", Layout: "l"}},
 		Components: []schema.Recipe{{Name: evil, Purpose: evil, Parts: []schema.RecipePart{{Part: evil, State: evil,
 			Tokens: []schema.TokenStyle{{Property: evil, Tokens: []string{evil}}}, Layout: []schema.Layout{{Property: evil, Value: evil}}}}}}}
@@ -153,7 +161,7 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 		"spec":   {"(Owner decisions: a)", "(Owner decisions: b)", "the reason after it", "- Owner decisions: a"},
 		"plan":   {"(Owner decisions: a)", "(Owner decisions: b)", "the reason after it"},
 		"tasks":  {"- **Named test:** " + mdsafe.Line(evil), "The later task."}, "reuse review": {"- Read the plan twice."},
-		"ui": {"### Screen: The later screen (later)", "Later."},
+		"ui": {"- Density: compact", "### Screen: The later screen (later)", "Later."},
 	}
 	reuse.Notes = append(reuse.Notes, "Read the plan twice.")
 	for name, render := range views {
@@ -281,7 +289,7 @@ func ownHeading(line string) bool {
 		"## Context and constraints", "## The product at user level", "## Decisions", "## Open questions", "## Notes",
 		"## Architecture and components", "## Interfaces and contracts", "## Data model", "## Acceptance criteria per feature",
 		"## Security considerations", "## Testing approach", "## Deviations from the design doc", "## Leaves", "## Goal", "## Order",
-		"## Risks", "### What the plan says", "### The contract", "## Verdict", "## Findings", "## Screens", "## Flows", "## Product components"}
+		"## Risks", "### What the plan says", "### The contract", "## Verdict", "## Findings", "## Shells", "## Screens", "## Flows", "## Product components"}
 	return slices.Contains(own, line) || taskHeading.MatchString(line) || strings.HasPrefix(line, "### Screen: ") || strings.HasPrefix(line, "### Component: ")
 }
 

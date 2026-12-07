@@ -80,8 +80,11 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 	// design-conformance verdict from there (spec §4.6).
 	sp := sessionSpec{key: n.ID, role: n.Role, text: text, output: schema.Contract(n.Output), maxTurns: n.MaxTurns, maxTokens: n.MaxTokens,
 		timeout: time.Duration(n.Timeout), scratch: dir, reseed: reseed, note: note}
-	if sp.output == schema.ContractUI {
+	switch sp.output {
+	case schema.ContractUI:
 		sp.verify = verifyUI(r)
+	case schema.ContractUIOutline:
+		sp.verify = verifyOutline(r)
 	}
 	return sp, nil
 }

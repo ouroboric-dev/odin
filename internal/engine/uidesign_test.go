@@ -120,7 +120,7 @@ func TestTheUIDesignStageWritesUIMDAndOnePrototypeForEachScreen(t *testing.T) {
 	}
 	md := read("ui.md")
 	for _, want := range []string{`title: "Gallery UI design"`, "## Screens", "### Screen: Home (home)", "[ui/home.html](ui/home.html)", "[ui/viewer.html](ui/viewer.html)",
-		"- Address: /photo/1", "- State: Expired link (expired), prototype [ui/viewer.expired.html](ui/viewer.expired.html)", "- Requirement: An expired link shows that it has expired.",
+		"- Address: /photo/1", "- State: Expired link (expired), failure, prototype [ui/viewer.expired.html](ui/viewer.expired.html)", "- Requirement: An expired link shows that it has expired.",
 		"A grid under the navigation.", "navigation, image", "## Flows", "home to viewer", "## Product components", "### Component: photo-grid", "| tile | hover | box-shadow: --shadow-card |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("ui.md lacks %q:\n%s", want, md)

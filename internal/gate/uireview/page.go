@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/uipage"
 )
 
 var (
@@ -33,11 +32,16 @@ type frame struct {
 	Inline      template.HTMLAttr
 }
 
-// stateView is a failure state of a screen, with its own prototype.
+// stateView is a state of a screen, with its own prototype. Label names its kind for a person.
 type stateView struct {
 	schema.State
+	Label string
 	Frame frame
 }
+
+// stateLabels is what the page calls a state of each kind. A state with no kind is a failure (schema.State.IsFailure).
+var stateLabels = map[string]string{"": "Failure state", schema.StateFailure: "Failure state", schema.StateEmpty: "Empty state",
+	schema.StateError: "Error state", schema.StateStep: "Step"}
 
 type screenView struct {
 	schema.Screen
@@ -74,7 +78,11 @@ func document(rv Review, saved *Choices, at func(screen string) frame, policy te
 	for i, s := range rv.UI.Screens {
 		v := screenView{Screen: s, Number: i + 1, Frame: at(s.ID), Verdict: by[s.ID].Verdict, Reason: by[s.ID].Reason}
 		for _, st := range s.States {
-			v.States = append(v.States, stateView{State: st, Frame: at(s.ID + "." + st.ID)})
+			label, ok := stateLabels[st.Kind]
+			if !ok {
+				label = "State" // a kind this Odin does not know: the contract's check refuses it before the page
+			}
+			v.States = append(v.States, stateView{State: st, Label: label, Frame: at(s.ID + "." + st.ID)})
 		}
 		for _, f := range rv.UI.Flows {
 			if f.From == s.ID {
@@ -107,6 +115,7 @@ func sourceHash(s string) string {
 
 var (
 	sheet  = regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)">`)
+	source = regexp.MustCompile(` src="([^"]+)"`)
 	cssURL = regexp.MustCompile(`url\(\s*["']?([^"')]+)["']?\s*\)`)
 )
 
@@ -138,12 +147,13 @@ func Export(rv Review) ([]byte, error) {
 			})
 			return "<style>\n" + strings.ReplaceAll(css, "</", `<\/`) + "</style>"
 		})
-		for _, picture := range uipage.Pictures() {
-			if d, ok := data(picture); ok {
-				page = strings.ReplaceAll(page, ` src="`+picture+`"`, ` src="`+d+`"`)
+		// Every picture of the folder goes inside the page: the placeholder, and the logo and the mark of each mode.
+		return source.ReplaceAllStringFunc(page, func(attr string) string {
+			if d, ok := data(source.FindStringSubmatch(attr)[1]); ok {
+				return ` src="` + d + `"`
 			}
-		}
-		return page
+			return attr
+		})
 	}
 	policy := template.HTMLAttr(`content="default-src 'none'; script-src ` + sourceHash(script) +
 		`; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'"`)

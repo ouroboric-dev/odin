@@ -1,4 +1,6 @@
-{{- /* The UI design (ygg.ui/v1): the screens, the flows between them and the product's own components. */ -}}
+{{- /* The UI design (ygg.ui/v1): the shells, the screens with the brief of each, the flows between them and the
+product's own components. A design written before the brief and the shells has none: nothing is printed for them. A
+requirement is printed for a failure state only; a state with no kind is a failure. */ -}}
 {{front .Front}}
 {{with .Doc.Blocked}}## Blocked
 
@@ -20,15 +22,28 @@ Given at the approval point of this design. The plan and every later stage hold 
 
 {{.Markdown}}
 {{end -}}
+{{with .Doc.Shells}}## Shells
+
+Odin writes the header of a shell before the prototype of every screen that names it, and its footer after it. The
+markup of each is in ui.json, once.
+
+{{range .}}- {{line .Name}}: a header{{if .Footer}} and a footer{{end}}
+{{end}}
+{{end -}}
 ## Screens
 
 {{range .Doc.Screens}}{{$screen := .}}### Screen: {{line .Name}} ({{line .ID}})
 
 - Address: {{line .Address}}
 - Prototype: [ui/{{line .ID}}.html](ui/{{line .ID}}.html)
-{{range .States}}- State: {{line .Name}} ({{line .ID}}), prototype [ui/{{line $screen.ID}}.{{line .ID}}.html](ui/{{line $screen.ID}}.{{line .ID}}.html)
-  - Requirement: {{item .Requirement 4}}
+{{if or .FirstRead .Density .Shell}}- {{item (after "First read: " .FirstRead) 2}}
+- {{with .PrimaryAction}}{{item (after "Primary action: " .) 2}}{{else}}Primary action: none{{end}}
+- Density: {{line .Density}}
+- Shell: {{with .Shell}}{{line .}}{{else}}none{{end}}
 {{end -}}
+{{range .States}}- State: {{line .Name}} ({{line .ID}}), {{if .IsFailure}}failure{{else}}{{line .Kind}}{{end}}, prototype [ui/{{line $screen.ID}}.{{line .ID}}.html](ui/{{line $screen.ID}}.{{line .ID}}.html)
+{{if .IsFailure}}  - Requirement: {{item .Requirement 4}}
+{{end}}{{end -}}
 - Base components: {{with .BaseComponents}}{{list .}}{{else}}none{{end}}
 - The product's own components: {{with .ProductComponents}}{{list .}}{{else}}none{{end}}
 

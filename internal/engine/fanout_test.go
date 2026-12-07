@@ -309,3 +309,77 @@ func stateText(s schema.OutlineScreen) string {
 	}
 	return s.States[0].Requirement
 }
+
+// A shell is checked with the classes of the design input before any screen session starts (spec §4.2): the outline's
+// own check cannot know them. An outline whose shell leaves them goes back to its session once, with the reasons, as
+// an outline that fails its check does.
+func TestAShellWithAnUnknownClassSendsTheOutlineBack(t *testing.T) {
+	t.Parallel()
+	good, recipes, _ := joinParts()
+	bad := good
+	bad.Shells = []schema.Shell{{Name: "signed-in", Header: `<nav class="top-bar"><a href="home.html">Albums</a></nav>`, Footer: joinFooter}}
+	if err := bad.Check(); err != nil {
+		t.Fatalf("the outline's own check refuses the shell, so the test proves nothing: %v", err)
+	}
+	script := func(outlines ...schema.UIOutline) string {
+		var answers []string
+		for _, o := range outlines {
+			answers = append(answers, scriptOutput(t, schema.ContractUIOutline, o))
+		}
+		s := "steps:\n" + step("spec", uiSpec(t)) + step("ui-outline", answers...) + step("ui-recipes", scriptOutput(t, schema.ContractUIRecipes, recipes))
+		for _, sc := range good.Screens {
+			s += "  ui-screen-" + sc.ID + ":\n" + screenStep(t, goodPart(t, sc.ID))
+		}
+		return s
+	}
+	t.Run("the outline is asked again with the reasons, and the design is joined", func(t *testing.T) {
+		t.Parallel()
+		r := earlierRun(t, fanoutNodes(), script(bad, good))
+		advanceDone(t, r)
+		again := promptOf(t, r, "ui-outline-2")
+		for _, want := range []string{"## Your answer could not be used", "/shells/0/header", "top-bar"} {
+			if !strings.Contains(again, want) {
+				t.Errorf("the second prompt of the outline lacks %q:\n%s", want, again)
+			}
+		}
+		if strings.Contains(promptOf(t, r, "ui-outline-1"), "could not be used") {
+			t.Error("the first prompt holds the refusal")
+		}
+		text := ledgerText(t, r)
+		refused, repaired, screen := strings.Index(text, `"event":"output_refused"`), strings.Index(text, `"event":"output_repaired"`), strings.Index(text, `"ygg.node.id":"ui-screen-`)
+		if refused < 0 || repaired < refused || screen < repaired {
+			t.Errorf("the ledger lacks the outline refused, then repaired, then the first screen session:\n%s", text)
+		}
+		for _, id := range []string{"home", "viewer", "login"} {
+			if got := r.State.Attempts["ui-screen-"+id]; got != 1 {
+				t.Errorf("sessions of %s = %d, want 1", id, got)
+			}
+		}
+	})
+	t.Run("an outline that keeps the shell fails the run, and no screen session starts", func(t *testing.T) {
+		t.Parallel()
+		r := earlierRun(t, fanoutNodes(), script(bad, bad, good))
+		out, err := Advance(context.Background(), r)
+		if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "top-bar") {
+			t.Fatalf("Advance() = %+v, %v; want the run failed, naming the class", out, err)
+		}
+		if text := ledgerText(t, r); strings.Contains(text, `"ygg.node.id":"ui-screen-`) {
+			t.Errorf("a screen session started on a shell the design input refuses:\n%s", text)
+		}
+	})
+	t.Run("a kept outline with such a shell stops the fanout before any session", func(t *testing.T) {
+		t.Parallel()
+		r := earlierRun(t, fanoutNodes(), script(good))
+		keepKept(t, r, "spec", schema.ContractSpec, json.RawMessage(strings.ReplaceAll(strings.Trim(uiSpec(t), "'"), "''", "'")))
+		keepKept(t, r, "ui-outline", schema.ContractUIOutline, bad)
+		keepKept(t, r, "ui-recipes", schema.ContractUIRecipes, recipes)
+		r.State.Position = slices.IndexFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == "ui-design" })
+		out, err := Advance(context.Background(), r)
+		if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "/shells/0/header") || !strings.Contains(out.Err.Error(), "top-bar") {
+			t.Fatalf("Advance() = %+v, %v; want the run failed, naming the shell and the class", out, err)
+		}
+		if text := ledgerText(t, r); strings.Contains(text, `"ygg.node.id":"ui-screen-`) {
+			t.Errorf("a screen session started on a shell the design input refuses:\n%s", text)
+		}
+	})
+}

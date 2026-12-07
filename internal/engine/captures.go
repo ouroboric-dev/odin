@@ -138,6 +138,10 @@ func planCapture(r *run.Run, n schema.Node) (*capturePlan, error) {
 		}
 		cv := captureView{ID: v.Screen, State: v.State, Address: u.Screens[j].Address, Prototype: v.Screen + ".html"}
 		if v.State != "" {
+			// Only a failure state is captured (spec §4.2): a state of the design only has no answer that brings it about.
+			if !slices.ContainsFunc(u.Screens[j].States, func(st schema.State) bool { return st.ID == v.State && st.IsFailure() }) {
+				return nil, &nodeFailure{fmt.Errorf("the task lists the view %s/%s, which is not a failure state of the UI design", v.Screen, v.State)}
+			}
 			if v.Answer == nil {
 				return nil, &nodeFailure{fmt.Errorf("the view %s/%s names no answer", v.Screen, v.State)}
 			}

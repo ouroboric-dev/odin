@@ -96,7 +96,7 @@ func leafUIDesign(r *run.Run, node string, files *inputFolder) (string, error) {
 	text := "The UI design of this product is in your leaf, in " + at + "/. Odin wrote it for this session, with the product owner's choices. " +
 		"It is not part of the leaf: do not change it, do not import from it or link to it. It is removed after the session.\n\n" +
 		"- " + at + "/ui.md: the screens, the flows between them, each screen's layout and sections, the owner's choices, and the product's own components as recipes.\n" +
-		"- The prototypes, one static page for each screen and one for each failure state of a screen. Each loads the stylesheets beside it, and " + at + "/" + prototypes + "/recipes.css builds the product's own components:\n" +
+		"- The prototypes, one static page for each screen and one for each state of a screen. Each holds the shell of its screen around the prototype, and loads the stylesheets beside it, and " + at + "/" + prototypes + "/recipes.css builds the product's own components:\n" +
 		strings.Join(pages, "\n") + "\n" +
 		"- The company's design system is the leaf's own copy in " + designCopy + "/: " + designCopy + "/reference/components.css (the base components, in every variant and state) and " +
 		designCopy + "/reference/screenshots/ (how they look, where the design input holds them).\n"
