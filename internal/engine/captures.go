@@ -268,7 +268,7 @@ func (p *capturePlan) keepCaptures(r *run.Run, n schema.Node, attempt int, commi
 		sum := sha256.Sum256(data)
 		m.Files = append(m.Files, capturedFile{Name: name, SHA256: hex.EncodeToString(sum[:]), Bytes: len(data), Width: w, Height: h})
 	}
-	if err := writeKept(keptDir(r, n.ID, attempt), m, got); err != nil {
+	if err := writeKept(keptDir(r, n.ID, attempt), m, m.Files, got); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -279,8 +279,10 @@ func keptDir(r *run.Run, node string, attempt int) string {
 	return filepath.Join(r.Dir, capturePrefix, node, strconv.Itoa(attempt))
 }
 
-// writeKept writes the pictures and then the manifest into a folder made new for them, which then takes the place of dir.
-func writeKept(dir string, m *captureManifest, got map[string][]byte) error {
+// writeKept writes the pictures files, whose bytes got holds by name, and then the manifest m, which lists them, into a
+// folder made new for them, which then takes the place of dir. It is the one way a kept folder is written: the capture
+// rung's and the measured check's (renders.go).
+func writeKept(dir string, m any, files []capturedFile, got map[string][]byte) error {
 	tmp := dir + ".new"
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
@@ -288,7 +290,7 @@ func writeKept(dir string, m *captureManifest, got map[string][]byte) error {
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return err
 	}
-	for _, f := range m.Files {
+	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(tmp, f.Name), got[f.Name], 0o644); err != nil {
 			return err
 		}
@@ -316,34 +318,48 @@ func keptCaptures(r *run.Run, n schema.Node, attempt int, commit string) (*captu
 
 // readKept is keptCaptures that also returns the bytes of each picture, by name, as they were checked.
 func readKept(r *run.Run, n schema.Node, attempt int, commit string) (*captureManifest, map[string][]byte, error) {
-	dir := keptDir(r, n.ID, attempt)
+	of := fmt.Sprintf("%s, attempt %d", n.ID, attempt)
+	return readKeptDir(keptDir(r, n.ID, attempt), of, func(m *captureManifest) ([]capturedFile, error) {
+		if m.Commit != commit {
+			return nil, fmt.Errorf("the kept pictures of %s are of the commit %s, not %s", of, m.Commit, commit)
+		}
+		return m.Files, nil
+	})
+}
+
+// readKeptDir reads the kept folder dir, which a message calls of: its manifest, a document of M, and each picture
+// that files lists from it, by name, as it was checked. The folder holds exactly those pictures and the
+// manifest, and each picture has the hash the manifest says: a picture that is missing or changed, and a file the
+// manifest does not name, are errors. files may refuse the manifest for what else it says.
+func readKeptDir[M any](dir, of string, files func(*M) ([]capturedFile, error)) (*M, map[string][]byte, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, manifestName))
 	if err != nil {
-		return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
+		return nil, nil, fmt.Errorf("the kept pictures of %s: %w", of, err)
 	}
-	var m captureManifest
+	var m M
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
+		return nil, nil, fmt.Errorf("the kept pictures of %s: %w", of, err)
 	}
-	if m.Commit != commit {
-		return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d are of the commit %s, not %s", n.ID, attempt, m.Commit, commit)
+	listed, err := files(&m)
+	if err != nil {
+		return nil, nil, err
 	}
 	got := map[string][]byte{}
-	for _, f := range m.Files {
-		if path.Base(f.Name) != f.Name {
-			return nil, nil, fmt.Errorf("the manifest of %s names %q", n.ID, f.Name)
+	for _, f := range listed {
+		if path.Base(f.Name) != f.Name || f.Name == manifestName {
+			return nil, nil, fmt.Errorf("the manifest of %s names %q", of, f.Name)
 		}
 		data, err := os.ReadFile(filepath.Join(dir, f.Name))
 		if err != nil {
-			return nil, nil, fmt.Errorf("the kept pictures of %s, attempt %d: %w", n.ID, attempt, err)
+			return nil, nil, fmt.Errorf("the kept pictures of %s: %w", of, err)
 		}
 		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != f.SHA256 {
-			return nil, nil, fmt.Errorf("the kept picture %s of %s, attempt %d, is not the one that was kept", f.Name, n.ID, attempt)
+			return nil, nil, fmt.Errorf("the kept picture %s of %s, is not the one that was kept", f.Name, of)
 		}
 		got[f.Name] = data
 	}
-	if es, err := os.ReadDir(dir); err != nil || len(es) != len(m.Files)+1 {
-		return nil, nil, fmt.Errorf("the kept folder of %s, attempt %d, holds files that the manifest does not name", n.ID, attempt)
+	if es, err := os.ReadDir(dir); err != nil || len(es) != len(listed)+1 {
+		return nil, nil, fmt.Errorf("the kept folder of %s, holds files that the manifest does not name", of)
 	}
 	return &m, got, nil
 }

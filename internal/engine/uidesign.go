@@ -59,14 +59,25 @@ func meetsCondition(r *run.Run, n schema.Node) (bool, error) {
 // namesUIRealm reports whether leaves names a leaf whose realm says it has a user interface, and returns the realms
 // they are planned with.
 func namesUIRealm(r *run.Run, leaves *schema.Leaves) (bool, *realm.Set, error) {
+	uis, set, err := uiRealmsOf(r, leaves)
+	return len(uis) > 0, set, err
+}
+
+// uiRealmsOf are the realms of the leaves of leaves that say they have a user interface, in the order of the leaves'
+// paths, each once, and the realms the leaves are planned with.
+func uiRealmsOf(r *run.Run, leaves *schema.Leaves) ([]*realm.Realm, *realm.Set, error) {
 	set, _, _, err := planLeafRealms(r, leaves)
 	if err != nil {
-		return false, nil, err
+		return nil, nil, err
 	}
-	return slices.ContainsFunc(leaves.Paths(), func(p string) bool {
-		leaf := set.Realms[leaves.Leaves[p].Realm].Pack.Leaf
-		return leaf != nil && leaf.UI
-	}), set, nil
+	var uis []*realm.Realm
+	for _, p := range leaves.Paths() {
+		rl := set.Realms[leaves.Leaves[p].Realm]
+		if rl.Pack.Leaf != nil && rl.Pack.Leaf.UI && !slices.Contains(uis, rl) {
+			uis = append(uis, rl)
+		}
+	}
+	return uis, set, nil
 }
 
 // skip records that node n did not run, and why.

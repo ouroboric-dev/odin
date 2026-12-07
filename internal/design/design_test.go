@@ -218,3 +218,25 @@ func TestWriteReplacesWhatWasThereWithExactlyTheInput(t *testing.T) {
 		t.Errorf("a file the input does not hold stays in the copy: %v", err)
 	}
 }
+
+// The target height of a button and a field is the design system's (tokens.json, target), which Load requires: the
+// rendered check measures against it, and no other number stands in for it.
+func TestTheTargetHeightIsTheOneTheTokensSet(t *testing.T) {
+	in, err := Load(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := in.Target(); got != 44 {
+		t.Errorf("Target() = %v, want the fixture's 44", got)
+	}
+	dir := fixture(t)
+	edit(t, dir, "tokens.json", `"target": 44`, `"target": 48.5`)
+	if in, err = Load(dir); err != nil || in.Target() != 48.5 {
+		t.Errorf("Target() = %v (%v), want 48.5", in.Target(), err)
+	}
+	gone := fixture(t)
+	edit(t, gone, "tokens.json", `"target": 44`, `"target": 0`)
+	if _, err := Load(gone); err == nil || !strings.Contains(err.Error(), "target is missing") {
+		t.Errorf("Load() = %v, want an input with no target refused", err)
+	}
+}
