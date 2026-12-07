@@ -23,8 +23,10 @@ type sessionSpec struct {
 	text   string          // the whole prompt
 	output schema.Contract // the contract of the document the session hands back; empty for none
 	// verify, when set, holds an output that is valid for its contract to what only this run knows; what it refuses
-	// is asked for once more, as an output that breaks its contract is.
-	verify    func(raw []byte) error
+	// is asked for once more, as an output that breaks its contract is. again says the output is the one of the
+	// session that was asked once more: what verify refuses then fails the node. An error that is a *verifyStop is no
+	// refusal of the output: no session is asked again for it, and the node ends with the error it holds.
+	verify    func(raw []byte, again bool) error
 	readOnly  bool
 	before    string // a read-only session's snapshot of the leaf before it ran
 	maxTurns  int

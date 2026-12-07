@@ -26,7 +26,7 @@ import (
 //   - on the node's last attempt such a screen is kept, with its open findings, which the UI gate shows (the founder,
 //     2026-12-07);
 //   - a fault that lives only in a shell is no reason for a screen: it stays in the kept manifest, and the ledger
-//     says so;
+//     says so, and where the verdict of the shell drawn alone is (fanout_shells.go), which is the outline's;
 //   - a drawing that fails is no reason for a session: the node fails, the answer stays, and a resume draws again.
 
 // fanoutRenderer is the switch of the rendered check for fanout node n, read before any screen session. A node that
@@ -106,21 +106,18 @@ func measuredStep(ctx context.Context, r *run.Run, f *fanout, screen schema.Scre
 	}
 	res, err := renderScreen(ctx, r, f.draw, renderRequest{Key: key, Attempt: ref.Attempt, Screen: id, States: states, Answer: ref.SHA256, Files: files})
 	if err != nil {
-		return false, drawingError(err)
+		return false, drawingError(err, "the answer is kept, and a resume draws it again")
 	}
 	delete(rec.Answered, id)
 
 	kept := path.Join(renderPrefix, key, strconv.Itoa(ref.Attempt))
 	ev := gungnir.Event{Name: gungnir.EventCheckResult, Node: key, Attempt: ref.Attempt, Realm: f.draw.realm.Name}
-	// A fault that lives only in a shell is the outline's, not the screen's: the screen is not asked for it.
-	if shell := uimeasure.Reasons(res.ofShell()); len(shell) > 0 {
+	// A fault that lives only in a shell is the outline's, not the screen's: the screen is not asked for it. The shell
+	// was measured alone before this session, and that verdict is the one the outline's session and the UI gate read.
+	if shell := res.ofShell(); len(shell) > 0 {
 		note := ev
-		note.Result = fmt.Sprintf("%s: %s of the shell is no reason for the screen", f.draw.check, countOf(len(res.ofShell()), "fault"))
-		note.Note = shell[0]
-		if more := len(shell) - 1; more > 0 {
-			note.Note += fmt.Sprintf(", and %d more", more)
-		}
-		note.Note += "; in " + path.Join(kept, manifestName)
+		note.Result = fmt.Sprintf("%s: %s of the shell is no reason for the screen", f.draw.check, countOf(len(shell), "fault"))
+		note.Note = shellNote(f, screen, shell, kept)
 		if err := r.Log(note); err != nil {
 			return false, err
 		}
@@ -147,11 +144,12 @@ func countOf(n int, thing string) string {
 	return strconv.Itoa(n) + " " + thing + "s"
 }
 
-// drawingError is what the node does with an error of the drawing of a screen. A drawing that failed twice, and a
-// run that cannot draw after all, fail the node: the screen's answer is kept, so a resume draws again and asks no
-// session. A sandbox that did not start, a broken hardening rule and a run that was interrupted are already what the
-// engine reads. Anything else is an error of Odin's own, and stays as it is.
-func drawingError(err error) error {
+// drawingError is what the node does with an error of the drawing of a screen, or of a shell drawn alone. A drawing
+// that failed twice, and a run that cannot draw after all, fail the node, and no session is asked again for it: then
+// says what a resume does. A screen's answer is kept, so a resume draws again and asks no session. A sandbox that did
+// not start, a broken hardening rule and a run that was interrupted are already what the engine reads. Anything else
+// is an error of Odin's own, and stays as it is.
+func drawingError(err error, then string) error {
 	var (
 		failed *nodeFailure
 		stop   *hardStop
@@ -162,7 +160,7 @@ func drawingError(err error) error {
 	case errors.As(err, &failed), errors.As(err, &stop):
 		return err
 	case errors.As(err, &twice):
-		return &nodeFailure{fmt.Errorf("%w; no session is asked again for it: the answer is kept, and a resume draws it again", err)}
+		return &nodeFailure{fmt.Errorf("%w; no session is asked again for it: %s", err, then)}
 	case errors.As(err, &cannot), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return &nodeFailure{err}
 	}
@@ -173,16 +171,27 @@ func drawingError(err error) error {
 // the heading of every answer that could not be used, a sentence of the check's own, and one reason for each fault,
 // as its text (mdsafe: a reason names an element by the words of the session's own markup).
 func measuredSection(id string, reasons []string) string {
+	return "## Your answer could not be used\n\n" + measuredFaults("The screen "+mdsafe.Line(id), reasons) + mendEveryFault(schema.ContractUIScreen)
+}
+
+// measuredFaults is the sentence of the measured check on what was drawn, a screen or a shell, and one reason for
+// each fault, as its text.
+func measuredFaults(drawn string, reasons []string) string {
 	widths := make([]string, len(schema.ReviewWidths()))
 	for i, w := range schema.ReviewWidths() {
 		widths[i] = strconv.Itoa(w)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "## Your answer could not be used\n\nThe screen %s was drawn at %s pixels, and these faults were measured:\n\n", mdsafe.Line(id), strings.Join(widths, " and "))
+	fmt.Fprintf(&b, "%s was drawn at %s pixels, and these faults were measured:\n\n", drawn, strings.Join(widths, " and "))
 	for _, reason := range reasons {
 		b.WriteString("- " + mdsafe.Item(reason, 2) + "\n")
 	}
-	fmt.Fprintf(&b, "\nMend every fault and hand back the whole `%s` document again: through the tool `submit`, or, if you do not "+
-		"have it, as your final answer, which is then exactly one JSON document, bare or in one code fence, and nothing else.\n", schema.ContractUIScreen)
-	return b.String()
+	return b.String() + "\n"
+}
+
+// mendEveryFault is the last sentence of a session that is asked again for measured faults: how to hand back its
+// document of contract c.
+func mendEveryFault(c schema.Contract) string {
+	return fmt.Sprintf("Mend every fault and hand back the whole `%s` document again: through the tool `submit`, or, if you do not "+
+		"have it, as your final answer, which is then exactly one JSON document, bare or in one code fence, and nothing else.\n", c)
 }

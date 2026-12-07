@@ -196,6 +196,7 @@ type keptManifest struct {
 	Node    string   `json:"node"`
 	Screen  string   `json:"screen"`
 	States  []string `json:"states"`
+	Shell   string   `json:"shell"`
 	Session string   `json:"session"`
 	Attempt int      `json:"attempt"`
 	Answer  string   `json:"answer_sha256"`
@@ -218,6 +219,7 @@ type keptManifest struct {
 	Faults  []struct {
 		Screen  string             `json:"screen"`
 		State   string             `json:"state"`
+		Shell   string             `json:"shell"`
 		Rule    string             `json:"rule"`
 		Key     string             `json:"key"`
 		Element string             `json:"element"`

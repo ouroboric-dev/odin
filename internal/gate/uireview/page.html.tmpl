@@ -3,7 +3,9 @@
 <h1>UI review: {{.UI.Title}}</h1>
 <p class="meta">Run {{.Run}}, approval point {{.Gate}}, design {{.Round}}</p>
 <p>{{.UI.Summary}}</p>
-<ol id="progress"></ol>
+{{with .Shells}}<div id="shells"><p>The shells of the design, each written around the screens that name it:</p>
+<ul>{{range .}}<li><strong>{{.Name}}</strong>: {{with .Screens}}{{join .}}{{else}}no screen{{end}}{{with .Open}}<div class="open" data-open-shell-findings><p><strong class="mark">Open findings</strong> The measured check found these on this shell, drawn alone, and the outline was kept with them. The pictures of that drawing are in <code>{{.Pictures}}</code>.</p><ul>{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></div>{{end}}</li>{{end}}</ul></div>
+{{end}}<ol id="progress"></ol>
 </header>
 <div id="views" role="toolbar" aria-label="How the prototype is shown">
 <span>Mode</span>

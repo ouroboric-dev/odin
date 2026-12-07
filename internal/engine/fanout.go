@@ -27,6 +27,9 @@ import (
 // screens are not asked again. On the node's last attempt the two steps differ: a screen the structure check refuses
 // fails the node, and a screen with only measured faults is kept, with its open findings. The join still checks the
 // whole design.
+//
+// Before any screen session the node reads the verdict of each shell of the outline, drawn alone (fanout_shells.go).
+// A fault of a shell is the outline's: no screen is asked for it, and its open findings go to the UI gate.
 
 // fanout is one run of a fanout node: what the sessions of its screens share.
 type fanout struct {
@@ -40,6 +43,9 @@ type fanout struct {
 	refused map[string][]joinProblem
 	draw    *renderer // what draws the screens for the measured check; nil when the fanout sets render: skip
 	last    bool      // this round is the node's last attempt: a screen with only measured faults is kept
+	// outlineAttempt is the attempt of the outline's output: it names the kept folders of the outline's shells, each
+	// drawn alone.
+	outlineAttempt int
 }
 
 // sessionKey names the session of the body of fanout node n that designs item id.
@@ -56,6 +62,7 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 		delete(s.Outputs, n.ID)
 		delete(s.Fanouts, n.ID)
 		delete(s.Measured, n.ID)
+		delete(s.MeasuredShells, n.ID)
 		return skip(r, n, noUIRealm)
 	}
 	if len(n.Body) != 1 {
@@ -101,6 +108,12 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err != nil {
 		return err
 	}
+	// Each shell has its verdict before any screen session too: the one the outline's node kept, or a drawing made
+	// here. A fault is the outline's, and asks no screen: the node goes on, and hands the open findings to the gate.
+	shells, err := fanoutShells(ctx, r, n, draw, outline, over.Attempt)
+	if err != nil {
+		return err
+	}
 	attempt, err := startAttempt(r, n)
 	if err != nil {
 		return err
@@ -134,7 +147,7 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 		return err
 	}
 
-	f := &fanout{n: n, outline: outline, recipes: recipes, rec: rec, refused: map[string][]joinProblem{}, draw: draw}
+	f := &fanout{n: n, outline: outline, recipes: recipes, rec: rec, refused: map[string][]joinProblem{}, draw: draw, outlineAttempt: over.Attempt}
 	for round := 1; ; round++ {
 		f.last = round >= n.Attempts
 		ids := make([]string, len(outline.Screens))
@@ -180,7 +193,7 @@ func runFanout(ctx context.Context, r *run.Run, n schema.Node) error {
 			}
 			u, joinErr := joinUI(outline, recipes, parts, r.Setup.Design)
 			if joinErr == nil {
-				return finishFanout(r, n, u, len(parts), attempt)
+				return finishFanout(r, n, u, len(parts), attempt, shells)
 			}
 			var je *joinError
 			if !errors.As(joinErr, &je) || len(je.screens()) == 0 {
@@ -316,8 +329,9 @@ func stepsAfterStructure(ctx context.Context, r *run.Run, f *fanout, screen sche
 }
 
 // finishFanout keeps the joined design as the output of node n, and forgets the node's record: what the measured
-// check left open of the screens it kept goes to State.Measured.
-func finishFanout(r *run.Run, n schema.Node, u schema.UI, screens, attempt int) error {
+// check left open of the screens it kept goes to State.Measured, and what it left open of the shells of the outline,
+// drawn alone, to State.MeasuredShells.
+func finishFanout(r *run.Run, n schema.Node, u schema.UI, screens, attempt int, shells run.OpenFindings) error {
 	s := r.State
 	raw, err := json.Marshal(u)
 	if err != nil {
@@ -346,12 +360,22 @@ func finishFanout(r *run.Run, n schema.Node, u schema.UI, screens, attempt int) 
 		}
 		s.Measured[n.ID] = open
 	}
+	delete(s.MeasuredShells, n.ID)
+	if len(shells) > 0 {
+		if s.MeasuredShells == nil {
+			s.MeasuredShells = map[string]run.OpenFindings{}
+		}
+		s.MeasuredShells[n.ID] = shells
+	}
 	delete(s.Fanouts, n.ID)
 	delete(s.Reasons, n.ID)
 	delete(s.Refusals, n.ID)
 	s.Summaries[n.ID] = fmt.Sprintf("joined %d screen(s) into the %s", screens, schema.ContractUI)
 	if len(open) > 0 {
 		s.Summaries[n.ID] += fmt.Sprintf(", %d kept with open findings of the measured check", len(open))
+	}
+	if len(shells) > 0 {
+		s.Summaries[n.ID] += ", " + countOf(len(shells), "shell") + " with open findings of the measured check"
 	}
 	return r.Log(gungnir.Event{Name: gungnir.EventNodeFinished, Node: n.ID, Attempt: attempt, Result: s.Summaries[n.ID]})
 }

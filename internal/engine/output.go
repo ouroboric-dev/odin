@@ -87,6 +87,10 @@ func submits(r *run.Run, role string) bool {
 // it did not make; a repair that reaches its cap too fails the node. The output that validated is kept
 // (keepOutput). It returns the result and the event of the last session, which the caller completes and logs, as
 // it does for session.
+//
+// The session's verify may refuse a valid output for what only the run knows. It words its own refusal when its
+// error is a *measuredShells: the measured check of the shells of an outline. It may also end the node with an
+// error that is no refusal (*verifyStop), such as a drawing that failed: then no session is asked again.
 func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (T, gungnir.Result, gungnir.Event, error) {
 	var zero T
 	if _, ok := sp.output.SchemaFile(); !ok {
@@ -101,13 +105,17 @@ func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (
 	var v T
 	var raw []byte
 	var rerr error
-	read := func() {
+	var stop *verifyStop
+	read := func(again bool) {
 		if v, raw, rerr = readOutput[T](r, sp.role, sp.output, res); rerr == nil && sp.verify != nil {
-			rerr = sp.verify(raw)
+			rerr = sp.verify(raw, again)
 		}
 	}
 	if tl == nil {
-		read()
+		read(false)
+	}
+	if errors.As(rerr, &stop) {
+		return zero, res, ev, stop.err
 	}
 	if tl != nil || rerr != nil {
 		refused := ev
@@ -119,6 +127,11 @@ func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (
 		} else {
 			refused.Result, refused.Note = fmt.Sprintf("the output is not a valid %s", sp.output), firstLine(rerr.Error())
 			section = repairSection(sp.output, rerr)
+			var measured *measuredShells
+			if errors.As(rerr, &measured) { // the output is valid: a shell of it was drawn, and has faults
+				refused.Result, refused.Note = measured.result(), measured.shells[0].reasons[0]
+				section = measured.section(sp.output)
+			}
 		}
 		if err := r.Log(refused); err != nil {
 			return zero, res, ev, err
@@ -138,7 +151,10 @@ func sessionWithOutput[T any](ctx context.Context, r *run.Run, sp sessionSpec) (
 		if err != nil {
 			return zero, res, ev, err
 		}
-		if read(); rerr != nil {
+		if read(true); errors.As(rerr, &stop) {
+			return zero, res, ev, stop.err
+		}
+		if rerr != nil {
 			failure := &jormungandr.AgentFailure{Reason: fmt.Sprintf("the output of %s is not a valid %s, after being asked twice: %v", sp.key, sp.output, rerr)}
 			ev.Name, ev.Result = gungnir.EventNodeFailed, failure.Error()
 			if err := r.Log(ev); err != nil {
@@ -194,6 +210,14 @@ func sessionForOutput(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.
 	}
 	return res, ev, err
 }
+
+// verifyStop is an error of a session's verify that is no refusal of the output: the output was not read to its end
+// for a reason that is not the session's, such as a drawing that failed twice. No session is asked again for it, and
+// the node ends with err.
+type verifyStop struct{ err error }
+
+func (e *verifyStop) Error() string { return e.err.Error() }
+func (e *verifyStop) Unwrap() error { return e.err }
 
 // repairSection is what the repair session is told: every error of the answer, and how to hand it back. An error may
 // quote the answer, so each reads as its text (mdsafe).

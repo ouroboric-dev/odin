@@ -55,6 +55,17 @@ type Review struct {
 	// Measured is, by screen id, the open findings of the measured check: the screen was kept with them (spec §7.1).
 	// A screen with none is not in it.
 	Measured map[string][]string
+	// Shells is, by shell name, the open findings of the measured check on a shell of the design, drawn alone: the
+	// outline was kept with them. A shell with none is not in it. The page shows them once, where it names the
+	// shells, and not on the screens that name the shell.
+	Shells map[string]ShellFindings
+}
+
+// ShellFindings is what the measured check left open of one shell drawn alone: one line for each fault, and the
+// folder of the pictures of that drawing, from the run folder.
+type ShellFindings struct {
+	Reasons  []string
+	Pictures string
 }
 
 // Choices is what the person chose on the page, and why: what the page saves and reopens on.

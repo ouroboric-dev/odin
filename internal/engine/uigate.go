@@ -93,7 +93,23 @@ func OpenUIReview(project, id, gate string) (*UIReview, error) {
 		return nil, err
 	}
 	return &UIReview{Review: uireview.Review{Run: s.ID, Gate: gate, Round: s.Attempts[gate], UI: u, Input: in, Compared: compared,
-		Measured: openFindings(s, s.Reviewing)}, dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
+		Measured: openFindings(s, s.Reviewing), Shells: openShells(s, s.Reviewing)}, dir: dir, design: s.Outputs[s.Reviewing].SHA256}, nil
+}
+
+// openShells are, by shell name, the open findings of the measured check on the shells of the design of node, each
+// drawn alone, with the folder of the pictures (spec §7.1). nil when there is none.
+func openShells(s *run.State, node string) map[string]uireview.ShellFindings {
+	var out map[string]uireview.ShellFindings
+	for name, m := range s.MeasuredShells[node] {
+		if len(m.Reasons) == 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string]uireview.ShellFindings{}
+		}
+		out[name] = uireview.ShellFindings{Reasons: m.Reasons, Pictures: m.Pictures}
+	}
+	return out
 }
 
 // openFindings are, by screen id, the open findings of the measured check on the design of node: the reasons of each
@@ -265,12 +281,38 @@ func clearSaved(r *run.Run, gate string, n int) error {
 // state only, and a screen of a design written before the brief shows none. A screen that was kept with open findings
 // of the measured check is marked before its prototype, with each finding as its text and the folder of the pictures
 // of that drawing; a screen with none shows nothing of it.
+//
+// Before the screens it names the shells of the design, once: each with the screens it is written around. A shell
+// that was kept with open findings of the measured check, drawn alone, is marked there, in the same way, and on no
+// screen.
 func uiScreensSection(r *run.Run, node string) (string, error) {
 	u, err := loadOutput[schema.UI](r, node)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
+	if len(u.Shells) > 0 {
+		b.WriteString("\n## Shells of the UI design\n\n")
+	}
+	for _, sh := range u.Shells {
+		var around []string
+		for _, s := range u.Screens {
+			if s.Shell == sh.Name {
+				around = append(around, mdsafe.Line(s.ID))
+			}
+		}
+		if len(around) == 0 {
+			around = []string{"no screen"}
+		}
+		b.WriteString("- " + mdsafe.Line(sh.Name) + ": around " + strings.Join(around, ", ") + "\n")
+		if open := r.State.MeasuredShells[node][sh.Name]; len(open.Reasons) > 0 {
+			b.WriteString("  - OPEN FINDINGS of the measured check, " + strconv.Itoa(len(open.Reasons)) + ": the shell was drawn alone, and the outline was kept with them. " +
+				"The pictures of that drawing are in " + mdsafe.Line(open.Pictures) + ".\n")
+			for _, reason := range open.Reasons {
+				b.WriteString("    - " + mdsafe.Item(reason, 6) + "\n")
+			}
+		}
+	}
 	b.WriteString("\n## Screens of the UI design\n\n")
 	if u.Blocked != nil {
 		b.WriteString(mdsafe.Text("The UI design is blocked: "+u.Blocked.Reason) + "\n\n")

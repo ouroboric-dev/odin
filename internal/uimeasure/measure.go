@@ -35,9 +35,10 @@ type Finding struct {
 
 // Draw is one page drawn in one mode at one width, and what the function found in it.
 type Draw struct {
-	Name     string // <screen>.<state or _>.<mode>.<width>.png, as the capture rung names a picture
-	Screen   string
+	Name     string // <screen>.<state or _>.<mode>.<width>.png, as the capture rung names a picture; a shell's is ShellDrawName
+	Screen   string // "" for the page of a shell drawn alone
 	State    string // "" is the screen's own page
+	Shell    string // the shell whose own page was drawn; "" for a page of a screen
 	Mode     string // light or dark
 	Width    int
 	Target   string // what the command wrote as the draw's target, a text or a number, kept as text; "" for none
@@ -54,12 +55,25 @@ const id = `[a-z][a-z0-9]*(?:-[a-z0-9]+)*`
 
 var drawName = regexp.MustCompile(`^(` + id + `)\.(_|` + id + `)\.(light|dark)\.([1-9][0-9]{1,4})\.png$`)
 
+// shellSlot is what the name of a shell's draw holds where a screen's holds its state. A state id has no underscore,
+// and "_" alone is the screen's own page, so no draw of a screen has the name of a draw of a shell, whatever the
+// screens and the shells are called.
+const shellSlot = "_shell"
+
+var shellDrawName = regexp.MustCompile(`^(` + id + `)\.` + shellSlot + `\.(light|dark)\.([1-9][0-9]{1,4})\.png$`)
+
 // DrawName is the name of the draw of a screen's page, or of the page of one of its states, in a mode at a width.
 func DrawName(screen, state, mode string, width int) string {
 	if state == "" {
 		state = "_"
 	}
 	return screen + "." + state + "." + mode + "." + strconv.Itoa(width) + ".png"
+}
+
+// ShellDrawName is the name of the draw of the page of a shell drawn alone, in a mode at a width:
+// <shell>._shell.<mode>.<width>.png.
+func ShellDrawName(shell, mode string, width int) string {
+	return shell + "." + shellSlot + "." + mode + "." + strconv.Itoa(width) + ".png"
 }
 
 // scalar is a JSON text or number, kept as text.
@@ -90,7 +104,8 @@ func (s *scalar) UnmarshalJSON(b []byte) error {
 //	{"browser": "chromium N", "draws": [{"name": "home._.light.390.png", "target": …, "findings": [{"rule", "key",
 //	"element", "what", "value"}]}]}
 //
-// want names the draws that were asked for (DrawName). The result holds each of them once, in the order of want. It
+// want names the draws that were asked for (DrawName, or ShellDrawName for a shell drawn alone). The result holds each
+// of them once, in the order of want. It
 // refuses a file over MaxBytes, a field it does not know, a draw that was not asked for, that is missing or that is
 // written twice, a draw with no list of findings or with more than MaxFindings, a rule that is not a rendered rule
 // (so a static rule too), a key that is not of its rule, and a text over its bound. An error is one line with a bound.
@@ -98,14 +113,19 @@ func Decode(r io.Reader, want []string) (Measure, error) {
 	asked := map[string]int{}
 	draws := make([]Draw, len(want))
 	for i, name := range want {
-		m := drawName.FindStringSubmatch(name)
-		if m == nil {
-			return Measure{}, fmt.Errorf("uimeasure: %s names no draw, which is <screen>.<state or _>.<light or dark>.<width>.png", short(name))
-		}
 		if _, twice := asked[name]; twice {
 			return Measure{}, fmt.Errorf("uimeasure: the draw %s is asked for twice", name)
 		}
 		asked[name] = i
+		if m := shellDrawName.FindStringSubmatch(name); m != nil {
+			width, _ := strconv.Atoi(m[3])
+			draws[i] = Draw{Name: name, Shell: m[1], Mode: m[2], Width: width}
+			continue
+		}
+		m := drawName.FindStringSubmatch(name)
+		if m == nil {
+			return Measure{}, fmt.Errorf("uimeasure: %s names no draw, which is <screen>.<state or _>.<light or dark>.<width>.png, or <shell>.%s.<light or dark>.<width>.png", short(name), shellSlot)
+		}
 		width, _ := strconv.Atoi(m[4])
 		draws[i] = Draw{Name: name, Screen: m[1], State: strings.TrimPrefix(m[2], "_"), Mode: m[3], Width: width}
 	}
