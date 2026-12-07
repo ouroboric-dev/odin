@@ -18,14 +18,14 @@ import (
 // inOnePiece is the design that joinParts joins, as one session would have written it.
 func inOnePiece() schema.UI {
 	_, recipes, _ := joinParts()
-	link := `<a class="ds-link" data-variant="colour" href="home.html">Back</a>`
+	link := joinBack
 	return schema.UI{Title: "Example Studio", Slug: "example-studio", Summary: "Albums.",
 		Shells: []schema.Shell{{Name: "signed-in", Header: joinHeader, Footer: joinFooter}},
 		Screens: []schema.Screen{
 			{ID: "home", Name: "Home", Address: "/", Purpose: "Lists the albums.", FirstRead: "The albums of the family.", PrimaryAction: "Open an album",
 				Density: "balanced", Shell: "signed-in", Layout: "A grid.", Sections: []schema.Section{{Name: "Grid", Content: "Tiles."}},
 				BaseComponents: []string{"navigation", "image"}, ProductComponents: []string{"photo-grid"}, Prototype: joinHomeBody,
-				States: []schema.State{{ID: "empty", Name: "No albums", Kind: schema.StateFailure, Requirement: "An empty list says so.", Prototype: "<p>No albums yet.</p>"}}},
+				States: []schema.State{{ID: "empty", Name: "No albums", Kind: schema.StateFailure, Requirement: "An empty list says so.", Prototype: joinEmpty}}},
 			{ID: "viewer", Name: "Viewer", Address: "/photo/1", Purpose: "Shows one photo.", FirstRead: "The photo.", Density: "spacious", Shell: "signed-in",
 				Layout: "Centred.", Sections: []schema.Section{{Name: "Photo", Content: "The photo."}},
 				BaseComponents: []string{"link"}, ProductComponents: []string{}, Prototype: link},
@@ -120,7 +120,7 @@ func TestAJoinedDesignPublishesByteForByteTheSameFiles(t *testing.T) {
 func briefParts() (schema.UIOutline, schema.UIRecipes, []schema.UIScreen) {
 	outline, recipes, parts := joinParts()
 	outline.Screens[2].States = []schema.OutlineState{{ID: "wrong", Name: "Wrong password", Kind: schema.StateError}}
-	parts[2].States = []schema.ScreenState{{ID: "wrong", Prototype: "<main><p>The password is wrong.</p></main>"}}
+	parts[2].States = []schema.ScreenState{{ID: "wrong", Prototype: `<main class="ds-page" data-width="narrow"><p>The password is wrong.</p></main>`}}
 	return outline, recipes, parts
 }
 
@@ -153,12 +153,12 @@ func TestTheBriefIsPublishedWithItsScreen(t *testing.T) {
 			"<li>Primary action: none</li><li>Density: spacious</li>", "<li>Density: compact</li><li>Shell: none</li>",
 			"<h3>Failure state: No albums</h3>\n<p>The specification calls for it: An empty list says so.</p>",
 			"<h3>Error state: Wrong password</h3>\n<p>A moment of the design only: no requirement of the specification names it.</p>"},
-		"published ui/home.html": {"<body>\n<nav class=\"ds-nav\" data-variant=\"left\">", `<a href="home.html" aria-current="page">Albums</a><a href="viewer.html">A photo</a></nav>` + "\n<main",
+		"published ui/home.html": {"<body>\n<nav class=\"ds-nav\" data-variant=\"left\">", `<a href="home.html" aria-current="page">Albums</a><a href="viewer.html">A photo</a></nav>` + "\n<main class=\"ds-page\" data-component=\"photo-grid\">",
 			"</main>\n<footer><p>Example Studio</p></footer>\n</body>",
 			`src="logo/logo.svg" alt="Example Studio" data-logo="light"><img class="ds-image" src="logo/logo-dark.svg" alt="Example Studio" data-logo="dark">`},
-		"published ui/home.empty.html":  {`<a href="home.html" aria-current="page">Albums</a>`, "<p>No albums yet.</p>\n<footer>"},
+		"published ui/home.empty.html":  {`<a href="home.html" aria-current="page">Albums</a>`, "\n<main class=\"ds-page\"><p>No albums yet.</p></main>\n<footer>"},
 		"published ui/viewer.html":      {`<a href="home.html">Albums</a><a href="viewer.html" aria-current="page">A photo</a>`},
-		"published ui/login.wrong.html": {"<body>\n<main><p>The password is wrong.</p></main>\n</body>"},
+		"published ui/login.wrong.html": {"<body>\n<main class=\"ds-page\" data-width=\"narrow\"><p>The password is wrong.</p></main>\n</body>"},
 		"published ui/recipes.css":      {`[data-logo="dark"] { display: none !important; }`},
 		// The exported page holds every picture inside it: the logo of each mode too.
 		"exported page": {"data-logo=&#34;light&#34;", "data-logo=&#34;dark&#34;", "Shell: signed-in", "<h3>Error state: Wrong password</h3>"},

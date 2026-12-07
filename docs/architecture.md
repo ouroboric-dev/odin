@@ -44,7 +44,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and a project with no product start keeps its own `start.sh`.
 - Takes a run's design input (change product-ui-from-design-system, spec §4.1): `ygg run --design DIR` names a
   folder in the shape of a company's identity, and `internal/design` checks it against the token contract, naming
-  every problem. A graph pack that declares `design_input` is refused at start without one. Start copies it to
+  every problem. Its `reference/components.css` is the list of what a prototype is built from, so one that lacks a
+  layout class (`ds-page`, `ds-stack`, `ds-row`, `ds-grid`) is refused with Gungnir's reason, `schema.LayoutRefusal`,
+  which says to regenerate the reference. `design.Load` is the one check: `ygg run` and a resume call it before any
+  session starts, and `ygg review` calls it on the project's copy; `ygg doctor` reads no design input.
+  A graph pack that declares `design_input` is refused at start without one. Start copies it to
   `.factory/design/` and records its hash in the ledger's first line and in `run.json`; a resume reads that copy and
   refuses one that changed. `init` writes the copy to `design/` in each leaf whose recipe declares `leaf.ui`, in a
   commit of its own on `main` that the project records, and refuses a leaves file with such a leaf in a run that has
@@ -87,11 +91,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   no design input stops there, before the session. A session that declares `design_input` (scratch only) gets a copy
   of the run's design input in `design/` of its workspace, and its prompt names the tokens, classes, pictures and
   component variants a design may use. An `ygg.ui/v1` answer is held to the input (`internal/uipage`): every token a
-  recipe names is set by `tokens.css`, and each prototype body is well-formed XHTML of listed elements and
+  recipe names is set by `tokens.css`, and each prototype is well-formed XHTML of listed elements and
   attributes, with the classes of `reference/components.css`, the design's recipes, links to its own screens and the
   listed pictures only. What it refuses is asked for once more, as an invalid output is. Publishing writes
   `2-engineering/ui/<date>-<slug>/`: `ui.json`, `ui.md`, and `ui/` with one page for each screen, which Odin writes
-  around the body, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
+  around the prototype, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
   `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). A later session reads
   the design with each prototype named by its page in place of its markup.
   A session in a leaf of a UI realm that declares the design (the implementer and reviewers of a task) gets a copy
@@ -124,6 +128,22 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   once. The plan's `ui-design` input, the readiness check of views and the capture rung read only the states of kind
   failure (`schema.State.IsFailure`; a state with no kind, of a design written before the kinds, is one): a task that
   lists a state of the design only is refused.
+- Follows Gungnir's prototype rules (change ui-design-quality, UI-Q03 and UI-Q04, spec §4.2). The rules of a
+  prototype's markup are Gungnir's, `schema.CheckPrototype` and `schema.CheckShell`: a prototype is one `main` with
+  its content in one `ds-page` and no navigation, and the static rules of the measured check hold in it (the word
+  budgets, one button of the company's variant in a section, a link beside a button in a row or a stack). Odin gives
+  each check what only the design input holds, in one place (`uipage.contextOf`): the classes of its stylesheet
+  (`design.Input.Classes`), the steps `data-gap` takes, read from the stylesheet's `[data-gap="N"]` rules with
+  `schema.GapSteps` (`GapSteps`), and the button variant of `tokens.json` `components.button` (`PrimaryButton`). An
+  input that names no variant, a value that is no text, has its buttons not counted. Every check passes them: the
+  one-session design and the join (`uipage.Check`), the pages (`uipage.Files`) and the shells of an outline
+  (`uipage.ShellProblems`, from `verifyOutline` and before the fanout). The check returns the prototype's `main`, and
+  the page's body is the shell's header, the `main` and the shell's footer, each on its own line: Odin puts no
+  element of its own around the `main`. The file of dark mode of a logo is named by `schema.DarkImage`, for the page
+  and for the files of the folder. The `design_input` section of a prompt names the layout classes and the gap steps
+  of the stylesheet, the company's button variant with the sentence that every other button is `outlined`, and the
+  pictures, `schema.PrototypeImages` without `logo/mark.svg` for a company that has no mark (`uipage.Pictures`). The
+  session's own `check` is Gleipnir's; drawing the pages in a browser and the review are not here yet.
 - Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
   checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
   event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.

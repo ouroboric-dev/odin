@@ -1,6 +1,6 @@
 /* Generated from tokens.json: do not edit. The component recipes of the token contract, built only from the variables of
    tokens.css. */
-/* inputs: sha256:9cc086e7aab9c7f260468b840c9326b0e3210e4912b7679d42757ad5df25aa68 */
+/* inputs: sha256:8ab7a8efb6d18ad0f27aca4e34c3eafb2b5ce54c88ff646a51dddc3cd66a96f9 */
 
 /* The pressable parts are a button, a link and a navigation link: hover lowers each one's brightness by 7%, active scales it
    to 0.97, both over the motion tokens, and a device that asks for reduced motion gets no animation and no scale. */
@@ -26,9 +26,12 @@
 .ds-link:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
 .ds-link[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 
-/* Fields: a label above, a control, an error beneath. */
-.ds-field { display: grid; gap: var(--space-1); font-family: var(--font-ui); font-size: var(--text-small); font-weight: var(--weight-ui); color: var(--color-text); }
-.ds-field input, .ds-field textarea, .ds-field select { box-sizing: border-box; min-height: var(--target); padding: 0 var(--space-3); background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: var(--radius-md); font-family: var(--font-body); font-size: var(--text-body); }
+/* Fields: a label above, a control, an error beneath. A checkbox or a radio button is not drawn as a text control: it
+   keeps its own size and sits beside its label, and the row of the two, which a finger presses, has the target height. */
+.ds-field { display: grid; align-content: start; gap: var(--space-1); font-family: var(--font-ui); font-size: var(--text-small); font-weight: var(--weight-ui); color: var(--color-text); }
+.ds-field:has(> input[type="checkbox"], > input[type="radio"]) { display: flex; align-items: center; min-height: var(--target); }
+.ds-field input[type="checkbox"], .ds-field input[type="radio"] { flex: none; margin: 0; }
+.ds-field input:where(:not([type="checkbox"], [type="radio"])), .ds-field textarea, .ds-field select { box-sizing: border-box; min-height: var(--target); padding: 0 var(--space-3); background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: var(--radius-md); font-family: var(--font-body); font-size: var(--text-body); }
 .ds-field input::placeholder, .ds-field textarea::placeholder { color: var(--color-muted); }
 .ds-field input:focus-visible, .ds-field textarea:focus-visible, .ds-field select:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
 .ds-field input[aria-invalid="true"] { border-color: var(--color-crit); }
@@ -69,5 +72,39 @@
 .ds-icon { width: 22px; height: 22px; color: var(--color-accent-text); }
 .ds-icon[data-variant="outline"] path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .ds-icon[data-variant="filled"] path { fill: currentColor; stroke: none; }
+
+/* Layout: a page, a stack, a row and a grid, made of the spacing scale only. They set no colour, face, weight or size of
+   text. The widths are the layout's own numbers, which no token names: a page is 72rem wide at most (30rem for a page
+   of fields), a line of text 65 characters, and a column of a grid 16rem at least. */
+.ds-page { box-sizing: border-box; width: 100%; max-width: 72rem; margin-inline: auto; padding: var(--space-5) var(--space-4) var(--space-6); }
+.ds-page[data-width="narrow"] { max-width: 30rem; }
+.ds-stack { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-3); }
+.ds-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.ds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-4); }
+/* data-gap chooses the gap. The next rule is written once for each step of the company's spacing scale. */
+:is(.ds-stack, .ds-row, .ds-grid)[data-gap="1"] { gap: var(--space-1); }
+:is(.ds-stack, .ds-row, .ds-grid)[data-gap="2"] { gap: var(--space-2); }
+:is(.ds-stack, .ds-row, .ds-grid)[data-gap="3"] { gap: var(--space-3); }
+:is(.ds-stack, .ds-row, .ds-grid)[data-gap="4"] { gap: var(--space-4); }
+:is(.ds-stack, .ds-row, .ds-grid)[data-gap="5"] { gap: var(--space-5); }
+:is(.ds-stack, .ds-row, .ds-grid)[data-gap="6"] { gap: var(--space-6); }
+:is(.ds-stack, .ds-row, .ds-grid)[data-gap="7"] { gap: var(--space-7); }
+/* A link that stands alone in a row is pressed as a button is: it has the target height. In a stack, a link or a
+   button keeps its own width. A list that is a stack, a row or a grid is laid out, not marked. */
+.ds-row > a:where(:not(.ds-btn)) { display: inline-flex; align-items: center; min-height: var(--target); }
+.ds-stack > :where(a, button) { justify-self: start; }
+:where(ul, ol):is(.ds-stack, .ds-row, .ds-grid) { margin: 0; padding: 0; list-style: none; }
+/* Plain content inside a page takes its space from the scale, so that content with no layout class does not touch. The
+   blocks of the page are set well apart. In a block with no class, what follows another thing is a step below it, and a
+   link or a button that follows a link or a button is a step after it. A control is never wider than its place. */
+.ds-page :where(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure) { margin: 0; }
+.ds-page :where(p, li, dt, dd):where(:not([class])) { max-width: 65ch; }
+.ds-page:where(:not(.ds-stack, .ds-row, .ds-grid)) > :where(* + *) { margin-block-start: var(--space-6); }
+.ds-page :where(section, article, aside, header, footer, form, div):where(:not([class], [data-component], [data-part])) > :where(* + *) { margin-block-start: var(--space-3); }
+.ds-page :where(section, article, aside, header, footer, form, div):where(:not([class], [data-component], [data-part])) > :where(a, button) + :where(a, button) { margin-inline-start: var(--space-3); }
+.ds-page :where(ul, ol, dl):where(:not([class])) { display: grid; gap: var(--space-1); }
+.ds-page :where(ul, ol):where(:not([class])) { padding-inline-start: var(--space-4); }
+.ds-page :where(figure) { display: grid; justify-items: start; gap: var(--space-1); }
+.ds-page :where(input, select, textarea) { box-sizing: border-box; min-width: 0; max-width: 100%; }
 
 @media (prefers-reduced-motion: reduce) { .ds-btn, .ds-link, .ds-nav a { transition: none; } .ds-btn:active, .ds-link:active, .ds-nav a:active { transform: none; } }
