@@ -137,7 +137,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `schema.GapSteps` (`GapSteps`), and the button variant of `tokens.json` `components.button` (`PrimaryButton`). An
   input that names no variant, a value that is no text, has its buttons not counted. Every check passes them: the
   one-session design and the join (`uipage.Check`), one screen's answer (`uipage.CheckScreen`), the pages
-  (`uipage.Files`, `uipage.ScreenFiles`) and the shells of an outline
+  (`uipage.Files`, `uipage.ScreenFiles`, `uipage.ShellFiles`) and the shells of an outline
   (`uipage.ShellProblems`, from `verifyOutline` and before the fanout). The check returns the prototype's `main`, and
   the page's body is the shell's header, the `main` and the shell's footer, each on its own line: Odin puts no
   element of its own around the `main`. The file of dark mode of a logo is named by `schema.DarkImage`, for the page
@@ -159,7 +159,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   command's `measure.json` with bounds, refusing an unknown field, an unknown rule and a draw nobody asked for;
   merges a page's draws so the same fault at 390 and 1280 pixels is one fault that names both; says whether a
   fault's elements are of `main`, of the shell or not named by its key; and writes one bounded line of reason for
-  each fault, at most 50 for a screen. It starts no browser and no sandbox: the engine does (the next item).
+  each fault, at most 50 for a screen. A draw of a shell drawn alone has a name of its own (`ShellDrawName`), and
+  its faults and reasons name the shell. It starts no browser and no sandbox: the engine does (the next item).
 - Draws a screen's prototype pages in a sandbox and keeps the result (change ui-design-quality, UI-Q07, spec §4.2,
   `internal/engine/renders.go`). The fanout calls it for each screen (two items below). The realm that draws is the
   first UI realm of the spec's leaves, in path order, whose pack names `leaf.renders`, a check that is no rung
@@ -241,7 +242,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     refuses on the last attempt, and a screen that answered for another, still fail the node.
   - A fault that lives only in a shell is no reason for a screen: no session is asked for it. It stays in the kept
     manifest as it was measured, with `passed: false`, and the ledger says once for the screen that a fault of the
-    shell is no reason for it. Odin does not draw a shell alone yet, and does not send a shell's fault to the outline.
+    shell is no reason for it, and where the verdict of the shell drawn alone is (`shellNote`). That verdict is the
+    one that counts for the shell (the next item). A fault whose elements are of the shell and of `main`, such as a
+    link of the shell too near a link of `main`, is the screen's.
   - A drawing that fails twice (`*drawFailed`) fails the node, and the failure names the screen, the cause and the
     log. No session is asked for it. The record says that the answer is kept (`FanoutRecord.Answered`) from before
     the drawing until the step ends, so a resume reads the answer in place of a session (`keptAnswer`) and only draws.
@@ -255,6 +258,52 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     (`uiScreensSection`). `ygg review` and its export show the mark and the list before the screen's frame
     (`uireview.Review.Measured`, escaped by the page's template). A screen with none shows nothing of it. The gate
     stops, and is approved and rejected, as before.
+- Draws each shell of an outline alone, and sends a shell's fault to the outline's session (change
+  ui-design-quality, UI-Q07, spec §4.2, the founder's decision R1, `internal/engine/fanout_shells.go`). A shell is
+  on the page of every screen that names it, so no screen session can mend a fault that lives only in it.
+  - The page of a shell (`uipage.ShellFiles`): `<name>._shell.html`, written as a screen's page is. It holds Odin's
+    head, the shell's header as the check wrote it, an empty page frame (`<main class="ds-page"></main>`), the
+    footer, and the logo of each mode. No link is marked as the current page. The empty frame is the smallest `main`
+    the prototype check accepts: it keeps the header before a `main` and the footer after it, and holds nothing a
+    rule could find a fault in. Beside the page is what a screen's page loads. `recipes.css` holds the page's own
+    styles and no recipe: a shell shows base components only and is drawn before the recipes are written, so its
+    page is the same before and after them.
+  - The drawing (`measureShell`). It goes through the renderer and the kept folder of a screen
+    (`renderRequest.Shell`). The draws (`planShellDraws`) are the shell's page in light mode at
+    `schema.ReviewWidths()`, measured, and in dark mode at `schema.DarkWidth`, for the picture only. The pictures are
+    named `<name>._shell.<mode>.<width>.png` (`uimeasure.ShellDrawName`). The session key is
+    `<outline id>--shell-<name>` (`shellKey`), and the kept folder `renders/<key>/<attempt>/`, with the attempt of
+    the outline's session. A screen and a shell may have one name. An id holds no underscore and no two dashes
+    together, so no outline gives a screen the page, a picture or the key of a shell. The manifest names the shell
+    and no screen, and its answer is the hash of the shell. A kept verdict is read (`keptRender`), and a shell that
+    changed is drawn again, as is one drawn with another design input, realm or set of rules. On the shell's own page
+    every fault counts, whatever its place (`shellReasons`), and a reason starts with "The shell `<name>`".
+  - At the outline's node. The outline session's `verify` (`verifyOutline`) runs the static check of the shells
+    first, and then draws each shell (`measureOutlineShells`). The renderer is the one of the fanout that fans out
+    over the outline (`shellRenderer`): its `render: skip`, its render folder and its sandbox. With no such fanout,
+    with `render: skip`, or in a run that cannot draw, the node draws nothing; the fanout says why a run cannot
+    draw, before any screen session, as before. A fault refuses the answer (`*measuredShells`): the ledger holds
+    `output_refused` with the count and the shell, and the session is asked once more, on the path of a shell the
+    design input refuses. Its prompt holds, under "## Your answer could not be used", for each shell the sentence
+    that the shell was drawn at 390 and 1280 pixels and one bullet for each reason.
+  - The second answer. `verify` is told that the answer is the one of the session that was asked once more
+    (`sessionSpec.verify`). A shell the design input refuses then still fails the node. A shell with only measured
+    faults does not (the founder's decision R2 for a screen, applied here): the outline is kept, and the ledger says
+    it is kept with the open findings of the shell.
+  - At the fanout (`fanoutShells`, in `runFanout` after `fanoutRenderer` and before any screen session). The node
+    reads the verdict of each shell that the outline's node kept, and draws a shell that has none, such as the shell
+    of an outline that an earlier Odin kept. A fault stops nothing and asks no session: the outline is kept, and no
+    screen is asked for a shell's fault.
+  - A drawing that fails twice (`*drawFailed`) fails the node it ran in and is no reason for a session
+    (`*verifyStop` at the outline's node). At the fanout the outline stays kept, and a resume draws again. A resume
+    draws no shell it kept.
+  - The open findings and the UI gate. `finishFanout` keeps the open findings of the shells in
+    `State.MeasuredShells`, by the fanout node and the shell's name: the reasons and the folder of that drawing. A
+    run record written before the field loads as it is. The gate file names the shells once, before the screens
+    ("## Shells of the UI design"), each with the screens it is written around, and marks a shell with open findings
+    there, with each finding as its text and the folder of the pictures. `ygg review` and its export name the shells
+    in the page's header and mark the shell there (`uireview.Review.Shells`). No screen is marked for the fault of
+    its shell. The gate stops, and is approved and rejected, as before.
 - Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
   checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
   event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.
