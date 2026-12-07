@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,4 +53,35 @@ type runner struct {
 
 func (r runner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResult, error) {
 	return r.s.Exec(ctx, r.env, c)
+}
+
+// A fake told to need the leaf refuses a sandbox whose folder is not there, as an engine that makes no missing mount
+// source does; the fake's default starts on any path.
+func TestAFakeThatNeedsTheLeafRefusesAFolderThatIsNotThere(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	missing := gungnir.SandboxSpec{Name: "scratch/a", Run: "r", Leaf: filepath.Join(dir, "a")}
+	file := gungnir.SandboxSpec{Name: "scratch/b", Run: "r", Leaf: filepath.Join(dir, "b")}
+	if err := os.WriteFile(file.Leaf, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Sandbox{}).Up(ctx, missing); err != nil {
+		t.Errorf("the default fake refuses a missing folder: %v", err)
+	}
+	fake := &Sandbox{NeedLeaf: true}
+	for _, spec := range []gungnir.SandboxSpec{missing, file} {
+		if _, err := fake.Up(ctx, spec); err == nil || !strings.Contains(err.Error(), spec.Leaf) {
+			t.Errorf("Up(%s) = %v; want an error that names the folder", spec.Leaf, err)
+		}
+	}
+	if len(fake.Ups) != 0 {
+		t.Errorf("a refused sandbox is recorded as up: %+v", fake.Ups)
+	}
+	if err := os.Mkdir(missing.Leaf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fake.Up(ctx, missing); err != nil || len(fake.Ups) != 1 {
+		t.Errorf("Up() = %v, %d up; want the sandbox of a folder that is there", err, len(fake.Ups))
+	}
 }

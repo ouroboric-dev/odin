@@ -85,9 +85,9 @@ func (r *Run) ScratchDir(node string) string { return filepath.Join(r.Dir, "scra
 
 // ScratchRunner returns what runs commands in the sandbox of node's scratch workspace, starting it the
 // first time. It returns nil when the run has no sandbox: a scripted-only run works on the host. The
-// sandbox holds the workspace and nothing else. It has no stack, so it starts on the factory layer, and its
-// only egress is the model APIs of the run's roles. It is recorded under the node's scratch name so that
-// Advance, a resume and doctor stop it like a leaf's.
+// sandbox holds the workspace and nothing else: a workspace that is not there yet is made, empty. It has no stack,
+// so it starts on the factory layer, and its only egress is the model APIs of the run's roles. It is recorded under
+// the node's scratch name so that Advance, a resume and doctor stop it like a leaf's.
 func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, error) {
 	if r.Sandbox == nil {
 		return nil, nil
@@ -96,7 +96,13 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 	if env, ok := r.State.Sandboxes[key]; ok {
 		return gungnir.Bind(r.Sandbox, env), nil
 	}
-	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: r.ScratchDir(node), Scratch: true,
+	dir := r.ScratchDir(node)
+	// The sandbox mounts it, so it is there before the sandbox. A session's is; a fanout's is not, whose sessions
+	// work in the folders of their items, and whose documents are scanned in this one (the publish).
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: dir, Scratch: true,
 		Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models})
 	if err != nil {
 		return nil, err

@@ -7,6 +7,7 @@ package sandboxfake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -31,6 +32,9 @@ type Sandbox struct {
 	ScanFiles [][]string
 	// UpErr, if set, is what Up returns.
 	UpErr error
+	// NeedLeaf, if set, makes Up refuse a spec whose leaf folder is not there, as an engine that makes no missing
+	// mount source does (one behind a path map, for one). The default starts on any path.
+	NeedLeaf bool
 	// Scan is how the secret scan ends. The zero value is a clean tree. Exit 7 with a gitleaks
 	// report in Report means secrets were found.
 	Scan struct {
@@ -61,6 +65,15 @@ func (s *Sandbox) Up(_ context.Context, spec gungnir.SandboxSpec) (gungnir.Env, 
 	defer s.mu.Unlock()
 	if s.UpErr != nil {
 		return gungnir.Env{}, s.UpErr
+	}
+	if s.NeedLeaf {
+		st, err := os.Stat(spec.Leaf)
+		if err != nil {
+			return gungnir.Env{}, fmt.Errorf("the sandbox %s has no folder to mount: %w", spec.Name, err)
+		}
+		if !st.IsDir() {
+			return gungnir.Env{}, fmt.Errorf("the sandbox %s has no folder to mount: %s is not a folder", spec.Name, spec.Leaf)
+		}
 	}
 	s.Ups = append(s.Ups, spec)
 	return gungnir.Env{Name: spec.Name, Project: "fake-" + spec.Run + "-" + filepath.Base(spec.Leaf), Container: "fake-" + filepath.Base(spec.Leaf), Workdir: spec.Leaf}, nil
