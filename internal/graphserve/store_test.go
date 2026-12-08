@@ -37,7 +37,20 @@ func copyPack(t *testing.T) string {
 	return dir
 }
 
-// editFile changes one file of a pack: old is replaced by new, which must be there.
+// prependFile puts text before the first line of one file of a pack.
+func prependFile(t *testing.T, dir, name, text string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, append([]byte(text), b...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// editFile changes one file of a pack: old is replaced by new, and the test fails when old is not in the file.
 func editFile(t *testing.T, dir, name, old, new string) {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -151,7 +164,7 @@ func TestViewUncommitted(t *testing.T) {
 	if v := viewOf(t, cfg, cfgPath, dir, nil); !v.Verdict.Machine.OK {
 		t.Fatalf("a committed pack: machine = %+v, want ok", v.Verdict.Machine)
 	}
-	editFile(t, dir, "prompts/design.md", "", "\nA line nobody committed.\n")
+	prependFile(t, dir, "prompts/design.md", "A line nobody committed.\n\n")
 	_, loadErr := realm.Load(dir)
 	if loadErr == nil {
 		t.Fatal("realm.Load accepts a changed tracked file; the fixture is wrong")
@@ -189,7 +202,11 @@ func TestViewPreviewRealm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafy, err := realm.Load(repoTestdata(t, "realms", "helheim-toy"))
+	leafyDir := filepath.Join(t.TempDir(), "helheim-toy") // a copy: the repo's commit state is not the test's
+	if err := os.CopyFS(leafyDir, os.DirFS(repoTestdata(t, "realms", "helheim-toy"))); err != nil {
+		t.Fatal(err)
+	}
+	leafy, err := realm.Load(leafyDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,15 +246,15 @@ func TestViewPreviewRealm(t *testing.T) {
 	})
 }
 
-// The contract part refuses: there is no machine part, and no machine check ran. A role factory.yaml lacks and a
-// pack that has an uncommitted change would each refuse the machine part, so a machine check that ran shows.
+// The contract part refuses: there is no machine part. A role factory.yaml lacks and an uncommitted change would
+// each refuse a machine part that ran, but the test sees only that the view has none, not that no check ran.
 func TestViewContractRefused(t *testing.T) {
 	cfg, cfgPath := factory(t, "planner") // no implementer role
 	dir := copyPack(t)
 	gitIn(t, dir, "init", "-q")
 	gitIn(t, dir, "add", "--", "pack.yaml", "graph.yaml", "prompts", "templates")
 	gitIn(t, dir, "commit", "-q", "-m", "pack")
-	editFile(t, dir, "prompts/design.md", "", "\nuncommitted\n")
+	prependFile(t, dir, "prompts/design.md", "uncommitted\n\n")
 	editFile(t, dir, "graph.yaml", "prompts/design.md", "prompts/nope.md")
 	gitIn(t, dir, "add", "--", "graph.yaml")
 	gitIn(t, dir, "commit", "-q", "-m", "broken")
@@ -250,6 +267,36 @@ func TestViewContractRefused(t *testing.T) {
 	}
 	if len(v.Nodes) != 0 {
 		t.Errorf("a refused view holds %d nodes, want none", len(v.Nodes))
+	}
+	preview, err := realm.Load(filepath.Join(copyStore(t), "realms", "bare"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := viewOf(t, cfg, cfgPath, dir, preview); v.Verdict.Machine != nil || v.Verdict.Realm != "" {
+		t.Errorf("with a preview realm: machine = %+v, realm = %q; want none and empty", v.Verdict.Machine, v.Verdict.Realm)
+	}
+}
+
+// A run names factory.yaml by its absolute path in a refusal, so the view does, whatever path it is given.
+func TestViewRelativeConfigPath(t *testing.T) {
+	cfg, cfgPath := factory(t, "planner")
+	dir := copyPack(t)
+	pack, err := realm.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := schema.LoadGraph(filepath.Join(pack.Dir, pack.Pack.Graph))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := run.GraphChecks(cfg, cfgPath, pack, g)
+	if want == nil || !strings.Contains(want.Error(), cfgPath) {
+		t.Fatalf("GraphChecks = %v; want a refusal that names %s", want, cfgPath)
+	}
+	t.Chdir(filepath.Dir(cfgPath))
+	v := viewOf(t, cfg, "factory.yaml", dir, nil)
+	if v.Verdict.Machine == nil || v.Verdict.Machine.Refusal != want.Error() {
+		t.Errorf("machine = %+v, want the refusal %q", v.Verdict.Machine, want)
 	}
 }
 
@@ -266,8 +313,8 @@ func TestViewErrorsAreBuilds(t *testing.T) {
 	}
 }
 
-// copyStore copies the fixture store out of the work tree of the repo: realm.Load of a folder in a work tree
-// takes only its committed files, and a fixture is not committed while the tests are being written.
+// copyStore copies the fixture store out of the work tree of the repo: realm.Load of a folder inside this repo's
+// work tree depends on its commit state, and a test must not.
 func copyStore(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -373,5 +420,63 @@ func TestStoreFolderMissing(t *testing.T) {
 	cfg := &schema.Factory{Graphs: &schema.Graphs{Dir: filepath.Join(t.TempDir(), "nowhere")}}
 	if _, err := Store(cfg); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Store(a graphs.dir that does not exist) = %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestStoreNameMismatch(t *testing.T) {
+	cfg := storeConfig(t)
+	graphs := cfg.Graphs.Dir
+	if err := os.Rename(filepath.Join(graphs, "beta"), filepath.Join(graphs, "gamma")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *schema.GraphStorePack
+	for i := range s.Packs {
+		if s.Packs[i].Name == "gamma" {
+			got = &s.Packs[i]
+		}
+	}
+	dir := filepath.Join(graphs, "gamma")
+	want := dir + " holds the graph beta, so --graph gamma can't find it"
+	if got == nil || got.Error != want || got.Version != "" || got.Dir != "" {
+		t.Errorf("gamma = %+v, want only its name and %q", got, want)
+	}
+}
+
+// A realm that does not load, or carries another name than its folder, is not in the list, and is no error.
+func TestStoreRealmsLeftOut(t *testing.T) {
+	cfg := storeConfig(t)
+	realms := cfg.Realms.Dir
+	for name, pack := range map[string]string{
+		"broken": "name: broken\nversion: 0.1.0\nsurprise: yes\n",
+		"other":  "name: another\nversion: 0.1.0\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(realms, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(realms, name, "pack.yaml"), []byte(pack), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := Store(cfg)
+	if err != nil {
+		t.Fatalf("Store = %v, want no error", err)
+	}
+	var names []string
+	for _, r := range s.Realms {
+		names = append(names, r.Name)
+	}
+	if got := strings.Join(names, ","); got != "bare,lint-unit" {
+		t.Errorf("realms = %s, want bare,lint-unit", got)
+	}
+}
+
+func TestStoreRealmsFolderMissing(t *testing.T) {
+	cfg := &schema.Factory{Realms: &schema.Realms{Dir: filepath.Join(t.TempDir(), "nowhere")}}
+	if _, err := Store(cfg); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Store(a realms.dir that does not exist) = %v, want fs.ErrNotExist", err)
 	}
 }

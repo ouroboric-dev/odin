@@ -106,7 +106,9 @@ func listRealms(realmsDir string) ([]schema.GraphStoreRealm, error) {
 // View is graphmap.Build's view of the pack in dir with the machine part of the verdict (spec §3.4): the checks a
 // run makes before it starts that need no project, in the words of a run. The machine part runs only when the
 // contract part passed, and stops at the first refusal: realm.Load, run.GraphChecks, and, with a preview realm,
-// run.RealmChecks. Verdict.Realm is the preview's name whenever the machine part ran. The error is Build's, unchanged.
+// run.RealmChecks. Verdict.Realm is the preview's name whenever the machine part ran. cfgPath is made absolute, as
+// a run does with --config, since a refusal names factory.yaml by it. The error is Build's, unchanged, or the
+// failure to make cfgPath absolute.
 func View(cfg *schema.Factory, cfgPath, dir string, preview *realm.Realm) (*schema.GraphView, error) {
 	v, err := graphmap.Build(dir)
 	if err != nil {
@@ -114,6 +116,9 @@ func View(cfg *schema.Factory, cfgPath, dir string, preview *realm.Realm) (*sche
 	}
 	if !v.Verdict.Contract.OK {
 		return v, nil
+	}
+	if cfgPath, err = filepath.Abs(cfgPath); err != nil {
+		return nil, err
 	}
 	if preview != nil {
 		v.Verdict.Realm = preview.Name
