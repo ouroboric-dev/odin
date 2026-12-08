@@ -1,0 +1,276 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/graphserve"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
+)
+
+// graphConfig writes a factory.yaml for the toy realms, with the graphs section when graphs is true.
+func graphConfig(t *testing.T, graphs bool) string {
+	t.Helper()
+	s := filepath.Join(t.TempDir(), "script.yaml")
+	if err := os.WriteFile(s, []byte("steps: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := "roles:\n  planner: { agent: scripted, model: none, script: " + s + " }\n  implementer: { agent: scripted, model: none, script: " + s + " }\n" +
+		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + realmsDir(t) + "\n"
+	if graphs {
+		body += "graphs:\n  dir: " + realmsDir(t) + "\n"
+	}
+	return writeFile(t, "factory.yaml", withJournal(t, body))
+}
+
+func TestGraphRefusals(t *testing.T) {
+	t.Parallel()
+	with, without := graphConfig(t, true), graphConfig(t, false)
+	noGraph := filepath.Join(realmsDir(t), "helheim-toy")
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"a port outside the range":     {[]string{"graph", "--config", with, "--port", "70000"}, "--port 70000 is no port"},
+		"a negative port":              {[]string{"graph", "--config", with, "--port", "-1"}, "is no port"},
+		"a name and no graphs section": {[]string{"graph", "--config", without, "midgard-toy"}, "no graphs section"},
+		"a folder whose pack has none": {[]string{"graph", "--config", with, noGraph}, "the pack helheim-toy holds no graph; --graph names a graph pack, such as software in Voluspa"},
+		"no argument, no section":      {[]string{"graph", "--config", without}, "ygg graph needs a graph: name a pack folder, or add a graphs section to " + without},
+		"a name the store lacks":       {[]string{"graph", "--config", with, "nowhere"}, "nowhere"},
+		"a config that is not there":   {[]string{"graph", "--config", filepath.Join(t.TempDir(), "none.yaml")}, "none.yaml"},
+		"two arguments":                {[]string{"graph", "--config", with, "a", "b"}, "argument"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		var out, errOut strings.Builder
+		code := Main(ctx, c.args, &out, &errOut)
+		cancel()
+		if code != ExitRefused || !strings.Contains(errOut.String(), c.want) || strings.Contains(out.String(), "127.0.0.1") {
+			t.Errorf("%s: exit %d, want %d with %q:\n%s%s", name, code, ExitRefused, c.want, out.String(), errOut.String())
+		}
+	}
+}
+
+// The refusal of a pack with no graph has the words of ygg run.
+func TestGraphRefusesAPackWithNoGraphAsRunDoes(t *testing.T) {
+	t.Parallel()
+	config := graphConfig(t, true)
+	noGraph := filepath.Join(realmsDir(t), "helheim-toy")
+	code, _, runErr := ygg(t, "run", "--project", treetest.Project(t), "--config", config, "--graph", noGraph, "--brief", writeFile(t, "brief.md", "x\n"))
+	if code != ExitRefused {
+		t.Fatalf("run: exit %d: %s", code, runErr)
+	}
+	code, _, graphErr := ygg(t, "graph", "--config", config, noGraph)
+	if code != ExitRefused || graphErr != runErr {
+		t.Errorf("ygg graph refused with %q (exit %d); ygg run with %q", graphErr, code, runErr)
+	}
+}
+
+// graphServing runs ygg graph with args until the test ends the command, and gives the address it printed.
+func graphServing(t *testing.T, args ...string) (address string, stop func() (int, string)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	read, write := io.Pipe()
+	var errOut strings.Builder
+	exit := make(chan int, 1)
+	go func() {
+		code := Main(ctx, args, write, &errOut)
+		write.Close()
+		exit <- code
+	}()
+	lines := make(chan string, 1)
+	var printed strings.Builder
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(read)
+		for sc.Scan() {
+			printed.WriteString(sc.Text() + "\n")
+			if m := regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+/g/[0-9a-f]+/`).FindString(sc.Text()); m != "" {
+				lines <- m
+			}
+		}
+	}()
+	select {
+	case address = <-lines:
+	case <-time.After(30 * time.Second):
+		t.Fatal("ygg graph printed no address")
+	}
+	if address == "" {
+		t.Fatalf("ygg graph: exit %d: %s", <-exit, errOut.String())
+	}
+	return address, func() (int, string) {
+		cancel()
+		select {
+		case code := <-exit:
+			return code, printed.String() + errOut.String()
+		case <-time.After(30 * time.Second):
+			t.Fatal("ygg graph did not stop")
+			return 0, ""
+		}
+	}
+}
+
+func TestGraphServes(t *testing.T) {
+	t.Parallel()
+	config := graphConfig(t, true)
+	for name, args := range map[string][]string{
+		"a pack folder": {"graph", "--config", config, filepath.Join(realmsDir(t), "midgard-toy")},
+		"a name":        {"graph", "--config", config, "midgard-toy"},
+		"no argument":   {"graph", "--config", config},
+	} {
+		address, stop := graphServing(t, args...)
+		res, err := http.Get(address)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Errorf("%s: GET %s = %d", name, address, res.StatusCode)
+		}
+		res, err = http.Get(address + "api/store")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Errorf("%s: the store = %d", name, res.StatusCode)
+		}
+		code, printed := stop()
+		if code != ExitDone || !strings.Contains(printed, "this machine only") || !strings.Contains(printed, "give it to nobody") {
+			t.Errorf("%s: exit %d, printed:\n%s", name, code, printed)
+		}
+	}
+}
+
+// graphsDir builds one graphs.dir with every kind of entry.
+func graphsDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	copyPack := func(as string) string {
+		p := filepath.Join(dir, as)
+		if err := os.CopyFS(p, os.DirFS(filepath.Join(realmsDir(t), "midgard-toy"))); err != nil {
+			t.Fatal(err)
+		}
+		if as != "renamed-pack" { // that one keeps the name midgard-toy
+			b, err := os.ReadFile(filepath.Join(p, "pack.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(p, "pack.yaml"), []byte(strings.Replace(string(b), "name: midgard-toy", "name: "+as, 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p
+	}
+	rewrite := func(p, name, text string) {
+		if err := os.WriteFile(filepath.Join(p, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyPack("good-pack")
+	rewrite(copyPack("broken-pack"), "pack.yaml", "name: [not, a, name\n")
+	copyPack("renamed-pack") // its pack.yaml says midgard-toy
+	nograph := copyPack("no-graph-pack")
+	rewrite(nograph, "pack.yaml", "name: no-graph-pack\nversion: 0.1.0\n")
+	if err := os.MkdirAll(filepath.Join(dir, "no-pack-yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rewrite(dir, "a-plain-file", "text\n")
+	return dir
+}
+
+// ygg doctor and the graph editor's store each hold the rule "which folder of graphs.dir is a graph pack, and what
+// is wrong with it". They must agree. The one difference: with realms.dir another folder, a pack with no graph is an
+// error for doctor, and the store leaves it out (spec §3.3).
+func TestTheStoreListsWhatDoctorChecks(t *testing.T) {
+	t.Parallel()
+	dir := graphsDir(t)
+	target := filepath.Join(t.TempDir(), "linked")
+	if err := os.CopyFS(target, os.DirFS(filepath.Join(realmsDir(t), "midgard-toy"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "a-link")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := graphConfig(t, false)
+	data, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := schema.ParseFactory(cfg, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Graphs = &schema.Graphs{Dir: dir}
+
+	good := map[string]bool{}
+	problems := map[string]string{}
+	checkGraphs(f, func(level, what, msg string) {
+		switch {
+		case level == "OK":
+			for _, p := range strings.Split(msg[strings.LastIndex(msg, "(")+1:len(msg)-1], ", ") {
+				good[strings.Fields(p)[0]] = true
+			}
+		case level == "ERROR":
+			// doctor's text for a folder is "NAME: TEXT", or, for a pack of another name, TEXT alone, which starts with the
+			// folder's path.
+			name, text, ok := strings.Cut(msg, ": ")
+			if !ok || strings.Contains(name, "/") {
+				name, text = filepath.Base(strings.Fields(msg)[0]), msg
+			}
+			problems[name] = text
+		}
+	})
+	store, err := graphserve.Store(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeGood := map[string]bool{}
+	storeBad := map[string]string{}
+	for _, p := range store.Packs {
+		if p.Error == "" {
+			storeGood[p.Name] = true
+		} else {
+			storeBad[p.Name] = p.Error
+		}
+	}
+	if len(good) == 0 || len(storeGood) != len(good) {
+		t.Errorf("good packs: doctor %v, store %v", good, storeGood)
+	}
+	for n := range good {
+		if !storeGood[n] {
+			t.Errorf("doctor takes %s as good, the store does not", n)
+		}
+	}
+	if len(problems) == 0 {
+		t.Fatal("doctor found nothing wrong: the test's folder is not broken")
+	}
+	for n, text := range problems {
+		if n == "no-graph-pack" {
+			if _, ok := storeBad[n]; ok || storeGood[n] {
+				t.Errorf("the store lists the pack with no graph, which the spec leaves out")
+			}
+			continue
+		}
+		if storeBad[n] == "" {
+			t.Errorf("doctor reports %s: %s; the store has no error for it", n, text)
+		} else if storeBad[n] != text {
+			t.Errorf("%s: doctor says %q, the store says %q", n, text, storeBad[n])
+		}
+	}
+	for n := range storeBad {
+		if _, ok := problems[n]; !ok {
+			t.Errorf("the store has an error for %s that doctor does not report: %s", n, storeBad[n])
+		}
+	}
+	t.Logf("good %v; problems %v", good, problems)
+}

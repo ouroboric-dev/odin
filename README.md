@@ -21,6 +21,7 @@ ygg resume  <run-id> [--project <dir>] [--mode <mode>]
 ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
 ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
 ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
+ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]
 ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
 ygg grade   <run-id> [--task <id>] [--project <dir>]
 ygg metrics <run-id|first..last> [--json] [--project <dir>]
@@ -54,6 +55,19 @@ reason that says the opposite of the saved choices is refused; only a decisions 
 overrides them. For an owner
 on another device, `--export <file>` writes the page as one file; she downloads her decisions file from it, and the
 operator gives it with `--decisions`.
+
+`ygg graph` serves the graph editor: a page that shows a graph pack as a map, with the text of its `graph.yaml` beside
+it, and says whether a run on this machine would accept the pack. Start it in one of three ways. With no argument, the
+page opens on the list of the packs in `graphs.dir` of `factory.yaml`; this needs a `graphs` section. With a name, such
+as `ygg graph software`, it opens that pack from `graphs.dir`. With a folder, such as `ygg graph ./my-pack`, it opens the
+pack in that folder. A pack with no graph is refused. `--config` names the `factory.yaml` to read, `factory.yaml` in the
+current folder by default. The editor only reads: it never writes a file and never touches git. A change on disk shows
+the next time the page loads the pack. The page serves on `127.0.0.1` only and prints its address, which holds a key:
+give it to nobody. The address works on this machine only. The editor runs until interrupted (Ctrl-C). The verdict has
+two parts. The contract part says whether the pack follows the graph contract. The machine part says whether this
+machine has what the graph names: the roles `factory.yaml` defines, the sandbox section a grade node needs, and the
+skills in the libraries. A pack can
+pass both and a project may still refuse the graph, since a project's own checks run only in a run.
 
 `ygg metrics` reads a run's ledger, `run.json` and `score.json` and prints the figures of spec §10.2: tokens, turns and
 cost (with what an adapter only estimated, and sessions that came back with tokens and no cost), the time the factory
