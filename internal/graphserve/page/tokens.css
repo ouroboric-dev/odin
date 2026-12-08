@@ -1,0 +1,92 @@
+/* Copy of ouroboric docs/7-branding/identity/tokens.css at 92817fef3fbf5d2e9da6b0c96b8733b023f1f35e, sha256 a2b7ee56404198a28f6c536c858e02cf61b4da1c22a513f6ab1153f2e3da30b6. Written by scripts/tokens-copy.sh: do not edit. */
+/* Ouroboric design tokens: dark first. Source of truth: README.md in this folder. */
+:root {
+  --bg: #0B0D12;
+  --surface: #14171F;
+  --border: #2A303C;
+  --text: #EDEFF3;
+  --muted: #9AA3B2;
+  --accent: #FF4F00;
+  --accent-text: #FF4F00;
+  --on-accent: #0B0D12;
+  --ok: #3FB950;
+  --warn: #D29922;
+  --crit: #F85149;
+  color-scheme: dark;
+
+  /* Typography: font files are self-hosted (see README.md, type rules). */
+  --font-wordmark: 'Cinzel', Georgia, serif;
+  --font-display: 'Fjalla One', 'Arial Narrow', sans-serif;
+  --font-initial: 'Cinzel', Georgia, serif;
+  --font-heading: 'Literata', Georgia, serif;
+  --font-body: 'Literata', Georgia, serif;
+  --font-ui: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-ornament: 'Noto Sans Runic', sans-serif;
+
+  --weight-wordmark: 800;
+  --weight-display: 400;
+  --weight-initial: 800;
+  --weight-heading: 700;
+  --weight-heading-minor: 600;
+  --weight-body: 400;
+  --weight-strong: 700;
+  --weight-ui: 400;
+  --weight-ui-strong: 600;
+
+  --size-display-xl: 3.5rem;   --leading-display-xl: 1.05;
+  --size-display: 2.5rem;      --leading-display: 1.1;
+  --size-h2: 1.75rem;          --leading-h2: 1.2;
+  --size-h3: 1.375rem;         --leading-h3: 1.25;
+  --size-h4: 1.125rem;         --leading-h4: 1.3;
+  --size-body: 1.0625rem;      --leading-body: 1.6;
+  --size-ui: 0.875rem;         --leading-ui: 1.45;
+  --size-caption: 0.75rem;     --leading-caption: 1.4;
+  --size-mono: 0.875em;        --leading-mono: 1.5;
+}
+/* Never let browsers invent bold or italic: Fjalla One has a single style. */
+:root { font-synthesis: none; }
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #FFFFFF;
+    --surface: #F4F5F7;
+    --border: #D8DCE3;
+    --text: #0B0D12;
+    --muted: #4F5868;
+    --accent: #FF4F00;
+    --accent-text: #B83A00;
+    --on-accent: #0B0D12;
+    --ok: #1A7F37;
+    --warn: #9A6700;
+    --crit: #CF222E;
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #FFFFFF;
+  --surface: #F4F5F7;
+  --border: #D8DCE3;
+  --text: #0B0D12;
+  --muted: #4F5868;
+  --accent: #FF4F00;
+  --accent-text: #B83A00;
+  --on-accent: #0B0D12;
+  --ok: #1A7F37;
+  --warn: #9A6700;
+  --crit: #CF222E;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0B0D12;
+  --surface: #14171F;
+  --border: #2A303C;
+  --text: #EDEFF3;
+  --muted: #9AA3B2;
+  --accent: #FF4F00;
+  --accent-text: #FF4F00;
+  --on-accent: #0B0D12;
+  --ok: #3FB950;
+  --warn: #D29922;
+  --crit: #F85149;
+  color-scheme: dark;
+}
