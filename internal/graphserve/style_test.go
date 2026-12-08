@@ -870,10 +870,10 @@ func TestPageWritesTextOnly(t *testing.T) {
 		"refuses an inline script":           {`<script>start()</script>`, "a <script> with no src"},
 		"refuses a script with src and body": {`<script src="a/page.js">start()</script>`, "an inline script"},
 		"refuses a style element":            {`<style>p { margin: 0 }</style>`, "a <style>"},
-		"refuses a style attribute":          {`<p style="margin: 0">x</p>`, `<p style="margin: 0">`},
-		"refuses a handler attribute":        {`<button onclick="go()">x</button>`, `<button onclick="go()">`},
+		"refuses a style in a tag":           {`<p style="margin: 0">x</p>`, `<p style="margin: 0">`},
+		"refuses a handler in a tag":         {`<button onclick="go()">x</button>`, `<button onclick="go()">`},
 		"refuses a handler, any case":        {`<img src="a/tokens.css" ONERROR=go()>`, `<img onerror="go()">`},
-		"refuses a javascript: address":      {`<a href="JavaScript:go()">x</a>`, `<a href="JavaScript:go()">`},
+		"refuses a javascript: link":         {`<a href="JavaScript:go()">x</a>`, `<a href="JavaScript:go()">`},
 		"refuses a script that never closes": {`<script src="a/page.js">`, "1 <script> tags and 0 that close"},
 	} {
 		t.Run(name, func(t *testing.T) {
