@@ -433,7 +433,7 @@ func TestPolicy(t *testing.T) {
 		}
 	}
 
-	t.Run("every answer carries the three headers", func(t *testing.T) {
+	t.Run("every answer carries the four headers", func(t *testing.T) {
 		for _, c := range []struct {
 			method, target string
 			header         map[string]string
@@ -443,7 +443,7 @@ func TestPolicy(t *testing.T) {
 			{"GET", "/g/wrong/", nil}, {"GET", "/", nil}, {"POST", base(s), nil}, {"GET", base(s), map[string]string{"Host": "evil.example"}},
 		} {
 			w := ask(s, c.method, c.target, c.header)
-			for k, v := range map[string]string{"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"} {
+			for k, v := range map[string]string{"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin"} {
 				if got := w.Header().Get(k); got != v {
 					t.Errorf("%s %s (%d): %s = %q, want %q", c.method, c.target, w.Code, k, got, v)
 				}
@@ -451,7 +451,7 @@ func TestPolicy(t *testing.T) {
 		}
 	})
 	t.Run("the page cannot be framed or shared", func(t *testing.T) {
-		for k, v := range map[string]string{"X-Frame-Options": "DENY", "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin"} {
+		for k, v := range map[string]string{"X-Frame-Options": "DENY", "Cross-Origin-Opener-Policy": "same-origin"} {
 			if got := w.Header().Get(k); got != v {
 				t.Errorf("%s = %q, want %q", k, got, v)
 			}
@@ -585,4 +585,101 @@ func TestViewOfAPackTheStoreListsWithAnError(t *testing.T) {
 			t.Errorf("by the pack's own name = %d, want 404: the store names it by its folder", w.Code)
 		}
 	})
+}
+
+// A folder of graphs.dir that is a link is never followed: the store lists it with an error, and a view of it is 422
+// with that error, and holds nothing of what it points at.
+func TestALinkedFolderOfGraphsDirIsNotFollowed(t *testing.T) {
+	cfg := storeConfig(t)
+	root := filepath.Dir(cfg.Graphs.Dir)
+	const secretGraph, secretPack = "SECRET-GRAPH-TEXT-9f3a", "secret-pack-key-7c1d"
+	outside := filepath.Join(root, "outside")
+	if err := os.CopyFS(outside, os.DirFS(filepath.Join(cfg.Graphs.Dir, "alpha"))); err != nil {
+		t.Fatal(err)
+	}
+	editFile(t, outside, "graph.yaml", "nodes:", "# "+secretGraph+"\nnodes:")
+	notPack := filepath.Join(root, "notapack")
+	if err := os.MkdirAll(notPack, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(notPack, "pack.yaml"), []byte(secretPack+": yes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"linkdir": outside, "linkbad": notPack} {
+		if err := os.Symlink(target, filepath.Join(cfg.Graphs.Dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml"})
+	var st schema.GraphStore
+	storeAnswer := get(t, s, base(s)+"api/store")
+	if err := json.Unmarshal(storeAnswer.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"linkdir", "linkbad"} {
+		var listed *schema.GraphStorePack
+		for i := range st.Packs {
+			if st.Packs[i].Name == name {
+				listed = &st.Packs[i]
+			}
+		}
+		if listed == nil || listed.Error == "" {
+			t.Fatalf("the store lists %s as %+v, want an error", name, listed)
+		}
+		w := ask(s, http.MethodGet, base(s)+"api/view?pack="+name, nil)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("view of the link %s = %d, want 422: %s", name, w.Code, w.Body)
+			continue
+		}
+		if got := errorOf(t, w); got != listed.Error {
+			t.Errorf("view of %s says %q, want the store's words %q", name, got, listed.Error)
+		}
+	}
+	for name, w := range map[string]*httptest.ResponseRecorder{"store": storeAnswer, "linkdir": ask(s, http.MethodGet, base(s)+"api/view?pack=linkdir", nil),
+		"linkbad": ask(s, http.MethodGet, base(s)+"api/view?pack=linkbad", nil)} {
+		if strings.Contains(w.Body.String(), secretGraph) || strings.Contains(w.Body.String(), secretPack) {
+			t.Errorf("the %s answer holds what a link points at: %s", name, w.Body)
+		}
+	}
+}
+
+// A view lists only what it needs.
+func TestAViewListsOnlyWhatItNeeds(t *testing.T) {
+	t.Run("@open lists no packs and no realms", func(t *testing.T) {
+		cfg := storeConfig(t)
+		cfg.Graphs.Dir = filepath.Join(t.TempDir(), "nowhere")
+		cfg.Realms.Dir = filepath.Join(t.TempDir(), "nowhere")
+		o := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml", Open: copyPack(t)})
+		viewAnswer(t, ask(o, http.MethodGet, base(o)+"api/view?pack=@open", nil))
+	})
+	t.Run("a named pack with no realm lists no realms", func(t *testing.T) {
+		cfg := storeConfig(t)
+		cfg.Realms.Dir = filepath.Join(t.TempDir(), "nowhere")
+		s := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml"})
+		viewAnswer(t, ask(s, http.MethodGet, base(s)+"api/view?pack=alpha", nil))
+		w := ask(s, http.MethodGet, base(s)+"api/view?pack=alpha&realm=bare", nil)
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("with a realm and no realms.dir = %d, want 500: %s", w.Code, w.Body)
+		}
+		errorOf(t, w)
+	})
+	t.Run("a realm is asked of an @open view too", func(t *testing.T) {
+		cfg := storeConfig(t)
+		o := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml", Open: copyPack(t)})
+		if v := viewAnswer(t, ask(o, http.MethodGet, base(o)+"api/view?pack=@open&realm=bare", nil)); v.Verdict.Machine != nil && v.Verdict.Realm != "bare" {
+			t.Errorf("the preview is %q", v.Verdict.Realm)
+		}
+	})
+}
+
+// A document that does not validate is a 500 with the validation error, not a wrong document.
+func TestAnInvalidDocumentIsA500(t *testing.T) {
+	for _, c := range []schema.Contract{schema.ContractGraphView, schema.ContractGraphStore} {
+		w := httptest.NewRecorder()
+		answerValid(w, c, map[string]string{"nope": "x"})
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("%s: = %d, want 500", c, w.Code)
+		}
+		errorOf(t, w)
+	}
 }

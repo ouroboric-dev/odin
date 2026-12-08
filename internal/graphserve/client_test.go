@@ -75,16 +75,22 @@ func TestSecondClient(t *testing.T) {
 	}
 	loadable := 0
 	for _, p := range st.Packs {
-		if p.Error != "" {
-			continue
+		if p.Error == "" {
+			loadable++
 		}
-		loadable++
 		q := url.Values{"pack": {p.Name}}
 		for _, r := range append([]schema.GraphStoreRealm{{}}, st.Realms...) { // no realm, then each
 			if r.Name != "" {
 				q.Set("realm", r.Name)
 			}
 			code, b := call("api/view?" + q.Encode())
+			if code == http.StatusUnprocessableEntity {
+				var e struct{ Error string }
+				if json.Unmarshal(b, &e) != nil || e.Error == "" {
+					t.Errorf("view %s/%s = 422 with no error: %s", p.Name, r.Name, b)
+				}
+				continue
+			}
 			if code != http.StatusOK {
 				t.Errorf("view %s/%s = %d: %s", p.Name, r.Name, code, b)
 				continue
@@ -96,7 +102,7 @@ func TestSecondClient(t *testing.T) {
 			if err := json.Unmarshal(b, &v); err != nil {
 				t.Fatal(err)
 			}
-			if v.Pack.Name != p.Name || v.Pack.Dir != p.Dir || v.Text == "" {
+			if p.Error == "" && (v.Pack.Name != p.Name || v.Pack.Dir != p.Dir || v.Text == "") {
 				t.Errorf("the view of %s is of %+v", p.Name, v.Pack)
 			}
 			if r.Name != "" && v.Verdict.Machine != nil && v.Verdict.Realm != r.Name {
