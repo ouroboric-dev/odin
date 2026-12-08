@@ -9,7 +9,7 @@
 "use strict";
 
 const STAGES = 55;
-const LOOP = "implement"; // the one loop; a reviewer's session key is this, a hyphen and the reviewer's id
+const LOOP = "implement"; // the one loop
 
 const lines = []; // the text of graph.yaml, line by line
 const refs = [];
@@ -23,8 +23,9 @@ function say(value) {
 function node(into, id, kind, pairs, implied, inside) {
   const pad = " ".repeat(into);
   const out = { id: id, kind: kind, line: lines.length + 1, end_line: 0, fields: [] };
-  // A reviewer has no kind in the file, and its id there is its own: the view names it by its session key.
-  lines.push(pad + "- id: " + (kind === "reviewer" ? id.slice(LOOP.length + 1) : id));
+  // A reviewer has no kind in the file. Its node has the id the file gives it, as every node has: only a ref names
+  // a reviewer by its session key, the loop's id, a hyphen and that id.
+  lines.push(pad + "- id: " + id);
   if (kind !== "reviewer") lines.push(pad + "  kind: " + kind);
   for (const [key, value] of pairs) {
     lines.push(pad + "  " + key + ": " + say(value));
@@ -90,7 +91,7 @@ function screens() {
 function reviewer(into, name) {
   const input = ["task", "change", "open_findings", "check_results", "rejection"];
   const pairs = [["role", "reviewer"], ["prompt", "prompts/" + name + ".md"], ["input", input], ["output", "ygg.review/v1"]];
-  return node(into, LOOP + "-" + name, "reviewer", pairs);
+  return node(into, name, "reviewer", pairs);
 }
 
 function implement(into) {

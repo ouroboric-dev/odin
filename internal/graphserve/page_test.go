@@ -158,7 +158,7 @@ func TestPageLoadsOwnFilesOnly(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"link a/tokens.css", "link a/page.css", "script a/layout.js", "script a/page.js", "link a/logo/favicon.svg",
+	for _, want := range []string{"link a/tokens.css", "link a/page.css", "script a/layout.js", "script a/pick.js", "script a/page.js", "link a/logo/favicon.svg",
 		"link a/logo/favicon.ico", "img a/logo/ouroboric-icon.svg", "img a/logo/ouroboric-icon-dark.svg"} {
 		if !loaded[want] {
 			t.Errorf("page.html does not load %s", want)
@@ -186,7 +186,7 @@ func TestPageLoadsOwnFilesOnly(t *testing.T) {
 	}
 
 	// The scripts: they ask the api/ route only, by a relative path.
-	for _, name := range []string{"page.js", "layout.js"} {
+	for _, name := range pageScripts {
 		for _, f := range reachFaults(string(read(t, name))) {
 			t.Errorf("%s: %s", name, f)
 		}
@@ -244,6 +244,64 @@ func TestPageLoadsOwnFilesOnly(t *testing.T) {
 }
 
 const jsQuote = `['"` + "`" + `]`
+
+// pageScripts are the scripts page.html loads, in the order it loads them. layout.js and pick.js know nothing of the
+// browser, and page.js draws what they give.
+var pageScripts = []string{"layout.js", "pick.js", "page.js"}
+
+// The page loads its scripts in that order, and no other script; and the two that a test runs in Node name nothing
+// of the browser.
+func TestPageScripts(t *testing.T) {
+	tags, err := scanHTML(pageHTML(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loaded []string
+	for _, tag := range tags {
+		if tag.name == "script" {
+			loaded = append(loaded, strings.TrimPrefix(tag.attrs["src"], "a/"))
+		}
+	}
+	if !slices.Equal(loaded, pageScripts) {
+		t.Errorf("page.html loads the scripts %v, want %v in that order", loaded, pageScripts)
+	}
+	for _, name := range []string{"layout.js", "pick.js"} {
+		// What a script says of itself in a comment is free: its code is held, without its line comments.
+		code := jsLineComment.ReplaceAllString(string(read(t, name)), "")
+		if strings.TrimSpace(code) == "" || !strings.Contains(code, "globalThis.") {
+			t.Errorf("%s: no code is left without its comments: the check had nothing to hold", name)
+		}
+		if m := jsBrowser.FindString(code); m != "" {
+			t.Errorf("%s names %q: it is run with no browser, and knows nothing of one", name, m)
+		}
+	}
+	for name, js := range map[string]string{
+		"refuses the document":         `var area = document.body;`,
+		"refuses the window":           `window.YggPick = {};`,
+		"refuses the page's own state": `var realms = state.store.realms;`,
+		"refuses a measured style":     `var edge = getComputedStyle(el).stroke;`,
+		"refuses a fetch":              `fetch('api/store');`,
+		"refuses the storage":          `localStorage.getItem('mode');`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if jsBrowser.FindString(js) == "" {
+				t.Errorf("the check does not refuse %s", js)
+			}
+		})
+	}
+	t.Run("accepts a script of the view alone", func(t *testing.T) {
+		if m := jsBrowser.FindString(`globalThis.YggPick = { index: index }; var statement = documented(view.nodes, restate.store);`); m != "" {
+			t.Errorf("the check refuses %q", m)
+		}
+	})
+}
+
+// jsBrowser finds a name of the browser, or of page.js, in a script that is to know neither. jsLineComment is a line
+// comment: from // at the start of a line or after a space, to the line's end.
+var (
+	jsBrowser     = regexp.MustCompile(`\b(document|window|navigator|localStorage|sessionStorage|fetch|getComputedStyle)\b|(^|[^.\w])state\.`)
+	jsLineComment = regexp.MustCompile(`(?m)(^|\s)//.*$`)
+)
 
 // setsAttr is the pattern of a setAttribute, or a setAttributeNS after its namespace, whose name starts with one of
 // names, in any case.
@@ -363,7 +421,7 @@ func inlineFaults(page string) []string {
 // a style attribute, eval, new Function, an on… attribute. page.html holds no script and no style of its own.
 func TestPageWritesTextOnly(t *testing.T) {
 	js := string(read(t, "page.js"))
-	for _, name := range []string{"page.js", "layout.js"} {
+	for _, name := range pageScripts {
 		for _, f := range markupFaults(string(read(t, name))) {
 			t.Errorf("%s: %s", name, f)
 		}
@@ -469,7 +527,31 @@ func TestPageHasItsAreas(t *testing.T) {
 			t.Errorf("page.html has no #%s", id)
 		}
 	}
+	// The map's controls: zoom in, zoom out and fit, three buttons with a name each, in a group with a name, and the
+	// place the script writes the scale in.
+	for _, id := range []string{"zoom-out", "zoom-in", "zoom-fit"} {
+		if got := byID[id]; got.name != "button" || strings.TrimSpace(got.attrs["aria-label"]) == "" {
+			t.Errorf(`the map's control #%s is %v, want a <button> with an aria-label`, id, got)
+		}
+	}
+	if got := byID["map-tools"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
+		t.Errorf("the map's controls are in %v, want a named group #map-tools", got)
+	}
+	if _, ok := byID["zoom-scale"]; !ok {
+		t.Error("page.html has no #zoom-scale for the scale of the map")
+	}
+	// The start of the map: one empty <svg>, a named group, in a <template> the script copies. The script makes every
+	// other element of the map in that element's space, so it holds no address, not even the name of SVG's space.
+	if got := byID["map-start"]; got.name != "template" {
+		t.Errorf("the start of the map is %v, want a <template id=\"map-start\">", got)
+	}
+	if svgs := byName["svg"]; len(svgs) != 1 || svgs[0].attrs["role"] != "group" || svgs[0].attrs["class"] != "map-svg" {
+		t.Errorf(`page.html has the <svg> elements %v, want one <svg class="map-svg" role="group">`, svgs)
+	}
 	js := string(read(t, "page.js"))
+	if !strings.Contains(js, "byId('map-start')") || !strings.Contains(js, ".namespaceURI") {
+		t.Error("page.js does not take the map's start, and the space of its elements, from #map-start")
+	}
 	for _, fn := range []string{"function drawMap(view)", "function pick(id)"} {
 		if !strings.Contains(js, fn) {
 			t.Errorf("page.js has no %s", fn)
@@ -560,4 +642,154 @@ func TestPageHasItsAreas(t *testing.T) {
 	if !strings.Contains(mapMin, "var(--size-") {
 		t.Errorf("page.css: #map has the min-height %q, want one from a size token", mapMin)
 	}
+}
+
+// The ways a script finds an element by a text: by its id or by a selector.
+var (
+	jsLookup  = regexp.MustCompile(`\b(getElementById|getElementsByClassName|getElementsByName|getElementsByTagName|byId|querySelector|querySelectorAll|closest|matches)\s*\(`)
+	jsLiteral = regexp.MustCompile(`^\s*(?:'[^'\\]*'|"[^"\\]*")\s*\)`)
+	jsSetsID  = regexp.MustCompile(`\.id\s*=[^=]|\[\s*` + jsQuote + `id` + jsQuote + `\s*\]\s*=[^=]`)
+	jsAttrID  = regexp.MustCompile(`setAttribute(?:NS)?\s*\((?:[^,()]*,)?\s*` + jsQuote + `id` + jsQuote + `\s*,`)
+	jsHelper  = "function byId(id) { return document.getElementById(id); }"
+)
+
+// lookupFaults says where a script could make an element's id, or a selector, from a value: an id or a name of a pack
+// is text, and a text put in a selector is read as a selector. Every element the script looks up, it looks up by one
+// text in quotes, written out: getElementById, the three getElementsBy…, the helper byId, querySelector,
+// querySelectorAll, closest and matches take nothing else. The one line that is free of this is the helper itself. And an element gets an id only by
+// setAttribute('id', 'a text in quotes'), never by its id property. What the map keeps of a pack's ids it keeps in a
+// Map, from an id to its element.
+func lookupFaults(js string) []string {
+	var faults []string
+	if strings.Count(js, jsHelper) != 1 {
+		faults = append(faults, "the helper is not written once as: "+jsHelper)
+	}
+	js = strings.Replace(js, jsHelper, "", 1)
+	for _, at := range jsLookup.FindAllStringIndex(js, -1) {
+		if !jsLiteral.MatchString(js[at[1]:]) {
+			faults = append(faults, fmt.Sprintf("an element looked up by a value: %.50q: look it up by one text in quotes, or keep it in a Map", js[at[0]:]))
+		}
+	}
+	if m := jsSetsID.FindString(js); m != "" {
+		faults = append(faults, fmt.Sprintf("an element's id set as a property: %q", m))
+	}
+	for _, at := range jsAttrID.FindAllStringIndex(js, -1) {
+		if !jsLiteral.MatchString(js[at[1]:]) {
+			faults = append(faults, fmt.Sprintf("an element's id made from a value: %.50q", js[at[0]:]))
+		}
+	}
+	return faults
+}
+
+// jsFunc gives the body of a function of a script, written from the start of a line to the brace that closes it at
+// the start of a line, and whether the script has it.
+func jsFunc(js, head string) (string, bool) {
+	_, rest, ok := strings.Cut("\n"+js, "\nfunction "+head+" {")
+	if !ok {
+		return "", false
+	}
+	body, _, ok := strings.Cut(rest, "\n}")
+	return body, ok
+}
+
+// startFaults says where the map does by itself what only a person does. A pick opens no panel: it marks and scrolls
+// the lines of a file that is open, and a file a person closed stays closed (design §5.2 draws the fields of a pick
+// beside a closed file). And a new view is not fitted by itself: it starts at its own size, where its words can be
+// read, and Fit is a control.
+func startFaults(js string) []string {
+	var faults []string
+	for _, head := range []string{"pick(id)", "mark(id)", "reveal()"} {
+		body, ok := jsFunc(js, head)
+		if !ok {
+			faults = append(faults, "no function "+head)
+		}
+		for _, opens := range []string{"openFile(", "showPanel(", "togglePanel(", ".hidden = false"} {
+			if strings.Contains(body, opens) {
+				faults = append(faults, fmt.Sprintf("%s opens a panel: %s", head, opens))
+			}
+		}
+	}
+	body, ok := jsFunc(js, "drawMap(view)")
+	if !ok {
+		faults = append(faults, "no function drawMap(view)")
+	}
+	for _, fits := range []string{"fitScale(", "fitToArea("} {
+		if strings.Contains(body, fits) {
+			faults = append(faults, "drawMap(view) fits a view by itself: "+fits)
+		}
+	}
+	return faults
+}
+
+// The map is drawn from the layout (spec §3.6), and what a pack names never becomes the id of an element or a part of
+// a selector: the script finds the box of a node in a Map, not by an id built from the node's.
+func TestPageDrawsTheMap(t *testing.T) {
+	js := string(read(t, "page.js"))
+	if !strings.Contains(js, "YggLayout.layout(") {
+		t.Error("page.js does not call YggLayout.layout: the map is drawn from the layout's result")
+	}
+	if !strings.Contains(js, "createElementNS(") || !strings.Contains(js, "new Map()") {
+		t.Error("page.js makes no SVG element, or keeps no Map of its boxes: the check had nothing to hold")
+	}
+	for _, f := range lookupFaults(js) {
+		t.Error("page.js: " + f)
+	}
+	for _, f := range startFaults(js) {
+		t.Error("page.js: " + f)
+	}
+	// The page makes no key of a reviewer and no index of its own: pick.js gives both, and a test runs it in Node.
+	if !strings.Contains(js, "YggPick.index(view)") || strings.Contains(js, ".startsWith(") {
+		t.Error("page.js does not take its index from YggPick.index(view), or tests what an id starts with")
+	}
+	const steady = "function mark(id) {\n  return state.index.get(id);\n}\nfunction reveal() {\n  var first = byId('lines').querySelector('.picked');\n}\n"
+	for name, c := range map[string]struct{ js, want string }{
+		"refuses a pick that opens the file": {steady + "function pick(id) {\n  if (!mark(id)) return;\n  openFile();\n  reveal();\n}\nfunction drawMap(view) {\n  setScale(map, 1);\n}\n",
+			"pick(id) opens a panel: openFile("},
+		"refuses a reveal that shows a panel": {"function mark(id) {\n}\nfunction reveal() {\n  byId('file').hidden = false;\n}\nfunction pick(id) {\n}\nfunction drawMap(view) {\n}\n",
+			"reveal() opens a panel: .hidden = false"},
+		"refuses a view that starts fitted": {steady + "function pick(id) {\n  if (mark(id)) reveal();\n}\nfunction drawMap(view) {\n  setScale(map, wide ? fitScale(map) : 1);\n}\n",
+			"drawMap(view) fits a view by itself: fitScale("},
+		"refuses a script with no pick": {steady + "function drawMap(view) {\n}\n", "no function pick(id)"},
+	} {
+		t.Run(name, func(t *testing.T) { expectFaults(t, startFaults(c.js), c.want) })
+	}
+	t.Run("accepts a pick that marks and a view at its own size", func(t *testing.T) {
+		expectFaults(t, startFaults(steady+"function pick(id) {\n  if (mark(id)) reveal();\n}\nfunction drawMap(view) {\n  setScale(map, kept ? kept.scale : 1);\n}\nfunction fitToArea() {\n  setScale(state.map, fitScale(state.map));\n}\n"))
+	})
+
+	for name, c := range map[string]struct{ js, want string }{
+		"refuses an id looked up by a value":    {`var box = document.getElementById('box-' + node.id);`, "an element looked up by a value"},
+		"refuses the helper with a built id":    {`byId('box-' + node.id).focus();`, "an element looked up by a value"},
+		"refuses the helper with a value":       {`byId(node.id).focus();`, "an element looked up by a value"},
+		"refuses a selector built from a value": {`svg.querySelector('[data-id="' + node.id + '"]');`, "an element looked up by a value"},
+		"refuses a selector that is a value":    {`svg.querySelectorAll(selector);`, "an element looked up by a value"},
+		"refuses a selector in a template":      {"svg.querySelector(`#${node.id}`);", "an element looked up by a value"},
+		"refuses closest with a built selector": {`event.target.closest('.' + node.kind);`, "an element looked up by a value"},
+		"refuses matches with a built selector": {`if (el.matches('#' + id)) pick(id);`, "an element looked up by a value"},
+		"refuses a literal with more after it":  {`svg.querySelector('g.node' + suffix);`, "an element looked up by a value"},
+		"refuses a class that is a value":       {`var boxes = svg.getElementsByClassName(node.kind);`, "an element looked up by a value"},
+		"refuses a name that is a value":        {`var named = document.getElementsByName('mode-' + node.id);`, "an element looked up by a value"},
+		"refuses a tag that is a value":         {`var made = svg.getElementsByTagName(node.kind);`, "an element looked up by a value"},
+		"refuses an id set as a property":       {`group.id = 'box-' + node.id;`, "an element's id set as a property"},
+		"refuses an id set by its name":         {`group['id'] = node.id;`, "an element's id set as a property"},
+		"refuses an id made from a value":       {`group.setAttribute('id', 'box-' + node.id);`, "an element's id made from a value"},
+		"refuses an id that is a value":         {`group.setAttribute("id", node.id);`, "an element's id made from a value"},
+		"refuses an id of a space from a value": {`group.setAttributeNS(null, 'id', node.id);`, "an element's id made from a value"},
+		"refuses a script with no helper":       {`var el = document.querySelector('main');`, "the helper is not written once"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			js := c.js
+			if !strings.Contains(c.want, "the helper") {
+				js = jsHelper + "\n" + js
+			}
+			expectFaults(t, lookupFaults(js), c.want)
+		})
+	}
+	t.Run("accepts a text in quotes, a Map and an id that is read", func(t *testing.T) {
+		expectFaults(t, lookupFaults(jsHelper+`
+			var area = byId('map'), main = document.querySelector("main"); byId( 'lines' ).querySelectorAll('.picked');
+			var boxes = new Map(); boxes.set(node.id, group); var group = boxes.get(id); if (node.id === id || found.id == id) pick(node.id);
+			marker.setAttribute('id', 'arrow-head'); line.setAttribute('marker-end', 'url(#arrow-head)'); var about = { id: node.id };
+			if (event.target.closest('.node')) return; var same = el.matches('[aria-current="true"]');`))
+	})
 }

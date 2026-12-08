@@ -1,7 +1,7 @@
 // The checker of the graph editor's layout. It loads layout.js as a page does, as a plain script, lays one view
 // out and checks the result against the rules. It works every rule out again from the view and from the numbers
-// below: of layout.js it calls layout() and nothing else. It prints one line for each broken rule and exits 1
-// when there is one; with none it prints one line that starts with "ok".
+// below: of layout.js it calls layout() and, to hold it to its rule, sessionKey(). It prints one line for each
+// broken rule and exits 1 when there is one; with none it prints one line that starts with "ok".
 //
 //   node run.js LAYOUT.JS VIEW.JSON
 //
@@ -53,7 +53,9 @@ function expected(view) {
     want.boxes.push({ id: n.id + "#implementer", kind: "implementer", parent: n.id });
     want.boxes.push({ id: n.id + "#checks", kind: "checks", parent: n.id });
     want.boxes.push({ id: group, kind: "reviewers", parent: n.id });
-    const reviewers = n.reviewers || [];
+    // A reviewer's node has the id the file gives it. Its box has its session key, the loop's id, a hyphen and that
+    // id, whatever the id starts with: the refs of a view name a reviewer so.
+    const reviewers = (n.reviewers || []).map((r) => ({ id: n.id + "-" + r.id, kind: r.kind }));
     for (const r of reviewers) want.boxes.push({ id: r.id, kind: r.kind, parent: group });
     want.loops.push({ id: n.id, reviewers: reviewers.map((r) => r.id) });
     want.first.set(n.id, n.id + "#implementer");
@@ -481,6 +483,11 @@ function main(args) {
   }
   const set = Object.keys(globalThis).filter((key) => !globals.includes(key));
   if (set.join() !== "YggLayout") fail("layout.js sets the globals " + set.join(", ") + ", want YggLayout alone");
+  // The key of a reviewer is made one way, which the page uses too: no test of what the reviewer's id starts with.
+  const key = globalThis.YggLayout.sessionKey;
+  if (typeof key !== "function" || key("implement", "quality") !== "implement-quality" || key("implement", "implement-quality") !== "implement-implement-quality") {
+    fail("YggLayout.sessionKey(loop, reviewer) is not the loop's id, a hyphen and the reviewer's id");
+  }
   const ok = check(layout, JSON.parse(fs.readFileSync(args[1], "utf8")));
   if (broken.length === 0) {
     console.log(ok);

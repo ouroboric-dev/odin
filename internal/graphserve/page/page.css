@@ -10,6 +10,8 @@
    the reader, and the contrast test, the background of the pair, and the test computes the pair's WCAG ratio from
    tokens.css in both modes: 4.5:1 or more for text, 3:1 or more for a shape that carries meaning. A rule that sets a
    background sets color too, and its --on is that background. --border is decoration: nothing is told by it alone.
+   One rule reads --on the other way: a patch of the page's ground (.ground, in the map) names the line it is drawn
+   over, since it is that line it must be told from, and a ground on itself is no pair.
 
    --as. A color is text. A fill is text too, and held to 4.5:1, whatever its selector: the test cannot see what a
    class is put on. A rule whose fill paints a shape, not letters, says so in that same rule with --as: shape, and is
@@ -66,16 +68,17 @@ html, body { height: 100%; }
 body {
   display: grid;
   grid-template-rows: 72px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr); /* the window's width, whatever the map's: the map scrolls in #map */
   margin: 0;
   background: var(--bg);
   color: var(--text);
   --on: var(--bg);
   font: var(--weight-ui) var(--size-ui)/var(--leading-ui) var(--font-ui);
 }
-h1, h2, p, ul { margin: 0; font: inherit; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; font: inherit; }
 h1, h2 { font-weight: var(--weight-ui-strong); }
 
-.id, .version, .path {
+.id, .version, .path, .value {
   font-family: var(--font-mono);
   font-size: var(--size-mono);
   line-height: var(--leading-mono);
@@ -128,7 +131,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 
 /* A control of the top bar: a button, the realm picker, a choice of the mode. Its edge is --muted, so it is seen as
    a control. A toggle that is on, and the chosen mode, are the page's colours turned over. */
-.bar button, .bar select, .mode span {
+.bar button, .bar select, .mode span, .map-tools button {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--muted);
@@ -139,7 +142,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   font: inherit;
   cursor: pointer;
 }
-.bar button:hover, .bar select:hover, .mode span:hover { border-color: var(--text); --on: var(--bg); }
+.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover { border-color: var(--text); --on: var(--bg); }
 .bar button[aria-pressed="true"], .mode input:checked + span {
   background: var(--text);
   color: var(--bg);
@@ -297,9 +300,9 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   width: max-content;
   min-width: 100%;
 }
-.line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; border-left: 3px solid transparent; }
 .no {
-  padding: 0 12px 0 16px;
+  padding: 0 12px 0 13px;
   color: var(--muted);
   --on: var(--surface);
   font-variant-numeric: tabular-nums;
@@ -307,6 +310,102 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   user-select: none;
 }
 .src { min-height: calc(var(--leading-mono) * 1em); padding-right: 16px; white-space: pre; }
+
+/* The lines of what is picked on the map: the page's ground in place of the panel's, and an edge at the left, so the
+   colour is not the only teller. Every line has the edge's room, so no line moves when it is marked. */
+.line.picked { background: var(--bg); color: var(--text); border-left-color: var(--text); --on: var(--bg); }
+.line.picked .no { color: var(--muted); --on: var(--bg); }
+
+/* The fields of what is picked: its id, kind and lines, then each key in the caption style with its value in the
+   mono font, as JSON. */
+
+#fields h2 { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
+#fields h2 .caption { font-weight: var(--weight-ui); }
+#fields h3, #fields p.caption { margin-top: 8px; }
+.pairs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin-top: 4px; }
+.pairs dd { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; min-width: 0; }
+.value { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* The map (spec §3.6, design §5.2): one <svg> that page.js draws from the layout. What each kind looks like:
+
+   An agent's stage     a box with its id in the mono font and "role" with its role under it, edged in --text. A
+                        reviewer of a loop and a loop's implementer are agents too, and look the same.
+   A step Odin does     the same box made quieter, without dimming: a thinner edge in --muted, and its id in the
+                        regular weight, with its kind under it. The checks of a loop are such a box: Odin runs them.
+   An approval point    a diamond in --accent, the one place the map has that colour: a person decides here. Its id
+                        is under it, in --text.
+   A foreach, a fanout  a dashed frame around its body, with its id, its kind and what it repeats over in a caption.
+   A loop               a solid frame around its implementer, its checks and its reviewers, with its id in a caption.
+   An arrow             a line in --muted with a head. A way back (back_to, reruns) is dashed. One the contract
+                        implies is dotted, and its words say "(implied)". The words name the kind, and on the arrow
+                        from a loop's reviewers back to its implementer they give the attempts.
+   What is picked       the edge of its box, 4 px in --text and solid.
+   What has the focus   the page's outline, 4 px off the shape of the box, so both show on one box.
+
+   --text and --muted carry all of it, by the identity guide; --border is not used, and no status colour is.
+
+   .ground is a patch of the page's ground: behind a box, so that an arrow that runs under it does not cross its
+   words, and behind the words of a label, where they cut a line. It is meant to be seen against the lines it covers,
+   which are --muted, and not against the page, of which it is a part: so its --on is --muted.
+
+   An edge keeps its width at every scale (vector-effect), so a map zoomed far out to fit still shows its boxes. */
+
+.map-tools { display: flex; flex: none; gap: 4px; align-items: center; justify-content: flex-end; padding: 8px 16px 0; }
+.map-tools .caption { margin-right: 8px; font-variant-numeric: tabular-nums; }
+.map-svg { display: block; user-select: none; }
+.name {
+  fill: var(--text);
+  --on: var(--bg);
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+}
+.agent .name, .frame .name { font-weight: var(--weight-ui-strong); }
+.word {
+  fill: var(--text);
+  --on: var(--bg);
+  font-family: var(--font-ui);
+  font-size: var(--size-ui);
+  font-weight: var(--weight-ui-strong);
+}
+.note {
+  fill: var(--muted);
+  --on: var(--bg);
+  font-family: var(--font-ui);
+  font-size: var(--size-caption);
+}
+.ground { fill: var(--bg); --as: shape; --on: var(--muted); }
+.shape { fill: none; vector-effect: non-scaling-stroke; }
+.agent .shape { stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; }
+.step .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; }
+.gate .shape { fill: var(--accent); --as: shape; --on: var(--bg); }
+.frame .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
+.dashed .shape { stroke-dasharray: 6 4; }
+.arrow {
+  fill: none;
+  stroke: var(--muted);
+  --on: var(--bg);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.arrow.back { stroke-dasharray: 6 4; }
+.arrow.implied { stroke-dasharray: 2 4; }
+.head { fill: var(--muted); --as: shape; --on: var(--bg); }
+.arrows, .labels { pointer-events: none; }
+.node { cursor: pointer; }
+/* The outline of the focus goes around the shape of a box, and not around a gate's id too. A box that a click gave
+   the focus has no outline: the browser's own would be drawn around the group. */
+.node:focus { outline-style: none; }
+.node:focus-visible .shape {
+  outline: 2px solid var(--text);
+  outline-offset: 4px;
+  --on: var(--bg);
+}
+.node.picked .shape {
+  stroke: var(--text);
+  --on: var(--bg);
+  stroke-width: 4px;
+  stroke-dasharray: none;
+}
 
 /* Nothing on the page moves by itself. This holds it for what comes: a person who asked for less motion gets none. */
 @media (prefers-reduced-motion: reduce) {
