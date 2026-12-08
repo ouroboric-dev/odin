@@ -60,6 +60,12 @@ func stopEscalation(r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
 	return Outcome{Status: run.StatusStopped, Gate: n.ID}, r.Save()
 }
 
+// overruleText says, in a gate file, what --overrule does at a rejection that sends the work back to a loop (spec
+// §4.6).
+const overruleText = "With --reason, add --overrule <finding id>[,<finding id>] to overrule findings of a reviewer: each closes as overruled, " +
+	"with the reason as its proof, the implementer is not given it, and the reviewer's repeat of it at the same location does not open it again. " +
+	"A check's finding can't be named: words do not overrule a check.\n"
+
 // decideText is the gate file's Decide section for a loop that escalated for reason: what a rejection and an
 // approval do, each reason in its own words. A reviewer whose answer can't be read is offered no approval. esc is the
 // loop's escalation record, which names a blocked reviewer.
@@ -67,7 +73,7 @@ func decideText(id string, n schema.Node, reason string, esc *run.Escalation) st
 	reject := fmt.Sprintf("    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n", id, n.ID)
 	approve := fmt.Sprintf("\n    ygg approve %s %s [--note \"...\" | --decisions <file>]\n\n", id, n.ID)
 	again := fmt.Sprintf("The reason goes to the implementer's next attempt, as its rejection input, and to each reviewer of the loop, as the operator's ruling. "+
-		"The loop gets %d more attempts, with the findings above.\n", n.Attempts)
+		"The loop gets %d more attempts, with the findings above.\n", n.Attempts) + overruleText
 	// What an approval's note does (change given-up-tasks, §7.2): it is kept for the loop's sessions, which read it if
 	// the loop runs again.
 	const noted = "A note goes to each reviewer of the loop, and to the implementer, as the operator's ruling, if the loop runs again.\n"
@@ -80,16 +86,16 @@ func decideText(id string, n schema.Node, reason string, esc *run.Escalation) st
 	case jormungandr.ReasonBlocked:
 		return "The implementer answered that it could not do the work, for the reason above; no check or reviewer judged the attempt.\n\n" +
 			reject + "The reason is the answer to what it lacked: it goes to the implementer's next attempt, and to each reviewer of the loop, as the operator's ruling. The loop gets " + fmt.Sprint(n.Attempts) +
-			" more attempts.\n" + approve + "The work goes on as the blocked attempt left it, unjudged. The findings stay open in the ledger: " +
+			" more attempts.\n" + overruleText + approve + "The work goes on as the blocked attempt left it, unjudged. The findings stay open in the ledger: " +
 			"only a check or a reviewer can close one.\n" + noted
 	case jormungandr.ReasonReviewerBlocked:
 		return "The reviewer answered that it could not review the work, twice in a row, for the reason above.\n\n" +
 			reject + "The checks and the reviewer run again on the same work, and the implementer does not. The reason goes to the reviewer " +
-			mdsafe.Line(blockedReviewer(esc)) + ", as its rejection input: it answers what the reviewer lacked.\n" + approve + "The work goes on as it is, without that reviewer's report. The findings stay open " +
+			mdsafe.Line(blockedReviewer(esc)) + ", as its rejection input: it answers what the reviewer lacked.\n" + overruleText + approve + "The work goes on as it is, without that reviewer's report. The findings stay open " +
 			"in the ledger: only a check or a reviewer can close one.\n" + noted
 	}
 	return reject + "The checks and the reviewer run again on the same work. The reason goes to the reviewer " + mdsafe.Line(blockedReviewer(esc)) +
-		", as its rejection input.\n\nApproving is not offered: a reviewer whose answer can't be read has " +
+		", as its rejection input.\n" + overruleText + "\nApproving is not offered: a reviewer whose answer can't be read has " +
 		"not approved anything. Fix the reviewer, its role or its prompt, and then reject, to ask it again.\n"
 }
 

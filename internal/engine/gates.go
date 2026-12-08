@@ -220,6 +220,9 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 			"A rejection re-runs %s with the reason. Either takes a decisions file instead (--decisions FILE, ygg.decisions/v1): "+
 			"decisions under ids of your own, answers to the design's open questions by their ids, and for a rejection the reason. "+
 			"The decisions hold for every later stage%s\n", s.ID, n.ID, s.ID, n.ID, n.Reruns, cite)
+		if i := indexOf(r.Nodes(), n.Reruns); i >= 0 && r.Nodes()[i].Kind == schema.KindLoop {
+			b.WriteString("\n" + overruleText)
+		}
 	}
 	if err := os.MkdirAll(filepath.Join(r.Dir, "gates"), 0o755); err != nil {
 		return "", err
@@ -452,6 +455,20 @@ func Approvable(r *run.Run) bool {
 // stop a node raised takes no rejection: approve it, or start a new run to drop the work. The ledger's gate_rejected
 // event carries d.
 func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) error {
+	return RejectOverruling(ctx, r, gateID, d, nil)
+}
+
+// RejectOverruling is Reject, with the findings the person's reason overrules (spec §4.6): overrule holds their ids.
+// Each is an open finding of a reviewer in the loop the rejection sends the work back to: the loop that gave up, or
+// the loop a gate runs again. It closes as overruled, with the reason as its proof, before the loop goes on, and the
+// ledger gets a finding_overruled event that says a person did it. Every id is checked before anything is written:
+// an id that is not an open finding of that loop, a finding of a check, an id given twice, or a stop that sends the
+// work back to no loop refuses the whole rejection, and the run and its ledger stay as they were. Words never
+// overrule a check.
+//
+// A gate's rejection starts its loop over, with a new record. What a person overruled in the old one goes into the
+// new one, so the ruling holds there: the reviewer's repeat of the claim at the same location does not reopen it.
+func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.Decisions, overrule []string) error {
 	if err := pending(r, gateID); err != nil {
 		return err
 	}
@@ -468,8 +485,17 @@ func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) 
 	if err != nil {
 		return err
 	}
+	loop, err := overruledLoop(r, n, overrule)
+	if err != nil {
+		return err
+	}
 	if err := r.Log(gungnir.Event{Name: gungnir.EventGateRejected, Node: gateID, Gate: gateID, Note: noteOf(d)}); err != nil {
 		return err
+	}
+	if loop != nil {
+		if err := overruleByPerson(r, *loop, d.Reason, overrule); err != nil {
+			return err
+		}
 	}
 	if n.Kind == schema.KindLoop {
 		rec := s.Loops[n.ID]
@@ -477,9 +503,15 @@ func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) 
 		rec.State.Extend(loopConfig(n))
 		rec.Escalation = nil
 	} else {
+		target, kept := personRulings(r, n.Reruns)
 		s.Reasons[n.Reruns] = reason
 		if err := runAgainFrom(r, n.Reruns, true); err != nil {
 			return err
+		}
+		if len(kept) > 0 {
+			rec := &run.LoopRecord{State: *jormungandr.NewState(loopConfig(target))}
+			rec.State.Book.Records = kept
+			s.Loops[target.ID] = rec
 		}
 		if err := keepDecisions(r, n.ID, d); err != nil {
 			return err
@@ -657,4 +689,79 @@ func indexOf(nodes []schema.Node, id string) int {
 		}
 	}
 	return -1
+}
+
+// overruledLoop is the loop whose findings a rejection at node n overrules: n, for a loop that gave up, and the
+// loop a gate runs again. It is nil when ids is empty. It refuses, before anything is written, a stop that sends the
+// work back to no loop and every id that can't be overruled: an empty one, one given twice, one that is not an open
+// finding of the loop, and a finding of a check (by its id, check-..., or by its source).
+func overruledLoop(r *run.Run, n schema.Node, ids []string) (*schema.Node, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	loop := n
+	if n.Kind == schema.KindGate {
+		nodes := r.Nodes()
+		i := indexOf(nodes, n.Reruns)
+		if i < 0 || nodes[i].Kind != schema.KindLoop {
+			return nil, fmt.Errorf("%s sends the work back to %s, which is no loop: a rejection overrules findings of a loop only", n.ID, n.Reruns)
+		}
+		loop = nodes[i]
+	}
+	rec := r.State.Loops[loop.ID]
+	seen := map[string]bool{}
+	for _, id := range ids {
+		var f *jormungandr.Record
+		if rec != nil {
+			f = rec.State.Book.Records[id]
+		}
+		switch {
+		case id == "":
+			return nil, fmt.Errorf("an empty finding id can't be overruled: name each finding by its id")
+		case seen[id]:
+			return nil, fmt.Errorf("%s is named twice", id)
+		case f == nil:
+			return nil, fmt.Errorf("%s is not an open finding of the loop %s", id, loop.ID)
+		case strings.HasPrefix(id, jormungandr.CheckPrefix) || slices.Contains(loop.Checks, f.Source):
+			return nil, fmt.Errorf("%s is a finding of the check %s: a person's reason can't overrule a check", id, f.Source)
+		case f.Status == gungnir.FindingFixed || f.Status == gungnir.FindingOverruled:
+			return nil, fmt.Errorf("%s is not an open finding of the loop %s", id, loop.ID)
+		}
+		seen[id] = true
+	}
+	return &loop, nil
+}
+
+// overruleByPerson closes the findings ids of loop as overruled by a person, with reason as the proof of each, and
+// writes a finding_overruled event for each. overruledLoop checked them. The attempt of each is the last one that
+// ran. A dispute of such a finding that did not hold is dropped with it: the next attempt is not told of it.
+func overruleByPerson(r *run.Run, loop schema.Node, reason string, ids []string) error {
+	rec := r.State.Loops[loop.ID]
+	attempt := min(rec.State.Attempt, rec.State.Limit)
+	var changes []jormungandr.Change
+	for _, id := range ids {
+		cs, err := rec.State.Book.OverruleByPerson(attempt, id, reason, loop.Checks)
+		if err != nil {
+			return err
+		}
+		changes = append(changes, cs...)
+	}
+	rec.State.Rejected = slices.DeleteFunc(rec.State.Rejected, func(x jormungandr.Rejection) bool { return slices.Contains(ids, x.ID) })
+	return (&loopSteps{r: r, n: loop, rec: rec}).Record(attempt, changes)
+}
+
+// personRulings are the findings a person overruled in the loop target, as the records of that loop when it starts
+// over at its first attempt, and the loop's node. There are none when target is no loop or has no such finding.
+func personRulings(r *run.Run, target string) (schema.Node, map[string]*jormungandr.Record) {
+	nodes := r.Nodes()
+	i := indexOf(nodes, target)
+	if i < 0 || nodes[i].Kind != schema.KindLoop || r.State.Loops[target] == nil {
+		return schema.Node{}, nil
+	}
+	kept := map[string]*jormungandr.Record{}
+	for _, f := range ByPerson(&r.State.Loops[target].State) {
+		f.Raised, f.Closed, f.Reopens = 1, 1, 0
+		kept[f.ID] = &f
+	}
+	return nodes[i], kept
 }
