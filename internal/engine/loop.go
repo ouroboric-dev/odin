@@ -58,13 +58,14 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 	// Escalated: a person decides (spec §7.3). In unattended mode the task would be marked blocked and
 	// the rest would go on; a linear graph has no rest, so the run stops here in every mode, and the
-	// ledger says "blocked" for unattended runs (Phase 4, decision 7).
+	// ledger says "blocked" for unattended runs (Phase 4, decision 7). With the override escalation: stop an
+	// unattended run waits for a person as the other modes do, and the ledger says "stopped" (spec §7.2).
 	rec.Escalation = &run.Escalation{Reason: out.Reason, Detail: out.Detail}
 	if out.Reason == jormungandr.ReasonReviewerBlocked || out.Reason == jormungandr.ReasonUnreadable {
 		rec.Escalation.Reviewer = steps.asked // the loop asks one reviewer until it answers or the loop escalates
 	}
 	result := "stopped"
-	if s.Mode == gungnir.ModeUnattended {
+	if s.Mode == gungnir.ModeUnattended && !escalationStops(r) {
 		result = "blocked"
 	}
 	if err := r.Log(gungnir.Event{Name: gungnir.EventEscalation, Node: n.ID, Attempt: out.Attempts, Result: result,
