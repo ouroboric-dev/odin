@@ -69,6 +69,39 @@ func TestAnOverruledFindingShowsTheReviewersClaimTheImplementersEvidenceAndTheCh
 	}
 }
 
+// Change review-loop, §4.6: the findings a person overruled are listed apart from those a check overruled, each with
+// the reviewer's claim and the person's reason, and none of them under the dispute's heading.
+func TestAFindingAPersonOverruledIsListedApartWithTheReason(t *testing.T) {
+	m, st := fixture()
+	st.Loops["g-t1-implement"].State.Book.Records["quality-2"] = &jormungandr.Record{Finding: gungnir.Finding{ID: "quality-2", Source: "quality",
+		Severity: gungnir.SeverityMajor, Location: "app.js:9", Claim: "the handler has no test", Status: gungnir.FindingOverruled,
+		Proof: "A person overruled it: the brief asks for no test here.\n# A heading in the reason"}, OverruledByPerson: true}
+	var b bytes.Buffer
+	if err := Write(&b, m, st); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	dispute, person := strings.Index(out, "## Findings a dispute overruled"), strings.Index(out, "## Findings a person overruled")
+	if dispute < 0 || person < dispute {
+		t.Fatalf("the report lacks the two lists, a dispute's and then a person's:\n%s", out)
+	}
+	if strings.Contains(out[dispute:person], "quality-2") || strings.Contains(out[person:], "spec-1") {
+		t.Errorf("a finding is in the other's list:\n%s", out)
+	}
+	for _, want := range []string{"### quality-2 in g-t1-implement", "major, from quality, at app.js:9.", "> the handler has no test", "The person's reason:",
+		"> A person overruled it: the brief asks for no test here.", `> \# A heading in the reason`} {
+		if !strings.Contains(out[person:], want) {
+			t.Errorf("the list of a person's overrulings lacks %q:\n%s", want, out[person:])
+		}
+	}
+	st.Loops["g-t1-implement"].State.Book.Records["spec-1"].Status = gungnir.FindingFixed
+	b.Reset()
+	Write(&b, m, st)
+	if strings.Contains(b.String(), "## Findings a dispute overruled") || !strings.Contains(b.String(), "## Findings a person overruled") {
+		t.Errorf("with only a person's overruling the report must hold its list and no other:\n%s", b.String())
+	}
+}
+
 // An agent wrote the claim, and a blocked task's reason can hold agent text too. Whatever it holds must stay
 // inside its quote or its block: it cannot open a heading or end a fence of the report.
 func TestTextAnAgentWroteCannotBreakOutOfItsQuoteOrItsBlock(t *testing.T) {

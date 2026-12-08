@@ -143,6 +143,9 @@ func TestACheckWhoseServiceDidNotAnswerTwiceStopsTheLoopForAPersonWhoCanOnlySend
 	if strings.Contains(string(gate), "ygg approve") {
 		t.Errorf("the gate file offers an approval:\n%s", gate)
 	}
+	if strings.Contains(string(gate), "--overrule") { // the stop is about a service: words do not overrule a check
+		t.Errorf("the gate file offers to overrule a finding at a check that did not run:\n%s", gate)
+	}
 	if Approvable(r) || !Rejectable(r) {
 		t.Errorf("Approvable() = %v, Rejectable() = %v; a check that did not run takes a rejection only", Approvable(r), Rejectable(r))
 	}

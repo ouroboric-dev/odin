@@ -161,4 +161,9 @@ func TestAFindingClosesOnlyWhenItsSourceConfirmsItWithProof(t *testing.T) {
 	if f := s.Loops["build"].State.Book.Records["spec-1"]; f == nil || f.Status != "fixed" || f.Closed != 3 || !strings.Contains(f.Proof, "check unit passed") {
 		t.Errorf("record = %+v", f)
 	}
+	// The second reviewer looks at each attempt that passes its checks, also while the first holds its finding
+	// (spec §9.5).
+	if s.Attempts["build-spec"] != 3 || s.Attempts["build-quality"] != 3 {
+		t.Errorf("reviewer sessions: spec %d, quality %d; want 3 and 3", s.Attempts["build-spec"], s.Attempts["build-quality"])
+	}
 }

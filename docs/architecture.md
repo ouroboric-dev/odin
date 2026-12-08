@@ -396,6 +396,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (each check's pass, the tests that failed and the tests that passed) is kept in the loop's record in
   `run.json` (`LoopRecord.Checks`), and every session after them reads it as `check_results`, the same after a
   resume. Exec nodes, generators, host runs and the deps bump run their commands untyped.
+- Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
+  graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
+  all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in
+  `run.json` says which attempt each reviewer last looked at (`looked`), so a run that stops in the middle of a
+  round (a cap, a quota, a restart) runs the checks again and asks only the reviewers that have not answered in
+  that attempt. The same holds after a rejection of a `reviewer-blocked` or `reviewer-unreadable` escalation.
 - Settles a disputed finding with a check (change disputed-findings, ruling R23). Jormungandr's loop settles
   each dispute on this attempt's check outcomes: it holds only when the named check ran in this attempt and its
   typed result lists the test among the tests that passed, and not among those that failed. `Record` writes
@@ -404,6 +410,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `finding-disputed` (exit 3, like `attempts-exhausted`); the gate file shows both sides and `ygg approve`
   accepts the implementer's side. `ygg status` lists every overruled finding with the reviewer's claim, the
   implementer's evidence and the check run.
+- Lets a person overrule a reviewer's finding with a rejection (change review-loop, spec §4.6,
+  `RejectOverruling` in `internal/engine/gates.go`). `ygg reject RUN GATE --reason TEXT --overrule ID[,ID]` names
+  open findings of the loop the rejection sends the work back to: the loop that gave up, whatever its reason, or
+  the loop a gate runs again. Every id is checked before anything is written. An id that is not an open finding
+  of that loop, a finding of a check (its id starts `check-`, or its source is a check of the loop), an id given
+  twice, and a gate that runs no loop again each refuse the rejection, with the run's state and ledger as they
+  were. The CLI refuses `--overrule` without `--reason` and with `--decisions`. Then Jormungandr's
+  `Book.OverruleByPerson` closes each finding as overruled, with the reason as its proof, and `Record` writes a
+  `finding_overruled` line whose note starts `overruled by a person:`. The implementer's `open_findings` does not
+  hold the finding, and the reviewer's repeat of it at the same location does not reopen it; another location
+  does. A gate's rejection starts its loop over with a new record: the findings a person overruled in the old one
+  go into the new one, at every rejection of that gate, so the ruling holds. `ygg status` lists them on lines that
+  start `overruled by a person:` and the run report under "Findings a person overruled", apart from what a check
+  overruled. The gate files name the flag where a rejection goes back to a loop.
 - Stops for a person when a loop's agent says it could not do its work. An implementer that answers `blocked`
   ends its attempt before any check or reviewer, and the loop escalates as `implementer-blocked` with the
   reason; a reviewer that answers `blocked` twice in a row escalates as `reviewer-blocked`. Each reason has its

@@ -19,7 +19,7 @@ const (
 
 // rejectedAtEscalation runs the ruling loop until it gave up after three attempts on the spec reviewer's finding, and
 // sends the work back with reason. The spec reviewer then holds its finding once more, in attempt 4, and closes it in
-// attempt 5. The quality reviewer looks in every attempt, as each passes its checks (spec §9.5).
+// attempt 5. The quality reviewer looks at every attempt and finds nothing (change review-loop, RL-T02).
 func rejectedAtEscalation(t *testing.T, reason string) *run.Run {
 	t.Helper()
 	script := works(5) + reviews("build-spec", majorFinding, majorFinding, majorFinding, majorFinding, fixedFinding("build.txt:1 says it; check unit passed")) +
@@ -51,8 +51,10 @@ func TestAReasonSaysWhenItWasGivenInEachAttemptAfterIt(t *testing.T) {
 	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejectionAt(4)+reason+"\n") || strings.Contains(p, earlierRuling) {
 		t.Errorf("the first attempt after the rejection does not read it as a rejection of the last attempt:\n%s", p)
 	}
-	if p := promptOf(t, r, "build-spec-4"); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(4)+reason+"\n") {
-		t.Errorf("the reviewer of the first attempt after the rejection lacks the ruling with its attempt:\n%s", p)
+	for _, stem := range []string{"build-spec-4", "build-quality-4"} {
+		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(4)+reason+"\n") {
+			t.Errorf("%s, in the first attempt after the rejection, lacks the ruling with its attempt:\n%s", stem, p)
+		}
 	}
 	if p := promptOf(t, r, "build-5"); !strings.Contains(p, "## Input: rejection\n\n"+earlierRuling+earlierForImplementer+reason+"\n") ||
 		strings.Contains(p, "A person sent the last attempt back") {

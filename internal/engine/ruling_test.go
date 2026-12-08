@@ -105,8 +105,8 @@ func TestARejectionAtTheTasksGateReachesEachReviewerAsTheOperatorsRuling(t *test
 }
 
 // The same for a rejection at a loop that gave up: the reason is the implementer's rejection, as before, and the
-// ruling of each reviewer: every reviewer looks at an attempt that passed its checks (spec §9.5), so quality has
-// looked three times by then. The gate file says so.
+// ruling of each reviewer. The gate file says so. Every reviewer looked at each of the three attempts (spec §9.5),
+// so the one with no finding reads the ruling in its fourth session.
 func TestARejectionOfALoopThatGaveUpReachesEachReviewerAsTheOperatorsRuling(t *testing.T) {
 	t.Parallel()
 	script := works(4) + reviews("build-spec", majorFinding, majorFinding, majorFinding, fixedFinding("build.txt:1 says it; check unit passed")) +
@@ -131,6 +131,9 @@ func TestARejectionOfALoopThatGaveUpReachesEachReviewerAsTheOperatorsRuling(t *t
 	}
 	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejectionAt(4)+reason) || strings.Contains(p, operatorsRuling) {
 		t.Errorf("the implementer's next attempt holds the reason other than as its rejection:\n%s", p)
+	}
+	if got := r.State.Attempts["build-quality"]; got != 4 {
+		t.Errorf("the second reviewer had %d sessions, want 4: it looks at every attempt that passes its checks", got)
 	}
 	for _, stem := range []string{"build-spec-4", "build-quality-4"} {
 		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(4)+reason+"\n") {
