@@ -287,12 +287,7 @@ func (s *Setup) findProject(ctx context.Context, project string) error {
 func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) error {
 	switch {
 	case n.Kind == schema.KindGrade:
-		// Grading runs the hidden suite in a container of the engine the sandbox section names, so a grader
-		// needs the sandbox section, before anything runs. With no grader section the node is skipped (ruling R63).
-		if s.Config.Grader != nil && s.Config.Sandbox == nil {
-			return fmt.Errorf("%s: node %s grades the run with the grader of %s, which needs the sandbox section: it names the engine the grader runs on", graphPath, n.ID, s.ConfigPath)
-		}
-		return nil
+		return checkGrade(graphPath, n, s.Config, s.ConfigPath)
 	case n.Kind == schema.KindGate, n.Kind == schema.KindPublish, n.Kind == schema.KindTasks, n.Kind == schema.KindInit:
 		return nil // they work in the project, not in a leaf
 	case n.Kind == schema.KindForeach, n.Kind == schema.KindFanout:
@@ -322,10 +317,8 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 		if err != nil {
 			return fmt.Errorf("%s: node %s: %w", graphPath, n.ID, err)
 		}
-		for _, c := range n.Checks {
-			if _, ok := rl.Pack.Checks[c]; !ok {
-				return fmt.Errorf("%s: node %s runs check %s, which the realm %s doesn't define", graphPath, n.ID, c, rl.Name)
-			}
+		if err := checkDefined(n, rl); err != nil {
+			return fmt.Errorf("%s: %w", graphPath, err)
 		}
 	}
 	if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
@@ -459,8 +452,8 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 				return err
 			}
 		case schema.KindLoop:
-			if _, ok := s.Config.Roles[n.Role]; !ok {
-				return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, n.ID, n.Role, s.ConfigPath)
+			if err := checkRole(graphPath, n.ID, n.Role, s.Config, s.ConfigPath); err != nil {
+				return err
 			}
 			if s.Agents[n.Role] == nil {
 				a, err := agents.New(s.Config.Roles[n.Role], filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models})
@@ -482,21 +475,17 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 // checkSession checks that a session of node (a node, or a loop's reviewer) can run: its prompt file
 // is in the graph pack and its role is in factory.yaml, whose adapter is built once per role.
 func (s *Setup) checkSession(graphPath, node, role, prompt string) error {
-	path, err := s.promptFile("", prompt)
-	if err == nil {
-		_, err = os.Stat(path)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: node %s: %w", graphPath, node, err)
+	if err := checkPrompt(graphPath, node, s.GraphPack, prompt); err != nil {
+		return err
 	}
 	if s.Agents[role] != nil {
 		return nil
 	}
-	r, ok := s.Config.Roles[role]
-	if !ok {
-		return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, node, role, s.ConfigPath)
+	if err := checkRole(graphPath, node, role, s.Config, s.ConfigPath); err != nil {
+		return err
 	}
-	if s.Agents[role], err = agents.New(r, filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models}); err != nil {
+	var err error
+	if s.Agents[role], err = agents.New(s.Config.Roles[role], filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models}); err != nil {
 		return fmt.Errorf("role %s: %w", role, err)
 	}
 	return nil
