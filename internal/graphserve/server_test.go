@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -688,5 +689,38 @@ func TestAnInvalidDocumentIsA500(t *testing.T) {
 			t.Errorf("%s: = %d, want 500", c, w.Code)
 		}
 		errorOf(t, w)
+	}
+}
+
+// The server changes no file, and git's own index is one: a plain git status refreshes the index and writes it back,
+// taking index.lock. realm.Load asks git for the pack's state with --no-optional-locks, so a request leaves the index
+// as it was, even when a tracked file's time is new.
+func TestARequestLeavesTheGitIndexAlone(t *testing.T) {
+	cfg, cfgPath := factory(t, "planner", "implementer")
+	dir := copyPack(t)
+	gitIn(t, dir, "init", "-q")
+	gitIn(t, dir, "add", "--", "pack.yaml", "graph.yaml", "prompts", "templates")
+	gitIn(t, dir, "commit", "-q", "-m", "pack")
+	cfg.Graphs = &schema.Graphs{Dir: filepath.Dir(dir)} // the store lists the pack, so it loads it
+	s := newServer(t, Options{Config: cfg, ConfigPath: cfgPath, Open: dir})
+	indexHash := func() string {
+		b, err := os.ReadFile(filepath.Join(dir, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(b)
+		return hex.EncodeToString(sum[:])
+	}
+	for _, route := range []string{"api/store", "api/view?pack=@open"} {
+		// A newer time on a tracked file gives git an entry to refresh.
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(filepath.Join(dir, "graph.yaml"), later, later); err != nil {
+			t.Fatal(err)
+		}
+		before := indexHash()
+		get(t, s, base(s)+route)
+		if after := indexHash(); after != before {
+			t.Errorf("GET %s changed .git/index", route)
+		}
 	}
 }

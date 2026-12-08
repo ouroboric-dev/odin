@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -13,7 +14,9 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/graphserve"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -310,4 +313,135 @@ func TestTheStoreListsWhatDoctorChecks(t *testing.T) {
 		}
 	}
 	t.Logf("good %v; problems %v", good, problems)
+}
+
+// gitPackStore makes a repo in a temporary folder with graphs/midgard-toy committed in it, and a factory.yaml whose
+// graphs.dir is the repo's graphs folder. It gives the config, graphs.dir and the pack's folder.
+func gitPackStore(t *testing.T) (config, graphs, pack string) {
+	t.Helper()
+	repo := t.TempDir()
+	graphs = filepath.Join(repo, "graphs")
+	pack = filepath.Join(graphs, "midgard-toy")
+	if err := os.CopyFS(pack, os.DirFS(filepath.Join(realmsDir(t), "midgard-toy"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "--", "graphs"}, {"commit", "-q", "-m", "pack"}} {
+		if _, err := git.Run(context.Background(), repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := filepath.Join(t.TempDir(), "script.yaml")
+	if err := os.WriteFile(s, []byte("steps: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := "roles:\n  planner: { agent: scripted, model: none, script: " + s + " }\n  implementer: { agent: scripted, model: none, script: " + s + " }\n" +
+		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\n" +
+		"realms:\n  dir: " + realmsDir(t) + "\ngraphs:\n  dir: " + graphs + "\n"
+	return writeFile(t, "factory.yaml", withJournal(t, body)), graphs, pack
+}
+
+// openView asks a running command for the view of the pack it was named with.
+func openView(t *testing.T, address string) *schema.GraphView {
+	t.Helper()
+	res, err := http.Get(address + "api/view?pack=@open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("api/view?pack=@open = %d: %s", res.StatusCode, body)
+	}
+	var v schema.GraphView
+	if err := json.Unmarshal(body, &v); err != nil {
+		t.Fatal(err)
+	}
+	return &v
+}
+
+// Spec §3.5: the page shows a pack a run would refuse, and the machine part says so. The command must not refuse it
+// first: a change that is not committed, named by folder and by name.
+func TestGraphServesAPackWithAChangeNotCommitted(t *testing.T) {
+	t.Parallel()
+	config, _, pack := gitPackStore(t)
+	p := filepath.Join(pack, "prompts", "design.md")
+	text, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, append([]byte("A line nobody committed.\n\n"), text...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, loadErr := realm.Load(pack)
+	if loadErr == nil {
+		t.Fatal("realm.Load accepts the changed pack; the test needs it refused")
+	}
+	for name, ref := range map[string]string{"a folder": pack, "a name": "midgard-toy"} {
+		address, stop := graphServing(t, "graph", "--config", config, ref)
+		v := openView(t, address)
+		if !v.Verdict.Contract.OK || v.Verdict.Machine == nil || v.Verdict.Machine.OK || v.Verdict.Machine.Refusal != loadErr.Error() {
+			t.Errorf("%s: verdict = %+v, machine %+v; want contract ok and the refusal %q", name, v.Verdict, v.Verdict.Machine, loadErr)
+		}
+		if code, printed := stop(); code != ExitDone {
+			t.Errorf("%s: exit %d: %s", name, code, printed)
+		}
+	}
+}
+
+// A pack folder in a repo with nothing committed is shown too.
+func TestGraphServesAPackNothingOfWhichIsCommitted(t *testing.T) {
+	t.Parallel()
+	config, _, _ := gitPackStore(t)
+	repo := t.TempDir()
+	pack := filepath.Join(repo, "midgard-toy")
+	if err := os.CopyFS(pack, os.DirFS(filepath.Join(realmsDir(t), "midgard-toy"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Run(context.Background(), repo, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	_, loadErr := realm.Load(pack)
+	if loadErr == nil {
+		t.Fatal("realm.Load accepts a pack with nothing committed; the test needs it refused")
+	}
+	address, stop := graphServing(t, "graph", "--config", config, pack)
+	v := openView(t, address)
+	if !v.Verdict.Contract.OK || v.Verdict.Machine == nil || v.Verdict.Machine.OK || v.Verdict.Machine.Refusal != loadErr.Error() {
+		t.Errorf("verdict = %+v, machine %+v; want contract ok and the refusal %q", v.Verdict, v.Verdict.Machine, loadErr)
+	}
+	if code, printed := stop(); code != ExitDone {
+		t.Errorf("exit %d: %s", code, printed)
+	}
+}
+
+// Ruling 22: an entry of graphs.dir that is a link is never opened by name. The server would answer for it, so the
+// command refuses and serves nothing.
+func TestGraphRefusesALinkedEntryOfGraphsDirByName(t *testing.T) {
+	t.Parallel()
+	config, graphs, pack := gitPackStore(t)
+	if err := os.Symlink(pack, filepath.Join(graphs, "linked-pack")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := ygg(t, "graph", "--config", config, "linked-pack")
+	if code != ExitRefused || !strings.Contains(errOut, "link") || strings.Contains(out, "http://") {
+		t.Errorf("exit %d, out %q, err %q; want ExitRefused, a word on the link and no address", code, out, errOut)
+	}
+}
+
+// A folder named by path may be a link: the operator chose it, and the machine part says a run refuses it.
+func TestGraphServesALinkedFolderNamedByPath(t *testing.T) {
+	t.Parallel()
+	config, _, pack := gitPackStore(t)
+	link := filepath.Join(t.TempDir(), "linked-pack")
+	if err := os.Symlink(pack, link); err != nil {
+		t.Fatal(err)
+	}
+	address, stop := graphServing(t, "graph", "--config", config, link)
+	v := openView(t, address)
+	if !v.Verdict.Contract.OK || v.Verdict.Machine == nil || v.Verdict.Machine.OK {
+		t.Errorf("verdict = %+v, machine %+v; want contract ok and machine refused", v.Verdict, v.Verdict.Machine)
+	}
+	if code, printed := stop(); code != ExitDone {
+		t.Errorf("exit %d: %s", code, printed)
+	}
 }

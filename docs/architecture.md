@@ -703,7 +703,7 @@ The editor has three parts:
   every server.
 - The page is a set of files embedded in the server. It calls the server's two `api` routes and nothing else.
 
-`ygg graph` (`internal/cli/graph.go`) starts the server. It reads and writes nothing.
+`ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing.
 
 ## Depends on
 
