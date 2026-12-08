@@ -268,8 +268,8 @@ func (l *loopSteps) keepCheck(attempt int, v run.CheckView) {
 // that came through the output channel (sessionWithOutput: asked for once more when it does not validate, and
 // kept); one that is not valid after that is an agent failure, which the loop counts as an answer it can't use.
 // The reviewer is told what it reported before and how the checks of this attempt ended, all of which passed:
-// reviewers run only then. Whatever it changed in the leaf, an ignored file too, is a hard stop at
-// policy-violation.
+// reviewers run only then, and then every one of them does, whatever a reviewer before it found (spec §9.5).
+// Whatever it changed in the leaf, an ignored file too, is a hard stop at policy-violation.
 func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, open []gungnir.Finding, _ []string) (schema.Review, error) {
 	r, n := l.r, l.n
 	l.asked = reviewer
