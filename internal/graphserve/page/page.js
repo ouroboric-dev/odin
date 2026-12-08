@@ -6,11 +6,13 @@
 // The areas of the page, by id:
 //
 //   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack; #realm
-//                 is the realm preview, with #realm-line beside it, and #realm-empty when it holds no realm; #file-toggle opens and closes the file; #mode sets light, dark or system
+//                 is the realm preview, with #realm-line beside it, and #realm-empty when it holds no realm; #file-toggle opens and closes the file; #legend-toggle opens and closes the legend; #mode sets light, dark or system
 //   #realm-notice what a picked realm changes, under the top bar: showNotice(view) fills it, and it is empty with no realm
 //   #packs        the list of the store's packs, one button for each in #pack-list
 //   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale
 //   #map          the map of the open pack: drawMap(view) fills it, and it scrolls both ways
+//   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
+//                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it
 //   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives
 //   #verdict      the two parts of the verdict, or the error of a pack that gives no view
 //   #file         the side panel, with two texts of which it shows one: #show-graph and #show-prompt choose
@@ -53,6 +55,7 @@ var state = {
 
 var NAMED = '@open';            // the name of the pack the command named by folder
 var MODE_KEY = 'ygg-graph-mode'; // where the mode a person chose is kept
+var LEGEND_KEY = 'ygg-graph-legend'; // where the page keeps that the legend is open (absent when it is closed)
 var NO_STORE = { cache: 'no-store' };
 
 // ---- Small tools
@@ -152,6 +155,31 @@ function showPanel(panel, toggle, open) {
 }
 
 function togglePanel(panel, toggle) { showPanel(panel, toggle, panel.hidden); }
+
+// ---- The legend (spec §3.6): a panel over a corner of the map, with a toggle of its own
+
+// savedLegend says whether the page kept the legend open. It starts closed.
+function savedLegend() {
+  try {
+    return localStorage.getItem(LEGEND_KEY) === 'open';
+  } catch (e) {
+    return false; // the browser keeps nothing: the legend starts closed
+  }
+}
+
+// setLegend opens or closes the legend, and its toggle says which. With keep, the page keeps the choice as it keeps
+// the mode.
+function setLegend(open, keep) {
+  byId('legend').hidden = !open;
+  byId('legend-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (!keep) return;
+  try {
+    if (open) localStorage.setItem(LEGEND_KEY, 'open');
+    else localStorage.removeItem(LEGEND_KEY);
+  } catch (e) {
+    // the browser keeps nothing: the choice lasts until the page is loaded again
+  }
+}
 
 // chooseText shows one of the side panel's two texts, the graph file or the prompt opened last, and the two buttons
 // say which.
@@ -550,6 +578,60 @@ function drawArrow(map, arrow, arrows, labels) {
   labels.append(label);
   map.labels.push({ ground: ground, line: words, arrow: arrow, pad: LABEL_PAD, narrow: 0,
     spots: function (w) { return arrowSpots(arrow, w); } });
+}
+
+// ---- The legend's samples
+//
+// A sample is a small <svg> drawn with the classes the map draws its look with, so that the rules of page.css that
+// style the map style it: a change of a look of the map changes the sample. It is for the eye only: the name and the
+// sentence next to it carry the meaning, so a screen reader skips it.
+
+var SAMPLE_W = 56; // the room of a sample
+var SAMPLE_H = 28;
+
+// sampleOf draws the sample of a look: a look YggPick.about gives a box, "line", "line back" or "line implied" for an
+// arrow, or "picked".
+function sampleOf(look) {
+  var svg = draw('svg', 'sample'), shape;
+  svg.setAttribute('width', SAMPLE_W);
+  svg.setAttribute('height', SAMPLE_H);
+  svg.setAttribute('viewBox', '0 0 ' + SAMPLE_W + ' ' + SAMPLE_H);
+  svg.setAttribute('aria-hidden', 'true');
+  if (look.indexOf('line') === 0) {
+    var path = draw('polyline', look.replace('line', 'arrow')), head = draw('path', 'head');
+    var end = SAMPLE_W - 2, mid = SAMPLE_H / 2;
+    path.setAttribute('points', [2, mid, end - HEAD, mid].join(','));
+    head.setAttribute('d', 'M' + (end - HEAD) + ',' + (mid - 3.5) + ' L' + end + ',' + mid + ' L' + (end - HEAD) + ',' + (mid + 3.5) + ' Z');
+    svg.append(path, head);
+    return svg;
+  }
+  var group = draw('g', 'node ' + look);
+  if (look === 'gate') {
+    shape = draw('polygon', 'shape');
+    var cx = SAMPLE_W / 2, cy = SAMPLE_H / 2, half = SAMPLE_H / 2 - 2;
+    shape.setAttribute('points', [cx, cy - half, cx + half, cy, cx, cy + half, cx - half, cy].join(' '));
+  } else if (look.indexOf('frame') === 0) {
+    shape = rect('shape', { x: 2, y: 2, w: SAMPLE_W - 4, h: SAMPLE_H - 4 }, 6);
+  } else {
+    shape = rect('shape', { x: 2, y: 5, w: SAMPLE_W - 4, h: SAMPLE_H - 10 }, 4);
+  }
+  group.append(shape);
+  svg.append(group);
+  return svg;
+}
+
+// showLegend fills the legend from the entries YggPick.legend gives: for each, the sample and the name, and under
+// them the sentence, when there is one.
+function showLegend(store) {
+  var list = byId('legend-list');
+  list.replaceChildren();
+  YggPick.legend(store).forEach(function (entry) {
+    var item = make('div', 'entry'), term = make('dt'), name = make('span', 'entry-name', entry.name);
+    term.append(sampleOf(entry.look), name);
+    item.append(term);
+    if (entry.about) item.append(make('dd', 'caption', entry.about));
+    list.append(item);
+  });
 }
 
 // ---- Where a label goes
@@ -1001,6 +1083,15 @@ function listen() {
     togglePanel(byId('file'), byId('file-toggle'));
     reveal(); // a file that opens shows the lines of what is picked
   });
+  byId('legend-toggle').addEventListener('click', function () { setLegend(byId('legend').hidden, true); });
+  // Escape in the legend closes it and gives the focus back to its toggle. The legend is no dialog: nothing traps the
+  // focus, and the map stays in use. The key stops here, so it does not also clear the pick.
+  byId('legend').addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    setLegend(false, true);
+    byId('legend-toggle').focus();
+  });
   byId('show-graph').addEventListener('click', function () {
     chooseText(false);
     reveal(); // and so does the graph file, when it comes back in place of a prompt
@@ -1058,6 +1149,8 @@ async function start() {
     viewed = showAnswer(first);
   }
   showStore(store);
+  showLegend(state.store);
+  setLegend(savedLegend(), false);
   showPanel(byId('packs'), byId('packs-toggle'), !viewed || !byId('store-error').hidden);
 }
 

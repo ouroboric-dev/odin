@@ -644,3 +644,13 @@ console.log(JSON.stringify(YggPick.realmNotice(view, store)));`, layout, pick, h
 		t.Errorf("the notice of software with helheim-go is %s, want the realm helheim-go and the loop implement with %v", out, want)
 	}
 }
+
+// The legend has an entry for every look a box of the map can have and for every kind of arrow (spec §3.6, criterion
+// 15): testdata/pick/legend.js lays out every view, asks pick.js for the look of every box, and fails on a look that
+// YggPick.legend does not name. The sentence of a node kind is the store's, whole. It runs where node is installed.
+func TestLegendHoldsEveryLook(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), rowsStore(t)
+	args := append([]string{layout, pick, store}, viewFiles(t)...)
+	checked(t, node, "testdata/pick/legend.js", args...)
+}

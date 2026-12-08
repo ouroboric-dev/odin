@@ -908,3 +908,73 @@ func TestPageFieldsAndTexts(t *testing.T) {
 			var title = draw('title'); title.textContent = what.says; byId('lines').querySelectorAll('input'); group.setAttribute('role', 'button');`, frame))
 	})
 }
+
+// The legend (spec §3.6) is a panel the top bar's toggle opens: the toggle says its state, the panel has a name and a
+// list, and it starts closed. Its samples are drawn with the classes of the map, so every look of the legend has a
+// rule in page.css that styles it, and page.css has no rule that draws a sample on its own.
+func TestPageHoldsTheLegend(t *testing.T) {
+	tags, err := scanHTML(pageHTML(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]htmlTag{}
+	for _, tag := range tags {
+		byID[tag.attrs["id"]] = tag
+	}
+	if got := byID["legend-toggle"]; got.name != "button" || got.attrs["type"] != "button" || got.attrs["aria-expanded"] != "false" || got.attrs["aria-controls"] != "legend" {
+		t.Errorf(`the legend's toggle is %v, want a <button type="button" id="legend-toggle"> with aria-expanded="false" and aria-controls="legend"`, got)
+	}
+	if !regexp.MustCompile(`<button[^>]*id="legend-toggle"[^>]*>Legend</button>`).MatchString(pageHTML(t)) {
+		t.Error("the legend's toggle does not say Legend")
+	}
+	panel := byID["legend"]
+	if _, hidden := panel.attrs["hidden"]; panel.name == "" || !hidden {
+		t.Errorf("the legend is %v, want an element #legend that starts closed (hidden)", panel)
+	}
+	if title := byID[panel.attrs["aria-labelledby"]]; panel.attrs["aria-labelledby"] == "" || title.name != "h2" {
+		t.Errorf("the legend's name is %q, want the id of a heading in the page", panel.attrs["aria-labelledby"])
+	}
+	if list := byID["legend-list"]; list.name != "dl" {
+		t.Errorf("the legend's list is %v, want a <dl id=\"legend-list\">", list)
+	}
+
+	// The samples: a look of the legend is drawn with the classes the map draws it with, and page.css has a rule for
+	// each of them. A sample has no rule of its own that sets a shape's stroke or fill.
+	js, pick, css := string(read(t, "page.js")), string(read(t, "pick.js")), cssText(t, "page.css")
+	for _, want := range []string{"draw('g', 'node ' + look)", "look.replace('line', 'arrow')", "draw('path', 'head')", "setAttribute('aria-hidden', 'true')", "'aria-expanded'"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("page.js has no %s: the legend's samples are drawn as the map draws its shapes", want)
+		}
+	}
+	_, rest, ok := strings.Cut(pick, "\n  function legend(store) {")
+	body, _, closed := strings.Cut(rest, "\n  }\n")
+	if !ok || !closed {
+		t.Fatal("pick.js has no function legend(store)")
+	}
+	looks := regexp.MustCompile(`look: "([^"]+)"`).FindAllStringSubmatch(body, -1)
+	if len(looks) == 0 {
+		t.Fatal("legend(store) gives no look")
+	}
+	for _, m := range looks {
+		var classes []string
+		if strings.HasPrefix(m[1], "line") {
+			classes = append(strings.Fields(strings.Replace(m[1], "line", "arrow", 1)), "head")
+		} else {
+			classes = append(strings.Fields(m[1]), "node", "shape")
+		}
+		for _, class := range classes {
+			if class != "box" && !strings.Contains(css, "."+class) {
+				t.Errorf("the legend's look %q is drawn with the class %s, which page.css has no rule for", m[1], class)
+			}
+		}
+	}
+	for _, r := range mustCSS(t, "page.css", css) {
+		if strings.Contains(r.sel, ".sample") {
+			for _, d := range r.decls {
+				if d.prop == "stroke" || d.prop == "fill" || d.prop == "stroke-width" || d.prop == "stroke-dasharray" {
+					t.Errorf("page.css: %s sets %s: a sample is styled by the map's rules, not by its own", r, d.prop)
+				}
+			}
+		}
+	}
+}

@@ -11,6 +11,7 @@
 //   YggPick.rows(found, view, store)      ->  the rows of the fields, each a row as below
 //   YggPick.realmNotice(view, store)      ->  null, or { realm, loops, words }, as below
 //   YggPick.realmWords(store)             ->  { line, empty }, as below
+//   YggPick.legend(store)                 ->  the entries of the legend, each { look, name, about }, as below
 //
 // The index
 //
@@ -65,6 +66,16 @@
 // the store lacks), says is the name of the loop's button for a screen reader, and words is the number of the checks
 // and their names, or "no checks". realmWords is what the page says beside the picker: line says what the preview is
 // for, and empty says why the picker holds no realm, or is "" when it holds one (and with no store).
+//
+// The legend
+//
+// legend is the list of the legend's entries, in order, each { look, name, about }: look is what the page draws the
+// sample with, name is the word a person reads, about is one sentence. look is a look about gives a box ("box agent",
+// "box step", "gate", "frame", "frame dashed"), "line", "line back" or "line implied" for an arrow, and "picked" for
+// the mark of what is picked. A look that several kinds share has an entry for each kind that has a sentence of its
+// own in the store (the two dashed frames), and one entry for the step's box, whose kinds the sentence names. The
+// sentence of a node kind is the store's, "" with no words; the other sentences are the page's. A test asks that
+// every look and every kind of arrow has an entry.
 (function () {
   "use strict";
 
@@ -319,7 +330,37 @@
     };
   }
 
+  // ---- The legend: see the top of this file.
+
+  // The page's own words in the legend: the sentences of the step's box, of the three lines and of the mark. They
+  // are the page's, since they say how the page draws; the sentence of a node kind is the store's.
+  const STEP = "A step that Odin does itself, with no agent: exec, merge, pointer, publish, tasks, init or grade. The checks of a loop are such a box.";
+  const LINE = "An arrow from one node to another. Its words say what it is: reviews, over, deviation from, or the findings that go back to a loop's implementer.";
+  const BACK = "A dashed arrow: a way back. The work goes back to an earlier node (back to, reruns).";
+  const IMPLIED = "A dotted arrow: the contract gives it, and no line of the file writes it. Its words say \"(implied)\".";
+  const PICKED = "The edge of what is picked: a thick edge in the page's text colour. Its fields are under the map, and its lines are marked in the file.";
+
+  // legend gives the entries of the legend in order, each { look, name, about }. look is what the page draws the
+  // sample with: a look about gives a box, or line, line back, line implied, picked. name is what a person reads.
+  // The sentences of a node kind are those of store.about.kinds, and "" with no store or no words. One more look of
+  // the map is one more entry in this list.
+  function legend(store) {
+    return [
+      { look: "box agent", name: "agent", about: sentence(store, "kinds", "agent") },
+      { look: "box step", name: "step", about: STEP },
+      { look: "gate", name: "gate", about: sentence(store, "kinds", "gate") },
+      { look: "frame", name: "loop", about: sentence(store, "kinds", "loop") },
+      { look: "frame dashed", name: "foreach", about: sentence(store, "kinds", "foreach") },
+      { look: "frame dashed", name: "fanout", about: sentence(store, "kinds", "fanout") },
+      { look: "line", name: "arrow", about: LINE },
+      { look: "line back", name: "way back", about: BACK },
+      { look: "line implied", name: "implied arrow", about: IMPLIED },
+      { look: "picked", name: "picked", about: PICKED },
+    ];
+  }
+
   globalThis.YggPick = {
+    legend: legend,
     index: index,
     order: order,
     about: about,

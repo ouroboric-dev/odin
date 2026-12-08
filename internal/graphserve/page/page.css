@@ -98,7 +98,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 }
 #verdict:focus-visible { outline-offset: -2px; }
 
-/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the mode. */
+/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the legend's toggle, the mode. */
 
 .bar {
   display: flex;
@@ -156,7 +156,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   cursor: pointer;
 }
 .bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover { border-color: var(--text); --on: var(--bg); }
-.bar button[aria-pressed="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
+.bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
   --on: var(--text);
@@ -193,7 +193,9 @@ main {
   min-height: 0;
   overflow: auto;
 }
-#map { flex: 1 1 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; }
+/* The map's area holds the map and, over its top left corner, the legend. It takes the place the map took. */
+.map-area { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); }
+#map { flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; }
 #fields, #verdict {
   flex: none;
   overflow: auto;
@@ -212,7 +214,8 @@ main {
 #verdict:empty { padding: 0; border: 0; }
 
 /* With no map, the line that says so takes one line's room, and the verdict under it takes the rest. */
-main[data-map="none"] #map { flex: none; min-height: 0; }
+main[data-map="none"] .map-area, main[data-map="none"] #map { flex: none; min-height: 0; }
+main[data-map="none"] #legend { display: none; }
 main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 
 /* The list of packs. One button for each pack: its name, its version, and its error when the store lists one. */
@@ -475,6 +478,34 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   stroke-width: 4px;
   stroke-dasharray: none;
 }
+
+/* The legend: a panel over the map's top left corner, in the area under the map's controls, which sit above it at the
+   right, so it covers none of them. It is in the map's area, so it keeps inside it whether the file is open or not,
+   and it scrolls inside itself when it is taller than the area. It is on the page's ground, as the map is, so a
+   sample is seen on what the map's shape is seen on. Its edge is --muted, as a control's is. Each entry is a sample
+   and a name, and under them the sentence. A sample has the classes of the map and so the map's rules: nothing here
+   draws a shape. */
+#legend {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: min(320px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+}
+#legend h2 { margin-bottom: 8px; }
+#legend dl { display: grid; gap: 12px; }
+#legend dt { display: flex; align-items: center; gap: 12px; font-weight: var(--weight-ui-strong); }
+#legend dd { margin: 4px 0 0 68px; } /* under the name: the sample's room and the gap */
+.sample { flex: none; }
+.sample .node { cursor: default; }
+#legend :focus-visible { outline-offset: -2px; }
 
 /* Nothing on the page moves by itself. This holds it for what comes: a person who asked for less motion gets none. */
 @media (prefers-reduced-motion: reduce) {

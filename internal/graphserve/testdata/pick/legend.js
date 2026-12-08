@@ -1,0 +1,116 @@
+// The checker of the graph editor's legend: that it has an entry for every look a box of the map can have and for
+// every kind of arrow. It loads layout.js and pick.js as a page does, as plain scripts with no browser, lays out every
+// view it is given, and asks YggPick.about for the look of every box. It prints one line for each broken rule and
+// exits 1 when there is one; with none it prints one line that starts with "ok".
+//
+//   node legend.js LAYOUT.JS PICK.JS STORE.JSON VIEW.JSON...
+//
+// The rules
+//
+// - The looks the boxes of the views have are found by running YggLayout.layout and YggPick.about, and the looks of
+//   the arrows from the layout: an implied arrow is "line implied", a back_to or a reruns is "line back", every other
+//   is "line". There are boxes of the five looks of the map and arrows of the three.
+// - YggPick.legend(store) is a list of entries { look, name, about }, three texts each, with a name. It has an entry
+//   for every look a box has, for every look an arrow has, and one for "picked", the mark of what is picked.
+// - The entry of a node kind that has its own sentence in the store (agent, gate, loop, foreach and fanout) is
+//   named by the kind and says the store's sentence of that kind, word for word.
+// - With no store, a store with no about, and a store with an about that has no kinds, the legend has the same
+//   entries, and the sentence of a node kind is "". Nothing is thrown.
+// - Every name is of one entry only, and the legend does not change the store.
+"use strict";
+
+const fs = require("fs");
+const vm = require("vm");
+
+const broken = [];
+function fail(rule) {
+  broken.push(rule);
+}
+
+const [layoutPath, pickPath, storePath, ...viewPaths] = process.argv.slice(2);
+if (!storePath || viewPaths.length === 0) {
+  console.error("usage: node legend.js LAYOUT.JS PICK.JS STORE.JSON VIEW.JSON...");
+  process.exit(2);
+}
+vm.runInThisContext(fs.readFileSync(layoutPath, "utf8"));
+vm.runInThisContext(fs.readFileSync(pickPath, "utf8"));
+const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
+const storeBefore = JSON.stringify(store);
+
+const BACK = ["back_to", "reruns"];
+const boxLooks = new Set(), arrowLooks = new Set(), kinds = new Set();
+for (const path of viewPaths) {
+  const view = JSON.parse(fs.readFileSync(path, "utf8"));
+  const plan = globalThis.YggLayout.layout(view);
+  const found = globalThis.YggPick.index(view);
+  for (const box of plan.boxes) {
+    kinds.add(box.kind);
+    const what = globalThis.YggPick.about(box, found.get(box.id), view, store.realms);
+    boxLooks.add(what.look);
+  }
+  for (const arrow of plan.arrows) {
+    arrowLooks.add(arrow.implied ? "line implied" : BACK.includes(arrow.kind) ? "line back" : "line");
+  }
+}
+for (const look of ["box agent", "box step", "gate", "frame", "frame dashed"]) {
+  if (!boxLooks.has(look)) fail("no box of the views has the look " + JSON.stringify(look) + ": the views do not cover the map");
+}
+for (const look of ["line", "line back", "line implied"]) {
+  if (!arrowLooks.has(look)) fail("no arrow of the views has the look " + JSON.stringify(look) + ": the views do not cover the map");
+}
+
+const got = globalThis.YggPick.legend(store);
+if (!Array.isArray(got)) {
+  console.log("legend gives " + JSON.stringify(got) + ", want a list of entries");
+  process.exit(1);
+}
+got.forEach((entry, i) => {
+  for (const key of ["look", "name", "about"]) {
+    if (typeof entry[key] !== "string") fail("entry " + i + " has " + key + " " + JSON.stringify(entry[key]) + ", want a text");
+  }
+  if (!entry.name) fail("entry " + i + " (" + entry.look + ") has no name");
+});
+const looks = new Set(got.map((entry) => entry.look));
+for (const look of [...boxLooks, ...arrowLooks, "picked"]) {
+  if (!looks.has(look)) fail("the legend has no entry for the look " + JSON.stringify(look));
+}
+const names = got.map((entry) => entry.name);
+if (new Set(names).size !== names.length) fail("two entries have the same name: " + names.join(", "));
+
+for (const kind of ["agent", "gate", "loop", "foreach", "fanout"]) {
+  const entry = got.find((e) => e.name === kind);
+  const want = store.about && store.about.kinds && store.about.kinds[kind];
+  if (!entry) fail("the legend has no entry named " + kind);
+  else if (!want) fail("the store of the check has no sentence for " + kind);
+  else if (entry.about !== want) fail("the entry " + kind + " says " + JSON.stringify(entry.about) + ", want the store's " + JSON.stringify(want));
+}
+for (const entry of got) {
+  if (entry.look.startsWith("line") || entry.look === "picked" || entry.look === "box step") {
+    if (entry.about === "") fail("the entry " + entry.name + " has no sentence of its own: the page's words are written in pick.js");
+  }
+}
+
+for (const [label, without] of [["no store", null], ["a store with no about", {}], ["an about with no kinds", { about: {} }]]) {
+  let bare;
+  try {
+    bare = globalThis.YggPick.legend(without);
+  } catch (e) {
+    fail("legend throws with " + label + ": " + e);
+    continue;
+  }
+  if (JSON.stringify(bare.map((e) => [e.look, e.name])) !== JSON.stringify(got.map((e) => [e.look, e.name]))) {
+    fail("with " + label + " the legend has other entries than with a store");
+  }
+  for (const entry of bare) {
+    if (["agent", "gate", "loop", "foreach", "fanout"].includes(entry.name) && entry.about !== "") {
+      fail("with " + label + " the entry " + entry.name + " says " + JSON.stringify(entry.about) + ", want none");
+    }
+  }
+}
+if (JSON.stringify(store) !== storeBefore) fail("legend changed the store");
+
+if (broken.length > 0) {
+  console.log(broken.slice(0, 40).join("\n"));
+  process.exit(1);
+}
+console.log("ok: " + got.length + " entries cover " + boxLooks.size + " looks of boxes and " + arrowLooks.size + " of arrows");

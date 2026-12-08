@@ -23,6 +23,7 @@
   <select id="realm" aria-describedby="realm-help"><option value="">None</option></select>
   <p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p>
   <button type="button" id="file-toggle" aria-pressed="false" aria-controls="file">File</button>
+  <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
   <div class="mode" id="mode" role="radiogroup" aria-label="Mode">
     <label><input type="radio" name="mode" value="light"><span>Light</span></label>
     <label><input type="radio" name="mode" value="dark"><span>Dark</span></label>
@@ -44,7 +45,13 @@
       <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
       <button type="button" id="zoom-fit" aria-label="Fit the map to its area">Fit</button>
     </div>
-    <section id="map" aria-label="Map"></section>
+    <div class="map-area">
+      <section id="map" aria-label="Map"></section>
+      <aside id="legend" aria-labelledby="legend-title" tabindex="0" hidden>
+        <h2 id="legend-title">Legend</h2>
+        <dl id="legend-list"></dl>
+      </aside>
+    </div>
     <template id="map-start"><svg class="map-svg" role="group"></svg></template>
     <section id="fields" aria-label="Fields of what is picked" hidden></section>
     <section id="verdict" aria-label="Verdict" aria-live="polite"></section>
