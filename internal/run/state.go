@@ -183,6 +183,11 @@ type LoopRecord struct {
 	// Base is the leaf's commit when the loop started, before its first attempt: the task's diff starts there.
 	// A state written before this field has none, and the loop records the leaf's commit when it next runs.
 	Base string `json:"base,omitempty"`
+	// Commits is, for each attempt whose work was committed, the commit it left in the leaf. With the attempt each
+	// reviewer last looked at (State.Looked) it gives the commit each reviewer last looked at: a later look is shown
+	// what changed since (spec §4.6). A state written before this field has none, and so has a leaf the run does not
+	// track; a reviewer's look is then shown as a first look.
+	Commits map[int]string `json:"commits,omitempty"`
 	// Checks are how the checks of the ladder ended the last time they ran, in attempt ChecksAttempt, read from their
 	// typed results: the check_results of the sessions after them. They are kept here, so a resumed session is told
 	// what it was told before the stop.

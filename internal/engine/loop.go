@@ -140,6 +140,14 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 	if ev.Commit, err = checkpoint(ctx, r, n, attempt); err != nil {
 		return schema.Implement{}, failCheckpoint(r, ev, err)
 	}
+	if ev.Commit != "" {
+		// Kept with the attempt, and saved with the loop's state at its next boundary: a reviewer's later look
+		// starts at the commit of the attempt it last looked at.
+		if l.rec.Commits == nil {
+			l.rec.Commits = map[int]string{}
+		}
+		l.rec.Commits[attempt] = ev.Commit
+	}
 	ev.Name, ev.Result = gungnir.EventNodeFinished, res.Summary
 	if err := r.Log(ev); err != nil {
 		return schema.Implement{}, err
@@ -338,7 +346,7 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 	}
 	extra := map[string]string{schema.SourceOpenFindings: findings, schema.SourceCheckResults: checks}
 	if slices.Contains(sessionInputs(n, &rv), schema.SourceChange) {
-		change, err := reviewChange(ctx, r, n, l.rec.Base, attempt)
+		change, err := reviewChange(ctx, r, n, l.rec, lookOf(l.rec, reviewer, attempt), attempt)
 		if err != nil {
 			return schema.Review{}, err
 		}

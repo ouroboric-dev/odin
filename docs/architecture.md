@@ -480,6 +480,22 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that does not fit is left out whole and named, and later files that fit are shown. A binary file (a NUL byte) is
   named, not shown. A diff that cannot be computed gives one line and a `loop_attempt` line `change not computed:`;
   the review goes on. Scratch reviewers outside the loop do not get it.
+- Shows a reviewer's later look what changed since its last look (change review-loop, spec §4.6). The loop's
+  record keeps the commit that each attempt left in the leaf (`LoopRecord.Commits`, `commits` in `run.json`). With
+  the attempt each reviewer last looked at (`looked`), it gives the commit each reviewer last looked at (`lookOf`).
+  On a later look the `change` input holds, after the task's whole change and under the heading "Since your last
+  look", the diff from that commit to the leaf's commit, with the attempt and both commits named. A first look has
+  no such part, whichever attempt it is at. Where no file changed since, the part says so.
+  - The two parts share the one cap of 200 KB: the part since the last look is filled first, and the whole change
+    has what is left and says so where it leaves a file out.
+  - A diff since the last look that cannot be computed gives one line under the heading and a `loop_attempt` line
+    `change since the last look not computed:`; the review goes on.
+  - A rejection at a loop that gave up and a refusal that reopens a loop keep the record, so the next look is a
+    later look. After a rejection at `check-unavailable` the reviewers look at the same attempt: one that had not
+    looked at it reads what changed since the attempt it last looked at, as it would have before the stop.
+  - A rejection at a gate after the loop and `ygg retry` start the record again, so each reviewer's next look is
+    a first look. That holds too when the new record keeps the findings a person overruled. So is a look where the
+    record has no commit for the attempt: a state written before the commits were kept.
 - Takes a person's gate decisions as data (spec §7.2, change typed-boundaries, `internal/engine/decisions.go`).
   `ygg approve RUN GATE --decisions FILE` and `ygg reject RUN GATE --decisions FILE` read a `ygg.decisions/v1` file
   (a regular file, never a symbolic link, at most 64 KiB, no key twice in one object): decisions under ids the operator chooses and keeps across
