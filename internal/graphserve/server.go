@@ -80,6 +80,7 @@ func (s *Server) Handler(port int) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		// A web page elsewhere can point a name of its own at this address: only this server's names are answered.
 		if r.Host != hosts[0] && r.Host != hosts[1] {
 			http.Error(w, "not a name of this server", http.StatusForbidden)
@@ -166,7 +167,6 @@ func (s *Server) servePage(w http.ResponseWriter, host string) {
 		"; connect-src http://"+host+"/g/"+s.key+"/api/; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
-	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Write(page)
 }
 
@@ -208,20 +208,15 @@ func (s *Server) serveView(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, errors.New("name one pack, and at most one realm"))
 		return
 	}
-	st, err := Store(s.cfg)
+	dir, code, err := s.packDir(names[0])
 	if err != nil {
-		fail(w, http.StatusInternalServerError, err)
-		return
-	}
-	dir, err := s.packDir(st, names[0])
-	if err != nil {
-		fail(w, http.StatusNotFound, err)
+		fail(w, code, err)
 		return
 	}
 	var preview *realm.Realm
 	if len(previews) == 1 && previews[0] != "" {
-		if preview, err = s.previewRealm(st, previews[0]); err != nil {
-			fail(w, http.StatusNotFound, err)
+		if preview, code, err = s.previewRealm(previews[0]); err != nil {
+			fail(w, code, err)
 			return
 		}
 	}
@@ -236,48 +231,78 @@ func (s *Server) serveView(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// packDir is the folder of the pack called name: the open folder for @open, else that of the store's entry of that
-// name, listed again for this request, with an error or without. The request's value is only compared with the names
-// of the entries, never joined to a path: an entry's name is its folder's own name, as Store sets it. A pack the store
-// lists with an error (a changed tracked file, a pack.yaml that does not load) is still one a person opens: View decides.
-func (s *Server) packDir(st *schema.GraphStore, name string) (string, error) {
+// packDir is the folder of the pack called name, and the status of the error when there is none. @open is the open
+// folder, which the operator named, and lists nothing. Any other name is compared with the names of the store's
+// packs, listed again for this request, with an error or without: a pack the store lists with an error (a changed
+// tracked file, a pack.yaml that does not load) is still one a person opens, and View decides. The folder is the
+// entry's dir, else graphs.dir joined with the entry's own name, which Store takes from the folder's entry: the
+// request's value is never joined to a path. That folder must be a real folder of graphs.dir: a link is not followed
+// (it could lead out), and is refused in the words the store lists for it.
+func (s *Server) packDir(name string) (string, int, error) {
 	if name == openName {
 		if s.open == "" {
-			return "", errors.New("no pack was opened by folder")
+			return "", http.StatusNotFound, errors.New("no pack was opened by folder")
 		}
-		return s.open, nil
+		return s.open, 0, nil
 	}
-	for _, p := range st.Packs {
+	if s.cfg.Graphs == nil {
+		return "", http.StatusNotFound, fmt.Errorf("the store has no pack called %q", name)
+	}
+	packs, err := listPacks(s.cfg.Graphs.Dir)
+	if err != nil {
+		return "", http.StatusInternalServerError, err
+	}
+	for _, p := range packs {
 		if p.Name != name {
 			continue
 		}
-		if p.Dir != "" {
-			return p.Dir, nil
+		dir := p.Dir
+		if dir == "" {
+			dir = filepath.Join(s.cfg.Graphs.Dir, p.Name)
 		}
-		return filepath.Join(st.GraphsDir, p.Name), nil
+		info, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return "", http.StatusNotFound, err
+		case err != nil:
+			return "", http.StatusUnprocessableEntity, err
+		case info.Mode()&fs.ModeSymlink != 0:
+			if p.Error != "" {
+				return "", http.StatusUnprocessableEntity, errors.New(p.Error)
+			}
+			return "", http.StatusUnprocessableEntity, fmt.Errorf("%s is a symlink; a link could lead out of graphs.dir", dir)
+		case !info.IsDir():
+			return "", http.StatusUnprocessableEntity, fmt.Errorf("%s is not a folder", dir)
+		}
+		return dir, 0, nil
 	}
-	return "", fmt.Errorf("the store has no pack called %q", name)
+	return "", http.StatusNotFound, fmt.Errorf("the store has no pack called %q", name)
 }
 
-// previewRealm loads the realm the store lists under name, as Store lists it: the folder of realms.dir that holds it.
-func (s *Server) previewRealm(st *schema.GraphStore, name string) (*realm.Realm, error) {
-	listed := false
-	for _, r := range st.Realms {
-		listed = listed || r.Name == name
+// previewRealm loads the realm the store lists under name: realms.dir joined with the entry's own name, which is its
+// folder's name (listRealms keeps only a realm of its folder's name). A realm that loads under another name by now is 404.
+func (s *Server) previewRealm(name string) (*realm.Realm, int, error) {
+	if s.cfg.Realms == nil {
+		return nil, http.StatusNotFound, fmt.Errorf("the store has no realm called %q", name)
 	}
-	if !listed || s.cfg.Realms == nil {
-		return nil, fmt.Errorf("the store has no realm called %q", name)
-	}
-	entries, err := os.ReadDir(s.cfg.Realms.Dir)
+	realms, err := listRealms(s.cfg.Realms.Dir)
 	if err != nil {
-		return nil, err
+		return nil, http.StatusInternalServerError, err
 	}
-	for _, e := range entries {
-		if e.Name() == name { // the folder's own name, from the listing
-			return realm.Load(filepath.Join(s.cfg.Realms.Dir, e.Name()))
+	for _, r := range realms {
+		if r.Name != name {
+			continue
 		}
+		loaded, err := realm.Load(filepath.Join(s.cfg.Realms.Dir, r.Name))
+		if err != nil {
+			return nil, http.StatusNotFound, err
+		}
+		if loaded.Name != r.Name {
+			return nil, http.StatusNotFound, fmt.Errorf("the store has no realm called %q", name)
+		}
+		return loaded, 0, nil
 	}
-	return nil, fmt.Errorf("the store has no realm called %q", name)
+	return nil, http.StatusNotFound, fmt.Errorf("the store has no realm called %q", name)
 }
 
 // Serve listens on 127.0.0.1, on port or on a free one for 0, tells ready the address of the page, which holds its key,
