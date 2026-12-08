@@ -44,8 +44,8 @@ used up), 5 done with tasks given up (unattended).
 `ygg retry <run-id> <task>` takes up again a task that a run gave up. The run must not be running; it may have ended
 (exit code 5), stopped, failed or paused. `<task>` is the task's id as `ygg status` prints it on a `blocked:` line. The
 task, and each task that is blocked only because of it, is to do again, and the run goes on: it builds those tasks in
-the plan's order and builds no done task again. `--reason` is one line for the task's implementer: why the task is
-taken up again and what to do this time. The task's loop has its attempts again, with no finding open, and starts from
+the plan's order and builds no done task again. `--reason` is one line for the task's implementer, which its
+reviewers read as the operator's ruling: why the task is taken up again and what to do this time. The task's loop has its attempts again, with no finding open, and starts from
 the leaf's `main`; what the given-up attempts did stays on `refs/ygg/<run>/blocked/<task>`. A run that had ended runs
 its nodes after the tasks again (the grade, the retrospective), and what they wrote before is kept in the run folder
 under `earlier/<n>/`. The command passes no stop: a run that waits at an approval point still waits there, and builds

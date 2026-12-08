@@ -198,8 +198,9 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		}
 		var esc *escalation
 		if errors.As(err, &esc) {
-			if blocksTasks(r, n) {
-				// Unattended: give the task up and go on with the tasks that don't depend on it (spec §7.3).
+			if blocksTasks(r, n) && !escalationStops(r) {
+				// Unattended: give the task up and go on with the tasks that don't depend on it (spec §7.3). A
+				// config that says escalation: stop keeps the task for a person, as the other modes do (§7.2).
 				if err := blockTask(ctx, r, nodes, n, "its loop gave up ("+esc.out.Reason+"): "+esc.out.Detail+"."); err != nil {
 					return Outcome{}, err
 				}

@@ -429,3 +429,105 @@ func TestARetryKeepsTheScoreOfTheEarlierGrade(t *testing.T) {
 		t.Error("a refused retry made a folder of earlier files")
 	}
 }
+
+// reviewedShape is the task shape with one reviewer, spec, in each task's loop.
+func reviewedShape(t *testing.T) string {
+	t.Helper()
+	shape := strings.Replace(taskShape, "      - { id: implement, kind: loop, realm: leaf, role: implementer, input: [rejection, refusal], output: ygg.implement/v1 }\n",
+		"      - { id: implement, kind: loop, realm: leaf, role: implementer, reviewers: [ { id: spec, role: reviewer, prompt: p.md, input: [task, change, open_findings, rejection], output: ygg.review/v1 } ], input: [rejection, refusal, open_findings], output: ygg.implement/v1 }\n", 1)
+	if shape == taskShape {
+		t.Fatal("the task shape has no loop line to give a reviewer")
+	}
+	return shape
+}
+
+// The reason of a retry is a person's ruling on the task (change given-up-tasks, §7.2 Decide and §7.3): the loop's
+// reviewers read it too, under the heading "The operator's ruling", so they do not hold against the work what the
+// person asked for.
+func TestARetrysReasonReachesTheReviewerOfTheTaskAsTheOperatorsRuling(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	plan := planOf(taskOf("p-T001", "repos/web", "M"))
+	// Three sessions write nothing, so the check fails and no reviewer looks. The fourth, after the retry, writes
+	// what the check wants, and the reviewer finds nothing.
+	script := "  p-t001-implement:\n" + strings.Repeat(idleStep, 3) +
+		"    - actions: [ { write: { path: web.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: wrote web.txt, output: '{\"summary\": \"wrote web.txt\"}' }\n" +
+		"  p-t001-implement-spec:\n    - result: { status: ok, summary: no findings, output: '{\"findings\": []}' }\n"
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: reviewedShape(t), script: withPlan(plan, "steps:\n"+script),
+		realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web implementer prompt.")}, leaves: map[string]string{"repos/web": "midgard-react"}})
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone || r.State.Features[0].Status != schema.TaskBlocked {
+		t.Fatalf("Advance() = %+v, %v, task 1 %s; want the run done with task 1 given up", out, err, r.State.Features[0].Status)
+	}
+	r = reopenForRetry(t, r)
+	const reason = "The realm's rule wins: the page is web.txt, whatever the task's text names."
+	if _, _, err := Retry(ctx, r, "p-T001", reason); err != nil {
+		t.Fatalf("Retry() = %v", err)
+	}
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone || r.State.Features[0].Status != schema.TaskDone {
+		t.Fatalf("Advance() after the retry = %+v, %v, task 1 %s; want the run done and the task built", out, err, r.State.Features[0].Status)
+	}
+	if p := promptOf(t, r, "p-t001-implement-4"); !strings.Contains(p, ownRejection+reason) {
+		t.Errorf("the implementer's prompt after the retry lacks the reason as its rejection:\n%s", p)
+	}
+	if p := promptOf(t, r, "p-t001-implement-spec-1"); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n") {
+		t.Errorf("the reviewer's prompt after the retry lacks the reason as the operator's ruling:\n%s", p)
+	}
+	if len(r.State.Reasons) != 0 || len(r.State.Rulings) != 0 {
+		t.Errorf("after the loop passed: reasons %v, rulings %v; want none", r.State.Reasons, r.State.Rulings)
+	}
+}
+
+// A retry does not pass the override of spec §7.2. A person who retries a task, and now wants to decide at a loop
+// that gave up, writes gates: { escalation: stop } before the retry: the task that gives up again is not given up a
+// second time. The run stops at its loop, with the task in hand, and takes an approval or a rejection there; ygg
+// retry refuses it, since the task is not blocked.
+func TestARetriedTaskThatGivesUpAgainStopsForAPersonWhenTheConfigSaysEscalationStop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	plan := planOf(taskOf("p-T001", "repos/web", "M"))
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: taskShape, script: withPlan(plan, "steps:\n  p-t001-implement:\n"+strings.Repeat(idleStep, 6)),
+		realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web implementer prompt.")}, leaves: map[string]string{"repos/web": "midgard-react"}})
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone || r.State.Features[0].Status != schema.TaskBlocked {
+		t.Fatalf("Advance() = %+v, %v, task 1 %s; want the run done with task 1 given up", out, err, r.State.Features[0].Status)
+	}
+	config := r.Setup.ConfigPath
+	body, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, append(body, escalationStop...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = reopenForRetry(t, r)
+	if _, _, err := Retry(ctx, r, "p-T001", "Try again."); err != nil {
+		t.Fatalf("Retry() = %v", err)
+	}
+	out, err := Advance(ctx, r)
+	if err != nil || out.Status != run.StatusStopped || out.Gate != "p-t001-implement" || r.State.PendingGate != gungnir.GateEscalation {
+		t.Fatalf("Advance() after the retry = %+v, %v, pending %s; want a stop at the escalation of task 1's loop", out, err, r.State.PendingGate)
+	}
+	if st := r.State.Features[0].Status; st != schema.TaskDoing {
+		t.Errorf("task 1 is %s, want it in hand: with the override a person decides, and no task is given up", st)
+	}
+	if loop := r.State.Loops["p-t001-implement"].State; loop.Attempt != 7 || loop.Limit != 6 {
+		t.Errorf("task 1's loop is at attempt %d of %d; want the three more attempts used, 4 to 6", loop.Attempt, loop.Limit)
+	}
+	web, _ := r.Leaf("repos/web")
+	ref := "refs/ygg/" + r.State.ID + "/blocked/p-t001"
+	if _, err := web.Git(ctx, "rev-parse", "--verify", "--quiet", ref+"-2"); err == nil {
+		t.Errorf("%s-2 exists: the task was given up a second time", ref)
+	}
+	if blocked := eventsNamed(t, r, gungnir.EventTaskBlocked); len(blocked) != 1 {
+		t.Errorf("task_blocked lines = %d, want the one of before the retry", len(blocked))
+	}
+	if !Approvable(r) || !Rejectable(r) {
+		t.Error("the stop takes both an approval and a rejection")
+	}
+	before := ledgerText(t, r)
+	if _, err := Retriable(r.State, "p-T001"); err == nil || !strings.Contains(err.Error(), "not blocked") {
+		t.Errorf("Retriable() = %v; want a refusal: the task is in hand at an approval point, not blocked", err)
+	}
+	if ledgerText(t, r) != before {
+		t.Error("the refusal wrote to the ledger")
+	}
+}

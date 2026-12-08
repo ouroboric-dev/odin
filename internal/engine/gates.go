@@ -332,6 +332,8 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 		rejection = s.Reasons[n.From] + rejection
 	case blockedStop(n, s.PendingGate):
 		rejection, err = rejectionText(r, d, blockedRetry, false)
+	case n.Kind == schema.KindLoop && s.PendingGate == gungnir.GateEscalation:
+		rejection, err = rejectionText(r, d, "", false) // the note, which is the ruling the loop's sessions read if it runs again
 	}
 	if err != nil {
 		return err
@@ -358,6 +360,12 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 		rec.State.Passed, rec.Escalation = true, nil
 		s.Summaries[n.ID] = fmt.Sprintf("accepted by the operator after %d attempt(s), with %d finding(s) open", attempts, len(rec.State.Book.Open()))
 		dropLoopReasons(s, n)
+		if rejection != "" {
+			// Change given-up-tasks, §7.2: the note is the operator's ruling on this work. It is kept for the loop's
+			// sessions, in case the loop runs again (a rejection at the task's gate, a refusal that returns to it),
+			// until the loop passes.
+			s.Rulings[n.ID] = rejection
+		}
 		s.Position++
 	case n.Kind == schema.KindPublish && s.PendingGate == gungnir.GateRealSecrets:
 		// The founder's rule (2026-10-24): the output a scan stopped is kept as Odin validated it, so its source runs
@@ -508,6 +516,9 @@ func runAgainFrom(r *run.Run, target string, rejected bool) error {
 		}
 		if m.Kind == schema.KindLoop {
 			delete(s.Loops, m.ID)
+			if m.ID != target {
+				delete(s.Rulings, m.ID) // the run goes back past the loop: a note kept of its work goes with the record
+			}
 		}
 		delete(s.Returns, m.ID) // a rejection is a fresh start: a refusal may go back again
 	}
