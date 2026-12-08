@@ -91,11 +91,12 @@ func TestARejectionAtTheTasksGateReachesEachReviewerAsTheOperatorsRuling(t *test
 }
 
 // The same for a rejection at a loop that gave up: the reason is the implementer's rejection, as before, and the
-// ruling of each reviewer, the one that had not looked yet too. The gate file says so.
+// ruling of each reviewer: every reviewer looks at an attempt that passed its checks (spec §9.5), so quality has
+// looked three times by then. The gate file says so.
 func TestARejectionOfALoopThatGaveUpReachesEachReviewerAsTheOperatorsRuling(t *testing.T) {
 	t.Parallel()
 	script := works(4) + reviews("build-spec", majorFinding, majorFinding, majorFinding, fixedFinding("build.txt:1 says it; check unit passed")) +
-		reviews("build-quality", "")
+		reviews("build-quality", "", "", "", "")
 	r := startWith(t, setup{mode: "key-points", pack: unitCheck, nodes: rulingLoop, script: script})
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateEscalation {
 		t.Fatalf("Advance() = %+v, %v, at %s; want a stop at the loop that gave up", out, err, r.State.PendingGate)
@@ -117,7 +118,7 @@ func TestARejectionOfALoopThatGaveUpReachesEachReviewerAsTheOperatorsRuling(t *t
 	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejection+reason) || strings.Contains(p, operatorsRuling) {
 		t.Errorf("the implementer's next attempt holds the reason other than as its rejection:\n%s", p)
 	}
-	for _, stem := range []string{"build-spec-4", "build-quality-1"} {
+	for _, stem := range []string{"build-spec-4", "build-quality-4"} {
 		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n") {
 			t.Errorf("%s lacks the operator's ruling:\n%s", stem, p)
 		}
@@ -132,7 +133,7 @@ func TestARejectionOfALoopThatGaveUpReachesEachReviewerAsTheOperatorsRuling(t *t
 // the note under it beside its rejection. The note is kept until the loop next passes, as a rejection's reason is.
 func TestAnApprovalsNoteAtALoopThatGaveUpReachesTheReviewersWhenTheLoopRunsAgain(t *testing.T) {
 	t.Parallel()
-	script := works(4) + reviews("build-spec", majorFinding, majorFinding, majorFinding, "") + reviews("build-quality", "")
+	script := works(4) + reviews("build-spec", majorFinding, majorFinding, majorFinding, "") + reviews("build-quality", "", "", "", "")
 	r := startWith(t, setup{mode: "step-by-step", pack: unitCheck, nodes: rulingLoop, script: script})
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateEscalation {
 		t.Fatalf("Advance() = %+v, %v, at %s; want a stop at the loop that gave up", out, err, r.State.PendingGate)
@@ -158,7 +159,7 @@ func TestAnApprovalsNoteAtALoopThatGaveUpReachesTheReviewersWhenTheLoopRunsAgain
 	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejection+reason+"\n\n"+operatorsRuling+rulingAccepted+said) {
 		t.Errorf("the implementer's new first attempt lacks the note as a ruling:\n%s", p)
 	}
-	for _, stem := range []string{"build-spec-4", "build-quality-1"} {
+	for _, stem := range []string{"build-spec-4", "build-quality-4"} {
 		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n\n"+rulingAccepted+said) {
 			t.Errorf("%s lacks the two rulings:\n%s", stem, p)
 		}
@@ -172,7 +173,7 @@ func TestAnApprovalsNoteAtALoopThatGaveUpReachesTheReviewersWhenTheLoopRunsAgain
 // as its own rejection: the ruling is the word on the work, not the answer to a reviewer that could not look.
 func TestAnApprovalWithNoNoteKeepsNoRuling(t *testing.T) {
 	t.Parallel()
-	script := works(3) + reviews("build-spec", majorFinding, majorFinding, majorFinding)
+	script := works(3) + reviews("build-spec", majorFinding, majorFinding, majorFinding) + reviews("build-quality", "", "", "")
 	r := startWith(t, setup{mode: "key-points", pack: unitCheck, nodes: rulingLoop, script: script})
 	if out, _ := Advance(context.Background(), r); out.Status != run.StatusStopped {
 		t.Fatalf("Advance() = %+v; want a stop", out)

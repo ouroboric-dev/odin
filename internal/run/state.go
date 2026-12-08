@@ -200,10 +200,14 @@ type CheckView struct {
 
 // Escalation is why a loop gave up (spec §7.3): see the Reason constants of Jormungandr. Reviewer is the reviewer
 // that could not answer, for reviewer-blocked and reviewer-unreadable: a person's rejection answers it (ruling R52).
+// Check and Service are the check that could not run and the service that did not answer, in the check's words,
+// for check-unavailable.
 type Escalation struct {
 	Reason   string `json:"reason"`
 	Detail   string `json:"detail"`
 	Reviewer string `json:"reviewer,omitempty"`
+	Check    string `json:"check,omitempty"`
+	Service  string `json:"service,omitempty"`
 }
 
 // Pause is why a run waits for the provider (spec §12).

@@ -60,7 +60,7 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
 	// the rest would go on; a linear graph has no rest, so the run stops here in every mode, and the
 	// ledger says "blocked" for unattended runs (Phase 4, decision 7). With the override escalation: stop an
 	// unattended run waits for a person as the other modes do, and the ledger says "stopped" (spec §7.2).
-	rec.Escalation = &run.Escalation{Reason: out.Reason, Detail: out.Detail}
+	rec.Escalation = &run.Escalation{Reason: out.Reason, Detail: out.Detail, Check: out.Check, Service: out.Service}
 	if out.Reason == jormungandr.ReasonReviewerBlocked || out.Reason == jormungandr.ReasonUnreadable {
 		rec.Escalation.Reviewer = steps.asked // the loop asks one reviewer until it answers or the loop escalates
 	}
@@ -150,6 +150,11 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 // passed, which settle disputes (ruling R23). A failing check always reports at least one finding. A check
 // that could not run, because the sandbox failed under it, is an error. How it ended is kept in the loop's
 // record, for the sessions after it.
+//
+// A check that failed only because a service of the sandbox did not answer (unanswered, spec §9.5) judged nothing:
+// its ledger line says so, and the outcome is the loop's Unavailable, with no finding and nothing kept for the
+// sessions. The loop asks for the check once more in the same attempt, and escalates as check-unavailable when the
+// service does not answer then either: it is the loop that counts, not this step.
 func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormungandr.CheckOutcome, error) {
 	r, n := l.r, l.n
 	rel := filepath.Join("logs", fmt.Sprintf("%s-%d-%s.log", n.ID, attempt, name))
@@ -201,8 +206,16 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	if res.TypedRun && res.TypedErr != nil {
 		ev.Note = firstLine("its typed result: " + res.TypedErr.Error())
 	}
+	service := unanswered(res)
+	if service != "" {
+		ev.Note = "a service did not answer: " + service + "; the check judged nothing: no finding, no attempt"
+	}
 	if err := r.Log(ev); err != nil {
 		return jormungandr.CheckOutcome{}, err
+	}
+	if service != "" {
+		l.forgetCheck(attempt, name) // an earlier run of the ladder in this attempt may have kept how it ended
+		return jormungandr.CheckOutcome{Check: name, Unavailable: service}, nil
 	}
 	out := jormungandr.CheckOutcome{Passed: res.Passed, Check: name, Failed: res.Failed(), PassedTests: res.PassedTests(),
 		Proof: fmt.Sprintf("check %s ran in attempt %d and passed (%s)", name, attempt, filepath.ToSlash(rel))}
@@ -255,13 +268,40 @@ func (l *loopSteps) keepCapture(ctx context.Context, plan *capturePlan, check st
 // rejected a reviewer's block) cuts the list at its rung, so no line of a later check from before survives a ladder
 // that may stop sooner. The ladder saves the record with each rung.
 func (l *loopSteps) keepCheck(attempt int, v run.CheckView) {
+	l.forgetCheck(attempt, v.Check)
+	l.rec.Checks = append(l.rec.Checks, v)
+}
+
+// forgetCheck drops what the record keeps of check name in attempt, and of the checks after it: the ladder stands
+// at that rung again. What an earlier attempt kept goes too.
+func (l *loopSteps) forgetCheck(attempt int, name string) {
 	if l.rec.ChecksAttempt != attempt {
 		l.rec.Checks, l.rec.ChecksAttempt = nil, attempt
 	}
-	if i := slices.IndexFunc(l.rec.Checks, func(c run.CheckView) bool { return c.Check == v.Check }); i >= 0 {
+	if i := slices.IndexFunc(l.rec.Checks, func(c run.CheckView) bool { return c.Check == name }); i >= 0 {
 		l.rec.Checks = l.rec.Checks[:i]
 	}
-	l.rec.Checks = append(l.rec.Checks, v)
+}
+
+// unanswered says which service did not answer, in the check's words, when res is a check that failed only for that
+// (spec §9.5): its typed result can be trusted, as it decoded and agrees with the exit code, and every failure it
+// lists is of the kind service (gungnir's ServiceUnavailable). It is "" for every other result. A check that passed,
+// one with a failure of another kind beside it, and one whose result is missing or contradicts its exit code are
+// judged as they always were: nothing passes, and nothing is left unjudged, on a result nobody can trust.
+func unanswered(res checks.Result) string {
+	if res.Passed || res.TypedErr != nil || res.Typed == nil || !res.Typed.ServiceUnavailable() {
+		return ""
+	}
+	var said []string
+	for _, f := range res.Typed.Failures {
+		if m := firstLine(f.Message); m != "" && !slices.Contains(said, m) {
+			said = append(said, m)
+		}
+	}
+	if len(said) == 0 {
+		return "a service of the sandbox (the check does not name it)"
+	}
+	return strings.Join(said, "; ")
 }
 
 // Review runs one read-only reviewer on the committed work and returns its report, a ygg.review/v1 document

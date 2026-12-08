@@ -138,7 +138,10 @@ func TestAFindingClosesOnlyWhenItsSourceConfirmsItWithProof(t *testing.T) {
     - result: { status: ok, report: [ ` + major + ` ] }
     - result: { status: ok, report: [ ` + major + ` ] }
     - result: { status: ok, report: [ { id: spec-1, source: spec, severity: major, location: "build.txt:1", claim: "now fixed", status: fixed, proof: "build.txt:1 says done twice; check unit passed" } ] }
-  build-quality: [ { result: { status: ok, report: [] } } ]
+  build-quality:
+    - result: { status: ok, report: [] }
+    - result: { status: ok, report: [] }
+    - result: { status: ok, report: [] }
 `
 	dir, config, realm := loopProject(t, script, "")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", realm, "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))

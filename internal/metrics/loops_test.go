@@ -50,6 +50,34 @@ func TestFirstPassRateAndAverageAttemptsCountEveryLoopThatEnded(t *testing.T) {
 	}
 }
 
+// Spec §7.3, §10.2: a loop that stopped because a check could not reach its service is one escalation, and not the
+// end of the loop: nothing judged the work. The loop ends where it ends after it, with the attempts it really used.
+func TestACheckWithNoServiceIsAnEscalationAndNotTheEndOfItsLoop(t *testing.T) {
+	down := func(node string, attempt int) gungnir.Event {
+		return gungnir.Event{Name: gungnir.EventEscalation, Node: node, Attempt: attempt, Result: "stopped",
+			Note: "check-unavailable: check integration could not run, twice in attempt " + string(rune('0'+attempt)) + ": postgres did not answer"}
+	}
+	f := newFake(t)
+	f.log(0, gungnir.Event{Name: gungnir.EventRunStarted})
+	f.log(1, starts("a-implement", 1))
+	f.log(2, down("a-implement", 1)) // sent back, and the work passes as it was
+	f.log(3, passed("a-implement", 1))
+	f.log(4, starts("b-implement", 1))
+	f.log(5, starts("b-implement", 2))
+	f.log(6, down("b-implement", 2)) // sent back; the check then fails the work, which passes in the third attempt
+	f.log(7, starts("b-implement", 3))
+	f.log(8, passed("b-implement", 3))
+	f.log(9, starts("c-implement", 1))
+	f.log(10, down("c-implement", 1)) // nobody sent it back: the loop has not ended
+	r := mustCollect(t, f.done())
+	if l := r.Loops; l.Finished != 2 || l.Passed != 2 || l.GaveUp != 0 || l.FirstPass != (Ratio{1, 2}) || !near(l.AvgAttempts, 2) {
+		t.Errorf("Loops = %+v; want 2 ended, 2 passed, none gave up, first pass 1/2, 2 attempts on average", l)
+	}
+	if i := r.Interventions; i.Escalations != 3 || len(i.Items) != 3 || i.Items[0] != (Item{"escalation", "a-implement", "check-unavailable: check integration could not run, twice in attempt 1: postgres did not answer"}) {
+		t.Errorf("Interventions = %+v; want the three escalations, each listed with its note", i)
+	}
+}
+
 // Spec §10.2: the reviewer veto rate. A veto is an attempt in which a reviewer raised a blocking finding;
 // a check that fails is not a reviewer's veto.
 func TestAReviewerVetoIsAnAttemptWhereAReviewerRaisedABlockingFinding(t *testing.T) {

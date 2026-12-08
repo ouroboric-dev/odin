@@ -314,7 +314,12 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	s := r.State
 	n := r.Nodes()[s.Position]
 	if n.Kind == schema.KindLoop && s.PendingGate == gungnir.GateEscalation {
-		if rec := s.Loops[n.ID]; rec == nil || rec.Escalation == nil || !approvableReason(rec.Escalation.Reason) {
+		rec := s.Loops[n.ID]
+		if rec != nil && rec.Escalation != nil && rec.Escalation.Reason == jormungandr.ReasonCheckUnavailable {
+			return fmt.Errorf("loop %s stopped because its check %s could not run, and a check that did not run has passed nothing; "+
+				"when the service answers again, reject the stop to run the checks again", n.ID, rec.Escalation.Check)
+		}
+		if rec == nil || rec.Escalation == nil || !approvableReason(rec.Escalation.Reason) {
 			return fmt.Errorf("loop %s stopped because a reviewer's answer can't be read, and an answer nobody can read is not an approval; "+
 				"fix the reviewer or its prompt, and then reject the stop to ask it again", n.ID)
 		}
@@ -420,7 +425,8 @@ func Rejectable(r *run.Run) bool {
 
 // approvableReason is true for the reasons a person can rule on: attempts that ran out, a dispute no check
 // settled, and an implementer or a reviewer that answered it could not do its work. A reviewer whose answer
-// can't be read is not one: nobody can approve on its behalf.
+// can't be read is not one: nobody can approve on its behalf. A check that could not reach its service is not one
+// either: it did not run, so it passed nothing (spec §7.3).
 func approvableReason(reason string) bool {
 	switch reason {
 	case jormungandr.ReasonExhausted, jormungandr.ReasonDisputed, jormungandr.ReasonBlocked, jormungandr.ReasonReviewerBlocked:
@@ -430,7 +436,8 @@ func approvableReason(reason string) bool {
 }
 
 // Approvable reports whether the pending stop takes an approval. A loop that gave up because a
-// reviewer's answer can't be read does not: that is not a decision a person can take for the reviewer.
+// reviewer's answer can't be read does not: that is not a decision a person can take for the reviewer. A loop
+// that stopped because a check could not run does not either.
 func Approvable(r *run.Run) bool {
 	s := r.State
 	if s.Pending == "" || s.Position >= len(r.Nodes()) {
@@ -448,9 +455,11 @@ func Approvable(r *run.Run) bool {
 // rendered as the rejection (rejectionText). At a gate it goes into the node the gate re-runs: Advance re-runs it with
 // the rejection in its prompt, then reaches the gate again; every loop from that node up to the gate starts over; and
 // the decisions and answers are the gate's, which every later stage reads. At a loop that gave up (spec §7.3) the
-// rejection goes to the loop's implementer, and the loop gets a full set of attempts again, with its findings. A hard
-// stop a node raised takes no rejection: approve it, or start a new run to drop the work. The ledger's gate_rejected
-// event carries d.
+// rejection goes to the loop's implementer, and the loop gets a full set of attempts again, with its findings. At a
+// loop that stopped because a check could not reach its service (check-unavailable) nothing was judged: the ladder
+// runs again on the same work, in the attempt it stands in, the loop gets no attempt it did not have, and the reason
+// goes to no session. A hard stop a node raised takes no rejection: approve it, or start a new run to drop the work.
+// The ledger's gate_rejected event carries d.
 func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) error {
 	if err := pending(r, gateID); err != nil {
 		return err
@@ -473,8 +482,10 @@ func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) 
 	}
 	if n.Kind == schema.KindLoop {
 		rec := s.Loops[n.ID]
-		s.Reasons[loopRejectionKey(n, rec.Escalation)] = reason
-		rec.State.Extend(loopConfig(n))
+		if rec.Escalation == nil || rec.Escalation.Reason != jormungandr.ReasonCheckUnavailable {
+			s.Reasons[loopRejectionKey(n, rec.Escalation)] = reason
+			rec.State.Extend(loopConfig(n))
+		}
 		rec.Escalation = nil
 	} else {
 		s.Reasons[n.Reruns] = reason
