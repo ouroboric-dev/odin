@@ -306,7 +306,12 @@ function showView(view) {
   }
   byId('fields').hidden = false;
   delete mainArea().dataset.map;
-  drawMap(view);
+  // A fault in the drawing is the page's own, not the document's: #map says so, and the verdict and the file stay.
+  try {
+    drawMap(view);
+  } catch (e) {
+    byId('map').replaceChildren(make('p', 'problem', 'The map could not be drawn. ' + (e && e.message ? e.message : e)));
+  }
 }
 
 // showError shows the text of an answer that is no view, in the verdict, as text. The list of packs stays in use.

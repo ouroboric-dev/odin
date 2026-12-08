@@ -187,6 +187,9 @@ main {
 #verdict { max-height: 40vh; }
 .hint { color: var(--muted); --on: var(--bg); }
 
+/* The notice of a map that could not be drawn: the map's ground is --bg, not the --surface of the list's notices. */
+#map .problem { color: var(--crit); --on: var(--bg); overflow-wrap: anywhere; }
+
 /* The verdict is said when it changes (aria-live), and a screen reader hears only an area that is on the page. So
    with no words the area stays, with no height and no line: it is never display: none. */
 #verdict:empty { padding: 0; border: 0; }

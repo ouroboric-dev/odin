@@ -276,11 +276,18 @@ var jsRefused = []struct {
 	{"a javascript: address", regexp.MustCompile(`(?i)javascript\s*:`)},
 }
 
+// The way out of a refusal that the one who meets it may not guess, said in the fault itself.
+var jsWayOut = map[string]string{
+	"an address set from the script": ": name what the page loads in page.html; for an arrow's head use the attribute marker-end with url(#id), not a use element with href",
+}
+
+// The name of an attribute is the first argument of setAttribute and the second of setAttributeNS, whose first is the
+// namespace: null, a text in quotes, or a name such as svgNS.
 var (
 	jsSetAttr = regexp.MustCompile(`setAttribute(NS)?`)
 	jsName    = `(?:'[a-zA-Z][a-zA-Z0-9:_-]*'|"[a-zA-Z][a-zA-Z0-9:_-]*")\s*,`
 	jsNamed   = regexp.MustCompile(`^\s*\(\s*` + jsName)
-	jsNamedNS = regexp.MustCompile(`^\s*\(\s*(?:null|'[^']*'|"[^"]*")\s*,\s*` + jsName)
+	jsNamedNS = regexp.MustCompile(`^\s*\(\s*(?:[a-zA-Z_$][a-zA-Z0-9_$.]*|'[^']*'|"[^"]*")\s*,\s*` + jsName)
 )
 
 // markupFaults says where a script could write text as markup or as code: what jsRefused lists, and an attribute whose
@@ -290,7 +297,7 @@ func markupFaults(js string) []string {
 	var faults []string
 	for _, r := range jsRefused {
 		if m := r.re.FindString(js); m != "" {
-			faults = append(faults, fmt.Sprintf("%s: %q", r.what, m))
+			faults = append(faults, fmt.Sprintf("%s: %q%s", r.what, m, jsWayOut[r.what]))
 		}
 	}
 	for _, at := range jsSetAttr.FindAllStringSubmatchIndex(js, -1) {
@@ -299,7 +306,8 @@ func markupFaults(js string) []string {
 			named = jsNamedNS
 		}
 		if !named.MatchString(js[at[1]:]) {
-			faults = append(faults, fmt.Sprintf("an attribute whose name is not written out: %.40q", js[at[0]:]))
+			faults = append(faults, fmt.Sprintf("an attribute whose name is not written out: %.40q: write the name as one text in quotes, as in "+
+				"setAttribute('x', value) or setAttributeNS(svgNS, 'x', value), and call the method by its own name", js[at[0]:]))
 			break
 		}
 	}
@@ -391,7 +399,12 @@ func TestPageWritesTextOnly(t *testing.T) {
 		"refuses setAttribute reached by its name":         {`el['setAttribute'](name, value);`, "an attribute whose name is not written out"},
 		"refuses setAttribute under another name":          {`var set = el.setAttribute; set.call(el, name, value);`, "an attribute whose name is not written out"},
 		"refuses an attribute set as a node":               {`var a = document.createAttribute(name); a.value = value; el.attributes.setNamedItem(a);`, "an attribute made as a node"},
+		"refuses an attribute of a named space by a value": {`el.setAttributeNS(svgNS, name, value);`, "an attribute whose name is not written out"},
+		"refuses a handler attribute of a named space":     {`el.setAttributeNS(svgNS, 'onclick', 'go()');`, "a handler set as an attribute"},
+		"refuses an address of a named space":              {`use.setAttributeNS(xlinkNS, 'xlink:href', '#head');`, "an address set from the script"},
+		"says how to write the name of an attribute":       {`el.setAttribute(name, value);`, "write the name as one text in quotes, as in setAttribute('x', value)"},
 		"refuses an address set as an attribute":           {`link.setAttribute('href', address);`, "an address set from the script"},
+		"says the way out of an address":                   {`use.setAttribute('href', '#head');`, "name what the page loads in page.html; for an arrow's head use the attribute marker-end with url(#id), not a use element with href"},
 		"refuses an address set as href":                   {`link.href = address;`, "an address set from the script"},
 		"refuses an address set as src":                    {`picture.src = 'a/logo/favicon.svg';`, "an address set from the script"},
 		"refuses a javascript: address":                    {`var address = 'javascript:go()';`, "a javascript: address"},
@@ -403,6 +416,8 @@ func TestPageWritesTextOnly(t *testing.T) {
 		expectFaults(t, markupFaults(`el.textContent = view.text; el.style.setProperty('width', w + 'px'); el.classList.add('open');
 			el.addEventListener('click', go); el.setAttribute('aria-pressed', 'true'); if (state.only === 1) { el.dataset.line = n; }
 			box.setAttribute("d", path); box.setAttributeNS(null, 'x', String(x)); box.setAttribute('aria-label', 'one of ' + n);
+			box.setAttributeNS(svgNS, 'y', v); box.setAttributeNS(space.svg, "width", w); box.setAttributeNS('http://www.w3.org/2000/svg', 'r', r);
+			line.setAttribute('marker-end', 'url(#head)');
 			if (link.href === here || picture.src == there) { state.once = true; state.only = 1; view.onMap = box; }`))
 	})
 	t.Run("accepts a handler set as a property, which the policy allows", func(t *testing.T) {
@@ -459,6 +474,10 @@ func TestPageHasItsAreas(t *testing.T) {
 		if !strings.Contains(js, fn) {
 			t.Errorf("page.js has no %s", fn)
 		}
+	}
+	// A map that cannot be drawn says so in #map, and is not taken for a document the page cannot read.
+	if !strings.Contains(js, "The map could not be drawn.") {
+		t.Error(`page.js does not say "The map could not be drawn." when drawMap throws`)
 	}
 	if strings.Contains(js, "import ") || strings.Contains(js, "export ") || strings.Contains(js, "require(") {
 		t.Error("page.js is a plain script: no import, export or require")
