@@ -710,7 +710,15 @@ The editor has three parts:
 - The server is `internal/graphserve`. It lists the packs, adds the machine part of the verdict from the checks a run
   makes before it starts (`internal/run/graphchecks.go`), and answers on `127.0.0.1` only, under a key that is new for
   every server.
-- The page is a set of files embedded in the server. It calls the server's two `api` routes and nothing else.
+- The page is a set of files embedded in the server. It calls the server's `api` routes and nothing else.
+
+The server has three `api` routes, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
+reasoning, images and inactivity `factory.yaml` sets for each) and the realms, with the contract's words (`about`);
+`api/view` gives the view of one pack; and `api/prompt?pack=&node=&realm=` gives the text of the prompt a run gives the
+session of one node, as `text/plain`. The route finds the file from the graph it parses, by the node's id or a
+reviewer's session key (`<loop id>-<reviewer id>`), never by joining a value of the request to a path. A loop with
+`realm: leaf` takes the implementer prompt of the realm named by `realm`. It reads a regular file only (a link or a
+folder is a 422, and nothing behind a link is read), inside the pack or the realm, of at most 1 MiB.
 
 `ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing.
 

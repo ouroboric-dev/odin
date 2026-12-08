@@ -14,7 +14,8 @@ import (
 )
 
 // Store lists what the operator of the graph editor can pick from (spec §3.3): the graph packs of graphs.dir, the
-// roles of factory.yaml and the realms of realms.dir. A section factory.yaml lacks gives an empty list, never a null.
+// roles of factory.yaml (each with the reasoning, images and inactivity it sets, and nothing it does not) and the
+// realms of realms.dir, and the words of the graph contract (schema.About). A section factory.yaml lacks gives an empty list, never a null.
 //
 // A folder of graphs.dir is a pack as `ygg doctor` takes it: it holds a pack.yaml. One that does not load, or that
 // holds another pack than its own name, is listed with its error; one that loads and holds no graph is a realm
@@ -25,6 +26,7 @@ func Store(cfg *schema.Factory) (*schema.GraphStore, error) {
 		Packs:  []schema.GraphStorePack{},
 		Roles:  []schema.GraphStoreRole{},
 		Realms: []schema.GraphStoreRealm{},
+		About:  schema.About(),
 	}
 	if cfg.Graphs != nil {
 		s.GraphsDir = cfg.Graphs.Dir
@@ -35,7 +37,8 @@ func Store(cfg *schema.Factory) (*schema.GraphStore, error) {
 		s.Packs = packs
 	}
 	for name, r := range cfg.Roles {
-		s.Roles = append(s.Roles, schema.GraphStoreRole{Name: name, Agent: r.Agent, Model: r.Model})
+		s.Roles = append(s.Roles, schema.GraphStoreRole{Name: name, Agent: r.Agent, Model: r.Model,
+			Reasoning: r.Reasoning, Images: r.Images, Inactivity: r.Inactivity})
 	}
 	slices.SortFunc(s.Roles, func(a, b schema.GraphStoreRole) int { return strings.Compare(a.Name, b.Name) })
 	if cfg.Realms != nil {

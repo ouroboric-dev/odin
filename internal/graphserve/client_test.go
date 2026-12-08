@@ -13,7 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
-// The second client uses only the routes of the spec: the address Serve tells, api/store and api/view. Every answer
+// The second client uses only the routes of the spec: the address Serve tells, api/store, api/view and api/prompt. Every answer
 // validates against its contract.
 func TestSecondClient(t *testing.T) {
 	cfg := storeConfig(t)
@@ -119,5 +119,13 @@ func TestSecondClient(t *testing.T) {
 	}
 	if code, _ := call("api/view?pack=nowhere"); code != http.StatusNotFound {
 		t.Errorf("view of a name the store lacks = %d, want 404", code)
+	}
+	// The prompt route answers a node with no prompt, and a pack the store lacks, in {"error": text}.
+	for _, route := range []string{"api/prompt?pack=alpha&node=say", "api/prompt?pack=nowhere&node=say"} {
+		code, b := call(route)
+		var e struct{ Error string }
+		if code != http.StatusNotFound || json.Unmarshal(b, &e) != nil || e.Error == "" {
+			t.Errorf("%s = %d: %s, want 404 with an error", route, code, b)
+		}
 	}
 }

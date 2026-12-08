@@ -30,7 +30,7 @@ type Options struct {
 	Open       string // the folder of a pack named by path, or empty
 }
 
-// Server serves the graph editor: its page, the page's files and two routes that read, all under a key that is new
+// Server serves the graph editor: its page, the page's files and three routes that read, all under a key that is new
 // for every server and that only the operator is told. Slice 1 has no route that writes.
 //
 // A request names a pack or a realm by a name the store lists, or the open folder as @open. The server finds the
@@ -108,6 +108,10 @@ func (s *Server) Handler(port int) http.Handler {
 		case rest == "api/view":
 			if allow(w, r, http.MethodGet) {
 				s.serveView(w, r)
+			}
+		case rest == "api/prompt":
+			if allow(w, r, http.MethodGet) {
+				s.servePrompt(w, r)
 			}
 		default:
 			http.NotFound(w, r)
