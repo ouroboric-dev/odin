@@ -1,0 +1,31 @@
+{
+  "pack": {"name": "gate-after-reviewer", "version": "0.1.0", "dir": "/packs/gate-after-reviewer", "design_input": false},
+  "text": "# A gate right after a reviewer. It names no node to run again, so Gungnir gives it the reviewer: two refs then\n# join the gate and the reviewer.\nname: gate-after-reviewer\nversion: 0.1.0\nschema: 2\nnodes:\n  - id: spec\n    kind: agent\n    role: planner\n    prompt: prompts/spec.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.spec/v1\n  - id: conformance\n    kind: agent\n    role: reviewer\n    prompt: prompts/conformance.md\n    scratch: true\n    reviews: spec\n    input: [spec, decisions, rejection]\n    output: ygg.conformance/v1\n  - id: spec-gate\n    kind: gate\n    gate: spec\n    deviation_from: conformance\n",
+  "nodes": [
+    {"id": "spec", "kind": "agent", "line": 7, "end_line": 13, "fields": [
+      {"key": "role", "value": "planner"},
+      {"key": "prompt", "value": "prompts/spec.md"},
+      {"key": "scratch", "value": true},
+      {"key": "input", "value": ["brief", "decisions", "rejection", "date"]},
+      {"key": "output", "value": "ygg.spec/v1"}]},
+    {"id": "conformance", "kind": "agent", "line": 14, "end_line": 21, "fields": [
+      {"key": "role", "value": "reviewer"},
+      {"key": "prompt", "value": "prompts/conformance.md"},
+      {"key": "scratch", "value": true},
+      {"key": "reviews", "value": "spec"},
+      {"key": "input", "value": ["spec", "decisions", "rejection"]},
+      {"key": "output", "value": "ygg.conformance/v1"}]},
+    {"id": "spec-gate", "kind": "gate", "line": 22, "end_line": 25,
+     "fields": [
+      {"key": "gate", "value": "spec"},
+      {"key": "deviation_from", "value": "conformance"}],
+     "implied": [{"key": "reruns", "value": "conformance"}]}
+  ],
+  "refs": [
+    {"from": "conformance", "to": "spec", "kind": "reviews"},
+    {"from": "conformance", "to": "spec", "kind": "input"},
+    {"from": "spec-gate", "to": "conformance", "kind": "reruns", "implied": true},
+    {"from": "spec-gate", "to": "conformance", "kind": "deviation_from"}
+  ],
+  "verdict": {"contract": {"ok": true}, "machine": {"ok": true}}
+}

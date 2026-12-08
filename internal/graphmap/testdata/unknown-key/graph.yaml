@@ -1,0 +1,17 @@
+# Broken in one way: the last node has a key the contract does not know. The node is a grade, which has no key
+# of its own: the contract's refusal lists the unknown keys of a node in no fixed order, and with one key to list
+# the words are the same every time.
+name: unknown-key
+version: 0.1.0
+schema: 2
+nodes:
+  - id: design
+    kind: agent
+    role: planner
+    prompt: prompts/design.md
+    scratch: true
+    input: [brief, date]
+    output: ygg.design/v1
+  - id: grade
+    kind: grade
+    colour: red
