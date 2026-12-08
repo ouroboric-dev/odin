@@ -8,7 +8,7 @@
 // Odin sets cfg.static to false, so the rules of what a prototype holds never run here: Gungnir's prototype check
 // owns those.
 // The function below is a copy of scripts/ygg-ui-measure.js of ouroboric-dev/ouroboric, from its line "(cfg) => {"
-// to its end, taken at commit 6279cefbd28cdc6a7dbe3859883b5c3b7c63adf1. It is changed only together with that
+// to its end, taken at commit f3dafd92de0ae6f32fffb57bf10361d9ffc2cbe2. It is changed only together with that
 // reference, never by hand here: rules_test.go pins its hash.
 (cfg) => {
   const findings = [];
@@ -54,7 +54,8 @@
             else if (drawn(k)) add('page-frame', [k], name(k) + ' is in main and outside its ds-page', '');
           }
         };
-        outside(main);
+        // A main that is itself the ds-page holds all its content: nothing of it is outside.
+        if (frames[0] !== main) outside(main);
       }
     }
     // The word budgets: a paragraph, and the whole of main with its headings and labels.

@@ -13,7 +13,7 @@ import (
 
 // referenceFunction is the SHA-256 of the reference's function text, from its line "(cfg) => {" to its end, at the
 // commit the header of rules.js names. A change of the rules changes the reference first, then the copy and this.
-const referenceFunction = "81ed8dadc77f826f9821c494e68e86a96cd5be6bc76e3e8df1e6ed99987977f5"
+const referenceFunction = "98c3986dede9be94c0acca167c0144516fe27ca9ff00d8c34b807109dfd16250"
 
 // functionText is the header of a rules file and its function: the text from the line "(cfg) => {" to the end.
 func functionText(t *testing.T, file []byte) (header, function []byte) {
