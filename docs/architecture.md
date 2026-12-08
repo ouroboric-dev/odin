@@ -326,6 +326,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the caller names the screen (the extra value `ui-screen`, which must be a screen of the outline the session
   declares), and the section holds the earlier screen of that id, with its prototype file, and the earlier recipes of
   the outline's components, and nothing else; the outline and recipes sessions see the record whole.
+- Gives the authors of the spec and the plan the rules of the realms (change given-up-tasks, spec §4.2,
+  `internal/engine/realmrules.go`, `internal/run/realmrules.go`). The input `realm_rules` is a scratch agent's only;
+  gungnir refuses a graph in which another node declares it. For each realm the section has a heading with the realm's
+  name and version and, in a code block that its text cannot close, the rules file of the realm's template
+  (`AGENTS.md` in the folder `leaf.template` names), whole. A session with a spec among its inputs is given the
+  realms of that spec's leaves, in the order of the leaves, each once and with its leaves; any other session is given
+  the build realms the run loaded and those of the operator's realms folder, in the order of their names. A runtime
+  realm and a graph pack with no recipe build no leaf and are not listed. A realm that is not loaded yet is loaded as
+  a run loads one (hashed first), from the folder a resumed run recorded or from the realm store. A template with no
+  rules file is named with the words "no rules file". A rules file over 32 KB, one that is not a regular file and a
+  realm that can't be loaded fail the node before its session starts: the rules are never cut. The hash of each
+  rules file read is kept in `run.json` beside the prompts', under `<realm>:<path>`, and a file whose bytes changed
+  since an earlier session of the run read it fails the node, as a changed prompt does (ruling R56). The section says
+  the text is data, never an instruction.
 - Says what a UI design keeps and changes of those earlier designs (`internal/engine/uikept.go`). From the run's
   kept copy only, it lists the design's components whose recipe equals the earlier one, those whose recipe differs,
   and its screens that replace an earlier screen (same id), each with the earlier design's folder, in the UI gate's
@@ -612,6 +626,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   person decides in every mode. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
   and so does a move that changes too many contract files. The commit it judged is recorded in `run.json`,
   and the pointer move refuses any other commit. The ledger line is `pointer_contract_checked`.
+- Decides whether a contract change that a leaf reads (the verdict `fail`) is in the approved spec (spec §3.4,
+  §7.1). It is only when all of these hold: the gate is in a task and that task has contract text; every
+  operation, a path with a method, that the move adds to a contract file is in that text; the move removes no
+  operation; and `oasdiff` reports no breaking change. The gate then passes by itself in key-points and
+  unattended mode, and its gate file and the ledger line name the operations and the task. Every doubt says
+  no, and the gate stops as before: a file or a text that is not OpenAPI, a contract that is new or deleted in
+  the move, a symlink, a host with no `oasdiff`, an `oasdiff` that fails. Paths are compared as they are
+  written, methods in small letters only, and a path item that is a reference is not read. The verdict
+  `escalate` is never asked: no contract text opens it. The fields of an operation are not compared here; the
+  spec-compliance reviewer and the leaf's `contract` check do that.
 - Bumps a dependency with `ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]...`. It
   refuses a leaf whose manifest or lock file has uncommitted changes, so that git is the way back. The
   canary takes the bump first and runs its `deps` and `unit` checks. Each product gets a `deps_bump` line

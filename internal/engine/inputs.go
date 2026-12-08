@@ -67,6 +67,8 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 			return "", missingInput(who, name)
 		}
 		return designInputBody(r)
+	case schema.SourceRealmRules:
+		return realmRulesBody(r, n, who)
 	case schema.SourceChange, schema.SourceOpenFindings, schema.SourceCheckResults:
 		v, ok := extra[name]
 		switch {
