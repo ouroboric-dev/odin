@@ -88,6 +88,8 @@ type State struct {
 	Reviewing       string                   `json:"reviewing,omitempty"`     // at the ui approval point: the node whose UI design waits there for review
 	Reasons         map[string]string        `json:"reasons,omitempty"`       // node id: rejection reason for its next attempt
 	Rulings         map[string]string        `json:"rulings,omitempty"`       // loop id: the note of an approval at its escalation, which its sessions read as the operator's ruling when it runs again
+	ReasonsGiven    map[string]int           `json:"reasons_given,omitempty"` // key of Reasons, for a loop's sessions: the loop's attempt before which the person gave the reason (change review-loop, §7.2); none for a node that is no loop, or in a state written before the field, and the reason then reads as it did
+	RulingsGiven    map[string]int           `json:"rulings_given,omitempty"` // loop id: the loop's attempt before which the person gave the note in Rulings; a later attempt reads either text as an earlier ruling
 	Summaries       map[string]string        `json:"summaries,omitempty"`     // node id: its last result
 	Waived          map[string]bool          `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
 	Judged          map[string]string        `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
@@ -204,10 +206,14 @@ type CheckView struct {
 
 // Escalation is why a loop gave up (spec §7.3): see the Reason constants of Jormungandr. Reviewer is the reviewer
 // that could not answer, for reviewer-blocked and reviewer-unreadable: a person's rejection answers it (ruling R52).
+// Check and Service are the check that could not run and the service that did not answer, in the check's words,
+// for check-unavailable.
 type Escalation struct {
 	Reason   string `json:"reason"`
 	Detail   string `json:"detail"`
 	Reviewer string `json:"reviewer,omitempty"`
+	Check    string `json:"check,omitempty"`
+	Service  string `json:"service,omitempty"`
 }
 
 // Pause is why a run waits for the provider (spec §12).
@@ -331,6 +337,12 @@ func LoadState(dir string) (*State, error) {
 	}
 	if s.Rulings == nil {
 		s.Rulings = map[string]string{}
+	}
+	if s.ReasonsGiven == nil {
+		s.ReasonsGiven = map[string]int{}
+	}
+	if s.RulingsGiven == nil {
+		s.RulingsGiven = map[string]int{}
 	}
 	if s.Summaries == nil {
 		s.Summaries = map[string]string{}

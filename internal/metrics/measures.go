@@ -64,6 +64,10 @@ type Interventions struct {
 	Items          []Item `json:"items"`
 }
 
+// checkUnavailable is the escalation reason of a check that could not reach a service (jormungandr's
+// ReasonCheckUnavailable), as the engine writes it at the start of the escalation line's note.
+const checkUnavailable = "check-unavailable"
+
 // Total is every intervention.
 func (i Interventions) Total() int { return i.Rejections + i.NotedApprovals + i.Escalations }
 
@@ -129,7 +133,12 @@ func (r *Run) measure(state *record, events []gungnir.Event) error {
 				why = e.Result
 			}
 			r.Interventions.Items = append(r.Interventions.Items, Item{"escalation", e.Node, why})
-			end(e.Node, e.Attempt, false)
+			// A check that could not reach its service judged nothing (spec §7.3): the stop is one escalation, and
+			// not the end of the loop. The loop ends where it ends after it, in the attempt it really used, so a
+			// service that was down costs the work no first pass and no attempt.
+			if !strings.HasPrefix(e.Note, checkUnavailable+": ") {
+				end(e.Node, e.Attempt, false)
+			}
 		case gungnir.EventGateRejected:
 			r.Interventions.Rejections++
 			r.Interventions.Items = append(r.Interventions.Items, Item{"rejection", e.Node, e.Note})

@@ -148,3 +148,21 @@ func TestTheGateFileSaysSoWhenTheRecordDoesNotHoldASourcesLastLook(t *testing.T)
 		}
 	}
 }
+
+// A check whose service did not answer judged nothing (spec §9.5), so no reviewer looked at that attempt: the file of
+// such a stop names them too. It offers no approval, so it has no sentence about one.
+func TestTheGateFileOfACheckWithNoServiceNamesTheReviewersThatDidNotLook(t *testing.T) {
+	t.Parallel()
+	check, _ := serviceCheck(t, "unit", "grep -q done build.txt", 2)
+	r, _ := startTyped(t, check, reviewLoop, builtOnce)
+	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || r.State.Loops["build"].Escalation.Reason != jormungandr.ReasonCheckUnavailable {
+		t.Fatalf("Advance() = %+v, %v; want a stop for a check with no service", out, err)
+	}
+	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
+	if want := "## Reviewers that have not looked at attempt 1\n\n- spec, which has looked at no attempt\n"; !strings.Contains(string(gate), want) {
+		t.Errorf("the gate file lacks %q:\n%s", want, gate)
+	}
+	if strings.Contains(string(gate), "After an approval") || strings.Contains(string(gate), "not looked at since") {
+		t.Errorf("the gate file speaks of an approval, or of findings, and it has neither:\n%s", gate)
+	}
+}

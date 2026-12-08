@@ -50,6 +50,9 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
 		if over := Overruled(&rec.State); len(over) > 0 {
 			s.Summaries[n.ID] += fmt.Sprintf(" and %d overruled (ygg status lists them with both sides)", len(over))
 		}
+		if over := ByPerson(&rec.State); len(over) > 0 {
+			s.Summaries[n.ID] += fmt.Sprintf(" and %d a person overruled (ygg status lists them with the reason)", len(over))
+		}
 		return r.Log(gungnir.Event{Name: gungnir.EventLoopAttempt, Node: n.ID, Attempt: out.Attempts, Result: "passed"})
 	case jormungandr.Capped:
 		return &hardStop{gate: gungnir.GateBudgetCap, err: out.Cap}
@@ -60,7 +63,7 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
 	// the rest would go on; a linear graph has no rest, so the run stops here in every mode, and the
 	// ledger says "blocked" for unattended runs (Phase 4, decision 7). With the override escalation: stop an
 	// unattended run waits for a person as the other modes do, and the ledger says "stopped" (spec §7.2).
-	rec.Escalation = &run.Escalation{Reason: out.Reason, Detail: out.Detail}
+	rec.Escalation = &run.Escalation{Reason: out.Reason, Detail: out.Detail, Check: out.Check, Service: out.Service}
 	if out.Reason == jormungandr.ReasonReviewerBlocked || out.Reason == jormungandr.ReasonUnreadable {
 		rec.Escalation.Reviewer = steps.asked // the loop asks one reviewer until it answers or the loop escalates
 	}
@@ -150,6 +153,11 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 // passed, which settle disputes (ruling R23). A failing check always reports at least one finding. A check
 // that could not run, because the sandbox failed under it, is an error. How it ended is kept in the loop's
 // record, for the sessions after it.
+//
+// A check that failed only because a service of the sandbox did not answer (unanswered, spec §9.5) judged nothing:
+// its ledger line says so, and the outcome is the loop's Unavailable, with no finding and nothing kept for the
+// sessions. The loop asks for the check once more in the same attempt, and escalates as check-unavailable when the
+// service does not answer then either: it is the loop that counts, not this step.
 func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormungandr.CheckOutcome, error) {
 	r, n := l.r, l.n
 	rel := filepath.Join("logs", fmt.Sprintf("%s-%d-%s.log", n.ID, attempt, name))
@@ -201,8 +209,16 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	if res.TypedRun && res.TypedErr != nil {
 		ev.Note = firstLine("its typed result: " + res.TypedErr.Error())
 	}
+	service := unanswered(res)
+	if service != "" {
+		ev.Note = "a service did not answer: " + service + "; the check judged nothing: no finding, no attempt"
+	}
 	if err := r.Log(ev); err != nil {
 		return jormungandr.CheckOutcome{}, err
+	}
+	if service != "" {
+		l.forgetCheck(attempt, name) // an earlier run of the ladder in this attempt may have kept how it ended
+		return jormungandr.CheckOutcome{Check: name, Unavailable: service}, nil
 	}
 	out := jormungandr.CheckOutcome{Passed: res.Passed, Check: name, Failed: res.Failed(), PassedTests: res.PassedTests(),
 		Proof: fmt.Sprintf("check %s ran in attempt %d and passed (%s)", name, attempt, filepath.ToSlash(rel))}
@@ -254,19 +270,47 @@ func (l *loopSteps) keepCapture(ctx context.Context, plan *capturePlan, check st
 // again, and a check run again in the same attempt (a ladder resumed after a stop, or run again after a person
 // rejected a reviewer's block) cuts the list at its rung, so no line of a later check from before survives a ladder
 // that may stop sooner. It also keeps the attempt as the last one the check ran in (CheckRan), which a later attempt
-// that does not reach the check leaves as it is. The ladder saves the record with each rung.
+// that does not reach the check leaves as it is; so does a check whose service did not answer, which judged nothing.
+// The ladder saves the record with each rung.
 func (l *loopSteps) keepCheck(attempt int, v run.CheckView) {
-	if l.rec.ChecksAttempt != attempt {
-		l.rec.Checks, l.rec.ChecksAttempt = nil, attempt
-	}
-	if i := slices.IndexFunc(l.rec.Checks, func(c run.CheckView) bool { return c.Check == v.Check }); i >= 0 {
-		l.rec.Checks = l.rec.Checks[:i]
-	}
+	l.forgetCheck(attempt, v.Check)
 	l.rec.Checks = append(l.rec.Checks, v)
 	if l.rec.CheckRan == nil {
 		l.rec.CheckRan = map[string]int{}
 	}
 	l.rec.CheckRan[v.Check] = attempt
+}
+
+// forgetCheck drops what the record keeps of check name in attempt, and of the checks after it: the ladder stands
+// at that rung again. What an earlier attempt kept goes too.
+func (l *loopSteps) forgetCheck(attempt int, name string) {
+	if l.rec.ChecksAttempt != attempt {
+		l.rec.Checks, l.rec.ChecksAttempt = nil, attempt
+	}
+	if i := slices.IndexFunc(l.rec.Checks, func(c run.CheckView) bool { return c.Check == name }); i >= 0 {
+		l.rec.Checks = l.rec.Checks[:i]
+	}
+}
+
+// unanswered says which service did not answer, in the check's words, when res is a check that failed only for that
+// (spec §9.5): its typed result can be trusted, as it decoded and agrees with the exit code, and every failure it
+// lists is of the kind service (gungnir's ServiceUnavailable). It is "" for every other result. A check that passed,
+// one with a failure of another kind beside it, and one whose result is missing or contradicts its exit code are
+// judged as they always were: nothing passes, and nothing is left unjudged, on a result nobody can trust.
+func unanswered(res checks.Result) string {
+	if res.Passed || res.TypedErr != nil || res.Typed == nil || !res.Typed.ServiceUnavailable() {
+		return ""
+	}
+	var said []string
+	for _, f := range res.Typed.Failures {
+		if m := firstLine(f.Message); m != "" && !slices.Contains(said, m) {
+			said = append(said, m)
+		}
+	}
+	if len(said) == 0 {
+		return "a service of the sandbox (the check does not name it)"
+	}
+	return strings.Join(said, "; ")
 }
 
 // Review runs one read-only reviewer on the committed work and returns its report, a ygg.review/v1 document
@@ -338,9 +382,12 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 // its sessions read (the note of an approval at its escalation).
 func dropLoopReasons(s *run.State, n schema.Node) {
 	delete(s.Reasons, n.ID)
+	delete(s.ReasonsGiven, n.ID)
 	delete(s.Rulings, n.ID)
+	delete(s.RulingsGiven, n.ID)
 	for _, rv := range n.Reviewers {
 		delete(s.Reasons, n.SessionKey(rv))
+		delete(s.ReasonsGiven, n.SessionKey(rv))
 	}
 }
 
@@ -365,7 +412,11 @@ func (l *loopSteps) Record(attempt int, changes []jormungandr.Change) error {
 			ev.Name, ev.FindingReopens = gungnir.EventFindingReopened, c.Reopens
 		case jormungandr.Overruled:
 			ev.Name, ev.FindingAttempts, ev.FindingReopens = gungnir.EventFindingOverruled, c.Attempts, c.Reopens
-			ev.Note = firstLine("overruled by check " + c.Check + ": " + ev.Note)
+			if c.ByPerson {
+				ev.Note = firstLine("overruled by a person: " + ev.Note)
+			} else {
+				ev.Note = firstLine("overruled by check " + c.Check + ": " + ev.Note)
+			}
 		}
 		if err := l.r.Log(ev); err != nil {
 			return err
@@ -374,11 +425,21 @@ func (l *loopSteps) Record(attempt int, changes []jormungandr.Change) error {
 	return nil
 }
 
-// Overruled lists the findings of a loop that a dispute overruled, for a person to audit.
+// Overruled lists the findings of a loop that a dispute overruled, for a person to audit: the implementer's word,
+// backed by one check. Those a person overruled are apart (ByPerson).
 func Overruled(st *jormungandr.State) []jormungandr.Record {
+	return overruled(st, false)
+}
+
+// ByPerson lists the findings of a loop that a person overruled with a reason, at a rejection (spec §4.6).
+func ByPerson(st *jormungandr.State) []jormungandr.Record {
+	return overruled(st, true)
+}
+
+func overruled(st *jormungandr.State, byPerson bool) []jormungandr.Record {
 	var out []jormungandr.Record
 	for _, rec := range st.Book.All() {
-		if rec.Status == gungnir.FindingOverruled {
+		if rec.Status == gungnir.FindingOverruled && rec.OverruledByPerson == byPerson {
 			out = append(out, rec)
 		}
 	}

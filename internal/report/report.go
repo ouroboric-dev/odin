@@ -1,5 +1,6 @@
 // Package report renders the run report of spec §10.3 as Markdown: the tasks the run gave up first (spec §7.3),
-// the metrics, the interventions, and the findings a dispute overruled with both sides (B-115).
+// the metrics, the interventions, the findings a dispute overruled with both sides (B-115), and apart from them the
+// findings a person overruled, with the reason (spec §4.6).
 package report
 
 import (
@@ -74,6 +75,19 @@ func Write(w io.Writer, m *metrics.Run, st *run.State) error {
 			}
 			fmt.Fprintf(&b, "### %s in %s\n\n%s, from %s, at %s. Settled by the check %s.\n\nReviewer's claim:\n\n%s\n\nImplementer's evidence:\n\n%s\n\n",
 				inline(o.ID), inline(id), inline(string(o.Severity)), inline(o.Source), inline(o.Location), code(o.OverruledBy), quote(o.Claim), quote(o.Proof))
+		}
+	}
+
+	// Apart from those (spec §4.6): what a person overruled at a rejection, where no check backs the ruling.
+	byPerson := false
+	for _, id := range slices.Sorted(maps.Keys(st.Loops)) {
+		for _, o := range slices.SortedFunc(slices.Values(engine.ByPerson(&st.Loops[id].State)), func(a, b jormungandr.Record) int { return cmp.Compare(a.ID, b.ID) }) {
+			if !byPerson {
+				b.WriteString("## Findings a person overruled\n\nEach is a person's ruling, given with a rejection. No check backs it: the reason is all there is.\n\n")
+				byPerson = true
+			}
+			fmt.Fprintf(&b, "### %s in %s\n\n%s, from %s, at %s.\n\nReviewer's claim:\n\n%s\n\nThe person's reason:\n\n%s\n\n",
+				inline(o.ID), inline(id), inline(string(o.Severity)), inline(o.Source), inline(o.Location), quote(o.Claim), quote(o.Proof))
 		}
 	}
 	_, err := io.WriteString(w, b.String())
