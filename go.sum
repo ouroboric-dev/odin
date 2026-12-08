@@ -8,8 +8,8 @@ github.com/ouroboric-dev/gungnir v0.0.0-20261207235725-19f92818f7c5 h1:f7pSq5dLP
 github.com/ouroboric-dev/gungnir v0.0.0-20261207235725-19f92818f7c5/go.mod h1:z3F30cYdzuB/d9bBWqOrVqoJxgFpFySAOdZToIBNxRI=
 github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2 h1:N+KyZSn7w75ba7faDJPqT3tPD1Z3yGdHaW+L129J12g=
 github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2/go.mod h1:wGR2yR184wSq86n1p4tPv/nqgq3O8+JLw7b5Rw6+BPo=
-github.com/ouroboric-dev/jormungandr v0.0.0-20261027202059-5b660a92390b h1:eGgIZXs9nPTWrnZAAN8FPTWNUm4+8wU6sq2yHeQb0J4=
-github.com/ouroboric-dev/jormungandr v0.0.0-20261027202059-5b660a92390b/go.mod h1:Dyj2SfS2A7TwZBPFrKSqhckz/pTheTTclvAXLd5JAPY=
+github.com/ouroboric-dev/jormungandr v0.0.0-20261208203657-dd7ebc5b046d h1:NIgvYsuft9RgpT319joqbFhpuxtUnZrPERgHOgybiyk=
+github.com/ouroboric-dev/jormungandr v0.0.0-20261208203657-dd7ebc5b046d/go.mod h1:Dyj2SfS2A7TwZBPFrKSqhckz/pTheTTclvAXLd5JAPY=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3/go.mod h1:JXeL+ps8p7/KNMjDQk3TCwPpBy0wYklyWTfbkIzdIFU=
 github.com/yuin/goldmark v1.7.4 h1:BDXOHExt+A7gwPCJgPIIq7ENvceR7we7rOS9TNoLZeg=
