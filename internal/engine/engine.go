@@ -106,6 +106,12 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		if err := finishTask(r, nodes); err != nil {
 			return Outcome{}, err
 		}
+		// A task that a retry took up again is built before the walk goes on, and a done task is not built again.
+		if moved, err := nextTodo(r, nodes); err != nil {
+			return Outcome{}, err
+		} else if moved {
+			continue
+		}
 		if moved, err := skipBlocked(r, nodes); err != nil {
 			return Outcome{}, err
 		} else if moved {

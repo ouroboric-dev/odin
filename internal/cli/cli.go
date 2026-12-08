@@ -38,6 +38,7 @@ const usage = `usage:
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
+  ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]   (takes up a task the run gave up)
   ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]   (the UI gate's page, on 127.0.0.1)
   ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]   (the graph editor's page, on 127.0.0.1)
   ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
@@ -70,7 +71,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
-		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "review": c.review, "graph": c.graph,
+		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
 		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
 	}
 	f, ok := cmds[args[0]]
@@ -297,6 +298,67 @@ func singleLine(text string) bool {
 func (c *command) approve(args []string) int { return c.decide("approve", args) }
 func (c *command) reject(args []string) int  { return c.decide("reject", args) }
 
+// retry runs ygg retry (spec §7.3): it takes up again a task that a run gave up, with the tasks blocked only because
+// of it, and goes on with the run. The task is named by its id, as ygg status prints it. It refuses, and changes
+// nothing, when the run is running, when the task is not blocked, when it is blocked only because a task it depends
+// on is blocked (the message names the task to take up), and when the run cannot be resumed. The first three are
+// asked of the run's files before the run is opened, since opening a run that failed puts its leaves back.
+func (c *command) retry(args []string) int {
+	f, pos, ok := c.parse("retry", args, 2, func(fs *flag.FlagSet, f *flags) {
+		fs.StringVar(&f.reason, "reason", "", "one line of `text` for the task's implementer and reviewers: why the task is taken up again, and what to do this time")
+	})
+	if !ok {
+		return ExitRefused
+	}
+	id, task := pos[0], pos[1]
+	if !run.ValidID(id) {
+		return c.refuse(fmt.Errorf("%q is not a run id", id))
+	}
+	if !singleLine(f.reason) {
+		return c.refuse(errors.New("--reason is one line of text, and this one has a control character or a line or paragraph separator"))
+	}
+	project, err := filepath.Abs(f.project)
+	if err != nil {
+		return c.refuse(err)
+	}
+	dir := run.Dir(project, id)
+	s, err := run.LoadState(dir)
+	if err != nil {
+		return c.refuse(err)
+	}
+	if run.Locked(dir) {
+		return c.refuse(fmt.Errorf("run %s is running: ygg retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
+	}
+	if _, err := engine.Retriable(s, task); err != nil {
+		return c.refuse(err)
+	}
+	mode, ok := c.mode(f)
+	if !ok {
+		return ExitRefused
+	}
+	r, err := run.OpenForRetry(c.ctx, project, id, mode)
+	if err != nil {
+		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
+	}
+	defer r.Close()
+	for _, saved := range r.Saved {
+		fmt.Fprintf(c.err, "ygg: %s\n", saved)
+	}
+	todo, kept, err := engine.Retry(c.ctx, r, task, f.reason)
+	if err != nil {
+		return c.refuse(err)
+	}
+	fmt.Fprintf(c.out, "Task %s is to do again", oneLine(task))
+	if len(todo) > 1 {
+		fmt.Fprintf(c.out, ", and with it %d task(s) that were blocked only because of it: %s", len(todo)-1, oneLine(strings.Join(todo[1:], ", ")))
+	}
+	fmt.Fprintln(c.out, ".")
+	if kept != "" {
+		fmt.Fprintf(c.out, "The nodes after the tasks run again once the tasks are built. What they wrote before is kept in %s.\n", kept)
+	}
+	return c.advance(r)
+}
+
 // advance walks the run and reports where it stopped.
 func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
@@ -312,6 +374,7 @@ func (c *command) advance(r *run.Run) int {
 	case run.StatusDone:
 		if blocked := blockedTasks(r.State); len(blocked) > 0 {
 			fmt.Fprintf(c.out, "Run %s is done, with %d task(s) given up. They are listed first, because they need you:\n%s", id, len(blocked), strings.Join(blocked, ""))
+			fmt.Fprintf(c.out, "To take one up again, with the tasks that depend on it: ygg retry %s <task> [--reason \"...\"]\n", id)
 			return ExitBlocked
 		}
 		fmt.Fprintf(c.out, "Run %s is done.\n", id)
