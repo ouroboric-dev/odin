@@ -570,3 +570,77 @@ func TestPickRows(t *testing.T) {
 		}
 	})
 }
+
+// realmStoreFile writes a store with these realms and gives its path.
+func realmStoreFile(t *testing.T, realms []schema.GraphStoreRealm) string {
+	t.Helper()
+	raw, err := json.Marshal(schema.GraphStore{
+		GraphsDir: "/packs",
+		Packs:     []schema.GraphStorePack{{Name: "software", Version: "0.1.0", Dir: "/packs/software"}},
+		Roles:     []schema.GraphStoreRole{},
+		Realms:    realms,
+		About:     schema.About(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(schema.ContractGraphStore, raw); err != nil {
+		t.Fatalf("the store of the test is no store: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "store.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The realm preview says what it does (spec §3.6): a line beside the picker, a notice with the realm and the checks
+// of each loop with realm: leaf, and a sentence for a picker with no realm. pick.js gives the words and the choices;
+// testdata/pick/realm.js works them out again from the view and the store. It runs where node is installed.
+func TestRealmNotice(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick := pageScript(t, "layout.js"), pageScript(t, "pick.js")
+	store := realmStoreFile(t, []schema.GraphStoreRealm{
+		{Name: "helheim-go", Version: "1.0.0", Checks: []string{"static", "unit", "tdd", "contract", "deps", "security", "authz", "integration"}},
+		{Name: "niflheim-local", Version: "1.0.0", Checks: []string{}},
+	})
+	empty := realmStoreFile(t, []schema.GraphStoreRealm{})
+	check := func(view, store, realm string) func(t *testing.T) {
+		return func(t *testing.T) { checked(t, node, "testdata/pick/realm.js", layout, pick, view, store, realm) }
+	}
+	helheim := "testdata/views/software-helheim-go.json"
+	t.Run("software with helheim-go", check(helheim, store, "-"))
+	t.Run("a realm of no checks", check(helheim, store, "niflheim-local"))
+	t.Run("a realm the store lacks", check(helheim, store, "midgard-react"))
+	t.Run("a graph with no loop of realm leaf", check("testdata/views/gate-after-reviewer.json", store, "helheim-go"))
+	t.Run("a graph with no realm picked", check("testdata/views/software.json", store, "-"))
+	t.Run("a loop inside a foreach", check("testdata/views/all-kinds.json", store, "helheim-go"))
+	t.Run("a store with no realm", check(helheim, empty, "-"))
+
+	// The notice of software with helheim-go, as the page draws it.
+	var said bytes.Buffer
+	cmd := exec.Command(node, "-e", `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const view = JSON.parse(fs.readFileSync(process.argv[3], "utf8")), store = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+console.log(JSON.stringify(YggPick.realmNotice(view, store)));`, layout, pick, helheim, store)
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+	}
+	var got struct {
+		Realm string
+		Loops []struct {
+			ID     string
+			Checks []string
+		}
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("the notice: %v\n%s", err, out)
+	}
+	want := []string{"static", "unit", "tdd", "contract", "deps", "security", "authz", "integration"}
+	if got.Realm != "helheim-go" || len(got.Loops) != 1 || got.Loops[0].ID != "implement" || !slices.Equal(got.Loops[0].Checks, want) {
+		t.Errorf("the notice of software with helheim-go is %s, want the realm helheim-go and the loop implement with %v", out, want)
+	}
+}

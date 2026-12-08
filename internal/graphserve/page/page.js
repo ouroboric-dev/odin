@@ -6,7 +6,8 @@
 // The areas of the page, by id:
 //
 //   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack; #realm
-//                 is the realm preview; #file-toggle opens and closes the file; #mode sets light, dark or system
+//                 is the realm preview, with #realm-line beside it, and #realm-empty when it holds no realm; #file-toggle opens and closes the file; #mode sets light, dark or system
+//   #realm-notice what a picked realm changes, under the top bar: showNotice(view) fills it, and it is empty with no realm
 //   #packs        the list of the store's packs, one button for each in #pack-list
 //   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale
 //   #map          the map of the open pack: drawMap(view) fills it, and it scrolls both ways
@@ -222,6 +223,36 @@ function showRealms() {
     option.value = realm.name;
     picker.append(option);
   });
+  var words = YggPick.realmWords(state.store);
+  // A picker with no realm says why instead of what it is for: the bar has room for three lines.
+  byId('realm-line').textContent = words.empty ? '' : words.line;
+  byId('realm-empty').textContent = words.empty;
+}
+
+// showNotice writes #realm-notice for the realm of the view: the realm, what it changes, and for each loop that takes
+// its checks from the leaf's realm a button that picks the loop, with the number and the names of the checks. The area
+// stays on the page, so a screen reader hears a change; with no realm it is empty and has no height. The words are
+// YggPick.realmNotice's.
+function showNotice(view) {
+  var area = byId('realm-notice'), notice = YggPick.realmNotice(view, state.store);
+  if (!notice) {
+    area.replaceChildren();
+    return;
+  }
+  var parts = [make('p', '', notice.words)];
+  if (notice.loops.length > 0) {
+    var list = make('ul');
+    notice.loops.forEach(function (loop) {
+      var button = make('button', 'id', loop.id), item = make('li');
+      button.type = 'button';
+      button.setAttribute('aria-label', loop.says);
+      button.addEventListener('click', function () { pickFrom(loop.id); });
+      item.append(button, make('span', 'caption', loop.words));
+      list.append(item);
+    });
+    parts.push(list);
+  }
+  area.replaceChildren.apply(area, parts);
 }
 
 // ---- The side panel's two texts: the graph file and a prompt
@@ -883,6 +914,7 @@ function showView(view) {
   byId('pack-version').textContent = view.pack.version;
   showFile(view.text, view.pack.dir, 'The pack has no graph file to show.');
   showVerdict(view.verdict);
+  showNotice(view);
   pick('');
   if (!view.verdict.contract.ok) {
     noMap('There is no map: the contract refuses this graph. The file and the refusal say why.');
@@ -905,6 +937,7 @@ function showView(view) {
 function showError(text) {
   var named = state.pack && state.pack !== NAMED;
   state.view = null;
+  byId('realm-notice').replaceChildren();
   byId('pack-name').textContent = named ? state.pack : '';
   byId('pack-version').textContent = '';
   showFile('', '', 'There is no file to show: this pack gives no view.');
@@ -915,6 +948,7 @@ function showError(text) {
 
 function showNoPack() {
   state.view = null;
+  byId('realm-notice').replaceChildren();
   byId('pack-name').textContent = '';
   byId('pack-version').textContent = '';
   showFile('', '', 'No pack is open.');

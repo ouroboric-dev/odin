@@ -67,7 +67,7 @@
 html, body { height: 100%; }
 body {
   display: grid;
-  grid-template-rows: 72px minmax(0, 1fr);
+  grid-template-rows: 72px auto minmax(0, 1fr); /* the top bar, the realm notice (no height when empty), the work */
   grid-template-columns: minmax(0, 1fr); /* the window's width, whatever the map's: the map scrolls in #map */
   margin: 0;
   background: var(--bg);
@@ -129,6 +129,18 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 :root[data-theme="light"] [data-logo="light"], :root[data-theme="dark"] [data-logo="dark"] { display: block; }
 :root[data-theme="light"] [data-logo="dark"], :root[data-theme="dark"] [data-logo="light"] { display: none; }
 
+/* The line beside the realm preview says what it is for, in the caption style, at most three lines of it. */
+.realm-help { flex: 0 1 44ch; min-width: 0; max-height: calc(3 * var(--size-caption) * var(--leading-caption)); overflow: hidden; white-space: normal; }
+
+/* The notice of the realm picked: under the top bar, said when it changes (role="status"), and with no words the area
+   stays, with no height and no line, as #verdict does. A loop is a button with its id, and its checks as text. */
+#realm-notice { grid-row: 2; padding: 8px 16px; border-top: 1px solid var(--border); max-height: 25vh; overflow: auto; }
+#realm-notice:empty { padding: 0; border: 0; }
+#realm-notice ul { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 0; padding: 0; list-style: none; }
+#realm-notice li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+#realm-notice button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted); border-radius: 4px; background: var(--bg); color: var(--text); --on: var(--bg); cursor: pointer; }
+#realm-notice button:hover { border-color: var(--text); --on: var(--bg); }
+
 /* A control: a button of the top bar, the realm picker, a choice of the mode, a control of the map, one of the side
    panel's two buttons. Its edge is --muted, so it is seen as a control. A toggle that is on, the chosen mode and the
    text the side panel shows are the page's colours turned over. */
@@ -168,6 +180,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
    (224 px): in a window too short for the three, the column scrolls. */
 
 .work {
+  grid-row: 3;
   display: flex;
   min-height: 0;
   border-top: 1px solid var(--border);

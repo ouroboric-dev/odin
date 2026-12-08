@@ -20,7 +20,8 @@
   <button type="button" id="packs-toggle" aria-pressed="false" aria-controls="packs">Packs</button>
   <p class="open"><span class="id" id="pack-name"></span> <span class="version" id="pack-version"></span></p>
   <label class="caption" for="realm">Realm preview</label>
-  <select id="realm"><option value="">None</option></select>
+  <select id="realm" aria-describedby="realm-help"><option value="">None</option></select>
+  <p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p>
   <button type="button" id="file-toggle" aria-pressed="false" aria-controls="file">File</button>
   <div class="mode" id="mode" role="radiogroup" aria-label="Mode">
     <label><input type="radio" name="mode" value="light"><span>Light</span></label>
@@ -28,6 +29,7 @@
     <label><input type="radio" name="mode" value="system" checked><span>System</span></label>
   </div>
 </header>
+<div id="realm-notice" role="status" aria-label="Realm preview"></div>
 <div class="work">
   <nav id="packs" aria-label="Graph packs" hidden>
     <h2>Graph packs</h2>

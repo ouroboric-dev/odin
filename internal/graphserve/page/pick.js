@@ -9,6 +9,8 @@
 //   YggPick.checksWords(checks), YggPick.attemptsWords(loop), YggPick.given(node, key)
 //   YggPick.head(found, store)            ->  { id, kind, lines, about }
 //   YggPick.rows(found, view, store)      ->  the rows of the fields, each a row as below
+//   YggPick.realmNotice(view, store)      ->  null, or { realm, loops, words }, as below
+//   YggPick.realmWords(store)             ->  { line, empty }, as below
 //
 // The index
 //
@@ -53,6 +55,16 @@
 //   for it among the keys the contract gives: it opens the implementer prompt of the realm the view was checked
 //   with, the one picked in the realm preview, and with no such realm it opens nothing and its value says why.
 // - A store with no words, and no store, give the same rows with every about empty.
+//
+// The realm preview
+//
+// realmNotice is what the page says under the top bar when a realm is picked: null with none (the view's verdict
+// names no realm), else { realm, loops, words }. realm is the realm's name. words is the notice's sentence: what the
+// realm changes in this graph. loops is each loop of the view with realm: leaf, at any depth and in the view's order,
+// as { id, checks, says, words }: checks are the names the store's realm of that name gives, in order (none for a realm
+// the store lacks), says is the name of the loop's button for a screen reader, and words is the number of the checks
+// and their names, or "no checks". realmWords is what the page says beside the picker: line says what the preview is
+// for, and empty says why the picker holds no realm, or is "" when it holds one (and with no store).
 (function () {
   "use strict";
 
@@ -276,6 +288,37 @@
     return written.concat(implied);
   }
 
+  // ---- The realm preview: see the top of this file.
+
+  function realmNotice(view, store) {
+    const realm = view.verdict && view.verdict.realm ? view.verdict.realm : "";
+    if (!realm) return null;
+    const own = ((store && store.realms) || []).find((r) => r.name === realm);
+    const checks = own ? own.checks || [] : [];
+    const loops = [];
+    for (const [id, found] of index(view)) {
+      if (found.key !== id || found.node.kind !== "loop" || given(found.node, "realm") !== "leaf") continue;
+      loops.push({
+        id: id,
+        checks: checks.slice(),
+        says: "Pick the loop " + id + ", which takes its checks from the realm " + realm,
+        words: checks.length > 0 ? counted(checks.length, "check") + ": " + checks.join(", ") : "no checks",
+      });
+    }
+    const words = loops.length > 0
+      ? "The realm " + realm + " is previewed. A loop with realm: leaf takes its checks from it, and the machine part of the verdict is checked against it."
+      : "The realm " + realm + " is previewed. No loop of this graph has realm: leaf, so the preview changes only the machine part of the verdict.";
+    return { realm: realm, loops: loops, words: words };
+  }
+
+  function realmWords(store) {
+    const none = !!store && (store.realms || []).length === 0;
+    return {
+      line: "A loop with realm: leaf takes its checks and its implementer prompt from the realm of each task's leaf. The preview shows the graph with one realm.",
+      empty: none ? "No realm to pick: factory.yaml has no realms section, or the realms folder holds no realm." : "",
+    };
+  }
+
   globalThis.YggPick = {
     index: index,
     order: order,
@@ -286,5 +329,7 @@
     given: given,
     head: head,
     rows: rows,
+    realmNotice: realmNotice,
+    realmWords: realmWords,
   };
 })();

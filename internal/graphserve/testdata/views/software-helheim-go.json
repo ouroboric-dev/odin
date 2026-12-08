@@ -1,0 +1,1163 @@
+{
+ "pack": {
+  "name": "software",
+  "version": "0.1.0",
+  "dir": "/packs/software",
+  "design_input": true
+ },
+ "text": "# The software graph, held by Voluspa (spec \u00a74.2): the stages that write documents in scratch workspaces, Odin\n# publishing them after the approval points, the plan read into tasks, the leaves created from their realms'\n# templates, and then, for every task, a loop of the implementer with the check ladder and three reviewers, the\n# merge gate, the pointer-contract gate (it judges the move after it: a contract change is a person's decision,\n# spec \u00a73.4) and the pointer move with the acceptance run, which ships the routing indexes (spec \u00a78). The roles\n# are the operator's factory.yaml roles: planner, designer (the UI screens), implementer, reviewer and retrospective.\n#\n# Schema 2 (change typed-boundaries): each agent, loop and reviewer declares the inputs its prompt is built from and\n# the one contract it returns. A node a gate or the secret scan re-runs (the planners, and the reuse review, which\n# reuse-docs publishes) declares `rejection`, and a node a back_to names declares `refusal`.\n#\n# The implementer and the spec-compliance and quality reviewers declare ui-design: in a leaf of a UI realm Odin gives\n# them ui.md and the screens' prototypes there for the session (spec \u00a79.4, \u00a79.5). The two reviewers also declare\n# screens: the built and prototype pictures that Odin keeps for the attempt, attached to their sessions (spec \u00a79.5).\nname: software\nversion: 0.1.0\nschema: 2\nnodes:\n  - id: design\n    kind: agent\n    role: planner\n    prompt: prompts/design.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n    max_turns: 30\n    timeout: 20m\n  - id: design-gate\n    kind: gate\n    gate: design\n  - id: design-docs\n    kind: publish\n    from: design\n    to: docs\n  - id: spec\n    kind: agent\n    role: planner\n    prompt: prompts/spec.md\n    scratch: true\n    input: [design, decisions, brief, rejection, refusal, date]\n    output: ygg.spec/v1\n    max_turns: 40\n    timeout: 30m\n  - id: conformance\n    kind: agent\n    role: reviewer\n    prompt: prompts/conformance.md\n    scratch: true\n    reviews: spec\n    input: [spec, design, decisions]\n    output: ygg.conformance/v1\n    max_turns: 15\n    # F2: the rehearsal's conformance reviewer ran out its 10-minute session on a ~62 KB review.\n    timeout: 20m\n  - id: spec-gate\n    kind: gate\n    gate: spec\n    reruns: spec\n    deviation_from: conformance\n  - id: spec-docs\n    kind: publish\n    from: spec\n    to: docs\n  # The UI design runs only when the spec names a leaf of a UI realm (spec \u00a74.2); a run with none skips all of it, and\n  # its publication. It is three stages (change ui-design-per-screen): an outline of the screens, the recipes of the\n  # product's own components, and one session for each screen, which Odin joins into the one ygg.ui/v1 that the node\n  # ui-design holds, so the plan, the implementer and the reviewers read it as before. No session is given the whole\n  # design: the one-session design of 2026-12-06 reasoned for ~30k tokens before it wrote anything.\n  # The first two are given the project's earlier UI designs whole (earlier_ui); a screen session is given only its own\n  # earlier screen and the outline's components' recipes. A rejection at the UI gate reaches the outline only, and\n  # everything after it is asked again. Each session sets its tokens and turns, and the screens' role, designer, sets\n  # their reasoning apart from the planner's in factory.yaml. One screen at a time (parallel 1) until a run shows that\n  # more is safe.\n  - id: ui-outline\n    kind: agent\n    role: planner\n    prompt: prompts/ui-outline.md\n    scratch: true\n    when: ui-realm\n    input: [spec, design_input, earlier_ui, decisions, rejection, date]\n    output: ygg.ui-outline/v1\n    max_tokens: 200000\n    max_turns: 25\n    timeout: 15m\n  - id: ui-recipes\n    kind: agent\n    role: planner\n    prompt: prompts/ui-recipes.md\n    scratch: true\n    when: ui-realm\n    input: [spec, design_input, earlier_ui, ui-outline, rejection]\n    output: ygg.ui-recipes/v1\n    max_tokens: 200000\n    max_turns: 25\n    timeout: 15m\n  - id: ui-design\n    kind: fanout\n    over: ui-outline\n    assemble: ygg.ui/v1\n    parallel: 1\n    attempts: 3\n    nodes:\n      - id: ui-screen\n        kind: agent\n        role: designer\n        prompt: prompts/ui-screen.md\n        scratch: true\n        input: [design_input, ui-outline, ui-recipes, earlier_ui, rejection, date]\n        output: ygg.ui-screen/v1\n        max_tokens: 300000\n        max_turns: 30\n        timeout: 15m\n  # The founder approves the screens from their prototypes before planning starts (spec \u00a77.1): ygg review shows them.\n  # A run that skipped the UI design skips this approval point too. What is chosen here reaches ui.md. A rejection\n  # designs again from the outline.\n  - id: ui-gate\n    kind: gate\n    gate: ui\n    reruns: ui-outline\n  - id: ui-docs\n    kind: publish\n    from: ui-design\n    to: docs\n  - id: plan\n    kind: agent\n    role: planner\n    prompt: prompts/plan.md\n    scratch: true\n    input: [spec, design, decisions, ui-design, rejection, refusal, date]\n    output: ygg.plan/v1\n    max_turns: 40\n    timeout: 30m\n  - id: reuse-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reuse-review.md\n    scratch: true\n    reviews: plan\n    input: [plan, spec, rejection]\n    output: ygg.reuse-review/v1\n    skills: [ponytail-review]\n    max_turns: 15\n    timeout: 10m\n  - id: plan-docs\n    kind: publish\n    from: plan\n    to: docs\n  - id: reuse-docs\n    kind: publish\n    from: reuse-review\n    to: docs\n  - id: ready\n    kind: tasks\n    from: plan\n    leaves: docs/leaves.yaml\n    back_to: plan\n  - id: leaves\n    kind: init\n    from: docs/leaves.yaml\n  - id: plan-gate\n    kind: gate\n    gate: plan\n    reruns: plan\n  - id: tasks\n    kind: foreach\n    over: tasks\n    nodes:\n      - id: implement\n        kind: loop\n        realm: leaf\n        role: implementer\n        input: [task, ui-design, open_findings, check_results, rejection, refusal]\n        output: ygg.implement/v1\n        attempts: 3\n        max_turns: 60\n        timeout: 30m\n        reviewers:\n          - id: spec-compliance\n            role: reviewer\n            prompt: prompts/reviewer-spec.md\n            input: [task, ui-design, change, open_findings, check_results, screens, rejection]\n            output: ygg.review/v1\n            max_turns: 20\n            timeout: 10m\n          - id: simplicity\n            role: reviewer\n            prompt: prompts/reviewer-simplicity.md\n            input: [task, change, open_findings, check_results, rejection]\n            output: ygg.review/v1\n            skills: [ponytail-review]\n            max_turns: 20\n            timeout: 10m\n          - id: quality\n            role: reviewer\n            prompt: prompts/reviewer-quality.md\n            input: [task, ui-design, change, open_findings, check_results, screens, rejection]\n            output: ygg.review/v1\n            max_turns: 20\n            timeout: 10m\n      - id: feature-gate\n        kind: gate\n        gate: feature\n      - id: merge-gate\n        kind: gate\n        gate: merge\n      - id: land\n        kind: merge\n        realm: leaf\n        back_to: implement\n      - id: pointer-gate\n        kind: gate\n        gate: pointer\n      - id: contract-gate\n        kind: gate\n        gate: pointer-contract\n      - id: move\n        kind: pointer\n        realm: leaf\n        acceptance: [accept]\n        generated: [REPOS.md, .ygg/impact.json]\n        timeout: 25m\n        back_to: implement\n  # The grade stops the sandboxes and grades the product; Odin skips it when factory.yaml has no grader. The\n  # retrospective runs after it, reads the record (the grade as totals only, if any), the ledger copy and the\n  # transcripts, and returns the retro. Its role, retrospective, is the operator's factory.yaml role, so the judge\n  # stays fixed across compared runs.\n  - id: grade\n    kind: grade\n  - id: retro\n    kind: agent\n    role: retrospective\n    prompt: prompts/retro.md\n    # Not read_only: gungnir refuses that on a scratch agent, whose workspace is its own and holds the answer's drafts.\n    scratch: true\n    skills: [retro]\n    input: [record]\n    output: ygg.retro/v1\n    max_turns: 40\n    timeout: 30m\n",
+ "nodes": [
+  {
+   "id": "design",
+   "kind": "agent",
+   "line": 19,
+   "end_line": 27,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/design.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    },
+    {
+     "key": "max_turns",
+     "value": 30
+    },
+    {
+     "key": "timeout",
+     "value": "20m"
+    }
+   ]
+  },
+  {
+   "id": "design-gate",
+   "kind": "gate",
+   "line": 28,
+   "end_line": 30,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "design"
+    }
+   ]
+  },
+  {
+   "id": "design-docs",
+   "kind": "publish",
+   "line": 31,
+   "end_line": 34,
+   "fields": [
+    {
+     "key": "from",
+     "value": "design"
+    },
+    {
+     "key": "to",
+     "value": "docs"
+    }
+   ]
+  },
+  {
+   "id": "spec",
+   "kind": "agent",
+   "line": 35,
+   "end_line": 43,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/spec.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "design",
+      "decisions",
+      "brief",
+      "rejection",
+      "refusal",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.spec/v1"
+    },
+    {
+     "key": "max_turns",
+     "value": 40
+    },
+    {
+     "key": "timeout",
+     "value": "30m"
+    }
+   ]
+  },
+  {
+   "id": "conformance",
+   "kind": "agent",
+   "line": 44,
+   "end_line": 54,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/conformance.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "spec"
+    },
+    {
+     "key": "input",
+     "value": [
+      "spec",
+      "design",
+      "decisions"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    },
+    {
+     "key": "max_turns",
+     "value": 15
+    },
+    {
+     "key": "timeout",
+     "value": "20m"
+    }
+   ]
+  },
+  {
+   "id": "spec-gate",
+   "kind": "gate",
+   "line": 55,
+   "end_line": 59,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "spec"
+    },
+    {
+     "key": "reruns",
+     "value": "spec"
+    },
+    {
+     "key": "deviation_from",
+     "value": "conformance"
+    }
+   ]
+  },
+  {
+   "id": "spec-docs",
+   "kind": "publish",
+   "line": 60,
+   "end_line": 63,
+   "fields": [
+    {
+     "key": "from",
+     "value": "spec"
+    },
+    {
+     "key": "to",
+     "value": "docs"
+    }
+   ]
+  },
+  {
+   "id": "ui-outline",
+   "kind": "agent",
+   "line": 74,
+   "end_line": 84,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/ui-outline.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "when",
+     "value": "ui-realm"
+    },
+    {
+     "key": "input",
+     "value": [
+      "spec",
+      "design_input",
+      "earlier_ui",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.ui-outline/v1"
+    },
+    {
+     "key": "max_tokens",
+     "value": 200000
+    },
+    {
+     "key": "max_turns",
+     "value": 25
+    },
+    {
+     "key": "timeout",
+     "value": "15m"
+    }
+   ]
+  },
+  {
+   "id": "ui-recipes",
+   "kind": "agent",
+   "line": 85,
+   "end_line": 95,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/ui-recipes.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "when",
+     "value": "ui-realm"
+    },
+    {
+     "key": "input",
+     "value": [
+      "spec",
+      "design_input",
+      "earlier_ui",
+      "ui-outline",
+      "rejection"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.ui-recipes/v1"
+    },
+    {
+     "key": "max_tokens",
+     "value": 200000
+    },
+    {
+     "key": "max_turns",
+     "value": 25
+    },
+    {
+     "key": "timeout",
+     "value": "15m"
+    }
+   ]
+  },
+  {
+   "id": "ui-design",
+   "kind": "fanout",
+   "line": 96,
+   "end_line": 112,
+   "fields": [
+    {
+     "key": "over",
+     "value": "ui-outline"
+    },
+    {
+     "key": "assemble",
+     "value": "ygg.ui/v1"
+    },
+    {
+     "key": "parallel",
+     "value": 1
+    },
+    {
+     "key": "attempts",
+     "value": 3
+    }
+   ],
+   "body": [
+    {
+     "id": "ui-screen",
+     "kind": "agent",
+     "line": 103,
+     "end_line": 112,
+     "fields": [
+      {
+       "key": "role",
+       "value": "designer"
+      },
+      {
+       "key": "prompt",
+       "value": "prompts/ui-screen.md"
+      },
+      {
+       "key": "scratch",
+       "value": true
+      },
+      {
+       "key": "input",
+       "value": [
+        "design_input",
+        "ui-outline",
+        "ui-recipes",
+        "earlier_ui",
+        "rejection",
+        "date"
+       ]
+      },
+      {
+       "key": "output",
+       "value": "ygg.ui-screen/v1"
+      },
+      {
+       "key": "max_tokens",
+       "value": 300000
+      },
+      {
+       "key": "max_turns",
+       "value": 30
+      },
+      {
+       "key": "timeout",
+       "value": "15m"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ui-gate",
+   "kind": "gate",
+   "line": 116,
+   "end_line": 119,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "ui"
+    },
+    {
+     "key": "reruns",
+     "value": "ui-outline"
+    }
+   ]
+  },
+  {
+   "id": "ui-docs",
+   "kind": "publish",
+   "line": 120,
+   "end_line": 123,
+   "fields": [
+    {
+     "key": "from",
+     "value": "ui-design"
+    },
+    {
+     "key": "to",
+     "value": "docs"
+    }
+   ]
+  },
+  {
+   "id": "plan",
+   "kind": "agent",
+   "line": 124,
+   "end_line": 132,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/plan.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "spec",
+      "design",
+      "decisions",
+      "ui-design",
+      "rejection",
+      "refusal",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.plan/v1"
+    },
+    {
+     "key": "max_turns",
+     "value": 40
+    },
+    {
+     "key": "timeout",
+     "value": "30m"
+    }
+   ]
+  },
+  {
+   "id": "reuse-review",
+   "kind": "agent",
+   "line": 133,
+   "end_line": 143,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reuse-review.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "plan"
+    },
+    {
+     "key": "input",
+     "value": [
+      "plan",
+      "spec",
+      "rejection"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.reuse-review/v1"
+    },
+    {
+     "key": "skills",
+     "value": [
+      "ponytail-review"
+     ]
+    },
+    {
+     "key": "max_turns",
+     "value": 15
+    },
+    {
+     "key": "timeout",
+     "value": "10m"
+    }
+   ]
+  },
+  {
+   "id": "plan-docs",
+   "kind": "publish",
+   "line": 144,
+   "end_line": 147,
+   "fields": [
+    {
+     "key": "from",
+     "value": "plan"
+    },
+    {
+     "key": "to",
+     "value": "docs"
+    }
+   ]
+  },
+  {
+   "id": "reuse-docs",
+   "kind": "publish",
+   "line": 148,
+   "end_line": 151,
+   "fields": [
+    {
+     "key": "from",
+     "value": "reuse-review"
+    },
+    {
+     "key": "to",
+     "value": "docs"
+    }
+   ]
+  },
+  {
+   "id": "ready",
+   "kind": "tasks",
+   "line": 152,
+   "end_line": 156,
+   "fields": [
+    {
+     "key": "from",
+     "value": "plan"
+    },
+    {
+     "key": "leaves",
+     "value": "docs/leaves.yaml"
+    },
+    {
+     "key": "back_to",
+     "value": "plan"
+    }
+   ],
+   "implied": [
+    {
+     "key": "returns",
+     "value": 2
+    }
+   ]
+  },
+  {
+   "id": "leaves",
+   "kind": "init",
+   "line": 157,
+   "end_line": 159,
+   "fields": [
+    {
+     "key": "from",
+     "value": "docs/leaves.yaml"
+    }
+   ]
+  },
+  {
+   "id": "plan-gate",
+   "kind": "gate",
+   "line": 160,
+   "end_line": 163,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "plan"
+    },
+    {
+     "key": "reruns",
+     "value": "plan"
+    }
+   ]
+  },
+  {
+   "id": "tasks",
+   "kind": "foreach",
+   "line": 164,
+   "end_line": 222,
+   "fields": [
+    {
+     "key": "over",
+     "value": "tasks"
+    }
+   ],
+   "body": [
+    {
+     "id": "implement",
+     "kind": "loop",
+     "line": 168,
+     "end_line": 199,
+     "fields": [
+      {
+       "key": "realm",
+       "value": "leaf"
+      },
+      {
+       "key": "role",
+       "value": "implementer"
+      },
+      {
+       "key": "input",
+       "value": [
+        "task",
+        "ui-design",
+        "open_findings",
+        "check_results",
+        "rejection",
+        "refusal"
+       ]
+      },
+      {
+       "key": "output",
+       "value": "ygg.implement/v1"
+      },
+      {
+       "key": "attempts",
+       "value": 3
+      },
+      {
+       "key": "max_turns",
+       "value": 60
+      },
+      {
+       "key": "timeout",
+       "value": "30m"
+      }
+     ],
+     "reviewers": [
+      {
+       "id": "spec-compliance",
+       "kind": "reviewer",
+       "line": 178,
+       "end_line": 184,
+       "fields": [
+        {
+         "key": "role",
+         "value": "reviewer"
+        },
+        {
+         "key": "prompt",
+         "value": "prompts/reviewer-spec.md"
+        },
+        {
+         "key": "input",
+         "value": [
+          "task",
+          "ui-design",
+          "change",
+          "open_findings",
+          "check_results",
+          "screens",
+          "rejection"
+         ]
+        },
+        {
+         "key": "output",
+         "value": "ygg.review/v1"
+        },
+        {
+         "key": "max_turns",
+         "value": 20
+        },
+        {
+         "key": "timeout",
+         "value": "10m"
+        }
+       ]
+      },
+      {
+       "id": "simplicity",
+       "kind": "reviewer",
+       "line": 185,
+       "end_line": 192,
+       "fields": [
+        {
+         "key": "role",
+         "value": "reviewer"
+        },
+        {
+         "key": "prompt",
+         "value": "prompts/reviewer-simplicity.md"
+        },
+        {
+         "key": "input",
+         "value": [
+          "task",
+          "change",
+          "open_findings",
+          "check_results",
+          "rejection"
+         ]
+        },
+        {
+         "key": "output",
+         "value": "ygg.review/v1"
+        },
+        {
+         "key": "skills",
+         "value": [
+          "ponytail-review"
+         ]
+        },
+        {
+         "key": "max_turns",
+         "value": 20
+        },
+        {
+         "key": "timeout",
+         "value": "10m"
+        }
+       ]
+      },
+      {
+       "id": "quality",
+       "kind": "reviewer",
+       "line": 193,
+       "end_line": 199,
+       "fields": [
+        {
+         "key": "role",
+         "value": "reviewer"
+        },
+        {
+         "key": "prompt",
+         "value": "prompts/reviewer-quality.md"
+        },
+        {
+         "key": "input",
+         "value": [
+          "task",
+          "ui-design",
+          "change",
+          "open_findings",
+          "check_results",
+          "screens",
+          "rejection"
+         ]
+        },
+        {
+         "key": "output",
+         "value": "ygg.review/v1"
+        },
+        {
+         "key": "max_turns",
+         "value": 20
+        },
+        {
+         "key": "timeout",
+         "value": "10m"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "feature-gate",
+     "kind": "gate",
+     "line": 200,
+     "end_line": 202,
+     "fields": [
+      {
+       "key": "gate",
+       "value": "feature"
+      }
+     ],
+     "implied": [
+      {
+       "key": "reruns",
+       "value": "implement"
+      }
+     ]
+    },
+    {
+     "id": "merge-gate",
+     "kind": "gate",
+     "line": 203,
+     "end_line": 205,
+     "fields": [
+      {
+       "key": "gate",
+       "value": "merge"
+      }
+     ],
+     "implied": [
+      {
+       "key": "reruns",
+       "value": "implement"
+      }
+     ]
+    },
+    {
+     "id": "land",
+     "kind": "merge",
+     "line": 206,
+     "end_line": 209,
+     "fields": [
+      {
+       "key": "realm",
+       "value": "leaf"
+      },
+      {
+       "key": "back_to",
+       "value": "implement"
+      }
+     ],
+     "implied": [
+      {
+       "key": "returns",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": "pointer-gate",
+     "kind": "gate",
+     "line": 210,
+     "end_line": 212,
+     "fields": [
+      {
+       "key": "gate",
+       "value": "pointer"
+      }
+     ],
+     "implied": [
+      {
+       "key": "reruns",
+       "value": "implement"
+      }
+     ]
+    },
+    {
+     "id": "contract-gate",
+     "kind": "gate",
+     "line": 213,
+     "end_line": 215,
+     "fields": [
+      {
+       "key": "gate",
+       "value": "pointer-contract"
+      }
+     ],
+     "implied": [
+      {
+       "key": "reruns",
+       "value": "implement"
+      }
+     ]
+    },
+    {
+     "id": "move",
+     "kind": "pointer",
+     "line": 216,
+     "end_line": 222,
+     "fields": [
+      {
+       "key": "realm",
+       "value": "leaf"
+      },
+      {
+       "key": "acceptance",
+       "value": [
+        "accept"
+       ]
+      },
+      {
+       "key": "generated",
+       "value": [
+        "REPOS.md",
+        ".ygg/impact.json"
+       ]
+      },
+      {
+       "key": "timeout",
+       "value": "25m"
+      },
+      {
+       "key": "back_to",
+       "value": "implement"
+      }
+     ],
+     "implied": [
+      {
+       "key": "returns",
+       "value": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "grade",
+   "kind": "grade",
+   "line": 227,
+   "end_line": 228,
+   "fields": []
+  },
+  {
+   "id": "retro",
+   "kind": "agent",
+   "line": 229,
+   "end_line": 239,
+   "fields": [
+    {
+     "key": "role",
+     "value": "retrospective"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/retro.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "skills",
+     "value": [
+      "retro"
+     ]
+    },
+    {
+     "key": "input",
+     "value": [
+      "record"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.retro/v1"
+    },
+    {
+     "key": "max_turns",
+     "value": 40
+    },
+    {
+     "key": "timeout",
+     "value": "30m"
+    }
+   ]
+  }
+ ],
+ "refs": [
+  {
+   "from": "design-gate",
+   "to": "design",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "design-docs",
+   "to": "design",
+   "kind": "from"
+  },
+  {
+   "from": "spec",
+   "to": "design",
+   "kind": "input"
+  },
+  {
+   "from": "conformance",
+   "to": "spec",
+   "kind": "reviews"
+  },
+  {
+   "from": "conformance",
+   "to": "spec",
+   "kind": "input"
+  },
+  {
+   "from": "conformance",
+   "to": "design",
+   "kind": "input"
+  },
+  {
+   "from": "spec-gate",
+   "to": "spec",
+   "kind": "reruns"
+  },
+  {
+   "from": "spec-gate",
+   "to": "conformance",
+   "kind": "deviation_from"
+  },
+  {
+   "from": "spec-docs",
+   "to": "spec",
+   "kind": "from"
+  },
+  {
+   "from": "ui-outline",
+   "to": "spec",
+   "kind": "input"
+  },
+  {
+   "from": "ui-recipes",
+   "to": "spec",
+   "kind": "input"
+  },
+  {
+   "from": "ui-recipes",
+   "to": "ui-outline",
+   "kind": "input"
+  },
+  {
+   "from": "ui-design",
+   "to": "ui-outline",
+   "kind": "over"
+  },
+  {
+   "from": "ui-screen",
+   "to": "ui-outline",
+   "kind": "input"
+  },
+  {
+   "from": "ui-screen",
+   "to": "ui-recipes",
+   "kind": "input"
+  },
+  {
+   "from": "ui-gate",
+   "to": "ui-outline",
+   "kind": "reruns"
+  },
+  {
+   "from": "ui-docs",
+   "to": "ui-design",
+   "kind": "from"
+  },
+  {
+   "from": "plan",
+   "to": "spec",
+   "kind": "input"
+  },
+  {
+   "from": "plan",
+   "to": "design",
+   "kind": "input"
+  },
+  {
+   "from": "plan",
+   "to": "ui-design",
+   "kind": "input"
+  },
+  {
+   "from": "reuse-review",
+   "to": "plan",
+   "kind": "reviews"
+  },
+  {
+   "from": "reuse-review",
+   "to": "plan",
+   "kind": "input"
+  },
+  {
+   "from": "reuse-review",
+   "to": "spec",
+   "kind": "input"
+  },
+  {
+   "from": "plan-docs",
+   "to": "plan",
+   "kind": "from"
+  },
+  {
+   "from": "reuse-docs",
+   "to": "reuse-review",
+   "kind": "from"
+  },
+  {
+   "from": "ready",
+   "to": "plan",
+   "kind": "back_to"
+  },
+  {
+   "from": "ready",
+   "to": "plan",
+   "kind": "from"
+  },
+  {
+   "from": "plan-gate",
+   "to": "plan",
+   "kind": "reruns"
+  },
+  {
+   "from": "implement",
+   "to": "ui-design",
+   "kind": "input"
+  },
+  {
+   "from": "implement-spec-compliance",
+   "to": "ui-design",
+   "kind": "input"
+  },
+  {
+   "from": "implement-quality",
+   "to": "ui-design",
+   "kind": "input"
+  },
+  {
+   "from": "feature-gate",
+   "to": "implement",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "merge-gate",
+   "to": "implement",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "land",
+   "to": "implement",
+   "kind": "back_to"
+  },
+  {
+   "from": "pointer-gate",
+   "to": "implement",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "contract-gate",
+   "to": "implement",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "move",
+   "to": "implement",
+   "kind": "back_to"
+  }
+ ],
+ "verdict": {
+  "contract": {
+   "ok": true
+  },
+  "machine": {
+   "ok": true
+  },
+  "realm": "helheim-go"
+ }
+}
