@@ -375,6 +375,17 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`back_to`, a few times). An unattended run gives up a task whose loop gave up, keeps its work on a
   ref, and goes on with the tasks that do not depend on it. A config that says `gates: { escalation: stop }`
   keeps the task: the run stops at that loop for a person, as a run of the other modes does.
+- Takes up a given-up task again (`ygg retry`, spec §7.3; `engine/taskretry.go`). `Retry` sets the task, and each
+  task blocked only because of it, to do; gives the task's loop a new set of attempts with no finding, numbered on
+  from the ones it had; keeps the reason as the loop's rejection, which its reviewers read as the operator's ruling;
+  and logs `task_retried`. It moves no position and
+  clears no stop. The walk does the rest (`nextTodo`): at the edge of a task it goes back to the first task that is
+  to do, and it passes a task that is done, so a retried task is built after the task in hand and no done task is
+  built again. In a run that had ended, the nodes after the tasks run again; `Retry` first copies what they wrote
+  (the kept outputs, `score.json`, the grader's log, `record.json`) into `earlier/<n>/` of the run folder.
+  `run.OpenForRetry` opens a done run as one that goes on, and refuses all that a resume refuses. A task given up
+  again keeps the work of each time: `refs/ygg/<run>/blocked/<task>`, then `<task>-2`. With `escalation: stop` the
+  task that gives up again is not given up: the run stops at its loop for a person.
 - Runs a loop on typed answers and typed checks (change typed-boundaries). `loopSteps.Implement` and
   `loopSteps.Review` read the implementer's `ygg.implement/v1` answer and the reviewer's `ygg.review/v1` report
   through the output channel, as every node does: asked for once more when it does not validate, and kept in
