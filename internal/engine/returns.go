@@ -40,6 +40,7 @@ func sendBack(r *run.Run, n schema.Node, refusal string) (bool, error) {
 	for _, m := range nodes[to+1 : at] {
 		if m.Kind == schema.KindLoop {
 			delete(s.Loops, m.ID)
+			delete(s.Rulings, m.ID) // as its record: the note of an approval was about the work that now changes
 		}
 	}
 	if target.Kind == schema.KindLoop {

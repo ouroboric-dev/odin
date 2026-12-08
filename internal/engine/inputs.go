@@ -55,12 +55,7 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 		}
 		return block, nil
 	case schema.SourceRejection:
-		// Odin wrote the rejection safe already (rejectionText): the person's fields, or its own words. It is the
-		// session's own: a loop's implementer's under the loop's id, a reviewer's under its session key (ruling R52).
-		if strings.TrimSpace(s.Reasons[who]) == "" {
-			return none, nil
-		}
-		return "A person sent the last attempt back at an approval point, and this is why:\n\n" + withNewline(s.Reasons[who]), nil
+		return rejectionBody(s, n, who), nil
 	case schema.SourceRefusal:
 		return reasonBody("A later step of the factory refused the last attempt's work. Fix what it says; do not say it is fixed: the step looks again after your work and decides.", s.Refusals[n.ID]), nil
 	case schema.SourceDate:
@@ -138,6 +133,42 @@ func dateOf(s *run.Setup) string {
 		now = s.Clock
 	}
 	return now().UTC().Format("2006-01-02")
+}
+
+// rulingHeading is the heading, in the rejection input of a loop's sessions, of what a person ruled on the loop's work.
+const rulingHeading = "### The operator's ruling\n\n"
+
+// rejectionBody is the section of the rejection input of session who of node n. Odin wrote every text safe already
+// (rejectionText): the person's fields, or its own words.
+//
+// First the session's own rejection: a loop's implementer's under the loop's id, a reviewer's (the answer to its
+// block) under its session key (ruling R52). Then, for the sessions of a loop, the operator's ruling (change
+// given-up-tasks, §7.2 Decide): what a person said of the loop's work reaches its reviewers as well as its
+// implementer. A reviewer reads there the reason that sent the work back to the implementer, at the task's gate or at
+// the loop that gave up; and every session of the loop reads the note of an approval at the loop that gave up, when
+// the loop runs again. Both go when the loop passes (dropLoopReasons); the note goes too when the run goes back past
+// the loop, to a node before it (runAgainFrom, sendBack).
+func rejectionBody(s *run.State, n schema.Node, who string) string {
+	var parts []string
+	if strings.TrimSpace(s.Reasons[who]) != "" {
+		parts = append(parts, "A person sent the last attempt back at an approval point, and this is why:\n\n"+s.Reasons[who])
+	}
+	if n.Kind == schema.KindLoop {
+		var ruling []string
+		if who != n.ID && strings.TrimSpace(s.Reasons[n.ID]) != "" {
+			ruling = append(ruling, "A person sent the work back to the implementer at an approval point, and this is why:\n\n"+s.Reasons[n.ID])
+		}
+		if strings.TrimSpace(s.Rulings[n.ID]) != "" {
+			ruling = append(ruling, "A person accepted the work as it was when this loop gave up, and said this of it:\n\n"+s.Rulings[n.ID])
+		}
+		if len(ruling) > 0 {
+			parts = append(parts, rulingHeading+strings.Join(ruling, "\n\n"))
+		}
+	}
+	if len(parts) == 0 {
+		return none
+	}
+	return withNewline(strings.Join(parts, "\n\n"))
 }
 
 // reasonBody is the section of a rejection or a refusal: what it is, then its words, or None. when there is none.
