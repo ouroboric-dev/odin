@@ -630,6 +630,7 @@ function showLegend(store) {
     term.append(sampleOf(entry.look), name);
     item.append(term);
     if (entry.about) item.append(make('dd', 'caption', entry.about));
+    if (entry.kinds.length > 0) item.append(make('dd', 'id', entry.kinds.join(', ')));
     list.append(item);
   });
 }

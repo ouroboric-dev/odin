@@ -951,7 +951,7 @@ func TestPageHoldsTheLegend(t *testing.T) {
 	if !ok || !closed {
 		t.Fatal("pick.js has no function legend(store)")
 	}
-	looks := regexp.MustCompile(`look: "([^"]+)"`).FindAllStringSubmatch(body, -1)
+	looks := regexp.MustCompile(`\b(?:entry|kind)\("([^"]+)"`).FindAllStringSubmatch(body, -1)
 	if len(looks) == 0 {
 		t.Fatal("legend(store) gives no look")
 	}

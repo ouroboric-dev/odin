@@ -12,8 +12,10 @@
 //   is "line". There are boxes of the five looks of the map and arrows of the three.
 // - YggPick.legend(store) is a list of entries { look, name, about }, three texts each, with a name. It has an entry
 //   for every look a box has, for every look an arrow has, and one for "picked", the mark of what is picked.
-// - The entry of a node kind that has its own sentence in the store (agent, gate, loop, foreach and fanout) is
-//   named by the kind and says the store's sentence of that kind, word for word.
+// - Every kind of store.about.kinds is reachable in the legend, in one way: an entry named by the kind, whose about is
+//   the store's sentence of that kind word for word, or the kind's name in the kinds of exactly one entry. An entry
+//   with kinds (the look that several kinds share) holds no sentence of the store, has a sentence of the page's,
+//   and every kind in it has the look of the entry, as YggPick.about gives it.
 // - With no store, a store with no about, and a store with an about that has no kinds, the legend has the same
 //   entries, and the sentence of a node kind is "". Nothing is thrown.
 // - Every name is of one entry only, and the legend does not change the store.
@@ -77,15 +79,29 @@ for (const look of [...boxLooks, ...arrowLooks, "picked"]) {
 const names = got.map((entry) => entry.name);
 if (new Set(names).size !== names.length) fail("two entries have the same name: " + names.join(", "));
 
-for (const kind of ["agent", "gate", "loop", "foreach", "fanout"]) {
-  const entry = got.find((e) => e.name === kind);
-  const want = store.about && store.about.kinds && store.about.kinds[kind];
-  if (!entry) fail("the legend has no entry named " + kind);
-  else if (!want) fail("the store of the check has no sentence for " + kind);
-  else if (entry.about !== want) fail("the entry " + kind + " says " + JSON.stringify(entry.about) + ", want the store's " + JSON.stringify(want));
+const kindWords = (store.about && store.about.kinds) || {};
+const sentences = Object.values(kindWords);
+const lookOf = (kind) => globalThis.YggPick.about({ kind: kind }, { key: "", node: { id: "", kind: kind }, loop: null }, { nodes: [] }, []).look;
+for (const kind of Object.keys(kindWords)) {
+  const own = got.filter((e) => e.name === kind && e.about === kindWords[kind]);
+  const shared = got.filter((e) => Array.isArray(e.kinds) && e.kinds.includes(kind));
+  if (own.length + shared.length !== 1) {
+    fail("the kind " + kind + " is reachable " + (own.length + shared.length) + " times in the legend, want once: an entry of its own with the store's sentence, or the kinds of one entry");
+  }
 }
 for (const entry of got) {
-  if (entry.look.startsWith("line") || entry.look === "picked" || entry.look === "box step") {
+  const many = Array.isArray(entry.kinds) && entry.kinds.length > 0;
+  if (!many) continue;
+  if (entry.about === "") fail("the entry " + entry.name + " names kinds and has no sentence of the page's");
+  for (const said of sentences) {
+    if (entry.about.includes(said)) fail("the entry " + entry.name + " holds a sentence of the store: " + JSON.stringify(said));
+  }
+  for (const kind of entry.kinds) {
+    if (lookOf(kind) !== entry.look) fail("the entry " + entry.name + " names the kind " + kind + ", whose look is " + lookOf(kind) + ", not " + entry.look);
+  }
+}
+for (const entry of got) {
+  if (entry.look.startsWith("line") || entry.look === "picked") {
     if (entry.about === "") fail("the entry " + entry.name + " has no sentence of its own: the page's words are written in pick.js");
   }
 }
@@ -102,7 +118,7 @@ for (const [label, without] of [["no store", null], ["a store with no about", {}
     fail("with " + label + " the legend has other entries than with a store");
   }
   for (const entry of bare) {
-    if (["agent", "gate", "loop", "foreach", "fanout"].includes(entry.name) && entry.about !== "") {
+    if (kindWords[entry.name] !== undefined && entry.about !== "") {
       fail("with " + label + " the entry " + entry.name + " says " + JSON.stringify(entry.about) + ", want none");
     }
   }
