@@ -400,7 +400,8 @@ func dropLoopReasons(s *run.State, n schema.Node) {
 }
 
 // Record writes the changes to the findings to the ledger (spec §10.1): when each was raised, how
-// many attempts each took to close, how often it came back, and which were overruled by a check.
+// many attempts each took to close, how often it came back, and which were overruled by a check. A finding that a
+// later look's rule keeps as minor says in its note what the reviewer gave (spec §4.6).
 func (l *loopSteps) Record(attempt int, changes []jormungandr.Change) error {
 	for _, c := range changes {
 		if c.Kind == jormungandr.DisputeIgnored {
@@ -426,11 +427,21 @@ func (l *loopSteps) Record(attempt int, changes []jormungandr.Change) error {
 				ev.Note = firstLine("overruled by check " + c.Check + ": " + ev.Note)
 			}
 		}
+		if c.Given != "" {
+			// The rule of a later look kept it as minor (spec §4.6): the line says what the reviewer gave.
+			ev.Note = firstLine(givenNote(c.Given) + ev.Note)
+		}
 		if err := l.r.Log(ev); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// givenNote starts the note of a finding's ledger line when the book keeps the finding as minor and the reviewer
+// gave another severity: one first raised on a later look, outside what changed since that reviewer's last look.
+func givenNote(given gungnir.Severity) string {
+	return "given " + string(given) + ", kept as minor (a later look, outside what changed since the last): "
 }
 
 // Overruled lists the findings of a loop that a dispute overruled, for a person to audit: the implementer's word,

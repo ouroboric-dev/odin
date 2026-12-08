@@ -496,6 +496,22 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   - A rejection at a gate after the loop and `ygg retry` start the record again, so each reviewer's next look is
     a first look. That holds too when the new record keeps the findings a person overruled. So is a look where the
     record has no commit for the attempt: a state written before the commits were kept.
+- Bounds a reviewer's later look by the lines that changed since its last look (change review-loop, spec §4.6,
+  `internal/engine/laterlook.go`). The rule is Jormungandr's (`Book.ReviewLater`): a finding first raised on a
+  later look keeps its severity when it is a blocker, or lies in a changed line or within three lines of one, and
+  is kept as minor otherwise. Odin gives the lines (`loopSteps.Changed`):
+  - It reads the same look as the `change` input (`lookOf`) and asks host git for the diff from that commit to the
+    leaf's commit with no context (`--unified=0`, the options of `diffArgs`). `changedLines` reads the new side of
+    each hunk. Where a hunk only takes lines away, the lines beside the gap count. A file that was removed has no
+    line.
+  - Each file is given under the name git has for it and under that name with the leaf's folder before it, since
+    a reviewer writes either.
+  - Where the look has no commit, the change is not known and the look is not bounded. A diff that cannot be
+    computed is not known either, and a `loop_attempt` line says `lines changed since the last look of <reviewer>
+    not computed`.
+  - The `finding_raised` line of a finding kept as minor has the severity `minor` and a note that starts "given
+    major, kept as minor (a later look, outside what changed since the last): ". The loop's record keeps what the
+    reviewer gave (`given` in `run.json`).
 - Takes a person's gate decisions as data (spec §7.2, change typed-boundaries, `internal/engine/decisions.go`).
   `ygg approve RUN GATE --decisions FILE` and `ygg reject RUN GATE --decisions FILE` read a `ygg.decisions/v1` file
   (a regular file, never a symbolic link, at most 64 KiB, no key twice in one object): decisions under ids the operator chooses and keeps across
