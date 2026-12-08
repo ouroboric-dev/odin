@@ -673,13 +673,23 @@ checks (the graph editor spec of 2026-12-08, §2). Its model is package `interna
 folder and gives the pack's view, Gungnir's `ygg.graph-view/v1`. The view holds the text of the graph file; every node,
 and every reviewer of a loop, with the first and the last line it takes in that text; a node's keys in the file's
 order, each value as JSON; what Gungnir sets when the file does not (a loop's attempts, the returns of a `back_to`, the
-node a gate re-runs, a fanout's reviews); and a ref for every key that names another node. A node ends on its last
-line of text: the blank lines and the comments before the next node belong to no node.
+node a gate re-runs, a fanout's reviews); and a ref for every key that names another node. A node starts on the line
+of its dash and ends on its last line of text: the blank lines and the comments before the next node belong to no node.
+
+A line of a view is exact, or `Build` gives no view: a later slice writes the file at these lines. The contract accepts
+some graphs the model does not map, and for each `Build` returns an error that names the file, the line and the
+construct: a file that is not UTF-8 or that has a line break other than LF or CRLF (the YAML library counts those lines
+and the page does not); a list of nodes or reviewers in flow style, so a graph written as JSON; a list or an entry
+shared through an alias; a merge key; and, as the last value of a node, a block scalar with an indentation indicator,
+an anchor or a tag, or a quoted value with an anchor or a tag. The package's doc comment holds the list.
 
 The model gives the contract part of the verdict (spec §3.4): `schema.LoadPack`, `schema.ParseGraph`, then
 `Graph.CheckPrompts`, each with the absolute folder, as a run calls them, so a refusal has the words of a run. A pack
-the contract refuses is still a view: it holds the refusal, the file's text and no node. An error is for a pack that
-cannot be read at all: no `pack.yaml`, no graph, or a graph file over 1 MiB, which is refused before it is parsed. The
+the contract refuses is still a view: it holds the refusal, the file's text and no node. A pack whose graph file is not
+there is such a view too, with the words of the read that fails in a run. An error is for a pack that cannot be read at
+all: no folder, no `pack.yaml`, or a pack that names no graph. `Build` reads `pack.yaml` and the graph file only when
+each is a regular file of the pack, at most 1 MiB: a symbolic link, a folder, a pipe or a larger file is an error
+before anything is read or parsed, since `Build` runs before the run's own refusal of links (`realm.Load`). The
 machine part of the verdict is not the model's. `Build` validates every view against its schema before it returns it.
 The package imports Gungnir, the YAML library and the standard library, and no other package of Odin; a test reads its
 imports.

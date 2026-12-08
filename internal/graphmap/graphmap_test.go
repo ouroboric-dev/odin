@@ -217,8 +217,10 @@ func TestBuildLines(t *testing.T) {
 		if got := [2]int{n.Line, n.EndLine}; got != want[n.ID] {
 			t.Errorf("node %s spans lines %v, want %v", n.ID, got, want[n.ID])
 		}
+		// Line is the line of the node's dash. The id is on it, or on one of the lines of keys after it
+		// (TestBuildLayouts holds a dash alone on its line); in this fixture every id is on the dash's line.
 		if n.Line < 1 || n.Line > len(lines) || strings.TrimSpace(lines[n.Line-1]) != "- id: "+n.ID {
-			t.Errorf("node %s: line %d does not hold its id", n.ID, n.Line)
+			t.Errorf("node %s: line %d does not hold its dash and its id", n.ID, n.Line)
 		}
 	})
 	if seen != len(want) {
@@ -469,19 +471,87 @@ func TestBuildRefusalOfThePack(t *testing.T) {
 
 // A pack that cannot be read at all is an error, not a view.
 func TestBuildUnreadable(t *testing.T) {
-	for name, files := range map[string]map[string]string{
-		"no pack.yaml":  {"graph.yaml": smallGraph},
-		"no graph file": {"pack.yaml": smallPack},
-		"no graph":      {"pack.yaml": "name: small\nversion: 0.1.0\n"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if v, err := Build(writePack(t, files)); err == nil {
-				t.Errorf("Build gave a view, want an error: %+v", v)
+	outside := filepath.Join(t.TempDir(), "outside.yaml")
+	if err := os.WriteFile(outside, []byte(smallGraph), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := func(t *testing.T, target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt := "Design it.\n"
+	cases := []struct {
+		name  string
+		files map[string]string
+		after func(t *testing.T, dir string) // what the pack gets after its files
+		want  func(dir string) string        // the whole error
+	}{
+		{"no pack.yaml", map[string]string{"graph.yaml": smallGraph}, nil, func(dir string) string {
+			return "open " + dir + "/pack.yaml: no such file or directory"
+		}},
+		{"no graph", map[string]string{"pack.yaml": "name: small\nversion: 0.1.0\n"}, nil, func(string) string {
+			return "the pack small holds no graph"
+		}},
+		{"graph.yaml is a link out of the pack", map[string]string{"pack.yaml": smallPack, "prompts/design.md": prompt},
+			func(t *testing.T, dir string) { link(t, outside, filepath.Join(dir, "graph.yaml")) },
+			func(dir string) string {
+				return dir + "/graph.yaml is a symbolic link: the graph editor reads only a regular file of the pack"
+			}},
+		{"graph.yaml is a link inside the pack", map[string]string{"pack.yaml": smallPack, "g.yaml": smallGraph, "prompts/design.md": prompt},
+			func(t *testing.T, dir string) { link(t, "g.yaml", filepath.Join(dir, "graph.yaml")) },
+			func(dir string) string {
+				return dir + "/graph.yaml is a symbolic link: the graph editor reads only a regular file of the pack"
+			}},
+		{"graph.yaml is a folder", map[string]string{"pack.yaml": smallPack, "graph.yaml/x": ""}, nil, func(dir string) string {
+			return dir + "/graph.yaml is a folder: the graph editor reads only a regular file of the pack"
+		}},
+		{"the graph is in a folder that is a link out of the pack",
+			map[string]string{"pack.yaml": "name: small\nversion: 0.1.0\ngraph: sub/outside.yaml\n", "prompts/design.md": prompt},
+			func(t *testing.T, dir string) { link(t, filepath.Dir(outside), filepath.Join(dir, "sub")) },
+			func(dir string) string { return "open " + dir + "/sub/outside.yaml: path escapes from parent" }},
+		{"pack.yaml is a link", map[string]string{"real.yaml": smallPack, "graph.yaml": smallGraph, "prompts/design.md": prompt},
+			func(t *testing.T, dir string) { link(t, "real.yaml", filepath.Join(dir, "pack.yaml")) },
+			func(dir string) string {
+				return dir + "/pack.yaml is a symbolic link: the graph editor reads only a regular file of the pack"
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := writePack(t, c.files)
+			if c.after != nil {
+				c.after(t, dir)
+			}
+			v, err := Build(dir)
+			if err == nil {
+				t.Fatalf("Build gave a view, want an error: %+v", v)
+			}
+			if err.Error() != c.want(dir) {
+				t.Errorf("error = %v\nwant    %s", err, c.want(dir))
 			}
 		})
 	}
-	if v, err := Build(filepath.Join(t.TempDir(), "absent")); err == nil {
-		t.Errorf("Build of a folder that is not there gave a view: %+v", v)
+	absent := filepath.Join(t.TempDir(), "absent")
+	if v, err := Build(absent); err == nil || err.Error() != "open "+absent+": no such file or directory" {
+		t.Errorf("Build of a folder that is not there: view %+v, error %v", v, err)
+	}
+}
+
+// A pack whose graph file is not there is still a pack: the view says why it has no map, in the words a run has
+// for it.
+func TestBuildRefusalOfAMissingGraph(t *testing.T) {
+	dir := writePack(t, map[string]string{"pack.yaml": smallPack})
+	v := build(t, dir)
+	want := "open " + dir + "/graph.yaml: no such file or directory"
+	if _, err := os.ReadFile(filepath.Join(dir, "graph.yaml")); err == nil || err.Error() != want {
+		t.Fatalf("the read of a run fails with %v, and the test expects %s", err, want)
+	}
+	if v.Verdict.Contract.OK || v.Verdict.Contract.Refusal != want {
+		t.Errorf("contract = %+v, want the refusal %s", v.Verdict.Contract, want)
+	}
+	if v.Pack.Name != "small" || v.Text != "" || len(v.Nodes) != 0 || len(v.Refs) != 0 || v.Verdict.Machine != nil {
+		t.Errorf("want the pack's name, no text, no nodes, no refs and no machine part; got %+v", v)
 	}
 }
 
@@ -504,5 +574,16 @@ func TestBuildTooLarge(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), strconv.Itoa(MaxGraph)) {
 		t.Errorf("the error does not name the limit of %d bytes: %v", MaxGraph, err)
+	}
+
+	// pack.yaml is held to the same limit, before the contract reads it.
+	files["graph.yaml"] = smallGraph
+	files["pack.yaml"] = smallPack + "#" + strings.Repeat("x", MaxGraph) + "\n"
+	v, err = Build(writePack(t, files))
+	if err == nil {
+		t.Fatalf("a pack.yaml over MaxGraph gave a view: %+v", v.Verdict)
+	}
+	if !strings.Contains(err.Error(), "pack.yaml") || !strings.Contains(err.Error(), strconv.Itoa(MaxGraph)) {
+		t.Errorf("the error does not name pack.yaml and the limit of %d bytes: %v", MaxGraph, err)
 	}
 }

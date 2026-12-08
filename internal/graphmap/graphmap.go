@@ -3,6 +3,21 @@
 // file's order, the fields the contract implies, the references between the nodes, and the contract part of the
 // verdict. The machine part of the verdict is the server's. The package imports Gungnir, the YAML library and the
 // standard library only, so a client can use it without the engine.
+//
+// A line of a view is exact, or Build gives no view. The contract accepts some graphs whose lines this package
+// does not map; for each of these Build returns an error that names the file, the line and the construct:
+//
+//   - a graph.yaml that is not UTF-8, or that has a line break other than LF or CRLF (a lone CR, U+0085, U+2028,
+//     U+2029);
+//   - a list of nodes or of reviewers in flow style ([ ]), so a graph written as JSON;
+//   - a list of nodes or of reviewers, or an entry of one, that is an alias (*name);
+//   - a merge key (<<) in the file's mapping, in a node or in a reviewer;
+//   - as the last value of a node or of a reviewer: a block scalar (| or >) with an indentation indicator, an
+//     anchor or a tag, or whose header is not on the line of its key or dash; and a quoted value with an anchor
+//     or a tag.
+//
+// It also returns an error, and reads nothing, for a pack.yaml or a graph file that is not a regular file of the
+// pack (a symbolic link, a folder, a pipe) or that is over MaxGraph.
 package graphmap
 
 import (
@@ -10,15 +25,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"go.yaml.in/yaml/v3"
 )
 
-// MaxGraph is the most bytes of a graph.yaml Build reads.
+// MaxGraph is the most bytes of a graph.yaml Build reads. pack.yaml is held to the same limit.
 const MaxGraph = 1 << 20
 
 // Build reads the graph pack in dir and gives its view with the contract part of the verdict (spec §3.4).
@@ -46,7 +61,7 @@ func Build(dir string) (*schema.GraphView, error) {
 // read runs the contract part of the verdict on the pack in dir and gives the view: LoadPack, ParseGraph, then
 // CheckPrompts, stopping at the first refusal. dir is absolute, as a run gives it to the same checks, so the
 // words of a refusal are the words of a run. A view the contract refuses holds no node; it holds the file when
-// pack.yaml was read, which names it.
+// the file was read.
 func read(dir string) (*schema.GraphView, error) {
 	view := &schema.GraphView{
 		Pack:  schema.GraphViewPack{Dir: dir},
@@ -57,9 +72,14 @@ func read(dir string) (*schema.GraphView, error) {
 		view.Verdict.Contract.Refusal = err.Error()
 		return view, nil
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	// LoadPack gives an error both for a pack.yaml that cannot be read and for one it refuses. Only the second is
-	// a refusal, so the file is read here first.
-	if _, err := os.ReadFile(filepath.Join(dir, "pack.yaml")); err != nil {
+	// a refusal, so the file is looked at here first.
+	if err := regular(root, dir, "pack.yaml"); err != nil {
 		return nil, err
 	}
 	pack, err := schema.LoadPack(dir)
@@ -71,8 +91,14 @@ func read(dir string) (*schema.GraphView, error) {
 		return nil, fmt.Errorf("the pack %s holds no graph", pack.Name)
 	}
 	file := filepath.Join(dir, pack.Graph)
-	text, err := readGraph(file)
+	text, err := readGraph(root, dir, pack.Graph)
+	if errors.Is(err, fs.ErrNotExist) {
+		return refused(err) // the pack is there, and its graph file is not: a run stops on the same words
+	}
 	if err != nil {
+		return nil, err
+	}
+	if err := checkText(file, text); err != nil {
 		return nil, err
 	}
 	view.Text = string(text)
@@ -83,20 +109,64 @@ func read(dir string) (*schema.GraphView, error) {
 	if err := g.CheckPrompts(dir); err != nil {
 		return refused(err)
 	}
-	nodes, refs, err := mapGraph(text, g)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	if view.Nodes, view.Refs, err = mapGraph(file, text, g); err != nil {
+		return nil, err
 	}
-	view.Nodes, view.Refs = nodes, refs
 	view.Verdict.Contract.OK = true
 	return view, nil
 }
 
-// readGraph reads the graph file, and refuses one over MaxGraph before any of it is parsed (spec §5).
-func readGraph(file string) ([]byte, error) {
-	f, err := os.Open(file)
+// regular checks that name is a regular file of the pack in dir, which root holds open, and is not over MaxGraph.
+// Nothing is opened: a link may leave the pack, and a pipe would block the read. A run refuses any link in a
+// pack (realm.Load in Odin), and Build runs before it.
+func regular(root *os.Root, dir, name string) error {
+	file := filepath.Join(dir, name)
+	info, err := root.Lstat(name)
 	if err != nil {
+		return openError(file, err)
+	}
+	if mode := info.Mode(); !mode.IsRegular() {
+		what := "not a regular file"
+		switch {
+		case mode&fs.ModeSymlink != 0:
+			what = "a symbolic link"
+		case mode.IsDir():
+			what = "a folder"
+		case mode&fs.ModeNamedPipe != 0:
+			what = "a pipe"
+		}
+		return fmt.Errorf("%s is %s: the graph editor reads only a regular file of the pack", file, what)
+	}
+	if info.Size() > MaxGraph {
+		return tooLarge(file)
+	}
+	return nil
+}
+
+// openError gives a failure to reach a file of the pack the words os.ReadFile has for it, which are the words
+// of a run: "open FILE: no such file or directory".
+func openError(file string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: "open", Path: file, Err: pe.Err}
+	}
+	return fmt.Errorf("%s: %w", file, err)
+}
+
+func tooLarge(file string) error {
+	return fmt.Errorf("%s is over %d bytes, the most the graph editor reads of a file", file, MaxGraph)
+}
+
+// readGraph reads the graph file name of the pack in dir. It reads a regular file only (regular), and refuses
+// one over MaxGraph before any of it is parsed (spec §5).
+func readGraph(root *os.Root, dir, name string) ([]byte, error) {
+	if err := regular(root, dir, name); err != nil {
 		return nil, err
+	}
+	file := filepath.Join(dir, name)
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, openError(file, err)
 	}
 	defer f.Close()
 	text, err := io.ReadAll(io.LimitReader(f, MaxGraph+1))
@@ -104,49 +174,50 @@ func readGraph(file string) ([]byte, error) {
 		return nil, err
 	}
 	if len(text) > MaxGraph {
-		return nil, fmt.Errorf("%s is over %d bytes, the most the graph editor reads of a graph", file, MaxGraph)
+		return nil, tooLarge(file)
 	}
 	return text, nil
 }
 
 // mapper walks the YAML of the file beside the graph Gungnir parsed from the same bytes. The file gives the
 // lines, the order of the keys and their values; the parsed graph gives the ids, the kinds, the defaults and
-// the node each gate re-runs.
+// the node each gate re-runs. The lines are found in lines.go.
 type mapper struct {
+	file  string          // the graph file, for the errors
 	lines []string        // the lines of the file: lines[i] is line i+1
 	ids   map[string]bool // the id of every node of the graph
 	refs  []schema.GraphViewRef
 }
 
-// errShape is for a file whose lists the mapper cannot pair with the parsed graph's. The contract accepts a
-// graph that takes its nodes or reviewers from a YAML merge key, and the mapper does not follow one.
-var errShape = errors.New("the lists of nodes and reviewers in the file are not the ones the contract read from it")
-
 // mapGraph gives the nodes and the refs of the view, from the text of a graph the contract accepts.
-func mapGraph(text []byte, g *schema.Graph) ([]schema.GraphViewNode, []schema.GraphViewRef, error) {
+func mapGraph(file string, text []byte, g *schema.Graph) ([]schema.GraphViewNode, []schema.GraphViewRef, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(text, &doc); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%s: %w", file, err)
 	}
-	if len(doc.Content) == 0 {
-		return nil, nil, errShape
-	}
-	m := &mapper{lines: strings.Split(string(text), "\n"), ids: map[string]bool{}, refs: []schema.GraphViewRef{}}
+	m := &mapper{file: file, lines: splitLines(text), ids: map[string]bool{}, refs: []schema.GraphViewRef{}}
 	for _, n := range g.All() {
 		m.ids[n.ID] = true
 	}
-	list, last := child(plain(doc.Content[0]), "nodes", len(m.lines))
-	nodes, err := m.nodes(list, g.Nodes, last)
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, nil, m.errAt(1, "the file is not the mapping the contract read")
+	}
+	top := doc.Content[0]
+	if err := m.noMerge(top); err != nil {
+		return nil, nil, err
+	}
+	nodes, err := m.nodes(top, g.Nodes, len(m.lines))
 	if err != nil {
 		return nil, nil, err
 	}
 	return nodes, m.refs, nil
 }
 
-// nodes gives the view of one list of nodes: seq is the list in the file, parsed the same list as the contract
-// read it, and last the last line of the file the list may reach.
-func (m *mapper) nodes(seq *yaml.Node, parsed []schema.Node, last int) ([]schema.GraphViewNode, error) {
-	entries, err := entriesOf(seq, len(parsed), last)
+// nodes gives the view of the nodes that the mapping at at holds under its key nodes: the file's mapping, or a
+// foreach or fanout node. parsed is the same list as the contract read it, and limit the last line the mapping
+// may reach.
+func (m *mapper) nodes(at *yaml.Node, parsed []schema.Node, limit int) ([]schema.GraphViewNode, error) {
+	entries, err := m.entries(at, "nodes", len(parsed), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -160,8 +231,7 @@ func (m *mapper) nodes(seq *yaml.Node, parsed []schema.Node, last int) ([]schema
 		v.Implied = implied(e.at, n)
 		m.addRefs(e.at, n)
 
-		list, reach := child(e.at, "reviewers", e.limit)
-		reviewers, err := entriesOf(list, len(n.Reviewers), reach)
+		reviewers, err := m.entries(e.at, "reviewers", len(n.Reviewers), e.limit)
 		if err != nil {
 			return nil, err
 		}
@@ -172,9 +242,7 @@ func (m *mapper) nodes(seq *yaml.Node, parsed []schema.Node, last int) ([]schema
 			}
 			v.Reviewers = append(v.Reviewers, rv)
 		}
-
-		list, reach = child(e.at, "nodes", e.limit)
-		if v.Body, err = m.nodes(list, n.Body, reach); err != nil {
+		if v.Body, err = m.nodes(e.at, n.Body, e.limit); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -182,137 +250,26 @@ func (m *mapper) nodes(seq *yaml.Node, parsed []schema.Node, last int) ([]schema
 	return out, nil
 }
 
-// node gives the part of a view node the file alone decides: its lines and its fields.
+// node gives the part of a view node the file alone decides: its lines, from its dash to its last line, and its
+// fields.
 func (m *mapper) node(e entry, id, kind string) (schema.GraphViewNode, error) {
-	fields, err := fieldsOf(e.at)
+	end, err := m.end(e)
 	if err != nil {
 		return schema.GraphViewNode{}, err
 	}
-	return schema.GraphViewNode{ID: id, Kind: kind, Line: e.at.Line, EndLine: m.end(e), Fields: fields}, nil
-}
-
-// entry is one entry of a list of the file, a node or a reviewer: its mapping, and the last line it may reach.
-type entry struct {
-	at    *yaml.Node
-	limit int
-}
-
-// entriesOf gives the entries of the list at seq, which the contract read as want entries; seq is nil for a node
-// with no such list. An entry may reach the line before the next entry, and the last entry the line last.
-func entriesOf(seq *yaml.Node, want, last int) ([]entry, error) {
-	if seq == nil {
-		seq = &yaml.Node{Kind: yaml.SequenceNode}
+	fields, err := m.fields(e.at)
+	if err != nil {
+		return schema.GraphViewNode{}, err
 	}
-	if seq.Kind != yaml.SequenceNode || len(seq.Content) != want {
-		return nil, errShape
-	}
-	out := make([]entry, want)
-	for i, c := range seq.Content {
-		at := plain(c)
-		if at.Kind != yaml.MappingNode {
-			return nil, errShape
-		}
-		out[i] = entry{at: at, limit: last}
-		if i+1 < want {
-			out[i].limit = seq.Content[i+1].Line - 1
-		}
-	}
-	return out, nil
+	return schema.GraphViewNode{ID: id, Kind: kind, Line: e.line, EndLine: end, Fields: fields}, nil
 }
-
-// plain gives the node an alias stands for, and any other node as it is.
-func plain(n *yaml.Node) *yaml.Node {
-	if n.Kind == yaml.AliasNode {
-		return n.Alias
-	}
-	return n
-}
-
-// child gives the value of a key of the mapping at at, or nil when the mapping has no such key, and the last
-// line the value may reach: the line before the mapping's next key, or limit when the key is the last.
-func child(at *yaml.Node, key string, limit int) (*yaml.Node, int) {
-	for i := 0; i+1 < len(at.Content); i += 2 {
-		if at.Content[i].Value != key {
-			continue
-		}
-		if i+2 < len(at.Content) {
-			limit = at.Content[i+2].Line - 1
-		}
-		return plain(at.Content[i+1]), limit
-	}
-	return nil, limit
-}
-
-// has says whether the file gives the mapping at at the key.
-func has(at *yaml.Node, key string) bool {
-	v, _ := child(at, key, 0)
-	return v != nil
-}
-
-// line gives line i of the file, counted from 1, and nothing for a line the file does not have.
-func (m *mapper) line(i int) string {
-	if i < 1 || i > len(m.lines) {
-		return ""
-	}
-	return m.lines[i-1]
-}
-
-// end gives the last line of an entry: the last line it may reach, less the blank lines and the comments at the
-// end of that stretch, which stand between the entry and what follows it. It is never before the line of the
-// entry's last value.
-func (m *mapper) end(e entry) int {
-	floor := m.lastValue(e)
-	end := min(e.limit, len(m.lines))
-	for end > floor && between(m.line(end)) {
-		end--
-	}
-	return max(end, floor)
-}
-
-// between says whether a line holds nothing of a node: it is blank, or a comment alone.
-func between(line string) bool {
-	s := strings.TrimSpace(line)
-	return s == "" || strings.HasPrefix(s, "#")
-}
-
-// lastValue gives the last line of the last value of an entry. A value is on one line, but for a block scalar
-// (| or >): its text is the lines after its header that are indented as the first of them, with the blank lines
-// among them, and such a line is text even when it starts with #. The contract accepts no empty text in a node,
-// so the first line after the header is text.
-func (m *mapper) lastValue(e entry) int {
-	n := e.at
-	for len(n.Content) > 0 {
-		n = n.Content[len(n.Content)-1]
-	}
-	if n.Kind != yaml.ScalarNode || n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
-		return n.Line
-	}
-	last, text := n.Line, -1
-	for i := n.Line + 1; i <= e.limit; i++ {
-		l := m.line(i)
-		if strings.TrimSpace(l) == "" {
-			continue
-		}
-		if text < 0 {
-			text = indent(l)
-		}
-		if indent(l) < text {
-			break
-		}
-		last = i
-	}
-	return last
-}
-
-// indent counts the spaces a line starts with.
-func indent(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
 
 // shown lists the keys of a node that the view gives as something other than a field: the node's id and kind,
 // and the nodes inside it.
 var shown = map[string]bool{"id": true, "kind": true, "nodes": true, "reviewers": true}
 
-// fieldsOf gives the keys of the mapping at at, in the file's order, each with its value as JSON.
-func fieldsOf(at *yaml.Node) ([]schema.GraphViewField, error) {
+// fields gives the keys of the mapping at at, in the file's order, each with its value as JSON.
+func (m *mapper) fields(at *yaml.Node) ([]schema.GraphViewField, error) {
 	out := []schema.GraphViewField{}
 	for i := 0; i+1 < len(at.Content); i += 2 {
 		key, val := at.Content[i], at.Content[i+1]
@@ -321,11 +278,11 @@ func fieldsOf(at *yaml.Node) ([]schema.GraphViewField, error) {
 		}
 		v, err := value(val)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", val.Line, err)
+			return nil, m.errAt(val.Line, "the value of %s: %v", key.Value, err)
 		}
 		raw, err := json.Marshal(v)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: the value of %s has no JSON form: %w", val.Line, key.Value, err)
+			return nil, m.errAt(val.Line, "the value of %s has no JSON form: %v", key.Value, err)
 		}
 		out = append(out, schema.GraphViewField{Key: key.Value, Value: raw})
 	}
