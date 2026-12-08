@@ -50,6 +50,9 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
 		if over := Overruled(&rec.State); len(over) > 0 {
 			s.Summaries[n.ID] += fmt.Sprintf(" and %d overruled (ygg status lists them with both sides)", len(over))
 		}
+		if over := ByPerson(&rec.State); len(over) > 0 {
+			s.Summaries[n.ID] += fmt.Sprintf(" and %d a person overruled (ygg status lists them with the reason)", len(over))
+		}
 		return r.Log(gungnir.Event{Name: gungnir.EventLoopAttempt, Node: n.ID, Attempt: out.Attempts, Result: "passed"})
 	case jormungandr.Capped:
 		return &hardStop{gate: gungnir.GateBudgetCap, err: out.Cap}
@@ -363,7 +366,11 @@ func (l *loopSteps) Record(attempt int, changes []jormungandr.Change) error {
 			ev.Name, ev.FindingReopens = gungnir.EventFindingReopened, c.Reopens
 		case jormungandr.Overruled:
 			ev.Name, ev.FindingAttempts, ev.FindingReopens = gungnir.EventFindingOverruled, c.Attempts, c.Reopens
-			ev.Note = firstLine("overruled by check " + c.Check + ": " + ev.Note)
+			if c.ByPerson {
+				ev.Note = firstLine("overruled by a person: " + ev.Note)
+			} else {
+				ev.Note = firstLine("overruled by check " + c.Check + ": " + ev.Note)
+			}
 		}
 		if err := l.r.Log(ev); err != nil {
 			return err
@@ -372,11 +379,21 @@ func (l *loopSteps) Record(attempt int, changes []jormungandr.Change) error {
 	return nil
 }
 
-// Overruled lists the findings of a loop that a dispute overruled, for a person to audit.
+// Overruled lists the findings of a loop that a dispute overruled, for a person to audit: the implementer's word,
+// backed by one check. Those a person overruled are apart (ByPerson).
 func Overruled(st *jormungandr.State) []jormungandr.Record {
+	return overruled(st, false)
+}
+
+// ByPerson lists the findings of a loop that a person overruled with a reason, at a rejection (spec §4.6).
+func ByPerson(st *jormungandr.State) []jormungandr.Record {
+	return overruled(st, true)
+}
+
+func overruled(st *jormungandr.State, byPerson bool) []jormungandr.Record {
 	var out []jormungandr.Record
 	for _, rec := range st.Book.All() {
-		if rec.Status == gungnir.FindingOverruled {
+		if rec.Status == gungnir.FindingOverruled && rec.OverruledByPerson == byPerson {
 			out = append(out, rec)
 		}
 	}

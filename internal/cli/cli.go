@@ -37,7 +37,7 @@ const usage = `usage:
   ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>]
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
-  ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
+  ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
   ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]   (takes up a task the run gave up)
   ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]   (the UI gate's page, on 127.0.0.1)
   ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]   (the graph editor's page, on 127.0.0.1)
@@ -91,6 +91,7 @@ type command struct {
 // flags holds every flag; each command reads the ones it defines.
 type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design string
+	overrule                                                                                        string          // reject: --overrule
 	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
 	all, host, json                                                                                 bool            // sandbox build: --all; deps bump: --host; metrics: --json
 	score                                                                                           int             // score: --score
@@ -242,10 +243,28 @@ func (c *command) decide(name string, args []string) int {
 		} else {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: the reason, which a rejection needs, and decisions and answers as for approve; not with --reason")
 			fs.StringVar(&f.reason, "reason", "", "shorthand for a decisions file with only the reason, this one line of `text`: why the work goes back")
+			fs.StringVar(&f.overrule, "overrule", "", "the `ids` of the reviewers' open findings that the reason overrules, with commas between them, in the loop "+
+				"the work goes back to; only with --reason, which is the proof of each; never a check's finding")
 		}
 	})
 	if !ok {
 		return ExitRefused
+	}
+	// A person overrules a finding with a reason of their own (spec §4.6): checked before the run is opened.
+	var overrule []string
+	if f.set["overrule"] {
+		switch {
+		case f.set["decisions"]:
+			return c.refuse(errors.New("--overrule goes with --reason, not with --decisions: the one line of --reason is the proof of each finding it overrules"))
+		case !f.set["reason"] || strings.TrimSpace(f.reason) == "":
+			return c.refuse(errors.New("--overrule needs --reason: the reason is the proof of each finding it overrules"))
+		}
+		for _, id := range strings.Split(f.overrule, ",") {
+			if id = strings.TrimSpace(id); id == "" {
+				return c.refuse(errors.New("--overrule takes finding ids with commas between them, and one of these is empty"))
+			}
+			overrule = append(overrule, id)
+		}
 	}
 	var d schema.Decisions
 	switch text := f.note + f.reason; {
@@ -280,7 +299,7 @@ func (c *command) decide(name string, args []string) int {
 	if name == "approve" {
 		err = engine.Approve(c.ctx, r, pos[1], d)
 	} else {
-		err = engine.Reject(c.ctx, r, pos[1], d)
+		err = engine.RejectOverruling(c.ctx, r, pos[1], d, overrule)
 	}
 	if err != nil {
 		return c.refuse(err)
@@ -505,6 +524,11 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 		for _, o := range engine.Overruled(&l.State) {
 			// A person audits these: the reviewer's claim, then the implementer's evidence and the check run.
 			fmt.Fprintf(c.out, "overruled: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, o.ID, o.Severity, o.Source, o.Location,
+				strings.TrimSpace(o.Claim), strings.ReplaceAll(strings.TrimSpace(o.Proof), "\n", "\n  "))
+		}
+		for _, o := range engine.ByPerson(&l.State) {
+			// Apart from those: no check backs these, only the reason a person gave at a rejection (spec §4.6).
+			fmt.Fprintf(c.out, "overruled by a person: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, o.ID, o.Severity, o.Source, o.Location,
 				strings.TrimSpace(o.Claim), strings.ReplaceAll(strings.TrimSpace(o.Proof), "\n", "\n  "))
 		}
 	}
