@@ -1,0 +1,232 @@
+// The checker of the words of the graph editor's two levels: what a closed frame says it holds, and what pick.js
+// decides for the page about the frames that open and close. It loads layout.js and pick.js as a page does, as plain
+// scripts with no browser, and works every rule out again from the view. It prints one line for each broken rule and
+// exits 1 when there is one; with none it prints one line that starts with "ok".
+//
+//   node holds.js LAYOUT.JS PICK.JS VIEW.JSON
+//
+// The rules
+//
+// - YggPick.holds(node) says what a frame holds. A foreach or a fanout holds the nodes of its body at every depth,
+//   those of a foreach or a fanout inside it too; a reviewer of a loop is no node. Its words are the number of the
+//   nodes ("no nodes", "1 node", "7 nodes"), and after a colon, each with its number, the kinds among them that the
+//   map draws with a shape of their own, in this order: foreach, fanout, loop, gate ("7 nodes: 1 loop, 4 gates").
+//   With none of those kinds there is no colon. A loop holds its implementer, its checks and its reviewers, and its
+//   words are the number of its reviewers ("no reviewers", "1 reviewer", "3 reviewers"). Any other node holds
+//   nothing: "".
+// - YggPick.frames(view) are the ids of the top-level frames, in the view's order: the nodes of the view's first
+//   list whose kind is loop, foreach or fanout.
+// - What the index gives for an id has frame: the id of the top-level frame that holds it, or "" when none does.
+//   A top-level node, and the three inner boxes of a top-level loop, which pick the loop, have "". A reviewer of a
+//   top-level loop has that loop, and everything in the body of a top-level foreach or fanout has that one.
+// - YggPick.about of the box of a closed frame gives the look of the frame with "closed" in place of "frame", the
+//   frame's id as its name, the note of the open frame, holds with the words above, and a name for a screen reader
+//   that is the open frame's, then ", closed, holds " and the words. No two boxes of a layout have one name.
+// - YggPick.about of an open frame of the top level gives closes, the name of the button that closes it: "Close the "
+//   with its kind and its id. No other box has closes.
+// - YggPick.levelWords() gives the names of the two buttons that close and open every frame: overview starts with
+//   "Overview" and details with "Details", and each says what it does.
+// - YggPick.closedIn(view, before, closed) gives the frames to draw closed. With no view before, every top-level
+//   frame. With the view that was on screen and its closed frames, every top-level frame that was closed or was not
+//   there: what was open stays open.
+"use strict";
+
+const fs = require("fs");
+const vm = require("vm");
+
+const FRAMES = ["loop", "foreach", "fanout"];
+const NAMED = [["foreach", "foreach", "foreaches"], ["fanout", "fanout", "fanouts"], ["loop", "loop", "loops"], ["gate", "gate", "gates"]];
+const SHOWN = 40; // broken rules printed at most
+
+const broken = [];
+function fail(rule) {
+  broken.push(rule);
+}
+
+// ---- What the view says.
+
+function words(node) {
+  if (node.kind === "loop") {
+    const n = (node.reviewers || []).length;
+    return n === 0 ? "no reviewers" : n === 1 ? "1 reviewer" : n + " reviewers";
+  }
+  if (node.kind !== "foreach" && node.kind !== "fanout") return "";
+  const kinds = [];
+  (function walk(nodes) {
+    for (const n of nodes || []) {
+      kinds.push(n.kind);
+      if (n.kind === "foreach" || n.kind === "fanout") walk(n.body);
+    }
+  })(node.body);
+  const count = kinds.length === 0 ? "no nodes" : kinds.length === 1 ? "1 node" : kinds.length + " nodes";
+  const named = [];
+  for (const [kind, one, many] of NAMED) {
+    const n = kinds.filter((k) => k === kind).length;
+    if (n > 0) named.push(n + " " + (n === 1 ? one : many));
+  }
+  return named.length > 0 ? count + ": " + named.join(", ") : count;
+}
+
+// expected reads the view: every node and reviewer with the top-level frame that holds it, and the top-level frames.
+function expected(view) {
+  const want = { frames: [], nodes: [], frameOf: new Map() };
+  const put = (id, frame) => {
+    if (!want.frameOf.has(id)) want.frameOf.set(id, frame);
+  };
+  function walk(nodes, frame) {
+    for (const n of nodes || []) {
+      want.nodes.push(n);
+      put(n.id, frame);
+      if (n.kind === "loop") {
+        for (const part of ["#implementer", "#checks", "#reviewers"]) put(n.id + part, frame);
+        for (const r of n.reviewers || []) {
+          want.nodes.push(r);
+          put(n.id + "-" + r.id, frame || n.id);
+        }
+      }
+      if (n.kind === "foreach" || n.kind === "fanout") walk(n.body, frame || n.id);
+    }
+  }
+  walk(view.nodes, "");
+  want.frames = view.nodes.filter((n) => FRAMES.includes(n.kind)).map((n) => n.id);
+  return want;
+}
+
+// ---- The rules.
+
+function checkHolds(pick, want) {
+  for (const n of want.nodes) {
+    let got;
+    try {
+      got = pick.holds(n);
+    } catch (e) {
+      fail("YggPick.holds throws on " + n.kind + " " + n.id + ": " + e);
+      continue;
+    }
+    if (got !== words(n)) fail(n.kind + " " + n.id + " holds " + JSON.stringify(got) + ", want " + JSON.stringify(words(n)));
+  }
+}
+
+function checkFrames(pick, view, want) {
+  const got = pick.frames(view);
+  if (JSON.stringify(got) !== JSON.stringify(want.frames)) fail("YggPick.frames gives " + JSON.stringify(got) + ", want " + JSON.stringify(want.frames));
+  const index = pick.index(view);
+  for (const [id, frame] of want.frameOf) {
+    const found = index.get(id);
+    if (!found) fail("the index has nothing for " + id);
+    else if (found.frame !== frame) fail(id + " is in the top-level frame " + JSON.stringify(found.frame) + ", want " + JSON.stringify(frame));
+  }
+}
+
+function checkClosedBoxes(layout, pick, view, want) {
+  const index = pick.index(view);
+  const node = new Map(view.nodes.map((n) => [n.id, n]));
+  const open = new Map();
+  for (const box of layout(view).boxes) {
+    const what = pick.about(box, index.get(box.id), view, []);
+    open.set(box.id, what);
+    const top = box.parent === "" && want.frames.includes(box.id);
+    const closes = top ? "Close the " + box.kind + " " + box.id : undefined;
+    if (what.closes !== closes) fail("the open box " + box.id + " has closes " + JSON.stringify(what.closes) + ", want " + JSON.stringify(closes));
+    if (what.holds !== undefined) fail("the open box " + box.id + " has holds " + JSON.stringify(what.holds) + ": only a closed frame says what it holds");
+  }
+  const lists = want.frames.map((id) => [id]).concat(want.frames.length > 1 ? [want.frames] : []);
+  let boxes = 0;
+  for (const shut of lists) {
+    const names = new Map();
+    for (const box of layout(view, shut).boxes) {
+      const found = index.get(box.id);
+      if (!found) {
+        fail("closed " + shut.join(", ") + ": box " + box.id + " picks nothing");
+        continue;
+      }
+      const what = pick.about(box, found, view, []);
+      if (names.has(what.says)) fail("closed " + shut.join(", ") + ": boxes " + names.get(what.says) + " and " + box.id + " have one name: " + what.says);
+      names.set(what.says, box.id);
+      if (!shut.includes(box.id)) {
+        if (box.closed !== undefined) fail("box " + box.id + " is closed, and it was not asked for");
+        continue;
+      }
+      boxes++;
+      const was = open.get(box.id);
+      const held = words(node.get(box.id));
+      const look = was.look.replace("frame", "closed");
+      if (box.closed !== true) fail("the layout gives the frame " + box.id + " no closed box");
+      if (what.look !== look) fail("the closed frame " + box.id + " has the look " + JSON.stringify(what.look) + ", want " + JSON.stringify(look));
+      if (what.name !== box.id || what.note !== was.note) fail("the closed frame " + box.id + " shows " + JSON.stringify([what.name, what.note]) + ", want its id and the note of the open frame, " + JSON.stringify(was.note));
+      if (what.holds !== held) fail("the closed frame " + box.id + " holds " + JSON.stringify(what.holds) + ", want " + JSON.stringify(held));
+      if (what.says !== was.says + ", closed, holds " + held) fail("the closed frame " + box.id + " is named " + JSON.stringify(what.says) + ", want " + JSON.stringify(was.says + ", closed, holds " + held));
+      if (what.closes !== undefined) fail("the closed frame " + box.id + " has a button that closes it");
+    }
+  }
+  return boxes;
+}
+
+function checkLevels(pick) {
+  const got = pick.levelWords();
+  if (!got || typeof got.overview !== "string" || typeof got.details !== "string") {
+    fail("YggPick.levelWords gives " + JSON.stringify(got) + ", want { overview, details }");
+    return;
+  }
+  if (!got.overview.startsWith("Overview") || !/\bclose/i.test(got.overview)) fail("the name of Overview is " + JSON.stringify(got.overview) + ", want Overview and that it closes every frame");
+  if (!got.details.startsWith("Details") || !/\bopen/i.test(got.details)) fail("the name of Details is " + JSON.stringify(got.details) + ", want Details and that it opens every frame");
+}
+
+function checkClosedIn(pick, view, want) {
+  const same = (got, list, when) => {
+    if (JSON.stringify(got) !== JSON.stringify(list)) fail("closedIn " + when + " gives " + JSON.stringify(got) + ", want " + JSON.stringify(list));
+  };
+  same(pick.closedIn(view, null, []), want.frames, "with no view before");
+  same(pick.closedIn(view, null, ["no-such-node"]), want.frames, "with no view before and a list");
+  same(pick.closedIn(view, view, want.frames), want.frames, "with every frame closed before");
+  same(pick.closedIn(view, view, []), [], "with every frame open before");
+  if (want.frames.length === 0) return;
+  const first = want.frames[0];
+  const rest = want.frames.slice(1);
+  same(pick.closedIn(view, view, rest), rest, "with the frame " + first + " open before");
+  same(pick.closedIn(view, view, [first]), [first], "with the frame " + first + " closed before");
+  // A frame the view before did not have starts closed, and what was open stays open.
+  const before = Object.assign({}, view, { nodes: view.nodes.filter((n) => n.id !== first) });
+  same(pick.closedIn(view, before, []), [first], "with the frame " + first + " new in the file, and the others open");
+}
+
+// ---- The run.
+
+function main(args) {
+  if (args.length !== 3) {
+    console.log("usage: node holds.js LAYOUT.JS PICK.JS VIEW.JSON");
+    return 2;
+  }
+  vm.runInThisContext(fs.readFileSync(args[0], "utf8"), { filename: args[0] });
+  vm.runInThisContext(fs.readFileSync(args[1], "utf8"), { filename: args[1] });
+  const layout = globalThis.YggLayout && globalThis.YggLayout.layout;
+  const pick = globalThis.YggPick;
+  const missing = ["holds", "frames", "levelWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
+  if (typeof layout !== "function" || missing.length > 0) {
+    console.log("pick.js sets no globalThis.YggPick with " + missing.join(", "));
+    return 1;
+  }
+  const view = JSON.parse(fs.readFileSync(args[2], "utf8"));
+  const before = JSON.stringify(view);
+  const want = expected(view);
+  let boxes = 0;
+  try {
+    checkHolds(pick, want);
+    checkFrames(pick, view, want);
+    boxes = checkClosedBoxes(layout, pick, view, want);
+    checkLevels(pick);
+    checkClosedIn(pick, view, want);
+  } catch (e) {
+    fail("the check throws: " + (e && e.stack ? e.stack : e));
+  }
+  if (JSON.stringify(view) !== before) fail("the pick changes the view it is given");
+  if (broken.length === 0) {
+    console.log("ok: " + want.frames.length + " top-level frames, " + want.nodes.length + " nodes and reviewers with their words, " + boxes + " closed boxes");
+    return 0;
+  }
+  for (const rule of broken.slice(0, SHOWN)) console.log(rule);
+  if (broken.length > SHOWN) console.log("and " + (broken.length - SHOWN) + " more");
+  return 1;
+}
+
+process.exitCode = main(process.argv.slice(2));

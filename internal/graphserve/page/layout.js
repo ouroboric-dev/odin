@@ -1,10 +1,13 @@
 // The layout of the graph editor's map: from a view document (ygg.graph-view/v1) to the place of every box and
 // the path of every arrow. It draws nothing and knows nothing of the browser; the page draws from its result.
 //
-//   YggLayout.layout(view)  ->  { width, height, boxes, arrows }
+//   YggLayout.layout(view, closed)  ->  { width, height, boxes, arrows }
 //   a box:    { id, kind, x, y, w, h, parent }      x and y are its top left corner on the map
 //   an arrow: { from, to, kind, implied, points }   points are { x, y }, from the from box to the to box
 //   YggLayout.sessionKey(loop id, reviewer id)  ->  the id of that reviewer's box, which the page finds it by
+//
+// closed is a list of the ids of the top-level frames to draw closed, in any order: see "Two levels" below. It may
+// be left out, and layout(view) is then the map with every frame open.
 //
 // Every number is whole, and one view always gives one result. The map starts at 0, 0, and width and height are
 // the far corner of its boxes and arrows, with no margin: the page adds its own. A view with no nodes gives no
@@ -57,6 +60,23 @@
 // - An arrow runs through neither of the two boxes it joins, unless one of them holds the other. It knows no
 //   other box, so it may cross one that lies between them.
 //
+// Two levels
+//
+// - A top-level frame is a foreach, a fanout or a loop of the view's first list. One whose id is in closed is
+//   drawn closed: one box { id, kind, x, y, w: 176, h: 64, parent: "", closed: true }, of the frame's own kind,
+//   with the baseline through its middle. Nothing it holds has a box: no node of its body at any depth, and of a
+//   loop neither its three boxes nor its reviewers. No other box has the field closed.
+// - Nothing else of the boxes changes: the top level is the same row, in the same columns, and a frame that is
+//   open shows all of its inside, a frame inside it too. An id in closed that is no top-level frame changes
+//   nothing, and with no closed, or an empty one, the result is the layout with every frame open.
+// - An end of a ref that is inside a closed frame is that frame's box, so an arrow that crosses the frame's edge
+//   ends at the box. A ref whose two ends are then one box has no arrow: both its ends are inside the frame, or it
+//   joins the frame and something inside it. A closed loop has no findings arrow.
+// - Arrows that become the same arrow are one. When an end of a ref moves to a closed frame, every ref with its
+//   two ends and its kind is one arrow with it, at the place of the first of them in the view's order, and that
+//   arrow is implied only when each of those refs is. Refs that are the same with every frame open, none of which
+//   has an end in a closed frame, stay as many arrows as they are.
+//
 // What is skipped, without an error: a node of a kind that is not named here, with what it holds; reviewers of a
 // node that is no loop and a body of a node that is no foreach or fanout; a ref of another kind (from and input
 // are labels in the fields); a ref with an end that has no box; a ref from a node to itself.
@@ -65,6 +85,7 @@
 
   const BOX_W = 176; // a plain box
   const BOX_H = 48;
+  const CLOSED_H = 64; // a closed frame: as wide as a plain box, and higher by a line of words
   const GATE = 28; // a gate's square
   const PAD = 16; // a frame's padding
   const CAPTION = 24; // a frame's caption, above the padding
@@ -72,6 +93,7 @@
   const LANE = 16; // between two lanes above the map
   const STEP = 8; // between two arrows that go around the same two boxes
   const PLAIN = ["exec", "agent", "merge", "pointer", "publish", "tasks", "init", "grade", "reviewer"];
+  const FRAMES = ["foreach", "fanout", "loop"];
   const DRAWN = ["back_to", "reruns", "reviews", "over", "deviation_from"];
 
   // Every size above is even, so the middle of every box is at whole numbers.
@@ -96,6 +118,11 @@
 
   function cells(nodes, reviews) {
     return (nodes || []).map((node) => cell(node, reviews)).filter(Boolean);
+  }
+
+  // closedCell is a top-level frame drawn closed: one box, with nothing of its inside.
+  function closedCell(node) {
+    return { id: node.id, kind: node.kind, w: BOX_W, h: CLOSED_H, base: CLOSED_H / 2, closed: true };
   }
 
   function frame(node, inner) {
@@ -188,7 +215,9 @@
   }
 
   function placeCell(c, x, y, parent, boxes) {
-    boxes.push({ id: c.id, kind: c.kind, x: x, y: y, w: c.w, h: c.h, parent: parent });
+    const box = { id: c.id, kind: c.kind, x: x, y: y, w: c.w, h: c.h, parent: parent };
+    if (c.closed) box.closed = true;
+    boxes.push(box);
     if (c.row) placeRow(c.row, x + c.inset.x, y + c.inset.y, c.id, boxes);
   }
 
@@ -304,10 +333,38 @@
     return reviews;
   }
 
-  function layout(view) {
+  // heldBy gives, for the id of everything the closed frames hold that has a box when they are open, the id of
+  // its frame: a node of a body at any depth, and a reviewer of a loop by its session key, which is how a ref
+  // names them. What is skipped when the frame is open is skipped here: a node of a kind that is not known has
+  // no box, open or closed, and so no arrow. An id that is there twice has its first frame.
+  function heldBy(frames) {
+    const held = new Map();
+    const known = (kind) => kind === "gate" || PLAIN.includes(kind) || FRAMES.includes(kind);
+    const hold = (id, frame) => {
+      if (!held.has(id)) held.set(id, frame);
+    };
+    function walk(node, frame) {
+      if (node.kind === "loop") {
+        for (const r of node.reviewers || []) if (known(r.kind)) hold(sessionKey(node.id, r.id), frame);
+      }
+      if (node.kind !== "foreach" && node.kind !== "fanout") return;
+      for (const inner of node.body || []) {
+        if (!known(inner.kind)) continue;
+        hold(inner.id, frame);
+        walk(inner, frame);
+      }
+    }
+    for (const frame of frames) walk(frame, frame.id);
+    return held;
+  }
+
+  function layout(view, closed) {
     const refs = view.refs || [];
     const reviews = reviewsOf(refs);
-    const top = row(cells(view.nodes, reviews), reviews);
+    const named = new Set(Array.isArray(closed) ? closed : []);
+    const shut = (view.nodes || []).filter((node) => FRAMES.includes(node.kind) && named.has(node.id));
+    const cellOf = (node) => (shut.includes(node) ? closedCell(node) : cell(node, reviews));
+    const top = row((view.nodes || []).map(cellOf).filter(Boolean), reviews);
 
     const boxes = [];
     placeRow(top, 0, 0, "", boxes);
@@ -316,16 +373,35 @@
       if (!byId.has(box.id)) byId.set(box.id, box);
     }
 
+    // An end with no box of its own that a closed frame holds is that frame's box. `one` holds the two ends and the
+    // kind of every ref an end of which moved so: the refs of such a key are one arrow, drawn at the first of them.
+    const held = heldBy(shut);
+    const boxOf = (id) => byId.get(id) || byId.get(held.get(id));
+    const ended = [];
+    const one = new Map();
+    for (const ref of refs) {
+      const from = boxOf(ref.from);
+      const to = boxOf(ref.to);
+      if (!DRAWN.includes(ref.kind) || !from || !to || from === to) continue;
+      const key = JSON.stringify([ref.kind, from.id, to.id]);
+      if (from.id !== ref.from || to.id !== ref.to) one.set(key, null);
+      ended.push({ key: key, from: from, to: to, kind: ref.kind, implied: ref.implied === true });
+    }
+
     const arrows = [];
     const used = { lanes: [], pairs: new Map() };
-    for (const ref of refs) {
-      const from = byId.get(ref.from);
-      const to = byId.get(ref.to);
-      if (!DRAWN.includes(ref.kind) || !from || !to || from === to) continue;
-      arrows.push({ from: ref.from, to: ref.to, kind: ref.kind, implied: ref.implied === true, points: route(from, to, used) });
+    for (const e of ended) {
+      const same = one.get(e.key);
+      if (same) {
+        same.implied = same.implied && e.implied;
+        continue;
+      }
+      const arrow = { from: e.from.id, to: e.to.id, kind: e.kind, implied: e.implied, points: route(e.from, e.to, used) };
+      arrows.push(arrow);
+      if (one.has(e.key)) one.set(e.key, arrow);
     }
     for (const box of boxes) {
-      if (box.kind === "loop") arrows.push(findings(box, byId));
+      if (box.kind === "loop" && !box.closed) arrows.push(findings(box, byId));
     }
 
     const room = LANE * used.lanes.length;

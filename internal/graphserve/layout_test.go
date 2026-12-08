@@ -229,8 +229,8 @@ func pageScript(t *testing.T, name string) string {
 	return script
 }
 
-// checked runs a checker of testdata on a view and fails unless it says ok.
-func checked(t *testing.T, node, checker string, args ...string) {
+// checked runs a checker of testdata on a view and fails unless it says ok. It gives what the checker said.
+func checked(t *testing.T, node, checker string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command(node, append([]string{checker}, args...)...).CombinedOutput()
 	if err != nil {
@@ -239,6 +239,7 @@ func checked(t *testing.T, node, checker string, args ...string) {
 	if !strings.HasPrefix(string(out), "ok: ") {
 		t.Errorf("%s exits 0 and does not say ok:\n%s", checker, out)
 	}
+	return string(out)
 }
 
 // What a box of the map picks is worked out by pick.js, a script of the page that knows nothing of the browser:
@@ -653,4 +654,133 @@ func TestLegendHoldsEveryLook(t *testing.T) {
 	layout, pick, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), rowsStore(t)
 	args := append([]string{layout, pick, store}, viewFiles(t)...)
 	checked(t, node, "testdata/pick/legend.js", args...)
+}
+
+// closedCheck runs testdata/layout/closed.js in one of its modes on every view the layout is tested on, and holds what
+// it says of the views that have top-level frames to close: the three the page is checked on by hand (all-kinds, large
+// and the view of the software graph), odd.json, which has a loop at the top level and arrows that cross the edge of
+// a frame, and keys.json, whose top-level loop has a reviewer an arrow ends at.
+func closedCheck(t *testing.T, mode string, want map[string]string) {
+	t.Helper()
+	node := nodeOrSkip(t)
+	layout := pageScript(t, "layout.js")
+	said := map[string]string{}
+	for _, view := range viewFiles(t) {
+		t.Run(filepath.Base(view), func(t *testing.T) {
+			said[filepath.Base(view)] = checked(t, node, "testdata/layout/closed.js", layout, view, mode)
+		})
+	}
+	for view, words := range want {
+		if !strings.Contains(said[view], words) {
+			t.Errorf("of %s the checker says %q, want it to say %q: the view holds what the check is for", view, said[view], words)
+		}
+	}
+}
+
+// A closed top-level frame is one box (spec §3.6, criterion 14): layout(view, closed) gives each frame named in
+// closed one box of its own kind with closed: true, 176 by 64, and no box for anything it holds; every other box is
+// there as it was, no two boxes overlap, and the top level is still one row. The result is the same on a second run
+// and for the same frames in another order. testdata/layout/closed.js closes each top-level frame alone and all of
+// them together. It runs where node is installed.
+func TestClosedFrameIsOneBox(t *testing.T) {
+	closedCheck(t, "boxes", map[string]string{
+		"all-kinds.json": "ok: 2 top-level frames, 3 closings",
+		"large.json":     "ok: 2 top-level frames, 3 closings",
+		"software.json":  "ok: 2 top-level frames, 3 closings",
+		"odd.json":       "ok: 3 top-level frames, 4 closings",
+		"keys.json":      "ok: 1 top-level frames, 1 closings",
+	})
+}
+
+// An arrow that crosses the edge of a closed frame ends at the frame's box, an arrow with both ends inside it is not
+// in the result, and two arrows that become the same are one (spec §3.6, criterion 14). The checker works the arrows
+// out from those of the open layout, on each view and on a copy of it with refs that cross each frame's edge both
+// ways, two of one kind to two nodes inside, and refs that stay inside; it fails when a view with a frame gave it no
+// arrow to move and none to make one. Of the views as they are, odd.json and keys.json have arrows that cross. It
+// runs where node is installed.
+func TestArrowsOfAClosedFrameEndAtItsBox(t *testing.T) {
+	closedCheck(t, "arrows", map[string]string{
+		"all-kinds.json": "ok: 2 top-level frames, 3 closings",
+		"large.json":     "ok: 2 top-level frames, 3 closings",
+		"software.json":  "ok: 2 top-level frames, 3 closings",
+		"odd.json":       "ok: 3 top-level frames, 4 closings",
+		"keys.json":      "ok: 1 top-level frames, 1 closings",
+	})
+}
+
+// With no closed the layout is what it was (spec §3.6, criterion 14): layout(view), layout(view, []),
+// layout(view, undefined), layout(view, null) and a list of ids that are no top-level frame give one result, compared
+// whole, for every view, and no box of it has a field more. The other tests of the layout call layout(view) and pass
+// unchanged. And a top-level frame named in the list does change the result, so the list is read. It runs where node
+// is installed.
+func TestNoClosedIsTheLayoutAsBefore(t *testing.T) {
+	closedCheck(t, "as-before", map[string]string{
+		"all-kinds.json":           "2 top-level frames change it",
+		"large.json":               "2 top-level frames change it",
+		"software.json":            "2 top-level frames change it",
+		"odd.json":                 "3 top-level frames change it",
+		"keys.json":                "1 top-level frames change it",
+		"gate-after-reviewer.json": "0 top-level frames change it",
+		"refused.json":             "0 top-level frames change it",
+	})
+}
+
+const holdsOf = `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const view = JSON.parse(fs.readFileSync(process.argv[3], "utf8")), found = YggPick.index(view), frames = YggPick.frames(view);
+const boxes = YggLayout.layout(view, frames).boxes.filter((box) => box.closed);
+console.log(JSON.stringify(boxes.map((box) => { const what = YggPick.about(box, found.get(box.id), view, []); return [box.id, what.holds, what.says]; })));`
+
+// What a closed frame says it holds (spec §3.6): pick.js gives the words, and the page writes them. A foreach or a
+// fanout says the number of the nodes of its body at every depth and, of them, the frames, the loops and the gates; a
+// loop says the number of its reviewers. testdata/pick/holds.js works the words of every node of every view out
+// again, with what else pick.js decides for the two levels: the top-level frames, the frame that holds each id, the
+// look and the name of a closed frame, the name of the button that closes an open one, the names of Overview and
+// Details, and which frames a view starts closed with. Then the words of the frames are held, as they are written on
+// the map: the software graph's two, a frame with one node (ui-design), frames with a frame inside (a loop, a
+// fanout), a frame with nothing, and loops with reviewers and with none. It runs where node is installed.
+func TestHoldsWords(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick := pageScript(t, "layout.js"), pageScript(t, "pick.js")
+	for _, view := range viewFiles(t) {
+		t.Run(filepath.Base(view), func(t *testing.T) {
+			checked(t, node, "testdata/pick/holds.js", layout, pick, view)
+		})
+	}
+	for view, want := range map[string][][3]string{
+		"software.json": {
+			{"ui-design", "1 node", "fanout ui-design over ui-outline, closed, holds 1 node"},
+			{"tasks", "7 nodes: 1 loop, 4 gates", "foreach tasks over tasks, closed, holds 7 nodes: 1 loop, 4 gates"},
+		},
+		"all-kinds.json": {{"ui-design", "2 nodes", ""}, {"tasks", "4 nodes: 1 loop, 1 gate", ""}},
+		"large.json":     {{"ui-design", "2 nodes", ""}, {"tasks", "6 nodes: 1 loop, 3 gates", ""}},
+		"odd.json":       {{"empty", "no nodes", ""}, {"bare", "no reviewers", "loop bare, findings, closed, holds no reviewers"}, {"outer", "6 nodes: 1 fanout, 1 gate", ""}},
+		"keys.json":      {{"implement", "3 reviewers", ""}},
+	} {
+		t.Run("the words of "+view, func(t *testing.T) {
+			var said bytes.Buffer
+			cmd := exec.Command(node, "-e", holdsOf, layout, pick, filepath.Join("testdata/views", view))
+			cmd.Stderr = &said
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+			}
+			var got [][3]string
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("the closed frames of %s: %v\n%s", view, err, out)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("%s has the closed frames %v, want %d of them", view, got, len(want))
+			}
+			for i, w := range want {
+				if got[i][0] != w[0] || got[i][1] != w[1] {
+					t.Errorf("the frame %s holds %q, want %s with %q", got[i][0], got[i][1], w[0], w[1])
+				}
+				if w[2] != "" && got[i][2] != w[2] {
+					t.Errorf("the closed frame %s is named %q, want %q", w[0], got[i][2], w[2])
+				}
+			}
+		})
+	}
 }

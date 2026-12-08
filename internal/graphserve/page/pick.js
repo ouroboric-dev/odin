@@ -2,9 +2,9 @@
 // (ygg.graph-view/v1), and the words the page says of it. It draws nothing and knows nothing of the browser; the
 // page draws from what it gives. It is loaded after layout.js, whose key of a reviewer it uses.
 //
-//   YggPick.index(view)                   ->  a Map from an id that can be picked to { key, node, loop }
+//   YggPick.index(view)                   ->  a Map from an id that can be picked to { key, node, loop, frame }
 //   YggPick.order(boxes, index)           ->  the boxes of a layout in the view's order
-//   YggPick.about(box, found, view, realms)  ->  { look, name or word, note, says }
+//   YggPick.about(box, found, view, realms)  ->  { look, name or word, note, says }, and holds or closes, as below
 //   YggPick.checksOf(loop, view, realms)  ->  { names, realm }
 //   YggPick.checksWords(checks), YggPick.attemptsWords(loop), YggPick.given(node, key)
 //   YggPick.head(found, store)            ->  { id, kind, lines, about }
@@ -12,6 +12,10 @@
 //   YggPick.realmNotice(view, store)      ->  null, or { realm, loops, words }, as below
 //   YggPick.realmWords(store)             ->  { line, empty }, as below
 //   YggPick.legend(store)                 ->  the entries of the legend, each { look, name, about }, as below
+//   YggPick.frames(view)                  ->  the ids of the top-level frames, which open and close
+//   YggPick.holds(node)                   ->  the words of what a frame holds, for its box when it is closed
+//   YggPick.closedIn(view, before, closed)  ->  the ids of the frames a view is drawn closed with
+//   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
 //
 // The index
 //
@@ -25,6 +29,8 @@
 //   inner boxes and its reviewers, then what a foreach or a fanout holds. It follows what the layout draws:
 //   reviewers of a node that is no loop, and a body of a node that is no foreach or fanout, are not in it.
 // - An id that is there twice finds the first.
+// - frame is the id of the top-level frame that holds what the id picks, or "" when none does: the page opens that
+//   frame before it picks. See "Two levels" below.
 //
 // realms are the realms of the store document (ygg.graph-store/v1), each { name, version, checks }.
 //
@@ -78,31 +84,65 @@
 // out with about, and whose sentence is the page's, about the map only. The sentence of a node kind is the store's,
 // "" with no words; the sentences of the lines and of the mark are the page's. A test asks that every look and every
 // kind of arrow has an entry, and that every kind of the store is reachable.
+//
+// Two levels
+//
+// A top-level frame is a loop, a foreach or a fanout of the view's first list: frames gives their ids, in the view's
+// order. The page draws each open or closed (YggLayout.layout(view, closed)), and what it decides of them is decided
+// here.
+//
+// - What a frame holds, for the index: everything in the body of a top-level foreach or fanout, at every depth,
+//   with the inner boxes and the reviewers of a loop in it, and the reviewers of a top-level loop. The three inner
+//   boxes of a top-level loop pick the loop itself, whose box is there when it is closed: no frame holds them.
+// - about of the box of a closed frame (box.closed) gives the look of the frame with "closed" in place of "frame", so
+//   a closed foreach is dashed as an open one is; its id as name; the note of the open frame, which is its kind;
+//   holds, the words of holds(node); and says, the open frame's name, then ", closed, holds " and those words.
+// - about of an open frame of the top level also gives closes: the name of the button that closes it. No other box
+//   has it.
+// - closedIn says which frames a view is drawn closed with. A pack opens with every top-level frame closed (before
+//   is null). A view of the pack that was on screen, with another realm or read again, keeps what was open: before
+//   is the view that was on screen and closed the ids that were closed in it, and the frames that were closed, or
+//   were not there, are closed.
 (function () {
   "use strict";
 
   const INNER = ["#implementer", "#checks", "#reviewers"];
+  const FRAMES = ["loop", "foreach", "fanout"];
 
+  // index walks the view: frame is the top-level frame the nodes of a list are in, "" for the view's first list.
   function index(view) {
     const found = new Map();
-    function add(id, key, node, loop) {
-      if (!found.has(id)) found.set(id, { key: key, node: node, loop: loop });
+    function add(id, key, node, loop, frame) {
+      if (!found.has(id)) found.set(id, { key: key, node: node, loop: loop, frame: frame });
     }
-    function walk(nodes) {
+    function walk(nodes, frame) {
       for (const node of nodes || []) {
-        add(node.id, node.id, node, null);
+        add(node.id, node.id, node, null, frame);
         if (node.kind === "loop") {
-          for (const part of INNER) add(node.id + part, node.id, node, null);
+          for (const part of INNER) add(node.id + part, node.id, node, null, frame);
           for (const reviewer of node.reviewers || []) {
             const key = globalThis.YggLayout.sessionKey(node.id, reviewer.id);
-            add(key, key, reviewer, node);
+            add(key, key, reviewer, node, frame || node.id);
           }
         }
-        if (node.kind === "foreach" || node.kind === "fanout") walk(node.body);
+        if (node.kind === "foreach" || node.kind === "fanout") walk(node.body, frame || node.id);
       }
     }
-    walk(view.nodes);
+    walk(view.nodes, "");
     return found;
+  }
+
+  // frames gives the ids of the top-level frames, in the view's order: the nodes that open and close.
+  function frames(view) {
+    return (view.nodes || []).filter((node) => FRAMES.includes(node.kind)).map((node) => node.id);
+  }
+
+  // closedIn gives the ids of the frames a view is drawn closed with: every top-level frame, but one that was open
+  // in the view that was on screen. before is that view, or null for a pack that opens; closed are the ids that were
+  // closed in it.
+  function closedIn(view, before, closed) {
+    const open = before ? frames(before).filter((id) => !closed.includes(id)) : [];
+    return frames(view).filter((id) => !open.includes(id));
   }
 
   // order gives the boxes of a layout in the index's order, which the Tab key then follows: the layout puts a
@@ -120,8 +160,47 @@
     return field ? field.value : undefined;
   }
 
-  function counted(n, one) {
-    return n + " " + one + (n === 1 ? "" : "s");
+  function counted(n, one, many) {
+    return n + " " + (n === 1 ? one : many || one + "s");
+  }
+
+  // The kinds a closed frame names among the nodes it holds, in this order, each as one and as many: the kinds the
+  // map draws with a shape of their own. They tell where the work is repeated and where a person decides.
+  const HELD = [["foreach", "foreaches"], ["fanout", "fanouts"], ["loop", "loops"], ["gate", "gates"]];
+
+  // holds says what a frame holds, for its box when it is closed.
+  //
+  // - A foreach or a fanout holds the nodes of its body at every depth: those in the body of a foreach or a fanout
+  //   inside it count too. A reviewer of a loop is no node; its loop says it. The words are the number of the nodes,
+  //   "no nodes", "1 node" or "7 nodes". Then, after a colon, the number of each kind of HELD that is among them, in
+  //   that order: "7 nodes: 1 loop, 4 gates". The other kinds are not named, and with none of HELD among the nodes
+  //   there is no colon: "2 nodes".
+  // - A loop holds its implementer, its checks and its reviewers. Every loop has the first two, so the words are the
+  //   number of its reviewers: "no reviewers", "1 reviewer" or "3 reviewers".
+  // - Any other node holds nothing: "".
+  function holds(node) {
+    if (node.kind === "loop") {
+      const reviewers = (node.reviewers || []).length;
+      return reviewers === 0 ? "no reviewers" : counted(reviewers, "reviewer");
+    }
+    if (node.kind !== "foreach" && node.kind !== "fanout") return "";
+    const kinds = new Map();
+    let nodes = 0;
+    (function count(body) {
+      for (const inner of body || []) {
+        nodes++;
+        kinds.set(inner.kind, (kinds.get(inner.kind) || 0) + 1);
+        if (inner.kind === "foreach" || inner.kind === "fanout") count(inner.body);
+      }
+    })(node.body);
+    const named = HELD.filter((kind) => kinds.has(kind[0])).map((kind) => counted(kinds.get(kind[0]), kind[0], kind[1]));
+    return (nodes === 0 ? "no nodes" : counted(nodes, "node")) + (named.length > 0 ? ": " + named.join(", ") : "");
+  }
+
+  // levelWords gives the names of the two buttons that close and open every frame, for a screen reader. Each starts
+  // with the word the button shows.
+  function levelWords() {
+    return { overview: "Overview: close every frame", details: "Details: open every frame" };
   }
 
   // attemptsWords says how often a loop tries, for the arrow from its reviewers back to its implementer.
@@ -153,8 +232,22 @@
   // about says what a box shows: its look (the classes of page.css), its first line (name, an id of the pack, or
   // word, one of the page's own), the note under or after it, and says, its name for a screen reader and for the
   // pointer, which holds the whole key. found is what the box picks. A reviewer's box shows the id the file gives
-  // the reviewer; says gives its session key and its loop.
+  // the reviewer; says gives its session key and its loop. The box of a closed frame says that it is closed and what
+  // it holds, and an open frame of the top level has the name of the button that closes it: see "Two levels" at the
+  // top of this file.
   function about(box, found, view, realms) {
+    const what = aboutOpen(box, found, view, realms);
+    if (!FRAMES.includes(box.kind)) return what;
+    if (box.closed === true) {
+      const held = holds(found.node);
+      return { look: what.look.replace("frame", "closed"), name: what.name, note: what.note, holds: held, says: what.says + ", closed, holds " + held };
+    }
+    if (box.parent === "") what.closes = "Close the " + box.kind + " " + found.node.id;
+    return what;
+  }
+
+  // aboutOpen is what a box shows when it is no closed frame.
+  function aboutOpen(box, found, view, realms) {
     const node = found.node;
     const role = given(node, "role");
     const roleWords = typeof role === "string" ? "role " + role : "";
@@ -394,5 +487,9 @@
     rows: rows,
     realmNotice: realmNotice,
     realmWords: realmWords,
+    frames: frames,
+    holds: holds,
+    closedIn: closedIn,
+    levelWords: levelWords,
   };
 })();
