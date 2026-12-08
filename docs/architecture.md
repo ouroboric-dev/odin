@@ -593,6 +593,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   person decides in every mode. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
   and so does a move that changes too many contract files. The commit it judged is recorded in `run.json`,
   and the pointer move refuses any other commit. The ledger line is `pointer_contract_checked`.
+- Decides whether a contract change that a leaf reads (the verdict `fail`) is in the approved spec (spec §3.4,
+  §7.1). It is only when all of these hold: the gate is in a task and that task has contract text; every
+  operation, a path with a method, that the move adds to a contract file is in that text; the move removes no
+  operation; and `oasdiff` reports no breaking change. The gate then passes by itself in key-points and
+  unattended mode, and its gate file and the ledger line name the operations and the task. Every doubt says
+  no, and the gate stops as before: a file or a text that is not OpenAPI, a contract that is new or deleted in
+  the move, a symlink, a host with no `oasdiff`, an `oasdiff` that fails. Paths are compared as they are
+  written, methods in small letters only, and a path item that is a reference is not read. The verdict
+  `escalate` is never asked: no contract text opens it. The fields of an operation are not compared here; the
+  spec-compliance reviewer and the leaf's `contract` check do that.
 - Bumps a dependency with `ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]...`. It
   refuses a leaf whose manifest or lock file has uncommitted changes, so that git is the way back. The
   canary takes the bump first and runs its `deps` and `unit` checks. Each product gets a `deps_bump` line
