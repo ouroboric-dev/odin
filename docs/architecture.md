@@ -426,6 +426,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   runs again, as after a rejection at the task's gate. Both go when the loop passes (`dropLoopReasons`), as the
   implementer's reason does; the note goes too when the run goes back past the loop, to a node before it. The gate
   file of a loop that gave up says where a reason and a note go.
+- Says when a person gave a loop's reason or note (change review-loop, spec §7.2; backlog B-262). The state keeps,
+  beside the text, the loop's attempt before which it was given (`State.ReasonsGiven`, `State.RulingsGiven`): the
+  attempt the loop stands at for a rejection of a loop that gave up, attempt 1 for a loop that a rejection at the
+  task's gate starts over, and the attempt after the one the loop stands at for an approval's note. The first
+  attempt after the decision reads the text as a rejection of the last attempt, with the attempt's number. A later
+  attempt reads it as an earlier ruling: the implementer is told to repair every finding that is open now and to do
+  what the person asked only where the work does not do it yet, and a reviewer to judge the work as it is now. A
+  text with no attempt, from a state written before the fields, reads as it did, in every attempt.
 - Puts the task's diff in every task reviewer's prompt (change review-diff). A read-only reviewer has no shell, so
   it cannot run `git diff`. Odin records the leaf's commit in the loop's record (`LoopRecord.Base`) when the loop
   starts, keeps it across resumes (a state without it records the leaf's commit when the loop next runs), and
@@ -624,6 +632,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   person decides in every mode. A shipped index that is over 8 MiB or cannot be read also gives `escalate`,
   and so does a move that changes too many contract files. The commit it judged is recorded in `run.json`,
   and the pointer move refuses any other commit. The ledger line is `pointer_contract_checked`.
+- Decides whether a contract change that a leaf reads (the verdict `fail`) is in the approved spec (spec §3.4,
+  §7.1). It is only when all of these hold: the gate is in a task and that task has contract text; every
+  operation, a path with a method, that the move adds to a contract file is in that text; the move removes no
+  operation; and `oasdiff` reports no breaking change. The gate then passes by itself in key-points and
+  unattended mode, and its gate file and the ledger line name the operations and the task. Every doubt says
+  no, and the gate stops as before: a file or a text that is not OpenAPI, a contract that is new or deleted in
+  the move, a symlink, a host with no `oasdiff`, an `oasdiff` that fails. Paths are compared as they are
+  written, methods in small letters only, and a path item that is a reference is not read. The verdict
+  `escalate` is never asked: no contract text opens it. The fields of an operation are not compared here; the
+  spec-compliance reviewer and the leaf's `contract` check do that.
 - Bumps a dependency with `ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]...`. It
   refuses a leaf whose manifest or lock file has uncommitted changes, so that git is the way back. The
   canary takes the bump first and runs its `deps` and `unit` checks. Each product gets a `deps_bump` line

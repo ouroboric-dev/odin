@@ -466,10 +466,10 @@ func TestARetrysReasonReachesTheReviewerOfTheTaskAsTheOperatorsRuling(t *testing
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone || r.State.Features[0].Status != schema.TaskDone {
 		t.Fatalf("Advance() after the retry = %+v, %v, task 1 %s; want the run done and the task built", out, err, r.State.Features[0].Status)
 	}
-	if p := promptOf(t, r, "p-t001-implement-4"); !strings.Contains(p, ownRejection+reason) {
+	if p := promptOf(t, r, "p-t001-implement-4"); !strings.Contains(p, ownRejectionAt(4)+reason) {
 		t.Errorf("the implementer's prompt after the retry lacks the reason as its rejection:\n%s", p)
 	}
-	if p := promptOf(t, r, "p-t001-implement-spec-1"); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n") {
+	if p := promptOf(t, r, "p-t001-implement-spec-1"); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(4)+reason+"\n") {
 		t.Errorf("the reviewer's prompt after the retry lacks the reason as the operator's ruling:\n%s", p)
 	}
 	if len(r.State.Reasons) != 0 || len(r.State.Rulings) != 0 {
