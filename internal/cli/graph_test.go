@@ -419,12 +419,34 @@ func TestGraphServesAPackNothingOfWhichIsCommitted(t *testing.T) {
 func TestGraphRefusesALinkedEntryOfGraphsDirByName(t *testing.T) {
 	t.Parallel()
 	config, graphs, pack := gitPackStore(t)
-	if err := os.Symlink(pack, filepath.Join(graphs, "linked-pack")); err != nil {
+	// The link's target is a pack of the same name as the entry, so the store finds it and only the check of the
+	// entry itself can refuse.
+	target := filepath.Join(t.TempDir(), "stored")
+	if err := os.CopyFS(target, os.DirFS(pack)); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "graph", "--config", config, "linked-pack")
-	if code != ExitRefused || !strings.Contains(errOut, "link") || strings.Contains(out, "http://") {
-		t.Errorf("exit %d, out %q, err %q; want ExitRefused, a word on the link and no address", code, out, errOut)
+	b, err := os.ReadFile(filepath.Join(target, "pack.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := strings.Replace(string(b), "name: midgard-toy", "name: shared-pack", 1)
+	if renamed == string(b) {
+		t.Fatal("pack.yaml has no name to change")
+	}
+	if err := os.WriteFile(filepath.Join(target, "pack.yaml"), []byte(renamed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(graphs, "shared-pack")); err != nil {
+		t.Fatal(err)
+	}
+	// Without the refusal the command would serve until it is stopped: a short deadline turns that into a failure.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var outBuf, errBuf strings.Builder
+	code := Main(ctx, []string{"graph", "--config", config, "shared-pack"}, &outBuf, &errBuf)
+	out, errOut := outBuf.String(), errBuf.String()
+	if code != ExitRefused || !strings.Contains(errOut, "is a symlink") || strings.Contains(out, "http://") {
+		t.Errorf("exit %d, out %q, err %q; want ExitRefused, \"is a symlink\" and no address", code, out, errOut)
 	}
 }
 

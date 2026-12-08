@@ -61,6 +61,11 @@ func (c *command) graph(args []string) int {
 		if open, byName, err = realm.Resolve(pos[0], graphs, "graph"); err != nil {
 			return c.refuse(err)
 		}
+		// An entry of graphs.dir that is a link is never opened by name, and nothing behind it is read; the words are
+		// the server's own for it.
+		if info, err := os.Lstat(open); byName && err == nil && info.Mode()&iofs.ModeSymlink != 0 {
+			return c.refuse(fmt.Errorf("%s is a symlink; a link could lead out of graphs.dir, and a run refuses it", open))
+		}
 		// The pack is read, not loaded: the page shows a pack a run would refuse (a change not committed, nothing
 		// committed, a link) and its machine part says so (spec §3.5). Only a pack with no graph has nothing to show.
 		pack, err := schema.LoadPack(open)
@@ -69,10 +74,6 @@ func (c *command) graph(args []string) int {
 		}
 		if pack.Graph == "" { // the words of run.Prepare; a test holds them equal
 			return c.refuse(fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", pack.Name))
-		}
-		// An entry of graphs.dir that is a link is never opened by name; the words are the server's own for it.
-		if info, err := os.Lstat(open); byName && err == nil && info.Mode()&iofs.ModeSymlink != 0 {
-			return c.refuse(fmt.Errorf("%s is a symlink; a link could lead out of graphs.dir, and a run refuses it", open))
 		}
 	}
 	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open})
