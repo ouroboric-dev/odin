@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +33,22 @@ const rulingLoop = `  - id: build
 const (
 	operatorsRuling = "### The operator's ruling\n\n"
 	rulingSentBack  = "A person sent the work back to the implementer at an approval point, and this is why:\n\n"
-	rulingAccepted  = "A person accepted the work as it was when this loop gave up, and said this of it:\n\n"
 	ownRejection    = "## Input: rejection\n\nA person sent the last attempt back at an approval point, and this is why:\n\n"
 )
+
+// The same words in the first attempt after the decision, which is attempt n of the loop: each names the attempt
+// (change review-loop, §7.2 Decide). The constants above are the words of a state saved with no attempt.
+func ownRejectionAt(n int) string {
+	return fmt.Sprintf("## Input: rejection\n\nA person sent the last attempt back at an approval point, before this attempt (attempt %d), and this is why:\n\n", n)
+}
+
+func rulingSentBackAt(n int) string {
+	return fmt.Sprintf("A person sent the work back to the implementer at an approval point, before this attempt (attempt %d), and this is why:\n\n", n)
+}
+
+func rulingAcceptedAt(n int) string {
+	return fmt.Sprintf("A person accepted the work as it was when this loop gave up, before this attempt (attempt %d), and said this of it:\n\n", n)
+}
 
 // works is n implementer sessions whose work passes the unit check.
 func works(n int) string {
@@ -77,11 +91,11 @@ func TestARejectionAtTheTasksGateReachesEachReviewerAsTheOperatorsRuling(t *test
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || out.Gate != "feature-gate" {
 		t.Fatalf("Advance() = %+v, %v; want the task's gate again", out, err)
 	}
-	if p := promptOf(t, r, "build-2"); !strings.Contains(p, ownRejection+reason) {
+	if p := promptOf(t, r, "build-2"); !strings.Contains(p, ownRejectionAt(1)+reason) {
 		t.Errorf("the implementer's next attempt lacks the reason:\n%s", p)
 	}
 	for _, stem := range []string{"build-spec-2", "build-quality-2"} {
-		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n") {
+		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(1)+reason+"\n") {
 			t.Errorf("%s lacks the operator's ruling:\n%s", stem, p)
 		}
 	}
@@ -115,14 +129,14 @@ func TestARejectionOfALoopThatGaveUpReachesEachReviewerAsTheOperatorsRuling(t *t
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone { // key-points passes the task's gate by itself
 		t.Fatalf("Advance() = %+v, %v; want done", out, err)
 	}
-	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejection+reason) || strings.Contains(p, operatorsRuling) {
+	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejectionAt(4)+reason) || strings.Contains(p, operatorsRuling) {
 		t.Errorf("the implementer's next attempt holds the reason other than as its rejection:\n%s", p)
 	}
 	if got := r.State.Attempts["build-quality"]; got != 4 {
 		t.Errorf("the second reviewer had %d sessions, want 4: it looks at every attempt that passes its checks", got)
 	}
 	for _, stem := range []string{"build-spec-4", "build-quality-4"} {
-		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n") {
+		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(4)+reason+"\n") {
 			t.Errorf("%s lacks the operator's ruling:\n%s", stem, p)
 		}
 	}
@@ -159,11 +173,11 @@ func TestAnApprovalsNoteAtALoopThatGaveUpReachesTheReviewersWhenTheLoopRunsAgain
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || out.Gate != "feature-gate" {
 		t.Fatalf("Advance() = %+v, %v; want the task's gate again", out, err)
 	}
-	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejection+reason+"\n\n"+operatorsRuling+rulingAccepted+said) {
+	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejectionAt(1)+reason+"\n\n"+operatorsRuling+rulingAcceptedAt(1)+said) {
 		t.Errorf("the implementer's new first attempt lacks the note as a ruling:\n%s", p)
 	}
 	for _, stem := range []string{"build-spec-4", "build-quality-4"} {
-		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n\n"+rulingAccepted+said) {
+		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(1)+reason+"\n\n"+rulingAcceptedAt(1)+said) {
 			t.Errorf("%s lacks the two rulings:\n%s", stem, p)
 		}
 	}

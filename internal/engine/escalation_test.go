@@ -311,7 +311,7 @@ func TestARejectionOfABlockedReviewerGoesToThatReviewer(t *testing.T) {
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v; want done", out, err)
 	}
-	if p := promptOf(t, r, "build-spec-3"); !strings.Contains(p, "## Input: rejection\n\nA person sent the last attempt back at an approval point, and this is why:\n\n"+reason) {
+	if p := promptOf(t, r, "build-spec-3"); !strings.Contains(p, "## Input: rejection\n\nA person sent the last attempt back at an approval point, in attempt 1 of this loop, and this is why:\n\n"+reason) {
 		t.Errorf("the reviewer's re-run lacks the person's reason:\n%s", p)
 	}
 	if p := promptOf(t, r, "build-2"); strings.Contains(p, reason) {
@@ -378,8 +378,13 @@ func TestARejectionOfAnUnreadableReviewerGoesToThatReviewer(t *testing.T) {
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v; want done", out, err)
 	}
-	if p := promptOf(t, r, "build-spec-5"); !strings.Contains(p, "## Input: rejection\n\nA person sent the last attempt back at an approval point, and this is why:\n\n"+reason) {
+	if p := promptOf(t, r, "build-spec-5"); !strings.Contains(p, "## Input: rejection\n\nA person sent the last attempt back at an approval point, in attempt 1 of this loop, and this is why:\n\n"+reason) {
 		t.Errorf("the reviewer's re-run lacks the person's reason:\n%s", p)
+	}
+	// In the next attempt the answer is an earlier one: the reviewer judges the work as it is now (change review-loop, §7.2).
+	if p := promptOf(t, r, "build-spec-6"); !strings.Contains(p, "## Input: rejection\n\n### An earlier ruling\n\nIn attempt 1 a person answered you at an approval point. "+
+		"This is attempt 2: judge the work as it is now. What the person said:\n\n"+reason) {
+		t.Errorf("the reviewer's look at the next attempt does not read the answer as an earlier one:\n%s", p)
 	}
 	if p := promptOf(t, r, "build-2"); strings.Contains(p, reason) {
 		t.Errorf("the implementer's next attempt holds the reason meant for the reviewer:\n%s", p)
@@ -389,17 +394,18 @@ func TestARejectionOfAnUnreadableReviewerGoesToThatReviewer(t *testing.T) {
 	}
 }
 
-// Each escalation's Decide section says who gets a rejection's reason: the reviewer that could not answer, or the
-// implementer's next attempt.
+// Each escalation's Decide section says who gets a rejection's reason: the reviewer that could not answer, the
+// implementer's next attempt, or, for a check that could not run, nobody.
 func TestEachDecideTextSaysWhoGetsTheReason(t *testing.T) {
 	t.Parallel()
 	n := schema.Node{ID: "build", Attempts: 3}
 	for reason, want := range map[string]string{
-		jormungandr.ReasonExhausted:       "The reason goes to the implementer's next attempt",
-		jormungandr.ReasonDisputed:        "The reason goes to the implementer's next attempt",
-		jormungandr.ReasonBlocked:         "it goes to the implementer's next attempt",
-		jormungandr.ReasonReviewerBlocked: "The reason goes to the reviewer spec, as its rejection input",
-		jormungandr.ReasonUnreadable:      "The reason goes to the reviewer spec, as its rejection input",
+		jormungandr.ReasonExhausted:        "The reason goes to the implementer's next attempt",
+		jormungandr.ReasonDisputed:         "The reason goes to the implementer's next attempt",
+		jormungandr.ReasonBlocked:          "it goes to the implementer's next attempt",
+		jormungandr.ReasonReviewerBlocked:  "The reason goes to the reviewer spec, as its rejection input",
+		jormungandr.ReasonUnreadable:       "The reason goes to the reviewer spec, as its rejection input",
+		jormungandr.ReasonCheckUnavailable: "The reason is kept in the ledger, for the record: no session reads it",
 	} {
 		if got := decideText("r", n, reason, &run.Escalation{Reason: reason, Reviewer: "spec"}); !strings.Contains(got, want) {
 			t.Errorf("%s: the Decide text lacks %q:\n%s", reason, want, got)
