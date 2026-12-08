@@ -1,0 +1,299 @@
+/* The graph editor's page (spec §3.6 and §3.7). All of the page's style is here and in tokens.css: the page's policy
+   refuses a <style> and a style attribute.
+
+   Colour and type. This file names no colour and no font family: it uses the custom properties of tokens.css.
+   style_test.go fails on a hex colour, a colour function, a named colour, and a font that is not a var(--font-…).
+
+   --on. A rule that sets color, fill, stroke, outline or outline-color, or a border in a colour other than --border,
+   also says what the element sits on, in that same rule: --on: var(--token). The declaration draws nothing. It tells
+   the reader, and the contrast test, the background of the pair, and the test computes the pair's WCAG ratio from
+   tokens.css in both modes: 4.5:1 or more for text, 3:1 or more for a shape that carries meaning. A rule that sets a
+   background sets color too, and its --on is that background. --border is decoration: nothing is told by it alone.
+
+   The colours, by the identity guide: text and muted for words, for the edge of a control and for the outline of what
+   has the focus or is picked; ok and crit for the verdict only; accent for approval points, which the map draws.
+   --surface is the ground of the two side panels. The verdict's words sit on --bg, where ok, warn and crit each reach
+   4.5:1 in both modes. On --surface, crit does (a pack's error in the list) and warn does not (4.46:1 in light mode).
+
+   Sizes. The interface is --font-ui at --size-ui and --size-caption. Ids and the file are --font-mono at --size-mono,
+   which is 0.875em of the interface's size. Spaces are multiples of 4 px; the top bar is 72 px for the 48 px mark and
+   its 12 px of clear space. */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/Inter-Regular.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(fonts/Inter-SemiBold.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/JetBrainsMono-Regular.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(fonts/JetBrainsMono-SemiBold.woff2) format('woff2');
+}
+
+/* The page: the top bar over the work area, which fills the rest of the window. */
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+body {
+  display: grid;
+  grid-template-rows: 72px minmax(0, 1fr);
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+  font: var(--weight-ui) var(--size-ui)/var(--leading-ui) var(--font-ui);
+}
+h1, h2, p, ul { margin: 0; font: inherit; }
+h1, h2 { font-weight: var(--weight-ui-strong); }
+
+.id, .version, .path {
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+  line-height: var(--leading-mono);
+}
+.id { font-weight: var(--weight-ui-strong); }
+
+/* What has the focus is outlined, on the page and on the two side panels. */
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  --on: var(--bg);
+}
+#packs :focus-visible, #file :focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+  --on: var(--surface);
+}
+#verdict:focus-visible { outline-offset: -2px; }
+
+/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the mode. */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 72px;
+  padding: 12px;
+  white-space: nowrap;
+}
+.mark { flex: none; width: 48px; height: 48px; }
+.open { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bar .version { color: var(--muted); --on: var(--bg); }
+.caption {
+  color: var(--muted);
+  --on: var(--bg);
+  font-size: var(--size-caption);
+  line-height: var(--leading-caption);
+}
+
+/* The mark is the file of the page's mode. The page writes both files; these rules hide the one that is not of the
+   mode, which is dark unless the system's is light or a person set one, as in tokens.css. */
+[data-logo="light"] { display: none; }
+@media (prefers-color-scheme: light) {
+  [data-logo="light"] { display: block; }
+  [data-logo="dark"] { display: none; }
+}
+:root[data-theme="light"] [data-logo="light"], :root[data-theme="dark"] [data-logo="dark"] { display: block; }
+:root[data-theme="light"] [data-logo="dark"], :root[data-theme="dark"] [data-logo="light"] { display: none; }
+
+/* A control of the top bar: a button, the realm picker, a choice of the mode. Its edge is --muted, so it is seen as
+   a control. A toggle that is on, and the chosen mode, are the page's colours turned over. */
+.bar button, .bar select, .mode span {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+  font: inherit;
+  cursor: pointer;
+}
+.bar button:hover, .bar select:hover, .mode span:hover { border-color: var(--text); --on: var(--bg); }
+.bar button[aria-pressed="true"], .mode input:checked + span {
+  background: var(--text);
+  color: var(--bg);
+  --on: var(--text);
+}
+
+/* The mode: three choices of one group. The radio itself is not drawn; its label is, and takes its focus outline. */
+.mode { display: flex; gap: 4px; }
+.mode label { display: flex; }
+.mode span { display: flex; align-items: center; }
+.mode input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.mode input:focus-visible + span {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  --on: var(--bg);
+}
+
+/* The work area: the list of packs, then the map with the fields and the verdict under it, then the file. A panel
+   that is closed takes no room, so with both closed the map has the full width. */
+
+.work {
+  display: flex;
+  min-height: 0;
+  border-top: 1px solid var(--border);
+}
+main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+#map { flex: 1 1 0; min-height: 0; overflow: auto; padding: 16px; }
+#fields, #verdict {
+  flex: none;
+  overflow: auto;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+#fields { max-height: 30vh; }
+#verdict { max-height: 40vh; }
+#verdict:empty { display: none; }
+.hint { color: var(--muted); --on: var(--bg); }
+
+/* With no map, the line that says so takes one line's room, and the verdict under it takes the rest. */
+main[data-map="none"] #map { flex: none; }
+main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
+
+/* The list of packs. One button for each pack: its name, its version, and its error when the store lists one. */
+
+#packs {
+  flex: none;
+  width: 288px;
+  overflow: auto;
+  padding: 16px 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  --on: var(--surface);
+}
+#packs h2 { padding: 0 16px; }
+#packs .path {
+  padding: 4px 16px 12px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  --on: var(--surface);
+}
+#pack-list { padding: 0; list-style: none; }
+.pack {
+  display: block;
+  width: 100%;
+  padding: 8px 16px 8px 13px;
+  border: 0;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--text);
+  --on: var(--surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pack:hover .id { text-decoration: underline; }
+.pack[aria-current="true"] { border-left-color: var(--text); --on: var(--surface); }
+.pack .version { color: var(--muted); --on: var(--surface); }
+.pack .note, .pack .problem, #packs .empty {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: var(--size-caption);
+  line-height: var(--leading-caption);
+}
+.pack .note, #packs .empty { color: var(--muted); --on: var(--surface); }
+#packs .empty { padding: 8px 16px; }
+.problem { color: var(--crit); --on: var(--surface); }
+#packs > .problem { padding: 0 16px 12px; overflow-wrap: anywhere; }
+
+/* The verdict: one line for each part, with a sign and a word, so the colour is never the only teller. A refusal is in
+   the words of the check that made it. */
+
+.part-line { display: flex; gap: 8px; align-items: baseline; }
+.part-name { font-weight: var(--weight-ui-strong); }
+.part[data-state="ok"] .sign, .part[data-state="ok"] .state { color: var(--ok); --on: var(--bg); }
+.part[data-state="refused"] .sign, .part[data-state="refused"] .state { color: var(--crit); --on: var(--bg); }
+.sign { flex: none; width: 16px; text-align: center; }
+.refusal {
+  margin: 0 0 4px 24px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.skipped { margin-left: 24px; color: var(--muted); --on: var(--bg); }
+.aside {
+  margin-top: 8px;
+  color: var(--muted);
+  --on: var(--bg);
+  font-size: var(--size-caption);
+  line-height: var(--leading-caption);
+}
+
+/* The file: the text of the graph file, one .line for each line, with its number. A line is not wrapped, so a line
+   on the page is a line of the file; a long one scrolls. */
+
+#file {
+  display: grid;
+  flex: none;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: 40vw;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  --on: var(--surface);
+}
+.file-head { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+#file .path { overflow-wrap: anywhere; color: var(--muted); --on: var(--surface); }
+#file .hint { padding: 12px 16px; color: var(--muted); --on: var(--surface); }
+.lines {
+  overflow: auto;
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+  line-height: var(--leading-mono);
+}
+.code {
+  display: grid;
+  grid-template-columns: max-content minmax(max-content, 1fr);
+  width: max-content;
+  min-width: 100%;
+}
+.line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.no {
+  padding: 0 12px 0 16px;
+  color: var(--muted);
+  --on: var(--surface);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.src { min-height: calc(var(--leading-mono) * 1em); padding-right: 16px; white-space: pre; }
+
+/* Nothing on the page moves by itself. This holds it for what comes: a person who asked for less motion gets none. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}

@@ -2,9 +2,53 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Graph editor</title>
+<link rel="icon" href="a/logo/favicon.ico" sizes="48x48">
+<link rel="icon" href="a/logo/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="a/tokens.css">
+<link rel="stylesheet" href="a/page.css">
+<script src="a/layout.js"></script>
+<script src="a/page.js"></script>
 </head>
 <body>
-<main></main>
+<header class="bar">
+  <img class="mark" data-logo="light" src="a/logo/ouroboric-icon.svg" alt="" width="48" height="48">
+  <img class="mark" data-logo="dark" src="a/logo/ouroboric-icon-dark.svg" alt="" width="48" height="48">
+  <h1 class="title">Graph editor</h1>
+  <button type="button" id="packs-toggle" aria-pressed="false" aria-controls="packs">Packs</button>
+  <p class="open"><span class="id" id="pack-name"></span> <span class="version" id="pack-version"></span></p>
+  <label class="caption" for="realm">Realm preview</label>
+  <select id="realm"><option value="">None</option></select>
+  <button type="button" id="file-toggle" aria-pressed="false" aria-controls="file">File</button>
+  <div class="mode" id="mode" role="radiogroup" aria-label="Mode">
+    <label><input type="radio" name="mode" value="light"><span>Light</span></label>
+    <label><input type="radio" name="mode" value="dark"><span>Dark</span></label>
+    <label><input type="radio" name="mode" value="system" checked><span>System</span></label>
+  </div>
+</header>
+<div class="work">
+  <nav id="packs" aria-label="Graph packs" hidden>
+    <h2>Graph packs</h2>
+    <p class="path" id="graphs-dir"></p>
+    <p class="problem" id="store-error" hidden></p>
+    <ul id="pack-list"></ul>
+  </nav>
+  <main>
+    <section id="map" aria-label="Map"></section>
+    <section id="fields" aria-label="Fields of what is picked" hidden></section>
+    <section id="verdict" aria-label="Verdict" aria-live="polite" tabindex="0"></section>
+  </main>
+  <aside id="file" aria-label="The graph file" hidden>
+    <div class="file-head">
+      <h2>Graph file</h2>
+      <p class="path" id="file-dir"></p>
+    </div>
+    <p class="hint" id="file-note" hidden></p>
+    <div class="lines" tabindex="0" role="group" aria-label="Text of the graph file">
+      <div class="code" id="lines"></div>
+    </div>
+  </aside>
+</div>
 </body>
 </html>
