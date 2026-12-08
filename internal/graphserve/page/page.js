@@ -16,7 +16,7 @@
 // (ygg.graph-store/v1), once, and the view of the open pack (ygg.graph-view/v1), again every time a pack is opened or
 // the realm preview changes, so a file changed on disk shows on the next load.
 //
-// Three rules hold in this file, and style_test.go checks them:
+// Three rules hold in this file, and page_test.go checks them:
 //
 //   - Text from a pack is never markup. Every name, value, refusal and line is written with textContent.
 //   - The page's policy refuses a style attribute and a handler attribute, and says nothing when it does. So what
@@ -241,13 +241,24 @@ function part(name, result) {
   return said(name, result.ok, result.ok ? 'accepted' : 'refused', result.refusal || 'The check gave no words.');
 }
 
-function showVerdict(verdict) {
+// say puts what the verdict says in #verdict. The area is on the page from the start, empty and with no height, so
+// that a screen reader hears its first words as it hears a change. With words it scrolls, and takes the focus to be
+// scrolled with the keys; empty, it is no stop of the Tab key.
+function say(parts) {
   var area = byId('verdict');
+  area.replaceChildren.apply(area, parts);
+  if (parts.length > 0) area.tabIndex = 0;
+  else area.removeAttribute('tabindex');
+}
+
+function showVerdict(verdict) {
   var machine = verdict.realm ? 'This machine, with the realm ' + verdict.realm : 'This machine';
-  area.replaceChildren(part('Contract', verdict.contract));
-  if (verdict.machine) area.append(part(machine, verdict.machine));
-  else area.append(make('p', 'skipped', 'This machine: not checked, because the contract refuses the graph.'));
-  area.append(make('p', 'aside', PROJECT_MAY_REFUSE));
+  say([
+    part('Contract', verdict.contract),
+    verdict.machine ? part(machine, verdict.machine)
+      : make('p', 'skipped', 'This machine: not checked, because the contract refuses the graph.'),
+    make('p', 'aside', PROJECT_MAY_REFUSE)
+  ]);
 }
 
 // ---- The map and what is picked. The next task (GE-T12) fills these two functions.
@@ -263,10 +274,11 @@ function countNodes(nodes) {
   return (nodes || []).reduce(function (sum, node) { return sum + 1 + countNodes(node.body); }, 0);
 }
 
-// pick shows the fields of a node or a reviewer in #fields and scrolls the file to its lines; '' picks nothing.
-// For now it remembers the id.
+// pick shows the fields of a node or a reviewer in #fields and scrolls the file to its lines; '' picks nothing, and
+// #fields then says so. #fields is written here and nowhere else. For now pick remembers the id.
 function pick(id) {
   state.picked = id;
+  if (id === '') byId('fields').replaceChildren(make('p', 'hint', 'Nothing is picked.'));
 }
 
 // noMap says in #map why there is no map, and hides the fields. The stylesheet then gives the verdict the room.
@@ -292,7 +304,6 @@ function showView(view) {
     showPanel('file', 'file-toggle', true);
     return;
   }
-  byId('fields').replaceChildren(make('p', 'hint', 'Nothing is picked.'));
   byId('fields').hidden = false;
   delete mainArea().dataset.map;
   drawMap(view);
@@ -307,7 +318,7 @@ function showError(text) {
   showFile('', '', 'There is no file to show: this pack gives no view.');
   pick('');
   noMap('There is no map: this pack gives no view. The words under this say why.');
-  byId('verdict').replaceChildren(said(named ? 'No view of ' + state.pack : 'No view', false, '', text));
+  say([said(named ? 'No view of ' + state.pack : 'No view', false, '', text)]);
 }
 
 function showNoPack() {
@@ -316,12 +327,26 @@ function showNoPack() {
   setText('pack-version', '');
   showFile('', '', 'No pack is open.');
   noMap('No pack is open. Pick one from the list of packs.');
-  byId('verdict').replaceChildren();
+  say([]);
 }
 
+var NOT_EXPECTED = 'ygg graph sent a document this page cannot show. ';
+
+// showAnswer shows a view, or the error of an answer that is none, and says whether it was a view. A document that
+// is not the view the page expects is shown as an error too, with what the page tripped on, instead of a page drawn
+// by half.
 function showAnswer(got) {
-  if (got.status === 200) showView(got.doc);
-  else showError(got.error);
+  if (got.status !== 200) {
+    showError(got.error);
+    return false;
+  }
+  try {
+    showView(got.doc);
+    return true;
+  } catch (e) {
+    showError(NOT_EXPECTED + e);
+    return false;
+  }
 }
 
 // ---- What a person does
@@ -352,25 +377,38 @@ function listen() {
   byId('mode').addEventListener('change', function (event) { chooseMode(event.target.value); });
 }
 
+// showStore fills the realm preview and the list of packs from the store. A store that is not the document the page
+// expects is shown as one that could not be listed.
+function showStore(store) {
+  state.store = store.doc;
+  try {
+    showRealms();
+    showPacks(store.error);
+  } catch (e) {
+    state.store = null;
+    showPacks(NOT_EXPECTED + e);
+  }
+}
+
 // start reads the store and tries the pack the command named. A 404 there means the command named none: the page
-// then starts on the list of packs. The list is also open when the named pack gives no view.
+// then starts on the list of packs. The list is also open when the named pack gives no view, and when the packs
+// could not be listed, since the list is where the page says so.
 async function start() {
   listen();
   byId('mode').querySelector('input[value="' + savedMode() + '"]').checked = true;
   var asked = [askStore(), askView(NAMED, '')];
   var store = await asked[0];
   var first = await asked[1];
-  state.store = store.doc;
-  showRealms();
+  var viewed = false;
   if (first.status === 404) {
     showNoPack();
   } else {
     state.hasNamed = first.status !== 0;
     state.pack = state.hasNamed ? NAMED : '';
-    showAnswer(first);
+    viewed = showAnswer(first);
   }
-  showPacks(store.error);
-  showPanel('packs', 'packs-toggle', first.status !== 200);
+  showStore(store);
+  showPanel('packs', 'packs-toggle', !viewed || !byId('store-error').hidden);
 }
 
 document.addEventListener('DOMContentLoaded', start);

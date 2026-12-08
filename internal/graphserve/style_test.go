@@ -35,17 +35,62 @@ func (r cssRule) String() string {
 }
 
 var (
-	cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	cssString  = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-	cssURL     = regexp.MustCompile(`url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)`)
-	cssVar     = regexp.MustCompile(`var\(\s*--([a-zA-Z0-9_-]+)`)
-	oneVar     = regexp.MustCompile(`^var\(--([a-zA-Z0-9_-]+)\)$`)
+	cssString = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	cssURL    = regexp.MustCompile(`url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)`)
+	cssVar    = regexp.MustCompile(`var\(\s*--([a-zA-Z0-9_-]+)`)
+	oneVar    = regexp.MustCompile(`^var\(--([a-zA-Z0-9_-]+)\)$`)
 )
+
+// stripCSSComments takes the comments out of a stylesheet with its strings in mind: a quote inside a comment opens no
+// string, and a /* inside a string would open no comment. It refuses what could hide a declaration from the checks: a
+// string that holds /*, an escape or the end of its line, a string or a comment that does not close.
+func stripCSSComments(text string) (string, error) {
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		switch c := text[i]; {
+		case strings.HasPrefix(text[i:], "/*"):
+			end := strings.Index(text[i+2:], "*/")
+			if end < 0 {
+				return "", fmt.Errorf("the comment %.30q does not close", text[i:])
+			}
+			out.WriteByte(' ')
+			i += end + 4
+		case c == '"' || c == '\'':
+			end := strings.IndexByte(text[i+1:], c)
+			if end < 0 {
+				return "", fmt.Errorf("the string %.30q does not close", text[i:])
+			}
+			s := text[i : i+end+2]
+			if strings.Contains(s, "/*") || strings.ContainsAny(s, "\\\n") {
+				return "", fmt.Errorf("the string %.30q holds /*, an escape or the end of a line, which this parser does not read", s)
+			}
+			out.WriteString(s)
+			i += len(s)
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String(), nil
+}
+
+// cssText is a stylesheet of the page with its comments stripped.
+func cssText(t *testing.T, name string) string {
+	t.Helper()
+	text, err := stripCSSComments(string(read(t, name)))
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return text
+}
 
 // parseCSS reads the rules of a stylesheet, comments stripped. It reads the CSS these pages use and refuses the rest:
 // a brace or a semicolon inside a string or a url(), and a rule nested in a rule.
 func parseCSS(text string) ([]cssRule, error) {
-	text = cssComment.ReplaceAllString(text, " ")
+	text, err := stripCSSComments(text)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range append(cssString.FindAllString(text, -1), cssURL.FindAllString(text, -1)...) {
 		if strings.ContainsAny(s, "{};") {
 			return nil, fmt.Errorf("%s holds a brace or a semicolon, which this parser does not read", s)
@@ -125,7 +170,7 @@ func mustCSS(t *testing.T, name, text string) []cssRule {
 }
 
 // tokens are what tokens.css defines: every custom property, the colour tokens of each mode from the two generated
-// rules, and the first family of each font token.
+// rules, and the first family of each of the two font tokens the page may use, --font-ui and --font-mono (spec §3.7).
 type tokens struct {
 	defined  map[string]bool
 	colour   map[string]map[string]string // mode, token, hex
@@ -155,11 +200,14 @@ func readTokens(t *testing.T) tokens {
 			if mode != "" && hexColour.MatchString(d.value) {
 				tk.colour[mode][name] = d.value
 			}
-			if strings.HasPrefix(name, "font-") {
+			if name == "font-ui" || name == "font-mono" {
 				first, _, _ := strings.Cut(d.value, ",")
 				tk.families[strings.Trim(strings.TrimSpace(first), `'"`)] = true
 			}
 		}
+	}
+	if len(tk.families) != 2 {
+		t.Fatalf("tokens.css gives --font-ui and --font-mono %d first families, want 2: %v", len(tk.families), tk.families)
 	}
 	if len(tk.colour["light"]) == 0 || len(tk.colour["dark"]) == 0 {
 		t.Fatalf("tokens.css gives no colour for a mode: light %d, dark %d", len(tk.colour["light"]), len(tk.colour["dark"]))
@@ -221,16 +269,41 @@ var systemColours = strings.Fields(`accentcolor accentcolortext activetext butto
 	visitedtext`)
 
 var (
-	hexInValue   = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b`)
-	colourFunc   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark|device-cmyk)\(`)
-	cssIdent     = regexp.MustCompile(`-{0,2}[a-zA-Z_][a-zA-Z0-9_-]*`)
-	fontVar      = regexp.MustCompile(`^var\(--font-[a-z-]+\)$`)
-	fontShortVar = regexp.MustCompile(`(^| )var\(--font-[a-z-]+\)$`)
+	hexInValue = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b`)
+	colourFunc = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark|device-cmyk)\(`)
+	cssIdent   = regexp.MustCompile(`-{0,2}[a-zA-Z_][a-zA-Z0-9_-]*`)
+	fontVar    = regexp.MustCompile(`^var\(--font-(?:ui|mono)\)$`)
+	fontPart   = regexp.MustCompile(`^(?:var\(--[a-z0-9-]+\)|[0-9]*\.?[0-9]+(?:[a-z]+|%)?)$`)
 )
 
+// The keywords a font shorthand may hold before its family: a style, a variant, a weight, a stretch, a size.
+var fontWords = strings.Fields(`normal italic oblique small-caps bold bolder lighter ultra-condensed extra-condensed
+	condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded xx-small x-small small medium large
+	x-large xx-large xxx-large smaller larger`)
+
+// fontShortOK says whether the family of a font shorthand is one of the page's two font tokens and nothing else. The
+// last word is the family; every word before it is a style, a weight, a stretch, a size or a line height: one of the
+// keywords of those, a number, or a token that is no font. So a family by name has no place, before the token or after.
+func fontShortOK(value string) bool {
+	words := strings.Fields(value)
+	if len(words) == 0 || !fontVar.MatchString(words[len(words)-1]) {
+		return false
+	}
+	for _, word := range words[:len(words)-1] {
+		for _, part := range strings.Split(word, "/") {
+			known := slices.Contains(fontWords, strings.ToLower(part))
+			if !known && (!fontPart.MatchString(part) || strings.HasPrefix(part, "var(--font-")) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // colourFaults says where a stylesheet names a colour or a font family itself: a hex colour, a colour function, a named
-// or system colour, a font-family or a font that is not a var(--font-…) of tokens.css. A @font-face rule defines a
-// family and so must name one: the first family of a font token.
+// or system colour, a font-family that is not var(--font-ui) or var(--font-mono), the two the page may use (spec §3.7),
+// a font whose family is not one of them. A @font-face rule defines a family and so must name one: the first family of
+// one of those two tokens.
 func colourFaults(rules []cssRule, tk tokens) []string {
 	var faults []string
 	names := map[string]bool{}
@@ -243,13 +316,13 @@ func colourFaults(rules []cssRule, tk tokens) []string {
 			switch {
 			case d.prop == "font-family" && r.sel == "@font-face":
 				if family := strings.Trim(d.value, `'"`); !tk.families[family] {
-					faults = append(faults, where+": no font token of tokens.css starts with the family "+family)
+					faults = append(faults, where+": neither --font-ui nor --font-mono starts with the family "+family)
 				}
 				continue
 			case d.prop == "font-family" && d.value != "inherit" && !fontVar.MatchString(d.value):
-				faults = append(faults, where+": a font-family is a var(--font-…)")
-			case d.prop == "font" && d.value != "inherit" && !fontShortVar.MatchString(d.value):
-				faults = append(faults, where+": a font ends with a var(--font-…)")
+				faults = append(faults, where+": a font-family is var(--font-ui) or var(--font-mono)")
+			case d.prop == "font" && d.value != "inherit" && !fontShortOK(d.value):
+				faults = append(faults, where+": the family of a font is var(--font-ui) or var(--font-mono), and no word before it names another")
 			}
 			bare := cssURL.ReplaceAllString(cssString.ReplaceAllString(d.value, " "), " ")
 			if m := hexInValue.FindString(bare); m != "" {
@@ -305,34 +378,53 @@ func TestStyleNamesNoColour(t *testing.T) {
 	if faces != 4 || families <= faces {
 		t.Errorf("page.css has %d @font-face rules and %d other uses of a font: want the 4 font files, and a use of them", faces, families-faces)
 	}
-	if stripped := cssComment.ReplaceAllString(string(read(t, "page.css")), " "); strings.Contains(stripped, "rgb(") || strings.Contains(stripped, "hsl(") {
+	if stripped := cssText(t, "page.css"); strings.Contains(stripped, "rgb(") || strings.Contains(stripped, "hsl(") {
 		t.Error("page.css holds rgb( or hsl( outside a comment")
 	}
 
 	for name, c := range map[string]struct{ css, want string }{
-		"refuses a hex colour":                 {`p { color: #0B0D12; }`, "the hex colour #0B0D12"},
-		"refuses a short hex colour":           {`p { border: 1px solid #fff; }`, "the hex colour #fff"},
-		"refuses rgb(":                         {`p { background: rgb(0 0 0 / 50%); }`, "the colour function rgb("},
-		"refuses rgba(":                        {`p { box-shadow: 0 0 2px rgba(0,0,0,.5); }`, "the colour function rgba("},
-		"refuses hsl(":                         {`p { color: hsl(20 100% 50%); }`, "the colour function hsl("},
-		"refuses oklch(":                       {`p { color: oklch(60% 0.2 40); }`, "the colour function oklch("},
-		"refuses color-mix(":                   {`p { color: color-mix(in srgb, var(--text), var(--bg)); }`, "the colour function color-mix("},
-		"refuses a named colour":               {`p { color: red; }`, "the named colour red"},
-		"refuses a named colour in any case":   {`p { outline: 2px solid RebeccaPurple; }`, "the named colour RebeccaPurple"},
-		"refuses a named colour as a fallback": {`p { color: var(--text, white); }`, "the named colour white"},
-		"refuses a system colour":              {`p { color: CanvasText; }`, "the named colour CanvasText"},
-		"refuses a colour inside a group":      {`@media (min-width: 1px) { p { color: tomato; } }`, "the named colour tomato"},
-		"refuses a font family by name":        {`p { font-family: Arial, sans-serif; }`, "a font-family is a var(--font-…)"},
-		"refuses a family after the token":     {`p { font-family: var(--font-ui), Arial; }`, "a font-family is a var(--font-…)"},
-		"refuses a font with a family by name": {`p { font: 14px/1.4 Georgia; }`, "a font ends with a var(--font-…)"},
-		"refuses a face tokens.css has not":    {`@font-face { font-family: 'Comic'; src: url(fonts/x.woff2); }`, "starts with the family Comic"},
+		"refuses a hex colour":                     {`p { color: #0B0D12; }`, "the hex colour #0B0D12"},
+		"refuses a short hex colour":               {`p { border: 1px solid #fff; }`, "the hex colour #fff"},
+		"refuses rgb(":                             {`p { background: rgb(0 0 0 / 50%); }`, "the colour function rgb("},
+		"refuses rgba(":                            {`p { box-shadow: 0 0 2px rgba(0,0,0,.5); }`, "the colour function rgba("},
+		"refuses hsl(":                             {`p { color: hsl(20 100% 50%); }`, "the colour function hsl("},
+		"refuses oklch(":                           {`p { color: oklch(60% 0.2 40); }`, "the colour function oklch("},
+		"refuses color-mix(":                       {`p { color: color-mix(in srgb, var(--text), var(--bg)); }`, "the colour function color-mix("},
+		"refuses a named colour":                   {`p { color: red; }`, "the named colour red"},
+		"refuses a named colour in any case":       {`p { outline: 2px solid RebeccaPurple; }`, "the named colour RebeccaPurple"},
+		"refuses a named colour as a fallback":     {`p { color: var(--text, white); }`, "the named colour white"},
+		"refuses a system colour":                  {`p { color: CanvasText; }`, "the named colour CanvasText"},
+		"refuses a colour inside a group":          {`@media (min-width: 1px) { p { color: tomato; } }`, "the named colour tomato"},
+		"refuses a font family by name":            {`p { font-family: Arial, sans-serif; }`, "a font-family is var(--font-ui) or var(--font-mono)"},
+		"refuses a family after the token":         {`p { font-family: var(--font-ui), Arial; }`, "a font-family is var(--font-ui) or var(--font-mono)"},
+		"refuses a font with a family by name":     {`p { font: 14px/1.4 Georgia; }`, "the family of a font is var(--font-ui) or var(--font-mono)"},
+		"refuses a font with a family after it":    {`p { font: 14px/1.4 var(--font-ui), Georgia; }`, "the family of a font is var(--font-ui) or var(--font-mono)"},
+		"refuses a font of the system":             {`p { font: caption; }`, "the family of a font is var(--font-ui) or var(--font-mono)"},
+		"refuses a face tokens.css has not":        {`@font-face { font-family: 'Comic'; src: url(fonts/x.woff2); }`, "starts with the family Comic"},
+		"refuses a face of another token":          {`@font-face { font-family: 'Cinzel'; src: url(fonts/x.woff2); }`, "starts with the family Cinzel"},
+		"refuses a font token the page has not":    {`p { font-family: var(--font-display); }`, "a font-family is var(--font-ui) or var(--font-mono)"},
+		"refuses a font of another token":          {`p { font: 2rem var(--font-heading); }`, "the family of a font is var(--font-ui) or var(--font-mono)"},
+		"refuses a family before the token":        {`p { font: 12px Arial, var(--font-ui); }`, "the family of a font is var(--font-ui) or var(--font-mono)"},
+		"refuses a family word before the token":   {`p { font: 12px Arial var(--font-ui); }`, "the family of a font is var(--font-ui) or var(--font-mono)"},
+		"refuses a quoted family before the token": {`p { font: bold 12px/1.4 'Arial' var(--font-mono); }`, "the family of a font is var(--font-ui) or var(--font-mono)"},
 	} {
 		t.Run(name, func(t *testing.T) { expectFaults(t, colourFaults(mustCSS(t, name, c.css), tk), c.want) })
 	}
+	t.Run("refuses a string that holds the start of a comment", func(t *testing.T) {
+		// Read as a comment, the two strings would hide the colour between them.
+		if rules, err := parseCSS(`p { content: "/*"; color: red; } q { content: "*/"; }`); err == nil {
+			t.Errorf("the stylesheet was read, as %v", rules)
+		}
+	})
+	t.Run("reads a comment that holds a quote, and a string after it", func(t *testing.T) {
+		rules := mustCSS(t, "", "/* the page's own */ p { color: red; } /* it's \"so\" */ q::before { content: 'a/b*c'; color: blue; }")
+		expectFaults(t, colourFaults(rules, tk), "the named colour red", "the named colour blue")
+	})
 	t.Run("accepts the tokens and the words that are no colour", func(t *testing.T) {
 		expectFaults(t, colourFaults(mustCSS(t, "", `@font-face { font-family: 'Inter'; src: url(fonts/Inter-Regular.woff2) format('woff2'); }
 			#face, #add { color: var(--text); background: transparent; border-color: currentColor; fill: inherit; }
-			p { font: var(--weight-ui) var(--size-ui)/var(--leading-ui) var(--font-ui); font-family: var(--font-mono); white-space: pre; }`), tk))
+			p { font: var(--weight-ui) var(--size-ui)/var(--leading-ui) var(--font-ui); font-family: var(--font-mono); white-space: pre; }
+			b { font: bold 12px/1.4 var(--font-mono); } i { font: inherit; font-family: inherit; }`), tk))
 	})
 }
 
@@ -347,13 +439,21 @@ var (
 	noColourVal = []string{"inherit", "currentcolor", "transparent", "none", "initial", "unset"}
 )
 
+// The properties that change a colour after the check has computed it, in the rule's element and in all it holds.
+var changesColour = []string{"filter", "backdrop-filter", "mix-blend-mode"}
+
 // contrastFaults holds the convention page.css states at its top. A rule that sets color, fill, stroke, outline or
 // outline-color, or a border in a colour other than --border (which is decoration), names what the element sits on in
 // a custom property of that same rule, --on: var(--token); the two tokens then have, in both modes, a WCAG contrast
-// ratio of 4.5 or more for text (color, and the fill of SVG text) and 3 or more for a shape. A rule that sets a
-// background sets color too, and its --on is that background, so every pair of a text and a background the stylesheet
-// uses together is one the check computes. A colour token anywhere else is a fault, and so is a var(--…) that
-// tokens.css does not define.
+// ratio of 4.5 or more for text and 3 or more for a shape. A color is text. A fill is text too, whatever the selector
+// spells, unless the rule says it is a shape with --as: shape, which a selector of text or tspan may not say. A stroke,
+// an outline and a border are shapes. A rule that sets a background sets color too, and its --on is that background,
+// so every pair of a text and a background the stylesheet uses together is one the check computes.
+//
+// The check computes every colour at full strength, so no rule may dim or change one: an opacity (or fill-opacity and
+// its like) other than 0 or 1, a filter, a backdrop-filter and a mix-blend-mode are faults in any rule, since a dimmed
+// parent dims a checked child. A colour token anywhere else is a fault, and so is a var(--…) that tokens.css does not
+// define.
 func contrastFaults(rules []cssRule, tk tokens) []string {
 	var faults []string
 	isColour := func(name string) bool { _, ok := tk.colour["dark"][name]; return ok }
@@ -362,19 +462,30 @@ func contrastFaults(rules []cssRule, tk tokens) []string {
 			faults = append(faults, r.String()+": "+fmt.Sprintf(format, args...))
 		}
 		var on, background string
-		var setsColor bool
+		var setsColor, asShape, saysShape, setsFill bool
 		for _, d := range r.decls {
 			for _, m := range cssVar.FindAllStringSubmatch(d.value, -1) {
 				if !tk.defined[m[1]] {
 					fault("%s names --%s, which tokens.css does not define", d.prop, m[1])
 				}
 			}
-			if d.prop == "--on" {
+			switch d.prop {
+			case "--on":
 				if m := oneVar.FindStringSubmatch(d.value); m != nil && isColour(m[1]) {
 					on = m[1]
 				} else {
 					fault("--on is %q, want one colour token as var(--token)", d.value)
 				}
+			case "--as":
+				switch {
+				case d.value != "shape":
+					fault("--as is %q, want shape: a fill is text unless the rule says --as: shape", d.value)
+				case svgText.MatchString(r.sel):
+					fault("--as: shape on a selector of text: the fill of text or tspan is held to %.1f:1", useText)
+				default:
+					asShape = true
+				}
+				saysShape = true
 			}
 		}
 		check := func(prop, token string, min float64) {
@@ -389,7 +500,7 @@ func contrastFaults(rules []cssRule, tk tokens) []string {
 			}
 		}
 		for _, d := range r.decls {
-			if d.prop == "--on" {
+			if d.prop == "--on" || d.prop == "--as" {
 				continue
 			}
 			var used []string
@@ -415,9 +526,20 @@ func contrastFaults(rules []cssRule, tk tokens) []string {
 			case d.prop == "color":
 				setsColor = setsColor || len(used) == 1 // color: inherit is no colour of the rule's own
 				needsOne(useText)
-			case d.prop == "fill" && svgText.MatchString(r.sel):
-				needsOne(useText)
-			case d.prop == "fill", d.prop == "stroke", d.prop == "outline-color":
+			case d.prop == "opacity" || strings.HasSuffix(d.prop, "-opacity"):
+				if d.value != "0" && d.value != "1" {
+					fault("%s: %s dims the colours this check computes at full strength: want 0 or 1", d.prop, d.value)
+				}
+			case slices.Contains(changesColour, d.prop):
+				fault("%s changes the colours this check computes: the stylesheet does not use it", d.prop)
+			case d.prop == "fill":
+				setsFill = true
+				if asShape {
+					needsOne(useShape)
+				} else {
+					needsOne(useText)
+				}
+			case d.prop == "stroke", d.prop == "outline-color":
 				needsOne(useShape)
 			case d.prop == "outline":
 				for _, token := range used {
@@ -447,12 +569,16 @@ func contrastFaults(rules []cssRule, tk tokens) []string {
 		case background != "" && on != "" && on != background:
 			fault("--on names --%s, and the rule's own background is --%s", on, background)
 		}
+		if saysShape && !setsFill {
+			fault("it says --as: shape, and the rule sets no fill for that to be about")
+		}
 	}
 	return faults
 }
 
 // For both modes, every pair of text and background page.css uses together is 4.5:1 or more, and every stroke and
-// outline on its background 3:1 or more, computed from tokens.css (spec §3.7).
+// outline on its background 3:1 or more, computed from tokens.css (spec §3.7); and nothing in page.css dims or changes
+// a colour after that.
 func TestContrast(t *testing.T) {
 	tk := readTokens(t)
 	// The identity guide's own table, as a check of the arithmetic: text, muted and accent-text on bg, on-accent on accent.
@@ -496,8 +622,19 @@ func TestContrast(t *testing.T) {
 		"refuses a text pair under 4.5 in both": {`p { color: var(--border); --on: var(--bg); }`,
 			[]string{"color --border on --bg is 1.47:1 in dark mode", "color --border on --bg is 1.38:1 in light mode"}},
 		"refuses a stroke under 3":                           {`path { stroke: var(--border); --on: var(--surface); }`, []string{"1.35:1 in dark mode", "1.26:1 in light mode"}},
-		"refuses a fill under 3":                             {`rect { fill: var(--surface); --on: var(--bg); }`, []string{"1.08:1 in dark mode", "1.09:1 in light mode"}},
+		"refuses a shape's fill under 3":                     {`rect { fill: var(--surface); --as: shape; --on: var(--bg); }`, []string{"1.08:1 in dark mode, want 3.0:1", "1.09:1 in light mode, want 3.0:1"}},
 		"refuses the fill of text under 4.5":                 {`svg text { fill: var(--accent); --on: var(--bg); }`, []string{"fill --accent on --bg is 3.30:1 in light mode, want 4.5:1"}},
+		"refuses a fill by class under 4.5":                  {`.label { fill: var(--accent); --on: var(--bg); }`, []string{"fill --accent on --bg is 3.30:1 in light mode, want 4.5:1"}},
+		"refuses --as that is not shape":                     {`.label { fill: var(--accent); --as: text; --on: var(--bg); }`, []string{`--as is "text"`, "3.30:1 in light mode, want 4.5:1"}},
+		"refuses --as on a rule with no fill":                {`p { color: var(--accent); --as: shape; --on: var(--bg); }`, []string{"color --accent on --bg is 3.30:1 in light mode, want 4.5:1", "--as: shape, and the rule sets no fill"}},
+		"refuses --as: shape on a selector of text":          {`svg text { fill: var(--accent); --as: shape; --on: var(--bg); }`, []string{"--as: shape on a selector of text", "3.30:1 in light mode, want 4.5:1"}},
+		"refuses a fill dimmed by its own opacity":           {`.label { fill: var(--text); --on: var(--bg); fill-opacity: 0.4; }`, []string{"fill-opacity: 0.4 dims"}},
+		"refuses text dimmed by opacity":                     {`p { color: var(--muted); --on: var(--bg); opacity: 0.3; }`, []string{"opacity: 0.3 dims"}},
+		"refuses a dimmed rule with no colour of its own":    {`main { opacity: .5; }`, []string{"opacity: .5 dims"}},
+		"refuses a filter":                                   {`p { color: var(--text); --on: var(--bg); filter: contrast(0.2); }`, []string{"filter changes the colours"}},
+		"refuses a backdrop filter":                          {`nav { backdrop-filter: blur(4px); }`, []string{"backdrop-filter changes the colours"}},
+		"refuses a blend mode":                               {`p { color: var(--text); --on: var(--bg); mix-blend-mode: soft-light; }`, []string{"mix-blend-mode changes the colours"}},
+		"refuses a dimmed rule inside a group":               {`@media (hover: hover) { a:hover { opacity: 0.6; } }`, []string{"@media (hover: hover) a:hover: opacity: 0.6 dims"}},
 		"refuses an outline under 3":                         {`a:focus { outline: 2px solid var(--border); --on: var(--bg); }`, []string{"outline --border on --bg is 1.47:1", "1.38:1"}},
 		"refuses an outline-color under 3":                   {`a:focus { outline-color: var(--accent); --on: var(--border); }`, []string{"outline-color --accent on --border is 2.40:1 in light mode"}},
 		"refuses a meaning border under 3":                   {`li { border-left: 3px solid var(--surface); --on: var(--bg); }`, []string{"border-left --surface on --bg is 1.08:1", "1.09:1"}},
@@ -519,8 +656,10 @@ func TestContrast(t *testing.T) {
 	t.Run("accepts the pairs that reach their ratio", func(t *testing.T) {
 		expectFaults(t, contrastFaults(mustCSS(t, "", `body { background: var(--bg); color: var(--text); --on: var(--bg); }
 			.go { background: var(--accent); color: var(--on-accent); --on: var(--accent); }
-			.gate { fill: var(--accent); stroke: var(--text); --on: var(--bg); }
+			.gate { fill: var(--accent); --as: shape; stroke: var(--text); --on: var(--bg); }
 			svg text { fill: var(--muted); --on: var(--surface); }
+			.label { fill: var(--accent-text); --on: var(--bg); }
+			.unseen { opacity: 0; } .seen { opacity: 1; }
 			a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; --on: var(--surface); }
 			hr { border: 0; border-top: 1px solid var(--border); }
 			button { color: inherit; background: transparent; padding: var(--size-caption); }`), tk))
