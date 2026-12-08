@@ -4538,7 +4538,7 @@
      ],
      "reviewers": [
       {
-       "id": "implement-spec-compliance",
+       "id": "spec-compliance",
        "kind": "reviewer",
        "line": 1001,
        "end_line": 1005,
@@ -4568,7 +4568,7 @@
        ]
       },
       {
-       "id": "implement-simplicity",
+       "id": "simplicity",
        "kind": "reviewer",
        "line": 1006,
        "end_line": 1010,
@@ -4598,7 +4598,7 @@
        ]
       },
       {
-       "id": "implement-quality",
+       "id": "quality",
        "kind": "reviewer",
        "line": 1011,
        "end_line": 1015,

@@ -39,6 +39,7 @@ const usage = `usage:
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
   ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]   (the UI gate's page, on 127.0.0.1)
+  ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]   (the graph editor's page, on 127.0.0.1)
   ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
   ygg grade   <run-id> [--task <id>] [--project <dir>]
   ygg metrics <run-id|first..last> [--json] [--project <dir>]
@@ -69,7 +70,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
-		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "review": c.review,
+		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "review": c.review, "graph": c.graph,
 		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
 	}
 	f, ok := cmds[args[0]]

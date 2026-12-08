@@ -695,6 +695,16 @@ machine part of the verdict is not the model's. `Build` validates every view aga
 The package imports Gungnir, the YAML library and the standard library, and no other package of Odin; a test reads its
 imports.
 
+The editor has three parts:
+
+- The model is `internal/graphmap`. It reads a pack and gives its view and the contract part of the verdict.
+- The server is `internal/graphserve`. It lists the packs, adds the machine part of the verdict from the checks a run
+  makes before it starts (`internal/run/graphchecks.go`), and answers on `127.0.0.1` only, under a key that is new for
+  every server.
+- The page is a set of files embedded in the server. It calls the server's two `api` routes and nothing else.
+
+`ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing.
+
 ## Depends on
 
 - Gungnir's interfaces, Gleipnir (adapters, the sandbox, the check runner) and Jormungandr (the loop).

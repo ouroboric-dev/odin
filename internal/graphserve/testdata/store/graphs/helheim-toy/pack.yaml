@@ -1,0 +1,10 @@
+name: helheim-toy
+version: 0.1.0
+checks:
+  unit: [test, -f, api.txt]
+leaf:
+  description: The toy API leaf.
+  template: templates/api
+  first_commit: [LICENSE]
+  implementer: prompts/implementer.md
+  checks: [unit]

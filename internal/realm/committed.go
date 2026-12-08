@@ -36,7 +36,9 @@ func hashCommitted(gitDir, top, prefix, dir string, lim limits) (string, error) 
 	if spec == "" {
 		spec = "."
 	}
-	changed, err := repo.Output(ctx, "status", "--porcelain", "-z", "--untracked-files=no", "--", ":(literal)"+spec)
+	// --no-optional-locks goes before the subcommand: a plain status refreshes the index and writes it back, taking
+	// index.lock, and a person may be running git add in this repo while a run or the graph editor asks.
+	changed, err := repo.Output(ctx, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=no", "--", ":(literal)"+spec)
 	if err != nil {
 		return "", err
 	}

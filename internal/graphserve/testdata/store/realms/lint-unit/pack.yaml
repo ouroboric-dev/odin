@@ -1,0 +1,11 @@
+name: lint-unit
+version: 0.3.0
+checks:
+  lint: [test, -f, a.txt]
+  unit: [test, -f, b.txt]
+leaf:
+  description: The toy leaf.
+  template: templates/api
+  first_commit: [LICENSE]
+  implementer: prompts/implementer.md
+  checks: [lint, unit]
