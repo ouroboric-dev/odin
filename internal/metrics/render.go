@@ -62,7 +62,11 @@ func (r *Run) WriteText(w io.Writer) {
 	}
 	line(w, "findings:", "raised %d (%s); closed %d; reopened %d; overruled %d; disputes ignored %d", raised, by, f.Closed, f.Reopened, f.Overruled, f.DisputesIgnored)
 	i := r.Interventions
-	line(w, "interventions:", "%d (%d rejections, %d approvals with notes, %d escalations)", i.Total(), i.Rejections, i.NotedApprovals, i.Escalations)
+	rejections := fmt.Sprintf("%d rejections", i.Rejections)
+	if n := i.Retries(); n > 0 {
+		rejections += fmt.Sprintf(", %d of them retries of a given-up task", n)
+	}
+	line(w, "interventions:", "%d (%s, %d approvals with notes, %d escalations)", i.Total(), rejections, i.NotedApprovals, i.Escalations)
 	if len(r.BlockedTasks) == 0 {
 		line(w, "blocked:", "none")
 	}
