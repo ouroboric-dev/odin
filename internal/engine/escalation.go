@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,17 +40,51 @@ func stopEscalation(r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
 		fmt.Fprintf(&b, "What the check wrote is in %s.\n\n", filepath.ToSlash(filepath.Join("logs", fmt.Sprintf("%s-%d-%s.log", n.ID, e.out.Attempts, e.out.Check))))
 	}
 	b.WriteString("## Findings still open\n\n")
-	if len(e.out.Open) == 0 {
-		b.WriteString("None.\n")
-	}
-	// A finding's fields are its source's words too: each reads as its text (mdsafe).
+	// What each source has seen (spec §7.3): a finding whose source did not look at the last attempt may be repaired
+	// already, so it stands apart from those that the last attempt's ladder confirmed. A check whose service did not
+	// answer judged nothing, so it has not looked at the attempt it stopped.
+	rec, last := s.Loops[n.ID], e.out.Attempts
+	var seen, since []gungnir.Finding
 	for _, f := range e.out.Open {
-		fmt.Fprintf(&b, "- %s (%s, from %s) at %s\n", mdsafe.Line(f.ID), mdsafe.Line(string(f.Severity)), mdsafe.Line(f.Source), mdsafe.Line(f.Location))
-		b.WriteString("  " + mdsafe.Item(strings.TrimSpace(f.Claim), 2) + "\n")
+		if lastLook(rec, n, f.Source) == last {
+			seen = append(seen, f)
+		} else {
+			since = append(since, f)
+		}
+	}
+	switch {
+	case len(e.out.Open) == 0:
+		b.WriteString("None.\n")
+	case len(seen) == 0:
+		fmt.Fprintf(&b, "None that its source saw in attempt %d.\n", last)
+	}
+	listFindings(&b, rec, n, seen)
+	if len(since) > 0 {
+		fmt.Fprintf(&b, "\n## Findings not looked at since: attempt %d may have repaired them\n\n"+
+			"The source of each of these has not looked at attempt %d. A check runs only after the checks before it passed, "+
+			"and a reviewer looks only at an attempt that passes every check.\n\n", last, last)
+		listFindings(&b, rec, n, since)
+	}
+	behind := reviewersBehind(rec, n, last)
+	if len(behind) > 0 {
+		fmt.Fprintf(&b, "\n## Reviewers that have not looked at attempt %d\n\n", last)
+		for _, rv := range behind {
+			switch at := rec.State.Looked[rv]; {
+			case at > 0:
+				fmt.Fprintf(&b, "- %s, which last looked at attempt %d\n", mdsafe.Line(rv), at)
+			case slices.ContainsFunc(e.out.Open, func(f gungnir.Finding) bool { return f.Source == rv }):
+				fmt.Fprintf(&b, "- %s: the run's record does not say when it last looked\n", mdsafe.Line(rv))
+			default:
+				fmt.Fprintf(&b, "- %s, which has looked at no attempt\n", mdsafe.Line(rv))
+			}
+		}
 	}
 	u := s.Usage
 	fmt.Fprintf(&b, "\n## Cost so far\n\n- Tokens: %d in, %d out, %d from cache\n- Turns: %d\n- Cost: $%.4f\n", u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD)
-	b.WriteString("\n## Decide\n\n" + decideText(s.ID, n, e.out.Reason, s.Loops[n.ID].Escalation))
+	b.WriteString("\n## Decide\n\n" + decideText(s.ID, n, e.out.Reason, rec.Escalation))
+	if len(behind) > 0 && approvableReason(e.out.Reason) {
+		fmt.Fprintf(&b, "\nAfter an approval, the work goes on without a look at attempt %d by %s.\n", last, mdsafe.Line(listed(behind)))
+	}
 	if err := os.MkdirAll(filepath.Join(r.Dir, "gates"), 0o755); err != nil {
 		return Outcome{}, err
 	}
@@ -63,6 +98,63 @@ func stopEscalation(r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
 	}
 	s.Status, s.Pending, s.PendingGate = run.StatusStopped, n.ID, gungnir.GateEscalation
 	return Outcome{Status: run.StatusStopped, Gate: n.ID}, r.Save()
+}
+
+// listFindings writes the findings of one part of the gate file, each with the attempt its source last looked at. A
+// finding's fields are its source's words too: each reads as its text (mdsafe).
+func listFindings(b *strings.Builder, rec *run.LoopRecord, n schema.Node, findings []gungnir.Finding) {
+	for _, f := range findings {
+		fmt.Fprintf(b, "- %s (%s, from %s) at %s\n", mdsafe.Line(f.ID), mdsafe.Line(string(f.Severity)), mdsafe.Line(f.Source), mdsafe.Line(f.Location))
+		b.WriteString("  " + mdsafe.Item(strings.TrimSpace(f.Claim), 2) + "\n")
+		what, did := "check", "ran in"
+		if isReviewer(n, f.Source) {
+			what, did = "reviewer", "looked at"
+		}
+		if at := lastLook(rec, n, f.Source); at > 0 {
+			fmt.Fprintf(b, "  The %s %s last %s attempt %d.\n", what, mdsafe.Line(f.Source), did, at)
+		} else { // a state written before Odin kept it
+			fmt.Fprintf(b, "  The run's record does not say which attempt the %s %s last %s.\n", what, mdsafe.Line(f.Source), did)
+		}
+	}
+}
+
+// lastLook is the attempt in which a finding's source last looked at the loop's work: for a reviewer, the last attempt
+// whose report went into the book (Jormungandr's Looked); for a check, the last attempt it ran in. It is 0 when the
+// record does not say, as in a state written before Odin kept it.
+func lastLook(rec *run.LoopRecord, n schema.Node, source string) int {
+	if isReviewer(n, source) {
+		return rec.State.Looked[source]
+	}
+	if at := rec.CheckRan[source]; at > 0 {
+		return at
+	}
+	if slices.ContainsFunc(rec.Checks, func(c run.CheckView) bool { return c.Check == source }) {
+		return rec.ChecksAttempt
+	}
+	return 0
+}
+
+func isReviewer(n schema.Node, source string) bool {
+	return slices.ContainsFunc(n.Reviewers, func(r schema.Reviewer) bool { return r.ID == source })
+}
+
+// reviewersBehind are the loop's reviewers that have not looked at attempt last, in the graph's order.
+func reviewersBehind(rec *run.LoopRecord, n schema.Node, last int) []string {
+	var out []string
+	for _, rv := range n.Reviewers {
+		if rec.State.Looked[rv.ID] != last {
+			out = append(out, rv.ID)
+		}
+	}
+	return out
+}
+
+// listed joins names as a sentence does: "a", "a and b", "a, b and c".
+func listed(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // overruleText says, in a gate file, what --overrule does at a rejection that sends the work back to a loop (spec

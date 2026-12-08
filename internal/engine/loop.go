@@ -269,10 +269,16 @@ func (l *loopSteps) keepCapture(ctx context.Context, plan *capturePlan, check st
 // keepCheck records how check v ended in attempt, in the loop's record: a check of a new attempt starts the list
 // again, and a check run again in the same attempt (a ladder resumed after a stop, or run again after a person
 // rejected a reviewer's block) cuts the list at its rung, so no line of a later check from before survives a ladder
-// that may stop sooner. The ladder saves the record with each rung.
+// that may stop sooner. It also keeps the attempt as the last one the check ran in (CheckRan), which a later attempt
+// that does not reach the check leaves as it is; so does a check whose service did not answer, which judged nothing.
+// The ladder saves the record with each rung.
 func (l *loopSteps) keepCheck(attempt int, v run.CheckView) {
 	l.forgetCheck(attempt, v.Check)
 	l.rec.Checks = append(l.rec.Checks, v)
+	if l.rec.CheckRan == nil {
+		l.rec.CheckRan = map[string]int{}
+	}
+	l.rec.CheckRan[v.Check] = attempt
 }
 
 // forgetCheck drops what the record keeps of check name in attempt, and of the checks after it: the ladder stands
