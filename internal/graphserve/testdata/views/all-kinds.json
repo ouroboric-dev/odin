@@ -1,0 +1,139 @@
+{
+  "pack": {"name": "all-kinds", "version": "0.1.0", "dir": "/packs/all-kinds", "design_input": true},
+  "text": "# Every kind of node, for the tests of the graph editor's layout.\nname: all-kinds\nversion: 0.1.0\nschema: 2\nnodes:\n  - id: setup\n    kind: exec\n    run: [make, setup]\n    repo: .\n  - id: design\n    kind: agent\n    role: planner\n    prompt: prompts/design.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: design-gate\n    kind: gate\n    gate: design\n  - id: spec\n    kind: agent\n    role: planner\n    prompt: prompts/spec.md\n    scratch: true\n    input: [design, decisions, brief, rejection, refusal, date]\n    output: ygg.spec/v1\n  - id: conformance\n    kind: agent\n    role: reviewer\n    prompt: prompts/conformance.md\n    scratch: true\n    reviews: spec\n    input: [spec, design, decisions]\n    output: ygg.conformance/v1\n  - id: spec-gate\n    kind: gate\n    gate: spec\n    reruns: spec\n    deviation_from: conformance\n  - id: spec-docs\n    kind: publish\n    from: spec\n    to: docs\n  - id: ui-outline\n    kind: agent\n    role: planner\n    prompt: prompts/ui-outline.md\n    scratch: true\n    when: ui-realm\n    input: [spec, design_input, earlier_ui, decisions, rejection, date]\n    output: ygg.ui-outline/v1\n  - id: ui-design\n    kind: fanout\n    over: ui-outline\n    assemble: ygg.ui/v1\n    nodes:\n      - id: ui-screen\n        kind: agent\n        role: designer\n        prompt: prompts/ui-screen.md\n        scratch: true\n        input: [design_input, ui-outline, earlier_ui, rejection, date]\n        output: ygg.ui-screen/v1\n      - id: ui-review\n        kind: agent\n        role: reviewer\n        prompt: prompts/ui-review.md\n        scratch: true\n        input: [ui-outline, ui-screen]\n        output: ygg.ui-review/v1\n  - id: plan\n    kind: agent\n    role: planner\n    prompt: prompts/plan.md\n    scratch: true\n    input: [spec, design, decisions, ui-design, rejection, refusal, date]\n    output: ygg.plan/v1\n  - id: ready\n    kind: tasks\n    from: plan\n    leaves: docs/leaves.yaml\n    back_to: plan\n  - id: leaves\n    kind: init\n    from: docs/leaves.yaml\n  - id: tasks\n    kind: foreach\n    over: tasks\n    nodes:\n      - id: implement\n        kind: loop\n        realm: leaf\n        role: implementer\n        input: [task, ui-design, open_findings, check_results, rejection, refusal]\n        output: ygg.implement/v1\n        reviewers:\n          - id: spec-compliance\n            role: reviewer\n            prompt: prompts/reviewer-spec.md\n            input: [task, ui-design, change, open_findings, check_results, rejection]\n            output: ygg.review/v1\n          - id: quality\n            role: reviewer\n            prompt: prompts/reviewer-quality.md\n            input: [task, change, open_findings, check_results, rejection]\n            output: ygg.review/v1\n      - id: merge-gate\n        kind: gate\n        gate: merge\n      - id: land\n        kind: merge\n        realm: leaf\n        back_to: implement\n      - id: move\n        kind: pointer\n        realm: leaf\n        acceptance: [accept]\n        back_to: implement\n  - id: grade\n    kind: grade\n",
+  "nodes": [
+    {"id": "setup", "kind": "exec", "line": 6, "end_line": 9, "fields": [
+      {"key": "run", "value": ["make", "setup"]},
+      {"key": "repo", "value": "."}]},
+    {"id": "design", "kind": "agent", "line": 10, "end_line": 16, "fields": [
+      {"key": "role", "value": "planner"},
+      {"key": "prompt", "value": "prompts/design.md"},
+      {"key": "scratch", "value": true},
+      {"key": "input", "value": ["brief", "decisions", "rejection", "date"]},
+      {"key": "output", "value": "ygg.design/v1"}]},
+    {"id": "design-gate", "kind": "gate", "line": 17, "end_line": 19,
+     "fields": [{"key": "gate", "value": "design"}],
+     "implied": [{"key": "reruns", "value": "design"}]},
+    {"id": "spec", "kind": "agent", "line": 20, "end_line": 26, "fields": [
+      {"key": "role", "value": "planner"},
+      {"key": "prompt", "value": "prompts/spec.md"},
+      {"key": "scratch", "value": true},
+      {"key": "input", "value": ["design", "decisions", "brief", "rejection", "refusal", "date"]},
+      {"key": "output", "value": "ygg.spec/v1"}]},
+    {"id": "conformance", "kind": "agent", "line": 27, "end_line": 34, "fields": [
+      {"key": "role", "value": "reviewer"},
+      {"key": "prompt", "value": "prompts/conformance.md"},
+      {"key": "scratch", "value": true},
+      {"key": "reviews", "value": "spec"},
+      {"key": "input", "value": ["spec", "design", "decisions"]},
+      {"key": "output", "value": "ygg.conformance/v1"}]},
+    {"id": "spec-gate", "kind": "gate", "line": 35, "end_line": 39, "fields": [
+      {"key": "gate", "value": "spec"},
+      {"key": "reruns", "value": "spec"},
+      {"key": "deviation_from", "value": "conformance"}]},
+    {"id": "spec-docs", "kind": "publish", "line": 40, "end_line": 43, "fields": [
+      {"key": "from", "value": "spec"},
+      {"key": "to", "value": "docs"}]},
+    {"id": "ui-outline", "kind": "agent", "line": 44, "end_line": 51, "fields": [
+      {"key": "role", "value": "planner"},
+      {"key": "prompt", "value": "prompts/ui-outline.md"},
+      {"key": "scratch", "value": true},
+      {"key": "when", "value": "ui-realm"},
+      {"key": "input", "value": ["spec", "design_input", "earlier_ui", "decisions", "rejection", "date"]},
+      {"key": "output", "value": "ygg.ui-outline/v1"}]},
+    {"id": "ui-design", "kind": "fanout", "line": 52, "end_line": 70,
+     "fields": [
+      {"key": "over", "value": "ui-outline"},
+      {"key": "assemble", "value": "ygg.ui/v1"}],
+     "implied": [{"key": "reviews", "value": 2}],
+     "body": [
+      {"id": "ui-screen", "kind": "agent", "line": 57, "end_line": 63, "fields": [
+        {"key": "role", "value": "designer"},
+        {"key": "prompt", "value": "prompts/ui-screen.md"},
+        {"key": "scratch", "value": true},
+        {"key": "input", "value": ["design_input", "ui-outline", "earlier_ui", "rejection", "date"]},
+        {"key": "output", "value": "ygg.ui-screen/v1"}]},
+      {"id": "ui-review", "kind": "agent", "line": 64, "end_line": 70, "fields": [
+        {"key": "role", "value": "reviewer"},
+        {"key": "prompt", "value": "prompts/ui-review.md"},
+        {"key": "scratch", "value": true},
+        {"key": "input", "value": ["ui-outline", "ui-screen"]},
+        {"key": "output", "value": "ygg.ui-review/v1"}]}]},
+    {"id": "plan", "kind": "agent", "line": 71, "end_line": 77, "fields": [
+      {"key": "role", "value": "planner"},
+      {"key": "prompt", "value": "prompts/plan.md"},
+      {"key": "scratch", "value": true},
+      {"key": "input", "value": ["spec", "design", "decisions", "ui-design", "rejection", "refusal", "date"]},
+      {"key": "output", "value": "ygg.plan/v1"}]},
+    {"id": "ready", "kind": "tasks", "line": 78, "end_line": 82,
+     "fields": [
+      {"key": "from", "value": "plan"},
+      {"key": "leaves", "value": "docs/leaves.yaml"},
+      {"key": "back_to", "value": "plan"}],
+     "implied": [{"key": "returns", "value": 2}]},
+    {"id": "leaves", "kind": "init", "line": 83, "end_line": 85,
+     "fields": [{"key": "from", "value": "docs/leaves.yaml"}]},
+    {"id": "tasks", "kind": "foreach", "line": 86, "end_line": 118,
+     "fields": [{"key": "over", "value": "tasks"}],
+     "body": [
+      {"id": "implement", "kind": "loop", "line": 90, "end_line": 106,
+       "fields": [
+        {"key": "realm", "value": "leaf"},
+        {"key": "role", "value": "implementer"},
+        {"key": "input", "value": ["task", "ui-design", "open_findings", "check_results", "rejection", "refusal"]},
+        {"key": "output", "value": "ygg.implement/v1"}],
+       "implied": [{"key": "attempts", "value": 3}],
+       "reviewers": [
+        {"id": "implement-spec-compliance", "kind": "reviewer", "line": 97, "end_line": 101, "fields": [
+          {"key": "role", "value": "reviewer"},
+          {"key": "prompt", "value": "prompts/reviewer-spec.md"},
+          {"key": "input", "value": ["task", "ui-design", "change", "open_findings", "check_results", "rejection"]},
+          {"key": "output", "value": "ygg.review/v1"}]},
+        {"id": "implement-quality", "kind": "reviewer", "line": 102, "end_line": 106, "fields": [
+          {"key": "role", "value": "reviewer"},
+          {"key": "prompt", "value": "prompts/reviewer-quality.md"},
+          {"key": "input", "value": ["task", "change", "open_findings", "check_results", "rejection"]},
+          {"key": "output", "value": "ygg.review/v1"}]}]},
+      {"id": "merge-gate", "kind": "gate", "line": 107, "end_line": 109,
+       "fields": [{"key": "gate", "value": "merge"}],
+       "implied": [{"key": "reruns", "value": "implement"}]},
+      {"id": "land", "kind": "merge", "line": 110, "end_line": 113,
+       "fields": [
+        {"key": "realm", "value": "leaf"},
+        {"key": "back_to", "value": "implement"}],
+       "implied": [{"key": "returns", "value": 2}]},
+      {"id": "move", "kind": "pointer", "line": 114, "end_line": 118,
+       "fields": [
+        {"key": "realm", "value": "leaf"},
+        {"key": "acceptance", "value": ["accept"]},
+        {"key": "back_to", "value": "implement"}],
+       "implied": [{"key": "returns", "value": 2}]}]},
+    {"id": "grade", "kind": "grade", "line": 119, "end_line": 120, "fields": []}
+  ],
+  "refs": [
+    {"from": "design-gate", "to": "design", "kind": "reruns", "implied": true},
+    {"from": "spec", "to": "design", "kind": "input"},
+    {"from": "conformance", "to": "spec", "kind": "reviews"},
+    {"from": "conformance", "to": "spec", "kind": "input"},
+    {"from": "conformance", "to": "design", "kind": "input"},
+    {"from": "spec-gate", "to": "spec", "kind": "reruns"},
+    {"from": "spec-gate", "to": "conformance", "kind": "deviation_from"},
+    {"from": "spec-docs", "to": "spec", "kind": "from"},
+    {"from": "ui-outline", "to": "spec", "kind": "input"},
+    {"from": "ui-design", "to": "ui-outline", "kind": "over"},
+    {"from": "ui-screen", "to": "ui-outline", "kind": "input"},
+    {"from": "ui-review", "to": "ui-outline", "kind": "input"},
+    {"from": "ui-review", "to": "ui-screen", "kind": "input"},
+    {"from": "plan", "to": "spec", "kind": "input"},
+    {"from": "plan", "to": "design", "kind": "input"},
+    {"from": "plan", "to": "ui-design", "kind": "input"},
+    {"from": "ready", "to": "plan", "kind": "from"},
+    {"from": "ready", "to": "plan", "kind": "back_to"},
+    {"from": "implement", "to": "ui-design", "kind": "input"},
+    {"from": "implement-spec-compliance", "to": "ui-design", "kind": "input"},
+    {"from": "merge-gate", "to": "implement", "kind": "reruns", "implied": true},
+    {"from": "land", "to": "implement", "kind": "back_to"},
+    {"from": "move", "to": "implement", "kind": "back_to"}
+  ],
+  "verdict": {"contract": {"ok": true}, "machine": {"ok": true}}
+}

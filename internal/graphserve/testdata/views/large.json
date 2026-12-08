@@ -1,0 +1,5582 @@
+{
+ "pack": {
+  "name": "large",
+  "version": "0.1.0",
+  "dir": "/packs/large",
+  "design_input": false
+ },
+ "text": "# A long graph, written by make-large.js for the tests of the graph editor's layout.\nname: large\nversion: 0.1.0\nschema: 2\nnodes:\n  - id: setup\n    kind: exec\n    run: [make, setup]\n    repo: .\n  - id: stage-01\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-01-gate\n    kind: gate\n    gate: design\n  - id: stage-01-docs\n    kind: publish\n    from: stage-01\n    to: docs/stage-01\n  - id: stage-02\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-02-gate\n    kind: gate\n    gate: design\n  - id: stage-02-docs\n    kind: publish\n    from: stage-02\n    to: docs/stage-02\n  - id: stage-03\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-03-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-03\n    input: [stage-03]\n    output: ygg.conformance/v1\n  - id: stage-03-gate\n    kind: gate\n    gate: design\n    reruns: stage-03\n  - id: stage-03-docs\n    kind: publish\n    from: stage-03\n    to: docs/stage-03\n  - id: stage-04\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-04-gate\n    kind: gate\n    gate: design\n  - id: stage-04-docs\n    kind: publish\n    from: stage-04\n    to: docs/stage-04\n  - id: stage-05\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-05-gate\n    kind: gate\n    gate: design\n  - id: stage-05-docs\n    kind: publish\n    from: stage-05\n    to: docs/stage-05\n  - id: stage-06\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-06-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-06\n    input: [stage-06]\n    output: ygg.conformance/v1\n  - id: stage-06-gate\n    kind: gate\n    gate: design\n    reruns: stage-06\n  - id: stage-06-docs\n    kind: publish\n    from: stage-06\n    to: docs/stage-06\n  - id: stage-07\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-07-gate\n    kind: gate\n    gate: design\n  - id: stage-07-docs\n    kind: publish\n    from: stage-07\n    to: docs/stage-07\n  - id: stage-08\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-08-gate\n    kind: gate\n    gate: design\n  - id: stage-08-docs\n    kind: publish\n    from: stage-08\n    to: docs/stage-08\n  - id: stage-09\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-09-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-09\n    input: [stage-09]\n    output: ygg.conformance/v1\n  - id: stage-09-gate\n    kind: gate\n    gate: design\n    reruns: stage-09\n  - id: stage-09-docs\n    kind: publish\n    from: stage-09\n    to: docs/stage-09\n  - id: stage-10\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-10-gate\n    kind: gate\n    gate: design\n    reruns: stage-05\n  - id: stage-10-docs\n    kind: publish\n    from: stage-10\n    to: docs/stage-10\n  - id: stage-11\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-11-gate\n    kind: gate\n    gate: design\n  - id: stage-11-docs\n    kind: publish\n    from: stage-11\n    to: docs/stage-11\n  - id: stage-12\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-12-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-12\n    input: [stage-12]\n    output: ygg.conformance/v1\n  - id: stage-12-gate\n    kind: gate\n    gate: design\n    reruns: stage-12\n  - id: stage-12-docs\n    kind: publish\n    from: stage-12\n    to: docs/stage-12\n  - id: stage-13\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-13-gate\n    kind: gate\n    gate: design\n  - id: stage-13-docs\n    kind: publish\n    from: stage-13\n    to: docs/stage-13\n  - id: stage-14\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-14-gate\n    kind: gate\n    gate: design\n  - id: stage-14-docs\n    kind: publish\n    from: stage-14\n    to: docs/stage-14\n  - id: stage-15\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-15-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-15\n    input: [stage-15]\n    output: ygg.conformance/v1\n  - id: stage-15-gate\n    kind: gate\n    gate: design\n    reruns: stage-15\n  - id: stage-15-docs\n    kind: publish\n    from: stage-15\n    to: docs/stage-15\n  - id: stage-16\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-16-gate\n    kind: gate\n    gate: design\n  - id: stage-16-docs\n    kind: publish\n    from: stage-16\n    to: docs/stage-16\n  - id: stage-17\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-17-gate\n    kind: gate\n    gate: design\n  - id: stage-17-docs\n    kind: publish\n    from: stage-17\n    to: docs/stage-17\n  - id: stage-18\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-18-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-18\n    input: [stage-18]\n    output: ygg.conformance/v1\n  - id: stage-18-gate\n    kind: gate\n    gate: design\n    reruns: stage-18\n  - id: stage-18-docs\n    kind: publish\n    from: stage-18\n    to: docs/stage-18\n  - id: stage-19\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-19-gate\n    kind: gate\n    gate: design\n  - id: stage-19-docs\n    kind: publish\n    from: stage-19\n    to: docs/stage-19\n  - id: stage-20\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-20-gate\n    kind: gate\n    gate: design\n    reruns: stage-15\n  - id: stage-20-docs\n    kind: publish\n    from: stage-20\n    to: docs/stage-20\n  - id: stage-21\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-21-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-21\n    input: [stage-21]\n    output: ygg.conformance/v1\n  - id: stage-21-gate\n    kind: gate\n    gate: design\n    reruns: stage-21\n  - id: stage-21-docs\n    kind: publish\n    from: stage-21\n    to: docs/stage-21\n  - id: stage-22\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-22-gate\n    kind: gate\n    gate: design\n  - id: stage-22-docs\n    kind: publish\n    from: stage-22\n    to: docs/stage-22\n  - id: stage-23\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-23-gate\n    kind: gate\n    gate: design\n  - id: stage-23-docs\n    kind: publish\n    from: stage-23\n    to: docs/stage-23\n  - id: stage-24\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-24-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-24\n    input: [stage-24]\n    output: ygg.conformance/v1\n  - id: stage-24-gate\n    kind: gate\n    gate: design\n    reruns: stage-24\n  - id: stage-24-docs\n    kind: publish\n    from: stage-24\n    to: docs/stage-24\n  - id: stage-25\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-25-gate\n    kind: gate\n    gate: design\n  - id: stage-25-docs\n    kind: publish\n    from: stage-25\n    to: docs/stage-25\n  - id: stage-26\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-26-gate\n    kind: gate\n    gate: design\n  - id: stage-26-docs\n    kind: publish\n    from: stage-26\n    to: docs/stage-26\n  - id: stage-27\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-27-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-27\n    input: [stage-27]\n    output: ygg.conformance/v1\n  - id: stage-27-gate\n    kind: gate\n    gate: design\n    reruns: stage-27\n  - id: stage-27-docs\n    kind: publish\n    from: stage-27\n    to: docs/stage-27\n  - id: stage-28\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-28-gate\n    kind: gate\n    gate: design\n  - id: stage-28-docs\n    kind: publish\n    from: stage-28\n    to: docs/stage-28\n  - id: stage-29\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-29-gate\n    kind: gate\n    gate: design\n  - id: stage-29-docs\n    kind: publish\n    from: stage-29\n    to: docs/stage-29\n  - id: stage-30\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-30-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-30\n    input: [stage-30]\n    output: ygg.conformance/v1\n  - id: stage-30-gate\n    kind: gate\n    gate: design\n    reruns: stage-25\n  - id: stage-30-docs\n    kind: publish\n    from: stage-30\n    to: docs/stage-30\n  - id: stage-31\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-31-gate\n    kind: gate\n    gate: design\n  - id: stage-31-docs\n    kind: publish\n    from: stage-31\n    to: docs/stage-31\n  - id: stage-32\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-32-gate\n    kind: gate\n    gate: design\n  - id: stage-32-docs\n    kind: publish\n    from: stage-32\n    to: docs/stage-32\n  - id: stage-33\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-33-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-33\n    input: [stage-33]\n    output: ygg.conformance/v1\n  - id: stage-33-gate\n    kind: gate\n    gate: design\n    reruns: stage-33\n  - id: stage-33-docs\n    kind: publish\n    from: stage-33\n    to: docs/stage-33\n  - id: stage-34\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-34-gate\n    kind: gate\n    gate: design\n  - id: stage-34-docs\n    kind: publish\n    from: stage-34\n    to: docs/stage-34\n  - id: stage-35\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-35-gate\n    kind: gate\n    gate: design\n  - id: stage-35-docs\n    kind: publish\n    from: stage-35\n    to: docs/stage-35\n  - id: stage-36\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-36-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-36\n    input: [stage-36]\n    output: ygg.conformance/v1\n  - id: stage-36-gate\n    kind: gate\n    gate: design\n    reruns: stage-36\n  - id: stage-36-docs\n    kind: publish\n    from: stage-36\n    to: docs/stage-36\n  - id: stage-37\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-37-gate\n    kind: gate\n    gate: design\n  - id: stage-37-docs\n    kind: publish\n    from: stage-37\n    to: docs/stage-37\n  - id: stage-38\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-38-gate\n    kind: gate\n    gate: design\n  - id: stage-38-docs\n    kind: publish\n    from: stage-38\n    to: docs/stage-38\n  - id: stage-39\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-39-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-39\n    input: [stage-39]\n    output: ygg.conformance/v1\n  - id: stage-39-gate\n    kind: gate\n    gate: design\n    reruns: stage-39\n  - id: stage-39-docs\n    kind: publish\n    from: stage-39\n    to: docs/stage-39\n  - id: stage-40\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-40-gate\n    kind: gate\n    gate: design\n    reruns: stage-35\n  - id: stage-40-docs\n    kind: publish\n    from: stage-40\n    to: docs/stage-40\n  - id: stage-41\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-41-gate\n    kind: gate\n    gate: design\n  - id: stage-41-docs\n    kind: publish\n    from: stage-41\n    to: docs/stage-41\n  - id: stage-42\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-42-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-42\n    input: [stage-42]\n    output: ygg.conformance/v1\n  - id: stage-42-gate\n    kind: gate\n    gate: design\n    reruns: stage-42\n  - id: stage-42-docs\n    kind: publish\n    from: stage-42\n    to: docs/stage-42\n  - id: stage-43\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-43-gate\n    kind: gate\n    gate: design\n  - id: stage-43-docs\n    kind: publish\n    from: stage-43\n    to: docs/stage-43\n  - id: stage-44\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-44-gate\n    kind: gate\n    gate: design\n  - id: stage-44-docs\n    kind: publish\n    from: stage-44\n    to: docs/stage-44\n  - id: stage-45\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-45-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-45\n    input: [stage-45]\n    output: ygg.conformance/v1\n  - id: stage-45-gate\n    kind: gate\n    gate: design\n    reruns: stage-45\n  - id: stage-45-docs\n    kind: publish\n    from: stage-45\n    to: docs/stage-45\n  - id: stage-46\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-46-gate\n    kind: gate\n    gate: design\n  - id: stage-46-docs\n    kind: publish\n    from: stage-46\n    to: docs/stage-46\n  - id: stage-47\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-47-gate\n    kind: gate\n    gate: design\n  - id: stage-47-docs\n    kind: publish\n    from: stage-47\n    to: docs/stage-47\n  - id: stage-48\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-48-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-48\n    input: [stage-48]\n    output: ygg.conformance/v1\n  - id: stage-48-gate\n    kind: gate\n    gate: design\n    reruns: stage-48\n  - id: stage-48-docs\n    kind: publish\n    from: stage-48\n    to: docs/stage-48\n  - id: stage-49\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-49-gate\n    kind: gate\n    gate: design\n  - id: stage-49-docs\n    kind: publish\n    from: stage-49\n    to: docs/stage-49\n  - id: stage-50\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-50-gate\n    kind: gate\n    gate: design\n    reruns: stage-45\n  - id: stage-50-docs\n    kind: publish\n    from: stage-50\n    to: docs/stage-50\n  - id: stage-51\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-51-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-51\n    input: [stage-51]\n    output: ygg.conformance/v1\n  - id: stage-51-gate\n    kind: gate\n    gate: design\n    reruns: stage-51\n  - id: stage-51-docs\n    kind: publish\n    from: stage-51\n    to: docs/stage-51\n  - id: stage-52\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-52-gate\n    kind: gate\n    gate: design\n  - id: stage-52-docs\n    kind: publish\n    from: stage-52\n    to: docs/stage-52\n  - id: stage-53\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-53-gate\n    kind: gate\n    gate: design\n  - id: stage-53-docs\n    kind: publish\n    from: stage-53\n    to: docs/stage-53\n  - id: stage-54\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-54-review\n    kind: agent\n    role: reviewer\n    prompt: prompts/reviewer.md\n    scratch: true\n    reviews: stage-54\n    input: [stage-54]\n    output: ygg.conformance/v1\n  - id: stage-54-gate\n    kind: gate\n    gate: design\n    reruns: stage-54\n  - id: stage-54-docs\n    kind: publish\n    from: stage-54\n    to: docs/stage-54\n  - id: stage-55\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, rejection, date]\n    output: ygg.design/v1\n  - id: stage-55-gate\n    kind: gate\n    gate: design\n  - id: stage-55-docs\n    kind: publish\n    from: stage-55\n    to: docs/stage-55\n  - id: ui-outline\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, rejection, date]\n    output: ygg.ui-outline/v1\n  - id: ui-design\n    kind: fanout\n    over: ui-outline\n    assemble: ygg.ui/v1\n    nodes:\n      - id: ui-screen\n        kind: agent\n        role: designer\n        prompt: prompts/designer.md\n        scratch: true\n        input: [ui-outline, rejection, date]\n        output: ygg.ui-screen/v1\n      - id: ui-review\n        kind: agent\n        role: reviewer\n        prompt: prompts/reviewer.md\n        scratch: true\n        input: [ui-outline, ui-screen]\n        output: ygg.ui-review/v1\n  - id: plan\n    kind: agent\n    role: planner\n    prompt: prompts/planner.md\n    scratch: true\n    input: [brief, decisions, ui-design, rejection, refusal, date]\n    output: ygg.plan/v1\n  - id: ready\n    kind: tasks\n    from: plan\n    leaves: docs/leaves.yaml\n    back_to: plan\n  - id: leaves\n    kind: init\n    from: docs/leaves.yaml\n  - id: plan-gate\n    kind: gate\n    gate: plan\n  - id: tasks\n    kind: foreach\n    over: tasks\n    nodes:\n      - id: implement\n        kind: loop\n        realm: leaf\n        role: implementer\n        input: [task, open_findings, check_results, rejection, refusal]\n        output: ygg.implement/v1\n        reviewers:\n          - id: spec-compliance\n            role: reviewer\n            prompt: prompts/spec-compliance.md\n            input: [task, change, open_findings, check_results, rejection]\n            output: ygg.review/v1\n          - id: simplicity\n            role: reviewer\n            prompt: prompts/simplicity.md\n            input: [task, change, open_findings, check_results, rejection]\n            output: ygg.review/v1\n          - id: quality\n            role: reviewer\n            prompt: prompts/quality.md\n            input: [task, change, open_findings, check_results, rejection]\n            output: ygg.review/v1\n      - id: feature-gate\n        kind: gate\n        gate: feature\n      - id: merge-gate\n        kind: gate\n        gate: merge\n      - id: land\n        kind: merge\n        realm: leaf\n        back_to: implement\n      - id: pointer-gate\n        kind: gate\n        gate: pointer\n      - id: move\n        kind: pointer\n        realm: leaf\n        back_to: implement\n  - id: grade\n    kind: grade\n",
+ "nodes": [
+  {
+   "id": "setup",
+   "kind": "exec",
+   "line": 6,
+   "end_line": 9,
+   "fields": [
+    {
+     "key": "run",
+     "value": [
+      "make",
+      "setup"
+     ]
+    },
+    {
+     "key": "repo",
+     "value": "."
+    }
+   ]
+  },
+  {
+   "id": "stage-01",
+   "kind": "agent",
+   "line": 10,
+   "end_line": 16,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-01-gate",
+   "kind": "gate",
+   "line": 17,
+   "end_line": 19,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-01"
+    }
+   ]
+  },
+  {
+   "id": "stage-01-docs",
+   "kind": "publish",
+   "line": 20,
+   "end_line": 23,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-01"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-01"
+    }
+   ]
+  },
+  {
+   "id": "stage-02",
+   "kind": "agent",
+   "line": 24,
+   "end_line": 30,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-02-gate",
+   "kind": "gate",
+   "line": 31,
+   "end_line": 33,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-02"
+    }
+   ]
+  },
+  {
+   "id": "stage-02-docs",
+   "kind": "publish",
+   "line": 34,
+   "end_line": 37,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-02"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-02"
+    }
+   ]
+  },
+  {
+   "id": "stage-03",
+   "kind": "agent",
+   "line": 38,
+   "end_line": 44,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-03-review",
+   "kind": "agent",
+   "line": 45,
+   "end_line": 52,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-03"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-03"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-03-gate",
+   "kind": "gate",
+   "line": 53,
+   "end_line": 56,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-03"
+    }
+   ]
+  },
+  {
+   "id": "stage-03-docs",
+   "kind": "publish",
+   "line": 57,
+   "end_line": 60,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-03"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-03"
+    }
+   ]
+  },
+  {
+   "id": "stage-04",
+   "kind": "agent",
+   "line": 61,
+   "end_line": 67,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-04-gate",
+   "kind": "gate",
+   "line": 68,
+   "end_line": 70,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-04"
+    }
+   ]
+  },
+  {
+   "id": "stage-04-docs",
+   "kind": "publish",
+   "line": 71,
+   "end_line": 74,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-04"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-04"
+    }
+   ]
+  },
+  {
+   "id": "stage-05",
+   "kind": "agent",
+   "line": 75,
+   "end_line": 81,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-05-gate",
+   "kind": "gate",
+   "line": 82,
+   "end_line": 84,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-05"
+    }
+   ]
+  },
+  {
+   "id": "stage-05-docs",
+   "kind": "publish",
+   "line": 85,
+   "end_line": 88,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-05"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-05"
+    }
+   ]
+  },
+  {
+   "id": "stage-06",
+   "kind": "agent",
+   "line": 89,
+   "end_line": 95,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-06-review",
+   "kind": "agent",
+   "line": 96,
+   "end_line": 103,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-06"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-06"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-06-gate",
+   "kind": "gate",
+   "line": 104,
+   "end_line": 107,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-06"
+    }
+   ]
+  },
+  {
+   "id": "stage-06-docs",
+   "kind": "publish",
+   "line": 108,
+   "end_line": 111,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-06"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-06"
+    }
+   ]
+  },
+  {
+   "id": "stage-07",
+   "kind": "agent",
+   "line": 112,
+   "end_line": 118,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-07-gate",
+   "kind": "gate",
+   "line": 119,
+   "end_line": 121,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-07"
+    }
+   ]
+  },
+  {
+   "id": "stage-07-docs",
+   "kind": "publish",
+   "line": 122,
+   "end_line": 125,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-07"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-07"
+    }
+   ]
+  },
+  {
+   "id": "stage-08",
+   "kind": "agent",
+   "line": 126,
+   "end_line": 132,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-08-gate",
+   "kind": "gate",
+   "line": 133,
+   "end_line": 135,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-08"
+    }
+   ]
+  },
+  {
+   "id": "stage-08-docs",
+   "kind": "publish",
+   "line": 136,
+   "end_line": 139,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-08"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-08"
+    }
+   ]
+  },
+  {
+   "id": "stage-09",
+   "kind": "agent",
+   "line": 140,
+   "end_line": 146,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-09-review",
+   "kind": "agent",
+   "line": 147,
+   "end_line": 154,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-09"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-09"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-09-gate",
+   "kind": "gate",
+   "line": 155,
+   "end_line": 158,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-09"
+    }
+   ]
+  },
+  {
+   "id": "stage-09-docs",
+   "kind": "publish",
+   "line": 159,
+   "end_line": 162,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-09"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-09"
+    }
+   ]
+  },
+  {
+   "id": "stage-10",
+   "kind": "agent",
+   "line": 163,
+   "end_line": 169,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-10-gate",
+   "kind": "gate",
+   "line": 170,
+   "end_line": 173,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-05"
+    }
+   ]
+  },
+  {
+   "id": "stage-10-docs",
+   "kind": "publish",
+   "line": 174,
+   "end_line": 177,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-10"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-10"
+    }
+   ]
+  },
+  {
+   "id": "stage-11",
+   "kind": "agent",
+   "line": 178,
+   "end_line": 184,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-11-gate",
+   "kind": "gate",
+   "line": 185,
+   "end_line": 187,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-11"
+    }
+   ]
+  },
+  {
+   "id": "stage-11-docs",
+   "kind": "publish",
+   "line": 188,
+   "end_line": 191,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-11"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-11"
+    }
+   ]
+  },
+  {
+   "id": "stage-12",
+   "kind": "agent",
+   "line": 192,
+   "end_line": 198,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-12-review",
+   "kind": "agent",
+   "line": 199,
+   "end_line": 206,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-12"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-12"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-12-gate",
+   "kind": "gate",
+   "line": 207,
+   "end_line": 210,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-12"
+    }
+   ]
+  },
+  {
+   "id": "stage-12-docs",
+   "kind": "publish",
+   "line": 211,
+   "end_line": 214,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-12"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-12"
+    }
+   ]
+  },
+  {
+   "id": "stage-13",
+   "kind": "agent",
+   "line": 215,
+   "end_line": 221,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-13-gate",
+   "kind": "gate",
+   "line": 222,
+   "end_line": 224,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-13"
+    }
+   ]
+  },
+  {
+   "id": "stage-13-docs",
+   "kind": "publish",
+   "line": 225,
+   "end_line": 228,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-13"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-13"
+    }
+   ]
+  },
+  {
+   "id": "stage-14",
+   "kind": "agent",
+   "line": 229,
+   "end_line": 235,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-14-gate",
+   "kind": "gate",
+   "line": 236,
+   "end_line": 238,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-14"
+    }
+   ]
+  },
+  {
+   "id": "stage-14-docs",
+   "kind": "publish",
+   "line": 239,
+   "end_line": 242,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-14"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-14"
+    }
+   ]
+  },
+  {
+   "id": "stage-15",
+   "kind": "agent",
+   "line": 243,
+   "end_line": 249,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-15-review",
+   "kind": "agent",
+   "line": 250,
+   "end_line": 257,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-15"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-15"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-15-gate",
+   "kind": "gate",
+   "line": 258,
+   "end_line": 261,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-15"
+    }
+   ]
+  },
+  {
+   "id": "stage-15-docs",
+   "kind": "publish",
+   "line": 262,
+   "end_line": 265,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-15"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-15"
+    }
+   ]
+  },
+  {
+   "id": "stage-16",
+   "kind": "agent",
+   "line": 266,
+   "end_line": 272,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-16-gate",
+   "kind": "gate",
+   "line": 273,
+   "end_line": 275,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-16"
+    }
+   ]
+  },
+  {
+   "id": "stage-16-docs",
+   "kind": "publish",
+   "line": 276,
+   "end_line": 279,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-16"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-16"
+    }
+   ]
+  },
+  {
+   "id": "stage-17",
+   "kind": "agent",
+   "line": 280,
+   "end_line": 286,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-17-gate",
+   "kind": "gate",
+   "line": 287,
+   "end_line": 289,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-17"
+    }
+   ]
+  },
+  {
+   "id": "stage-17-docs",
+   "kind": "publish",
+   "line": 290,
+   "end_line": 293,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-17"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-17"
+    }
+   ]
+  },
+  {
+   "id": "stage-18",
+   "kind": "agent",
+   "line": 294,
+   "end_line": 300,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-18-review",
+   "kind": "agent",
+   "line": 301,
+   "end_line": 308,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-18"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-18"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-18-gate",
+   "kind": "gate",
+   "line": 309,
+   "end_line": 312,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-18"
+    }
+   ]
+  },
+  {
+   "id": "stage-18-docs",
+   "kind": "publish",
+   "line": 313,
+   "end_line": 316,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-18"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-18"
+    }
+   ]
+  },
+  {
+   "id": "stage-19",
+   "kind": "agent",
+   "line": 317,
+   "end_line": 323,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-19-gate",
+   "kind": "gate",
+   "line": 324,
+   "end_line": 326,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-19"
+    }
+   ]
+  },
+  {
+   "id": "stage-19-docs",
+   "kind": "publish",
+   "line": 327,
+   "end_line": 330,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-19"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-19"
+    }
+   ]
+  },
+  {
+   "id": "stage-20",
+   "kind": "agent",
+   "line": 331,
+   "end_line": 337,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-20-gate",
+   "kind": "gate",
+   "line": 338,
+   "end_line": 341,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-15"
+    }
+   ]
+  },
+  {
+   "id": "stage-20-docs",
+   "kind": "publish",
+   "line": 342,
+   "end_line": 345,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-20"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-20"
+    }
+   ]
+  },
+  {
+   "id": "stage-21",
+   "kind": "agent",
+   "line": 346,
+   "end_line": 352,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-21-review",
+   "kind": "agent",
+   "line": 353,
+   "end_line": 360,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-21"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-21"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-21-gate",
+   "kind": "gate",
+   "line": 361,
+   "end_line": 364,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-21"
+    }
+   ]
+  },
+  {
+   "id": "stage-21-docs",
+   "kind": "publish",
+   "line": 365,
+   "end_line": 368,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-21"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-21"
+    }
+   ]
+  },
+  {
+   "id": "stage-22",
+   "kind": "agent",
+   "line": 369,
+   "end_line": 375,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-22-gate",
+   "kind": "gate",
+   "line": 376,
+   "end_line": 378,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-22"
+    }
+   ]
+  },
+  {
+   "id": "stage-22-docs",
+   "kind": "publish",
+   "line": 379,
+   "end_line": 382,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-22"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-22"
+    }
+   ]
+  },
+  {
+   "id": "stage-23",
+   "kind": "agent",
+   "line": 383,
+   "end_line": 389,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-23-gate",
+   "kind": "gate",
+   "line": 390,
+   "end_line": 392,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-23"
+    }
+   ]
+  },
+  {
+   "id": "stage-23-docs",
+   "kind": "publish",
+   "line": 393,
+   "end_line": 396,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-23"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-23"
+    }
+   ]
+  },
+  {
+   "id": "stage-24",
+   "kind": "agent",
+   "line": 397,
+   "end_line": 403,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-24-review",
+   "kind": "agent",
+   "line": 404,
+   "end_line": 411,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-24"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-24"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-24-gate",
+   "kind": "gate",
+   "line": 412,
+   "end_line": 415,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-24"
+    }
+   ]
+  },
+  {
+   "id": "stage-24-docs",
+   "kind": "publish",
+   "line": 416,
+   "end_line": 419,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-24"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-24"
+    }
+   ]
+  },
+  {
+   "id": "stage-25",
+   "kind": "agent",
+   "line": 420,
+   "end_line": 426,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-25-gate",
+   "kind": "gate",
+   "line": 427,
+   "end_line": 429,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-25"
+    }
+   ]
+  },
+  {
+   "id": "stage-25-docs",
+   "kind": "publish",
+   "line": 430,
+   "end_line": 433,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-25"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-25"
+    }
+   ]
+  },
+  {
+   "id": "stage-26",
+   "kind": "agent",
+   "line": 434,
+   "end_line": 440,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-26-gate",
+   "kind": "gate",
+   "line": 441,
+   "end_line": 443,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-26"
+    }
+   ]
+  },
+  {
+   "id": "stage-26-docs",
+   "kind": "publish",
+   "line": 444,
+   "end_line": 447,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-26"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-26"
+    }
+   ]
+  },
+  {
+   "id": "stage-27",
+   "kind": "agent",
+   "line": 448,
+   "end_line": 454,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-27-review",
+   "kind": "agent",
+   "line": 455,
+   "end_line": 462,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-27"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-27"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-27-gate",
+   "kind": "gate",
+   "line": 463,
+   "end_line": 466,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-27"
+    }
+   ]
+  },
+  {
+   "id": "stage-27-docs",
+   "kind": "publish",
+   "line": 467,
+   "end_line": 470,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-27"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-27"
+    }
+   ]
+  },
+  {
+   "id": "stage-28",
+   "kind": "agent",
+   "line": 471,
+   "end_line": 477,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-28-gate",
+   "kind": "gate",
+   "line": 478,
+   "end_line": 480,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-28"
+    }
+   ]
+  },
+  {
+   "id": "stage-28-docs",
+   "kind": "publish",
+   "line": 481,
+   "end_line": 484,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-28"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-28"
+    }
+   ]
+  },
+  {
+   "id": "stage-29",
+   "kind": "agent",
+   "line": 485,
+   "end_line": 491,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-29-gate",
+   "kind": "gate",
+   "line": 492,
+   "end_line": 494,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-29"
+    }
+   ]
+  },
+  {
+   "id": "stage-29-docs",
+   "kind": "publish",
+   "line": 495,
+   "end_line": 498,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-29"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-29"
+    }
+   ]
+  },
+  {
+   "id": "stage-30",
+   "kind": "agent",
+   "line": 499,
+   "end_line": 505,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-30-review",
+   "kind": "agent",
+   "line": 506,
+   "end_line": 513,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-30"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-30"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-30-gate",
+   "kind": "gate",
+   "line": 514,
+   "end_line": 517,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-25"
+    }
+   ]
+  },
+  {
+   "id": "stage-30-docs",
+   "kind": "publish",
+   "line": 518,
+   "end_line": 521,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-30"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-30"
+    }
+   ]
+  },
+  {
+   "id": "stage-31",
+   "kind": "agent",
+   "line": 522,
+   "end_line": 528,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-31-gate",
+   "kind": "gate",
+   "line": 529,
+   "end_line": 531,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-31"
+    }
+   ]
+  },
+  {
+   "id": "stage-31-docs",
+   "kind": "publish",
+   "line": 532,
+   "end_line": 535,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-31"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-31"
+    }
+   ]
+  },
+  {
+   "id": "stage-32",
+   "kind": "agent",
+   "line": 536,
+   "end_line": 542,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-32-gate",
+   "kind": "gate",
+   "line": 543,
+   "end_line": 545,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-32"
+    }
+   ]
+  },
+  {
+   "id": "stage-32-docs",
+   "kind": "publish",
+   "line": 546,
+   "end_line": 549,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-32"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-32"
+    }
+   ]
+  },
+  {
+   "id": "stage-33",
+   "kind": "agent",
+   "line": 550,
+   "end_line": 556,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-33-review",
+   "kind": "agent",
+   "line": 557,
+   "end_line": 564,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-33"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-33"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-33-gate",
+   "kind": "gate",
+   "line": 565,
+   "end_line": 568,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-33"
+    }
+   ]
+  },
+  {
+   "id": "stage-33-docs",
+   "kind": "publish",
+   "line": 569,
+   "end_line": 572,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-33"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-33"
+    }
+   ]
+  },
+  {
+   "id": "stage-34",
+   "kind": "agent",
+   "line": 573,
+   "end_line": 579,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-34-gate",
+   "kind": "gate",
+   "line": 580,
+   "end_line": 582,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-34"
+    }
+   ]
+  },
+  {
+   "id": "stage-34-docs",
+   "kind": "publish",
+   "line": 583,
+   "end_line": 586,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-34"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-34"
+    }
+   ]
+  },
+  {
+   "id": "stage-35",
+   "kind": "agent",
+   "line": 587,
+   "end_line": 593,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-35-gate",
+   "kind": "gate",
+   "line": 594,
+   "end_line": 596,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-35"
+    }
+   ]
+  },
+  {
+   "id": "stage-35-docs",
+   "kind": "publish",
+   "line": 597,
+   "end_line": 600,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-35"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-35"
+    }
+   ]
+  },
+  {
+   "id": "stage-36",
+   "kind": "agent",
+   "line": 601,
+   "end_line": 607,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-36-review",
+   "kind": "agent",
+   "line": 608,
+   "end_line": 615,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-36"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-36"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-36-gate",
+   "kind": "gate",
+   "line": 616,
+   "end_line": 619,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-36"
+    }
+   ]
+  },
+  {
+   "id": "stage-36-docs",
+   "kind": "publish",
+   "line": 620,
+   "end_line": 623,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-36"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-36"
+    }
+   ]
+  },
+  {
+   "id": "stage-37",
+   "kind": "agent",
+   "line": 624,
+   "end_line": 630,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-37-gate",
+   "kind": "gate",
+   "line": 631,
+   "end_line": 633,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-37"
+    }
+   ]
+  },
+  {
+   "id": "stage-37-docs",
+   "kind": "publish",
+   "line": 634,
+   "end_line": 637,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-37"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-37"
+    }
+   ]
+  },
+  {
+   "id": "stage-38",
+   "kind": "agent",
+   "line": 638,
+   "end_line": 644,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-38-gate",
+   "kind": "gate",
+   "line": 645,
+   "end_line": 647,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-38"
+    }
+   ]
+  },
+  {
+   "id": "stage-38-docs",
+   "kind": "publish",
+   "line": 648,
+   "end_line": 651,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-38"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-38"
+    }
+   ]
+  },
+  {
+   "id": "stage-39",
+   "kind": "agent",
+   "line": 652,
+   "end_line": 658,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-39-review",
+   "kind": "agent",
+   "line": 659,
+   "end_line": 666,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-39"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-39"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-39-gate",
+   "kind": "gate",
+   "line": 667,
+   "end_line": 670,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-39"
+    }
+   ]
+  },
+  {
+   "id": "stage-39-docs",
+   "kind": "publish",
+   "line": 671,
+   "end_line": 674,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-39"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-39"
+    }
+   ]
+  },
+  {
+   "id": "stage-40",
+   "kind": "agent",
+   "line": 675,
+   "end_line": 681,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-40-gate",
+   "kind": "gate",
+   "line": 682,
+   "end_line": 685,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-35"
+    }
+   ]
+  },
+  {
+   "id": "stage-40-docs",
+   "kind": "publish",
+   "line": 686,
+   "end_line": 689,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-40"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-40"
+    }
+   ]
+  },
+  {
+   "id": "stage-41",
+   "kind": "agent",
+   "line": 690,
+   "end_line": 696,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-41-gate",
+   "kind": "gate",
+   "line": 697,
+   "end_line": 699,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-41"
+    }
+   ]
+  },
+  {
+   "id": "stage-41-docs",
+   "kind": "publish",
+   "line": 700,
+   "end_line": 703,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-41"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-41"
+    }
+   ]
+  },
+  {
+   "id": "stage-42",
+   "kind": "agent",
+   "line": 704,
+   "end_line": 710,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-42-review",
+   "kind": "agent",
+   "line": 711,
+   "end_line": 718,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-42"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-42"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-42-gate",
+   "kind": "gate",
+   "line": 719,
+   "end_line": 722,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-42"
+    }
+   ]
+  },
+  {
+   "id": "stage-42-docs",
+   "kind": "publish",
+   "line": 723,
+   "end_line": 726,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-42"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-42"
+    }
+   ]
+  },
+  {
+   "id": "stage-43",
+   "kind": "agent",
+   "line": 727,
+   "end_line": 733,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-43-gate",
+   "kind": "gate",
+   "line": 734,
+   "end_line": 736,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-43"
+    }
+   ]
+  },
+  {
+   "id": "stage-43-docs",
+   "kind": "publish",
+   "line": 737,
+   "end_line": 740,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-43"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-43"
+    }
+   ]
+  },
+  {
+   "id": "stage-44",
+   "kind": "agent",
+   "line": 741,
+   "end_line": 747,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-44-gate",
+   "kind": "gate",
+   "line": 748,
+   "end_line": 750,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-44"
+    }
+   ]
+  },
+  {
+   "id": "stage-44-docs",
+   "kind": "publish",
+   "line": 751,
+   "end_line": 754,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-44"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-44"
+    }
+   ]
+  },
+  {
+   "id": "stage-45",
+   "kind": "agent",
+   "line": 755,
+   "end_line": 761,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-45-review",
+   "kind": "agent",
+   "line": 762,
+   "end_line": 769,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-45"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-45"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-45-gate",
+   "kind": "gate",
+   "line": 770,
+   "end_line": 773,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-45"
+    }
+   ]
+  },
+  {
+   "id": "stage-45-docs",
+   "kind": "publish",
+   "line": 774,
+   "end_line": 777,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-45"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-45"
+    }
+   ]
+  },
+  {
+   "id": "stage-46",
+   "kind": "agent",
+   "line": 778,
+   "end_line": 784,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-46-gate",
+   "kind": "gate",
+   "line": 785,
+   "end_line": 787,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-46"
+    }
+   ]
+  },
+  {
+   "id": "stage-46-docs",
+   "kind": "publish",
+   "line": 788,
+   "end_line": 791,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-46"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-46"
+    }
+   ]
+  },
+  {
+   "id": "stage-47",
+   "kind": "agent",
+   "line": 792,
+   "end_line": 798,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-47-gate",
+   "kind": "gate",
+   "line": 799,
+   "end_line": 801,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-47"
+    }
+   ]
+  },
+  {
+   "id": "stage-47-docs",
+   "kind": "publish",
+   "line": 802,
+   "end_line": 805,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-47"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-47"
+    }
+   ]
+  },
+  {
+   "id": "stage-48",
+   "kind": "agent",
+   "line": 806,
+   "end_line": 812,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-48-review",
+   "kind": "agent",
+   "line": 813,
+   "end_line": 820,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-48"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-48"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-48-gate",
+   "kind": "gate",
+   "line": 821,
+   "end_line": 824,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-48"
+    }
+   ]
+  },
+  {
+   "id": "stage-48-docs",
+   "kind": "publish",
+   "line": 825,
+   "end_line": 828,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-48"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-48"
+    }
+   ]
+  },
+  {
+   "id": "stage-49",
+   "kind": "agent",
+   "line": 829,
+   "end_line": 835,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-49-gate",
+   "kind": "gate",
+   "line": 836,
+   "end_line": 838,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-49"
+    }
+   ]
+  },
+  {
+   "id": "stage-49-docs",
+   "kind": "publish",
+   "line": 839,
+   "end_line": 842,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-49"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-49"
+    }
+   ]
+  },
+  {
+   "id": "stage-50",
+   "kind": "agent",
+   "line": 843,
+   "end_line": 849,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-50-gate",
+   "kind": "gate",
+   "line": 850,
+   "end_line": 853,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-45"
+    }
+   ]
+  },
+  {
+   "id": "stage-50-docs",
+   "kind": "publish",
+   "line": 854,
+   "end_line": 857,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-50"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-50"
+    }
+   ]
+  },
+  {
+   "id": "stage-51",
+   "kind": "agent",
+   "line": 858,
+   "end_line": 864,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-51-review",
+   "kind": "agent",
+   "line": 865,
+   "end_line": 872,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-51"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-51"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-51-gate",
+   "kind": "gate",
+   "line": 873,
+   "end_line": 876,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-51"
+    }
+   ]
+  },
+  {
+   "id": "stage-51-docs",
+   "kind": "publish",
+   "line": 877,
+   "end_line": 880,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-51"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-51"
+    }
+   ]
+  },
+  {
+   "id": "stage-52",
+   "kind": "agent",
+   "line": 881,
+   "end_line": 887,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-52-gate",
+   "kind": "gate",
+   "line": 888,
+   "end_line": 890,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-52"
+    }
+   ]
+  },
+  {
+   "id": "stage-52-docs",
+   "kind": "publish",
+   "line": 891,
+   "end_line": 894,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-52"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-52"
+    }
+   ]
+  },
+  {
+   "id": "stage-53",
+   "kind": "agent",
+   "line": 895,
+   "end_line": 901,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-53-gate",
+   "kind": "gate",
+   "line": 902,
+   "end_line": 904,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-53"
+    }
+   ]
+  },
+  {
+   "id": "stage-53-docs",
+   "kind": "publish",
+   "line": 905,
+   "end_line": 908,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-53"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-53"
+    }
+   ]
+  },
+  {
+   "id": "stage-54",
+   "kind": "agent",
+   "line": 909,
+   "end_line": 915,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-54-review",
+   "kind": "agent",
+   "line": 916,
+   "end_line": 923,
+   "fields": [
+    {
+     "key": "role",
+     "value": "reviewer"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/reviewer.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "reviews",
+     "value": "stage-54"
+    },
+    {
+     "key": "input",
+     "value": [
+      "stage-54"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.conformance/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-54-gate",
+   "kind": "gate",
+   "line": 924,
+   "end_line": 927,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    },
+    {
+     "key": "reruns",
+     "value": "stage-54"
+    }
+   ]
+  },
+  {
+   "id": "stage-54-docs",
+   "kind": "publish",
+   "line": 928,
+   "end_line": 931,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-54"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-54"
+    }
+   ]
+  },
+  {
+   "id": "stage-55",
+   "kind": "agent",
+   "line": 932,
+   "end_line": 938,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.design/v1"
+    }
+   ]
+  },
+  {
+   "id": "stage-55-gate",
+   "kind": "gate",
+   "line": 939,
+   "end_line": 941,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "design"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "stage-55"
+    }
+   ]
+  },
+  {
+   "id": "stage-55-docs",
+   "kind": "publish",
+   "line": 942,
+   "end_line": 945,
+   "fields": [
+    {
+     "key": "from",
+     "value": "stage-55"
+    },
+    {
+     "key": "to",
+     "value": "docs/stage-55"
+    }
+   ]
+  },
+  {
+   "id": "ui-outline",
+   "kind": "agent",
+   "line": 946,
+   "end_line": 952,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "rejection",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.ui-outline/v1"
+    }
+   ]
+  },
+  {
+   "id": "ui-design",
+   "kind": "fanout",
+   "line": 953,
+   "end_line": 971,
+   "fields": [
+    {
+     "key": "over",
+     "value": "ui-outline"
+    },
+    {
+     "key": "assemble",
+     "value": "ygg.ui/v1"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reviews",
+     "value": 2
+    }
+   ],
+   "body": [
+    {
+     "id": "ui-screen",
+     "kind": "agent",
+     "line": 958,
+     "end_line": 964,
+     "fields": [
+      {
+       "key": "role",
+       "value": "designer"
+      },
+      {
+       "key": "prompt",
+       "value": "prompts/designer.md"
+      },
+      {
+       "key": "scratch",
+       "value": true
+      },
+      {
+       "key": "input",
+       "value": [
+        "ui-outline",
+        "rejection",
+        "date"
+       ]
+      },
+      {
+       "key": "output",
+       "value": "ygg.ui-screen/v1"
+      }
+     ]
+    },
+    {
+     "id": "ui-review",
+     "kind": "agent",
+     "line": 965,
+     "end_line": 971,
+     "fields": [
+      {
+       "key": "role",
+       "value": "reviewer"
+      },
+      {
+       "key": "prompt",
+       "value": "prompts/reviewer.md"
+      },
+      {
+       "key": "scratch",
+       "value": true
+      },
+      {
+       "key": "input",
+       "value": [
+        "ui-outline",
+        "ui-screen"
+       ]
+      },
+      {
+       "key": "output",
+       "value": "ygg.ui-review/v1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "plan",
+   "kind": "agent",
+   "line": 972,
+   "end_line": 978,
+   "fields": [
+    {
+     "key": "role",
+     "value": "planner"
+    },
+    {
+     "key": "prompt",
+     "value": "prompts/planner.md"
+    },
+    {
+     "key": "scratch",
+     "value": true
+    },
+    {
+     "key": "input",
+     "value": [
+      "brief",
+      "decisions",
+      "ui-design",
+      "rejection",
+      "refusal",
+      "date"
+     ]
+    },
+    {
+     "key": "output",
+     "value": "ygg.plan/v1"
+    }
+   ]
+  },
+  {
+   "id": "ready",
+   "kind": "tasks",
+   "line": 979,
+   "end_line": 983,
+   "fields": [
+    {
+     "key": "from",
+     "value": "plan"
+    },
+    {
+     "key": "leaves",
+     "value": "docs/leaves.yaml"
+    },
+    {
+     "key": "back_to",
+     "value": "plan"
+    }
+   ],
+   "implied": [
+    {
+     "key": "returns",
+     "value": 2
+    }
+   ]
+  },
+  {
+   "id": "leaves",
+   "kind": "init",
+   "line": 984,
+   "end_line": 986,
+   "fields": [
+    {
+     "key": "from",
+     "value": "docs/leaves.yaml"
+    }
+   ]
+  },
+  {
+   "id": "plan-gate",
+   "kind": "gate",
+   "line": 987,
+   "end_line": 989,
+   "fields": [
+    {
+     "key": "gate",
+     "value": "plan"
+    }
+   ],
+   "implied": [
+    {
+     "key": "reruns",
+     "value": "plan"
+    }
+   ]
+  },
+  {
+   "id": "tasks",
+   "kind": "foreach",
+   "line": 990,
+   "end_line": 1032,
+   "fields": [
+    {
+     "key": "over",
+     "value": "tasks"
+    }
+   ],
+   "body": [
+    {
+     "id": "implement",
+     "kind": "loop",
+     "line": 994,
+     "end_line": 1015,
+     "fields": [
+      {
+       "key": "realm",
+       "value": "leaf"
+      },
+      {
+       "key": "role",
+       "value": "implementer"
+      },
+      {
+       "key": "input",
+       "value": [
+        "task",
+        "open_findings",
+        "check_results",
+        "rejection",
+        "refusal"
+       ]
+      },
+      {
+       "key": "output",
+       "value": "ygg.implement/v1"
+      }
+     ],
+     "implied": [
+      {
+       "key": "attempts",
+       "value": 3
+      }
+     ],
+     "reviewers": [
+      {
+       "id": "implement-spec-compliance",
+       "kind": "reviewer",
+       "line": 1001,
+       "end_line": 1005,
+       "fields": [
+        {
+         "key": "role",
+         "value": "reviewer"
+        },
+        {
+         "key": "prompt",
+         "value": "prompts/spec-compliance.md"
+        },
+        {
+         "key": "input",
+         "value": [
+          "task",
+          "change",
+          "open_findings",
+          "check_results",
+          "rejection"
+         ]
+        },
+        {
+         "key": "output",
+         "value": "ygg.review/v1"
+        }
+       ]
+      },
+      {
+       "id": "implement-simplicity",
+       "kind": "reviewer",
+       "line": 1006,
+       "end_line": 1010,
+       "fields": [
+        {
+         "key": "role",
+         "value": "reviewer"
+        },
+        {
+         "key": "prompt",
+         "value": "prompts/simplicity.md"
+        },
+        {
+         "key": "input",
+         "value": [
+          "task",
+          "change",
+          "open_findings",
+          "check_results",
+          "rejection"
+         ]
+        },
+        {
+         "key": "output",
+         "value": "ygg.review/v1"
+        }
+       ]
+      },
+      {
+       "id": "implement-quality",
+       "kind": "reviewer",
+       "line": 1011,
+       "end_line": 1015,
+       "fields": [
+        {
+         "key": "role",
+         "value": "reviewer"
+        },
+        {
+         "key": "prompt",
+         "value": "prompts/quality.md"
+        },
+        {
+         "key": "input",
+         "value": [
+          "task",
+          "change",
+          "open_findings",
+          "check_results",
+          "rejection"
+         ]
+        },
+        {
+         "key": "output",
+         "value": "ygg.review/v1"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "feature-gate",
+     "kind": "gate",
+     "line": 1016,
+     "end_line": 1018,
+     "fields": [
+      {
+       "key": "gate",
+       "value": "feature"
+      }
+     ],
+     "implied": [
+      {
+       "key": "reruns",
+       "value": "implement"
+      }
+     ]
+    },
+    {
+     "id": "merge-gate",
+     "kind": "gate",
+     "line": 1019,
+     "end_line": 1021,
+     "fields": [
+      {
+       "key": "gate",
+       "value": "merge"
+      }
+     ],
+     "implied": [
+      {
+       "key": "reruns",
+       "value": "implement"
+      }
+     ]
+    },
+    {
+     "id": "land",
+     "kind": "merge",
+     "line": 1022,
+     "end_line": 1025,
+     "fields": [
+      {
+       "key": "realm",
+       "value": "leaf"
+      },
+      {
+       "key": "back_to",
+       "value": "implement"
+      }
+     ],
+     "implied": [
+      {
+       "key": "returns",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": "pointer-gate",
+     "kind": "gate",
+     "line": 1026,
+     "end_line": 1028,
+     "fields": [
+      {
+       "key": "gate",
+       "value": "pointer"
+      }
+     ],
+     "implied": [
+      {
+       "key": "reruns",
+       "value": "implement"
+      }
+     ]
+    },
+    {
+     "id": "move",
+     "kind": "pointer",
+     "line": 1029,
+     "end_line": 1032,
+     "fields": [
+      {
+       "key": "realm",
+       "value": "leaf"
+      },
+      {
+       "key": "back_to",
+       "value": "implement"
+      }
+     ],
+     "implied": [
+      {
+       "key": "returns",
+       "value": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "grade",
+   "kind": "grade",
+   "line": 1033,
+   "end_line": 1034,
+   "fields": []
+  }
+ ],
+ "refs": [
+  {
+   "from": "stage-01-gate",
+   "to": "stage-01",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-01-docs",
+   "to": "stage-01",
+   "kind": "from"
+  },
+  {
+   "from": "stage-02-gate",
+   "to": "stage-02",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-02-docs",
+   "to": "stage-02",
+   "kind": "from"
+  },
+  {
+   "from": "stage-03-review",
+   "to": "stage-03",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-03-review",
+   "to": "stage-03",
+   "kind": "input"
+  },
+  {
+   "from": "stage-03-gate",
+   "to": "stage-03",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-03-docs",
+   "to": "stage-03",
+   "kind": "from"
+  },
+  {
+   "from": "stage-04-gate",
+   "to": "stage-04",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-04-docs",
+   "to": "stage-04",
+   "kind": "from"
+  },
+  {
+   "from": "stage-05-gate",
+   "to": "stage-05",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-05-docs",
+   "to": "stage-05",
+   "kind": "from"
+  },
+  {
+   "from": "stage-06-review",
+   "to": "stage-06",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-06-review",
+   "to": "stage-06",
+   "kind": "input"
+  },
+  {
+   "from": "stage-06-gate",
+   "to": "stage-06",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-06-docs",
+   "to": "stage-06",
+   "kind": "from"
+  },
+  {
+   "from": "stage-07-gate",
+   "to": "stage-07",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-07-docs",
+   "to": "stage-07",
+   "kind": "from"
+  },
+  {
+   "from": "stage-08-gate",
+   "to": "stage-08",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-08-docs",
+   "to": "stage-08",
+   "kind": "from"
+  },
+  {
+   "from": "stage-09-review",
+   "to": "stage-09",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-09-review",
+   "to": "stage-09",
+   "kind": "input"
+  },
+  {
+   "from": "stage-09-gate",
+   "to": "stage-09",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-09-docs",
+   "to": "stage-09",
+   "kind": "from"
+  },
+  {
+   "from": "stage-10-gate",
+   "to": "stage-05",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-10-docs",
+   "to": "stage-10",
+   "kind": "from"
+  },
+  {
+   "from": "stage-11-gate",
+   "to": "stage-11",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-11-docs",
+   "to": "stage-11",
+   "kind": "from"
+  },
+  {
+   "from": "stage-12-review",
+   "to": "stage-12",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-12-review",
+   "to": "stage-12",
+   "kind": "input"
+  },
+  {
+   "from": "stage-12-gate",
+   "to": "stage-12",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-12-docs",
+   "to": "stage-12",
+   "kind": "from"
+  },
+  {
+   "from": "stage-13-gate",
+   "to": "stage-13",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-13-docs",
+   "to": "stage-13",
+   "kind": "from"
+  },
+  {
+   "from": "stage-14-gate",
+   "to": "stage-14",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-14-docs",
+   "to": "stage-14",
+   "kind": "from"
+  },
+  {
+   "from": "stage-15-review",
+   "to": "stage-15",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-15-review",
+   "to": "stage-15",
+   "kind": "input"
+  },
+  {
+   "from": "stage-15-gate",
+   "to": "stage-15",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-15-docs",
+   "to": "stage-15",
+   "kind": "from"
+  },
+  {
+   "from": "stage-16-gate",
+   "to": "stage-16",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-16-docs",
+   "to": "stage-16",
+   "kind": "from"
+  },
+  {
+   "from": "stage-17-gate",
+   "to": "stage-17",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-17-docs",
+   "to": "stage-17",
+   "kind": "from"
+  },
+  {
+   "from": "stage-18-review",
+   "to": "stage-18",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-18-review",
+   "to": "stage-18",
+   "kind": "input"
+  },
+  {
+   "from": "stage-18-gate",
+   "to": "stage-18",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-18-docs",
+   "to": "stage-18",
+   "kind": "from"
+  },
+  {
+   "from": "stage-19-gate",
+   "to": "stage-19",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-19-docs",
+   "to": "stage-19",
+   "kind": "from"
+  },
+  {
+   "from": "stage-20-gate",
+   "to": "stage-15",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-20-docs",
+   "to": "stage-20",
+   "kind": "from"
+  },
+  {
+   "from": "stage-21-review",
+   "to": "stage-21",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-21-review",
+   "to": "stage-21",
+   "kind": "input"
+  },
+  {
+   "from": "stage-21-gate",
+   "to": "stage-21",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-21-docs",
+   "to": "stage-21",
+   "kind": "from"
+  },
+  {
+   "from": "stage-22-gate",
+   "to": "stage-22",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-22-docs",
+   "to": "stage-22",
+   "kind": "from"
+  },
+  {
+   "from": "stage-23-gate",
+   "to": "stage-23",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-23-docs",
+   "to": "stage-23",
+   "kind": "from"
+  },
+  {
+   "from": "stage-24-review",
+   "to": "stage-24",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-24-review",
+   "to": "stage-24",
+   "kind": "input"
+  },
+  {
+   "from": "stage-24-gate",
+   "to": "stage-24",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-24-docs",
+   "to": "stage-24",
+   "kind": "from"
+  },
+  {
+   "from": "stage-25-gate",
+   "to": "stage-25",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-25-docs",
+   "to": "stage-25",
+   "kind": "from"
+  },
+  {
+   "from": "stage-26-gate",
+   "to": "stage-26",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-26-docs",
+   "to": "stage-26",
+   "kind": "from"
+  },
+  {
+   "from": "stage-27-review",
+   "to": "stage-27",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-27-review",
+   "to": "stage-27",
+   "kind": "input"
+  },
+  {
+   "from": "stage-27-gate",
+   "to": "stage-27",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-27-docs",
+   "to": "stage-27",
+   "kind": "from"
+  },
+  {
+   "from": "stage-28-gate",
+   "to": "stage-28",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-28-docs",
+   "to": "stage-28",
+   "kind": "from"
+  },
+  {
+   "from": "stage-29-gate",
+   "to": "stage-29",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-29-docs",
+   "to": "stage-29",
+   "kind": "from"
+  },
+  {
+   "from": "stage-30-review",
+   "to": "stage-30",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-30-review",
+   "to": "stage-30",
+   "kind": "input"
+  },
+  {
+   "from": "stage-30-gate",
+   "to": "stage-25",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-30-docs",
+   "to": "stage-30",
+   "kind": "from"
+  },
+  {
+   "from": "stage-31-gate",
+   "to": "stage-31",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-31-docs",
+   "to": "stage-31",
+   "kind": "from"
+  },
+  {
+   "from": "stage-32-gate",
+   "to": "stage-32",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-32-docs",
+   "to": "stage-32",
+   "kind": "from"
+  },
+  {
+   "from": "stage-33-review",
+   "to": "stage-33",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-33-review",
+   "to": "stage-33",
+   "kind": "input"
+  },
+  {
+   "from": "stage-33-gate",
+   "to": "stage-33",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-33-docs",
+   "to": "stage-33",
+   "kind": "from"
+  },
+  {
+   "from": "stage-34-gate",
+   "to": "stage-34",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-34-docs",
+   "to": "stage-34",
+   "kind": "from"
+  },
+  {
+   "from": "stage-35-gate",
+   "to": "stage-35",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-35-docs",
+   "to": "stage-35",
+   "kind": "from"
+  },
+  {
+   "from": "stage-36-review",
+   "to": "stage-36",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-36-review",
+   "to": "stage-36",
+   "kind": "input"
+  },
+  {
+   "from": "stage-36-gate",
+   "to": "stage-36",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-36-docs",
+   "to": "stage-36",
+   "kind": "from"
+  },
+  {
+   "from": "stage-37-gate",
+   "to": "stage-37",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-37-docs",
+   "to": "stage-37",
+   "kind": "from"
+  },
+  {
+   "from": "stage-38-gate",
+   "to": "stage-38",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-38-docs",
+   "to": "stage-38",
+   "kind": "from"
+  },
+  {
+   "from": "stage-39-review",
+   "to": "stage-39",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-39-review",
+   "to": "stage-39",
+   "kind": "input"
+  },
+  {
+   "from": "stage-39-gate",
+   "to": "stage-39",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-39-docs",
+   "to": "stage-39",
+   "kind": "from"
+  },
+  {
+   "from": "stage-40-gate",
+   "to": "stage-35",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-40-docs",
+   "to": "stage-40",
+   "kind": "from"
+  },
+  {
+   "from": "stage-41-gate",
+   "to": "stage-41",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-41-docs",
+   "to": "stage-41",
+   "kind": "from"
+  },
+  {
+   "from": "stage-42-review",
+   "to": "stage-42",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-42-review",
+   "to": "stage-42",
+   "kind": "input"
+  },
+  {
+   "from": "stage-42-gate",
+   "to": "stage-42",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-42-docs",
+   "to": "stage-42",
+   "kind": "from"
+  },
+  {
+   "from": "stage-43-gate",
+   "to": "stage-43",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-43-docs",
+   "to": "stage-43",
+   "kind": "from"
+  },
+  {
+   "from": "stage-44-gate",
+   "to": "stage-44",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-44-docs",
+   "to": "stage-44",
+   "kind": "from"
+  },
+  {
+   "from": "stage-45-review",
+   "to": "stage-45",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-45-review",
+   "to": "stage-45",
+   "kind": "input"
+  },
+  {
+   "from": "stage-45-gate",
+   "to": "stage-45",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-45-docs",
+   "to": "stage-45",
+   "kind": "from"
+  },
+  {
+   "from": "stage-46-gate",
+   "to": "stage-46",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-46-docs",
+   "to": "stage-46",
+   "kind": "from"
+  },
+  {
+   "from": "stage-47-gate",
+   "to": "stage-47",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-47-docs",
+   "to": "stage-47",
+   "kind": "from"
+  },
+  {
+   "from": "stage-48-review",
+   "to": "stage-48",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-48-review",
+   "to": "stage-48",
+   "kind": "input"
+  },
+  {
+   "from": "stage-48-gate",
+   "to": "stage-48",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-48-docs",
+   "to": "stage-48",
+   "kind": "from"
+  },
+  {
+   "from": "stage-49-gate",
+   "to": "stage-49",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-49-docs",
+   "to": "stage-49",
+   "kind": "from"
+  },
+  {
+   "from": "stage-50-gate",
+   "to": "stage-45",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-50-docs",
+   "to": "stage-50",
+   "kind": "from"
+  },
+  {
+   "from": "stage-51-review",
+   "to": "stage-51",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-51-review",
+   "to": "stage-51",
+   "kind": "input"
+  },
+  {
+   "from": "stage-51-gate",
+   "to": "stage-51",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-51-docs",
+   "to": "stage-51",
+   "kind": "from"
+  },
+  {
+   "from": "stage-52-gate",
+   "to": "stage-52",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-52-docs",
+   "to": "stage-52",
+   "kind": "from"
+  },
+  {
+   "from": "stage-53-gate",
+   "to": "stage-53",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-53-docs",
+   "to": "stage-53",
+   "kind": "from"
+  },
+  {
+   "from": "stage-54-review",
+   "to": "stage-54",
+   "kind": "reviews"
+  },
+  {
+   "from": "stage-54-review",
+   "to": "stage-54",
+   "kind": "input"
+  },
+  {
+   "from": "stage-54-gate",
+   "to": "stage-54",
+   "kind": "reruns"
+  },
+  {
+   "from": "stage-54-docs",
+   "to": "stage-54",
+   "kind": "from"
+  },
+  {
+   "from": "stage-55-gate",
+   "to": "stage-55",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "stage-55-docs",
+   "to": "stage-55",
+   "kind": "from"
+  },
+  {
+   "from": "ui-design",
+   "to": "ui-outline",
+   "kind": "over"
+  },
+  {
+   "from": "ui-screen",
+   "to": "ui-outline",
+   "kind": "input"
+  },
+  {
+   "from": "ui-review",
+   "to": "ui-outline",
+   "kind": "input"
+  },
+  {
+   "from": "ui-review",
+   "to": "ui-screen",
+   "kind": "input"
+  },
+  {
+   "from": "plan",
+   "to": "ui-design",
+   "kind": "input"
+  },
+  {
+   "from": "ready",
+   "to": "plan",
+   "kind": "from"
+  },
+  {
+   "from": "ready",
+   "to": "plan",
+   "kind": "back_to"
+  },
+  {
+   "from": "plan-gate",
+   "to": "plan",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "feature-gate",
+   "to": "implement",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "merge-gate",
+   "to": "implement",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "land",
+   "to": "implement",
+   "kind": "back_to"
+  },
+  {
+   "from": "pointer-gate",
+   "to": "implement",
+   "kind": "reruns",
+   "implied": true
+  },
+  {
+   "from": "move",
+   "to": "implement",
+   "kind": "back_to"
+  }
+ ],
+ "verdict": {
+  "contract": {
+   "ok": true
+  },
+  "machine": {
+   "ok": true
+  }
+ }
+}
