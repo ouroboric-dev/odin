@@ -49,12 +49,14 @@ type Findings struct {
 
 // Item is one intervention: what kind, where, and what the person or the loop said.
 type Item struct {
-	Kind string `json:"kind"` // rejection, approval with a note or escalation
+	Kind string `json:"kind"` // rejection, retry, approval with a note or escalation
 	Node string `json:"node"`
 	Note string `json:"note"`
 }
 
-// Interventions are the times a person had to step in (spec §7.2).
+// Interventions are the times a person had to step in (spec §7.2). A retry of a given-up task counts as a rejection
+// does (spec §10.2): the record has no counter of its own for it, so it is one of Rejections, and its item's kind,
+// retry, tells the two apart (Retries).
 type Interventions struct {
 	Rejections     int    `json:"rejections"`
 	NotedApprovals int    `json:"noted_approvals"`
@@ -64,6 +66,20 @@ type Interventions struct {
 
 // Total is every intervention.
 func (i Interventions) Total() int { return i.Rejections + i.NotedApprovals + i.Escalations }
+
+// retryKind is the kind of the item of a retry.
+const retryKind = "retry"
+
+// Retries is how many of the rejections are retries of a given-up task (ygg retry).
+func (i Interventions) Retries() int {
+	n := 0
+	for _, it := range i.Items {
+		if it.Kind == retryKind {
+			n++
+		}
+	}
+	return n
+}
 
 // measure fills the loop, review, finding, intervention, grade and routing figures.
 func (r *Run) measure(state *record, events []gungnir.Event) error {
@@ -117,6 +133,14 @@ func (r *Run) measure(state *record, events []gungnir.Event) error {
 		case gungnir.EventGateRejected:
 			r.Interventions.Rejections++
 			r.Interventions.Items = append(r.Interventions.Items, Item{"rejection", e.Node, e.Note})
+		case gungnir.EventTaskRetried:
+			// Its result lists the tasks that became to do, the retried task first, by the ids a person reads.
+			where, _, _ := strings.Cut(e.Result, " ")
+			if where == "" {
+				where = e.Task
+			}
+			r.Interventions.Rejections++
+			r.Interventions.Items = append(r.Interventions.Items, Item{retryKind, where, e.Note})
 		case gungnir.EventGateApproved:
 			if e.Note != "" {
 				r.Interventions.NotedApprovals++
