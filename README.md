@@ -20,6 +20,7 @@ ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--br
 ygg resume  <run-id> [--project <dir>] [--mode <mode>]
 ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
 ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
+ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]
 ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
 ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]
 ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
@@ -39,6 +40,19 @@ ygg models  preset <models.yaml> | server <models.yaml> | sources <models.yaml> 
 
 Exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused (the provider's quota is
 used up), 5 done with tasks given up (unattended).
+
+`ygg retry <run-id> <task>` takes up again a task that a run gave up. The run must not be running; it may have ended
+(exit code 5), stopped, failed or paused. `<task>` is the task's id as `ygg status` prints it on a `blocked:` line. The
+task, and each task that is blocked only because of it, is to do again, and the run goes on: it builds those tasks in
+the plan's order and builds no done task again. `--reason` is one line for the task's implementer, which its
+reviewers read as the operator's ruling: why the task is taken up again and what to do this time. The task's loop has its attempts again, with no finding open, and starts from
+the leaf's `main`; what the given-up attempts did stays on `refs/ygg/<run>/blocked/<task>`. A run that had ended runs
+its nodes after the tasks again (the grade, the retrospective), and what they wrote before is kept in the run folder
+under `earlier/<n>/`. The command passes no stop: a run that waits at an approval point still waits there, and builds
+the task after the task in hand. It is refused, and changes nothing, when the run is running, when the task is not
+blocked, when the task is blocked only because a task it depends on is blocked (the message names the task to take
+up), and when the run cannot be resumed, as after a realm changed. The ledger records `task_retried`, and
+`ygg metrics` counts it as an intervention.
 
 `factory.yaml` must set both budget caps, `per_run` and `per_day`, each with `tokens` and `turns`.
 The factory ships no defaults, so a config without them runs nothing.
