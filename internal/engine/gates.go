@@ -370,6 +370,8 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 			// sessions, in case the loop runs again (a rejection at the task's gate, a refusal that returns to it),
 			// until the loop passes.
 			s.Rulings[n.ID] = rejection
+			// A loop that passed runs again in the attempt after the one its state stands at (Reopen).
+			givenBefore(&s.RulingsGiven, n.ID, rec.State.Attempt+1)
 		}
 		s.Position++
 	case n.Kind == schema.KindPublish && s.PendingGate == gungnir.GateRealSecrets:
@@ -483,7 +485,16 @@ func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) 
 	if n.Kind == schema.KindLoop {
 		rec := s.Loops[n.ID]
 		if rec.Escalation == nil || rec.Escalation.Reason != jormungandr.ReasonCheckUnavailable {
-			s.Reasons[loopRejectionKey(n, rec.Escalation)] = reason
+			key := loopRejectionKey(n, rec.Escalation)
+			s.Reasons[key] = reason
+			// The first session that reads the reason is of the attempt the loop stands at: the implementer's next
+			// attempt, or the reviewer asked again in the attempt it could not judge. An implementer whose loop stopped
+			// in its ladder (a dispute no check settles) reads it one attempt later, after the ladder ran again.
+			first := rec.State.Attempt
+			if key == n.ID && rec.State.Phase == jormungandr.PhaseLadder {
+				first++
+			}
+			givenBefore(&s.ReasonsGiven, key, first)
 			rec.State.Extend(loopConfig(n))
 		}
 		rec.Escalation = nil
@@ -498,6 +509,15 @@ func Reject(ctx context.Context, r *run.Run, gateID string, d schema.Decisions) 
 	}
 	s.Pending, s.PendingGate, s.Reviewing, s.Status = "", "", "", run.StatusRunning
 	return r.Save()
+}
+
+// givenBefore records, in m, that the text kept under key was given before attempt of its loop (run.State.ReasonsGiven,
+// RulingsGiven). A state read from before the fields may have no map yet.
+func givenBefore(m *map[string]int, key string, attempt int) {
+	if *m == nil {
+		*m = map[string]int{}
+	}
+	(*m)[key] = attempt
 }
 
 // loopRejectionKey is the session a person's rejection of loop n's escalation e goes to: the reviewer's, for
@@ -529,6 +549,16 @@ func runAgainFrom(r *run.Run, target string, rejected bool) error {
 			delete(s.Loops, m.ID)
 			if m.ID != target {
 				delete(s.Rulings, m.ID) // the run goes back past the loop: a note kept of its work goes with the record
+				delete(s.RulingsGiven, m.ID)
+				continue
+			}
+			// The target loop starts over: what a person gave it, the reason that sends it back and a note kept of
+			// its work, was given before its new first attempt (change review-loop, §7.2).
+			if strings.TrimSpace(s.Reasons[m.ID]) != "" {
+				givenBefore(&s.ReasonsGiven, m.ID, 1)
+			}
+			if strings.TrimSpace(s.Rulings[m.ID]) != "" {
+				givenBefore(&s.RulingsGiven, m.ID, 1)
 			}
 		}
 		delete(s.Returns, m.ID) // a rejection is a fresh start: a refusal may go back again

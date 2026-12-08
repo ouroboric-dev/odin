@@ -373,9 +373,12 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 // its sessions read (the note of an approval at its escalation).
 func dropLoopReasons(s *run.State, n schema.Node) {
 	delete(s.Reasons, n.ID)
+	delete(s.ReasonsGiven, n.ID)
 	delete(s.Rulings, n.ID)
+	delete(s.RulingsGiven, n.ID)
 	for _, rv := range n.Reviewers {
 		delete(s.Reasons, n.SessionKey(rv))
+		delete(s.ReasonsGiven, n.SessionKey(rv))
 	}
 }
 

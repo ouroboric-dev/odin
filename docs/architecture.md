@@ -435,6 +435,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   runs again, as after a rejection at the task's gate. Both go when the loop passes (`dropLoopReasons`), as the
   implementer's reason does; the note goes too when the run goes back past the loop, to a node before it. The gate
   file of a loop that gave up says where a reason and a note go.
+- Says when a person gave a loop's reason or note (change review-loop, spec §7.2; backlog B-262). The state keeps,
+  beside the text, the loop's attempt before which it was given (`State.ReasonsGiven`, `State.RulingsGiven`): the
+  attempt the loop stands at for a rejection of a loop that gave up, attempt 1 for a loop that a rejection at the
+  task's gate starts over, and the attempt after the one the loop stands at for an approval's note. The first
+  attempt after the decision reads the text as a rejection of the last attempt, with the attempt's number. A later
+  attempt reads it as an earlier ruling: the implementer is told to repair every finding that is open now and to do
+  what the person asked only where the work does not do it yet, and a reviewer to judge the work as it is now. A
+  text with no attempt, from a state written before the fields, reads as it did, in every attempt.
 - Puts the task's diff in every task reviewer's prompt (change review-diff). A read-only reviewer has no shell, so
   it cannot run `git diff`. Odin records the leaf's commit in the loop's record (`LoopRecord.Base`) when the loop
   starts, keeps it across resumes (a state without it records the leaf's commit when the loop next runs), and
