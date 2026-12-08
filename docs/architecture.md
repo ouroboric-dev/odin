@@ -759,6 +759,16 @@ The editor has three parts:
   sentence from the store's `about`, what `factory.yaml` gives the role, what each input stands for, and what the
   prompt's button asks `api/prompt` for; `page.js` draws the rows and holds no word of a key.
 
+  The map has two levels (spec §3.6). `YggLayout.layout(view, closed)` takes a list of ids: each top-level `foreach`,
+  `fanout` or loop it names is one box of a fixed size, marked `closed`, and nothing inside it has a box. An arrow that
+  crossed the frame's edge ends at that box, and arrows that become the same (same ends, same kind) are one, which is
+  implied only when each of them is. An id that is no top-level frame changes nothing, and with no list the result is
+  the layout of every frame open. `pick.js` decides the rest: which frames are top-level (`frames`), what a closed
+  one holds in words (`holds`), the names of the controls, which frame holds a node, and which frames stay closed
+  when a view arrives (`closedIn`: all of them for another pack, the same ones for the same pack with another realm).
+  `page.js` keeps the set of closed ids and draws: a pick of a node inside a closed frame opens the frame first, and a
+  frame that closes with the pick inside takes the pick.
+
 The server has three `api` routes, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
 reasoning, images and inactivity `factory.yaml` sets for each) and the realms, with the contract's words (`about`);
 `api/view` gives the view of one pack; and `api/prompt?pack=&node=&realm=` gives the text of the prompt a run gives the

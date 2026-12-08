@@ -540,6 +540,16 @@ func TestPageHasItsAreas(t *testing.T) {
 	if _, ok := byID["zoom-scale"]; !ok {
 		t.Error("page.html has no #zoom-scale for the scale of the map")
 	}
+	// The two levels of the map: a button for the overview and one for the details, in a named group of their own.
+	// The script gives each its full name from pick.js, which holds the words.
+	for _, id := range []string{"level-overview", "level-details"} {
+		if got := byID[id]; got.name != "button" {
+			t.Errorf("the map's control #%s is %v, want a <button>", id, got)
+		}
+	}
+	if got := byID["levels"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
+		t.Errorf("the levels of the map are in %v, want a named group #levels", got)
+	}
 	// The start of the map: one empty <svg>, a named group, in a <template> the script copies. The script makes every
 	// other element of the map in that element's space, so it holds no address, not even the name of SVG's space.
 	if got := byID["map-start"]; got.name != "template" {
@@ -555,6 +565,11 @@ func TestPageHasItsAreas(t *testing.T) {
 	for _, fn := range []string{"function drawMap(view)", "function pick(id)"} {
 		if !strings.Contains(js, fn) {
 			t.Errorf("page.js has no %s", fn)
+		}
+	}
+	for _, call := range []string{"YggPick.levelWords()", "YggLayout.layout(view, Array.from(state.closed))"} {
+		if !strings.Contains(js, call) {
+			t.Errorf("page.js does not call %s: the two levels take their words from pick.js and their boxes from layout.js", call)
 		}
 	}
 	// A map that cannot be drawn says so in #map, and is not taken for a document the page cannot read.

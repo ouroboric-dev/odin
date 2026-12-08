@@ -77,13 +77,14 @@
 //
 // legend is the list of the legend's entries, in order, each { look, name, about }: look is what the page draws the
 // sample with, name is the word a person reads, about is one sentence. look is a look about gives a box ("box agent",
-// "box step", "gate", "frame", "frame dashed"), "line", "line back" or "line implied" for an arrow, and "picked" for
-// the mark of what is picked. A kind that has a sentence in the store has an entry named by it, with the store's
+// "box step", "gate", "frame", "frame dashed"), "closed" for the box of a closed frame, "line", "line back" or "line
+// implied" for an arrow, and "picked" for the mark of what is picked. A kind that has a sentence in the store has an entry named by it, with the store's
 // sentence whole; a look that several kinds share (the two dashed frames, the agent's box of an agent and a
 // reviewer) has an entry for each. The kinds of the step's look share one entry, "step", whose kinds lists them, worked
 // out with about, and whose sentence is the page's, about the map only. The sentence of a node kind is the store's,
 // "" with no words; the sentences of the lines and of the mark are the page's. A test asks that every look and every
-// kind of arrow has an entry, and that every kind of the store is reachable.
+// kind of arrow has an entry, and that every kind of the store is reachable. The look "closed" is the box of a
+// closed frame: its sentence is the page's.
 //
 // Two levels
 //
@@ -427,13 +428,14 @@
 
   // ---- The legend: see the top of this file.
 
-  // The page's own words in the legend: the sentences of the step's box, of the three lines and of the mark. They
-  // are the page's, since they say how the page draws; the sentence of a node kind is the store's.
+  // The page's own words in the legend: the sentences of the step's box, of a closed frame, of the three lines and
+  // of the mark. They are the page's, since they say how the page draws; the sentence of a node kind is the store's.
   const STEP = "Boxes of this look are of one of the kinds named here. Pick a box to see what its kind does. The checks of a loop are drawn the same way.";
   const LINE = "An arrow from one node to another. Its words say what it is: reviews, over, deviation from, or the findings that go back to a loop's implementer.";
   const BACK = "A dashed arrow: a way back. The work goes back to an earlier node (back to, reruns).";
   const IMPLIED = "A dotted arrow: the contract gives it, and no line of the file writes it. Its words say \"(implied)\".";
   const PICKED = "The edge of what is picked: a thick edge in the page's text colour. Its fields are under the map, and its lines are marked in the file.";
+  const CLOSED = "A loop, a foreach or a fanout drawn as one box, with what it holds under its kind. A click opens it and shows its inside. The button with the minus sign on an open frame's caption closes it again.";
 
   // lookOf is the look about gives a box of a kind: the same decision, run over a stand-in for the node.
   function lookOf(kind) {
@@ -448,7 +450,8 @@
   }
 
   // legend gives the entries of the legend in order, each { look, name, about, kinds }. look is what the page draws
-  // the sample with: a look about gives a box, or line, line back, line implied, picked. name is what a person reads.
+  // the sample with: a look about gives a box, closed for a closed frame, or line, line back, line implied, picked.
+  // name is what a person reads.
   // A kind that has a sentence in the store has an entry named by it, with that sentence and no kinds ([]): the
   // legend says of a kind only what the store says. The kinds of the step's look have one entry between them: kinds
   // names them, worked out from about, and about is the page's words about the map alone. With no store or no
@@ -467,6 +470,7 @@
       kind("frame", "loop"),
       kind("frame dashed", "foreach"),
       kind("frame dashed", "fanout"),
+      entry("closed", "closed frame", CLOSED),
       entry("line", "arrow", LINE),
       entry("line back", "way back", BACK),
       entry("line implied", "implied arrow", IMPLIED),

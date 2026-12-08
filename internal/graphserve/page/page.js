@@ -9,7 +9,8 @@
 //                 is the realm preview, with #realm-line beside it, and #realm-empty when it holds no realm; #file-toggle opens and closes the file; #legend-toggle opens and closes the legend; #mode sets light, dark or system
 //   #realm-notice what a picked realm changes, under the top bar: showNotice(view) fills it, and it is empty with no realm
 //   #packs        the list of the store's packs, one button for each in #pack-list
-//   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale
+//   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
+//                 before them, in #levels, #level-overview and #level-details close and open every top-level frame
 //   #map          the map of the open pack: drawMap(view) fills it, and it scrolls both ways
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
 //                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it
@@ -46,9 +47,10 @@ var state = {
   pack: '',         // what is open: '@open', a name of the store, or '' for nothing
   realm: '',        // the realm of the preview, or '' for none
   view: null,       // the view document on screen, or null
-  index: new Map(), // what each id of the drawn view picks, { key, node, loop }: see pick.js
+  index: new Map(), // what each id of the drawn view picks, { key, node, loop, frame }: see pick.js
   map: null,        // the map on screen, or null when #map holds words: see buildMap
   picked: '',       // the id of the node or reviewer that is picked on the map, or ''
+  closed: new Set(), // the ids of the top-level frames of the view that are drawn closed: see "Two levels" below
   turn: 0,          // counts the views asked for, so that an answer that comes late is dropped
   asked: 0          // counts the prompts asked for, and the packs opened, for the same reason
 };
@@ -426,6 +428,10 @@ var BESIDE = 6;      // from an upright line to a label beside it
 var HEAD = 8;        // the head of an arrow
 var CORRIDOR = 92;   // between the two neighbours of a gate: the gate's 28 and 32 at each side
 var HIT = 1000;      // what a label on a box or on another label costs, against 1 for each line it cuts
+var STACK = 4;       // how far the box behind a closed frame shows, under it and at its right
+var SIGN = 12;       // the square with the plus or the minus of a frame that opens or closes
+var SIGN_GAP = 6;    // from that square to the frame's id
+var CLOSER = 24;     // the square that takes the press of the button that closes a frame: the caption's height
 var MAP_PAD = 16;    // the padding of #map (page.css)
 var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
 var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
@@ -475,26 +481,39 @@ function realms() { return (state.store && state.store.realms) || []; }
 
 // ---- The boxes
 
-// drawNode draws one box as a button of the map: a click, Enter or Space picks what it stands for, by the box's id.
-function drawNode(map, box, what) {
-  var group = draw('g', 'node ' + what.look), title = draw('title');
-  title.textContent = what.says;
+// control gives a <g> that is a button of the map, with its name for a screen reader and for the pointer.
+function control(className, says) {
+  var group = draw('g', className), title = draw('title');
+  title.textContent = says;
   group.setAttribute('tabindex', '0');
   group.setAttribute('role', 'button');
-  group.setAttribute('aria-label', what.says);
+  group.setAttribute('aria-label', says);
   group.append(title);
-  if (box.kind === 'gate') drawGate(map, group, box, what);
-  else if (FRAMES.includes(box.kind)) drawFrame(map, group, box, what);
-  else drawPlain(map, group, box, what);
+  return group;
+}
+
+// onPress makes a click, Enter and Space on a button of the map do one thing.
+function onPress(group, act) {
   group.addEventListener('click', function (event) {
     event.stopPropagation(); // a click that reaches #map is a click on the ground, which picks nothing
-    pick(box.id);
+    act();
   });
   group.addEventListener('keydown', function (event) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    pick(box.id);
+    act();
   });
+}
+
+// drawNode draws one box as a button of the map: a click, Enter or Space picks what it stands for, by the box's id,
+// and opens a frame that is closed.
+function drawNode(map, box, what) {
+  var group = control('node ' + what.look, what.says);
+  if (box.closed) drawClosed(map, group, box, what);
+  else if (box.kind === 'gate') drawGate(map, group, box, what);
+  else if (FRAMES.includes(box.kind)) drawFrame(map, group, box, what);
+  else drawPlain(map, group, box, what);
+  onPress(group, function () { press(box); });
   return group;
 }
 
@@ -527,16 +546,66 @@ function drawGate(map, group, box, what) {
 }
 
 // drawFrame draws a loop, a foreach or a fanout: its edge, and its id and kind in the caption over its padding. All
-// of its area is the frame's to click, where no box of its own lies over it.
+// of its area is the frame's to click, where no box of its own lies over it. A frame that closes (what.closes) leaves
+// room at the start of its caption for the button that closes it, which drawCloser draws.
 function drawFrame(map, group, box, what) {
-  var caption = draw('text'), room = box.w - 2 * FRAME_PAD;
+  var caption = draw('text'), start = what.closes ? SIGN + SIGN_GAP : 0, room = box.w - 2 * FRAME_PAD - start;
   var name = line(map, 'tspan', 'name', what.name, room);
   var note = line(map, 'tspan', 'note', what.note, room, name);
   note.el.setAttribute('dx', '8');
-  caption.setAttribute('x', box.x + FRAME_PAD);
+  caption.setAttribute('x', box.x + FRAME_PAD + start);
   caption.setAttribute('y', box.y + 17);
   caption.append(name.el, note.el);
   group.append(rect('shape', box, 6), caption);
+}
+
+// stacked draws a box as two, one behind the other and a little down and to the right: the look of a closed frame,
+// which says that there is more inside. Both lie in r. The legend draws its sample with it too.
+function stacked(group, r, corner) {
+  var back = { x: r.x + STACK, y: r.y + STACK, w: r.w - STACK, h: r.h - STACK };
+  var front = { x: r.x, y: r.y, w: r.w - STACK, h: r.h - STACK };
+  group.append(rect('ground', back, corner), rect('shape back', back, corner), rect('ground', front, corner), rect('shape', front, corner));
+}
+
+// foldSign draws the sign of a frame that opens or closes, its top left corner at x, y: a small square with a plus
+// when a press opens the frame, and with a minus when it closes it.
+function foldSign(group, x, y, plus) {
+  var edge = rect('fold', { x: x, y: y, w: SIGN, h: SIGN }, 2), bar = draw('path', 'fold'), mid = SIGN / 2;
+  var across = 'M' + (x + 3) + ',' + (y + mid) + ' H' + (x + SIGN - 3);
+  bar.setAttribute('d', plus ? across + ' M' + (x + mid) + ',' + (y + 3) + ' V' + (y + SIGN - 3) : across);
+  group.append(edge, bar);
+}
+
+// drawClosed draws a closed frame, a box of 176 by 64: two boxes, one behind the other, the sign that a press opens
+// it, its id, and under it its kind and what it holds. As a button it says that it is not open.
+function drawClosed(map, group, box, what) {
+  var room = box.w - STACK - 2 * INSET;
+  var name = line(map, 'text', 'name', what.name, room - SIGN - SIGN_GAP);
+  var note = line(map, 'text', 'note', what.note, room), holds = line(map, 'text', 'note', what.holds, room);
+  group.setAttribute('aria-expanded', 'false');
+  stacked(group, box, 6);
+  foldSign(group, box.x + INSET, box.y + 9, true);
+  group.append(at(name, box.x + INSET + SIGN + SIGN_GAP, box.y + 20), at(note, box.x + INSET, box.y + 37),
+    at(holds, box.x + INSET, box.y + 53));
+}
+
+// closerBox is the square that takes the press of the button that closes a frame: at the start of the caption.
+function closerBox(box) {
+  return { x: box.x + FRAME_PAD - (CLOSER - SIGN) / 2, y: box.y, w: CLOSER, h: CLOSER };
+}
+
+// drawCloser draws the button that closes an open frame of the top level, on its caption: the sign with a minus, in
+// the square that takes its press. It is a button of the map as a box is, with a name from pick.js, and it says that
+// what it closes is open. It comes after its frame in the drawing, so in the order of the Tab key too: the frame, the
+// button that closes it, then what the frame holds.
+function drawCloser(box, what) {
+  var group = control('closer', what.closes), hit = draw('rect', 'hit');
+  setBox(hit, closerBox(box));
+  group.setAttribute('aria-expanded', 'true');
+  group.append(hit);
+  foldSign(group, box.x + FRAME_PAD, box.y + (CLOSER - SIGN) / 2, false);
+  onPress(group, function () { closeFrame(box.id); });
+  return group;
 }
 
 // ---- The arrows
@@ -589,8 +658,8 @@ function drawArrow(map, arrow, arrows, labels) {
 var SAMPLE_W = 56; // the room of a sample
 var SAMPLE_H = 28;
 
-// sampleOf draws the sample of a look: a look YggPick.about gives a box, "line", "line back" or "line implied" for an
-// arrow, or "picked".
+// sampleOf draws the sample of a look: a look YggPick.about gives a box, "closed" for a closed frame, "line", "line
+// back" or "line implied" for an arrow, or "picked".
 function sampleOf(look) {
   var svg = draw('svg', 'sample'), shape;
   svg.setAttribute('width', SAMPLE_W);
@@ -606,6 +675,12 @@ function sampleOf(look) {
     return svg;
   }
   var group = draw('g', 'node ' + look);
+  svg.append(group);
+  if (look === 'closed') {
+    stacked(group, { x: 2, y: 2, w: SAMPLE_W - 4, h: SAMPLE_H - 4 }, 6);
+    foldSign(group, 8, 6, true);
+    return svg;
+  }
   if (look === 'gate') {
     shape = draw('polygon', 'shape');
     var cx = SAMPLE_W / 2, cy = SAMPLE_H / 2, half = SAMPLE_H / 2 - 2;
@@ -616,7 +691,6 @@ function sampleOf(look) {
     shape = rect('shape', { x: 2, y: 5, w: SAMPLE_W - 4, h: SAMPLE_H - 10 }, 4);
   }
   group.append(shape);
-  svg.append(group);
   return svg;
 }
 
@@ -774,6 +848,7 @@ function fitScale(map) {
 // setScale sets the size of the drawing: from the scale that shows the map whole, or a quarter if that is less,
 // up to twice its size.
 function setScale(map, scale) {
+  byId('map').querySelectorAll('.room').forEach(function (room) { room.remove(); }); // see roomFor
   map.scale = Math.min(ZOOM_MOST, Math.max(Math.min(ZOOM_LEAST, fitScale(map)), scale));
   map.svg.setAttribute('width', Math.max(Math.floor(map.bounds.w * map.scale), 1));
   map.svg.setAttribute('height', Math.max(Math.floor(map.bounds.h * map.scale), 1));
@@ -807,7 +882,8 @@ function refit() {
 
 // buildMap makes the drawing of a layout, off the page: { pack, plan, svg, boxes, lines, labels, solid, taken,
 // bounds, scale }. boxes is the Map from the id of a box to its element; solid is what a label may not sit on. The
-// boxes are drawn in the view's order, which the Tab key then follows.
+// boxes are drawn in the view's order, which the Tab key then follows. An open frame of the top level has, right
+// after it, the button that closes it.
 function buildMap(view, plan) {
   var map = { pack: state.pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
     solid: [], taken: [], bounds: null, scale: 1 };
@@ -818,10 +894,13 @@ function buildMap(view, plan) {
   labels.setAttribute('aria-hidden', 'true');
   YggPick.order(plan.boxes, state.index).forEach(function (box) {
     if (box.kind === 'reviewers' && full.has(box.id)) return; // its reviewers fill it: there is nothing to draw
-    var group = drawNode(map, box, YggPick.about(box, state.index.get(box.id), view, realms()));
+    var what = YggPick.about(box, state.index.get(box.id), view, realms()), group = drawNode(map, box, what);
     if (!map.boxes.has(box.id)) map.boxes.set(box.id, group);
-    map.solid.push({ x: box.x, y: box.y, w: box.w, h: box.h, frame: FRAMES.includes(box.kind) });
+    map.solid.push({ x: box.x, y: box.y, w: box.w, h: box.h, frame: FRAMES.includes(box.kind) && !box.closed });
     nodes.append(group);
+    if (!what.closes) return;
+    nodes.append(drawCloser(box, what)); // after its frame and before what the frame holds
+    map.solid.push(Object.assign(closerBox(box), { frame: false }));
   });
   plan.arrows.forEach(function (arrow) { drawArrow(map, arrow, arrows, labels); });
   map.svg.append(arrowHead(), arrows, nodes, labels);
@@ -834,12 +913,13 @@ function stopMap() {
   byId('map-tools').hidden = true;
 }
 
-// drawMap draws the map of a view in #map, from YggLayout.layout(view). A new map starts at its own size, at its top
-// left, and is never fitted by itself; the map of the pack that was on screen keeps its scale and its place.
+// drawMap draws the map of a view in #map, from YggLayout.layout(view, closed), with the frames of state.closed drawn
+// closed. A new map starts at its own size, at its top left, and is never fitted by itself; the map of the pack that
+// was on screen keeps its scale and its place.
 function drawMap(view) {
   var area = byId('map'), old = state.map && state.map.pack === state.pack ? state.map : null;
   var kept = old ? { scale: old.scale, left: area.scrollLeft, top: area.scrollTop } : null;
-  var plan = YggLayout.layout(view);
+  var plan = YggLayout.layout(view, Array.from(state.closed));
   stopMap();
   state.index = YggPick.index(view);
   if (plan.boxes.length === 0) {
@@ -848,6 +928,7 @@ function drawMap(view) {
   }
   var map = buildMap(view, plan);
   byId('map-tools').hidden = false;
+  byId('levels').hidden = YggPick.frames(view).length === 0; // with no frame to open or close, the two do nothing
   area.replaceChildren(map.svg);
   fitMap(map);
   // A new view starts at its own size, at its start, where its words can be read; Fit is one press away. A view of
@@ -962,19 +1043,112 @@ function reveal() {
 // pick shows the fields of a node or a reviewer in #fields, outlines its box, and marks its lines in the file. An
 // open file is scrolled to them; a closed one stays closed, and shows them when a person opens it. The id is a
 // node's, a reviewer's session key, or one of the three inner boxes of a loop, which pick the loop. '' picks
-// nothing, and #fields then says so.
+// nothing, and #fields then says so. What a closed frame holds has no box to outline: the frame is opened first.
 function pick(id) {
+  var found = state.index.get(id);
+  if (found && found.frame) openFrame(found.frame);
   if (mark(id)) reveal();
 }
 
 // pickFrom picks a node from its button in the fields, as a click on its box does: the box takes the focus, which
-// the button loses when the fields are written again, and the map moves to show the box whole.
+// the button loses when the fields are written again, and the map moves to show the box whole. The button of the
+// realm notice picks so too.
 function pickFrom(id) {
   pick(id);
   var box = state.map && state.map.boxes.get(state.picked);
   if (!box) return;
   box.focus({ preventScroll: true });
   bring(box, byId('map'), FOCUS_ROOM);
+}
+
+// ---- Two levels (spec §3.6): a top-level frame is open or closed
+//
+// state.closed holds the ids of the top-level frames that are drawn closed. pick.js says which frames there are
+// (YggPick.frames), which of them a view starts closed with (YggPick.closedIn), and which frame holds what an id
+// picks (frame, in the index); layout.js draws a closed frame as one box. To open or to close a frame is to draw the
+// map again. The pack on screen keeps its scale and its place (drawMap), and nothing else of the page is written: what
+// is picked, the prompt in the side panel, the legend and the realm preview stay as they are.
+
+var placing = false; // true while the page gives the focus to a box where it is: the map does not move for it
+
+// focusBox gives the focus to the box of an id, where the map is, and gives the box.
+function focusBox(id) {
+  var box = state.map && state.map.boxes.get(id);
+  if (!box) return null;
+  placing = true;
+  box.focus({ preventScroll: true });
+  placing = false;
+  return box;
+}
+
+// edgeOf says where the left edge of a box is on the screen, from the place and the scale of the drawing: null for
+// an id with no box.
+function edgeOf(id) {
+  var map = state.map, box = map && map.plan.boxes.find(function (b) { return b.id === id; });
+  return box ? map.svg.getBoundingClientRect().left + (box.x - map.bounds.x) * map.scale : null;
+}
+
+// roomFor gives the map's area the room to scroll as far as left. A map that a closed frame made shorter may end
+// before that: then an empty drawing of no height goes under the map, as wide as the area must be. The next drawing
+// of the map takes it away, and so does a change of the scale (setScale).
+function roomFor(left) {
+  var area = byId('map'), room = draw('svg', 'room');
+  if (left <= area.scrollWidth - area.clientWidth) return;
+  room.setAttribute('width', Math.ceil(left) + area.clientWidth - MAP_PAD);
+  room.setAttribute('height', '0');
+  room.setAttribute('aria-hidden', 'true');
+  area.append(room);
+}
+
+// redraw draws the view on screen again, with the frames as state.closed has them, and outlines what is picked. With
+// the id of a frame it then moves the map so that the frame's left edge is where it was on the screen.
+function redraw(frame) {
+  var area = byId('map'), was = frame ? edgeOf(frame) : null;
+  showMap(state.view);
+  var now = frame ? edgeOf(frame) : null, boxes = state.map ? state.map.boxes : new Map();
+  if (boxes.has(state.picked)) boxes.get(state.picked).classList.add('picked');
+  if (was === null || now === null) return;
+  var left = Math.max(area.scrollLeft + now - was, 0);
+  roomFor(left);
+  area.scrollLeft = left;
+}
+
+// openFrame opens a frame that is closed: the map shows its inside, at the same scale, with the frame's left edge
+// where it was.
+function openFrame(id) {
+  if (state.closed.delete(id)) redraw(id);
+}
+
+// closeFrame closes an open frame, from the button on its caption. What was picked inside it has no box any more, so
+// the frame is picked in its place. The frame's box takes the focus, which the button had, and is brought into view
+// when no part of it is.
+function closeFrame(id) {
+  var picked = state.index.get(state.picked), area = byId('map');
+  if (picked && picked.frame === id) mark(id);
+  state.closed.add(id);
+  redraw(id);
+  var box = focusBox(id);
+  if (box && !seen(box, area)) bring(box, area, FOCUS_ROOM);
+}
+
+// showLevel closes every top-level frame, which is the overview, or opens every one, which is the details. The scale
+// stays, and the map goes to its start. In the overview a pick inside a frame moves to the frame.
+function showLevel(overview) {
+  var picked = state.index.get(state.picked), area = byId('map');
+  if (!state.map) return;
+  if (overview && picked && picked.frame) mark(picked.frame);
+  state.closed = new Set(overview ? YggPick.frames(state.view) : []);
+  redraw('');
+  area.scrollLeft = 0;
+  area.scrollTop = 0;
+}
+
+// press is a click, Enter or Space on a box: it picks what the box stands for. A closed frame is opened first, and
+// its box, drawn again around its inside, keeps the focus.
+function press(box) {
+  if (box.closed) openFrame(box.id);
+  pick(box.id);
+  if (box.closed) focusBox(box.id);
 }
 
 // noMap says in #map why there is no map, and hides the fields. The stylesheet then gives the verdict the room.
@@ -987,9 +1161,23 @@ function noMap(why) {
 
 // ---- What the page shows: a view, a pack that gives none, or no pack
 
+// showMap draws the map of a view. A fault in the drawing is the page's own, not the document's: #map says so, and
+// the verdict and the file stay.
+function showMap(view) {
+  try {
+    drawMap(view);
+  } catch (e) {
+    stopMap();
+    byId('map').replaceChildren(make('p', 'problem', 'The map could not be drawn. ' + (e && e.message ? e.message : e)));
+  }
+}
+
 function showView(view) {
-  // The pack that was on screen, loaded again or with another realm, keeps what was picked, if that is still there.
-  var again = state.map && state.map.pack === state.pack ? state.picked : '';
+  // The pack that was on screen, loaded again or with another realm, keeps what was picked, if that is still there,
+  // and the frames that were open. Another pack starts with every top-level frame closed.
+  var before = state.map && state.map.pack === state.pack ? state.view : null;
+  var again = before ? state.picked : '';
+  state.closed = new Set(YggPick.closedIn(view, before, Array.from(state.closed)));
   state.view = view;
   if (state.pack === NAMED) state.named = view.pack;
   // A pack whose pack.yaml does not load has no name of its own: the bar then shows the name it was opened by.
@@ -1006,13 +1194,7 @@ function showView(view) {
   }
   byId('fields').hidden = false;
   delete mainArea().dataset.map;
-  // A fault in the drawing is the page's own, not the document's: #map says so, and the verdict and the file stay.
-  try {
-    drawMap(view);
-  } catch (e) {
-    stopMap();
-    byId('map').replaceChildren(make('p', 'problem', 'The map could not be drawn. ' + (e && e.message ? e.message : e)));
-  }
+  showMap(view);
   if (state.map && again) pick(again);
 }
 
@@ -1106,10 +1288,13 @@ function listen() {
   byId('zoom-out').addEventListener('click', function () { zoomBy(1 / ZOOM_STEP); });
   byId('zoom-in').addEventListener('click', function () { zoomBy(ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
-  // A box that the keyboard gives the focus is brought into the map's area whole, with its outline.
+  byId('level-overview').addEventListener('click', function () { showLevel(true); });
+  byId('level-details').addEventListener('click', function () { showLevel(false); });
+  // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
+  // button that closes a frame. A box the page itself gave the focus stays where it is.
   byId('map').addEventListener('focusin', function (event) {
-    var box = event.target.closest('.node');
-    if (box && box.matches(':focus-visible')) bring(box, byId('map'), FOCUS_ROOM);
+    var box = event.target.closest('.node, .closer');
+    if (box && !placing && box.matches(':focus-visible')) bring(box, byId('map'), FOCUS_ROOM);
   });
   // A click on the ground of the map, and Escape in the map, the fields or the verdict, pick nothing.
   byId('map').addEventListener('click', function () { pick(''); });
@@ -1136,8 +1321,11 @@ function showStore(store) {
 // then starts on the list of packs. The list is also open when the named pack gives no view, and when the packs
 // could not be listed, since the list is where the page says so.
 async function start() {
+  var levels = YggPick.levelWords();
   listen();
   byId('mode').querySelectorAll('input').forEach(function (input) { input.checked = input.value === savedMode(); });
+  byId('level-overview').setAttribute('aria-label', levels.overview);
+  byId('level-details').setAttribute('aria-label', levels.details);
   var asked = [askStore(), askView(NAMED, '')];
   var store = await asked[0];
   var first = await asked[1];

@@ -408,6 +408,11 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
                         is under it, in --text.
    A foreach, a fanout  a dashed frame around its body, with its id, its kind and what it repeats over in a caption.
    A loop               a solid frame around its implementer, its checks and its reviewers, with its id in a caption.
+   A closed frame       a loop, a foreach or a fanout of the top level drawn as one box: two boxes, one behind the
+                        other, which says there is more inside, with the edge of its frame (dashed for a foreach and a
+                        fanout), a square with a plus, its id, and under it its kind and what it holds.
+   The button that      a square with a minus at the start of the caption of an open frame of the top level, where the
+   closes a frame       plus of the closed frame was. The sign is in --text, as a control's words are.
    An arrow             a line in --muted with a head. A way back (back_to, reruns) is dashed. One the contract
                         implies is dotted, and its words say "(implied)". The words name the kind, and on the arrow
                         from a loop's reviewers back to its implementer they give the attempts.
@@ -422,16 +427,18 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 
    An edge keeps its width at every scale (vector-effect), so a map zoomed far out to fit still shows its boxes. */
 
-.map-tools { display: flex; flex: none; gap: 4px; align-items: center; justify-content: flex-end; padding: 8px 16px 0; }
+.map-tools { display: flex; flex: none; gap: 16px; align-items: center; justify-content: flex-end; padding: 8px 16px 0; }
+.levels, .zoom { display: flex; gap: 4px; align-items: center; }
 .map-tools .caption { margin-right: 8px; font-variant-numeric: tabular-nums; }
 .map-svg { display: block; user-select: none; }
+.room { display: block; } /* empty, of no height: the room to keep a frame that closed where it was (page.js, roomFor) */
 .name {
   fill: var(--text);
   --on: var(--bg);
   font-family: var(--font-mono);
   font-size: var(--size-mono);
 }
-.agent .name, .frame .name { font-weight: var(--weight-ui-strong); }
+.agent .name, .frame .name, .closed .name { font-weight: var(--weight-ui-strong); }
 .word {
   fill: var(--text);
   --on: var(--bg);
@@ -450,8 +457,9 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .agent .shape { stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; }
 .step .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; }
 .gate .shape { fill: var(--accent); --as: shape; --on: var(--bg); }
-.frame .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
+.frame .shape, .closed .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
 .dashed .shape { stroke-dasharray: 6 4; }
+.fold { fill: none; stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .arrow {
   fill: none;
   stroke: var(--muted);
@@ -463,13 +471,21 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .arrow.implied { stroke-dasharray: 2 4; }
 .head { fill: var(--muted); --as: shape; --on: var(--bg); }
 .arrows, .labels { pointer-events: none; }
-.node { cursor: pointer; }
+.node, .closer { cursor: pointer; }
 /* The outline of the focus goes around the shape of a box, and not around a gate's id too. A box that a click gave
-   the focus has no outline: the browser's own would be drawn around the group. */
-.node:focus { outline-style: none; }
+   the focus has no outline: the browser's own would be drawn around the group. Of the two boxes of a closed frame
+   the one in front has the outline. The button that closes a frame has it inside the square that takes its press. */
+.node:focus, .closer:focus { outline-style: none; }
 .node:focus-visible .shape {
   outline: 2px solid var(--text);
   outline-offset: 4px;
+  --on: var(--bg);
+}
+.node:focus-visible .shape.back { outline-style: none; }
+.hit { fill: none; pointer-events: all; }
+.closer:focus-visible .hit {
+  outline: 2px solid var(--text);
+  outline-offset: -4px; /* clear of the sign inside it and of the frame's id after it */
   --on: var(--bg);
 }
 .node.picked .shape {
@@ -478,6 +494,7 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   stroke-width: 4px;
   stroke-dasharray: none;
 }
+.node.picked .shape.back { stroke-width: 1.5px; } /* of a closed frame, the box in front has the thick edge */
 
 /* The legend: a panel over the map's top left corner, in the area under the map's controls, which sit above it at the
    right, so it covers none of them. It is in the map's area, so it keeps inside it whether the file is open or not,
