@@ -111,6 +111,10 @@ func graphServing(t *testing.T, args ...string) (address string, stop func() (in
 		cancel()
 		select {
 		case code := <-exit:
+			// The writer is closed before the code is sent: the scanner ends, and lines closes, once it has read
+			// everything. Only then is printed read.
+			for range lines {
+			}
 			return code, printed.String() + errOut.String()
 		case <-time.After(30 * time.Second):
 			t.Fatal("ygg graph did not stop")
@@ -241,6 +245,39 @@ func TestTheStoreListsWhatDoctorChecks(t *testing.T) {
 			storeGood[p.Name] = true
 		} else {
 			storeBad[p.Name] = p.Error
+		}
+	}
+	// What each entry kind of the folder must come to, by name: a good pack; a problem whose text holds these words; or
+	// left out by both (not a pack, or, with realms.dir another folder, a pack with no graph in the store).
+	for name, want := range map[string]string{
+		"good-pack":     "good",
+		"broken-pack":   "problem:pack.yaml",
+		"renamed-pack":  "problem:holds the graph midgard-toy",
+		"a-link":        "problem:is a symlink",
+		"no-graph-pack": "doctor:the pack holds no graph",
+		"no-pack-yaml":  "out",
+		"a-plain-file":  "out",
+	} {
+		kind, words, _ := strings.Cut(want, ":")
+		_, doctorBad := problems[name]
+		_, storeIsBad := storeBad[name]
+		switch kind {
+		case "good":
+			if !good[name] || !storeGood[name] || doctorBad || storeIsBad {
+				t.Errorf("%s: want good in both", name)
+			}
+		case "problem":
+			if good[name] || storeGood[name] || !strings.Contains(problems[name], words) || !strings.Contains(storeBad[name], words) {
+				t.Errorf("%s: want a problem with %q in both: doctor %q, store %q", name, words, problems[name], storeBad[name])
+			}
+		case "doctor": // doctor's error; the store leaves it out
+			if !strings.Contains(problems[name], words) || storeGood[name] || storeIsBad {
+				t.Errorf("%s: want doctor's error %q and nothing in the store", name, words)
+			}
+		case "out":
+			if good[name] || storeGood[name] || doctorBad || storeIsBad {
+				t.Errorf("%s: want it left out by both", name)
+			}
 		}
 	}
 	if len(good) == 0 || len(storeGood) != len(good) {
