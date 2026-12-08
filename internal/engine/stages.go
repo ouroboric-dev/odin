@@ -256,7 +256,8 @@ func startTask(ctx context.Context, r *run.Run, nodes []schema.Node) error {
 }
 
 // setTask moves the task with the node id slug to status, if that moves it forward: todo to doing, and
-// todo or doing to done. A task that is already done, or blocked, stays as it is.
+// doing to done. A task that is already done, or blocked, stays as it is, and so does a task that is to do
+// when the walk leaves its nodes: it was taken up again (Retry) and has not been built yet.
 func setTask(r *run.Run, slug string, to schema.TaskStatus, event gungnir.EventName) error {
 	s := r.State
 	i := slices.IndexFunc(s.Features, func(f schema.FeatureRecord) bool { return f.Slug() == slug })
@@ -264,7 +265,7 @@ func setTask(r *run.Run, slug string, to schema.TaskStatus, event gungnir.EventN
 		return nil
 	}
 	from := s.Features[i].Status
-	forward := (to == schema.TaskDoing && from == schema.TaskTodo) || (to == schema.TaskDone && (from == schema.TaskTodo || from == schema.TaskDoing))
+	forward := (to == schema.TaskDoing && from == schema.TaskTodo) || (to == schema.TaskDone && from == schema.TaskDoing)
 	if !forward {
 		return nil
 	}
@@ -288,7 +289,8 @@ func blocksTasks(r *run.Run, n schema.Node) bool {
 // back to its main as it was when the task started, with what the task did kept on a ref for the
 // operator, and Position moves past the task's nodes. A merge of the task that landed is taken off main
 // too, so no later task builds on work a gate refused. The tasks that depend on it are blocked when the
-// walk reaches them (skipBlocked).
+// walk reaches them (skipBlocked). A task given up again after a retry keeps the work of each time on a ref of
+// its own (blockedRef).
 func blockTask(ctx context.Context, r *run.Run, nodes []schema.Node, n schema.Node, why string) error {
 	s := r.State
 	if rec, ok := s.Leaves[n.Repo]; ok && n.Repo != "" {
@@ -296,7 +298,10 @@ func blockTask(ctx context.Context, r *run.Run, nodes []schema.Node, n schema.No
 		if err != nil {
 			return err
 		}
-		ref := "refs/ygg/" + s.ID + "/blocked/" + n.Task
+		ref, err := blockedRef(ctx, l, s.ID, n.Task)
+		if err != nil {
+			return err
+		}
 		if _, err := l.Git(ctx, "update-ref", ref, rec.Checkpoint); err != nil {
 			return err
 		}
@@ -378,7 +383,7 @@ func skipBlocked(r *run.Run, nodes []schema.Node) (bool, error) {
 			if dep < 0 {
 				return moved, nil
 			}
-			if err := markBlocked(r, slug, fmt.Sprintf("it depends on %s, which is blocked", s.Features[dep].ID)); err != nil {
+			if err := markBlocked(r, slug, dependsWhy(s.Features[dep].ID)); err != nil {
 				return moved, err
 			}
 		}
@@ -392,3 +397,6 @@ func skipBlocked(r *run.Run, nodes []schema.Node) (bool, error) {
 	}
 	return false, nil
 }
+
+// dependsWhy is why a task is blocked without having started: a task it depends on is blocked.
+func dependsWhy(id string) string { return fmt.Sprintf("it depends on %s, which is blocked", id) }
