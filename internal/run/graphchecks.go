@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -12,11 +13,13 @@ import (
 // GraphChecks are the checks of Prepare that need the graph pack, factory.yaml and the skills library, and
 // nothing of a project (graph editor spec §3.4). pack is realm.Load's; cfgPath is for the messages.
 //
-// They are, in Prepare's order: for every agent, loop and reviewer, that the graph pack holds its prompt file and
-// factory.yaml defines its role; a grade node's need of the sandbox section; checkEarlierUI; checkPublish; and
-// that the libraries hold every skill the graph names. A node of the realm "leaf" takes its prompt from the realm
-// of the task's leaf, so no file is looked for here: RealmChecks holds it to a realm. What Prepare checks beyond
-// these needs a project or a run, the making of an agent from its role (agents.New) included.
+// They are, in Prepare's order: for every node, that it names a repo when it works in one, and, for an agent, a
+// loop and each reviewer, that the graph pack holds its prompt file and factory.yaml defines its role; a grade
+// node's need of the sandbox section; checkEarlierUI; checkPublish; and that the libraries hold every skill the
+// graph names. A node of the realm "leaf" takes its prompt from the realm of the task's leaf, so no file is
+// looked for here: RealmChecks holds it to a realm. What Prepare checks beyond these needs a project or a run:
+// that the repo a node names is one of the project's, and the making of an agent from its role (agents.New),
+// among others.
 func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *schema.Graph) error {
 	graphPath := filepath.Join(pack.Dir, pack.Pack.Graph)
 	// sessions checks the sessions of n, an agent or a loop: its own, then its reviewers', each named by key.
@@ -49,12 +52,15 @@ func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *sche
 				return err
 			}
 		case schema.KindForeach, schema.KindFanout:
-			for _, b := range n.Body { // as checkBody names a reviewer of the body: by the outer node too
-				if err := sessions(b, func(rv schema.Reviewer) string { return n.ID + "-" + b.ID + "-" + rv.ID }); err != nil {
+			for _, b := range n.Body {
+				if err := sessions(b, func(rv schema.Reviewer) string { return bodySessionKey(n, b, rv) }); err != nil {
 					return err
 				}
 			}
 		default:
+			if err := checkRepoNamed(graphPath, n); err != nil {
+				return err
+			}
 			if err := sessions(n, n.SessionKey); err != nil {
 				return err
 			}
@@ -75,20 +81,42 @@ func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *sche
 }
 
 // RealmChecks holds a graph to one realm, as a run holds it to the realms of its leaves: CheckRealmPrompts, and
-// that the realm defines every check a node with realm: leaf names.
+// that the realm offers a leaf recipe when a node takes its realm from the leaf.
 func RealmChecks(g *schema.Graph, rl *realm.Realm) error {
 	if err := CheckRealmPrompts(g, []*realm.Realm{rl}); err != nil {
 		return err
 	}
-	for _, n := range g.All() {
-		if n.RealmFrom != schema.RealmLeaf {
-			continue
-		}
-		if err := checkDefined(n, rl); err != nil {
-			return err
-		}
+	// A run asks the realm of a task's leaf for its recipe when the plan expands (plan.Expand), one task at a
+	// time; here the realm is asked once, for every leaf the graph could give it.
+	if slices.ContainsFunc(g.All(), func(n schema.Node) bool { return n.RealmFrom == schema.RealmLeaf }) {
+		return realmRecipe(rl).CanProvide("the leaves of this graph")
 	}
 	return nil
+}
+
+// worksInRepo reports whether node n does its work in a repo of the project, which it must then name. A grade,
+// gate, publish, tasks or init node works in the project, not in a leaf; a foreach or a fanout works through its
+// body, in the leaves of its tasks or in scratch workspaces; and a scratch agent works in a workspace of its own.
+func worksInRepo(n schema.Node) bool {
+	switch n.Kind {
+	case schema.KindGrade, schema.KindGate, schema.KindPublish, schema.KindTasks, schema.KindInit, schema.KindForeach, schema.KindFanout:
+		return false
+	}
+	return n.Kind != schema.KindAgent || !n.Scratch
+}
+
+// checkRepoNamed refuses a node that works in a repo of the project and names none.
+func checkRepoNamed(graphPath string, n schema.Node) error {
+	if worksInRepo(n) && n.Repo == "" {
+		return fmt.Errorf("%s: node %s names no repo; every node that does work runs in a repo of the project", graphPath, n.ID)
+	}
+	return nil
+}
+
+// bodySessionKey names the session of reviewer rv of loop, a node of the body of fe, in a refusal: the body is
+// not expanded yet, so the name starts with the foreach node's id where a task's id will be.
+func bodySessionKey(fe, loop schema.Node, rv schema.Reviewer) string {
+	return fe.ID + "-" + loop.ID + "-" + rv.ID
 }
 
 // checkGrade refuses a grade node when factory.yaml has a grader and no sandbox section. Grading runs the hidden
@@ -114,17 +142,6 @@ func checkPrompt(graphPath, node string, pack *realm.Realm, prompt string) error
 func checkRole(graphPath, node, role string, cfg *schema.Factory, cfgPath string) error {
 	if _, ok := cfg.Roles[role]; !ok {
 		return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, node, role, cfgPath)
-	}
-	return nil
-}
-
-// checkDefined refuses a check that node n names and the realm rl doesn't define. The caller that knows the
-// graph's path puts it before the words.
-func checkDefined(n schema.Node, rl *realm.Realm) error {
-	for _, c := range n.Checks {
-		if _, ok := rl.Pack.Checks[c]; !ok {
-			return fmt.Errorf("node %s runs check %s, which the realm %s doesn't define", n.ID, c, rl.Name)
-		}
 	}
 	return nil
 }

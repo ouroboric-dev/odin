@@ -100,6 +100,19 @@ func TestGraphChecksSameWords(t *testing.T) {
 			leaves: []string{"repos/app"},
 			says:   "node score grades the run with the grader of",
 		},
+		"a missing prompt file of a reviewer of a task's loop": {
+			pack: leadPack(t, func(g string) string {
+				return strings.Replace(g, "input: [task, rejection, refusal, open_findings, check_results], output: ygg.implement/v1 }",
+					"input: [task, rejection, refusal, open_findings, check_results], output: ygg.implement/v1, reviewers: [ { id: quality, role: planner, prompt: prompts/nope.md, input: [change, open_findings, check_results, rejection], output: ygg.review/v1 } ] }", 1)
+			}),
+			cfg:  writeConfig(t, t.TempDir(), scriptedRoles+fullCaps),
+			says: "node tasks-implement-quality: stat ",
+		},
+		"a node that names no repo": {
+			pack: leadPack(t, func(g string) string { return g + "  - { id: stray, kind: exec, run: [echo] }\n" }),
+			cfg:  writeConfig(t, t.TempDir(), scriptedRoles+fullCaps),
+			says: "node stray names no repo",
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -137,29 +150,37 @@ func TestGraphChecksLeafRealmPrompt(t *testing.T) {
 	}
 }
 
-// A check that a node of realm leaf names is the realm's to define: the words are checkNode's, less the graph's
-// path, which RealmChecks is not given.
-func TestRealmChecksUndefinedCheck(t *testing.T) {
+// A graph whose task shape takes its realm from the leaf needs a realm that offers a leaf recipe: a run refuses
+// any other when the plan expands (plan.Expand), so the verdict refuses it for the whole graph.
+func TestRealmChecksNoLeafRecipe(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs("../../testdata/realms/helheim-toy")
+	bare, err := realm.Load(toy(t)) // a pack with checks and leaves of its own, and no leaf recipe
 	if err != nil {
 		t.Fatal(err)
 	}
-	rl, err := realm.Load(dir) // it defines the check unit, and no other
+	if bare.Pack.Leaf != nil {
+		t.Fatalf("the toy pack has a leaf recipe: %+v", bare.Pack.Leaf)
+	}
+	lead, err := schema.LoadGraph(filepath.Join(leadPack(t, nil), "graph.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	land := schema.Node{ID: "land", Kind: schema.KindMerge, RealmFrom: schema.RealmLeaf, Checks: []string{"unit"}}
-	graph := func() *schema.Graph {
-		return &schema.Graph{Nodes: []schema.Node{{ID: "tasks", Kind: schema.KindForeach, Over: "tasks", Body: []schema.Node{land}}}}
-	}
-	if err := RealmChecks(graph(), rl); err != nil {
-		t.Errorf("RealmChecks() = %v, want none: the realm defines unit", err)
-	}
-	land.Checks = []string{"unit", "lint"}
-	want := "node land runs check lint, which the realm helheim-toy doesn't define"
-	if err := RealmChecks(graph(), rl); err == nil || err.Error() != want {
+	want := "the realm toy offers no leaf recipe, so it can't provide the leaves of this graph"
+	if err := RealmChecks(lead, bare); err == nil || err.Error() != want {
 		t.Errorf("RealmChecks() = %v, want %q", err, want)
+	}
+	// The toy graph names its own repos and no node of it takes its realm from the leaf, so it asks the realm for
+	// no recipe.
+	own, err := schema.LoadGraph(filepath.Join(bare.Dir, bare.Pack.Graph))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RealmChecks(own, bare); err != nil {
+		t.Errorf("RealmChecks() = %v, want none: no node of the graph has realm: leaf", err)
+	}
+	// And the lead graph is accepted with a realm that offers a recipe.
+	if err := RealmChecks(lead, midgardToy(t, "Build the `task` you are given.\n")); err != nil {
+		t.Errorf("RealmChecks() = %v, want none: the realm offers a leaf recipe", err)
 	}
 }
 
@@ -172,8 +193,8 @@ func TestRealmChecksImplementerPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := CheckRealmPrompts(g, []*realm.Realm{rl})
-	if want == nil {
-		t.Fatal("CheckRealmPrompts() = nil, want a refusal: the loop does not declare brief")
+	if want == nil || !strings.Contains(want.Error(), "names the input brief, which loop implement does not declare") {
+		t.Fatalf("CheckRealmPrompts() = %v, want a refusal: the loop does not declare brief", want)
 	}
 	if err := RealmChecks(g, rl); err == nil || err.Error() != want.Error() {
 		t.Errorf("RealmChecks() = %v, want %q", err, want)
