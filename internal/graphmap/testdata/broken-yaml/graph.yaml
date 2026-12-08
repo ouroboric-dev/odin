@@ -1,0 +1,12 @@
+# Broken in one way: the list of input never closes, so the file is not YAML.
+name: broken-yaml
+version: 0.1.0
+schema: 2
+nodes:
+  - id: design
+    kind: agent
+    role: planner
+    prompt: prompts/design.md
+    scratch: true
+    input: [brief, date
+    output: ygg.design/v1

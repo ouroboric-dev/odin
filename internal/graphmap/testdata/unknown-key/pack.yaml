@@ -1,0 +1,5 @@
+# A graph pack whose graph.yaml gives a node a key the contract does not know, for the tests of the graph
+# editor's model.
+name: unknown-key
+version: 0.1.0
+graph: graph.yaml
