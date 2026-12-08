@@ -11,7 +11,7 @@
 //   #packs        the list of the store's packs, one button for each in #pack-list
 //   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
 //                 before them, in #levels, #level-overview and #level-details close and open every top-level frame
-//   #map          the map of the open pack: drawMap(view) fills it, and it scrolls both ways
+//   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
 //                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it
 //   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives
@@ -340,8 +340,10 @@ function forgetPrompt() {
 
 // openPrompt asks for the prompt a row of the fields opens and shows the answer in the side panel, which it opens:
 // the text, or the server's refusal. An answer that comes after a later prompt was asked for, or after a pack was
-// opened, is dropped.
+// opened, is dropped. While another pack is loading the fields are still of the pack that is being left, and they
+// open no prompt: to open a pack forgets the prompt, and the view that arrives would not forget this one.
 async function openPrompt(row) {
+  if (!state.map || state.map.pack !== state.pack) return;
   var asked = ++state.asked;
   var got = await askPrompt(state.pack, row.opens);
   if (asked !== state.asked) return;
@@ -883,13 +885,14 @@ function refit() {
 // buildMap makes the drawing of a layout, off the page: { pack, plan, svg, boxes, lines, labels, solid, taken,
 // bounds, scale }. boxes is the Map from the id of a box to its element; solid is what a label may not sit on. The
 // boxes are drawn in the view's order, which the Tab key then follows. An open frame of the top level has, right
-// after it, the button that closes it.
-function buildMap(view, plan) {
-  var map = { pack: state.pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
+// after it, the button that closes it. pack is the pack the view is of, as it was asked for: the caller gives it, and
+// it is not read from state.pack, which names another pack from the moment a person opens one until its view arrives.
+function buildMap(view, plan, pack) {
+  var map = { pack: pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
     solid: [], taken: [], bounds: null, scale: 1 };
   var arrows = draw('g', 'arrows'), nodes = draw('g'), labels = draw('g', 'labels');
   var full = new Set(plan.boxes.map(function (box) { return box.parent; })); // the boxes that hold a box
-  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || state.pack));
+  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || pack));
   arrows.setAttribute('aria-hidden', 'true'); // the fields of a node say what its arrows say
   labels.setAttribute('aria-hidden', 'true');
   YggPick.order(plan.boxes, state.index).forEach(function (box) {
@@ -914,10 +917,10 @@ function stopMap() {
 }
 
 // drawMap draws the map of a view in #map, from YggLayout.layout(view, closed), with the frames of state.closed drawn
-// closed. A new map starts at its own size, at its top left, and is never fitted by itself; the map of the pack that
-// was on screen keeps its scale and its place.
-function drawMap(view) {
-  var area = byId('map'), old = state.map && state.map.pack === state.pack ? state.map : null;
+// closed. pack is the pack the view is of. A new map starts at its own size, at its top left, and is never fitted by
+// itself; the map of the pack that was on screen keeps its scale and its place.
+function drawMap(view, pack) {
+  var area = byId('map'), old = state.map && state.map.pack === pack ? state.map : null;
   var kept = old ? { scale: old.scale, left: area.scrollLeft, top: area.scrollTop } : null;
   var plan = YggLayout.layout(view, Array.from(state.closed));
   stopMap();
@@ -926,7 +929,7 @@ function drawMap(view) {
     area.replaceChildren(make('p', 'hint', NOTHING_TO_DRAW));
     return;
   }
-  var map = buildMap(view, plan);
+  var map = buildMap(view, plan, pack);
   byId('map-tools').hidden = false;
   byId('levels').hidden = YggPick.frames(view).length === 0; // with no frame to open or close, the two do nothing
   area.replaceChildren(map.svg);
@@ -1101,10 +1104,13 @@ function roomFor(left) {
 }
 
 // redraw draws the view on screen again, with the frames as state.closed has them, and outlines what is picked. With
-// the id of a frame it then moves the map so that the frame's left edge is where it was on the screen.
+// the id of a frame it then moves the map so that the frame's left edge is where it was on the screen. The map is of
+// the pack the map before it was of: while another pack is loading, the view on screen is still the one of the pack
+// that is being left.
 function redraw(frame) {
+  if (!state.map) return;
   var area = byId('map'), was = frame ? edgeOf(frame) : null;
-  showMap(state.view);
+  showMap(state.view, state.map.pack);
   var now = frame ? edgeOf(frame) : null, boxes = state.map ? state.map.boxes : new Map();
   if (boxes.has(state.picked)) boxes.get(state.picked).classList.add('picked');
   if (was === null || now === null) return;
@@ -1161,11 +1167,11 @@ function noMap(why) {
 
 // ---- What the page shows: a view, a pack that gives none, or no pack
 
-// showMap draws the map of a view. A fault in the drawing is the page's own, not the document's: #map says so, and
-// the verdict and the file stay.
-function showMap(view) {
+// showMap draws the map of a view of a pack. A fault in the drawing is the page's own, not the document's: #map says
+// so, and the verdict and the file stay.
+function showMap(view, pack) {
   try {
-    drawMap(view);
+    drawMap(view, pack);
   } catch (e) {
     stopMap();
     byId('map').replaceChildren(make('p', 'problem', 'The map could not be drawn. ' + (e && e.message ? e.message : e)));
@@ -1194,7 +1200,7 @@ function showView(view) {
   }
   byId('fields').hidden = false;
   delete mainArea().dataset.map;
-  showMap(view);
+  showMap(view, state.pack); // the one place that draws for the pack that was asked for
   if (state.map && again) pick(again);
 }
 

@@ -504,9 +504,9 @@ func TestPageWritesTextOnly(t *testing.T) {
 	})
 }
 
-// The frame gives the next task what it fills, drawMap(view) and pick(id) in page.js and the four areas, and gives a
-// person who does not see the page, or does not use a mouse, the same page: the landmarks, a name for every control,
-// the state of the file toggle, and the verdict said when it changes.
+// The frame gives the next task what it fills, drawMap(view, pack) and pick(id) in page.js and the four areas, and
+// gives a person who does not see the page, or does not use a mouse, the same page: the landmarks, a name for every
+// control, the state of the file toggle, and the verdict said when it changes.
 func TestPageHasItsAreas(t *testing.T) {
 	tags, err := scanHTML(pageHTML(t))
 	if err != nil {
@@ -562,7 +562,7 @@ func TestPageHasItsAreas(t *testing.T) {
 	if !strings.Contains(js, "byId('map-start')") || !strings.Contains(js, ".namespaceURI") {
 		t.Error("page.js does not take the map's start, and the space of its elements, from #map-start")
 	}
-	for _, fn := range []string{"function drawMap(view)", "function pick(id)"} {
+	for _, fn := range []string{"function drawMap(view, pack)", "function pick(id)"} {
 		if !strings.Contains(js, fn) {
 			t.Errorf("page.js has no %s", fn)
 		}
@@ -701,6 +701,9 @@ func lookupFaults(js string) []string {
 func jsFunc(js, head string) (string, bool) {
 	_, rest, ok := strings.Cut("\n"+js, "\nfunction "+head+" {")
 	if !ok {
+		_, rest, ok = strings.Cut("\n"+js, "\nasync function "+head+" {")
+	}
+	if !ok {
 		return "", false
 	}
 	body, _, ok := strings.Cut(rest, "\n}")
@@ -724,16 +727,146 @@ func startFaults(js string) []string {
 			}
 		}
 	}
-	body, ok := jsFunc(js, "drawMap(view)")
+	body, ok := jsFunc(js, "drawMap(view, pack)")
 	if !ok {
-		faults = append(faults, "no function drawMap(view)")
+		faults = append(faults, "no function drawMap(view, pack)")
 	}
 	for _, fits := range []string{"fitScale(", "fitToArea("} {
 		if strings.Contains(body, fits) {
-			faults = append(faults, "drawMap(view) fits a view by itself: "+fits)
+			faults = append(faults, "drawMap(view, pack) fits a view by itself: "+fits)
 		}
 	}
 	return faults
+}
+
+// packFaults says where a map could carry the name of a pack its view is not of. A person who opens another pack sets
+// state.pack before the view arrives, and until then the map of the pack before is on screen and in use: a press on a
+// frame, on the button that closes one, on Overview or on Details draws it again. Three decisions compare map.pack
+// with state.pack: the scale and the place a view keeps, the pick it keeps, and the frames it keeps open. So what
+// builds or draws a map is given the pack and does not read state.pack; redraw gives the pack of the map it draws
+// again; and showView alone, which holds the view that was asked for, draws for state.pack. The fields of the pack
+// that is being left ask for no prompt: the answer would be of the new pack's name and the old pack's node, and
+// nothing would forget it when the view lands.
+func packFaults(js string) []string {
+	var faults []string
+	given := []string{"buildMap(view, plan, pack)", "drawMap(view, pack)", "showMap(view, pack)", "redraw(frame)"}
+	holds := map[string]string{
+		"buildMap(view, plan, pack)": "pack: pack",
+		"drawMap(view, pack)":        "buildMap(view, plan, pack)",
+		"showMap(view, pack)":        "drawMap(view, pack)",
+		"redraw(frame)":              "showMap(state.view, state.map.pack)",
+		"showView(view)":             "showMap(view, state.pack)",
+	}
+	for _, head := range append(given, "showView(view)") {
+		body, ok := jsFunc(js, head)
+		if !ok {
+			faults = append(faults, "no function "+head)
+			continue
+		}
+		if head != "showView(view)" && strings.Contains(body, "state.pack") {
+			faults = append(faults, head+" reads state.pack: a map has the pack of the view it is built from, which its caller gives")
+		}
+		if !strings.Contains(body, holds[head]) {
+			faults = append(faults, fmt.Sprintf("%s does not hold %s: the pack of a map is passed on, from showView or from the map drawn again", head, holds[head]))
+		}
+	}
+	// No other place draws a map, and so none draws one for another pack than these.
+	calls := map[string][]string{
+		"showMap(":  {"showMap(view, state.pack)", "showMap(state.view, state.map.pack)"},
+		"drawMap(":  {"drawMap(view, pack)"},
+		"buildMap(": {"buildMap(view, plan, pack)"},
+	}
+	for _, name := range []string{"showMap(", "drawMap(", "buildMap("} {
+		for _, line := range strings.Split(js, "\n") {
+			code := strings.TrimSpace(line)
+			if !strings.Contains(code, name) || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "function ") {
+				continue
+			}
+			known := false
+			for _, call := range calls[name] {
+				known = known || strings.Contains(code, call)
+			}
+			if !known {
+				faults = append(faults, fmt.Sprintf("a map is drawn by %q, want one of %q", code, calls[name]))
+			}
+		}
+	}
+	if n := strings.Count(js, "showMap(view, state.pack)"); n > 1 {
+		faults = append(faults, fmt.Sprintf("%d places draw a map for state.pack, want showView alone", n))
+	}
+	body, ok := jsFunc(js, "openPrompt(row)")
+	if !ok {
+		return append(faults, "no function openPrompt(row)")
+	}
+	left, asks := strings.Index(body, "state.map.pack !== state.pack"), strings.Index(body, "askPrompt(")
+	if left < 0 || asks < 0 || left > asks {
+		faults = append(faults, "openPrompt(row) asks for a prompt of the fields of a pack that is being left: it does not first compare state.map.pack with state.pack")
+	}
+	return faults
+}
+
+// A map keeps the pack of the view it was built from, whoever builds it, and the fields of a pack that is being left
+// open no prompt.
+func TestPageMapKeepsItsPack(t *testing.T) {
+	for _, f := range packFaults(string(read(t, "page.js"))) {
+		t.Error("page.js: " + f)
+	}
+	const good = `function buildMap(view, plan, pack) {
+  var map = { pack: pack, plan: plan };
+  return map;
+}
+// drawMap draws a map; redraw calls showMap(state.view) no more.
+function drawMap(view, pack) {
+  var old = state.map && state.map.pack === pack ? state.map : null;
+  state.map = buildMap(view, plan, pack);
+}
+function showMap(view, pack) {
+  drawMap(view, pack);
+}
+function redraw(frame) {
+  if (!state.map) return;
+  showMap(state.view, state.map.pack);
+}
+function showView(view) {
+  var before = state.map && state.map.pack === state.pack ? state.view : null;
+  showMap(view, state.pack);
+}
+async function openPrompt(row) {
+  if (!state.map || state.map.pack !== state.pack) return;
+  var got = await askPrompt(state.pack, row.opens);
+}
+`
+	t.Run("accepts a map that is given its pack", func(t *testing.T) { expectFaults(t, packFaults(good)) })
+	for name, c := range map[string]struct {
+		from, to string
+		want     []string
+	}{
+		"refuses a map stamped with the open pack": {"function buildMap(view, plan, pack) {\n  var map = { pack: pack,", "function buildMap(view, plan, pack) {\n  var map = { pack: state.pack,",
+			[]string{"buildMap(view, plan, pack) reads state.pack", "buildMap(view, plan, pack) does not hold pack: pack"}},
+		"refuses a map that takes no pack": {"function buildMap(view, plan, pack) {", "function buildMap(view, plan) {",
+			[]string{"no function buildMap(view, plan, pack)"}},
+		"refuses a drawing that compares with the open pack": {"state.map.pack === pack ?", "state.map.pack === state.pack ?",
+			[]string{"drawMap(view, pack) reads state.pack"}},
+		"refuses a map drawn again for the open pack": {"showMap(state.view, state.map.pack);", "showMap(state.view, state.pack);",
+			[]string{"redraw(frame) reads state.pack", "redraw(frame) does not hold showMap(state.view, state.map.pack)", "a map is drawn by \"showMap(state.view, state.pack);\""}},
+		"refuses a map drawn again with no pack": {"showMap(state.view, state.map.pack);", "showMap(state.view);",
+			[]string{"redraw(frame) does not hold showMap(state.view, state.map.pack)", "a map is drawn by \"showMap(state.view);\""}},
+		"refuses a second place that draws for the open pack": {"function redraw(frame) {", "function zoomBy(by) {\n  showMap(view, state.pack);\n}\nfunction redraw(frame) {",
+			[]string{"2 places draw a map for state.pack"}},
+		"refuses a place that draws a map past showMap": {"function redraw(frame) {", "function zoomBy(by) {\n  drawMap(state.view, state.pack);\n}\nfunction redraw(frame) {",
+			[]string{"a map is drawn by \"drawMap(state.view, state.pack);\""}},
+		"refuses a prompt asked for from a pack that is being left": {"  if (!state.map || state.map.pack !== state.pack) return;\n", "",
+			[]string{"openPrompt(row) asks for a prompt of the fields of a pack that is being left"}},
+		"refuses a prompt that is asked for first": {"  if (!state.map || state.map.pack !== state.pack) return;\n  var got = await askPrompt(state.pack, row.opens);\n", "  var got = await askPrompt(state.pack, row.opens);\n  if (!state.map || state.map.pack !== state.pack) return;\n",
+			[]string{"openPrompt(row) asks for a prompt of the fields of a pack that is being left"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(good, c.from) {
+				t.Fatalf("the script of the test does not hold %q", c.from)
+			}
+			expectFaults(t, packFaults(strings.Replace(good, c.from, c.to, 1)), c.want...)
+		})
+	}
 }
 
 // The map is drawn from the layout (spec §3.6), and what a pack names never becomes the id of an element or a part of
@@ -758,18 +891,18 @@ func TestPageDrawsTheMap(t *testing.T) {
 	}
 	const steady = "function mark(id) {\n  return state.index.get(id);\n}\nfunction reveal() {\n  var first = byId('lines').querySelector('.picked');\n}\n"
 	for name, c := range map[string]struct{ js, want string }{
-		"refuses a pick that opens the file": {steady + "function pick(id) {\n  if (!mark(id)) return;\n  openFile();\n  reveal();\n}\nfunction drawMap(view) {\n  setScale(map, 1);\n}\n",
+		"refuses a pick that opens the file": {steady + "function pick(id) {\n  if (!mark(id)) return;\n  openFile();\n  reveal();\n}\nfunction drawMap(view, pack) {\n  setScale(map, 1);\n}\n",
 			"pick(id) opens a panel: openFile("},
-		"refuses a reveal that shows a panel": {"function mark(id) {\n}\nfunction reveal() {\n  byId('file').hidden = false;\n}\nfunction pick(id) {\n}\nfunction drawMap(view) {\n}\n",
+		"refuses a reveal that shows a panel": {"function mark(id) {\n}\nfunction reveal() {\n  byId('file').hidden = false;\n}\nfunction pick(id) {\n}\nfunction drawMap(view, pack) {\n}\n",
 			"reveal() opens a panel: .hidden = false"},
-		"refuses a view that starts fitted": {steady + "function pick(id) {\n  if (mark(id)) reveal();\n}\nfunction drawMap(view) {\n  setScale(map, wide ? fitScale(map) : 1);\n}\n",
-			"drawMap(view) fits a view by itself: fitScale("},
-		"refuses a script with no pick": {steady + "function drawMap(view) {\n}\n", "no function pick(id)"},
+		"refuses a view that starts fitted": {steady + "function pick(id) {\n  if (mark(id)) reveal();\n}\nfunction drawMap(view, pack) {\n  setScale(map, wide ? fitScale(map) : 1);\n}\n",
+			"drawMap(view, pack) fits a view by itself: fitScale("},
+		"refuses a script with no pick": {steady + "function drawMap(view, pack) {\n}\n", "no function pick(id)"},
 	} {
 		t.Run(name, func(t *testing.T) { expectFaults(t, startFaults(c.js), c.want) })
 	}
 	t.Run("accepts a pick that marks and a view at its own size", func(t *testing.T) {
-		expectFaults(t, startFaults(steady+"function pick(id) {\n  if (mark(id)) reveal();\n}\nfunction drawMap(view) {\n  setScale(map, kept ? kept.scale : 1);\n}\nfunction fitToArea() {\n  setScale(state.map, fitScale(state.map));\n}\n"))
+		expectFaults(t, startFaults(steady+"function pick(id) {\n  if (mark(id)) reveal();\n}\nfunction drawMap(view, pack) {\n  setScale(map, kept ? kept.scale : 1);\n}\nfunction fitToArea() {\n  setScale(state.map, fitScale(state.map));\n}\n"))
 	})
 
 	for name, c := range map[string]struct{ js, want string }{
