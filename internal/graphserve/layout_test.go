@@ -119,6 +119,20 @@ func TestRefusedViewHoldsNoNode(t *testing.T) {
 	}
 }
 
+// gate-after-reviewer.json holds two refs that join one pair of nodes: the reruns Gungnir gives a gate right after
+// a reviewer, and the gate's deviation_from.
+func TestGateAfterReviewerViewHoldsTwoRefsOfOnePair(t *testing.T) {
+	v := readView(t, "gate-after-reviewer.json")
+	for _, want := range []schema.GraphViewRef{
+		{From: "spec-gate", To: "conformance", Kind: "reruns", Implied: true},
+		{From: "spec-gate", To: "conformance", Kind: "deviation_from"},
+	} {
+		if !slices.Contains(v.Refs, want) {
+			t.Errorf("no ref %+v", want)
+		}
+	}
+}
+
 func nodeOrSkip(t *testing.T) string {
 	t.Helper()
 	node, err := exec.LookPath("node")

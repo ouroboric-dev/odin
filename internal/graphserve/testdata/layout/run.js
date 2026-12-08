@@ -4,6 +4,12 @@
 // when there is one; with none it prints one line that starts with "ok".
 //
 //   node run.js LAYOUT.JS VIEW.JSON
+//
+// Of the rules layout.js states, it does not hold these: the size of a plain box; which of the straight arrow,
+// the elbow and the way around an arrow between two boxes takes, but that the first to the box right above is
+// straight and that no two take one path; where on a side an arrow meets a box that is no gate; that an arrow
+// over the top takes the lowest free lane, and how far apart the lanes are above the first; how far above a
+// loop's three boxes its findings arrow runs, but that it stays inside the loop's frame; the order of the arrows.
 "use strict";
 
 const fs = require("fs");
@@ -226,16 +232,19 @@ function name(a) {
   return a.kind + " " + a.from + " -> " + a.to + (a.implied ? " (implied)" : "");
 }
 
-// One arrow for each ref of a kind that is drawn, when both its ends have a box, and one of findings for each loop.
+// One arrow for each ref of a kind that is drawn, when its two ends are two boxes, and one of findings for each
+// loop. No arrow goes from a box to itself.
 function checkArrowList(view, want, result, byId) {
   const asked = new Map();
   const ask = (a) => asked.set(name(a), (asked.get(name(a)) || 0) + 1);
   for (const r of view.refs) {
-    if (ARROWS.includes(r.kind) && byId.has(r.from) && byId.has(r.to)) ask({ from: r.from, to: r.to, kind: r.kind, implied: r.implied === true });
+    if (!ARROWS.includes(r.kind) || !byId.has(r.from) || !byId.has(r.to) || r.from === r.to) continue;
+    ask({ from: r.from, to: r.to, kind: r.kind, implied: r.implied === true });
   }
   for (const loop of want.loops) ask({ from: loop.id + "#reviewers", to: loop.id + "#implementer", kind: "findings", implied: false });
   for (const a of result.arrows) {
-    if (typeof a.implied !== "boolean") fail("arrow " + name(a) + ": implied is not true or false");
+    if (a.from === a.to) fail("arrow " + name(a) + " goes from a box to itself");
+    else if (typeof a.implied !== "boolean") fail("arrow " + name(a) + ": implied is not true or false");
     else if (!asked.get(name(a))) fail("arrow " + name(a) + " is of nothing in the view, or is there too often");
     else asked.set(name(a), asked.get(name(a)) - 1);
   }
@@ -291,9 +300,70 @@ function checkArrowPaths(result, byId) {
   }
 }
 
+// The runs of an arrow that have a length, each from its lower corner to its higher one.
+function runsOf(a) {
+  const runs = [];
+  for (let i = 1; i < a.points.length; i++) {
+    const p = a.points[i - 1];
+    const q = a.points[i];
+    if (p.x !== q.x || p.y !== q.y) runs.push({ x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), toX: Math.max(p.x, q.x), toY: Math.max(p.y, q.y) });
+  }
+  return runs;
+}
+
+// Two runs share a stretch when they lie on one line and have more than a point in common.
+function shareStretch(r, s) {
+  const level = r.y === r.toY && s.y === s.toY && r.y === s.y && r.x < s.toX && s.x < r.toX;
+  const upright = r.x === r.toX && s.x === s.toX && r.x === s.x && r.y < s.toY && s.y < r.toY;
+  return level || upright;
+}
+
+// ownRun says whether arrow a has a run that shares no stretch with any run of arrow b.
+function ownRun(a, b) {
+  return runsOf(a).some((r) => !runsOf(b).some((s) => shareStretch(r, s)));
+}
+
+// No two arrows have the same points. Of the arrows that join one pair of boxes, whichever way they point, every
+// two can both be seen: each has a run that shares no stretch with the other. The first of them, when one box is
+// right above the other at the same x, is one upright run.
+function checkPairs(result, byId) {
+  const paths = new Map();
+  const pairs = new Map();
+  for (const a of result.arrows) {
+    if (!Array.isArray(a.points) || !byId.has(a.from) || !byId.has(a.to)) continue; // said elsewhere
+    const path = JSON.stringify(a.points);
+    if (paths.has(path)) fail("arrows " + name(paths.get(path)) + " and " + name(a) + " have the same points");
+    else paths.set(path, a);
+    const pair = JSON.stringify([a.from, a.to].sort());
+    if (!pairs.has(pair)) pairs.set(pair, []);
+    pairs.get(pair).push(a);
+  }
+  for (const group of pairs.values()) {
+    const from = byId.get(group[0].from);
+    const to = byId.get(group[0].to);
+    const stacked = from.y + from.h <= to.y || to.y + to.h <= from.y;
+    if (stacked && from.x === to.x && group[0].points.length !== 2) fail("arrow " + name(group[0]) + " is not one upright run");
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        if (!ownRun(group[i], group[j]) || !ownRun(group[j], group[i])) fail("arrows " + name(group[i]) + " and " + name(group[j]) + " join one pair of boxes, and one has no run of its own");
+      }
+    }
+  }
+}
+
+// The findings arrow of a loop stays inside the loop's frame.
+function checkFindings(want, result, byId) {
+  for (const loop of want.loops) {
+    const frame = byId.get(loop.id);
+    const arrow = result.arrows.find((a) => a.kind === "findings" && a.from === loop.id + "#reviewers");
+    if (!frame || !arrow || !Array.isArray(arrow.points)) continue; // said elsewhere
+    const out = arrow.points.some((p) => p.x < frame.x || p.x > frame.x + frame.w || p.y < frame.y || p.y > frame.y + frame.h);
+    if (out) fail("arrow " + name(arrow) + " leaves the frame of " + loop.id);
+  }
+}
+
 // An arrow between two boxes of which neither is above the other goes over the top: it runs level a lane or more
-// above every box. No two arrows share a stretch of one line there. An arrow from a box to the box right above
-// it, at the same x, is one upright run.
+// above every box. No two arrows share a stretch of one line there.
 function checkLanes(result, byId) {
   const top = Math.min(...result.boxes.map((b) => b.y));
   const runs = [];
@@ -308,7 +378,6 @@ function checkLanes(result, byId) {
     }
     const stacked = from.y + from.h <= to.y || to.y + to.h <= from.y;
     if (!stacked && mine.length === 0) fail("arrow " + name(a) + " does not go over the top of the map");
-    if (stacked && from.x === to.x && pts.length !== 2) fail("arrow " + name(a) + " is not one upright run");
     runs.push(...mine);
   }
   for (let i = 0; i < runs.length; i++) {
@@ -390,6 +459,8 @@ function check(layout, view) {
   checkLoops(want, byId);
   checkArrowList(view, want, result, byId);
   checkArrowPaths(result, byId);
+  checkPairs(result, byId);
+  checkFindings(want, result, byId);
   checkLanes(result, byId);
   checkArea(result);
   probe(layout, view);

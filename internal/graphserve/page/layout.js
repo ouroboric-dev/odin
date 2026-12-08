@@ -29,27 +29,34 @@
 //
 // The arrows
 //
-// - One arrow for each ref of kind back_to, reruns, reviews, over or deviation_from whose two ends have a box,
+// - One arrow for each ref of kind back_to, reruns, reviews, over or deviation_from whose two ends are two boxes,
 //   in the view's order, with the ref's implied. Then one of kind findings for each loop, from <loop>#reviewers
 //   to <loop>#implementer.
-// - Every run of an arrow is level or upright. An arrow leaves a box and meets a box on its edge, and at the
-//   middle of a side unless it is the straight arrow below. A gate's diamond has its corners there.
+// - Every run of an arrow is level or upright. An arrow leaves a box and meets a box on its edge. On a gate that
+//   is the middle of a side, where the diamond has a corner.
+// - No two arrows take the same path. Two arrows that join the same two boxes, whichever way they point, each
+//   have a run of their own, so both can be seen.
 // - Straight: when one box is above the other and the middle of the narrower one is over the other, the arrow
 //   is one upright run between the two sides that face, through that middle. A reviews arrow is this one.
-// - An elbow: when one box is above the other and not over it, the arrow leaves the top or the bottom of its
-//   from box, goes to the height of the middle of its to box, and turns into that box's near side.
+// - An elbow: when one box is above the other and not over it, the arrow leaves the middle of the top or the
+//   bottom of its from box, goes to the height of the middle of its to box, and turns into that box's near side.
+// - Around: the straight arrow and the elbow are for the first arrow between two boxes. The next ones go around
+//   the right: out of the right side of the from box, up or down a line of their own, 8 further right for each
+//   arrow, the first 8 right of both boxes, and into the right side of the to box. The n-th of them leaves and
+//   meets a side 8 times n under its middle, and no lower than the corner; on a gate, at the middle. This is
+//   how a gate right after a reviewer shows both its deviation_from and the reruns it is given.
 // - Over the top: in every other case (two boxes side by side, or one in the other) the arrow goes up from the
-//   top of its from box, along a lane above the whole map, and down to the top of its to box. Lanes are 16
-//   apart and the lowest is 16 above the map. An arrow takes the lowest lane that no arrow before it uses
-//   between its two ends.
-// - Findings: up from the top of the reviewers, along a line 8 above the loop's three boxes, in the frame's
-//   padding, and down to the top of the implementer.
+//   middle of the top of its from box, along a lane above the whole map, and down to the middle of the top of
+//   its to box. Lanes are 16 apart and the lowest is 16 above the map. An arrow takes the lowest lane that no
+//   arrow before it uses between its two ends, so two arrows between the same two boxes have a lane each.
+// - Findings: up from the middle of the top of the reviewers, along a line 8 above the loop's three boxes, in
+//   the frame's padding, and down to the middle of the top of the implementer.
 // - An arrow runs through neither of the two boxes it joins, unless one of them holds the other. It knows no
 //   other box, so it may cross one that lies between them.
 //
 // What is skipped, without an error: a node of a kind that is not named here, with what it holds; reviewers of a
 // node that is no loop and a body of a node that is no foreach or fanout; a ref of another kind (from and input
-// are labels in the fields); a ref with an end that has no box.
+// are labels in the fields); a ref with an end that has no box; a ref from a node to itself.
 (function () {
   "use strict";
 
@@ -60,6 +67,7 @@
   const CAPTION = 24; // a frame's caption, above the padding
   const GAP = 32; // between siblings
   const LANE = 16; // between two lanes above the map
+  const STEP = 8; // between two arrows that go around the same two boxes
   const PLAIN = ["exec", "agent", "merge", "pointer", "publish", "tasks", "init", "grade", "reviewer"];
   const DRAWN = ["back_to", "reruns", "reviews", "over", "deviation_from"];
 
@@ -117,10 +125,10 @@
   // row puts cells in columns, left to right. A cell that reviews a cell before it in the row joins that cell's
   // column, under what the column holds; every other cell starts a column. reviews gives, for an id, the ids it
   // reviews.
-  function row(cells, reviews) {
+  function row(inRow, reviews) {
     const columns = [];
     const columnOf = new Map(); // the id of a cell of this row: its column
-    for (const c of cells) {
+    for (const c of inRow) {
       const reviewed = (reviews.get(c.id) || []).find((id) => columnOf.has(id));
       let column = columnOf.get(reviewed);
       if (!column) {
@@ -157,10 +165,10 @@
 
   // ---- Pass 2: places.
 
-  // placeRow gives every cell of a row its box, the row's top left corner at x, y.
-  function placeRow(row, x, y, parent, boxes) {
-    for (const column of row.columns) {
-      let top = y + row.base - column.cells[0].base;
+  // placeRow gives every cell of a measured row its box, the row's top left corner at x, y.
+  function placeRow(measured, x, y, parent, boxes) {
+    for (const column of measured.columns) {
+      let top = y + measured.base - column.cells[0].base;
       for (const c of column.cells) {
         placeCell(c, x, top, parent, boxes);
         top += c.h + GAP;
@@ -188,11 +196,16 @@
     return box.y + box.h / 2;
   }
 
-  // route gives the path of an arrow between two boxes. Before the lanes are known the map's top is at y 0 and
-  // the lanes are above it, at y under 0; lower() moves everything down afterwards.
-  function route(from, to, lanes) {
+  // route gives the path of an arrow between two boxes. used holds what the arrows before it took: the lanes,
+  // and for two boxes, one above the other, how many arrows join them. Before the lanes are known the map's top
+  // is at y 0 and the lanes are above it, at y under 0; lower() moves everything down afterwards.
+  function route(from, to, used) {
     const oneAboveTheOther = from.y + from.h <= to.y || to.y + to.h <= from.y;
-    if (!oneAboveTheOther) return overTheTop(from, to, lanes);
+    if (!oneAboveTheOther) return overTheTop(from, to, used.lanes);
+    const pair = JSON.stringify([from.id, to.id].sort());
+    const before = used.pairs.get(pair) || 0;
+    used.pairs.set(pair, before + 1);
+    if (before > 0) return around(from, to, before);
     return straight(from, to) || elbow(from, to);
   }
 
@@ -212,6 +225,21 @@
     const start = to.y < from.y ? from.y : from.y + from.h;
     const side = x < to.x ? to.x : to.x + to.w;
     return [point(x, start), point(x, y), point(side, y)];
+  }
+
+  // around is the path of the n-th arrow after the first between two boxes, one above the other: from the right
+  // side of one to the right side of the other, along a line of its own to the right of both.
+  function around(from, to, n) {
+    const x = Math.max(from.x + from.w, to.x + to.w) + STEP * n;
+    const leave = sideY(from, n);
+    const meet = sideY(to, n);
+    return [point(from.x + from.w, leave), point(x, leave), point(x, meet), point(to.x + to.w, meet)];
+  }
+
+  // sideY is where the n-th arrow around is on a box's right side: a step under the last one, and no lower than
+  // the corner. A gate's diamond touches its side at the middle alone.
+  function sideY(box, n) {
+    return midY(box) + (box.kind === "gate" ? 0 : Math.min(STEP * n, box.h / 2));
   }
 
   function overTheTop(from, to, lanes) {
@@ -279,20 +307,28 @@
     }
 
     const arrows = [];
-    const lanes = [];
+    const used = { lanes: [], pairs: new Map() };
     for (const ref of refs) {
       const from = byId.get(ref.from);
       const to = byId.get(ref.to);
-      if (!DRAWN.includes(ref.kind) || !from || !to) continue;
-      arrows.push({ from: ref.from, to: ref.to, kind: ref.kind, implied: ref.implied === true, points: route(from, to, lanes) });
+      if (!DRAWN.includes(ref.kind) || !from || !to || from === to) continue;
+      arrows.push({ from: ref.from, to: ref.to, kind: ref.kind, implied: ref.implied === true, points: route(from, to, used) });
     }
     for (const box of boxes) {
       if (box.kind === "loop") arrows.push(findings(box, byId));
     }
 
-    const room = LANE * lanes.length;
+    const room = LANE * used.lanes.length;
     lower(boxes, arrows, room);
-    return { width: top.w, height: top.h + room, boxes: boxes, arrows: arrows };
+    return { width: farRight(arrows, top.w), height: top.h + room, boxes: boxes, arrows: arrows };
+  }
+
+  // farRight gives the map's width: its boxes', or more when an arrow goes around the last of them.
+  function farRight(arrows, width) {
+    for (const arrow of arrows) {
+      for (const p of arrow.points) width = Math.max(width, p.x);
+    }
+    return width;
   }
 
   globalThis.YggLayout = { layout: layout };

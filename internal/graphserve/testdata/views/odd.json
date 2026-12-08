@@ -16,10 +16,12 @@
         {"id": "deep", "kind": "agent", "line": 1, "end_line": 1, "fields": []}]},
       {"id": "cross", "kind": "agent", "line": 1, "end_line": 1, "fields": [{"key": "reviews", "value": "first"}]},
       {"id": "inner-gate", "kind": "gate", "line": 1, "end_line": 1, "fields": []},
-      {"id": "under-gate", "kind": "agent", "line": 1, "end_line": 1, "fields": [{"key": "reviews", "value": "inner-gate"}]}]},
+      {"id": "under-gate", "kind": "agent", "line": 1, "end_line": 1, "fields": [{"key": "reviews", "value": "inner-gate"}]},
+      {"id": "after-gate", "kind": "agent", "line": 1, "end_line": 1, "fields": []}]},
     {"id": "stray", "kind": "reviewer", "line": 1, "end_line": 1, "fields": []},
     {"id": "last", "kind": "gate", "line": 1, "end_line": 1, "fields": [],
-     "body": [{"id": "shadow", "kind": "exec", "line": 1, "end_line": 1, "fields": []}]}
+     "body": [{"id": "shadow", "kind": "exec", "line": 1, "end_line": 1, "fields": []}]},
+    {"id": "under-last", "kind": "gate", "line": 1, "end_line": 1, "fields": [{"key": "reviews", "value": "last"}]}
   ],
   "refs": [
     {"from": "second", "to": "first", "kind": "reviews"},
@@ -44,6 +46,14 @@
     {"from": "last", "to": "bare", "kind": "reruns", "implied": true},
     {"from": "last", "to": "stray", "kind": "back_to"},
     {"from": "last", "to": "bare", "kind": "reruns", "implied": true},
+    {"from": "third", "to": "first", "kind": "reruns"},
+    {"from": "inner-gate", "to": "under-gate", "kind": "back_to"},
+    {"from": "fourth", "to": "inner-gate", "kind": "reruns"},
+    {"from": "last", "to": "fourth", "kind": "reruns", "implied": true},
+    {"from": "last", "to": "fourth", "kind": "back_to"},
+    {"from": "under-last", "to": "last", "kind": "reviews"},
+    {"from": "last", "to": "under-last", "kind": "back_to"},
+    {"from": "under-last", "to": "last", "kind": "reruns"},
     {"from": "late", "to": "first", "kind": "input"},
     {"from": "late", "to": "first", "kind": "from"}
   ],
