@@ -432,6 +432,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that reviewer's `rejection`, and the checks and the reviewer run again on the same work. A loop and each of its
   reviewers must declare `rejection`. An approval accepts the work as it is; `reviewer-unreadable` takes a rejection
   only.
+- Does not judge the work on a check whose service did not answer (change review-loop, spec §9.5 and §7.3). A check
+  of the ladder that failed with a typed result whose failures are all of the kind `service` (gungnir's
+  `CheckResult.ServiceUnavailable`, read from the result gleipnir's `checks.Result.Typed` holds) is Jormungandr's
+  `Unavailable` outcome, with the service in the check's words (`unanswered`). It raises no finding, keeps nothing
+  for the sessions' `check_results` and uses no attempt; its `check_result` line says in its note that a service did
+  not answer. The loop asks for the check once more in the same attempt, and that run overwrites the first one's
+  log. A result with a failure of another kind beside it, and one that is missing or contradicts the exit code, are
+  failures of the work as before. When the service does not answer the second time, the loop escalates as
+  `check-unavailable` (exit 3): the record names the check and the service (`Escalation.Check`, `.Service`), and the
+  gate file says where the check's output is. `ygg approve` is refused, at the command line and in
+  `engine.Approve`: a check that did not run has passed nothing. A rejection runs the checks and the reviewers again
+  on the same work, in the same attempt, and not the implementer; its reason is kept in the ledger and goes to no
+  session, and the loop gets no attempt it did not have. An unattended run gives the task up as for the other
+  reasons, or stops with `gates: { escalation: stop }`. The checks of a merge gate and of a pointer move are not
+  the ladder's: they are untyped, and a service that is down there still reads as a failure of the work.
 - Gives a person's ruling on a loop's work to its reviewers as well as its implementer (change given-up-tasks, spec
   §7.2). In the `rejection` input of each reviewer, under the heading "The operator's ruling", is the reason that
   sent the work back to the implementer: a rejection at the task's gate, or at the loop that gave up. The answer to
@@ -685,6 +700,9 @@ warning. The time between a `gate_pending` and its decision is an approval wait;
 killed process to the next `run_resumed` is stopped time; neither is the factory's. Grading after `run_finished` is
 grade time. A finding line says whether a check or a reviewer raised it (`ygg.finding.origin`), a dispute that could not
 be used is a `dispute_ignored` line, and every run records the build of ygg that wrote it (`ygg.factory.version`).
+An escalation whose note starts with `check-unavailable` counts as one escalation and is not the end of its loop
+(spec §7.3): nothing judged the work, so the loop ends where it ends after it, and a service that was down costs no
+first pass and no attempt.
 
 The operator's judgements (`ygg score`, `judgements.json`, `ygg.judgement/v1`) are a score from 0 to 10 with what went well and what went wrong, of the run or of one task. A new one replaces the last of the same run or task in the file, the ledger keeps each as a `judged` line, and the record carries the file's list.
 
