@@ -717,8 +717,10 @@ reasoning, images and inactivity `factory.yaml` sets for each) and the realms, w
 `api/view` gives the view of one pack; and `api/prompt?pack=&node=&realm=` gives the text of the prompt a run gives the
 session of one node, as `text/plain`. The route finds the file from the graph it parses, by the node's id or a
 reviewer's session key (`<loop id>-<reviewer id>`), never by joining a value of the request to a path. A loop with
-`realm: leaf` takes the implementer prompt of the realm named by `realm`. It reads a regular file only (a link or a
-folder is a 422, and nothing behind a link is read), inside the pack or the realm, of at most 1 MiB.
+`realm: leaf` takes the implementer prompt of the realm named by `realm`. It opens two files of the pack, `pack.yaml`
+and the graph file, and the one prompt file the node names, and no other: it does not read the other prompts of the
+pack. Each is read only as a regular file (`graphmap.ReadFile`): a link, a folder or a pipe is a 422, and nothing
+behind a link is read, inside the pack or the realm, of at most 1 MiB.
 
 `ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing.
 

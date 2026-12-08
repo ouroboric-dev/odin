@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1010,8 +1011,124 @@ func TestPromptNeverReadsBehindALink(t *testing.T) {
 	t.Run("the realm's implementer is a link", func(t *testing.T) {
 		replace(filepath.Join(realms, "lint-unit"), "prompts/implementer.md", link(filepath.Join(outside, "secret.md")))
 		w := ask(s, http.MethodGet, promptRoute(s, url.Values{"pack": {"all-kinds"}, "node": {"implement"}, "realm": {"lint-unit"}}), nil)
-		if w.Code == http.StatusOK || strings.Contains(w.Body.String(), secret) {
-			t.Errorf("= %d: %s, want a refusal that holds nothing behind the link", w.Code, w.Body)
+		if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), secret) {
+			t.Errorf("= %d: %s, want 404 that holds nothing behind the link", w.Code, w.Body)
 		}
 	})
+}
+
+// askWithin makes a request and fails the test when the handler does not answer within a few seconds, as it does
+// when it waits on a file that no one writes to.
+func askWithin(t *testing.T, s *Server, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- ask(s, http.MethodGet, target, nil) }()
+	select {
+	case w := <-done:
+		return w
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s: no answer in 5s: the server waits on a file", target)
+		return nil
+	}
+}
+
+// A request for the prompt of one node opens no other file of the pack but the graph: a prompt of another node that is
+// a link to a named pipe, which blocks whoever opens it to read, does not stop the answer.
+func TestPromptOpensNoOtherPrompt(t *testing.T) {
+	s, dir, _ := promptServer(t)
+	fifo := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("no named pipe here: %v", err)
+	}
+	// A reader that was left waiting on the pipe is let go when the test ends.
+	t.Cleanup(func() {
+		if f, err := os.OpenFile(fifo, os.O_RDWR, 0); err == nil {
+			f.Close()
+		}
+	})
+	if err := os.Remove(filepath.Join(dir, "prompts", "design.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fifo, filepath.Join(dir, "prompts", "design.md")); err != nil {
+		t.Fatal(err)
+	}
+	w := askWithin(t, s, promptRoute(s, url.Values{"pack": {"all-kinds"}, "node": {"plan"}}))
+	if w.Code != http.StatusOK || w.Body.String() != fileText(t, dir, "prompts/plan.md") {
+		t.Errorf("plan = %d: %q, want its own prompt", w.Code, w.Body)
+	}
+	if w := askWithin(t, s, promptRoute(s, url.Values{"pack": {"all-kinds"}, "node": {"design"}})); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("design, a link to a pipe = %d, want 422: %s", w.Code, w.Body)
+	}
+}
+
+// A graph the contract accepts and the model does not map (a merge key) still gives its prompts: a run would.
+func TestPromptOfAGraphTheModelDoesNotMap(t *testing.T) {
+	cfg := storeConfig(t)
+	dir := filepath.Join(cfg.Graphs.Dir, "merged")
+	files := map[string]string{
+		"pack.yaml":         "name: merged\nversion: 0.1.0\ngraph: graph.yaml\n",
+		"prompts/design.md": "Design it.\n",
+		"graph.yaml": `name: merged
+version: 0.1.0
+schema: 2
+nodes:
+  - &base
+    id: a
+    kind: agent
+    role: planner
+    prompt: prompts/design.md
+    scratch: true
+    input: [brief, rejection]
+    output: ygg.design/v1
+  - <<: *base
+    id: b
+`,
+	}
+	for name, text := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml"})
+	if w := ask(s, http.MethodGet, base(s)+"api/view?pack=merged", nil); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("the view of the pack = %d, want 422 (the model does not map it): %s", w.Code, w.Body)
+	}
+	for _, node := range []string{"a", "b"} {
+		w := get(t, s, promptRoute(s, url.Values{"pack": {"merged"}, "node": {node}}))
+		if w.Body.String() != "Design it.\n" {
+			t.Errorf("%s: body = %q", node, w.Body)
+		}
+	}
+}
+
+// A prompt that is not there is 422 in words a person reads: the node, and the path as the graph writes it.
+func TestPromptThatIsMissing(t *testing.T) {
+	s, dir, _ := promptServer(t)
+	for _, f := range []string{"prompts/plan.md", "prompts/reviewer-quality.md"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for node, want := range map[string][]string{
+		"plan":              {"plan", "prompts/plan.md"},
+		"implement-quality": {"implement-quality", "prompts/reviewer-quality.md"},
+	} {
+		w := ask(s, http.MethodGet, promptRoute(s, url.Values{"pack": {"all-kinds"}, "node": {node}}), nil)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d, want 422: %s", node, w.Code, w.Body)
+			continue
+		}
+		got := errorOf(t, w)
+		for _, part := range want {
+			if !strings.Contains(got, part) {
+				t.Errorf("%s: the error %q lacks %q", node, got, part)
+			}
+		}
+		if strings.Contains(got, "statat") || strings.Contains(got, "no such file") || strings.Contains(got, dir) {
+			t.Errorf("%s: the error is in the words of a system call or holds the folder: %q", node, got)
+		}
+	}
 }

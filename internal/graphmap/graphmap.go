@@ -61,7 +61,7 @@ func Build(dir string) (*schema.GraphView, error) {
 	return view, nil
 }
 
-// read runs the contract part of the verdict on the pack in dir and gives the view: LoadPack, ParseGraph, then
+// read runs the contract part of the verdict on the pack in dir and gives the view: GraphText, ParseGraph, then
 // CheckPrompts, stopping at the first refusal. dir is absolute, as a run gives it to the same checks, so the
 // words of a refusal are the words of a run. A view the contract refuses holds no node; it holds the file when
 // the file was read.
@@ -75,32 +75,18 @@ func read(dir string) (*schema.GraphView, error) {
 		view.Verdict.Contract.Refusal = err.Error()
 		return view, nil
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
+	pack, text, err := GraphText(dir)
+	if pack != nil {
+		view.Pack.Name, view.Pack.Version, view.Pack.DesignInput = pack.Name, pack.Version, pack.DesignInput
 	}
-	defer root.Close()
-	// LoadPack gives an error both for a pack.yaml that cannot be read and for one it refuses. Only the second is
-	// a refusal, so the file is looked at here first.
-	if err := regular(root, dir, "pack.yaml"); err != nil {
-		return nil, err
-	}
-	pack, err := schema.LoadPack(dir)
-	if err != nil {
+	var refusal *Refusal
+	if errors.As(err, &refusal) {
 		return refused(err)
 	}
-	view.Pack.Name, view.Pack.Version, view.Pack.DesignInput = pack.Name, pack.Version, pack.DesignInput
-	if pack.Graph == "" {
-		return nil, fmt.Errorf("the pack %s holds no graph", pack.Name)
-	}
-	file := filepath.Join(dir, pack.Graph)
-	text, err := readGraph(root, dir, pack.Graph)
-	if errors.Is(err, fs.ErrNotExist) {
-		return refused(err) // the pack is there, and its graph file is not: a run stops on the same words
-	}
 	if err != nil {
 		return nil, err
 	}
+	file := filepath.Join(dir, pack.Graph)
 	if err := checkText(file, text); err != nil {
 		return nil, err
 	}
@@ -119,31 +105,92 @@ func read(dir string) (*schema.GraphView, error) {
 	return view, nil
 }
 
-// regular checks that name is a regular file of the pack in dir, which root holds open, and is not over MaxGraph.
-// Nothing is opened: a link may leave the pack, and a pipe would block the read. A run refuses any link in a
-// pack (realm.Load in Odin), and Build runs before it.
-func regular(root *os.Root, dir, name string) error {
-	file := filepath.Join(dir, name)
-	info, err := root.Lstat(name)
+// Refusal is the contract's refusal of a pack: a pack.yaml that LoadPack refuses, or a graph file the pack names that
+// is not there. It is not a failure to read: a run stops on the same words.
+type Refusal struct{ Err error }
+
+func (r *Refusal) Error() string { return r.Err.Error() }
+func (r *Refusal) Unwrap() error { return r.Err }
+
+// GraphText gives the pack in dir and the bytes of its graph file, read as Build reads them and nothing more: the
+// pack.yaml and the graph file must be regular files of the pack, at most MaxGraph bytes (ReadFile), and nothing
+// else of the pack is opened, no prompt included. The graph is not parsed. The error is a *Refusal for a pack.yaml
+// the contract refuses and for a graph file that is not there (the pack is then still returned, for the name), and
+// another error for what cannot be read: no folder, no pack.yaml, a pack that names no graph, a file that is not a
+// regular file or is too large.
+func GraphText(dir string) (*schema.Pack, []byte, error) {
+	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return openError(file, err)
+		return nil, nil, err
 	}
-	if mode := info.Mode(); !mode.IsRegular() {
-		what := "not a regular file"
-		switch {
-		case mode&fs.ModeSymlink != 0:
-			what = "a symbolic link"
-		case mode.IsDir():
-			what = "a folder"
-		case mode&fs.ModeNamedPipe != 0:
-			what = "a pipe"
-		}
-		return fmt.Errorf("%s is %s: the graph editor reads only a regular file of the pack", file, what)
+	// LoadPack gives an error both for a pack.yaml that cannot be read and for one it refuses. Only the second is
+	// a refusal, so the file is looked at here first.
+	if _, err := ReadFile(dir, "pack.yaml", "pack"); err != nil {
+		return nil, nil, err
 	}
-	if info.Size() > MaxGraph {
-		return tooLarge(file)
+	pack, err := schema.LoadPack(dir)
+	if err != nil {
+		return nil, nil, &Refusal{err}
 	}
-	return nil
+	if pack.Graph == "" {
+		return pack, nil, fmt.Errorf("the pack %s holds no graph", pack.Name)
+	}
+	text, err := ReadFile(dir, pack.Graph, "pack")
+	if errors.Is(err, fs.ErrNotExist) {
+		return pack, nil, &Refusal{err} // the pack is there, and its graph file is not: a run stops on the same words
+	}
+	if err != nil {
+		return pack, nil, err
+	}
+	return pack, text, nil
+}
+
+// ReadFile reads the file rel of the folder dir: rel is a local path (filepath.IsLocal), and it is looked at with
+// Lstat, through an os.Root of dir, before anything is opened. A link as the file, a folder, a pipe or a file over
+// MaxGraph bytes is an error, and so is a link in the path that leads out of dir: nothing behind a link is read and a
+// pipe is not waited on. of says where the file
+// lives, "pack" or "realm", for the words of an error. A file that is not there gives the error os.ReadFile does.
+func ReadFile(dir, rel, of string) ([]byte, error) {
+	file := filepath.Join(dir, rel)
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("%s is not a path inside %s", rel, dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	rel = filepath.Clean(rel)
+	// root.Lstat does not follow a link as the last part, and refuses a link at another part that leads out of dir.
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return nil, openError(file, err)
+	}
+	switch mode := info.Mode(); {
+	case mode&fs.ModeSymlink != 0:
+		return nil, fmt.Errorf("%s is a symbolic link: the graph editor reads only a regular file of the %s", file, of)
+	case mode.IsDir():
+		return nil, fmt.Errorf("%s is a folder: the graph editor reads only a regular file of the %s", file, of)
+	case mode&fs.ModeNamedPipe != 0:
+		return nil, fmt.Errorf("%s is a pipe: the graph editor reads only a regular file of the %s", file, of)
+	case !mode.IsRegular():
+		return nil, fmt.Errorf("%s is not a regular file: the graph editor reads only a regular file of the %s", file, of)
+	case info.Size() > MaxGraph:
+		return nil, tooLarge(file)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, openError(file, err)
+	}
+	defer f.Close()
+	text, err := io.ReadAll(io.LimitReader(f, MaxGraph+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(text) > MaxGraph {
+		return nil, tooLarge(file)
+	}
+	return text, nil
 }
 
 // openError gives a failure to reach a file of the pack the words os.ReadFile has for it, which are the words
@@ -158,28 +205,6 @@ func openError(file string, err error) error {
 
 func tooLarge(file string) error {
 	return fmt.Errorf("%s is over %d bytes, the most the graph editor reads of a file", file, MaxGraph)
-}
-
-// readGraph reads the graph file name of the pack in dir. It reads a regular file only (regular), and refuses
-// one over MaxGraph before any of it is parsed (spec §5).
-func readGraph(root *os.Root, dir, name string) ([]byte, error) {
-	if err := regular(root, dir, name); err != nil {
-		return nil, err
-	}
-	file := filepath.Join(dir, name)
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, openError(file, err)
-	}
-	defer f.Close()
-	text, err := io.ReadAll(io.LimitReader(f, MaxGraph+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(text) > MaxGraph {
-		return nil, tooLarge(file)
-	}
-	return text, nil
 }
 
 // mapper walks the YAML of the file beside the graph Gungnir parsed from the same bytes. The file gives the

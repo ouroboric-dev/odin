@@ -2,7 +2,9 @@ package graphmap
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -614,5 +616,37 @@ func TestBuildTooLarge(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "pack.yaml") || !strings.Contains(err.Error(), strconv.Itoa(MaxGraph)) {
 		t.Errorf("the error does not name pack.yaml and the limit of %d bytes: %v", MaxGraph, err)
+	}
+}
+
+// ReadFile reads a regular file at a local path inside a folder, and nothing else.
+func TestReadFile(t *testing.T) {
+	dir := writePack(t, map[string]string{"a.md": "text\n", "sub/b.md": "inner\n"})
+	outside := filepath.Join(t.TempDir(), "x.md")
+	if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]string{"a.md": "text\n", "sub/b.md": "inner\n", "./sub/../a.md": "text\n"} {
+		if got, err := ReadFile(dir, rel, "realm"); err != nil || string(got) != want {
+			t.Errorf("ReadFile(%q) = %q, %v, want %q", rel, got, err, want)
+		}
+	}
+	for _, rel := range []string{"../x.md", outside, "", "a/../../x.md", "."} {
+		got, err := ReadFile(dir, rel, "realm")
+		if err == nil || got != nil || strings.Contains(string(got), "secret") {
+			t.Errorf("ReadFile(%q) = %q, %v, want an error", rel, got, err)
+		}
+	}
+	if _, err := ReadFile(dir, "link.md", "realm"); err == nil || !strings.HasSuffix(err.Error(), "of the realm") || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("a link: %v, want the words for a realm", err)
+	}
+	if _, err := ReadFile(dir, "sub", "pack"); err == nil || !strings.HasSuffix(err.Error(), "of the pack") {
+		t.Errorf("a folder: %v", err)
+	}
+	if _, err := ReadFile(dir, "none.md", "pack"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing file: %v, want not exist", err)
 	}
 }
