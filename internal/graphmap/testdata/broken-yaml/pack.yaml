@@ -1,0 +1,4 @@
+# A graph pack whose graph.yaml is not YAML, for the tests of the graph editor's model.
+name: broken-yaml
+version: 0.1.0
+graph: graph.yaml

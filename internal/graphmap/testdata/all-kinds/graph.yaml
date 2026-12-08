@@ -1,0 +1,152 @@
+# Every kind of node once or more, with comments and blank lines between the nodes: the tests of the graph
+# editor's model read the lines of each node from this file.
+name: all-kinds
+version: 0.1.0
+schema: 2
+nodes:
+  - id: prepare
+    kind: exec
+    run: [git, status, --short]
+    repo: .
+    timeout: 1m
+
+  # The design stage. Its gate names no reruns, so Gungnir gives it the agent before it.
+  - id: design
+    kind: agent
+    role: planner
+    prompt: prompts/design.md
+    scratch: true
+    input: [brief, decisions, rejection, date]
+    output: ygg.design/v1
+    max_turns: 30
+    timeout: 20m # a comment at the end of a node's last line
+  - id: design-gate
+    kind: gate
+    gate: design
+  - id: design-docs
+    kind: publish
+    from: design
+    to: docs
+
+  - id: spec
+    kind: agent
+    role: planner
+    prompt: prompts/spec.md
+    scratch: true
+    input:
+      - design
+      - decisions
+      - rejection
+    output: ygg.spec/v1
+  - id: conformance
+    kind: agent
+    role: reviewer
+    prompt: prompts/conformance.md
+    scratch: true
+    reviews: spec
+    input: [spec, design]
+    output: ygg.conformance/v1
+    # A comment inside a node, before its last key.
+    timeout: 10m
+  - id: spec-gate
+    kind: gate
+    gate: spec
+    reruns: spec
+    deviation_from: conformance
+
+  # The screens: one session for each item of the outline, and a review of each answer.
+
+  - id: outline
+    kind: agent
+    role: planner
+    prompt: prompts/outline.md
+    scratch: true
+    input: [spec, rejection]
+    output: ygg.ui-outline/v1
+  - id: ui-design
+    kind: fanout
+    over: outline
+    assemble: ygg.ui/v1
+    nodes:
+      - id: screen
+        kind: agent
+        role: designer
+        prompt: prompts/screen.md
+        scratch: true
+        input: [outline, rejection]
+        output: ygg.ui-screen/v1
+
+      # The review node reads the answer of the item's node.
+      - id: screen-review
+        kind: agent
+        role: reviewer
+        prompt: prompts/screen-review.md
+        scratch: true
+        input: [screen]
+        output: ygg.ui-review/v1
+    parallel: 2
+
+  - id: plan
+    kind: agent
+    role: planner
+    prompt: prompts/plan.md
+    scratch: true
+    input: [spec, rejection, refusal]
+    output: ygg.plan/v1
+  - id: ready
+    kind: tasks
+    from: plan
+    leaves: docs/leaves.yaml
+    back_to: plan
+  - id: leaves
+    kind: init
+    from: docs/leaves.yaml
+
+  # For every task: the loop, its gate, the merge and the pointer move.
+  - id: tasks
+    kind: foreach
+    over: tasks
+    nodes:
+      - id: implement
+        kind: loop
+        realm: leaf
+        role: implementer
+        input: [task, plan, open_findings, check_results, rejection, refusal]
+        output: ygg.implement/v1
+        reviewers:
+          - id: spec-compliance
+            role: reviewer
+            prompt: prompts/reviewer-spec.md
+            input: [task, spec, change]
+            output: ygg.review/v1
+
+          # The second reviewer reads no node.
+          - id: quality
+            role: reviewer
+            prompt: prompts/reviewer-quality.md
+            skills: [review-quality]
+            input: [task, change, open_findings]
+            output: ygg.review/v1
+            timeout: 10m
+        max_turns: 60
+      - id: feature-gate
+        kind: gate
+        gate: feature
+        reruns: implement
+      - id: land
+        kind: merge
+        realm: leaf
+        back_to: implement
+        returns: 3
+      - id: move
+        kind: pointer
+        realm: leaf
+        acceptance: [accept]
+        generated: [REPOS.md, .ygg/impact.json]
+        back_to: implement
+
+  # The last node: the grade.
+  - id: grade
+    kind: grade
+
+# A comment after the last node.
