@@ -159,7 +159,7 @@ func TestThePartSinceTheLastLookComesFirstUnderTheCap(t *testing.T) {
 	finish(t, r)
 	rec := r.State.Loops["build"]
 	i := slices.IndexFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == "build" })
-	got, err := reviewChange(bg, r, r.Nodes()[i], rec, lastLook{attempt: 1, commit: rec.Commits[1]}, 2)
+	got, err := reviewChange(bg, r, r.Nodes()[i], rec, earlierLook{attempt: 1, commit: rec.Commits[1]}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestALastLookThatCannotBeDiffedDoesNotFailTheReview(t *testing.T) {
 	finish(t, r)
 	rec := r.State.Loops["build"]
 	i := slices.IndexFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == "build" })
-	got, err := reviewChange(bg, r, r.Nodes()[i], rec, lastLook{attempt: 1, commit: strings.Repeat("0123456789", 4)}, 2)
+	got, err := reviewChange(bg, r, r.Nodes()[i], rec, earlierLook{attempt: 1, commit: strings.Repeat("0123456789", 4)}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestTheLastLookOfAReviewer(t *testing.T) {
 		"a record started again":                   {&run.LoopRecord{}, "spec", 2},
 		"a look whose commit the record never had": {&run.LoopRecord{State: rec.State}, "spec", 2},
 	} {
-		if got := lookOf(tc.rec, tc.reviewer, tc.attempt); got != (lastLook{}) {
+		if got := lookOf(tc.rec, tc.reviewer, tc.attempt); got != (earlierLook{}) {
 			t.Errorf("%s: lookOf() = %+v; want none", name, got)
 		}
 	}

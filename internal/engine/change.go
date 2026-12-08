@@ -56,9 +56,9 @@ func recordBase(ctx context.Context, r *run.Run, n schema.Node, rec *run.LoopRec
 // (spec §4.6). The input of a first look has no such part.
 const sinceHeading = "### Since your last look\n\n"
 
-// lastLook is a reviewer's last look at a task before the attempt in hand: the attempt, and the commit that attempt
+// earlierLook is a reviewer's last look at a task before the attempt in hand: the attempt, and the commit that attempt
 // left in the leaf. The zero value is a first look.
-type lastLook struct {
+type earlierLook struct {
 	attempt int
 	commit  string
 }
@@ -66,14 +66,15 @@ type lastLook struct {
 // lookOf is reviewer's last look at the loop of rec before attempt. Jormungandr keeps the attempt (State.Looked: the
 // last one whose report it took into the book) and the record keeps the commit of each attempt, so the two can't
 // disagree. It is a first look for a reviewer that has not looked, for a loop whose record started again (a
-// rejection at a gate after it, ygg retry), and where the record has no commit for that attempt: a run state
-// written before the commits were kept, or a leaf the run does not track.
-func lookOf(rec *run.LoopRecord, reviewer string, attempt int) lastLook {
+// rejection at a gate after it, with or without findings a person overruled, and ygg retry), and where the record
+// has no commit for that attempt: a run state written before the commits were kept, or a leaf the run does not
+// track. After a rejection at check-unavailable the attempt is the same and so is the look.
+func lookOf(rec *run.LoopRecord, reviewer string, attempt int) earlierLook {
 	at := rec.State.Looked[reviewer]
 	if at <= 0 || at >= attempt || rec.Commits[at] == "" {
-		return lastLook{}
+		return earlierLook{}
 	}
-	return lastLook{attempt: at, commit: rec.Commits[at]}
+	return earlierLook{attempt: at, commit: rec.Commits[at]}
 }
 
 // reviewChange is the change input of a task reviewer's prompt: the task's whole change and, on a later look, what
@@ -81,7 +82,7 @@ func lookOf(rec *run.LoopRecord, reviewer string, attempt int) lastLook {
 // the part since the last look is filled first, as it is what a later look reads (spec §4.6), and the whole
 // change has what is left. A diff that cannot be computed does not fail the review: its part says so in one line,
 // the ledger records it, and the reviewer reads the leaf.
-func reviewChange(ctx context.Context, r *run.Run, n schema.Node, rec *run.LoopRecord, look lastLook, attempt int) (string, error) {
+func reviewChange(ctx context.Context, r *run.Run, n schema.Node, rec *run.LoopRecord, look earlierLook, attempt int) (string, error) {
 	notComputed := func(what string, err error) (string, error) {
 		if ctx.Err() != nil {
 			return "", err
@@ -149,7 +150,7 @@ func changeBlock(ctx context.Context, r *run.Run, n schema.Node, base string, bu
 // sinceBlock is what changed since a reviewer's last look: the diff from the commit of that attempt to the leaf's
 // commit, as the whole change is shown. used is how many bytes of patch it shows, which the whole change then
 // does not have.
-func sinceBlock(ctx context.Context, r *run.Run, n schema.Node, look lastLook) (text string, used int, err error) {
+func sinceBlock(ctx context.Context, r *run.Run, n schema.Node, look earlierLook) (text string, used int, err error) {
 	l, err := r.Leaf(n.Repo)
 	if err != nil {
 		return "", 0, err
