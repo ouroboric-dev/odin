@@ -359,7 +359,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Repeats a task shape for every ready task (`foreach`), in the leaf and the realm of the task. A
   merge gate or pointer move that refuses the work's checks sends it back into the loop that made it
   (`back_to`, a few times). An unattended run gives up a task whose loop gave up, keeps its work on a
-  ref, and goes on with the tasks that do not depend on it.
+  ref, and goes on with the tasks that do not depend on it. A config that says `gates: { escalation: stop }`
+  keeps the task: the run stops at that loop for a person, as a run of the other modes does.
 - Runs a loop on typed answers and typed checks (change typed-boundaries). `loopSteps.Implement` and
   `loopSteps.Review` read the implementer's `ygg.implement/v1` answer and the reviewer's `ygg.review/v1` report
   through the output channel, as every node does: asked for once more when it does not validate, and kept in

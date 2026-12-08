@@ -278,10 +278,16 @@ func setTask(r *run.Run, slug string, to schema.TaskStatus, event gungnir.EventN
 	return r.Save()
 }
 
-// blocksTasks reports whether the run gives a task up when its loop does, and goes on with the rest:
-// an unattended run's answer to an exhausted loop, where the other modes stop and ask (spec §7.3).
+// blocksTasks reports whether the run gives a task up where the other modes stop and ask, and goes on with the
+// rest: an unattended run's answer to a contract a task may not change, and to an exhausted loop (spec §7.3).
 func blocksTasks(r *run.Run, n schema.Node) bool {
 	return r.State.Mode == gungnir.ModeUnattended && n.Task != ""
+}
+
+// escalationStops reports whether the config says gates: { escalation: stop }. A run of every mode then stops
+// for a person at a loop that gave up: an unattended run gives no task up there (spec §7.2).
+func escalationStops(r *run.Run) bool {
+	return r.Setup.Config.Gates[gungnir.GateEscalation] == "stop"
 }
 
 // blockTask gives up the task node n works for: the task is blocked, with the reason, the leaf is put

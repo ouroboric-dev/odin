@@ -180,6 +180,45 @@ func TestAnUnattendedRunOfTheToyRealmsGivesUpATaskAndExitsFive(t *testing.T) {
 	}
 }
 
+// The override of spec §7.2: with gates: { escalation: stop } an unattended run stops at the loop that gave up, with
+// the exit code and the two commands of the other modes, and gives no task up.
+func TestAnUnattendedRunWhoseConfigSaysEscalationStopStopsAtTheLoopAndExitsThree(t *testing.T) {
+	t.Parallel()
+	dir := treetest.Project(t)
+	script, err := os.ReadFile("../../testdata/realms-scripts/gallery.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := strings.Replace(string(script), "    - actions: [ { write: { path: web.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: built the page, usage: { in: 2000, out: 200, turns: 4 }, output: '{\"summary\": \"done\"}' }\n",
+		"    - result: { status: ok, summary: did nothing, output: '{\"summary\": \"done\"}' }\n    - result: { status: ok, summary: did nothing again, output: '{\"summary\": \"done\"}' }\n", 1)
+	if broken == string(script) {
+		t.Fatal("the script was not changed")
+	}
+	path := filepath.Join(t.TempDir(), "gallery-broken.yaml")
+	if err := os.WriteFile(path, []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := galleryConfig(t, "unattended", "gates:\n  design: auto\n  escalation: stop\n", path)
+	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
+	if code != ExitStopped {
+		t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
+	}
+	for _, want := range []string{"stopped at approval point gallery-t002-implement.", "ygg approve ", "ygg reject "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	feats, err := schema.LoadFeatures(filepath.Join(dir, ".factory", "features.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range feats.Tasks {
+		if f.Status == schema.TaskBlocked {
+			t.Errorf("task %s was given up, with a config that says a person decides", f.ID)
+		}
+	}
+}
+
 func TestARunWhoseRealmPinsDisagreeIsRefusedAndCreatesNothing(t *testing.T) {
 	t.Parallel()
 	root := treetest.Node{Owner: "ouroboric-dev", Visibility: "private", GraphPin: treetest.Pin{Realm: "midgard-toy", Version: "0.1.0"}, Children: map[string]treetest.Node{
