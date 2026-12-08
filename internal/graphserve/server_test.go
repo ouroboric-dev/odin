@@ -934,7 +934,7 @@ func TestPromptNeverReadsBehindALink(t *testing.T) {
 			}
 		}
 	}
-	refused := func(t *testing.T, node, realmName string) {
+	refused := func(t *testing.T, node, realmName string) string {
 		t.Helper()
 		v := url.Values{"pack": {"all-kinds"}, "node": {node}}
 		if realmName != "" {
@@ -947,7 +947,7 @@ func TestPromptNeverReadsBehindALink(t *testing.T) {
 		if strings.Contains(w.Body.String(), secret) {
 			t.Fatalf("the answer holds what the link points at: %s", w.Body)
 		}
-		errorOf(t, w)
+		return errorOf(t, w)
 	}
 	t.Run("the file is a link", func(t *testing.T) {
 		replace(dir, "prompts/design.md", link(filepath.Join(outside, "secret.md")))
@@ -959,8 +959,31 @@ func TestPromptNeverReadsBehindALink(t *testing.T) {
 	})
 	t.Run("a folder of the path is a link", func(t *testing.T) {
 		replace(dir, "prompts", link(filepath.Join(outside, "prompts")))
-		refused(t, "design", "")
-		refused(t, "implement-quality", "")
+		for _, node := range []string{"design", "implement-quality"} {
+			if got := refused(t, node, ""); got != filepath.Join(dir, "prompts")+" is a symbolic link: the graph editor reads only a regular file of the pack" {
+				t.Errorf("%s: the error is %q", node, got)
+			}
+		}
+	})
+	t.Run("a folder of the path is a link to a folder of the pack", func(t *testing.T) {
+		replace(dir, "prompts", func(string) {})
+		if err := os.CopyFS(filepath.Join(dir, "real"), os.DirFS(filepath.Join("..", "graphmap", "testdata", "all-kinds", "prompts"))); err != nil {
+			t.Fatal(err)
+		}
+		link("real")(filepath.Join(dir, "prompts"))
+		if got := refused(t, "design", ""); got != filepath.Join(dir, "prompts")+" is a symbolic link: the graph editor reads only a regular file of the pack" {
+			t.Errorf("the error is %q", got)
+		}
+	})
+	t.Run("a part of the path is a file", func(t *testing.T) {
+		replace(dir, "prompts", func(p string) {
+			if err := os.WriteFile(p, []byte("not a folder"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if got := refused(t, "design", ""); got != filepath.Join(dir, "prompts")+" is not a folder" {
+			t.Errorf("the error is %q", got)
+		}
 	})
 	t.Run("the file is a folder", func(t *testing.T) {
 		replace(dir, "prompts", func(p string) {})

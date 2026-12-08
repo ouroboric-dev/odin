@@ -520,7 +520,15 @@ func TestBuildUnreadable(t *testing.T) {
 		{"the graph is in a folder that is a link out of the pack",
 			map[string]string{"pack.yaml": "name: small\nversion: 0.1.0\ngraph: sub/outside.yaml\n", "prompts/design.md": prompt},
 			func(t *testing.T, dir string) { link(t, filepath.Dir(outside), filepath.Join(dir, "sub")) },
-			func(dir string) string { return "open " + dir + "/sub/outside.yaml: path escapes from parent" }},
+			func(dir string) string {
+				return dir + "/sub is a symbolic link: the graph editor reads only a regular file of the pack"
+			}},
+		{"the graph is in a folder that is a link inside the pack",
+			map[string]string{"pack.yaml": "name: small\nversion: 0.1.0\ngraph: sub/graph.yaml\n", "real/graph.yaml": smallGraph, "prompts/design.md": prompt},
+			func(t *testing.T, dir string) { link(t, "real", filepath.Join(dir, "sub")) },
+			func(dir string) string {
+				return dir + "/sub is a symbolic link: the graph editor reads only a regular file of the pack"
+			}},
 		{"pack.yaml is a link", map[string]string{"real.yaml": smallPack, "graph.yaml": smallGraph, "prompts/design.md": prompt},
 			func(t *testing.T, dir string) { link(t, "real.yaml", filepath.Join(dir, "pack.yaml")) },
 			func(dir string) string {
@@ -648,5 +656,52 @@ func TestReadFile(t *testing.T) {
 	}
 	if _, err := ReadFile(dir, "none.md", "pack"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a missing file: %v, want not exist", err)
+	}
+}
+
+// A link at any part of the path is refused, one that stays inside the folder too, and nothing is read.
+func TestReadFileRefusesALinkAtAnyPart(t *testing.T) {
+	dir := writePack(t, map[string]string{"real/b.md": "inner\n", "file": "x", "a/b/c.md": "deep\n"})
+	for name, target := range map[string]string{"prompts": "real", "a/link": "b"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]string{
+		"prompts/b.md":  dir + "/prompts is a symbolic link: the graph editor reads only a regular file of the realm",
+		"a/link/c.md":   dir + "/a/link is a symbolic link: the graph editor reads only a regular file of the realm",
+		"out/x.md":      dir + "/out is a symbolic link: the graph editor reads only a regular file of the realm",
+		"file/x.md":     dir + "/file is not a folder",
+		"a/b/c.md/more": dir + "/a/b/c.md is not a folder",
+	} {
+		got, err := ReadFile(dir, rel, "realm")
+		if err == nil || err.Error() != want || got != nil {
+			t.Errorf("ReadFile(%q) = %q, %v\nwant error %s", rel, got, err, want)
+		}
+	}
+	if got, err := ReadFile(dir, "a/b/c.md", "realm"); err != nil || string(got) != "deep\n" {
+		t.Errorf("a path with no link = %q, %v", got, err)
+	}
+}
+
+// A pack.yaml that cannot be read is a refusal of the view, as LoadPack words it, and not an error of Build.
+func TestBuildPackYamlThatCannotBeRead(t *testing.T) {
+	dir := writePack(t, map[string]string{"pack.yaml": smallPack, "graph.yaml": smallGraph, "prompts/design.md": "Design it.\n"})
+	if err := os.Chmod(filepath.Join(dir, "pack.yaml"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(filepath.Join(dir, "pack.yaml")); err == nil {
+		t.Skip("this process reads a file with no permission (root?)")
+	}
+	v, err := Build(dir)
+	if err != nil {
+		t.Fatalf("Build = %v, want a view that holds the refusal", err)
+	}
+	if v.Verdict.Contract.OK || !strings.Contains(v.Verdict.Contract.Refusal, "permission denied") {
+		t.Errorf("contract = %+v, want the refusal of LoadPack", v.Verdict.Contract)
 	}
 }

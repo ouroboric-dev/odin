@@ -719,8 +719,9 @@ session of one node, as `text/plain`. The route finds the file from the graph it
 reviewer's session key (`<loop id>-<reviewer id>`), never by joining a value of the request to a path. A loop with
 `realm: leaf` takes the implementer prompt of the realm named by `realm`. It opens two files of the pack, `pack.yaml`
 and the graph file, and the one prompt file the node names, and no other: it does not read the other prompts of the
-pack. Each is read only as a regular file (`graphmap.ReadFile`): a link, a folder or a pipe is a 422, and nothing
-behind a link is read, inside the pack or the realm, of at most 1 MiB.
+pack. Each is read only as a regular file of the pack or the realm, of at most 1 MiB (`graphmap.ReadFile`, which
+looks at every part of the path first): a symbolic link at any part, a folder or a pipe is a 422, and nothing behind a
+symbolic link is read. A realm whose implementer is a link or a folder is a 404, since the store does not hold it.
 
 `ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing.
 

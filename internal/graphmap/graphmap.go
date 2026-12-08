@@ -31,6 +31,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"go.yaml.in/yaml/v3"
@@ -125,7 +126,13 @@ func GraphText(dir string) (*schema.Pack, []byte, error) {
 	}
 	// LoadPack gives an error both for a pack.yaml that cannot be read and for one it refuses. Only the second is
 	// a refusal, so the file is looked at here first.
-	if _, err := ReadFile(dir, "pack.yaml", "pack"); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = checkFile(root, dir, "pack.yaml", "pack")
+	root.Close()
+	if err != nil {
 		return nil, nil, err
 	}
 	pack, err := schema.LoadPack(dir)
@@ -145,39 +152,23 @@ func GraphText(dir string) (*schema.Pack, []byte, error) {
 	return pack, text, nil
 }
 
-// ReadFile reads the file rel of the folder dir: rel is a local path (filepath.IsLocal), and it is looked at with
-// Lstat, through an os.Root of dir, before anything is opened. A link as the file, a folder, a pipe or a file over
-// MaxGraph bytes is an error, and so is a link in the path that leads out of dir: nothing behind a link is read and a
-// pipe is not waited on. of says where the file
-// lives, "pack" or "realm", for the words of an error. A file that is not there gives the error os.ReadFile does.
+// ReadFile reads the file rel of the folder dir. rel is a local path (filepath.IsLocal). Each part of it, from the
+// first, is looked at with Lstat through an os.Root of dir, and nothing is opened before every part has passed: a
+// symbolic link at any part, one that stays inside dir too, is an error, so nothing behind a link is read; so is a
+// part that is not a folder (a middle part), and a last part that is a folder, a pipe (which would block the read)
+// or not a regular file, or that is over MaxGraph bytes. of says where the file lives, "pack" or "realm", for the
+// words of an error. A part that is not there gives the error os.ReadFile does.
 func ReadFile(dir, rel, of string) ([]byte, error) {
-	file := filepath.Join(dir, rel)
-	if !filepath.IsLocal(rel) {
-		return nil, fmt.Errorf("%s is not a path inside %s", rel, dir)
-	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	if err := checkFile(root, dir, rel, of); err != nil {
+		return nil, err
+	}
 	rel = filepath.Clean(rel)
-	// root.Lstat does not follow a link as the last part, and refuses a link at another part that leads out of dir.
-	info, err := root.Lstat(rel)
-	if err != nil {
-		return nil, openError(file, err)
-	}
-	switch mode := info.Mode(); {
-	case mode&fs.ModeSymlink != 0:
-		return nil, fmt.Errorf("%s is a symbolic link: the graph editor reads only a regular file of the %s", file, of)
-	case mode.IsDir():
-		return nil, fmt.Errorf("%s is a folder: the graph editor reads only a regular file of the %s", file, of)
-	case mode&fs.ModeNamedPipe != 0:
-		return nil, fmt.Errorf("%s is a pipe: the graph editor reads only a regular file of the %s", file, of)
-	case !mode.IsRegular():
-		return nil, fmt.Errorf("%s is not a regular file: the graph editor reads only a regular file of the %s", file, of)
-	case info.Size() > MaxGraph:
-		return nil, tooLarge(file)
-	}
+	file := filepath.Join(dir, rel)
 	f, err := root.Open(rel)
 	if err != nil {
 		return nil, openError(file, err)
@@ -191,6 +182,40 @@ func ReadFile(dir, rel, of string) ([]byte, error) {
 		return nil, tooLarge(file)
 	}
 	return text, nil
+}
+
+// checkFile looks at each part of the path rel in the folder dir, which root holds open, and opens nothing: ReadFile
+// reads the file when it passes, and GraphText only needs to know it passes before LoadPack reads pack.yaml.
+func checkFile(root *os.Root, dir, rel, of string) error {
+	if !filepath.IsLocal(rel) {
+		return fmt.Errorf("%s is not a path inside %s", rel, dir)
+	}
+	file := filepath.Join(dir, rel)
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	for i := range parts {
+		at := filepath.Join(parts[:i+1]...)
+		info, err := root.Lstat(at)
+		if err != nil {
+			return openError(file, err)
+		}
+		last := i == len(parts)-1
+		switch mode := info.Mode(); {
+		case mode&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symbolic link: the graph editor reads only a regular file of the %s", filepath.Join(dir, at), of)
+		case !last && !mode.IsDir():
+			return fmt.Errorf("%s is not a folder", filepath.Join(dir, at))
+		case !last:
+		case mode.IsDir():
+			return fmt.Errorf("%s is a folder: the graph editor reads only a regular file of the %s", file, of)
+		case mode&fs.ModeNamedPipe != 0:
+			return fmt.Errorf("%s is a pipe: the graph editor reads only a regular file of the %s", file, of)
+		case !mode.IsRegular():
+			return fmt.Errorf("%s is not a regular file: the graph editor reads only a regular file of the %s", file, of)
+		case info.Size() > MaxGraph:
+			return tooLarge(file)
+		}
+	}
+	return nil
 }
 
 // openError gives a failure to reach a file of the pack the words os.ReadFile has for it, which are the words
