@@ -4,9 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func sum(b []byte) string {
@@ -47,10 +50,15 @@ func TestTokensCopyWhole(t *testing.T) {
 	}
 }
 
-// Each font file hashes to the value fonts/SOURCES.md gives on the line that names it.
+// Each font file in fonts/ has a row in fonts/SOURCES.md, and hashes to the value on that row.
 func TestFontsMatchSources(t *testing.T) {
 	sources := string(read(t, "fonts/SOURCES.md"))
-	for _, name := range []string{"Inter-Regular.woff2", "Inter-SemiBold.woff2", "JetBrainsMono-Regular.woff2", "JetBrainsMono-SemiBold.woff2"} {
+	fonts, err := fs.Glob(Assets(), "fonts/*.woff2")
+	if err != nil || len(fonts) != 4 {
+		t.Fatalf("want the 4 font files, got %v (%v)", fonts, err)
+	}
+	for _, f := range fonts {
+		name := path.Base(f)
 		var want string
 		for _, line := range strings.Split(sources, "\n") {
 			if strings.Contains(line, "`"+name+"`") {
@@ -63,9 +71,59 @@ func TestFontsMatchSources(t *testing.T) {
 			t.Errorf("SOURCES.md gives no sha256 for %s", name)
 			continue
 		}
-		if got := sum(read(t, "fonts/"+name)); got != want {
+		if got := sum(read(t, f)); got != want {
 			t.Errorf("%s hashes to %s, SOURCES.md says %s", name, got, want)
 		}
+	}
+}
+
+// page.html is left out of every way an fs.FS can be asked, and everything else stays.
+func TestHidePageHTML(t *testing.T) {
+	fsys := hide(fstest.MapFS{
+		"page.html":       {Data: []byte("x")},
+		"tokens.css":      {Data: []byte("c")},
+		"fonts/a.woff2":   {Data: []byte("f")},
+		"fonts/page.html": {Data: []byte("kept: only the root one is hidden")},
+	}, "page.html")
+	if _, err := fsys.Open("page.html"); err == nil {
+		t.Error("Open(page.html) succeeds")
+	}
+	if _, err := fs.ReadFile(fsys, "page.html"); err == nil {
+		t.Error("ReadFile(page.html) succeeds")
+	}
+	if _, err := fs.Stat(fsys, "page.html"); err == nil {
+		t.Error("Stat(page.html) succeeds")
+	}
+	var names []string
+	es, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"fonts", "tokens.css"}) {
+		t.Errorf("root listing is %v", names)
+	}
+	if m, _ := fs.Glob(fsys, "*"); !slices.Equal(m, []string{"fonts", "tokens.css"}) {
+		t.Errorf("Glob(*) is %v", m)
+	}
+	var walked []string
+	_ = fs.WalkDir(fsys, ".", func(p string, _ fs.DirEntry, err error) error {
+		walked = append(walked, p)
+		return err
+	})
+	if !slices.Equal(walked, []string{".", "fonts", "fonts/a.woff2", "fonts/page.html", "tokens.css"}) {
+		t.Errorf("WalkDir saw %v", walked)
+	}
+	if err := fstest.TestFS(fsys, "tokens.css", "fonts/a.woff2"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAssetsFS(t *testing.T) {
+	if err := fstest.TestFS(Assets(), "tokens.css", "fonts/SOURCES.md", "logo/favicon.svg"); err != nil {
+		t.Error(err)
 	}
 }
 
