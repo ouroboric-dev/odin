@@ -402,6 +402,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `run.json` says which attempt each reviewer last looked at (`looked`), so a run that stops in the middle of a
   round (a cap, a quota, a restart) runs the checks again and asks only the reviewers that have not answered in
   that attempt. The same holds after a rejection of a `reviewer-blocked` or `reviewer-unreadable` escalation.
+- Says, in the gate file of a loop that gave up, what each source has seen (change review-loop, spec §7.3). Each open
+  finding has the attempt its source last looked at: for a reviewer its `looked`, for a check the last attempt it
+  ran in, which the loop's record keeps (`LoopRecord.CheckRan`), because the ladder stops at the first check that
+  fails. The findings whose source did not look at the last attempt stand under their own heading, since that
+  attempt may have repaired them. The file names each reviewer that has not looked at the last attempt, and where
+  an approval is offered it says that the work then goes on without their look. A loop whose last attempt passed
+  its checks has none of the three. For a state written before these fields, the file says that the record does
+  not hold the attempt.
 - Settles a disputed finding with a check (change disputed-findings, ruling R23). Jormungandr's loop settles
   each dispute on this attempt's check outcomes: it holds only when the named check ran in this attempt and its
   typed result lists the test among the tests that passed, and not among those that failed. `Record` writes
