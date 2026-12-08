@@ -422,10 +422,17 @@ func TestPolicy(t *testing.T) {
 		t.Error("the policy allows something unsafe")
 	}
 	page := w.Body.String()
-	for _, bad := range []string{"<script", "<style", "style=", " on", "<link", "<img", "<iframe", "http://", "https://", s.key} {
+	for _, bad := range []string{"<style", "style=", "<iframe", "http://", "https://", s.key} {
 		if strings.Contains(strings.ToLower(page), bad) {
-			t.Errorf("the first page holds %q", bad)
+			t.Errorf("the page holds %q", bad)
 		}
+	}
+	// The page as it is served loads only its own files, and holds no script, style or handler of its own.
+	for _, f := range loadFaults(page, Assets()) {
+		t.Error("the page: " + f)
+	}
+	for _, f := range inlineFaults(page) {
+		t.Error("the page: " + f)
 	}
 	for _, want := range []string{"<!doctype html>", "<title>Graph editor</title>", "<main>"} {
 		if !strings.Contains(strings.ToLower(page), strings.ToLower(want)) {
