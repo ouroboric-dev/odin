@@ -680,8 +680,9 @@ A line of a view is exact, or `Build` gives no view: a later slice writes the fi
 some graphs the model does not map, and for each `Build` returns an error that names the file, the line and the
 construct: a file that is not UTF-8 or that has a line break other than LF or CRLF (the YAML library counts those lines
 and the page does not); a list of nodes or reviewers in flow style, so a graph written as JSON; a list or an entry
-shared through an alias; a merge key; and, as the last value of a node, a block scalar with an indentation indicator,
-an anchor or a tag, or a quoted value with an anchor or a tag. The package's doc comment holds the list.
+shared through an alias; a merge key; an explicit key (`?`); and, as the last value of a node, a block scalar with an
+indentation indicator, an anchor or a tag, or a quoted value with an anchor or a tag. The package's doc comment holds
+the list. A line is blank only when it holds spaces and tabs, as YAML has it: any other space of Unicode is text.
 
 The model gives the contract part of the verdict (spec §3.4): `schema.LoadPack`, `schema.ParseGraph`, then
 `Graph.CheckPrompts`, each with the absolute folder, as a run calls them, so a refusal has the words of a run. A pack

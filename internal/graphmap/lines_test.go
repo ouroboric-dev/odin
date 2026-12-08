@@ -25,6 +25,9 @@ func spans(nodes []schema.GraphViewNode) []string {
 	return out
 }
 
+// Three spaces of Unicode that YAML reads as text, as their UTF-8 bytes: U+00A0, U+2003 and U+3000.
+const nbsp, em, ideographic = "\xc2\xa0", "\xe2\x80\x83", "\xe3\x80\x80"
+
 // The lines of every node of each layout, read from the layout by hand. Line is the line of the node's dash; the
 // id is on it, or on one of the lines of keys after it.
 func TestBuildLayouts(t *testing.T) {
@@ -265,6 +268,49 @@ schema: 2
     kind: exec
     run: *cmd
 `), []string{"a 5-8", "b 9-11"}},
+
+		// YAML takes only a space and a tab for blank: a line that holds another space of Unicode is text.
+		{"a block scalar whose last line holds only a no-break space", head("  - id: a\n    kind: exec\n    run:\n" +
+			"      - |\n        x\n        " + nbsp + "\n" +
+			"  - id: b\n    kind: exec\n    run:\n" +
+			"      - >-\n        y\n        " + ideographic + "\n\n" +
+			"  - id: c\n    kind: grade\n"), []string{"a 5-10", "b 11-16", "c 18-19"}},
+		{"a plain value whose last line holds only a space of Unicode", head("  - id: a\n    kind: exec\n    run:\n" +
+			"      - echo\n        " + nbsp + "\n" +
+			"  - id: b\n    kind: exec\n    run:\n" +
+			"      - echo\n        " + em + "# text\n\n" +
+			"  - id: c\n    kind: exec\n    run:\n" +
+			"      - echo\n        " + ideographic + "\n  # a comment\n" +
+			"  - id: d\n    kind: grade\n"), []string{"a 5-9", "b 10-14", "c 16-20", "d 22-23"}},
+
+		// In a block scalar the spaces and tabs past the indentation of the text are text.
+		{"a block scalar whose last line holds only spaces past its indentation", head("  - id: a\n    kind: exec\n    run:\n" +
+			"      - |\n        x\n          \n\n" +
+			"  - id: b\n    kind: exec\n    run:\n" +
+			"      - |\n        y\n        \t\n" +
+			"  - id: c\n    kind: exec\n    run:\n" +
+			"      - |\n        z\n        \n      \n" +
+			"  - id: d\n    kind: grade\n"), []string{"a 5-10", "b 12-17", "c 18-22", "d 25-26"}},
+		// A blank line before the text that is longer than the first line of the text sets the indentation, so
+		// the scalar has no text, and the line after it is a comment.
+		{"a block scalar with no text after a long blank line", head("  - id: a\n    kind: exec\n    run:\n" +
+			"      - sh\n      - |+\n            \n        # a comment, not text\n" +
+			"  - id: b\n    kind: grade\n"), []string{"a 5-9", "b 12-13"}},
+
+		{"a question mark that is text, before a key and before a node", head(`  - id: a
+    kind: exec
+    run:
+      - echo
+        ?
+    timeout: 1m
+  - id: b
+    kind: exec
+    run:
+      - echo
+        ?
+  - id: c
+    kind: grade
+`), []string{"a 5-10", "b 11-15", "c 16-17"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -375,6 +421,58 @@ func TestBuildUnmapped(t *testing.T) {
     kind: grade
 `), 9, "block scalar"},
 		{"a quoted value with a tag", two(`[x, !!str "y"]`), 7, "quoted value"},
+
+		{"a question mark alone on its line before a key of the file", `nodes:
+  - id: a
+    kind: grade
+?
+  name
+: small
+version: 0.1.0
+schema: 2
+`, 4, "explicit key (?)"},
+		{"a question mark alone on its line before a key of a node", head(`  - id: o
+    kind: agent
+    role: planner
+    prompt: prompts/design.md
+    scratch: true
+    input: [brief, rejection]
+    output: ygg.ui-outline/v1
+  - id: f
+    nodes:
+      - kind: agent
+        id: s
+        role: planner
+        prompt: prompts/design.md
+        scratch: true
+        input: [o, rejection]
+        output: ygg.ui-screen/v1
+    ? # the key is below
+
+      kind
+    : fanout
+    over: o
+    assemble: ygg.ui/v1
+`), 21, "explicit key (?)"},
+		{"a question mark and the key nodes on one line", `name: small
+version: 0.1.0
+schema: 2
+? nodes
+: - id: a
+    kind: grade
+`, 4, "explicit key (?)"},
+		{"a question mark and a key of the file on one line", `name: small
+? version
+: 0.1.0
+schema: 2
+nodes:
+  - id: a
+    kind: grade
+`, 2, "explicit key (?)"},
+		{"a question mark before the first key of a node", head(`  - ? id
+    : a
+    kind: grade
+`), 5, "explicit key (?)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

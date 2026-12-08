@@ -95,7 +95,7 @@ func (m *mapper) entries(at *yaml.Node, key string, want, limit int) ([]entry, e
 		case c.Kind != yaml.MappingNode:
 			return nil, m.errAt(c.Line, "an entry of %s is not a mapping", key)
 		}
-		if err := m.noMerge(c); err != nil {
+		if err := m.plainKeys(c); err != nil {
 			return nil, err
 		}
 		line, col, err := m.dash(c)
@@ -114,14 +114,46 @@ func (m *mapper) entries(at *yaml.Node, key string, want, limit int) ([]entry, e
 	return out, nil
 }
 
-// noMerge refuses a mapping with a merge key: its keys are in another place of the file, which has other lines.
-func (m *mapper) noMerge(at *yaml.Node) error {
+// plainKeys refuses a mapping the mapper cannot walk by the places of its keys: the file's mapping, a node or a
+// reviewer. A merge key takes the keys from another place of the file, which has other lines. An explicit key
+// starts at its question mark, and the library gives the place of the key's text, which may be lines below.
+func (m *mapper) plainKeys(at *yaml.Node) error {
 	for i := 0; i+1 < len(at.Content); i += 2 {
-		if k := at.Content[i]; k.ShortTag() == "!!merge" {
+		k := at.Content[i]
+		if k.ShortTag() == "!!merge" {
 			return m.errAt(k.Line, "a merge key (<<): the graph editor maps no mapping that takes its keys from another")
+		}
+		if line, ok := m.explicit(k); ok {
+			return m.errAt(line, "an explicit key (?): the graph editor maps no mapping with a key that a question mark starts")
 		}
 	}
 	return nil
+}
+
+// markAlone is a line that holds the question mark of an explicit key and nothing of the key. The mark starts the
+// line, or follows the dash of the entry whose first key it starts.
+var markAlone = regexp.MustCompile(`^[ \t]*(?:-[ \t]+)*\?[ \t]*(?:#.*)?$`)
+
+// explicit says whether the key k is written with a question mark, and gives the line of the mark. The mark is
+// before the key on the key's line, or alone on a line above, with only blank lines and comments between. A mark
+// alone that is further right than the key is no mark: it is the last line of a plain value of the key before.
+func (m *mapper) explicit(k *yaml.Node) (int, bool) {
+	text := []rune(m.line(k.Line))
+	before := string(text[:min(max(k.Column-1, 0), len(text))])
+	if strings.HasSuffix(strings.TrimRight(before, " \t"), "?") {
+		return k.Line, true
+	}
+	if !blank(before) {
+		return 0, false
+	}
+	for i := k.Line - 1; i >= 1; i-- {
+		l := m.line(i)
+		if between(l) {
+			continue
+		}
+		return i, markAlone.MatchString(l) && strings.Index(l, "?") < k.Column
+	}
+	return 0, false
 }
 
 var (
@@ -199,11 +231,14 @@ func (m *mapper) end(e entry) (int, error) {
 	return end, nil
 }
 
+// blank says whether a line holds nothing but spaces and tabs. YAML takes no other character for blank: a
+// no-break space, or any other space of Unicode, is text.
+func blank(line string) bool { return strings.Trim(line, " \t") == "" }
+
 // between says whether a line holds nothing of a node: it is blank, a comment alone, or the end of the document
 // (three dots at the start of the line).
 func between(line string) bool {
-	s := strings.TrimSpace(line)
-	if s == "" || strings.HasPrefix(s, "#") {
+	if blank(line) || strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") {
 		return true
 	}
 	rest, dots := strings.CutPrefix(line, "...")
@@ -270,21 +305,36 @@ var blockHolder = regexp.MustCompile(`^ *(?:-|[A-Za-z_][A-Za-z0-9_-]*:)[ \t]+$`)
 // text is indented more than the dash or the key that holds the scalar; a line that is not belongs to what
 // follows, and the scalar has no text. The code knows that dash or key only when it starts the header's line,
 // and the indentation of the text only when the header gives none: any other block scalar is not mapped.
+//
+// Two rules of the library for a line of spaces are held here. Among the text, the spaces and tabs of a line
+// past the indentation of the text are text, so such a line may be the last of the scalar. Before the text, the
+// longest blank line sets the indentation when it is longer than that of the first line that is not blank, and
+// then that line is no text: the scalar has none.
 func (m *mapper) blockEnd(n *yaml.Node, limit int) (int, error) {
 	head := []rune(m.line(n.Line))
 	if n.Column > len(head) || !blockHeader.MatchString(string(head[n.Column-1:])) || !blockHolder.MatchString(string(head[:n.Column-1])) {
 		return 0, m.errAt(n.Line, "a block scalar with an indentation indicator, an anchor or a tag, or apart from its key or dash, ends a node: the graph editor cannot tell where its text ends")
 	}
-	last, holder, text := n.Line, indent(m.line(n.Line)), -1
+	last, holder, text, lead := n.Line, indent(m.line(n.Line)), -1, 0
 	for i := n.Line + 1; i <= limit; i++ {
 		l := m.line(i)
-		if strings.TrimSpace(l) == "" {
+		switch {
+		case blank(l) && text < 0:
+			lead = max(lead, len(l))
+			continue
+		case blank(l):
+			if len(l) > text {
+				last = i
+			}
 			continue
 		}
-		if text < 0 && indent(l) > holder {
+		if text < 0 {
+			if indent(l) <= holder || indent(l) < lead {
+				break // the scalar has no text
+			}
 			text = indent(l) // the first line of the text sets its indentation
 		}
-		if text < 0 || indent(l) < text {
+		if indent(l) < text {
 			break
 		}
 		last = i

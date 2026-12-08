@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 )
@@ -481,6 +483,12 @@ func TestBuildUnreadable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	fifo := func(t *testing.T, name string) {
+		t.Helper()
+		if err := syscall.Mkfifo(name, 0o600); err != nil {
+			t.Skipf("this system makes no pipe here: %v", err)
+		}
+	}
 	prompt := "Design it.\n"
 	cases := []struct {
 		name  string
@@ -516,6 +524,17 @@ func TestBuildUnreadable(t *testing.T) {
 			func(dir string) string {
 				return dir + "/pack.yaml is a symbolic link: the graph editor reads only a regular file of the pack"
 			}},
+		// A pipe with no writer blocks whoever opens it: Build must refuse it unopened.
+		{"graph.yaml is a pipe", map[string]string{"pack.yaml": smallPack, "prompts/design.md": prompt},
+			func(t *testing.T, dir string) { fifo(t, filepath.Join(dir, "graph.yaml")) },
+			func(dir string) string {
+				return dir + "/graph.yaml is a pipe: the graph editor reads only a regular file of the pack"
+			}},
+		{"pack.yaml is a pipe", map[string]string{"graph.yaml": smallGraph, "prompts/design.md": prompt},
+			func(t *testing.T, dir string) { fifo(t, filepath.Join(dir, "pack.yaml")) },
+			func(dir string) string {
+				return dir + "/pack.yaml is a pipe: the graph editor reads only a regular file of the pack"
+			}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -523,12 +542,22 @@ func TestBuildUnreadable(t *testing.T) {
 			if c.after != nil {
 				c.after(t, dir)
 			}
-			v, err := Build(dir)
-			if err == nil {
-				t.Fatalf("Build gave a view, want an error: %+v", v)
-			}
-			if err.Error() != c.want(dir) {
-				t.Errorf("error = %v\nwant    %s", err, c.want(dir))
+			// Build runs apart, so a Build that opens a pipe fails the test and does not hang it.
+			done := make(chan error, 1)
+			go func() {
+				v, err := Build(dir)
+				if err == nil {
+					err = fmt.Errorf("Build gave a view, want an error: %+v", v)
+				}
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err.Error() != c.want(dir) {
+					t.Errorf("error = %v\nwant    %s", err, c.want(dir))
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Build did not return in 5 seconds: it waits on a file it must not open")
 			}
 		})
 	}

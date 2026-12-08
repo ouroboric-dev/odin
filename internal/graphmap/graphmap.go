@@ -12,6 +12,9 @@
 //   - a list of nodes or of reviewers in flow style ([ ]), so a graph written as JSON;
 //   - a list of nodes or of reviewers, or an entry of one, that is an alias (*name);
 //   - a merge key (<<) in the file's mapping, in a node or in a reviewer;
+//   - an explicit key (?) in the file's mapping, in a node or in a reviewer, with the mark on the key's line or
+//     alone on a line above it; this covers a list of nodes whose first dash follows the colon of such a key, the
+//     one layout known to hide a dash from this package;
 //   - as the last value of a node or of a reviewer: a block scalar (| or >) with an indentation indicator, an
 //     anchor or a tag, or whose header is not on the line of its key or dash; and a quoted value with an anchor
 //     or a tag.
@@ -203,7 +206,7 @@ func mapGraph(file string, text []byte, g *schema.Graph) ([]schema.GraphViewNode
 		return nil, nil, m.errAt(1, "the file is not the mapping the contract read")
 	}
 	top := doc.Content[0]
-	if err := m.noMerge(top); err != nil {
+	if err := m.plainKeys(top); err != nil {
 		return nil, nil, err
 	}
 	nodes, err := m.nodes(top, g.Nodes, len(m.lines))
