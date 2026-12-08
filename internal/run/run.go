@@ -1194,7 +1194,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
 		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: roles(setup), Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
 		Root: setup.Root, ProjectPath: setup.ProjectPath, Leaves: map[string]LeafRecord{},
-		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, Summaries: map[string]string{},
+		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
 	}}
 	started := gungnir.Event{Name: gungnir.EventRunStarted, Mode: setup.Mode, ConfigHash: setup.ConfigSHA256, FactoryVersion: r.State.Factory,
@@ -1303,16 +1303,29 @@ func Open(ctx context.Context, project, id string, mode gungnir.Mode) (*Run, err
 
 // OpenWith is Open with parts replaced, for tests.
 func OpenWith(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks) (*Run, error) {
-	return openRun(ctx, project, id, mode, h, true)
+	return openRun(ctx, project, id, mode, h, true, false)
+}
+
+// OpenForRetry is Open for ygg retry (spec §7.3), which may take up a task of a run that ended: a run that is done
+// is opened as one that goes on. Its local model is readied, its leaves must be at their checkpoints, as those of a
+// run that waited, and a leaf with no record yet gets its branch. Every other run is opened as Open opens it, and
+// every refusal of Open holds: a realm that changed under the run is refused as on a resume.
+func OpenForRetry(ctx context.Context, project, id string, mode gungnir.Mode) (*Run, error) {
+	return OpenForRetryWith(ctx, project, id, mode, Hooks{})
+}
+
+// OpenForRetryWith is OpenForRetry with parts replaced, for tests.
+func OpenForRetryWith(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks) (*Run, error) {
+	return openRun(ctx, project, id, mode, h, true, true)
 }
 
 // OpenForExport is Open for a caller that runs no session, such as the bridge's export: it does not ready the
 // run's local model, so a model server that is down does not stop it. h replaces parts, for tests.
 func OpenForExport(ctx context.Context, project, id string, h Hooks) (*Run, error) {
-	return openRun(ctx, project, id, "", h, false)
+	return openRun(ctx, project, id, "", h, false, false)
 }
 
-func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks, ready bool) (*Run, error) {
+func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks, ready, goesOn bool) (*Run, error) {
 	if !ValidID(id) {
 		return nil, fmt.Errorf("%q is not a run id", id)
 	}
@@ -1328,7 +1341,7 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	if err != nil {
 		return nil, err
 	}
-	r, err := open(ctx, project, dir, mode, h, ready)
+	r, err := open(ctx, project, dir, mode, h, ready, goesOn)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -1337,11 +1350,13 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	return r, nil
 }
 
-func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, ready bool) (*Run, error) {
+// open loads and checks the run in dir. goesOn opens a run that is done as one that goes on (OpenForRetry).
+func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, ready, goesOn bool) (*Run, error) {
 	s, err := LoadState(dir)
 	if err != nil {
 		return nil, err
 	}
+	ended := s.Status == StatusDone && !goesOn // it starts no session and changes no leaf
 	if s.Outputs == nil {
 		// Its sessions answered in prose, which nothing reads any more, and its graph declares no node's input
 		// and output: none of it can go on (change typed-boundaries).
@@ -1385,7 +1400,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	// The model again, as a start readies it, before the resume changes anything: a server that is down leaves
 	// the run as it was. A done run starts no session, so it needs no model, and nor does an export (ready false).
-	if ready && s.Status != StatusDone {
+	if ready && !ended {
 		if err := setup.readyModel(ctx); err != nil {
 			return nil, err
 		}
@@ -1428,9 +1443,11 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 		l.Close()
 		return nil, fmt.Errorf("stopping the sandboxes an earlier ygg left; ygg doctor can stop them: %w", err)
 	}
-	if err := r.restoreLeaves(ctx); err != nil {
-		l.Close()
-		return nil, err
+	if !ended {
+		if err := r.restoreLeaves(ctx); err != nil {
+			l.Close()
+			return nil, err
+		}
 	}
 	// The switches apply in memory now, and reach the ledger and run.json with the command's first
 	// write (Log or Save). A refused command writes nothing, so it switches nothing.
@@ -1443,7 +1460,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventModeChanged, Mode: mode, Looser: mode.Looser(s.Mode)})
 		s.Mode = mode
 	}
-	if s.Status != StatusDone {
+	if !ended {
 		if err := r.begin(ctx); err != nil {
 			l.Close()
 			return nil, err
@@ -1492,10 +1509,11 @@ func (r *Run) DiscardWork(ctx context.Context, p string) error {
 // or failed), and otherwise refuses a leaf that changed while the run waited: Odin never discards
 // work it didn't make. In a run with a sandbox, the working tree a node left is discarded unsaved,
 // since no scan has seen it (decision 12). A run stopped at policy-violation is quarantined: its
-// leaves stay as they are for investigation, and only approving the stop resets them (spec §12).
+// leaves stay as they are for investigation, and only approving the stop resets them (spec §12). A run that is done
+// and goes on (OpenForRetry) is a run that waited: a leaf that changed since it ended is refused.
 func (r *Run) restoreLeaves(ctx context.Context) error {
 	s := r.State
-	if s.Status == StatusDone || Quarantines(s.PendingGate) {
+	if Quarantines(s.PendingGate) {
 		return nil
 	}
 	restart := s.Status == StatusRunning || s.Status == StatusFailed || s.Status == StatusPaused
