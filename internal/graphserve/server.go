@@ -236,8 +236,10 @@ func (s *Server) serveView(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// packDir is the folder of the pack called name: the open folder for @open, else the folder the store lists for a pack
-// that loads, never one built from name.
+// packDir is the folder of the pack called name: the open folder for @open, else that of the store's entry of that
+// name, listed again for this request, with an error or without. The request's value is only compared with the names
+// of the entries, never joined to a path: an entry's name is its folder's own name, as Store sets it. A pack the store
+// lists with an error (a changed tracked file, a pack.yaml that does not load) is still one a person opens: View decides.
 func (s *Server) packDir(st *schema.GraphStore, name string) (string, error) {
 	if name == openName {
 		if s.open == "" {
@@ -246,9 +248,13 @@ func (s *Server) packDir(st *schema.GraphStore, name string) (string, error) {
 		return s.open, nil
 	}
 	for _, p := range st.Packs {
-		if p.Name == name && p.Error == "" && p.Dir != "" {
+		if p.Name != name {
+			continue
+		}
+		if p.Dir != "" {
 			return p.Dir, nil
 		}
+		return filepath.Join(st.GraphsDir, p.Name), nil
 	}
 	return "", fmt.Errorf("the store has no pack called %q", name)
 }

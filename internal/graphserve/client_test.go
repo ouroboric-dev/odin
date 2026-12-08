@@ -107,8 +107,11 @@ func TestSecondClient(t *testing.T) {
 	if loadable != 2 || len(st.Realms) == 0 {
 		t.Errorf("the client found %d loadable packs and %d realms, want 2 and some", loadable, len(st.Realms))
 	}
-	// The packs of the store that do not load are told with their error, and cannot be opened.
-	if code, _ := call("api/view?pack=broken"); code != http.StatusNotFound {
-		t.Errorf("view of a pack that does not load = %d, want 404", code)
+	// A pack the store lists with its error opens too, and says why it is refused; a name the store lacks is no pack.
+	if code, b := call("api/view?pack=broken"); code != http.StatusOK || schema.Validate(schema.ContractGraphView, b) != nil {
+		t.Errorf("view of a pack that does not load = %d: %s", code, b)
+	}
+	if code, _ := call("api/view?pack=nowhere"); code != http.StatusNotFound {
+		t.Errorf("view of a name the store lacks = %d, want 404", code)
 	}
 }

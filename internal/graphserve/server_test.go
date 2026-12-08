@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/realm"
 )
 
 const port = 4321
@@ -204,8 +205,8 @@ func TestRefusals(t *testing.T) {
 		}
 		errorOf(t, w)
 	})
-	t.Run("a pack the store does not list as loadable is 404", func(t *testing.T) {
-		for _, name := range []string{"broken", "helheim-toy"} { // one that does not load, one that holds no graph
+	t.Run("a folder that holds no graph is no pack: 404", func(t *testing.T) {
+		for _, name := range []string{"helheim-toy"} { // a realm: it holds no graph
 			w := ask(s, http.MethodGet, base(s)+"api/view?pack="+name, nil)
 			if w.Code != http.StatusNotFound {
 				t.Errorf("pack %s = %d: %s", name, w.Code, w.Body)
@@ -278,9 +279,9 @@ func TestRefusals(t *testing.T) {
 			t.Fatalf("a graph file that is a link = %d: %s", w.Code, w.Body)
 		}
 		errorOf(t, w)
-		// By name the store lists it with its error, so it is not a pack to open.
-		if w := ask(o, http.MethodGet, base(o)+"api/view?pack=beta2", nil); w.Code != http.StatusNotFound {
-			t.Errorf("a pack behind a link, by name = %d, want 404", w.Code)
+		// By name the store lists it with its error, and the view decides, as for @open.
+		if w := ask(o, http.MethodGet, base(o)+"api/view?pack=beta2", nil); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("a pack behind a link, by name = %d, want 422", w.Code)
 		}
 		// A pack.yaml that names no graph is a pack with no view.
 		bare := t.TempDir()
@@ -490,6 +491,98 @@ func TestPolicy(t *testing.T) {
 		s.Handler(port).ServeHTTP(w, raw)
 		if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "<main>") {
 			t.Errorf("an escaped path = %d: %s", w.Code, w.Body)
+		}
+	})
+}
+
+// The store lists a pack with an error when realm.Load refuses it; the view still decides what a person sees.
+func TestViewOfAPackTheStoreListsWithAnError(t *testing.T) {
+	cfg := storeConfig(t)
+	graphs := cfg.Graphs.Dir
+	s := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml"})
+	listed := func(name string) schema.GraphStorePack {
+		t.Helper()
+		var st schema.GraphStore
+		if err := json.Unmarshal(get(t, s, base(s)+"api/store").Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range st.Packs {
+			if p.Name == name {
+				return p
+			}
+		}
+		t.Fatalf("the store does not list %s", name)
+		return schema.GraphStorePack{}
+	}
+	copyAlpha := func(name string) string {
+		dir := filepath.Join(graphs, name)
+		if err := os.CopyFS(dir, os.DirFS(filepath.Join(graphs, "alpha"))); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("a changed tracked file: the map, and a machine refusal", func(t *testing.T) {
+		dir := copyAlpha("edited")
+		editFile(t, dir, "pack.yaml", "name: alpha", "name: edited")
+		gitIn(t, dir, "init", "-q")
+		gitIn(t, dir, "add", "--", "pack.yaml", "graph.yaml")
+		gitIn(t, dir, "commit", "-q", "-m", "pack")
+		prependFile(t, dir, "graph.yaml", "# nobody committed this\n")
+		_, loadErr := realm.Load(dir)
+		if loadErr == nil {
+			t.Fatal("realm.Load accepts a changed tracked file; the fixture is wrong")
+		}
+		if p := listed("edited"); p.Error == "" {
+			t.Fatalf("the store lists the pack without an error: %+v", p)
+		}
+		v := viewAnswer(t, ask(s, http.MethodGet, base(s)+"api/view?pack=edited", nil))
+		if !v.Verdict.Contract.OK || v.Verdict.Machine == nil || v.Verdict.Machine.OK || v.Verdict.Machine.Refusal != loadErr.Error() {
+			t.Errorf("verdict = %+v, machine %+v; want contract ok, machine refused with %q", v.Verdict, v.Verdict.Machine, loadErr)
+		}
+		if len(v.Nodes) == 0 {
+			t.Error("the view has no map")
+		}
+	})
+	t.Run("a broken pack.yaml: 200, refused by the contract", func(t *testing.T) {
+		if p := listed("broken"); p.Error == "" {
+			t.Fatalf("the store lists broken without an error: %+v", p)
+		}
+		v := viewAnswer(t, ask(s, http.MethodGet, base(s)+"api/view?pack=broken", nil))
+		if v.Verdict.Contract.OK || v.Verdict.Contract.Refusal == "" {
+			t.Errorf("verdict = %+v, want a contract refusal", v.Verdict)
+		}
+	})
+	t.Run("a graph file that is a link: 422 by name", func(t *testing.T) {
+		dir := copyAlpha("linked")
+		editFile(t, dir, "pack.yaml", "name: alpha", "name: linked")
+		target := filepath.Join(t.TempDir(), "graph.yaml")
+		if err := os.Rename(filepath.Join(dir, "graph.yaml"), target); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(dir, "graph.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		if p := listed("linked"); p.Error == "" {
+			t.Fatalf("the store lists the pack without an error: %+v", p)
+		}
+		errorOf(t, ask(s, http.MethodGet, base(s)+"api/view?pack=linked", nil))
+		if w := ask(s, http.MethodGet, base(s)+"api/view?pack=linked", nil); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("= %d: %s", w.Code, w.Body)
+		}
+	})
+	t.Run("a pack named otherwise than its folder: the folder's pack opens, under the pack's own name", func(t *testing.T) {
+		dir := copyAlpha("folder")
+		editFile(t, dir, "pack.yaml", "name: alpha", "name: inside")
+		if p := listed("folder"); p.Error == "" || p.Dir != "" {
+			t.Fatalf("the store lists %+v, want the folder's name and an error", p)
+		}
+		v := viewAnswer(t, ask(s, http.MethodGet, base(s)+"api/view?pack=folder", nil))
+		if v.Pack.Name != "inside" || v.Pack.Dir != dir {
+			t.Errorf("the view is of %+v, want the pack %q in %s", v.Pack, "inside", dir)
+		}
+		if w := ask(s, http.MethodGet, base(s)+"api/view?pack=inside", nil); w.Code != http.StatusNotFound {
+			t.Errorf("by the pack's own name = %d, want 404: the store names it by its folder", w.Code)
 		}
 	})
 }
