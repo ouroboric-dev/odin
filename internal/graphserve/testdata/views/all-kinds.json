@@ -84,12 +84,12 @@
         {"key": "output", "value": "ygg.implement/v1"}],
        "implied": [{"key": "attempts", "value": 3}],
        "reviewers": [
-        {"id": "implement-spec-compliance", "kind": "reviewer", "line": 97, "end_line": 101, "fields": [
+        {"id": "spec-compliance", "kind": "reviewer", "line": 97, "end_line": 101, "fields": [
           {"key": "role", "value": "reviewer"},
           {"key": "prompt", "value": "prompts/reviewer-spec.md"},
           {"key": "input", "value": ["task", "ui-design", "change", "open_findings", "check_results", "rejection"]},
           {"key": "output", "value": "ygg.review/v1"}]},
-        {"id": "implement-quality", "kind": "reviewer", "line": 102, "end_line": 106, "fields": [
+        {"id": "quality", "kind": "reviewer", "line": 102, "end_line": 106, "fields": [
           {"key": "role", "value": "reviewer"},
           {"key": "prompt", "value": "prompts/reviewer-quality.md"},
           {"key": "input", "value": ["task", "change", "open_findings", "check_results", "rejection"]},

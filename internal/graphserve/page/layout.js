@@ -4,6 +4,7 @@
 //   YggLayout.layout(view)  ->  { width, height, boxes, arrows }
 //   a box:    { id, kind, x, y, w, h, parent }      x and y are its top left corner on the map
 //   an arrow: { from, to, kind, implied, points }   points are { x, y }, from the from box to the to box
+//   YggLayout.sessionKey(loop id, reviewer id)  ->  the id of that reviewer's box, which the page finds it by
 //
 // Every number is whole, and one view always gives one result. The map starts at 0, 0, and width and height are
 // the far corner of its boxes and arrows, with no margin: the page adds its own. A view with no nodes gives no
@@ -19,6 +20,8 @@
 //   (kind implementer) and <loop>#checks (kind checks), both plain, and <loop>#reviewers (kind reviewers), which
 //   holds the loop's reviewers one under the other and is as large as they are together (as a plain box when
 //   the loop has none). A reviewer's box has the reviewer's session key as its id, and <loop>#reviewers as parent.
+//   The view gives a reviewer the id the file gives it, and names it in a ref by its session key, the loop's id,
+//   a hyphen and that id: the layout makes the key so for every reviewer, and looks at no prefix.
 // - A frame is its children's bounds, a padding of 16 on every side, and a caption of 24 above the padding.
 // - A row goes left to right in the view's order, 32 apart, on one baseline. The top level is a row, and so are
 //   a body and the three boxes of a loop. The baseline runs through the middle of a plain box and of a gate. A
@@ -107,11 +110,18 @@
     };
   }
 
+  // sessionKey is the name of a reviewer of a loop: the loop's id, a hyphen and the id the file gives the reviewer,
+  // whatever that id starts with. The refs of a view name a reviewer so, and its node has the file's id.
+  function sessionKey(loopId, reviewerId) {
+    return loopId + "-" + reviewerId;
+  }
+
   function loopParts(node, reviews) {
+    const reviewers = (node.reviewers || []).map((r) => ({ id: sessionKey(node.id, r.id), kind: r.kind }));
     return [
       plain(node.id + "#implementer", "implementer"),
       plain(node.id + "#checks", "checks"),
-      reviewersBox(node.id + "#reviewers", cells(node.reviewers, reviews)),
+      reviewersBox(node.id + "#reviewers", cells(reviewers, reviews)),
     ];
   }
 
@@ -331,5 +341,5 @@
     return width;
   }
 
-  globalThis.YggLayout = { layout: layout };
+  globalThis.YggLayout = { layout: layout, sessionKey: sessionKey };
 })();

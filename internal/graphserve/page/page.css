@@ -10,6 +10,8 @@
    the reader, and the contrast test, the background of the pair, and the test computes the pair's WCAG ratio from
    tokens.css in both modes: 4.5:1 or more for text, 3:1 or more for a shape that carries meaning. A rule that sets a
    background sets color too, and its --on is that background. --border is decoration: nothing is told by it alone.
+   One rule reads --on the other way: a patch of the page's ground (.ground, in the map) names the line it is drawn
+   over, since it is that line it must be told from, and a ground on itself is no pair.
 
    --as. A color is text. A fill is text too, and held to 4.5:1, whatever its selector: the test cannot see what a
    class is put on. A rule whose fill paints a shape, not letters, says so in that same rule with --as: shape, and is

@@ -1,5 +1,7 @@
 // The graph editor's page: the frame and the map (spec §3.6). A plain script, read as it is served: no module, no
-// build step, no dependency.
+// build step, no dependency. Two scripts are loaded before it, which know nothing of the browser: layout.js
+// (YggLayout: where each box and arrow of a view goes) and pick.js (YggPick: what each box stands for, and its
+// words). This file draws what they give.
 //
 // The areas of the page, by id:
 //
@@ -36,7 +38,7 @@ var state = {
   pack: '',         // what is open: '@open', a name of the store, or '' for nothing
   realm: '',        // the realm of the preview, or '' for none
   view: null,       // the view document on screen, or null
-  index: new Map(), // what each id of the drawn view picks, { node, loop }: see indexView
+  index: new Map(), // what each id of the drawn view picks, { key, node, loop }: see pick.js
   map: null,        // the map on screen, or null when #map holds words: see buildMap
   picked: '',       // the id of the node or reviewer that is picked on the map, or ''
   turn: 0           // counts the views asked for, so that an answer that comes late is dropped
@@ -299,6 +301,7 @@ var HEAD = 8;        // the head of an arrow
 var CORRIDOR = 92;   // between the two neighbours of a gate: the gate's 28 and 32 at each side
 var HIT = 1000;      // what a label on a box or on another label costs, against 1 for each line it cuts
 var MAP_PAD = 16;    // the padding of #map (page.css)
+var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
 var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
 
 // mapStart is the start of every map: the empty <svg> that page.html holds in a <template>. drawMap copies it. The
@@ -336,133 +339,18 @@ function at(made, x, y) {
 }
 
 // ---- What the view says of a box
+//
+// pick.js says it, with no browser: YggPick.index(view) gives what each id picks, { key, node, loop }, a reviewer
+// under its session key; YggPick.about gives the words of a box; YggPick.checksOf gives the checks of a loop. The
+// layout names every box by the id the index has it under, so the page makes no key of its own.
 
-// sessionKey is the name a reviewer is picked by: <loop>-<reviewer>, as the refs of a view name it. A view may give
-// a reviewer's node that key or the id the file gives it, which another node may have too; the page takes both.
-function sessionKey(loop, id) { return id.startsWith(loop.id + '-') ? id : loop.id + '-' + id; }
-
-// indexView gives, for every id that can be picked, what it picks: { key, node, loop }. key is what state.picked
-// holds for it. A node is found by its id. A reviewer is found by its session key, with its loop. The three inner
-// boxes of a loop pick the loop. The ids are in the view's order: a node before what it holds, a loop's inner boxes
-// before its reviewers.
-function indexView(view) {
-  var index = new Map();
-  function add(id, key, node, loop) { if (!index.has(id)) index.set(id, { key: key, node: node, loop: loop }); }
-  function walk(nodes) {
-    (nodes || []).forEach(function (node) {
-      add(node.id, node.id, node, null);
-      if (node.kind === 'loop') {
-        ['#implementer', '#checks', '#reviewers'].forEach(function (part) { add(node.id + part, node.id, node, null); });
-        (node.reviewers || []).forEach(function (reviewer) {
-          var key = sessionKey(node, reviewer.id);
-          add(key, key, reviewer, node);
-        });
-      }
-      if (node.kind === 'foreach' || node.kind === 'fanout') walk(node.body);
-    });
-  }
-  walk(view.nodes);
-  return index;
-}
-
-// keyOf is the id a box of the layout is found by in the index: its own, and for a reviewer in a loop its session
-// key, which the box that holds it gives.
-function keyOf(box, index) {
-  var holder = box.kind === 'reviewer' && box.parent.endsWith('#reviewers') ? index.get(box.parent) : null;
-  return holder ? sessionKey(holder.node, box.id) : box.id;
-}
-
-// given is the value of a field of a node: what the file gives it, else what the contract implies, else undefined.
-function given(node, key) {
-  var found = (node.fields || []).concat(node.implied || []).find(function (field) { return field.key === key; });
-  return found ? found.value : undefined;
-}
-
-function counted(n, one) { return n + ' ' + one + (n === 1 ? '' : 's'); }
-
-// attemptsWords says how often a loop tries, for the arrow from its reviewers back to its implementer.
-function attemptsWords(loop) {
-  var attempts = given(loop, 'attempts');
-  return typeof attempts === 'number' ? 'up to ' + counted(attempts, 'attempt') : 'findings';
-}
-
-// checksOf says what a loop's checks are: { names, realm }. A loop that names its checks has those. A loop with
-// realm: leaf has the checks of the realm picked in the realm preview, and realm then names it; with no realm
-// picked, names is null: the checks come from the leaf's realm, and no one knows them here.
-function checksOf(loop, view) {
-  var own = given(loop, 'checks');
-  if (Array.isArray(own)) return { names: own.map(String), realm: '' };
-  if (given(loop, 'realm') !== 'leaf') return { names: [], realm: '' };
-  var realm = ((state.store && state.store.realms) || []).find(function (r) { return r.name === view.verdict.realm; });
-  return realm ? { names: realm.checks || [], realm: realm.name } : { names: null, realm: '' };
-}
-
-// checksWords says the checks of a loop in full, for a screen reader and for the fields.
-function checksWords(checks) {
-  if (!checks.names) return 'from the leaf\'s realm. Pick a realm in the realm preview to see its checks.';
-  var from = checks.realm ? 'from the realm ' + checks.realm + ', picked in the realm preview: ' : '';
-  return from + (checks.names.length > 0 ? checks.names.join(', ') : 'none');
-}
-
-// shortId is a reviewer's id as the file has it: its session key without the loop's id, which the frame around it
-// says.
-function shortId(id, loop) {
-  return loop && id.startsWith(loop.id + '-') && id.length > loop.id.length + 1 ? id.slice(loop.id.length + 1) : id;
-}
-
-// about says what a box shows: its look (the classes of page.css), its first line (name, an id of the pack, or word,
-// one of the page's own), the note under or after it, and says, its name for a screen reader and for the pointer,
-// which holds the whole id. found is what the box picks.
-function about(box, found, view) {
-  var node = found.node, role = given(node, 'role');
-  var roleWords = typeof role === 'string' ? 'role ' + role : '';
-  var also = roleWords ? ', ' + roleWords : '';
-  switch (box.kind) {
-  case 'agent':
-    return { look: 'box agent', name: node.id, note: roleWords, says: 'agent ' + node.id + also };
-  case 'reviewer':
-    return { look: 'box agent', name: shortId(node.id, found.loop), note: roleWords,
-      says: 'reviewer ' + found.key + (found.loop ? ' of loop ' + found.loop.id : '') + also };
-  case 'implementer':
-    return { look: 'box agent', word: 'implementer', note: roleWords, says: 'implementer of loop ' + node.id + also };
-  case 'checks':
-    return aboutChecks(node, checksOf(node, view));
-  case 'reviewers':
-    return { look: 'box step', word: 'reviewers', note: 'none', says: 'reviewers of loop ' + node.id + ': none' };
-  case 'gate':
-    return { look: 'gate', name: node.id, says: 'gate ' + node.id };
-  case 'loop':
-    return { look: 'frame', name: node.id, note: 'loop', says: 'loop ' + node.id + ', ' + attemptsWords(node) };
-  case 'foreach':
-  case 'fanout':
-    return aboutFrame(node);
-  default:
-    return { look: 'box step', name: node.id, note: box.kind, says: box.kind + ' ' + node.id };
-  }
-}
-
-// aboutChecks is the checks box of a loop: how many checks and the first of their names, as many as fit.
-function aboutChecks(loop, checks) {
-  var names = checks.names;
-  return {
-    look: 'box step',
-    word: names && names.length > 0 ? counted(names.length, 'check') : 'checks',
-    note: !names ? 'from the leaf\'s realm' : names.length > 0 ? names.join(', ') : 'none',
-    says: 'checks of loop ' + loop.id + ': ' + checksWords(checks)
-  };
-}
-
-// aboutFrame is a foreach or a fanout: a dashed frame, with what it repeats over.
-function aboutFrame(node) {
-  var over = given(node, 'over');
-  var words = node.kind + (typeof over === 'string' ? ' over ' + over : '');
-  return { look: 'frame dashed', name: node.id, note: words, says: node.kind + ' ' + node.id + words.slice(node.kind.length) };
-}
+// realms are the realms of the store, for the checks of a loop with the realm of its leaf.
+function realms() { return (state.store && state.store.realms) || []; }
 
 // ---- The boxes
 
-// drawNode draws one box as a button of the map: a click, Enter or Space picks what it stands for, by its key.
-function drawNode(map, box, key, what) {
+// drawNode draws one box as a button of the map: a click, Enter or Space picks what it stands for, by the box's id.
+function drawNode(map, box, what) {
   var group = draw('g', 'node ' + what.look), title = draw('title');
   title.textContent = what.says;
   group.setAttribute('tabindex', '0');
@@ -474,12 +362,12 @@ function drawNode(map, box, key, what) {
   else drawPlain(map, group, box, what);
   group.addEventListener('click', function (event) {
     event.stopPropagation(); // a click that reaches #map is a click on the ground, which picks nothing
-    pick(key);
+    pick(box.id);
   });
   group.addEventListener('keydown', function (event) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    pick(key);
+    pick(box.id);
   });
   return group;
 }
@@ -548,7 +436,7 @@ function arrowHead() {
 // arrowWords says an arrow in words a person reads: its kind, the attempts of a loop on the arrow from its reviewers
 // back to its implementer, and that the contract implies it when no line of the file gives it.
 function arrowWords(arrow) {
-  if (arrow.kind === 'findings') return attemptsWords(state.index.get(arrow.to).node);
+  if (arrow.kind === 'findings') return YggPick.attemptsWords(state.index.get(arrow.to).node);
   return (ARROW_WORDS[arrow.kind] || arrow.kind) + (arrow.implied ? ' (implied)' : '');
 }
 
@@ -736,16 +624,9 @@ function refit() {
 
 // ---- The drawing
 
-// inOrder gives the boxes of a layout in the view's order, which the Tab key then follows: the layout puts a node
-// that reviews another in that one's column, wherever the view has it.
-function inOrder(boxes, index) {
-  var order = new Map();
-  Array.from(index.keys()).forEach(function (id, i) { order.set(id, i); });
-  return boxes.slice().sort(function (a, b) { return order.get(keyOf(a, index)) - order.get(keyOf(b, index)); });
-}
-
 // buildMap makes the drawing of a layout, off the page: { pack, plan, svg, boxes, lines, labels, solid, taken,
-// bounds, scale }. boxes is the Map from the key of a box to its element; solid is what a label may not sit on.
+// bounds, scale }. boxes is the Map from the id of a box to its element; solid is what a label may not sit on. The
+// boxes are drawn in the view's order, which the Tab key then follows.
 function buildMap(view, plan) {
   var map = { pack: state.pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
     solid: [], taken: [], bounds: null, scale: 1 };
@@ -754,11 +635,10 @@ function buildMap(view, plan) {
   map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || state.pack));
   arrows.setAttribute('aria-hidden', 'true'); // the fields of a node say what its arrows say
   labels.setAttribute('aria-hidden', 'true');
-  inOrder(plan.boxes, state.index).forEach(function (box) {
+  YggPick.order(plan.boxes, state.index).forEach(function (box) {
     if (box.kind === 'reviewers' && full.has(box.id)) return; // its reviewers fill it: there is nothing to draw
-    var key = keyOf(box, state.index);
-    var group = drawNode(map, box, key, about(box, state.index.get(key), view));
-    if (!map.boxes.has(key)) map.boxes.set(key, group);
+    var group = drawNode(map, box, YggPick.about(box, state.index.get(box.id), view, realms()));
+    if (!map.boxes.has(box.id)) map.boxes.set(box.id, group);
     map.solid.push({ x: box.x, y: box.y, w: box.w, h: box.h, frame: FRAMES.includes(box.kind) });
     nodes.append(group);
   });
@@ -773,14 +653,14 @@ function stopMap() {
   byId('map-tools').hidden = true;
 }
 
-// drawMap draws the map of a view in #map, from YggLayout.layout(view). A new map starts fitted to its area when it
-// is wider than that, else at its own size; the map of the pack that was on screen keeps its scale and its place.
+// drawMap draws the map of a view in #map, from YggLayout.layout(view). A new map starts at its own size, at its top
+// left, and is never fitted by itself; the map of the pack that was on screen keeps its scale and its place.
 function drawMap(view) {
   var area = byId('map'), old = state.map && state.map.pack === state.pack ? state.map : null;
   var kept = old ? { scale: old.scale, left: area.scrollLeft, top: area.scrollTop } : null;
   var plan = YggLayout.layout(view);
   stopMap();
-  state.index = indexView(view);
+  state.index = YggPick.index(view);
   if (plan.boxes.length === 0) {
     area.replaceChildren(make('p', 'hint', NOTHING_TO_DRAW));
     return;
@@ -789,7 +669,9 @@ function drawMap(view) {
   byId('map-tools').hidden = false;
   area.replaceChildren(map.svg);
   fitMap(map);
-  setScale(map, kept ? kept.scale : map.bounds.w > area.clientWidth - 2 * MAP_PAD ? fitScale(map) : 1);
+  // A new view starts at its own size, at its start, where its words can be read; Fit is one press away. A view of
+  // the same pack, after a realm change or a reload, keeps the scale and the place it had.
+  setScale(map, kept ? kept.scale : 1);
   area.scrollLeft = kept ? kept.left : 0;
   area.scrollTop = kept ? kept.top : 0;
   state.map = map;
@@ -843,7 +725,9 @@ function showFields(found) {
   if ((node.implied || []).length > 0) {
     parts.push(make('h3', 'caption', 'Given by the contract, not written in the file'), pairs(node.implied));
   }
-  if (node.kind === 'loop') parts.push(make('p', 'caption', 'Checks: ' + checksWords(checksOf(node, state.view))));
+  if (node.kind === 'loop') {
+    parts.push(make('p', 'caption', 'Checks: ' + YggPick.checksWords(YggPick.checksOf(node, state.view, realms()))));
+  }
   area.replaceChildren.apply(area, parts);
   area.tabIndex = 0; // the fields may be longer than their area: the keys scroll what has the focus
 }
@@ -871,25 +755,31 @@ function seen(el, area) {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 
-// reveal scrolls the open file to the first line of what is picked, and the map to its box when no part of it is
-// in view. Nothing glides: the page moves at once, as a person who asked for less motion wants.
+// bring scrolls an area just far enough to show all of an element, with room around it for its outline. Of an
+// element larger than the area it shows the top left. Nothing glides: the area moves at once.
+function bring(el, area, room) {
+  var a = el.getBoundingClientRect(), b = area.getBoundingClientRect();
+  var left = a.left - room - b.left, right = a.right + room - (b.left + area.clientWidth);
+  var top = a.top - room - b.top, bottom = a.bottom + room - (b.top + area.clientHeight);
+  if (left < 0) area.scrollLeft += left;
+  else if (right > 0) area.scrollLeft += Math.min(right, left);
+  if (top < 0) area.scrollTop += top;
+  else if (bottom > 0) area.scrollTop += Math.min(bottom, top);
+}
+
+// reveal scrolls the file, when it is open, to the first line of what is picked, and the map to its box when no
+// part of it is in view. Nothing glides: the page moves at once, as a person who asked for less motion wants.
 function reveal() {
   var first = byId('lines').querySelector('.picked'), box = state.map && state.map.boxes.get(state.picked);
   if (first && !byId('file').hidden) first.scrollIntoView({ block: 'center' });
-  if (box && !seen(box, byId('map'))) box.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (box && !seen(box, byId('map'))) bring(box, byId('map'), FOCUS_ROOM);
 }
 
-// pick shows the fields of a node or a reviewer in #fields, outlines its box, opens the file and scrolls it to the
-// lines, which it marks. The id is a node's, a reviewer's session key, or one of the three inner boxes of a loop,
-// which pick the loop. '' picks nothing, and #fields then says so.
+// pick shows the fields of a node or a reviewer in #fields, outlines its box, and marks its lines in the file. An
+// open file is scrolled to them; a closed one stays closed, and shows them when a person opens it. The id is a
+// node's, a reviewer's session key, or one of the three inner boxes of a loop, which pick the loop. '' picks
+// nothing, and #fields then says so.
 function pick(id) {
-  if (!mark(id)) return;
-  openFile();
-  reveal();
-}
-
-// pickAgain picks, in a view that was loaded again, what was picked before, if it is still there. It opens nothing.
-function pickAgain(id) {
   if (mark(id)) reveal();
 }
 
@@ -928,7 +818,7 @@ function showView(view) {
     stopMap();
     byId('map').replaceChildren(make('p', 'problem', 'The map could not be drawn. ' + (e && e.message ? e.message : e)));
   }
-  if (state.map && again) pickAgain(again);
+  if (state.map && again) pick(again);
 }
 
 // showError shows the text of an answer that is no view, in the verdict, as text. The list of packs stays in use.
@@ -1003,6 +893,11 @@ function listen() {
   byId('zoom-out').addEventListener('click', function () { zoomBy(1 / ZOOM_STEP); });
   byId('zoom-in').addEventListener('click', function () { zoomBy(ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
+  // A box that the keyboard gives the focus is brought into the map's area whole, with its outline.
+  byId('map').addEventListener('focusin', function (event) {
+    var box = event.target.closest('.node');
+    if (box && box.matches(':focus-visible')) bring(box, byId('map'), FOCUS_ROOM);
+  });
   // A click on the ground of the map, and Escape in the map, the fields or the verdict, pick nothing.
   byId('map').addEventListener('click', function () { pick(''); });
   mainArea().addEventListener('keydown', function (event) {
