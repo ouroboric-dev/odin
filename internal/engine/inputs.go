@@ -67,6 +67,8 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 			return "", missingInput(who, name)
 		}
 		return designInputBody(r)
+	case schema.SourceRealmRules:
+		return realmRulesBody(r, n, who)
 	case schema.SourceChange, schema.SourceOpenFindings, schema.SourceCheckResults:
 		v, ok := extra[name]
 		switch {
@@ -138,6 +140,9 @@ func dateOf(s *run.Setup) string {
 // rulingHeading is the heading, in the rejection input of a loop's sessions, of what a person ruled on the loop's work.
 const rulingHeading = "### The operator's ruling\n\n"
 
+// earlierHeading is the heading of a session's own rejection in an attempt after the first one that read it.
+const earlierHeading = "### An earlier ruling\n\n"
+
 // rejectionBody is the section of the rejection input of session who of node n. Odin wrote every text safe already
 // (rejectionText): the person's fields, or its own words.
 //
@@ -148,18 +153,61 @@ const rulingHeading = "### The operator's ruling\n\n"
 // the loop that gave up; and every session of the loop reads the note of an approval at the loop that gave up, when
 // the loop runs again. Both go when the loop passes (dropLoopReasons); the note goes too when the run goes back past
 // the loop, to a node before it (runAgainFrom, sendBack).
+//
+// In a loop each text says when it was given (change review-loop, §7.2 Decide; backlog B-262): the attempt before which
+// the person gave it. The first attempt after the decision reads it as a rejection of the last attempt. A later
+// attempt reads it as an earlier ruling, so that an implementer does not take a reason that an attempt has answered
+// for the fault of the last one, and leave the open findings: they are its work. A text with no attempt (a state
+// written before the field) reads as the first attempt after it, in the words it had.
 func rejectionBody(s *run.State, n schema.Node, who string) string {
+	loop := n.Kind == schema.KindLoop
+	now := 1 // the loop's attempt in progress; a loop with no record yet is in its first
+	if rec := s.Loops[n.ID]; loop && rec != nil {
+		now = rec.State.Attempt
+	}
 	var parts []string
 	if strings.TrimSpace(s.Reasons[who]) != "" {
-		parts = append(parts, "A person sent the last attempt back at an approval point, and this is why:\n\n"+s.Reasons[who])
+		given := 0
+		if loop {
+			given = s.ReasonsGiven[who]
+		}
+		switch {
+		case given == 0:
+			parts = append(parts, "A person sent the last attempt back at an approval point, and this is why:\n\n"+s.Reasons[who])
+		case now <= given && who == n.ID:
+			parts = append(parts, fmt.Sprintf("A person sent the last attempt back at an approval point, before this attempt (attempt %d), and this is why:\n\n", given)+s.Reasons[who])
+		case now <= given: // a reviewer, answered at its block: it is asked again in the attempt it could not judge
+			parts = append(parts, fmt.Sprintf("A person sent the last attempt back at an approval point, in attempt %d of this loop, and this is why:\n\n", given)+s.Reasons[who])
+		case who == n.ID:
+			parts = append(parts, earlierHeading+fmt.Sprintf("Before attempt %d a person sent the work back at an approval point. This is attempt %d: earlier attempts may have answered the person already. "+
+				"Repair every finding that is open now, and do what the person asked only where the work does not do it yet. The person's reason:\n\n", given, now)+s.Reasons[who])
+		default: // the reviewer again, in a later attempt: the work has changed since the person answered it
+			parts = append(parts, earlierHeading+fmt.Sprintf("In attempt %d a person answered you at an approval point. This is attempt %d: judge the work as it is now. What the person said:\n\n", given, now)+s.Reasons[who])
+		}
 	}
-	if n.Kind == schema.KindLoop {
+	if loop {
 		var ruling []string
 		if who != n.ID && strings.TrimSpace(s.Reasons[n.ID]) != "" {
-			ruling = append(ruling, "A person sent the work back to the implementer at an approval point, and this is why:\n\n"+s.Reasons[n.ID])
+			switch given := s.ReasonsGiven[n.ID]; {
+			case given == 0:
+				ruling = append(ruling, "A person sent the work back to the implementer at an approval point, and this is why:\n\n"+s.Reasons[n.ID])
+			case now <= given:
+				ruling = append(ruling, fmt.Sprintf("A person sent the work back to the implementer at an approval point, before this attempt (attempt %d), and this is why:\n\n", given)+s.Reasons[n.ID])
+			default:
+				ruling = append(ruling, fmt.Sprintf("This is an earlier ruling. Before attempt %d a person sent the work back to the implementer at an approval point. This is attempt %d: "+
+					"judge the work as it is now, by the ruling where it speaks of what you review. The person's reason:\n\n", given, now)+s.Reasons[n.ID])
+			}
 		}
 		if strings.TrimSpace(s.Rulings[n.ID]) != "" {
-			ruling = append(ruling, "A person accepted the work as it was when this loop gave up, and said this of it:\n\n"+s.Rulings[n.ID])
+			switch given := s.RulingsGiven[n.ID]; {
+			case given == 0:
+				ruling = append(ruling, "A person accepted the work as it was when this loop gave up, and said this of it:\n\n"+s.Rulings[n.ID])
+			case now <= given:
+				ruling = append(ruling, fmt.Sprintf("A person accepted the work as it was when this loop gave up, before this attempt (attempt %d), and said this of it:\n\n", given)+s.Rulings[n.ID])
+			default:
+				ruling = append(ruling, fmt.Sprintf("This is an earlier ruling. Before attempt %d a person accepted the work as it was when this loop gave up. This is attempt %d: "+
+					"the work has changed since. What the person said of it:\n\n", given, now)+s.Rulings[n.ID])
+			}
 		}
 		if len(ruling) > 0 {
 			parts = append(parts, rulingHeading+strings.Join(ruling, "\n\n"))

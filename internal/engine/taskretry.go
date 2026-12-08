@@ -130,8 +130,15 @@ func Retry(ctx context.Context, r *run.Run, id, reason string) (todo []string, k
 		if rejection != "" {
 			s.Reasons[n.ID] = rejection
 		}
+		first := 1 // a loop that never ran starts at its first attempt
 		if rec := s.Loops[n.ID]; rec != nil {
 			s.Loops[n.ID] = &run.LoopRecord{State: again(rec.State, loopConfig(n))}
+			first = s.Loops[n.ID].State.Attempt
+		}
+		if rejection != "" {
+			// The reason was given before the loop's next attempt: a later one reads it as an earlier ruling (change
+			// review-loop, §7.2).
+			givenBefore(&s.ReasonsGiven, n.ID, first)
 		}
 	}
 	if err := writeFeatures(r); err != nil {

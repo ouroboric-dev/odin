@@ -93,10 +93,11 @@ func PackPrompts(g *schema.Graph) []string {
 	return out
 }
 
-// ChangedError is a prompt or a skill whose bytes are not the ones the run kept the hash of (ruling R56): a run uses
-// one set of instructions, or its numbers compare with nothing. The session that would read it does not start.
+// ChangedError is a prompt, a skill or a realm's rules file (RealmRules) whose bytes are not the ones the run kept the
+// hash of (ruling R56): a run uses one set of instructions, or its numbers compare with nothing. The session that
+// would read it does not start.
 type ChangedError struct {
-	Kind, Name    string // "prompt" or "skill", and its key in run.json
+	Kind, Name    string // "prompt", "skill" or "rules file", and its key in run.json
 	Recorded, Now string // the sha256 the run kept, and the one read now
 }
 
