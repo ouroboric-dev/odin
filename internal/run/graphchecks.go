@@ -1,0 +1,147 @@
+package run
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/realm"
+)
+
+// GraphChecks are the checks of Prepare that need the graph pack, factory.yaml and the skills library, and
+// nothing of a project (graph editor spec §3.4). pack is realm.Load's; cfgPath is for the messages.
+//
+// They are, in Prepare's order: for every node, that it names a repo when it works in one, and, for an agent, a
+// loop and each reviewer, that the graph pack holds its prompt file and factory.yaml defines its role; a grade
+// node's need of the sandbox section; checkEarlierUI; checkPublish; and that the libraries hold every skill the
+// graph names. A node of the realm "leaf" takes its prompt from the realm of the task's leaf, so no file is
+// looked for here: RealmChecks holds it to a realm. What Prepare checks beyond these needs a project or a run:
+// that the repo a node names is one of the project's, and the making of an agent from its role (agents.New),
+// among others.
+func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *schema.Graph) error {
+	graphPath := filepath.Join(pack.Dir, pack.Pack.Graph)
+	// sessions checks the sessions of n, an agent or a loop: its own, then its reviewers', each named by key.
+	sessions := func(n schema.Node, key func(schema.Reviewer) string) error {
+		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
+			return nil
+		}
+		if n.RealmFrom != schema.RealmLeaf {
+			if err := checkPrompt(graphPath, n.ID, pack, n.Prompt); err != nil {
+				return err
+			}
+		}
+		if err := checkRole(graphPath, n.ID, n.Role, cfg, cfgPath); err != nil {
+			return err
+		}
+		for _, rv := range n.Reviewers {
+			if err := checkPrompt(graphPath, key(rv), pack, rv.Prompt); err != nil {
+				return err
+			}
+			if err := checkRole(graphPath, key(rv), rv.Role, cfg, cfgPath); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, n := range g.Nodes {
+		switch n.Kind {
+		case schema.KindGrade:
+			if err := checkGrade(graphPath, n, cfg, cfgPath); err != nil {
+				return err
+			}
+		case schema.KindForeach, schema.KindFanout:
+			for _, b := range n.Body {
+				if err := sessions(b, func(rv schema.Reviewer) string { return bodySessionKey(n, b, rv) }); err != nil {
+					return err
+				}
+			}
+		default:
+			if err := checkRepoNamed(graphPath, n); err != nil {
+				return err
+			}
+			if err := sessions(n, n.SessionKey); err != nil {
+				return err
+			}
+		}
+	}
+	if err := checkEarlierUI(graphPath, g.All()); err != nil {
+		return err
+	}
+	if err := checkPublish(graphPath, g.Nodes, map[string]schema.Node{}); err != nil {
+		return err
+	}
+	libs, err := openLibraries(cfg)
+	if err != nil {
+		return err
+	}
+	_, err = recordSkills(libs, g)
+	return err
+}
+
+// RealmChecks holds a graph to one realm, as a run holds it to the realms of its leaves: CheckRealmPrompts, and
+// that the realm offers a leaf recipe when a node takes its realm from the leaf.
+func RealmChecks(g *schema.Graph, rl *realm.Realm) error {
+	if err := CheckRealmPrompts(g, []*realm.Realm{rl}); err != nil {
+		return err
+	}
+	// A run asks the realm of a task's leaf for its recipe when the plan expands (plan.Expand), one task at a
+	// time; here the realm is asked once, for every leaf the graph could give it.
+	if slices.ContainsFunc(g.All(), func(n schema.Node) bool { return n.RealmFrom == schema.RealmLeaf }) {
+		return realmRecipe(rl).CanProvide("the leaves of this graph")
+	}
+	return nil
+}
+
+// worksInRepo reports whether node n does its work in a repo of the project, which it must then name. A grade,
+// gate, publish, tasks or init node works in the project, not in a leaf; a foreach or a fanout works through its
+// body, in the leaves of its tasks or in scratch workspaces; and a scratch agent works in a workspace of its own.
+func worksInRepo(n schema.Node) bool {
+	switch n.Kind {
+	case schema.KindGrade, schema.KindGate, schema.KindPublish, schema.KindTasks, schema.KindInit, schema.KindForeach, schema.KindFanout:
+		return false
+	}
+	return n.Kind != schema.KindAgent || !n.Scratch
+}
+
+// checkRepoNamed refuses a node that works in a repo of the project and names none.
+func checkRepoNamed(graphPath string, n schema.Node) error {
+	if worksInRepo(n) && n.Repo == "" {
+		return fmt.Errorf("%s: node %s names no repo; every node that does work runs in a repo of the project", graphPath, n.ID)
+	}
+	return nil
+}
+
+// bodySessionKey names the session of reviewer rv of loop, a node of the body of fe, in a refusal: the body is
+// not expanded yet, so the name starts with the foreach node's id where a task's id will be.
+func bodySessionKey(fe, loop schema.Node, rv schema.Reviewer) string {
+	return fe.ID + "-" + loop.ID + "-" + rv.ID
+}
+
+// checkGrade refuses a grade node when factory.yaml has a grader and no sandbox section. Grading runs the hidden
+// suite in a container of the engine the sandbox section names, so a grader needs the sandbox section, before
+// anything runs. With no grader section the node is skipped (ruling R63).
+func checkGrade(graphPath string, n schema.Node, cfg *schema.Factory, cfgPath string) error {
+	if cfg.Grader != nil && cfg.Sandbox == nil {
+		return fmt.Errorf("%s: node %s grades the run with the grader of %s, which needs the sandbox section: it names the engine the grader runs on", graphPath, n.ID, cfgPath)
+	}
+	return nil
+}
+
+// checkPrompt checks that the graph pack holds the prompt file of a session of node (a node, or a loop's
+// reviewer).
+func checkPrompt(graphPath, node string, pack *realm.Realm, prompt string) error {
+	if _, err := os.Stat(filepath.Join(pack.Dir, prompt)); err != nil {
+		return fmt.Errorf("%s: node %s: %w", graphPath, node, err)
+	}
+	return nil
+}
+
+// checkRole checks that factory.yaml defines the role of a session of node (a node, or a loop's reviewer).
+func checkRole(graphPath, node, role string, cfg *schema.Factory, cfgPath string) error {
+	if _, ok := cfg.Roles[role]; !ok {
+		return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, node, role, cfgPath)
+	}
+	return nil
+}
