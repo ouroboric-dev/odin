@@ -138,7 +138,10 @@ func TestAFindingClosesOnlyWhenItsSourceConfirmsItWithProof(t *testing.T) {
     - result: { status: ok, report: [ ` + major + ` ] }
     - result: { status: ok, report: [ ` + major + ` ] }
     - result: { status: ok, report: [ { id: spec-1, source: spec, severity: major, location: "build.txt:1", claim: "now fixed", status: fixed, proof: "build.txt:1 says done twice; check unit passed" } ] }
-  build-quality: [ { result: { status: ok, report: [] } }, { result: { status: ok, report: [] } }, { result: { status: ok, report: [] } } ]
+  build-quality:
+    - result: { status: ok, report: [] }
+    - result: { status: ok, report: [] }
+    - result: { status: ok, report: [] }
 `
 	dir, config, realm := loopProject(t, script, "")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", realm, "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
@@ -157,5 +160,10 @@ func TestAFindingClosesOnlyWhenItsSourceConfirmsItWithProof(t *testing.T) {
 	s, _ := run.LoadState(run.Dir(dir, id))
 	if f := s.Loops["build"].State.Book.Records["spec-1"]; f == nil || f.Status != "fixed" || f.Closed != 3 || !strings.Contains(f.Proof, "check unit passed") {
 		t.Errorf("record = %+v", f)
+	}
+	// The second reviewer looks at each attempt that passes its checks, also while the first holds its finding
+	// (spec §9.5).
+	if s.Attempts["build-spec"] != 3 || s.Attempts["build-quality"] != 3 {
+		t.Errorf("reviewer sessions: spec %d, quality %d; want 3 and 3", s.Attempts["build-spec"], s.Attempts["build-quality"])
 	}
 }

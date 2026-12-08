@@ -19,11 +19,11 @@ const (
 
 // rejectedAtEscalation runs the ruling loop until it gave up after three attempts on the spec reviewer's finding, and
 // sends the work back with reason. The spec reviewer then holds its finding once more, in attempt 4, and closes it in
-// attempt 5, where the quality reviewer looks for the first time.
+// attempt 5. The quality reviewer looks at every attempt and finds nothing (change review-loop, RL-T02).
 func rejectedAtEscalation(t *testing.T, reason string) *run.Run {
 	t.Helper()
 	script := works(5) + reviews("build-spec", majorFinding, majorFinding, majorFinding, majorFinding, fixedFinding("build.txt:1 says it; check unit passed")) +
-		reviews("build-quality", "")
+		reviews("build-quality", "", "", "", "", "")
 	r := startWith(t, setup{mode: "key-points", pack: unitCheck, nodes: rulingLoop, script: script})
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateEscalation {
 		t.Fatalf("Advance() = %+v, %v, at %s; want a stop at the loop that gave up", out, err, r.State.PendingGate)
@@ -51,14 +51,16 @@ func TestAReasonSaysWhenItWasGivenInEachAttemptAfterIt(t *testing.T) {
 	if p := promptOf(t, r, "build-4"); !strings.Contains(p, ownRejectionAt(4)+reason+"\n") || strings.Contains(p, earlierRuling) {
 		t.Errorf("the first attempt after the rejection does not read it as a rejection of the last attempt:\n%s", p)
 	}
-	if p := promptOf(t, r, "build-spec-4"); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(4)+reason+"\n") {
-		t.Errorf("the reviewer of the first attempt after the rejection lacks the ruling with its attempt:\n%s", p)
+	for _, stem := range []string{"build-spec-4", "build-quality-4"} {
+		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBackAt(4)+reason+"\n") {
+			t.Errorf("%s, in the first attempt after the rejection, lacks the ruling with its attempt:\n%s", stem, p)
+		}
 	}
 	if p := promptOf(t, r, "build-5"); !strings.Contains(p, "## Input: rejection\n\n"+earlierRuling+earlierForImplementer+reason+"\n") ||
 		strings.Contains(p, "A person sent the last attempt back") {
 		t.Errorf("a later attempt does not read the reason as an earlier ruling:\n%s", p)
 	}
-	for _, stem := range []string{"build-spec-5", "build-quality-1"} {
+	for _, stem := range []string{"build-spec-5", "build-quality-5"} {
 		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+earlierForReviewer+reason+"\n") {
 			t.Errorf("%s, in a later attempt, does not read the reason as an earlier ruling:\n%s", stem, p)
 		}
@@ -86,7 +88,7 @@ func TestAReasonSavedWithNoAttemptReadsAsTheFirstAttemptAfterIt(t *testing.T) {
 			t.Errorf("%s does not read a reason with no attempt as before:\n%s", stem, p)
 		}
 	}
-	for _, stem := range []string{"build-spec-4", "build-spec-5", "build-quality-1"} {
+	for _, stem := range []string{"build-spec-4", "build-spec-5", "build-quality-4", "build-quality-5"} {
 		if p := promptOf(t, r, stem); !strings.Contains(p, "## Input: rejection\n\n"+operatorsRuling+rulingSentBack+reason+"\n") {
 			t.Errorf("%s does not read a reason with no attempt as before:\n%s", stem, p)
 		}
@@ -100,7 +102,7 @@ func TestAReasonGivenAtTheTasksGateIsBeforeTheLoopsFirstAttempt(t *testing.T) {
 	// Three attempts that give up, an approval with a note, the task's gate, a rejection there; then the loop again:
 	// its first attempt is held by the spec reviewer, its second passes.
 	script := works(5) + reviews("build-spec", majorFinding, majorFinding, majorFinding, majorFinding, fixedFinding("build.txt:1 says it; check unit passed")) +
-		reviews("build-quality", "")
+		reviews("build-quality", "", "", "", "", "")
 	r := startWith(t, setup{mode: "step-by-step", pack: unitCheck, nodes: rulingLoop, script: script})
 	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GateEscalation {
 		t.Fatalf("Advance() = %+v, %v, at %s; want a stop at the loop that gave up", out, err, r.State.PendingGate)
