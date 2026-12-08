@@ -129,9 +129,10 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 :root[data-theme="light"] [data-logo="light"], :root[data-theme="dark"] [data-logo="dark"] { display: block; }
 :root[data-theme="light"] [data-logo="dark"], :root[data-theme="dark"] [data-logo="light"] { display: none; }
 
-/* A control of the top bar: a button, the realm picker, a choice of the mode. Its edge is --muted, so it is seen as
-   a control. A toggle that is on, and the chosen mode, are the page's colours turned over. */
-.bar button, .bar select, .mode span, .map-tools button {
+/* A control: a button of the top bar, the realm picker, a choice of the mode, a control of the map, one of the side
+   panel's two buttons. Its edge is --muted, so it is seen as a control. A toggle that is on, the chosen mode and the
+   text the side panel shows are the page's colours turned over. */
+.bar button, .bar select, .mode span, .map-tools button, .texts button {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--muted);
@@ -142,8 +143,8 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   font: inherit;
   cursor: pointer;
 }
-.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover { border-color: var(--text); --on: var(--bg); }
-.bar button[aria-pressed="true"], .mode input:checked + span {
+.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover { border-color: var(--text); --on: var(--bg); }
+.bar button[aria-pressed="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
   --on: var(--text);
@@ -186,7 +187,7 @@ main {
   padding: 12px 16px;
   border-top: 1px solid var(--border);
 }
-#fields { max-height: 30vh; }
+#fields { max-height: 40vh; } /* a row for each key, with its sentence, is much to read; the map keeps its least height */
 #verdict { max-height: 40vh; }
 .hint { color: var(--muted); --on: var(--bg); }
 
@@ -270,13 +271,18 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   line-height: var(--leading-caption);
 }
 
-/* The file: the text of the graph file, one .line for each line, with its number. A line is not wrapped, so a line
-   on the page is a line of the file; a long one scrolls. */
+/* The side panel: two buttons over one of two texts, the graph file or the prompt opened last. A text is its name
+   (the pack's folder, the prompt's path), a note when there are no lines to show, and its lines: one .line for each
+   line, with its number. A line of the graph file is not wrapped, so a line on the page is a line of the file; a long
+   one scrolls. A prompt is prose: its lines wrap, each still under its one number.
+
+   The button of a long path is cut; the path is whole over the text. The outline of the focus goes around a button
+   here, not inside it as on the rest of the panel: the button of the text that shows is --text all over. */
 
 #file {
   display: grid;
   flex: none;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   width: 40vw;
   min-height: 0;
   border-left: 1px solid var(--border);
@@ -284,10 +290,23 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   color: var(--text);
   --on: var(--surface);
 }
-.file-head { padding: 12px 16px; border-bottom: 1px solid var(--border); }
-#file .path { overflow-wrap: anywhere; color: var(--muted); --on: var(--surface); }
+.texts { display: flex; gap: 4px; min-width: 0; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.texts button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#file .texts button:focus-visible { outline-offset: 2px; }
+.text { display: flex; flex-direction: column; min-height: 0; }
+#file .path {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  --on: var(--surface);
+}
+#file .path:empty { display: none; }
 #file .hint { padding: 12px 16px; color: var(--muted); --on: var(--surface); }
+#file .problem { padding: 12px 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .lines {
+  flex: 1 1 0;
+  min-height: 0;
   overflow: auto;
   padding: 8px 0;
   font-family: var(--font-mono);
@@ -310,21 +329,58 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   user-select: none;
 }
 .src { min-height: calc(var(--leading-mono) * 1em); padding-right: 16px; white-space: pre; }
+.wrapped { grid-template-columns: max-content minmax(0, 1fr); width: auto; }
+.wrapped .src { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 /* The lines of what is picked on the map: the page's ground in place of the panel's, and an edge at the left, so the
    colour is not the only teller. Every line has the edge's room, so no line moves when it is marked. */
 .line.picked { background: var(--bg); color: var(--text); border-left-color: var(--text); --on: var(--bg); }
 .line.picked .no { color: var(--muted); --on: var(--bg); }
 
-/* The fields of what is picked: its id, kind and lines, then each key in the caption style with its value in the
-   mono font, as JSON. */
+/* The fields of what is picked: its id, kind and lines, with the kind's sentence under them, then a row for each
+   key. A row is the key in the caption style, its value in the mono font, as JSON, and under the value the sentence
+   that explains it, in the caption style. The keys of a list are one column, so the values start on one line.
+
+   The rows under a key (what a role gives, the entries of an input) are a list of their own in the key's second
+   column, set in from it behind a line of --border, which is decoration: the place tells that they belong to the key.
+
+   A value that does something is a button with the edge of a control: the prompt, which opens in the side panel, and
+   an entry of an input that is a node, which picks it. Its words are the value's, so it reads as one. */
 
 #fields h2 { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
 #fields h2 .caption { font-weight: var(--weight-ui); }
-#fields h3, #fields p.caption { margin-top: 8px; }
-.pairs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin-top: 4px; }
-.pairs dd { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; min-width: 0; }
+#fields h3, #fields > p.caption { margin-top: 8px; }
+#fields h2 + p.caption { margin-top: 0; }
+.rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin-top: 4px;
+  padding: 0;
+  list-style: none;
+}
+.row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; }
+.said { min-width: 0; }
+.said .caption { max-width: 80ch; }
+.rows .rows { margin-bottom: 2px; padding-left: 12px; border-left: 1px solid var(--border); }
 .value { overflow-wrap: anywhere; white-space: pre-wrap; }
+.row button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+  line-height: var(--leading-mono);
+  text-align: left;
+  cursor: pointer;
+}
+.row button:hover { border-color: var(--text); --on: var(--bg); }
+.row button + .caption { margin-top: 4px; } /* room for the outline of the focus, 4 px around the button */
 
 /* The map (spec §3.6, design §5.2): one <svg> that page.js draws from the layout. What each kind looks like:
 

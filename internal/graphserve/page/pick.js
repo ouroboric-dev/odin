@@ -7,6 +7,8 @@
 //   YggPick.about(box, found, view, realms)  ->  { look, name or word, note, says }
 //   YggPick.checksOf(loop, view, realms)  ->  { names, realm }
 //   YggPick.checksWords(checks), YggPick.attemptsWords(loop), YggPick.given(node, key)
+//   YggPick.head(found, store)            ->  { id, kind, lines, about }
+//   YggPick.rows(found, view, store)      ->  the rows of the fields, each a row as below
 //
 // The index
 //
@@ -22,6 +24,35 @@
 // - An id that is there twice finds the first.
 //
 // realms are the realms of the store document (ygg.graph-store/v1), each { name, version, checks }.
+//
+// The fields
+//
+// found is what the index gives for a pick, and store is the store, or null when the page has none. head is the
+// first line of the fields: the key of what is picked, its kind, its lines in the file, and in about the sentence of
+// the kind. rows are the keys under it: one row for each key the file writes, in the file's order, then one for each
+// key the contract gives and the file does not write. Every word and every choice of the fields is made here; the
+// page draws the rows as they are. A row:
+//
+//   key      the key as the file writes it; "" for a row that is an entry or a note, not a key
+//   value    what the row shows as its value: for a key, the value as JSON
+//   about    the sentence that explains the row, from the words of the store (store.about); "" when it has none
+//   implied  true for a key the contract gives and the file does not write
+//   rows     the rows under this one
+//   opens    for a row that opens a prompt, what to ask the server for: { node } or { node, realm }; else null
+//   picks    for a row that picks a node, the id to pick; else empty
+//   says     the name of the row's button for a screen reader, when it opens or picks; else empty
+//   label    what the page calls the prompt that the row opens, over its text; else empty
+//
+// - role has under it what factory.yaml gives the role (the store's roles): agent, model, then reasoning, images and
+//   inactivity where they are set. A role the store lacks has one row whose value says so.
+// - input has under it a row for each entry. An entry that names a node picks it, and about says the node's output,
+//   which for a fanout is what it assembles, with the sentence of that contract. An entry that is a built-in source
+//   has the source's sentence.
+// - output has the sentence of its contract, and the key's own when the store has none for the contract.
+// - prompt opens the prompt of what is picked, by its key. A loop with realm: leaf and no prompt of its own has a row
+//   for it among the keys the contract gives: it opens the implementer prompt of the realm the view was checked
+//   with, the one picked in the realm preview, and with no such realm it opens nothing and its value says why.
+// - A store with no words, and no store, give the same rows with every about empty.
 (function () {
   "use strict";
 
@@ -144,6 +175,107 @@
     return { look: "frame dashed", name: node.id, note: words, says: node.kind + " " + node.id + words.slice(node.kind.length) };
   }
 
+  // ---- The fields of a pick: see the top of this file.
+
+  // jsonText writes a value of the file as JSON, with a space after each comma and colon.
+  function jsonText(value) {
+    if (Array.isArray(value)) return "[" + value.map(jsonText).join(", ") + "]";
+    if (value && typeof value === "object") {
+      return "{" + Object.keys(value).map((key) => JSON.stringify(key) + ": " + jsonText(value[key])).join(", ") + "}";
+    }
+    return JSON.stringify(value);
+  }
+
+  // sentence is a sentence of the store's words: part is kinds, fields, sources or contracts. It is "" for a name
+  // the store has no sentence for, for a store with no words, and for no store.
+  function sentence(store, part, name) {
+    const words = store && store.about && store.about[part];
+    return words && typeof words[name] === "string" ? words[name] : "";
+  }
+
+  // row is a row that shows a value and does nothing: the rows that do more start from it.
+  function row(key, value, about, implied) {
+    return { key: key, value: value, about: about, implied: implied, rows: [], opens: null, picks: "", says: "", label: "" };
+  }
+
+  // head is the first line of the fields: what is picked, its kind and its lines, with the kind's sentence.
+  function head(found, store) {
+    const node = found.node;
+    return {
+      id: found.key,
+      kind: found.loop ? "reviewer of loop " + found.loop.id : node.kind,
+      lines: node.line === node.end_line ? "line " + node.line : "lines " + node.line + " to " + node.end_line,
+      about: sentence(store, "kinds", node.kind),
+    };
+  }
+
+  // roleRows are the rows under role: what factory.yaml gives the role, or one row that says it gives none.
+  function roleRows(name, store) {
+    if (!store) return [row("", "The roles of factory.yaml could not be listed.", "", false)];
+    const role = (store.roles || []).find((r) => r.name === name);
+    if (!role) return [row("", "factory.yaml defines no role named " + name + ".", "", false)];
+    const settings = ["reasoning", "images", "inactivity"].filter((key) => role[key] !== undefined);
+    return ["agent", "model"].concat(settings).map((key) => row(key, String(role[key]), "", false));
+  }
+
+  // inputRows are the rows under input, one for each entry: a node, which the row picks, a built-in source, or a
+  // name the store has no sentence for. A node stands for its output, and a fanout's output is what it assembles.
+  function inputRows(entries, nodes, store) {
+    return entries.map((entry) => {
+      const name = String(entry), made = row("", name, sentence(store, "sources", name), false);
+      const found = nodes.get(name);
+      if (!found || found.key !== name || found.loop) return made;
+      made.picks = name;
+      made.says = "Pick the node " + name;
+      made.about = "";
+      const output = given(found.node, "output") || given(found.node, "assemble");
+      if (store && store.about && typeof output === "string") {
+        const said = sentence(store, "contracts", output);
+        made.about = "The output of " + name + ": " + output + "." + (said ? " " + said : "");
+      }
+      return made;
+    });
+  }
+
+  // fieldRow is the row of one key of what is picked.
+  function fieldRow(field, implied, found, nodes, store) {
+    const key = field.key, value = field.value;
+    const made = row(key, jsonText(value), sentence(store, "fields", key), implied);
+    if (key === "role" && typeof value === "string") made.rows = roleRows(value, store);
+    if (key === "input" && Array.isArray(value)) made.rows = inputRows(value, nodes, store);
+    if (key === "output" && typeof value === "string") made.about = sentence(store, "contracts", value) || made.about;
+    if (key === "prompt" && typeof value === "string") {
+      made.opens = { node: found.key };
+      made.says = "Open the prompt " + value;
+      made.label = value;
+    }
+    return made;
+  }
+
+  // leafPrompt is the row for the prompt of a loop with realm: leaf, which the file does not write: the realm of
+  // each task's leaf gives it. realm is the realm the view was checked with, or "".
+  function leafPrompt(found, realm, store) {
+    const made = row("prompt", "from the leaf's realm. Pick a realm in the realm preview to open its prompt.", sentence(store, "fields", "realm"), true);
+    if (!realm) return made;
+    made.label = "implementer prompt of the realm " + realm;
+    made.value = "the " + made.label + ", picked in the realm preview";
+    made.says = "Open the " + made.label;
+    made.opens = { node: found.key, realm: realm };
+    return made;
+  }
+
+  // rows are the rows of the fields of a pick: the keys the file writes, then the keys the contract gives, with the
+  // prompt of a loop with realm: leaf first among them.
+  function rows(found, view, store) {
+    const node = found.node, nodes = index(view);
+    const written = (node.fields || []).map((field) => fieldRow(field, false, found, nodes, store));
+    const implied = (node.implied || []).map((field) => fieldRow(field, true, found, nodes, store));
+    if (node.kind === "loop" && given(node, "realm") === "leaf" && given(node, "prompt") === undefined) {
+      implied.unshift(leafPrompt(found, view.verdict && view.verdict.realm ? view.verdict.realm : "", store));
+    }
+    return written.concat(implied);
+  }
+
   globalThis.YggPick = {
     index: index,
     order: order,
@@ -152,5 +284,7 @@
     checksWords: checksWords,
     attemptsWords: attemptsWords,
     given: given,
+    head: head,
+    rows: rows,
   };
 })();

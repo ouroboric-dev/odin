@@ -82,7 +82,10 @@ starts, so a change to it shows after the command is started again. The page ser
 give it to nobody. The address works on this machine only. Beside the pack's view, the server gives the text of a
 node's prompt file at `api/prompt?pack=<name>&node=<node id or reviewer key>`, and, for a loop that takes its prompt
 from the realm of the task's leaf, `&realm=<name>`; it reads a regular file of the pack or the realm of at most 1 MiB,
-and refuses a link or a folder. The editor runs until interrupted (Ctrl-C). The verdict has
+and refuses a link or a folder. A node picked on the map shows its keys under the map, each with a sentence that says
+what the key does: the role with the agent and the model `factory.yaml` gives it, each entry of the input with what it
+stands for, and the prompt as a button that opens the prompt's text in the side panel, in place of the graph file. The
+editor runs until interrupted (Ctrl-C). The verdict has
 two parts. The contract part says whether the pack follows the graph contract. The machine part says whether this
 machine has what the graph names. What a person meets first is the pack's commit state and links, a prompt file that is
 missing and a node that names no repo. After these come the roles `factory.yaml` defines, the sandbox section a grade

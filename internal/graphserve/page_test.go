@@ -191,8 +191,8 @@ func TestPageLoadsOwnFilesOnly(t *testing.T) {
 			t.Errorf("%s: %s", name, f)
 		}
 	}
-	if js := string(read(t, "page.js")); !strings.Contains(js, "fetch('api/store'") || !strings.Contains(js, "fetch('api/view?'") {
-		t.Error("page.js does not fetch 'api/store' and 'api/view?'")
+	if js := string(read(t, "page.js")); !strings.Contains(js, "fetch('api/store'") || !strings.Contains(js, "fetch('api/view?'") || !strings.Contains(js, "fetch('api/prompt?'") {
+		t.Error("page.js does not fetch 'api/store', 'api/view?' and 'api/prompt?'")
 	}
 
 	for name, c := range map[string]struct{ html, want string }{
@@ -791,5 +791,120 @@ func TestPageDrawsTheMap(t *testing.T) {
 			var boxes = new Map(); boxes.set(node.id, group); var group = boxes.get(id); if (node.id === id || found.id == id) pick(node.id);
 			marker.setAttribute('id', 'arrow-head'); line.setAttribute('marker-end', 'url(#arrow-head)'); var about = { id: node.id };
 			if (event.target.closest('.node')) return; var same = el.matches('[aria-current="true"]');`))
+	})
+}
+
+var (
+	jsByID     = regexp.MustCompile(`\bbyId\(\s*'([^'\\]*)'\s*\)`)
+	jsKeyWords = regexp.MustCompile(`[!=]==?\s*` + jsQuote + `(?:role|input)` + jsQuote + `|` + jsQuote + `(?:prompt|output|agent|model|reasoning|images|inactivity)` + jsQuote)
+	jsTitle    = regexp.MustCompile(`\.title\s*=[^=]|` + setsAttr(`title`))
+)
+
+// fieldFaults says where the script of the page would break what the fields promise (spec §3.6). It looks up an
+// element page.html does not hold, which is a fault only a browser shows. It names a key of a node, or a setting of a
+// role, as a text of its own: what a key says and does is pick.js's to decide, which a test runs in Node, and the
+// page draws the rows it gives. (role and input are also names of the browser's, so those two are a fault only where
+// a value is compared with them.) It makes a button that is not type=button. Or it sets a title, which shows a
+// sentence only to a pointer that rests on it.
+func fieldFaults(js, page string) []string {
+	tags, err := scanHTML(page)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	ids := map[string]bool{}
+	for _, tag := range tags {
+		if id, ok := tag.attrs["id"]; ok {
+			ids[id] = true
+		}
+	}
+	var faults []string
+	missing := map[string]bool{}
+	for _, m := range jsByID.FindAllStringSubmatch(js, -1) {
+		if !ids[m[1]] && !missing[m[1]] {
+			missing[m[1]] = true
+			faults = append(faults, "it looks up #"+m[1]+", which page.html does not hold")
+		}
+	}
+	if m := jsKeyWords.FindString(js); m != "" {
+		faults = append(faults, "it names a key of a node: "+m+": what a key says is for YggPick.rows to give")
+	}
+	if made, typed := strings.Count(js, "make('button'"), strings.Count(js, ".type = 'button';"); made != typed {
+		faults = append(faults, fmt.Sprintf("it makes %d buttons and gives %d the type button", made, typed))
+	}
+	if m := jsTitle.FindString(js); m != "" {
+		faults = append(faults, fmt.Sprintf("it sets a title, which shows on hover only: %q", m))
+	}
+	return faults
+}
+
+// The fields explain themselves and a prompt opens in the side panel (spec §3.6). The words and the choices are
+// pick.js's (TestPickRows); here, the page draws its rows, asks the prompt route, and has in the side panel two
+// buttons that choose between two texts, each a group the keys can scroll.
+func TestPageFieldsAndTexts(t *testing.T) {
+	js, page := string(read(t, "page.js")), pageHTML(t)
+	for _, f := range fieldFaults(js, page) {
+		t.Error("page.js: " + f)
+	}
+	for _, want := range []string{"YggPick.head(", "YggPick.rows(", "setAttribute('aria-label', row.says)", "function openPrompt(row)"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("page.js has no %s", want)
+		}
+	}
+	// A pick from the fields is the map's own pick: no second way to show a node.
+	if body, ok := jsFunc(js, "pickFrom(id)"); !ok || !strings.Contains(body, "pick(id);") {
+		t.Error("page.js has no function pickFrom(id) that calls pick(id)")
+	}
+
+	tags, err := scanHTML(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]htmlTag{}
+	for _, tag := range tags {
+		byID[tag.attrs["id"]] = tag
+	}
+	for id, pressed := range map[string]string{"show-graph": "true", "show-prompt": "false"} {
+		if got := byID[id]; got.name != "button" || got.attrs["type"] != "button" || got.attrs["aria-pressed"] != pressed {
+			t.Errorf(`the side panel's #%s is %v, want a <button type="button" aria-pressed=%q>`, id, got, pressed)
+		}
+	}
+	if _, hidden := byID["show-prompt"].attrs["hidden"]; !hidden {
+		t.Error("#show-prompt is on the page before a prompt was opened")
+	}
+	if got := byID["texts"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
+		t.Errorf("the two buttons are in %v, want a named group #texts", got)
+	}
+	if _, hidden := byID["graph-text"].attrs["hidden"]; hidden || byID["graph-text"].name == "" {
+		t.Error("page.html has no #graph-text, or it starts hidden")
+	}
+	if _, hidden := byID["prompt-text"].attrs["hidden"]; !hidden {
+		t.Error("page.html has no #prompt-text that starts hidden")
+	}
+	var scrolled int
+	for _, tag := range tags {
+		if tag.attrs["class"] == "lines" && tag.attrs["tabindex"] == "0" && tag.attrs["role"] == "group" && tag.attrs["aria-label"] != "" {
+			scrolled++
+		}
+	}
+	if scrolled != 2 || byID["lines"].name == "" || byID["prompt-lines"].name == "" {
+		t.Errorf("page.html has %d named groups of lines that take the focus, want 2, with #lines and #prompt-lines in them", scrolled)
+	}
+
+	const helper = "function byId(id) { return document.getElementById(id); }\n"
+	const frame = `<main><section id="fields"></section><div id="lines"></div></main>`
+	for name, c := range map[string]struct{ js, want string }{
+		"refuses an id the page has not":     {`byId('prompt-lines').replaceChildren();`, "it looks up #prompt-lines, which page.html does not hold"},
+		"refuses a key held by the page":     {`if (field.key === 'role') value.append(roleWords(field.value));`, "it names a key of a node: === 'role'"},
+		"refuses a setting held by the page": {`list.append(make('dt', 'caption', "reasoning"));`, `it names a key of a node: "reasoning"`},
+		"refuses a button with no type":      {`var button = make('button', 'value', row.value);`, "it makes 1 buttons and gives 0 the type button"},
+		"refuses a title as a property":      {`button.title = row.about;`, "it sets a title"},
+		"refuses a title as an attribute":    {`button.setAttribute('title', row.about);`, "it sets a title"},
+	} {
+		t.Run(name, func(t *testing.T) { expectFaults(t, fieldFaults(helper+c.js, frame), c.want) })
+	}
+	t.Run("accepts rows drawn as they are given", func(t *testing.T) {
+		expectFaults(t, fieldFaults(helper+`var button = make('button', 'value', row.value);
+			button.type = 'button'; button.setAttribute('aria-label', row.says); byId('fields').append(button, make('span', 'key', row.key));
+			var title = draw('title'); title.textContent = what.says; byId('lines').querySelectorAll('input'); group.setAttribute('role', 'button');`, frame))
 	})
 }

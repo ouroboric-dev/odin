@@ -47,14 +47,24 @@
     <section id="fields" aria-label="Fields of what is picked" hidden></section>
     <section id="verdict" aria-label="Verdict" aria-live="polite"></section>
   </main>
-  <aside id="file" aria-label="The graph file" hidden>
-    <div class="file-head">
-      <h2>Graph file</h2>
-      <p class="path" id="file-dir"></p>
+  <aside id="file" aria-label="The graph file, or a prompt" hidden>
+    <div class="texts" id="texts" role="group" aria-label="Text to show">
+      <button type="button" id="show-graph" aria-pressed="true">Graph file</button>
+      <button type="button" id="show-prompt" aria-pressed="false" hidden></button>
     </div>
-    <p class="hint" id="file-note" hidden></p>
-    <div class="lines" tabindex="0" role="group" aria-label="Text of the graph file">
-      <div class="code" id="lines"></div>
+    <div class="text" id="graph-text">
+      <p class="path" id="file-dir"></p>
+      <p class="hint" id="file-note" hidden></p>
+      <div class="lines" tabindex="0" role="group" aria-label="Text of the graph file">
+        <div class="code" id="lines"></div>
+      </div>
+    </div>
+    <div class="text" id="prompt-text" hidden>
+      <p class="path" id="prompt-path"></p>
+      <p class="hint" id="prompt-note" hidden></p>
+      <div class="lines" tabindex="0" role="group" aria-label="Text of the prompt">
+        <div class="code wrapped" id="prompt-lines"></div>
+      </div>
     </div>
   </aside>
 </div>

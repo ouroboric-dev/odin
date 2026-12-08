@@ -349,3 +349,224 @@ func TestReviewerOfTheModelHasItsBox(t *testing.T) {
 		})
 	}
 }
+
+// rowsStore writes a store for the rows of a pick and gives its path: Gungnir's words whole (schema.About), so a
+// sentence the test expects cannot drift from the contract's, one realm, and two of the roles the software graph
+// names, one with all that factory.yaml may set and one with an agent and a model alone. The graph's other roles,
+// reviewer among them, are not defined.
+func rowsStore(t *testing.T) string {
+	t.Helper()
+	store := schema.GraphStore{
+		GraphsDir: "/packs",
+		Packs:     []schema.GraphStorePack{{Name: "software", Version: "0.1.0", Dir: "/packs/software"}},
+		Roles: []schema.GraphStoreRole{
+			{Name: "implementer", Agent: "claude-code", Model: "sonnet"},
+			{Name: "planner", Agent: "opencode", Model: "a-model", Reasoning: "low", Images: true, Inactivity: "5m"},
+		},
+		Realms: []schema.GraphStoreRealm{{Name: "midgard-react", Version: "1.0.0", Checks: []string{"lint", "test"}}},
+		About:  schema.About(),
+	}
+	raw, err := json.Marshal(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(schema.ContractGraphStore, raw); err != nil {
+		t.Fatalf("the store of the test is no store: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "store.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// pickRow is a row of YggPick.rows, and pickHead what YggPick.head gives.
+type pickRow struct {
+	Key, Value, About string
+	Implied           bool
+	Rows              []pickRow
+	Opens             *struct{ Node, Realm string }
+	Picks, Says       string
+	Label             string
+}
+
+type pickHead struct{ ID, Kind, Lines, About string }
+
+// row gives the one row with a key, or with a value when the rows have no keys, as the entries of an input.
+func row(t *testing.T, rows []pickRow, name string) pickRow {
+	t.Helper()
+	var found []pickRow
+	for _, r := range rows {
+		if r.Key == name || (r.Key == "" && r.Value == name) {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d rows named %s, want 1, in %+v", len(found), name, rows)
+	}
+	return found[0]
+}
+
+const rowsOf = `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const view = JSON.parse(fs.readFileSync(process.argv[3], "utf8")), store = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+view.verdict.realm = process.argv[5];
+const found = YggPick.index(view).get(process.argv[6]);
+console.log(JSON.stringify({ head: YggPick.head(found, store), rows: YggPick.rows(found, view, store) }));`
+
+// The fields of a pick explain themselves (spec §3.6, criterion 12): pick.js gives, for what is picked, a head with
+// the kind's sentence and a row for each key with its sentence, the rows of the role, for each input the node it
+// picks or the source's sentence, and what a prompt opens. testdata/pick/rows.js works the rows of every node and
+// reviewer out again from the view and the store, for every view of the tests; then the rows of three picks of the
+// software graph are held to what the file and Gungnir say. It runs where node is installed.
+func TestPickRows(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), rowsStore(t)
+	for _, view := range viewFiles(t) {
+		t.Run(filepath.Base(view), func(t *testing.T) {
+			checked(t, node, "testdata/pick/rows.js", layout, pick, view, store)
+		})
+	}
+
+	// rows gives the head and the rows of one pick of the software graph, checked with a realm or with none.
+	rows := func(t *testing.T, key, realm string) (pickHead, []pickRow) {
+		t.Helper()
+		var said bytes.Buffer
+		cmd := exec.Command(node, "-e", rowsOf, layout, pick, "testdata/views/software.json", store, realm, key)
+		cmd.Stderr = &said
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+		}
+		var got struct {
+			Head pickHead
+			Rows []pickRow
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("the rows of %s: %v\n%s", key, err, out)
+		}
+		return got.Head, got.Rows
+	}
+	keys := func(rows []pickRow, implied bool) []string {
+		var keys []string
+		for _, r := range rows {
+			if r.Implied == implied {
+				keys = append(keys, r.Key)
+			}
+		}
+		return keys
+	}
+	uiDesign := "The output of ui-design: ygg.ui/v1. " + schema.AboutContract("ygg.ui/v1")
+
+	t.Run("an agent: design", func(t *testing.T) {
+		head, got := rows(t, "design", "")
+		if want := (pickHead{"design", "agent", "lines 19 to 27", schema.AboutKind("agent")}); head != want {
+			t.Errorf("the head is %+v, want %+v", head, want)
+		}
+		if written := keys(got, false); !slices.Equal(written, []string{"role", "prompt", "scratch", "input", "output", "max_turns", "timeout"}) || len(keys(got, true)) != 0 {
+			t.Fatalf("the rows are %v and, implied, %v; want the seven keys the file writes, in its order", written, keys(got, true))
+		}
+		for _, key := range []string{"role", "prompt", "scratch", "input", "max_turns", "timeout"} {
+			if r := row(t, got, key); r.About == "" || r.About != schema.AboutField(key) {
+				t.Errorf("%s has the sentence %q, want Gungnir's for the key: %q", key, r.About, schema.AboutField(key))
+			}
+		}
+		if r := row(t, got, "max_turns"); r.Value != "30" || len(r.Rows) != 0 || r.Opens != nil || r.Picks != "" {
+			t.Errorf("max_turns is %+v, want the value 30 and nothing under it", r)
+		}
+		role := row(t, got, "role")
+		var settings []string
+		for _, r := range role.Rows {
+			settings = append(settings, r.Key+"="+r.Value+r.About)
+		}
+		if role.Value != `"planner"` || !slices.Equal(settings, []string{"agent=opencode", "model=a-model", "reasoning=low", "images=true", "inactivity=5m"}) {
+			t.Errorf("role is %s with %v, want planner with what factory.yaml gives it", role.Value, settings)
+		}
+		prompt := row(t, got, "prompt")
+		if prompt.Value != `"prompts/design.md"` || prompt.Opens == nil || prompt.Opens.Node != "design" || prompt.Opens.Realm != "" ||
+			prompt.Says != "Open the prompt prompts/design.md" || prompt.Label != "prompts/design.md" {
+			t.Errorf("prompt is %+v, want a row that opens the prompt of design", prompt)
+		}
+		input := row(t, got, "input")
+		for i, source := range []string{"brief", "decisions", "rejection", "date"} {
+			if len(input.Rows) != 4 {
+				t.Fatalf("input has the rows %+v, want its four entries", input.Rows)
+			}
+			if r := input.Rows[i]; r.Value != source || r.About == "" || r.About != schema.AboutSource(source) || r.Picks != "" || r.Says != "" {
+				t.Errorf("the entry %d of input is %+v, want the source %s with its sentence, and no pick", i, r, source)
+			}
+		}
+		if r := row(t, got, "output"); r.Value != `"ygg.design/v1"` || r.About == "" || r.About != schema.AboutContract("ygg.design/v1") {
+			t.Errorf("output is %+v, want the sentence of its contract", r)
+		}
+	})
+
+	t.Run("an input that is a node: spec reads design", func(t *testing.T) {
+		_, got := rows(t, "spec", "")
+		want := "The output of design: ygg.design/v1. " + schema.AboutContract("ygg.design/v1")
+		if r := row(t, row(t, got, "input").Rows, "design"); r.Picks != "design" || r.Says != "Pick the node design" || r.About != want {
+			t.Errorf("the entry design is %+v, want a pick of design with the sentence %q", r, want)
+		}
+	})
+
+	t.Run("a loop with the realm of its leaf: implement", func(t *testing.T) {
+		head, got := rows(t, "implement", "")
+		if want := (pickHead{"implement", "loop", "lines 168 to 199", schema.AboutKind("loop")}); head != want {
+			t.Errorf("the head is %+v, want %+v", head, want)
+		}
+		if written, implied := keys(got, false), keys(got, true); slices.Contains(written, "prompt") || !slices.Equal(implied, []string{"prompt"}) {
+			t.Fatalf("the rows are %v and, implied, %v; want a prompt the file does not write", written, implied)
+		}
+		prompt := row(t, got, "prompt")
+		if prompt.Opens != nil || prompt.Says != "" || !strings.Contains(prompt.Value, "leaf's realm") || !strings.Contains(prompt.Value, "realm preview") ||
+			prompt.About == "" || prompt.About != schema.AboutField("realm") {
+			t.Errorf("with no realm, prompt is %+v, want a row that opens nothing and says to pick a realm in the realm preview", prompt)
+		}
+		role := row(t, got, "role")
+		if len(role.Rows) != 2 || role.Rows[0].Key+"="+role.Rows[0].Value != "agent=claude-code" || role.Rows[1].Key+"="+role.Rows[1].Value != "model=sonnet" {
+			t.Errorf("role has the rows %+v, want the agent and the model alone", role.Rows)
+		}
+		input := row(t, got, "input").Rows
+		if r := row(t, input, "ui-design"); r.Picks != "ui-design" || r.Says != "Pick the node ui-design" || r.About != uiDesign {
+			t.Errorf("the entry ui-design is %+v, want a pick of the fanout with what it assembles: %q", r, uiDesign)
+		}
+		for _, source := range []string{"task", "open_findings", "check_results", "rejection", "refusal"} {
+			if r := row(t, input, source); r.Picks != "" || r.About == "" || r.About != schema.AboutSource(source) {
+				t.Errorf("the entry %s is %+v, want the source's sentence and no pick", source, r)
+			}
+		}
+
+		_, got = rows(t, "implement", "midgard-react")
+		prompt = row(t, got, "prompt")
+		if !prompt.Implied || prompt.Opens == nil || prompt.Opens.Node != "implement" || prompt.Opens.Realm != "midgard-react" ||
+			!strings.Contains(prompt.Value, "midgard-react") || !strings.HasPrefix(prompt.Says, "Open ") || !strings.Contains(prompt.Says, "midgard-react") ||
+			!strings.Contains(prompt.Label, "midgard-react") {
+			t.Errorf("with the realm midgard-react, prompt is %+v, want a row that opens that realm's prompt", prompt)
+		}
+	})
+
+	t.Run("a reviewer of a loop: quality", func(t *testing.T) {
+		head, got := rows(t, "implement-quality", "")
+		if want := (pickHead{"implement-quality", "reviewer of loop implement", "lines 193 to 199", schema.AboutKind(schema.KindReviewer)}); head != want {
+			t.Errorf("the head is %+v, want %+v", head, want)
+		}
+		role := row(t, got, "role")
+		if len(role.Rows) != 1 || role.Rows[0].Value != "factory.yaml defines no role named reviewer." {
+			t.Errorf("role has the rows %+v, want one that says factory.yaml defines no such role", role.Rows)
+		}
+		if r := row(t, got, "prompt"); r.Opens == nil || r.Opens.Node != "implement-quality" || r.Opens.Realm != "" || r.Label != "prompts/reviewer-quality.md" {
+			t.Errorf("prompt is %+v, want a row that opens the prompt of the session implement-quality", r)
+		}
+		input := row(t, got, "input").Rows
+		if r := row(t, input, "ui-design"); r.Picks != "ui-design" || r.About != uiDesign {
+			t.Errorf("the entry ui-design is %+v, want a pick of the fanout", r)
+		}
+		if r := row(t, input, "change"); r.Picks != "" || r.About != schema.AboutSource("change") {
+			t.Errorf("the entry change is %+v, want the source's sentence", r)
+		}
+		if r := row(t, got, "output"); r.About == "" || r.About != schema.AboutContract("ygg.review/v1") {
+			t.Errorf("output is %+v, want the sentence of its contract", r)
+		}
+	})
+}

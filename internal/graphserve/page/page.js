@@ -10,14 +10,18 @@
 //   #packs        the list of the store's packs, one button for each in #pack-list
 //   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale
 //   #map          the map of the open pack: drawMap(view) fills it, and it scrolls both ways
-//   #fields       the fields of what is picked: pick(id) fills it
+//   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives
 //   #verdict      the two parts of the verdict, or the error of a pack that gives no view
-//   #file         the text of the graph file: in #lines, one element for each line, <div class="line" data-line="3">,
-//                 numbered from 1 as a node's line and end_line are
+//   #file         the side panel, with two texts of which it shows one: #show-graph and #show-prompt choose
+//     #graph-text   the text of the graph file: in #lines, one element for each line, <div class="line" data-line="3">,
+//                   numbered from 1 as a node's line and end_line are; the pack's folder in #file-dir
+//     #prompt-text  the text of the prompt opened last, in #prompt-lines, under its name in #prompt-path; a prompt
+//                   the server refuses has the refusal in #prompt-note
 //
 // The state is the one object `state` below. The page reads two documents and writes none: the store
 // (ygg.graph-store/v1), once, and the view of the open pack (ygg.graph-view/v1), again every time a pack is opened or
-// the realm preview changes, so a file changed on disk shows on the next load.
+// the realm preview changes, so a file changed on disk shows on the next load. It also reads the text of a prompt,
+// when a person opens one from the fields.
 //
 // Four rules hold in this file, and page_test.go checks them:
 //
@@ -27,7 +31,8 @@
 //   - The page's policy refuses a style attribute and a handler attribute, and says nothing when it does. So what
 //     shows is set with classes, with the hidden property and with attributes named in quotes, and what listens is
 //     added with addEventListener.
-//   - The key is in the address, so every path is relative: the script asks for 'api/store' and 'api/view?…' only.
+//   - The key is in the address, so every path is relative: the script asks for 'api/store', 'api/view?…' and
+//     'api/prompt?…' only.
 
 'use strict';
 
@@ -41,7 +46,8 @@ var state = {
   index: new Map(), // what each id of the drawn view picks, { key, node, loop }: see pick.js
   map: null,        // the map on screen, or null when #map holds words: see buildMap
   picked: '',       // the id of the node or reviewer that is picked on the map, or ''
-  turn: 0           // counts the views asked for, so that an answer that comes late is dropped
+  turn: 0,          // counts the views asked for, so that an answer that comes late is dropped
+  asked: 0          // counts the prompts asked for, and the packs opened, for the same reason
 };
 
 var NAMED = '@open';            // the name of the pack the command named by folder
@@ -100,9 +106,9 @@ applyMode(savedMode()); // now, before the page is drawn, so it is never drawn i
 
 // ---- The server
 
-// answer reads what the server said: { status, doc, error }. doc is the document of a 200; error is the text of
-// any other answer, or the page's own words when the server gave none.
-async function answer(asked) {
+// answer reads what the server said: { status, doc, error }. doc is the document of a 200, or with asText its text,
+// which may be empty; error is the text of any other answer, or the page's own words when the server gave none.
+async function answer(asked, asText) {
   var res, doc = null;
   try {
     res = await asked;
@@ -110,11 +116,11 @@ async function answer(asked) {
     return { status: 0, doc: null, error: 'The page could not reach ygg graph. Is the command still running?' };
   }
   try {
-    doc = await res.json();
+    doc = asText && res.status === 200 ? await res.text() : await res.json();
   } catch (e) {
     doc = null;
   }
-  if (res.status === 200 && doc) return { status: 200, doc: doc, error: '' };
+  if (res.status === 200 && (asText ? doc !== null : doc)) return { status: 200, doc: doc, error: '' };
   var text = doc && typeof doc.error === 'string' ? doc.error : 'ygg graph answered ' + res.status + ' and no document.';
   return { status: res.status, doc: null, error: text };
 }
@@ -128,6 +134,14 @@ function askView(pack, realm) {
   return answer(fetch('api/view?' + query, NO_STORE));
 }
 
+// askPrompt asks for the text of the prompt a row of the fields opens: opens is { node } or { node, realm }, as
+// YggPick.rows gives it, and pack is what askView takes.
+function askPrompt(pack, opens) {
+  var query = new URLSearchParams({ pack: pack, node: opens.node });
+  if (opens.realm) query.set('realm', opens.realm);
+  return answer(fetch('api/prompt?' + query, NO_STORE), true);
+}
+
 // ---- The two panels
 
 // showPanel opens or closes a panel, and its toggle says which.
@@ -138,7 +152,20 @@ function showPanel(panel, toggle, open) {
 
 function togglePanel(panel, toggle) { showPanel(panel, toggle, panel.hidden); }
 
-function openFile() { showPanel(byId('file'), byId('file-toggle'), true); }
+// chooseText shows one of the side panel's two texts, the graph file or the prompt opened last, and the two buttons
+// say which.
+function chooseText(prompt) {
+  byId('graph-text').hidden = prompt;
+  byId('prompt-text').hidden = !prompt;
+  byId('show-graph').setAttribute('aria-pressed', prompt ? 'false' : 'true');
+  byId('show-prompt').setAttribute('aria-pressed', prompt ? 'true' : 'false');
+}
+
+// openFile opens the side panel on the graph file.
+function openFile() {
+  chooseText(false);
+  showPanel(byId('file'), byId('file-toggle'), true);
+}
 
 // ---- The list of packs and the realm preview, from the store
 
@@ -197,7 +224,7 @@ function showRealms() {
   });
 }
 
-// ---- The file
+// ---- The side panel's two texts: the graph file and a prompt
 
 // fileLines splits a text at its line breaks, LF or CRLF. A break at the end of the text starts no line.
 function fileLines(text) {
@@ -207,9 +234,8 @@ function fileLines(text) {
   return lines.map(function (line) { return line.endsWith('\r') ? line.slice(0, -1) : line; });
 }
 
-// showFile writes the text of the graph file, one element for each line, and the folder it is in. With no text it
-// says why there is none.
-function showFile(text, dir, why) {
+// lineList gives the lines of a text, one element for each, with its number.
+function lineList(text) {
   var all = document.createDocumentFragment();
   fileLines(text).forEach(function (source, i) {
     var line = make('div', 'line');
@@ -217,9 +243,50 @@ function showFile(text, dir, why) {
     line.append(make('span', 'no', String(i + 1)), make('span', 'src', source));
     all.append(line);
   });
-  byId('lines').replaceChildren(all);
+  return all;
+}
+
+// showFile writes the text of the graph file, one element for each line, and the folder it is in. With no text it
+// says why there is none.
+function showFile(text, dir, why) {
+  byId('lines').replaceChildren(lineList(text));
   byId('file-dir').textContent = dir;
   note(byId('file-note'), text === '' ? why : '');
+}
+
+// showPrompt writes the prompt opened last: its name on its button and over its text, and its lines. For a prompt
+// the server refuses it writes the refusal in place of the lines, as text.
+function showPrompt(label, got) {
+  var button = byId('show-prompt'), place = byId('prompt-note'), refused = got.status !== 200;
+  button.textContent = label;
+  button.hidden = false;
+  byId('prompt-path').textContent = label;
+  byId('prompt-lines').replaceChildren(lineList(refused ? '' : got.doc));
+  place.className = refused ? 'problem' : 'hint';
+  note(place, refused ? 'The prompt could not be opened. ' + got.error : got.doc === '' ? 'The prompt file is empty.' : '');
+}
+
+// forgetPrompt forgets the prompt opened last, and drops the answer to one that is still asked for: the side panel
+// has the graph file alone again.
+function forgetPrompt() {
+  state.asked++;
+  byId('show-prompt').hidden = true;
+  byId('prompt-path').textContent = '';
+  byId('prompt-lines').replaceChildren();
+  note(byId('prompt-note'), '');
+  chooseText(false);
+}
+
+// openPrompt asks for the prompt a row of the fields opens and shows the answer in the side panel, which it opens:
+// the text, or the server's refusal. An answer that comes after a later prompt was asked for, or after a pack was
+// opened, is dropped.
+async function openPrompt(row) {
+  var asked = ++state.asked;
+  var got = await askPrompt(state.pack, row.opens);
+  if (asked !== state.asked) return;
+  showPrompt(row.label, got);
+  chooseText(true);
+  showPanel(byId('file'), byId('file-toggle'), true);
 }
 
 // ---- The verdict (spec §3.4)
@@ -678,38 +745,41 @@ function drawMap(view) {
 }
 
 // ---- What is picked
+//
+// pick.js says what the fields hold: YggPick.head gives their first line, and YggPick.rows a row for each key, with
+// its sentence, the rows under it and what its button does. This file draws the rows and holds no word of a key.
 
-// jsonText writes a value of the file as JSON, with a space after each comma and colon.
-function jsonText(value) {
-  if (Array.isArray(value)) return '[' + value.map(jsonText).join(', ') + ']';
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value).map(function (key) { return JSON.stringify(key) + ': ' + jsonText(value[key]); }).join(', ') + '}';
-  }
-  return JSON.stringify(value);
+// drawValue draws the value of a row: text, or a button for a row that opens a prompt or picks a node. The row gives
+// the button's name for a screen reader.
+function drawValue(row) {
+  if (!row.opens && !row.picks) return make('span', 'value', row.value);
+  var button = make('button', 'value', row.value);
+  button.type = 'button';
+  button.setAttribute('aria-label', row.says);
+  button.addEventListener('click', function () {
+    if (row.opens) openPrompt(row);
+    else pickFrom(row.picks);
+  });
+  return button;
 }
 
-// roleWords says the agent and the model factory.yaml gives a role.
-function roleWords(name) {
-  if (!state.store) return 'The roles of factory.yaml could not be listed.';
-  var role = state.store.roles.find(function (r) { return r.name === name; });
-  if (!role) return 'factory.yaml defines no role named ' + name + '.';
-  return 'agent ' + role.agent + (role.model ? ', model ' + role.model : ', no model');
-}
-
-// pairs lists fields: each key, and its value as JSON. A role has its agent and model beside it.
-function pairs(fields) {
-  var list = make('dl', 'pairs');
-  fields.forEach(function (field) {
-    var value = make('dd');
-    value.append(make('span', 'value', jsonText(field.value)));
-    if (field.key === 'role' && typeof field.value === 'string') value.append(make('span', 'caption', roleWords(field.value)));
-    list.append(make('dt', 'caption', field.key), value);
+// drawRows draws rows as a list: for each its key, its value, under them its sentence, and under that its own rows.
+function drawRows(rows) {
+  var list = make('ul', 'rows');
+  rows.forEach(function (row) {
+    var item = make('li', 'row'), said = make('div', 'said');
+    if (row.value !== '') said.append(drawValue(row));
+    if (row.about) said.append(make('p', 'caption', row.about));
+    if (row.rows.length > 0) said.append(drawRows(row.rows));
+    item.append(make('span', 'key caption', row.key), said);
+    list.append(item);
   });
   return list;
 }
 
-// showFields writes #fields: the id, the kind and the lines of what is picked, its fields in the file's order, then
-// what the contract implies, and for a loop its checks. With nothing picked it says so.
+// showFields writes #fields: the id, the kind and the lines of what is picked with the kind's sentence, a row for
+// each key the file writes, then the rows of what the contract gives, and for a loop its checks. With nothing picked
+// it says so.
 function showFields(found) {
   var area = byId('fields');
   if (!found) {
@@ -717,16 +787,15 @@ function showFields(found) {
     area.removeAttribute('tabindex');
     return;
   }
-  var node = found.node, head = make('h2'), parts = [head];
-  var lines = node.line === node.end_line ? 'line ' + node.line : 'lines ' + node.line + ' to ' + node.end_line;
-  head.append(make('span', 'id', found.key), make('span', 'caption', found.loop ? 'reviewer of loop ' + found.loop.id : node.kind),
-    make('span', 'caption', lines));
-  parts.push((node.fields || []).length > 0 ? pairs(node.fields) : make('p', 'hint', 'The file gives it no field.'));
-  if ((node.implied || []).length > 0) {
-    parts.push(make('h3', 'caption', 'Given by the contract, not written in the file'), pairs(node.implied));
-  }
-  if (node.kind === 'loop') {
-    parts.push(make('p', 'caption', 'Checks: ' + YggPick.checksWords(YggPick.checksOf(node, state.view, realms()))));
+  var first = YggPick.head(found, state.store), rows = YggPick.rows(found, state.view, state.store);
+  var written = rows.filter(function (row) { return !row.implied; }), given = rows.filter(function (row) { return row.implied; });
+  var head = make('h2'), parts = [head];
+  head.append(make('span', 'id', first.id), make('span', 'caption', first.kind), make('span', 'caption', first.lines));
+  if (first.about) parts.push(make('p', 'caption', first.about));
+  parts.push(written.length > 0 ? drawRows(written) : make('p', 'hint', 'The file gives it no field.'));
+  if (given.length > 0) parts.push(make('h3', 'caption', 'Given by the contract, not written in the file'), drawRows(given));
+  if (found.node.kind === 'loop') {
+    parts.push(make('p', 'caption', 'Checks: ' + YggPick.checksWords(YggPick.checksOf(found.node, state.view, realms()))));
   }
   area.replaceChildren.apply(area, parts);
   area.tabIndex = 0; // the fields may be longer than their area: the keys scroll what has the focus
@@ -767,11 +836,12 @@ function bring(el, area, room) {
   else if (bottom > 0) area.scrollTop += Math.min(bottom, top);
 }
 
-// reveal scrolls the file, when it is open, to the first line of what is picked, and the map to its box when no
-// part of it is in view. Nothing glides: the page moves at once, as a person who asked for less motion wants.
+// reveal scrolls the graph file, when the side panel is open on it, to the first line of what is picked, and the map
+// to its box when no part of it is in view. A panel that shows a prompt stays on the prompt. Nothing glides: the page
+// moves at once, as a person who asked for less motion wants.
 function reveal() {
   var first = byId('lines').querySelector('.picked'), box = state.map && state.map.boxes.get(state.picked);
-  if (first && !byId('file').hidden) first.scrollIntoView({ block: 'center' });
+  if (first && !byId('file').hidden && !byId('graph-text').hidden) first.scrollIntoView({ block: 'center' });
   if (box && !seen(box, byId('map'))) bring(box, byId('map'), FOCUS_ROOM);
 }
 
@@ -781,6 +851,16 @@ function reveal() {
 // nothing, and #fields then says so.
 function pick(id) {
   if (mark(id)) reveal();
+}
+
+// pickFrom picks a node from its button in the fields, as a click on its box does: the box takes the focus, which
+// the button loses when the fields are written again, and the map moves to show the box whole.
+function pickFrom(id) {
+  pick(id);
+  var box = state.map && state.map.boxes.get(state.picked);
+  if (!box) return;
+  box.focus({ preventScroll: true });
+  bring(box, byId('map'), FOCUS_ROOM);
 }
 
 // noMap says in #map why there is no map, and hides the fields. The stylesheet then gives the verdict the room.
@@ -873,8 +953,10 @@ async function load() {
   showAnswer(got);
 }
 
+// openPack opens a pack by its name. The prompt opened last was of the pack before: it is forgotten.
 function openPack(name) {
   state.pack = name;
+  forgetPrompt();
   markOpen();
   return load();
 }
@@ -885,6 +967,11 @@ function listen() {
     togglePanel(byId('file'), byId('file-toggle'));
     reveal(); // a file that opens shows the lines of what is picked
   });
+  byId('show-graph').addEventListener('click', function () {
+    chooseText(false);
+    reveal(); // and so does the graph file, when it comes back in place of a prompt
+  });
+  byId('show-prompt').addEventListener('click', function () { chooseText(true); });
   byId('realm').addEventListener('change', function (event) {
     state.realm = event.target.value;
     if (state.pack) load();
