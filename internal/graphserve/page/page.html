@@ -35,7 +35,14 @@
     <ul id="pack-list"></ul>
   </nav>
   <main>
+    <div class="map-tools" id="map-tools" role="group" aria-label="Zoom of the map" hidden>
+      <span class="caption" id="zoom-scale" aria-live="polite"></span>
+      <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+      <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+      <button type="button" id="zoom-fit" aria-label="Fit the map to its area">Fit</button>
+    </div>
     <section id="map" aria-label="Map"></section>
+    <template id="map-start"><svg class="map-svg" role="group"></svg></template>
     <section id="fields" aria-label="Fields of what is picked" hidden></section>
     <section id="verdict" aria-label="Verdict" aria-live="polite"></section>
   </main>
