@@ -289,31 +289,51 @@ func (s *Setup) prepareSkills(override *skills.Libraries) error {
 	if override != nil {
 		s.Libs = *override
 	} else {
-		pinned, err := havamal.Embedded()
+		libs, err := openLibraries(s.Config)
 		if err != nil {
 			return err
 		}
-		s.Libs.Pinned = pinned
-		if dir := s.Config.Skills.PrivateDir; dir != "" {
-			if s.Libs.Private, err = havamal.OpenPrivate(dir); err != nil {
-				return err
-			}
-			s.privateDir = dir
+		s.Libs, s.privateDir = libs, s.Config.Skills.PrivateDir
+	}
+	rec, err := recordSkills(s.Libs, s.Graph)
+	if err != nil {
+		return err
+	}
+	s.Skills = rec
+	return nil
+}
+
+// openLibraries opens the libraries a config's skills come from: the pinned one, and the operator's private one
+// when factory.yaml names its folder.
+func openLibraries(cfg *schema.Factory) (skills.Libraries, error) {
+	pinned, err := havamal.Embedded()
+	if err != nil {
+		return skills.Libraries{}, err
+	}
+	libs := skills.Libraries{Pinned: pinned}
+	if dir := cfg.Skills.PrivateDir; dir != "" {
+		if libs.Private, err = havamal.OpenPrivate(dir); err != nil {
+			return skills.Libraries{}, err
 		}
 	}
+	return libs, nil
+}
+
+// recordSkills records the skills g names, its nodes' and their reviewers', from libs. A skill nobody has
+// vendored is refused.
+func recordSkills(libs skills.Libraries, g *schema.Graph) (skills.Record, error) {
 	var names []string
-	for _, n := range s.Graph.All() {
+	for _, n := range g.All() {
 		names = append(names, n.Skills...)
 		for _, rv := range n.Reviewers {
 			names = append(names, rv.Skills...)
 		}
 	}
-	rec, err := s.Libs.Record(names)
+	rec, err := libs.Record(names)
 	if err != nil {
-		return fmt.Errorf("the graph names a skill the library lacks: %w", err)
+		return skills.Record{}, fmt.Errorf("the graph names a skill the library lacks: %w", err)
 	}
-	s.Skills = rec
-	return nil
+	return rec, nil
 }
 
 // nodeRoles returns the roles a node's sessions run as: an agent node's, or a loop's implementer and

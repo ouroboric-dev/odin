@@ -18,6 +18,15 @@ type Recipe struct {
 	Checks      []string
 }
 
+// CanProvide refuses a realm that offers no leaf recipe, which is an implementer prompt and at least one check.
+// what is what the realm was asked to provide: a leaf, by its path, or the leaves of a graph.
+func (r Recipe) CanProvide(what string) error {
+	if r.Implementer == "" || len(r.Checks) == 0 {
+		return fmt.Errorf("the realm %s offers no leaf recipe, so it can't provide %s", r.Realm, what)
+	}
+	return nil
+}
+
 // Expand returns the nodes of foreach node fe for tasks, which are in the order they are built: fe's body
 // once for each task. A task's nodes work in its layer, which is a leaf of the project; their ids are the
 // task's id as a node id, a dash and the body node's id; they name the task; a gate re-runs, a merge or
@@ -75,8 +84,8 @@ func Expand(fe schema.Node, tasks []schema.Feature, g *schema.Graph, recipeOf fu
 				n.Reviews = name(b.Reviews)
 			}
 			if b.RealmFrom == schema.RealmLeaf {
-				if rec.Implementer == "" || len(rec.Checks) == 0 {
-					return nil, fmt.Errorf("task %s: the realm %s offers no leaf recipe, so it can't provide %s", f.ID, rec.Realm, f.Layer)
+				if err := rec.CanProvide(f.Layer); err != nil {
+					return nil, fmt.Errorf("task %s: %w", f.ID, err)
 				}
 				n.Realm = rec.Realm
 				n.Checks = slices.Clone(rec.Checks)

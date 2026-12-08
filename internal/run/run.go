@@ -285,23 +285,19 @@ func (s *Setup) findProject(ctx context.Context, project string) error {
 
 // checkNode checks that node n can run in this project: its repo, its role and prompt, its checks.
 func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) error {
-	switch {
-	case n.Kind == schema.KindGrade:
-		// Grading runs the hidden suite in a container of the engine the sandbox section names, so a grader
-		// needs the sandbox section, before anything runs. With no grader section the node is skipped (ruling R63).
-		if s.Config.Grader != nil && s.Config.Sandbox == nil {
-			return fmt.Errorf("%s: node %s grades the run with the grader of %s, which needs the sandbox section: it names the engine the grader runs on", graphPath, n.ID, s.ConfigPath)
+	if !worksInRepo(n) {
+		switch n.Kind {
+		case schema.KindGrade:
+			return checkGrade(graphPath, n, s.Config, s.ConfigPath)
+		case schema.KindForeach, schema.KindFanout:
+			return s.checkBody(graphPath, n)
+		case schema.KindAgent: // a scratch agent
+			return s.checkSession(graphPath, n.ID, n.Role, n.Prompt)
 		}
 		return nil
-	case n.Kind == schema.KindGate, n.Kind == schema.KindPublish, n.Kind == schema.KindTasks, n.Kind == schema.KindInit:
-		return nil // they work in the project, not in a leaf
-	case n.Kind == schema.KindForeach, n.Kind == schema.KindFanout:
-		return s.checkBody(graphPath, n)
-	case n.Kind == schema.KindAgent && n.Scratch:
-		return s.checkSession(graphPath, n.ID, n.Role, n.Prompt) // it works in a workspace of its own
 	}
-	if n.Repo == "" {
-		return fmt.Errorf("%s: node %s names no repo; every node that does work runs in a repo of the project", graphPath, n.ID)
+	if err := checkRepoNamed(graphPath, n); err != nil {
+		return err
 	}
 	if _, ok := s.Repos[n.Repo]; !ok && !slices.Contains(s.Create, n.Repo) {
 		nodes, err := tree.Resolve(ctx, s.Root, filepath.Join(s.ProjectPath, n.Repo))
@@ -459,8 +455,8 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 				return err
 			}
 		case schema.KindLoop:
-			if _, ok := s.Config.Roles[n.Role]; !ok {
-				return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, n.ID, n.Role, s.ConfigPath)
+			if err := checkRole(graphPath, n.ID, n.Role, s.Config, s.ConfigPath); err != nil {
+				return err
 			}
 			if s.Agents[n.Role] == nil {
 				a, err := agents.New(s.Config.Roles[n.Role], filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models})
@@ -470,7 +466,7 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 				s.Agents[n.Role] = a
 			}
 			for _, rv := range n.Reviewers {
-				if err := s.checkSession(graphPath, fe.ID+"-"+n.ID+"-"+rv.ID, rv.Role, rv.Prompt); err != nil {
+				if err := s.checkSession(graphPath, bodySessionKey(fe, n, rv), rv.Role, rv.Prompt); err != nil {
 					return err
 				}
 			}
@@ -482,21 +478,17 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 // checkSession checks that a session of node (a node, or a loop's reviewer) can run: its prompt file
 // is in the graph pack and its role is in factory.yaml, whose adapter is built once per role.
 func (s *Setup) checkSession(graphPath, node, role, prompt string) error {
-	path, err := s.promptFile("", prompt)
-	if err == nil {
-		_, err = os.Stat(path)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: node %s: %w", graphPath, node, err)
+	if err := checkPrompt(graphPath, node, s.GraphPack, prompt); err != nil {
+		return err
 	}
 	if s.Agents[role] != nil {
 		return nil
 	}
-	r, ok := s.Config.Roles[role]
-	if !ok {
-		return fmt.Errorf("%s: node %s uses role %s, which %s doesn't define", graphPath, node, role, s.ConfigPath)
+	if err := checkRole(graphPath, node, role, s.Config, s.ConfigPath); err != nil {
+		return err
 	}
-	if s.Agents[role], err = agents.New(r, filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models}); err != nil {
+	var err error
+	if s.Agents[role], err = agents.New(s.Config.Roles[role], filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models}); err != nil {
 		return fmt.Errorf("role %s: %w", role, err)
 	}
 	return nil
@@ -882,11 +874,17 @@ func (s *Setup) recipeOf(layer string) (plan.Recipe, error) {
 	if err != nil {
 		return plan.Recipe{}, err
 	}
+	return realmRecipe(r), nil
+}
+
+// realmRecipe is what the realm r offers the tasks of its leaves: its name, and its pack's leaf recipe when it
+// has one.
+func realmRecipe(r *realm.Realm) plan.Recipe {
 	rec := plan.Recipe{Realm: r.Name}
 	if r.Pack.Leaf != nil {
 		rec.Implementer, rec.Checks = r.Pack.Leaf.Implementer, r.Pack.Leaf.Checks
 	}
-	return rec, nil
+	return rec
 }
 
 // Meter returns the budget of this run: its caps against its own usage and the day's journal.
