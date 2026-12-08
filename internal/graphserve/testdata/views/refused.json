@@ -1,0 +1,7 @@
+{
+  "pack": {"name": "refused", "version": "0.1.0", "dir": "/packs/refused", "design_input": false},
+  "text": "# A graph the contract refuses: its gate has nothing before it to run again.\nname: refused\nversion: 0.1.0\nschema: 2\nnodes:\n  - id: design-gate\n    kind: gate\n    gate: design\n",
+  "nodes": [],
+  "refs": [],
+  "verdict": {"contract": {"ok": false, "refusal": "graph.yaml: gate design-gate has no agent or loop node before it to re-run when rejected"}}
+}
