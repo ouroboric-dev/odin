@@ -386,6 +386,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that reviewer's `rejection`, and the checks and the reviewer run again on the same work. A loop and each of its
   reviewers must declare `rejection`. An approval accepts the work as it is; `reviewer-unreadable` takes a rejection
   only.
+- Gives a person's ruling on a loop's work to its reviewers as well as its implementer (change given-up-tasks, spec
+  §7.2). In the `rejection` input of each reviewer, under the heading "The operator's ruling", is the reason that
+  sent the work back to the implementer: a rejection at the task's gate, or at the loop that gave up. The answer to
+  a reviewer's own block stays that reviewer's alone. The note of an approval at a loop that gave up is kept
+  (`State.Rulings`, by the loop's id), and every session of the loop reads it under the same heading when the loop
+  runs again, as after a rejection at the task's gate. Both go when the loop passes (`dropLoopReasons`), as the
+  implementer's reason does; the note goes too when the run goes back past the loop, to a node before it. The gate
+  file of a loop that gave up says where a reason and a note go.
 - Puts the task's diff in every task reviewer's prompt (change review-diff). A read-only reviewer has no shell, so
   it cannot run `git diff`. Odin records the leaf's commit in the loop's record (`LoopRecord.Base`) when the loop
   starts, keeps it across resumes (a state without it records the leaf's commit when the loop next runs), and

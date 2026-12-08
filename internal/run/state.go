@@ -87,6 +87,7 @@ type State struct {
 	PendingGate     gungnir.Gate             `json:"pending_gate,omitempty"`  // the approval point it waits at
 	Reviewing       string                   `json:"reviewing,omitempty"`     // at the ui approval point: the node whose UI design waits there for review
 	Reasons         map[string]string        `json:"reasons,omitempty"`       // node id: rejection reason for its next attempt
+	Rulings         map[string]string        `json:"rulings,omitempty"`       // loop id: the note of an approval at its escalation, which its sessions read as the operator's ruling when it runs again
 	Summaries       map[string]string        `json:"summaries,omitempty"`     // node id: its last result
 	Waived          map[string]bool          `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
 	Judged          map[string]string        `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
@@ -323,6 +324,9 @@ func LoadState(dir string) (*State, error) {
 	}
 	if s.Reasons == nil {
 		s.Reasons = map[string]string{}
+	}
+	if s.Rulings == nil {
+		s.Rulings = map[string]string{}
 	}
 	if s.Summaries == nil {
 		s.Summaries = map[string]string{}
