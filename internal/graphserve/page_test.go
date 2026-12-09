@@ -1050,13 +1050,19 @@ func TestPageFieldsAndTexts(t *testing.T) {
 	for _, tag := range tags {
 		byID[tag.attrs["id"]] = tag
 	}
-	for id, pressed := range map[string]string{"show-graph": "true", "show-prompt": "false"} {
+	for id, pressed := range map[string]string{"show-graph": "true", "show-prompt": "false", "show-run": "false"} {
 		if got := byID[id]; got.name != "button" || got.attrs["type"] != "button" || got.attrs["aria-pressed"] != pressed {
 			t.Errorf(`the side panel's #%s is %v, want a <button type="button" aria-pressed=%q>`, id, got, pressed)
 		}
 	}
 	if _, hidden := byID["show-prompt"].attrs["hidden"]; !hidden {
 		t.Error("#show-prompt is on the page before a prompt was opened")
+	}
+	if _, hidden := byID["show-run"].attrs["hidden"]; !hidden {
+		t.Error("#show-run is on the page before a run was opened")
+	}
+	if _, hidden := byID["run-text"].attrs["hidden"]; !hidden {
+		t.Error("page.html has no #run-text that starts hidden")
 	}
 	if got := byID["texts"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
 		t.Errorf("the two buttons are in %v, want a named group #texts", got)
@@ -1073,8 +1079,8 @@ func TestPageFieldsAndTexts(t *testing.T) {
 			scrolled++
 		}
 	}
-	if scrolled != 2 || byID["lines"].name == "" || byID["prompt-lines"].name == "" {
-		t.Errorf("page.html has %d named groups of lines that take the focus, want 2, with #lines and #prompt-lines in them", scrolled)
+	if scrolled != 3 || byID["lines"].name == "" || byID["prompt-lines"].name == "" || byID["gate-lines"].name == "" {
+		t.Errorf("page.html has %d named groups of lines that take the focus, want 3, with #lines, #prompt-lines and #gate-lines in them", scrolled)
 	}
 
 	const helper = "function byId(id) { return document.getElementById(id); }\n"
@@ -2241,4 +2247,115 @@ func TestPageDrawsTheRunOnTheMap(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ---- The tables of a run, its waiting gate and the notice of its ledger (watch spec §3.10)
+
+// tableFaults says where the tables of a run could show what is not the run's last view at the page's clock, stand
+// still, write a text of the run as anything but text, or be out of reach of the keys, and where the gate that waits
+// or the lines of the ledger that do not parse could be said nowhere (watch spec §3.10, §3.11, review focus 3), which
+// no test of Node can drive. The page asks YggWatch.rows in one place, runRows, for the open run's last view and its
+// picked task. fillTable writes every value with textContent and makes every table take the focus; a row of the tasks
+// table holds a button that picks the task. The tables are written after each answer, once a second, when a task is
+// picked and when a node is, at the page's clock. showGate writes the gate's text a line for each of its lines, each
+// as text (lineList), under the name of its file, and its error in its place; showRun says the ledger's notice. The
+// run's text in the side panel opens with the run.
+func tableFaults(js, html string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "runRows(what, now, id)", "YggWatch.rows(state.run.view, what, now, id, state.run.task)")...)
+	faults = append(faults, callsOnlyIn(code, "YggWatch.rows(", "runRows(what, now, id)")...)
+	faults = append(faults, needIn(code, "fillTable(place, name, rows, empty, picks)", "if (at.textContent !== c.value) at.textContent = c.value;", "table.tabIndex = 0;")...)
+	faults = append(faults, needIn(code, "tableRow(n, picks)", "button.addEventListener('click', function () { pickTask(")...)
+	faults = append(faults, needIn(code, "markTask(button, slug)", "button.setAttribute('aria-pressed', state.run.task === slug ? 'true' : 'false');")...)
+	faults = append(faults, needIn(code, "showTables(now)", "runRows('sessions', now, '')", "runRows('tasks', now, '')", "runRows('unplaced', now, '')",
+		"showItems(now);", "showPicked(now);")...)
+	faults = append(faults, needIn(code, "showItems(now)", "runRows('items', now, n.id)")...)
+	faults = append(faults, needIn(code, "showPicked(now)", "runRows('runs', now, run.picked.id)")...)
+	faults = append(faults, needIn(code, "tick()", "showTables(Date.now());")...)
+	faults = append(faults, needIn(code, "showRun(run)", "showTables(Date.now());", "showGate(run.view.waiting);",
+		"note(byId('run-ledger'), YggWatch.ledgerWords(run.view));")...)
+	faults = append(faults, needIn(code, "pickTask(slug)", "showTables(Date.now());")...)
+	faults = append(faults, needIn(code, "showFields(found)", "showPicked(Date.now());")...)
+	// every call is given the page's clock, but showTables', which passes on its own
+	for _, name := range []string{"showTables(", "showPicked("} {
+		for _, at := range regexp.MustCompile(regexp.QuoteMeta(name)).FindAllStringIndex(code, -1) {
+			if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+				continue
+			}
+			if name == "showPicked(" && strings.HasPrefix(code[at[0]:], "showPicked(now);") && functionAt(code, at[0]) == "showTables(now)" {
+				continue
+			}
+			if !strings.HasPrefix(code[at[0]:], name+"Date.now())") {
+				faults = append(faults, fmt.Sprintf("%s is given %.30q, not the page's clock Date.now()", name, code[at[0]:]))
+			}
+		}
+	}
+	faults = append(faults, needIn(code, "showGate(waiting)", "byId('gate-lines').replaceChildren(lineList(waiting.text || ''));",
+		"byId('gate-file').textContent = waiting.file;", "note(place, waiting.error ? 'There is no text to show. ' + sentence(waiting.error)")...)
+	faults = append(faults, needIn(code, "lineList(text)", "make('span', 'src', source)")...)
+	faults = append(faults, needIn(code, "openRun(id)", "chooseText('run-text');")...)
+	for _, want := range []string{`<p id="run-ledger" hidden></p>`, `<section id="unplaced"`, `id="gate-lines"`, `<button type="button" id="show-run"`} {
+		if !strings.Contains(html, want) {
+			faults = append(faults, "page.html has no "+want)
+		}
+	}
+	return faults
+}
+
+// The tables of a run, its waiting gate and the notice of its ledger keep their rules (watch spec §3.10): what the
+// page source holds and no test of Node can drive, with a breaking edit each case refuses. testdata/watch/run.js holds
+// the rows themselves (TestRowsOfEachFixtureRun, TestRowsKeepTextAsText).
+func TestPageDrawsTheTables(t *testing.T) {
+	js, html := string(read(t, "page.js")), pageHTML(t)
+	for _, f := range tableFaults(js, html) {
+		t.Error("page.js: " + f)
+	}
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses a value written as other than it is": {"if (at.textContent !== c.value) at.textContent = c.value;", "if (at.textContent !== c.value) at.textContent = c.value.trim();",
+			"does not hold if (at.textContent !== c.value) at.textContent = c.value;"},
+		"refuses a table that Tab skips": {"table.tabIndex = 0;", "", "does not hold table.tabIndex = 0;"},
+		"refuses a row of a task that picks nothing": {"button.addEventListener('click', function () { pickTask(", "button.addEventListener('click', function () { (",
+			"tableRow(n, picks) does not hold button.addEventListener('click', function () { pickTask("},
+		"refuses a button that does not say its task is picked": {"button.setAttribute('aria-pressed', state.run.task === slug ? 'true' : 'false');", "",
+			"markTask(button, slug) does not hold"},
+		"refuses tables that stand still between two answers": {"  showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line", "  if (roomOfTop() !== room) fitAgain(); // a line",
+			"tick() does not hold showTables(Date.now());"},
+		"refuses a tick that is only in a comment": {"  showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line", "  // showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line",
+			"tick() does not hold showTables(Date.now());"},
+		"refuses tables at the time of the answer":      {"  showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line", "  showTables(state.run.view.run.updated);\n  if (roomOfTop() !== room) fitAgain(); // a line", "showTables( is given"},
+		"refuses a second place that asks for the rows": {"function runRows(what, now, id) {", "function peekRows() {\n  return YggWatch.rows(state.run.view, 'tasks', Date.now());\n}\nfunction runRows(what, now, id) {", `YggWatch.rows( is in "peekRows()"`},
+		"refuses rows without the picked task":          {"YggWatch.rows(state.run.view, what, now, id, state.run.task)", "YggWatch.rows(state.run.view, what, now, id, '')", "runRows(what, now, id) does not hold"},
+		"refuses a gate that waits shown nowhere":       {"  showGate(run.view.waiting);\n", "  // showGate(run.view.waiting);\n", "showRun(run) does not hold showGate(run.view.waiting);"},
+		"refuses a gate's text in one line":             {"byId('gate-lines').replaceChildren(lineList(waiting.text || ''));", "byId('gate-lines').textContent = waiting.text || '';", "showGate(waiting) does not hold byId('gate-lines')"},
+		"refuses a gate's file not named":               {"byId('gate-file').textContent = waiting.file;", "", "showGate(waiting) does not hold byId('gate-file')"},
+		"refuses a gate's error not shown": {"note(place, waiting.error ? 'There is no text to show. ' + sentence(waiting.error)", "note(place, false ? ''",
+			"showGate(waiting) does not hold note(place, waiting.error ?"},
+		"refuses lines of a text that are not text":      {"make('span', 'src', source)", "make('span', 'src')", "lineList(text) does not hold make('span', 'src', source)"},
+		"refuses unreadable lines said nowhere":          {"  note(byId('run-ledger'), YggWatch.ledgerWords(run.view));\n", "", "showRun(run) does not hold note(byId('run-ledger')"},
+		"refuses a task picked and its tables not shown": {"  state.run.task = slug;\n  showMarks(Date.now(), true);\n  showTables(Date.now());", "  state.run.task = slug;\n  showMarks(Date.now(), true);", "pickTask(slug) does not hold showTables(Date.now());"},
+		"refuses a pick whose runs are not shown":        {"showPicked(Date.now());\n  }\n  area.replaceChildren", "\n  }\n  area.replaceChildren", "showFields(found) does not hold showPicked(Date.now());"},
+		"refuses a run whose text does not open with it": {"  chooseText('run-text');\n", "", "openRun(id) does not hold chooseText('run-text');"},
+		"refuses runs of a pick at the time of the answer": {"showPicked(Date.now());\n  }\n  area.replaceChildren", "showPicked(state.run.view.run.updated);\n  }\n  area.replaceChildren",
+			"showPicked( is given"},
+		"refuses the sessions left out of the tables": {"runRows('sessions', now, '')", "[]", "showTables(now) does not hold runRows('sessions', now, '')"},
+		"refuses the names with no place left out":    {"runRows('unplaced', now, '')", "[]", "showTables(now) does not hold runRows('unplaced', now, '')"},
+		"refuses the items of a fanout left out":      {"runRows('items', now, n.id)", "[]", "showItems(now) does not hold runRows('items', now, n.id)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(js, c.from) {
+				t.Fatalf("page.js does not hold %q", c.from)
+			}
+			got := tableFaults(strings.Replace(js, c.from, c.to, 1), html)
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+	t.Run("refuses a page with no notice of the ledger", func(t *testing.T) {
+		got := tableFaults(js, strings.Replace(html, `<p id="run-ledger" hidden></p>`, "", 1))
+		if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, `page.html has no <p id="run-ledger"`) }) {
+			t.Errorf("want a fault that names #run-ledger, got %q", got)
+		}
+	})
 }

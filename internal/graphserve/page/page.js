@@ -13,8 +13,9 @@
 //                 It is the picker's description (aria-describedby)
 //   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
 //   #run-top      the top line of the open run, in the run mode only: #run-line and #run-stage, the sentence of its
-//                 state in #run-why, the error of an answer that failed in #run-problem, and #run-leave, which leaves
-//                 the run mode (see "The run mode" below)
+//                 state in #run-why, the notice of the lines of its ledger that do not parse in #run-ledger, the error
+//                 of an answer that failed in #run-problem, and #run-leave, which leaves the run mode (see "The run
+//                 mode" below)
 //   #run-notice   what the page says of the pack the run pinned: changed, or gone or refused, which has no map
 //   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
 //                 project's runs, one button for each in #run-list
@@ -24,13 +25,17 @@
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
 //                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it. While
 //                 it is open the map has its room at the left (setLegend), and what is under it is out of view (mapView)
-//   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives
+//   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives, and in the run mode
+//                 the table of its runs
+//   #unplaced     in the run mode, the table of the names the map has no place for, when there are some
 //   #verdict      the two parts of the verdict, or the error of a pack that gives no view
-//   #file         the side panel, with two texts of which it shows one: #show-graph and #show-prompt choose
+//   #file         the side panel, with texts of which it shows one: #show-graph, #show-prompt and, in the run mode,
+//                 #show-run choose
 //     #graph-text   the text of the graph file: in #lines, one element for each line, <div class="line" data-line="3">,
 //                   numbered from 1 as a node's line and end_line are; the pack's folder in #file-dir
 //     #prompt-text  the text of the prompt opened last, in #prompt-lines, under its name in #prompt-path; a prompt
 //                   the server refuses has the refusal in #prompt-note
+//     #run-text     in the run mode, the gate that waits for a person and the run's tables (see "The tables of a run")
 //
 // The state is the one object `state` below. The page reads two documents and writes none: the store
 // (ygg.graph-store/v1), once, and the view of the open pack (ygg.graph-view/v1), again every time a pack is opened or
@@ -237,18 +242,21 @@ function setLegend(open, keep) {
   }
 }
 
-// chooseText shows one of the side panel's two texts, the graph file or the prompt opened last, and the two buttons
-// say which.
-function chooseText(prompt) {
-  byId('graph-text').hidden = prompt;
-  byId('prompt-text').hidden = !prompt;
-  byId('show-graph').setAttribute('aria-pressed', prompt ? 'false' : 'true');
-  byId('show-prompt').setAttribute('aria-pressed', prompt ? 'true' : 'false');
+// chooseText shows one of the side panel's texts, by the id of its element: #graph-text, the graph file; #prompt-text,
+// the prompt opened last; or #run-text, the run's text in the run mode (see "The tables of a run"). The buttons say
+// which.
+function chooseText(text) {
+  byId('graph-text').hidden = text !== 'graph-text';
+  byId('prompt-text').hidden = text !== 'prompt-text';
+  byId('run-text').hidden = text !== 'run-text';
+  byId('show-graph').setAttribute('aria-pressed', text === 'graph-text' ? 'true' : 'false');
+  byId('show-prompt').setAttribute('aria-pressed', text === 'prompt-text' ? 'true' : 'false');
+  byId('show-run').setAttribute('aria-pressed', text === 'run-text' ? 'true' : 'false');
 }
 
 // openFile opens the side panel on the graph file.
 function openFile() {
-  chooseText(false);
+  chooseText('graph-text');
   showPanel(byId('file'), byId('file-toggle'), true);
 }
 
@@ -389,7 +397,7 @@ function forgetPrompt() {
   byId('prompt-path').textContent = '';
   byId('prompt-lines').replaceChildren();
   note(byId('prompt-note'), '');
-  chooseText(false);
+  chooseText('graph-text');
 }
 
 // openPrompt asks for the prompt a row of the fields opens and shows the answer in the side panel, which it opens:
@@ -402,7 +410,7 @@ async function openPrompt(row) {
   var got = state.run ? { status: 404, doc: null, error: RUN_NO_PROMPT } : await askPrompt(state.pack, row.opens);
   if (asked !== state.asked) return;
   showPrompt(row.label, got);
-  chooseText(true);
+  chooseText('prompt-text');
   showPanel(byId('file'), byId('file-toggle'), true);
 }
 
@@ -968,11 +976,13 @@ function showMarks(now, again) {
 }
 
 // pickTask shows the states of a task of the run on the body of its foreach: slug is the task's, or '' for the task
-// that is doing. The tasks table of the run picks a task with it.
+// that is doing. The tasks table of the run picks a task with it, and says which is picked; the runs of a body node
+// picked on the map are then the picked task's.
 function pickTask(slug) {
   if (!state.run) return;
   state.run.task = slug;
   showMarks(Date.now(), true);
+  showTables(Date.now());
 }
 
 // ---- The legend's samples
@@ -1396,10 +1406,11 @@ function drawRows(rows) {
 }
 
 // showFields writes #fields: the id, the kind and the lines of what is picked with the kind's sentence, a row for
-// each key the file writes, then the rows of what the contract gives, and for a loop its checks. With nothing picked
-// it says so.
+// each key the file writes, then the rows of what the contract gives, and for a loop its checks; in the run mode,
+// under them, the table of its runs (showPicked). With nothing picked it says so.
 function showFields(found) {
   var area = byId('fields');
+  if (state.run) state.run.picked = null;
   if (!found) {
     area.replaceChildren(make('p', 'hint', 'Nothing is picked.'));
     area.removeAttribute('tabindex');
@@ -1414,6 +1425,11 @@ function showFields(found) {
   if (given.length > 0) parts.push(make('h3', 'caption', 'Given by the contract, not written in the file'), drawRows(given));
   if (found.node.kind === 'loop') {
     parts.push(make('p', 'caption', 'Checks: ' + YggPick.checksWords(YggPick.checksOf(found.node, state.view, realms()))));
+  }
+  if (state.run) {
+    state.run.picked = { id: found.key, place: make('div', 'run-table-place') };
+    parts.push(state.run.picked.place);
+    showPicked(Date.now());
   }
   area.replaceChildren.apply(area, parts);
   area.tabIndex = 0; // the fields may be longer than their area: the keys scroll what has the focus
@@ -1781,14 +1797,15 @@ async function runsTick() {
 //
 // A pick of a run, or an address that ends with #run=<id>, opens the run mode. state.run is then the open run:
 //
-//   { id, view, plan, pace, timer, error, mapAsked, from, task }
+//   { id, view, plan, pace, timer, error, mapAsked, gate, picked, from, task }
 //
 // view is the last view of the run that came, or null before the first; plan is the layout of the map of its pack,
 // with nothing closed, which YggWatch.top reads the stages from; pace is the time to the next request, from
 // YggWatch.every; timer is the request that waits; error is the error of the last answer, or ''; mapAsked says that
-// the map was asked for, or that there is none; from is the pack that was open before, which #run-leave opens again;
-// task is the slug of the task whose states the body of the foreach shows, or '' for the task that is doing
-// (pickTask).
+// the map was asked for, or that there is none; gate is what showGate wrote last of the gate that waits; picked is the
+// node picked on the map and the place of the table of its runs in the fields, or null (showFields); from is the pack
+// that was open before, which #run-leave opens again; task is the slug of the task whose states the body of the
+// foreach shows, or '' for the task that is doing (pickTask).
 //
 // state.pack is RUN and the run's id, so the map of the run's pack is drawn by showView as a pack's is, from
 // api/view?run= (askView), and keeps its scale, its folds and its pick between the run's answers. The realm preview is
@@ -1802,14 +1819,19 @@ async function runsTick() {
 var FIRST_PACE = 15000; // the pace before a first view came: a first answer that fails is asked again
 var TICK = 1000;
 
-// showRunMode shows the run's top line and hides the realm preview, or the other way round.
+// showRunMode shows the run's top line and the button of the run's text in the side panel, and hides the realm
+// preview, or the other way round; out of the run mode the side panel goes back to the graph file.
 function showRunMode(on) {
   byId('run-top').hidden = !on;
   byId('realm-label').hidden = on;
   byId('realm').hidden = on;
   byId('realm-help').hidden = on;
   byId('realm-notice').hidden = on;
-  if (!on) byId('run-notice').replaceChildren();
+  byId('show-run').hidden = !on;
+  if (on) return;
+  byId('run-notice').replaceChildren();
+  byId('unplaced').hidden = true;
+  if (!byId('run-text').hidden) chooseText('graph-text');
 }
 
 // hashRun is the run the address names after #run=, or ''. A name that does not decode is given as it is written.
@@ -1835,13 +1857,16 @@ function followHash() {
 function openRun(id) {
   var from = state.run ? state.run.from : state.pack;
   endRun();
-  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, from: from, task: '' };
+  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, gate: null, picked: null, from: from, task: '' };
   state.pack = RUN + id;
   state.turn++; // a view of a pack still asked for is dropped
   forgetPrompt();
   markOpen();
   markRun();
   showRunMode(true);
+  forgetTables();
+  chooseText('run-text');
+  showPanel(byId('file'), byId('file-toggle'), true); // the gate that waits for a person, and what runs now
   if (hashRun() !== id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
   byId('run-line').replaceChildren(make('span', 'run-id', 'Run ' + id));
   byId('run-stage').replaceChildren();
@@ -1924,9 +1949,10 @@ function sentence(text) {
   return /[.!?]$/.test(said) ? said : said + '.';
 }
 
-// showRun shows what the last answer gave: the top line, the marks on the map, the notice of the run's pack, the error
-// of an answer that failed; and the first time, the map of the run's pack, or why there is none. Before a first view
-// came, an answer that failed says that the run could not be opened, in the server's words, and the map says so too.
+// showRun shows what the last answer gave: the top line, the notice of the lines of the ledger that do not parse, the
+// marks on the map, the tables, the gate that waits, the notice of the run's pack, the error of an answer that failed;
+// and the first time, the map of the run's pack, or why there is none. Before a first view came, an answer that
+// failed says that the run could not be opened, in the server's words, and the map says so too.
 function showRun(run) {
   if (!run.view) {
     note(byId('run-problem'), 'The page could not open this run. ' + sentence(run.error) + ' It asks again every ' + run.pace / 1000 + ' s.');
@@ -1936,6 +1962,9 @@ function showRun(run) {
   }
   note(byId('run-problem'), run.error ? 'The last answer failed. ' + sentence(run.error) + ' The page shows the view it had, and asks again.' : '');
   showTop(Date.now());
+  note(byId('run-ledger'), YggWatch.ledgerWords(run.view));
+  showTables(Date.now());
+  showGate(run.view.waiting);
   showMarks(Date.now(), true);
   showPackNotice(run.view.pack);
   if (run.mapAsked) return;
@@ -2014,13 +2043,173 @@ function showTop(now) {
   note(byId('run-why'), top.why);
 }
 
-// tick shows the top line and the marks on the map again, once a second, from the page's clock: a time that still
-// runs goes on between two answers.
+// tick shows the top line, the marks on the map and the tables again, once a second, from the page's clock: a time
+// that still runs goes on between two answers.
 function tick() {
   var room = roomOfTop();
   showTop(Date.now());
   showMarks(Date.now(), false);
+  showTables(Date.now());
   if (roomOfTop() !== room) fitAgain(); // a line of the top that wraps now changes the map's area
+}
+
+// ---- The tables of a run (watch spec §3.10)
+//
+// In the run mode the side panel has a third text, the run's (#run-text, chosen with #show-run, and chosen and opened
+// when a run opens): the gate that waits for a person (#waiting), what runs now (#run-sessions), the tasks
+// (#run-tasks) and the items of each fanout (#run-items). The fields of a node picked on the map have the table of its
+// runs under them (showFields), and the names the map has no place for are a table under the map (#unplaced).
+//
+// watch.js gives every row (YggWatch.rows): a list of { key, value }, and every value is text. Most of it is the
+// run's, from agents and the ledger: a name, a title, a note, a reason. The page writes each value with textContent,
+// whatever it holds, and so the gate's text, a line for each of its lines (spec §3.11). A table is a <table> with its
+// name as its caption and the keys as its head; it takes the focus (tabindex 0), so the keys reach each one and
+// scroll to it. A row of the tasks table holds a button, the task's slug, that picks the task (pickTask) with a click,
+// Enter or Space, and says whether it is picked (aria-pressed); a press on the task picked picks none, which shows the
+// task that is doing. The tables are written after each answer and once a second, as the marks are, so the times that
+// run go on, and when a task or a node is picked. A table keeps its elements while its rows keep their keys and their
+// number, and only a text that changed is written: a button keeps the focus, and a table read with a screen reader is
+// not written again under it each second.
+
+// runRows gives the rows of a table of the open run at now, from its last view with the task picked: what is tasks,
+// sessions, unplaced, items of the fanout id, or runs of the node id.
+function runRows(what, now, id) {
+  return YggWatch.rows(state.run.view, what, now, id, state.run.task);
+}
+
+// fillTable writes rows into the table in place, whose caption is name: with no row, one line that says empty. With
+// picks, the first value of a row is a task's slug, and its cell holds the button that picks the task.
+function fillTable(place, name, rows, empty, picks) {
+  var table = place.querySelector('table');
+  if (!table) {
+    table = make('table', 'run-table');
+    table.tabIndex = 0; // every table is reached with Tab
+    table.append(make('caption', ''), make('thead'), make('tbody'));
+    place.replaceChildren(table);
+  }
+  if (table.caption.textContent !== name) table.caption.textContent = name;
+  var keys = rows.length > 0 ? rows[0].map(function (c) { return c.key; }) : [], head = table.tHead, body = table.tBodies[0];
+  if (head.dataset.keys !== keys.join('\n')) {
+    head.dataset.keys = keys.join('\n');
+    if (keys.length > 0) head.replaceChildren(headRow(keys));
+    else head.replaceChildren();
+    body.replaceChildren();
+  }
+  if (rows.length === 0) {
+    if (body.textContent !== empty || body.rows.length !== 1) body.replaceChildren(emptyRow(empty));
+    return;
+  }
+  while (body.rows.length > rows.length) body.lastElementChild.remove();
+  while (body.rows.length < rows.length) body.append(tableRow(keys.length, picks));
+  rows.forEach(function (row, i) {
+    row.forEach(function (c, j) {
+      var cell = body.rows[i].cells[j], at = picks && j === 0 ? cell.firstElementChild : cell;
+      if (at.textContent !== c.value) at.textContent = c.value; // a value of the run is text, whatever it holds
+    });
+    if (picks) markTask(body.rows[i].cells[0].firstElementChild, row[0].value);
+  });
+}
+
+// headRow is the head of a table: a cell for each key, which names its column.
+function headRow(keys) {
+  var line = make('tr');
+  keys.forEach(function (key) {
+    var cell = make('th', '', key);
+    cell.setAttribute('scope', 'col');
+    line.append(cell);
+  });
+  return line;
+}
+
+// emptyRow is the one line of a table with no row: it says so.
+function emptyRow(empty) {
+  var line = make('tr'), cell = make('td', 'hint', empty);
+  line.append(cell);
+  return line;
+}
+
+// tableRow is a row of n empty cells; with picks, the first holds the button that picks the row's task.
+function tableRow(n, picks) {
+  var line = make('tr');
+  for (var j = 0; j < n; j++) line.append(make('td'));
+  if (!picks) return line;
+  var button = make('button', 'id');
+  button.type = 'button';
+  button.addEventListener('click', function () { pickTask(button.dataset.task === state.run.task ? '' : button.dataset.task); });
+  line.cells[0].append(button);
+  return line;
+}
+
+// markTask gives the button of a row of the tasks table its task, and says whether that task is the one picked.
+function markTask(button, slug) {
+  button.dataset.task = slug;
+  button.setAttribute('aria-pressed', state.run.task === slug ? 'true' : 'false');
+}
+
+// showTables writes the tables of the open run at now, from its last view: what runs now, the tasks, the items of each
+// fanout, the names with no place, and the runs of what is picked. It writes nothing before a first view came. The
+// tasks table and the table of the names with no place are shown only when they have a row.
+function showTables(now) {
+  var run = state.run;
+  if (!run || !run.view) return;
+  fillTable(byId('run-sessions'), 'Running now', runRows('sessions', now, ''), 'No session runs now.', false);
+  var tasks = runRows('tasks', now, '');
+  byId('run-tasks').hidden = tasks.length === 0;
+  fillTable(byId('run-tasks'), 'Tasks', tasks, '', true);
+  showItems(now);
+  var unplaced = runRows('unplaced', now, '');
+  byId('unplaced').hidden = unplaced.length === 0;
+  fillTable(byId('unplaced'), 'Names the map has no place for, with their lines of the ledger', unplaced, '', false);
+  showPicked(now);
+}
+
+// showItems writes a table of the items of each fanout of the run into #run-items, in the order of the view's nodes.
+function showItems(now) {
+  var area = byId('run-items'), fanouts = state.run.view.nodes.filter(function (n) { return n.items; });
+  while (area.children.length > fanouts.length) area.lastElementChild.remove();
+  while (area.children.length < fanouts.length) area.append(make('div', 'run-table-place'));
+  fanouts.forEach(function (n, i) {
+    fillTable(area.children[i], 'Items of ' + n.id, runRows('items', now, n.id), 'It has no item yet.', false);
+  });
+}
+
+// showPicked writes the table of the runs of the node picked on the map, under its fields, at now.
+function showPicked(now) {
+  var run = state.run;
+  if (!run || !run.view || !run.picked) return;
+  fillTable(run.picked.place, 'Runs of ' + run.picked.id, runRows('runs', now, run.picked.id), 'It has not run.', false);
+}
+
+// showGate writes the gate the run waits at into the run's text: where it waits, the name of its file, and the file's
+// text as text, a line for each of its lines; in the place of the text, why there is none. The lines are written again
+// only when the gate or its text changed, so a person who reads them keeps their place. With no gate that waits, the
+// run's text says so.
+function showGate(waiting) {
+  var run = state.run, said = waiting ? [waiting.node, waiting.task || '', waiting.file, waiting.text || '', waiting.error || ''].join('\n') : '';
+  if (run.gate === said) return;
+  run.gate = said;
+  byId('waiting').hidden = !waiting;
+  note(byId('not-waiting'), waiting ? '' : 'The run waits at no gate.');
+  if (!waiting) return;
+  byId('gate-where').textContent = 'It waits for a person at ' + waiting.node + (waiting.task ? ', in the task ' + waiting.task : '') + '.';
+  byId('gate-file').textContent = waiting.file;
+  byId('gate-lines').replaceChildren(lineList(waiting.text || ''));
+  var place = byId('gate-note');
+  place.className = waiting.error ? 'problem' : 'hint';
+  note(place, waiting.error ? 'There is no text to show. ' + sentence(waiting.error) : waiting.text ? '' : 'The file of the gate is empty.');
+}
+
+// forgetTables empties the tables and the gate of the run before, as a run opens.
+function forgetTables() {
+  byId('run-sessions').replaceChildren();
+  byId('run-tasks').replaceChildren();
+  byId('run-items').replaceChildren();
+  byId('unplaced').replaceChildren();
+  byId('unplaced').hidden = true;
+  byId('waiting').hidden = true;
+  byId('gate-lines').replaceChildren();
+  note(byId('not-waiting'), '');
+  note(byId('run-ledger'), '');
 }
 
 // ---- What a person does
@@ -2064,10 +2253,11 @@ function listen() {
     byId('legend-toggle').focus();
   });
   byId('show-graph').addEventListener('click', function () {
-    chooseText(false);
+    chooseText('graph-text');
     reveal(); // and so does the graph file, when it comes back in place of a prompt
   });
-  byId('show-prompt').addEventListener('click', function () { chooseText(true); });
+  byId('show-prompt').addEventListener('click', function () { chooseText('prompt-text'); });
+  byId('show-run').addEventListener('click', function () { chooseText('run-text'); });
   byId('realm').addEventListener('change', function (event) {
     state.realm = event.target.value;
     if (state.pack) load();

@@ -1,16 +1,21 @@
 package graphserve
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/graphmap"
+	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runview"
 	"github.com/ouroboric-dev/odin/internal/runview/runviewtest"
 )
@@ -25,15 +30,6 @@ import (
 func watchRuns(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	write := func(name string, doc any) {
-		b, err := json.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	runs := map[string]runviewtest.Fixture{}
 	for _, name := range fixtureNames {
 		runs[name] = fixture(t, name)
@@ -44,14 +40,29 @@ func watchRuns(t *testing.T) string {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		write(name+".run.json", v)
-		m, err := graphmap.Build(v.Pack.Dir)
-		if err != nil {
-			t.Fatalf("%s: the map of %s: %v", name, v.Pack.Dir, err)
-		}
-		write(name+".view.json", m)
+		writeWatched(t, dir, name, v)
 	}
 	return dir
+}
+
+// writeWatched writes a run's view to dir as NAME.run.json, and the map of the pack it pinned as NAME.view.json.
+func writeWatched(t *testing.T, dir, name string, v *schema.RunView) {
+	t.Helper()
+	write := func(file string, doc any) {
+		b, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(name+".run.json", v)
+	m, err := graphmap.Build(v.Pack.Dir)
+	if err != nil {
+		t.Fatalf("%s: the map of %s: %v", name, v.Pack.Dir, err)
+	}
+	write(name+".view.json", m)
 }
 
 // topLine is what YggWatch.top gives, as the test reads it.
@@ -421,4 +432,408 @@ async function refresh() {
 	node := nodeOrSkip(t)
 	layout, watch := pageScript(t, "layout.js"), pageScript(t, "watch.js")
 	checked(t, node, "testdata/watch/run.js", layout, watch, watchRuns(t), "refresh")
+}
+
+// ---- The tables (watch spec §3.10)
+
+// ledgerLines is the lines of the ledger of a run folder.
+func ledgerLines(t *testing.T, dir string) []gungnir.Event {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []gungnir.Event
+	for _, l := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
+		var e gungnir.Event
+		if err := json.Unmarshal(l, &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// lineAfter is the number, from 1, of the nth line of the ledger that matches, counted from the end when nth is
+// negative.
+func lineAfter(t *testing.T, events []gungnir.Event, nth int, match func(gungnir.Event) bool) int {
+	t.Helper()
+	var at []int
+	for i, e := range events {
+		if match(e) {
+			at = append(at, i+1)
+		}
+	}
+	switch {
+	case nth > 0 && nth <= len(at):
+		return at[nth-1]
+	case nth < 0 && -nth <= len(at):
+		return at[len(at)+nth]
+	}
+	t.Fatalf("the ledger has %d such lines, not the %dth", len(at), nth)
+	return 0
+}
+
+// heldView is the view of a run folder built while this process holds the run's lock, as the engine does while it
+// runs.
+func heldView(t *testing.T, dir string) *schema.RunView {
+	t.Helper()
+	release, err := lock.Take(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	v, err := runview.Build(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Run.State != "running" {
+		t.Fatalf("the view of %s with its lock held is %s, want running", dir, v.Run.State)
+	}
+	return v
+}
+
+// rowRuns writes to a folder the runs of watchRuns, and three more for the tables, and gives the folder:
+//
+//   - CutFanout, the parallel fanout run cut after the second node_started of its items, with the lock held: two
+//     sessions, of two items (spec criterion 13);
+//   - CutTasks, the run with tasks cut after its last node_started, which is of a session of the task that is doing,
+//     with the lock held: a session of a task, under its loop;
+//   - Changed, the finished run whose pack changed since it started, its node design renamed sketch: the lines of
+//     design have no place (GW-T05, TestAChangedPackIsSaidAndItsLostNamesAreListed).
+func rowRuns(t *testing.T) string {
+	t.Helper()
+	dir := watchRuns(t)
+	fan := fixture(t, "Fanout")
+	n := lineAfter(t, ledgerLines(t, fan.Dir), 2, func(e gungnir.Event) bool {
+		return e.Name == gungnir.EventNodeStarted && strings.HasPrefix(e.Node, "ui-screen-")
+	})
+	writeWatched(t, dir, "CutFanout", heldView(t, runviewtest.Cut(t, fan, n).Dir))
+	tasks := fixture(t, "Tasks")
+	n = lineAfter(t, ledgerLines(t, tasks.Dir), -1, func(e gungnir.Event) bool { return e.Name == gungnir.EventNodeStarted })
+	writeWatched(t, dir, "CutTasks", heldView(t, runviewtest.Cut(t, tasks, n).Dir))
+
+	done := fixture(t, "Done")
+	st, err := run.LoadState(done.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := filepath.Join(t.TempDir(), "toy")
+	if err := os.CopyFS(pack, os.DirFS(st.GraphDir)); err != nil {
+		t.Fatal(err)
+	}
+	graphFile := filepath.Join(pack, "graph.yaml")
+	text, err := os.ReadFile(graphFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := strings.Replace(string(text), "{ id: design,", "{ id: sketch,", 1)
+	if renamed == string(text) {
+		t.Fatal("the toy graph has no node design to rename")
+	}
+	writeTo(t, graphFile, renamed)
+	v, err := runview.Build(copyRun(t, done, t.TempDir(), done.ID, func(s *run.State) { s.GraphDir = pack }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Pack.State != "changed" || len(v.Unplaced) == 0 {
+		t.Fatalf("the changed pack is %s with %d names unplaced, want changed, with design unplaced", v.Pack.State, len(v.Unplaced))
+	}
+	writeWatched(t, dir, "Changed", v)
+	return dir
+}
+
+// cell is a value of a row of YggWatch.rows, as the test reads it.
+type cell struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// rowTable is a table the checker printed: the rows of a table of a run.
+type rowTable struct {
+	Name, What, ID, Task string
+	Rows                 [][]cell
+}
+
+// tablesOf runs the checker of the tables on the runs of dir and gives the tables it printed, by "NAME WHAT ID TASK".
+func tablesOf(t *testing.T, dir string) map[string]rowTable {
+	t.Helper()
+	node := nodeOrSkip(t)
+	layout, watch := pageScript(t, "layout.js"), pageScript(t, "watch.js")
+	said := checked(t, node, "testdata/watch/run.js", layout, watch, dir, "rows")
+	tables := map[string]rowTable{}
+	for _, line := range strings.Split(said, "\n") {
+		doc, ok := strings.CutPrefix(line, "rows ")
+		if !ok {
+			continue
+		}
+		var tb rowTable
+		if err := json.Unmarshal([]byte(doc), &tb); err != nil {
+			t.Fatalf("the checker's line %q: %v", line, err)
+		}
+		tables[strings.Join([]string{tb.Name, tb.What, tb.ID, tb.Task}, " ")] = tb
+	}
+	return tables
+}
+
+// value is the value of the key in a row, or "" with a fault when the row has no such key.
+func value(t *testing.T, row []cell, key string) string {
+	t.Helper()
+	for _, c := range row {
+		if c.Key == key {
+			return c.Value
+		}
+	}
+	t.Errorf("the row %v has no %s", row, key)
+	return ""
+}
+
+func readRunView(t *testing.T, dir, name string) schema.RunView {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name+".run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v schema.RunView
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// The tables of a run (watch spec §3.10): testdata/watch/run.js works every table of every run out again from its view,
+// at 65 s after its last line (YggWatch.rows), and the notice of the lines of the ledger that do not parse; then this
+// test holds what the tables of the fixtures are. On Tasks, a row for each task with its status, step, attempt and
+// time; on Fanout, a row for each item with its state, attempt, time and note; for a picked node, a row for each of its
+// runs; on the runs cut with the lock held, a row for each session with the task or item, the node, the role, the
+// attempt, the attempt's time and the task's time; on the changed pack, a row for the name with no place.
+func TestRowsOfEachFixtureRun(t *testing.T) {
+	dir := rowRuns(t)
+	tables := tablesOf(t, dir)
+	get := func(key string, rows int) [][]cell {
+		t.Helper()
+		tb, ok := tables[key]
+		if !ok {
+			t.Fatalf("the checker gave no table %q", key)
+		}
+		if len(tb.Rows) != rows {
+			t.Fatalf("%s has %d rows, want %d: %v", key, len(tb.Rows), rows, tb.Rows)
+		}
+		return tb.Rows
+	}
+	keys := func(key string, rows [][]cell, want ...string) {
+		t.Helper()
+		for _, row := range rows {
+			var got []string
+			for _, c := range row {
+				got = append(got, c.Key)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: a row has the keys %v, want %v", key, got, want)
+			}
+		}
+	}
+
+	// Tasks: one done, one doing at its gate in the first attempt of its loop, two to do.
+	tv := readRunView(t, dir, "Tasks")
+	now := tv.Run.LastEvent.UnixMilli() + 65000
+	tasks := get("Tasks tasks  ", len(tv.Tasks))
+	keys("Tasks tasks", tasks, "Task", "Title", "Status", "Step", "Attempt", "Time", "Note")
+	statuses := map[string]int{}
+	for i, row := range tasks {
+		k := tv.Tasks[i]
+		status := value(t, row, "Status")
+		statuses[status]++
+		if value(t, row, "Task") != k.Slug || value(t, row, "Title") != k.Title {
+			t.Errorf("the row %d of the tasks is %v, want the task %s, %q", i, row, k.Slug, k.Title)
+		}
+		switch status {
+		case "running":
+			if value(t, row, "Step") != "feature-gate" || value(t, row, "Attempt") != "1 of 2" || value(t, row, "Time") != spanWords(k.Time.MS+now-k.Time.Since.UnixMilli()) {
+				t.Errorf("the task that is doing is %v, want at feature-gate, in attempt 1 of 2, with its time", row)
+			}
+		case "done":
+			if value(t, row, "Step") != "" || value(t, row, "Attempt") != "1 of 2" || value(t, row, "Time") != spanWords(k.Time.MS) {
+				t.Errorf("the task that is done is %v, want no step, attempt 1 of 2, and its time", row)
+			}
+		case "to do":
+			if value(t, row, "Step") != "" || value(t, row, "Attempt") != "" || value(t, row, "Time") != "" {
+				t.Errorf("a task to do is %v, want no step, no attempt and no time", row)
+			}
+		}
+	}
+	if statuses["done"] != 1 || statuses["running"] != 1 || statuses["to do"] != len(tv.Tasks)-2 {
+		t.Errorf("the tasks' statuses are %v, want 1 done, 1 running, the rest to do", statuses)
+	}
+
+	// Fanout: three items, each done in attempt 1, with its time and its note.
+	fv := readRunView(t, dir, "Fanout")
+	items := get("Fanout items ui-design ", 3)
+	keys("Fanout items", items, "Item", "State", "Attempt", "Time", "Note")
+	for i, row := range items {
+		it := nodeOfView(t, fv, "ui-design").Items[i]
+		if value(t, row, "Item") != it.ID || value(t, row, "State") != "done" || value(t, row, "Attempt") != "1" ||
+			value(t, row, "Time") != spanWords(it.Time.MS) || value(t, row, "Note") != it.Note || it.Note == "" {
+			t.Errorf("the item row %v, want %s done in attempt 1, %s, with its note", row, it.ID, spanWords(it.Time.MS))
+		}
+	}
+
+	// A picked node: the gate a person sent back once, then approved; the loop sent back, then passed; a body node of
+	// a task, for the task picked.
+	runs := get("Done runs spec-gate ", 2)
+	keys("Done runs", runs, "Attempt", "Start", "Time", "Result", "Note")
+	if value(t, runs[0], "Result") != "rejected" || value(t, runs[0], "Note") != `{"reason":"Name the users."}` || value(t, runs[1], "Result") != "approved" {
+		t.Errorf("the runs of spec-gate are %v, want rejected with the reason, then approved", runs)
+	}
+	clock := regexp.MustCompile(`^(\d{4}-\d\d-\d\d )?\d\d:\d\d:\d\d$`)
+	for _, row := range runs {
+		if !clock.MatchString(value(t, row, "Start")) {
+			t.Errorf("a run starts at %q, want a clock time", value(t, row, "Start"))
+		}
+	}
+	if loop := get("Loop runs build ", 2); value(t, loop[0], "Result") != "sent back" || value(t, loop[0], "Attempt") != "1" ||
+		value(t, loop[1], "Result") != "passed" || value(t, loop[1], "Attempt") != "2" {
+		t.Errorf("the runs of the loop are %v, want attempt 1 sent back, attempt 2 passed", loop)
+	}
+	first := tv.Tasks[0]
+	var implement schema.RunViewNode
+	for _, n := range first.Nodes {
+		if n.ID == "implement" {
+			implement = n
+		}
+	}
+	if got := get("Tasks runs implement "+first.Slug, len(implement.Runs)); len(got) == 0 {
+		t.Errorf("the loop of the task %s has no run", first.Slug)
+	}
+
+	// The sessions of the runs cut with the lock held: two items of the fanout, and the session of the task that is
+	// doing, under its loop.
+	cf := readRunView(t, dir, "CutFanout")
+	now = cf.Run.LastEvent.UnixMilli() + 65000
+	sessions := get("CutFanout sessions  ", 2)
+	keys("CutFanout sessions", sessions, "Task or item", "Node", "Role", "Attempt", "Attempt's time", "Task's time")
+	for i, row := range sessions {
+		s := cf.Sessions[i]
+		if value(t, row, "Task or item") != s.Item || s.Item == "" || value(t, row, "Node") != "ui-design" || value(t, row, "Role") != "planner" ||
+			value(t, row, "Attempt") != "1" || value(t, row, "Attempt's time") != spanWords(now-s.Since.UnixMilli()) || value(t, row, "Task's time") != "" {
+			t.Errorf("the session row %v, want the item %s of ui-design, planner, attempt 1, its time, and no task", row, s.Item)
+		}
+	}
+	ct := readRunView(t, dir, "CutTasks")
+	now = ct.Run.LastEvent.UnixMilli() + 65000
+	sessions = get("CutTasks sessions  ", 1)
+	s := ct.Sessions[0]
+	var task schema.RunViewTask
+	for _, k := range ct.Tasks {
+		if k.Slug == s.Task {
+			task = k
+		}
+	}
+	if s.Task == "" || s.Loop == nil || task.Slug == "" {
+		t.Fatalf("the session of the cut run with tasks is %+v, want one of a task, under its loop", s)
+	}
+	taskTime := task.Time.MS
+	if task.Time.Since != nil {
+		taskTime += now - task.Time.Since.UnixMilli()
+	}
+	row := sessions[0]
+	if value(t, row, "Task or item") != s.Task || value(t, row, "Node") != s.Box || value(t, row, "Role") != s.Role ||
+		value(t, row, "Attempt") != fmt.Sprintf("%d of %d", s.Loop.Attempt, s.Loop.Limit) ||
+		value(t, row, "Attempt's time") != spanWords(now-s.Loop.Since.UnixMilli()) || value(t, row, "Task's time") != spanWords(taskTime) {
+		t.Errorf("the session row %v, want %s at %s as %s, in the loop's attempt %d of %d, with the attempt's and the task's time",
+			row, s.Task, s.Box, s.Role, s.Loop.Attempt, s.Loop.Limit)
+	}
+
+	// The changed pack: the lines of design have no place.
+	cv := readRunView(t, dir, "Changed")
+	unplaced := get("Changed unplaced  ", 1)
+	keys("Changed unplaced", unplaced, "Name", "Lines", "The lines")
+	u := cv.Unplaced[0]
+	if value(t, unplaced[0], "Name") != "design" || value(t, unplaced[0], "Lines") != fmt.Sprint(u.Count) ||
+		len(strings.Split(value(t, unplaced[0], "The lines"), "\n")) != len(u.Lines) || !strings.HasPrefix(value(t, unplaced[0], "The lines"), fmt.Sprintf("#%d %s at ", u.Lines[0].Seq, u.Lines[0].Event)) {
+		t.Errorf("the name with no place is %v, want design with its %d lines", unplaced[0], u.Count)
+	}
+	for _, name := range []string{"Gate", "Done", "Loop", "Tasks", "Fanout", "Resumed"} {
+		if got := get(name+" unplaced  ", 0); len(got) != 0 {
+			t.Errorf("%s has names with no place: %v", name, got)
+		}
+	}
+}
+
+func nodeOfView(t *testing.T, v schema.RunView, id string) schema.RunViewNode {
+	t.Helper()
+	for _, n := range v.Nodes {
+		if n.ID == id {
+			return n
+		}
+	}
+	t.Fatalf("the view has no node %s", id)
+	return schema.RunViewNode{}
+}
+
+// evil is text a run could hold, from an agent's output or the ledger: markup, an entity, the marks that turn text
+// right to left (watch spec §3.11), and a space and a line break at its ends, which a value keeps too.
+const evil = " <script>alert(1)</script>\u200f\u202e<b>bold</b> &amp; </td>\n"
+
+// Review focus 3: a value of a row is the text of the view as it is, never escaped, cut or changed, and the page writes
+// every value with textContent (tableFaults). The view is the run with tasks cut in a session, with markup and a
+// right-to-left mark in the title, the slug and the reason of a task, the note of a run, an item's id and note, the
+// role and the box of a session, and a name with no place.
+func TestRowsKeepTextAsText(t *testing.T) {
+	for _, f := range tableFaults(string(read(t, "page.js")), pageHTML(t)) {
+		t.Error("page.js: " + f)
+	}
+	src := rowRuns(t)
+	v := readRunView(t, src, "CutTasks")
+	if len(v.Sessions) == 0 || len(v.Tasks) == 0 || len(v.Nodes) == 0 {
+		t.Fatal("the cut run with tasks has no session, task or node")
+	}
+	for i := range v.Tasks {
+		if v.Tasks[i].Slug == v.Sessions[0].Task {
+			v.Tasks[i].Slug, v.Tasks[i].Title, v.Tasks[i].Why = evil, evil, evil
+		}
+	}
+	v.Sessions[0].Task, v.Sessions[0].Role, v.Sessions[0].Box = evil, evil, evil
+	at := v.Nodes[0]
+	at.Runs = append(at.Runs, schema.RunViewRun{Attempt: 1, Start: *v.Run.LastEvent, Result: "finished", Note: evil})
+	at.Items = []schema.RunViewItem{{ID: evil, State: "done", Attempt: 1, Runs: []schema.RunViewRun{}, Note: evil}}
+	v.Nodes[0] = at
+	v.Unplaced = []schema.RunViewUnplaced{{Name: evil, Count: 1, Lines: []schema.RunViewLine{{Seq: 1, Event: "node_started", Time: *v.Run.LastEvent}}}}
+	dir := t.TempDir()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Text.run.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tables := tablesOf(t, dir)
+	for key, cells := range map[string][]string{
+		"Text tasks  ":              {"Task", "Title", "Note"},
+		"Text sessions  ":           {"Task or item", "Node", "Role"},
+		"Text unplaced  ":           {"Name"},
+		"Text items " + at.ID + " ": {"Item", "Note"},
+		"Text runs " + at.ID + " ":  {"Note"},
+	} {
+		tb, ok := tables[key]
+		if !ok {
+			t.Errorf("the checker gave no table %q", key)
+			continue
+		}
+		found := false
+		for _, row := range tb.Rows {
+			if value(t, row, cells[0]) != evil {
+				continue
+			}
+			found = true
+			for _, k := range cells {
+				if got := value(t, row, k); got != evil {
+					t.Errorf("%s: %s is %q, want the view's text as it is, %q", key, k, got, evil)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no row has the view's text %q as its %s: %v", key, evil, cells[0], tb.Rows)
+		}
+	}
 }
