@@ -560,7 +560,7 @@
   const BACK = "A dashed arrow: a way back. The work goes back to an earlier node (back to, reruns).";
   const IMPLIED = "A dotted arrow: the contract gives it, and no line of the file writes it. Its words say \"(implied)\".";
   const PICKED = "The edge of what is picked: a thick edge in the page's text colour. Its fields are under the map, and its lines are marked in the file.";
-  const CLOSED = "A loop, a foreach or a fanout drawn as one box, with what it holds under its kind. A click opens it and shows its inside. The button with the minus sign on an open frame's caption closes it again.";
+  const CLOSED = "A loop, a foreach or a fanout drawn as one box, with what it holds under its kind. In a run, that line gives instead the mark of the run there: its state, how often it was sent back, its counts, and its time after the kind. A click opens it and shows its inside. The button with the minus sign on an open frame's caption closes it again.";
   const STAGE = "The work of one gate drawn as one box, with a dash-dot edge, its name, the word stage and what it holds. It runs from the node the gate sends the work back to up to the next stage. The map draws stages from the gates: the file does not write them. A click opens it.";
   const STAGE_OPEN = "An open stage: a dash-dot edge around its nodes, from above the arrows to under its boxes, with its name and the word stage at the top. The button with the minus sign there closes it again.";
   // The marks of a run: the glyph, the word, and what the state means. The colour is named after the glyph, never alone.

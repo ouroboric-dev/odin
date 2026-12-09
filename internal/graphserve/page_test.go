@@ -2110,7 +2110,7 @@ var jsGlyph = regexp.MustCompile(`(?m)^  ([a-z]+): '([^']+)',?$`)
 func markFaults(js string, states []string) []string {
 	code := jsLineComment.ReplaceAllString(js, "")
 	var faults []string
-	faults = append(faults, needIn(code, "runMarks(plan, now)", "YggWatch.marks(state.run.view, plan, state.run.task, now)")...)
+	faults = append(faults, needIn(code, "runMarks(plan, now)", "YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)")...)
 	faults = append(faults, callsOnlyIn(code, "YggWatch.marks(", "runMarks(plan, now)")...)
 	faults = append(faults, needIn(code, "buildMap(view, plan, pack)", "if (state.run && pack === RUN + state.run.id) map.run = runMarks(plan, Date.now());")...)
 	faults = append(faults, needIn(code, "showMarks(now, again)", "var marks = runMarks(map.plan, now);", "if (!map || !map.run) return;",
@@ -2135,14 +2135,24 @@ func markFaults(js string, states []string) []string {
 	faults = append(faults, needIn(code, "showRun(run)", "showMarks(Date.now(), true);")...)
 	faults = append(faults, needIn(code, "pickTask(slug)", "state.run.task = slug;", "showMarks(Date.now(), true);")...)
 	faults = append(faults, needIn(code, "openRun(id)", "task: ''")...)
-	faults = append(faults, needIn(code, "writeMark(slot, mark, measured)", "'run-mark state-' + s", "GLYPHS[s]", "YggWatch.markText(mark)",
-		"slot.button.setAttribute('aria-label', says);")...)
+	faults = append(faults, needIn(code, "writeMark(slot, mark, measured)", "'run-mark state-' + s", "GLYPHS[s]", "YggWatch.markText(mark, 0)",
+		"slot.button.setAttribute('aria-label', says);", "var level = fitMark(slot, mark);")...)
+	// the words of a mark lose the wait, then the time, then the other words, never the state or the rejections (ruling 11)
+	faults = append(faults, needIn(code, "fitMark(slot, mark)", "var head = Array.from(YggWatch.markText(mark, 3)).length;",
+		"[0, 1, 2].map(function (drop) { return YggWatch.markText(mark, drop); }), room, head);", "[YggWatch.markText(mark, 2)], room, head)")...)
+	faults = append(faults, needIn(code, "cutLine(made, room, least)", "} while (keep > min && made.width > room);")...)
+	faults = append(faults, needIn(code, "fitMap(map)", "if (!slot.label) fitMark(slot, map.run.get(slot.id));")...)
+	faults = append(faults, needIn(code, "placeLabels(map)", "while (spot.cost >= HIT && label.shorter && label.shorter()) spot = bestSpot(map, label);")...)
+	// a gate's mark stays inside its open stage, and an open stage's mark is said by the button that closes it
+	faults = append(faults, needIn(code, "gateMark(map, group, box, id)", "inside: inside")...)
+	faults = append(faults, needIn(code, "bestSpot(map, label)", "(label.inside && !within(r, label.inside) ? HIT : 0)")...)
+	faults = append(faults, needIn(code, "buildMap(view, plan, pack)", "drawMark(map, at, what, closers.get(stage.nodes[0]))")...)
 	// a mark in every kind of box
 	faults = append(faults, needIn(code, "drawPlain(map, group, box, what)", "markSlot(")...)
 	faults = append(faults, needIn(code, "drawClosed(map, group, box, what)", "markSlot(")...)
 	faults = append(faults, needIn(code, "drawGate(map, group, box, what)", "gateMark(map, group, box, label)")...)
 	faults = append(faults, needIn(code, "drawNode(map, box, what)", "frameMark(map, group, box, what)")...)
-	faults = append(faults, needIn(code, "drawMark(map, mark, what)", "markSlot(")...)
+	faults = append(faults, needIn(code, "drawMark(map, mark, what, button)", "mark.w - 2 * FRAME_PAD - start, button)")...)
 	// a mark moves no box: the map is laid out where it was, and nowhere else
 	for _, at := range regexp.MustCompile(`YggLayout\.layout\(`).FindAllStringIndex(code, -1) {
 		if head := functionAt(code, at[0]); !slices.Contains([]string{"drawMap(view, pack)", "stagesOf(view)", "layoutOf(view)"}, head) {
@@ -2191,8 +2201,23 @@ func TestPageDrawsTheRunOnTheMap(t *testing.T) {
 		"refuses marks at the time of the answer": {"  showMarks(Date.now(), false);", "  showMarks(state.run.view.run.updated, false);", "showMarks is given"},
 		"refuses marks of the run on a pack's map": {"if (state.run && pack === RUN + state.run.id) map.run", "if (state.run) map.run",
 			"buildMap(view, plan, pack) does not hold if (state.run && pack === RUN + state.run.id)"},
-		"refuses marks without the picked task": {"YggWatch.marks(state.run.view, plan, state.run.task, now)", "YggWatch.marks(state.run.view, plan, '', now)",
-			"runMarks(plan, now) does not hold YggWatch.marks(state.run.view, plan, state.run.task, now)"},
+		"refuses marks without the picked task": {"YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)", "YggWatch.marks(state.run.view, plan, '', now, state.run.plan)",
+			"runMarks(plan, now) does not hold YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)"},
+		"refuses marks with no kinds of the open map": {"YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)", "YggWatch.marks(state.run.view, plan, state.run.task, now)",
+			"runMarks(plan, now) does not hold YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)"},
+		"refuses a mark cut through its rejections": {"YggWatch.markText(mark, drop); }), room, head);", "YggWatch.markText(mark, drop); }), room, 0);",
+			"fitMark(slot, mark) does not hold [0, 1, 2].map"},
+		"refuses a closed box cut through its rejections": {"[YggWatch.markText(mark, 2)], room, head)", "[YggWatch.markText(mark, 2)], room, 0)",
+			"fitMark(slot, mark) does not hold [YggWatch.markText(mark, 2)], room, head)"},
+		"refuses a cut past the letters it keeps": {"} while (keep > min && made.width > room);", "} while (keep > 0 && made.width > room);",
+			"cutLine(made, room, least) does not hold"},
+		"refuses a mark that only a comment fits": {"    if (!slot.label) fitMark(slot, map.run.get(slot.id));", "    // if (!slot.label) fitMark(slot, map.run.get(slot.id));",
+			"fitMap(map) does not hold if (!slot.label) fitMark"},
+		"refuses a gate's mark that is never made shorter": {"    while (spot.cost >= HIT && label.shorter && label.shorter()) spot = bestSpot(map, label);\n", "",
+			"placeLabels(map) does not hold while (spot.cost >= HIT"},
+		"refuses a gate's mark out of its stage": {" + (label.inside && !within(r, label.inside) ? HIT : 0)", "", "bestSpot(map, label) does not hold"},
+		"refuses an open stage whose mark no button says": {"drawMark(map, at, what, closers.get(stage.nodes[0]))", "drawMark(map, at, what, null)",
+			"buildMap(view, plan, pack) does not hold drawMark(map, at, what, closers.get(stage.nodes[0]))"},
 		"refuses a second place that asks for the marks": {"function pickTask(slug) {", "function peek() {\n  return YggWatch.marks(state.run.view, state.run.plan, '', Date.now());\n}\nfunction pickTask(slug) {",
 			`YggWatch.marks( is in "peek()"`},
 		"refuses a task picked and not shown":                    {"  state.run.task = slug;\n  showMarks(Date.now(), true);", "  state.run.task = slug;", "pickTask(slug) does not hold showMarks(Date.now(), true);"},

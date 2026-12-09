@@ -210,6 +210,8 @@ func TestWatchTopAndEvery(t *testing.T) {
 type runMark struct {
 	State string `json:"state"`
 	Time  *int64 `json:"time"`
+	Wait  *int64 `json:"wait"`
+	Sent  int    `json:"sent"`
 	Words string `json:"words"`
 }
 
@@ -217,8 +219,10 @@ type runMark struct {
 // with every stage and frame closed and with every one open. testdata/watch/run.js checks YggWatch.marks on each run
 // against the rules, which it works out again from the view (a node's state and time, a box with no node of its own,
 // the body of a foreach and the task it shows, a frame and a stage in the order of spec §3.4, a stage's time and wait,
-// the words), and that a mark moves no box of the layout; then this test holds what the marks of the fixtures are:
-// the gate that waits, a stage's time and wait worked out here from the view alone, the gate a person sent back once,
+// the words, and the gates from the kinds of the open layout), that a mark moves no box of the layout, that a loop that
+// passed at once is no wait, and the order of a mark's words (ruling 11); then this test holds what the marks of the
+// fixtures are: the gate that waits, a stage's time and wait worked out here from the view alone, the gate a person
+// sent back once,
 // the loop that passed in its second attempt, the node that returned the work, the tasks and the task their body
 // shows, picked or doing or none, the run killed in a session with its stages done and skipped.
 func TestMarksOfEachFixtureRun(t *testing.T) {
@@ -265,32 +269,34 @@ func TestMarksOfEachFixtureRun(t *testing.T) {
 	type want struct {
 		state string
 		time  *int64 // nil: not held; use noTime for a mark with no time
+		sent  int
 		words string
 	}
 	noTime := ms(-1)
 	cases := map[string]map[string]want{
-		"Gate open -": {"design": {"done", nil, ""}, "spec": {"todo", noTime, ""}, "design-gate": {"waiting", nil, ""}},
-		"Gate closed -": {"spec-gate#stage": {"todo", noTime, ""}, "plan-gate#stage": {"todo", noTime, ""},
-			"feature-gate#stage": {"todo", noTime, ""}},
-		"Done open -":   {"spec-gate": {"done", nil, "sent back 1×"}, "spec": {"done", nil, ""}},
-		"Done closed -": {"design-gate#stage": {"done", nil, ""}, "spec-gate#stage": {"done", nil, "sent back 1×"}, "feature-gate#stage": {"done", nil, ""}},
-		"Loop open -": {"build": {"done", nil, "attempt 2 of 3"}, "build#implementer": {"done", noTime, ""}, "build#checks": {"done", noTime, ""},
-			"build-spec": {"done", nil, ""}, "build-quality": {"done", nil, ""}, "feature-gate": {"waiting", nil, ""}, "merge": {"todo", noTime, ""}},
-		"Tasks open -": {"tasks": {"waiting", nil, "1 of 4 · shows gallery-t002"}, "ready": {"done", nil, "returned 1×"},
-			"implement": {"done", nil, "attempt 1 of 2"}, "implement#implementer": {"done", noTime, ""}, "feature-gate": {"waiting", nil, ""},
-			"land": {"todo", noTime, ""}, "move": {"todo", noTime, ""}},
-		"Tasks open gallery-t001": {"tasks": {"waiting", nil, "1 of 4 · shows gallery-t001"}, "implement": {"done", nil, "attempt 1 of 2"},
-			"feature-gate": {"done", nil, ""}, "land": {"done", nil, ""}, "move": {"done", nil, ""}},
-		"Tasks open idle": {"tasks": {"waiting", nil, "1 of 4"}, "implement": {"", noTime, ""}, "implement#implementer": {"", noTime, ""},
-			"feature-gate": {"", noTime, ""}, "land": {"", noTime, ""}, "move": {"", noTime, ""}},
-		"Tasks closed -": {"tasks": {"waiting", nil, "1 of 4"}, "plan-gate#stage": {"done", nil, "returned 1×"}},
+		"Gate open -": {"design": {"done", nil, 0, ""}, "spec": {"todo", noTime, 0, ""}, "design-gate": {"waiting", nil, 0, ""}},
+		"Gate closed -": {"spec-gate#stage": {"todo", noTime, 0, ""}, "plan-gate#stage": {"todo", noTime, 0, ""},
+			"feature-gate#stage": {"todo", noTime, 0, ""}},
+		"Done open -":   {"spec-gate": {"done", nil, 1, ""}, "spec": {"done", nil, 0, ""}},
+		"Done closed -": {"design-gate#stage": {"done", nil, 0, ""}, "spec-gate#stage": {"done", nil, 1, ""}, "feature-gate#stage": {"done", nil, 0, ""}},
+		"Loop open -": {"build": {"done", nil, 0, "attempt 2 of 3"}, "build#implementer": {"done", noTime, 0, ""}, "build#checks": {"done", noTime, 0, ""},
+			"build-spec": {"done", nil, 0, ""}, "build-quality": {"done", nil, 0, ""}, "feature-gate": {"waiting", nil, 0, ""}, "merge": {"todo", noTime, 0, ""}},
+		"Tasks open -": {"tasks": {"waiting", nil, 0, "1 of 4 · shows gallery-t002"}, "ready": {"done", nil, 0, "returned 1×"},
+			"implement": {"done", nil, 0, "attempt 1 of 2"}, "implement#implementer": {"done", noTime, 0, ""}, "feature-gate": {"waiting", nil, 0, ""},
+			"land": {"todo", noTime, 0, ""}, "move": {"todo", noTime, 0, ""}},
+		"Tasks open gallery-t001": {"tasks": {"waiting", nil, 0, "1 of 4 · shows gallery-t001"}, "implement": {"done", nil, 0, "attempt 1 of 2"},
+			"feature-gate": {"done", nil, 0, ""}, "land": {"done", nil, 0, ""}, "move": {"done", nil, 0, ""}},
+		"Tasks open idle": {"tasks": {"waiting", nil, 0, "1 of 4"}, "implement": {"", noTime, 0, ""}, "implement#implementer": {"", noTime, 0, ""},
+			"feature-gate": {"", noTime, 0, ""}, "land": {"", noTime, 0, ""}, "move": {"", noTime, 0, ""}},
+		"Tasks closed -": {"tasks": {"waiting", nil, 0, "1 of 4"}, "plan-gate#stage": {"done", nil, 0, "returned 1×"}},
 		// The body node of a fanout takes its fanout's state, and has no time of its own: its items have theirs.
-		"Fanout open -":   {"ui-design": {"done", nil, ""}, "ui-screen": {"done", noTime, ""}, "ui-gate": {"waiting", nil, ""}},
-		"Fanout closed -": {"spec": {"done", nil, ""}, "ui-gate#stage": {"waiting", nil, "1m waiting for a person"}},
-		"Cut closed -": {"design-gate#stage": {"done", nil, ""}, "spec-gate#stage": {"skipped", noTime, ""},
-			"feature-gate#stage": {"skipped", noTime, ""}},
-		"Resumed closed -": {"design-gate#stage": {"done", nil, ""}, "feature-gate#stage": {"done", nil, ""}},
+		"Fanout open -":   {"ui-design": {"done", nil, 0, ""}, "ui-screen": {"done", noTime, 0, ""}, "ui-gate": {"waiting", nil, 0, ""}},
+		"Fanout closed -": {"spec": {"done", nil, 0, ""}, "ui-gate#stage": {"waiting", nil, 0, ""}},
+		"Cut closed -": {"design-gate#stage": {"done", nil, 0, ""}, "spec-gate#stage": {"skipped", noTime, 0, ""},
+			"feature-gate#stage": {"skipped", noTime, 0, ""}},
+		"Resumed closed -": {"design-gate#stage": {"done", nil, 0, ""}, "feature-gate#stage": {"done", nil, 0, ""}},
 	}
+	waits := map[string]int64{} // "NAME WAY TASK ID": the wait a stage's mark holds, to the millisecond
 	// The stage that waits, of Gate and of Loop, worked out here from the view alone, to the millisecond: its time from
 	// the earliest first of its nodes to now, since its gate still waits, and its wait at that gate.
 	for name, c := range map[string]struct {
@@ -302,12 +308,12 @@ func TestMarksOfEachFixtureRun(t *testing.T) {
 	} {
 		v := views[name]
 		took, wait := stageOfView(t, v, v.Run.LastEvent.UnixMilli()+65000, c.ids, c.gates)
-		w := want{"waiting", ms(took), spanWords(wait) + " waiting for a person"}
 		for _, way := range []string{" closed -", " open -"} {
 			if cases[name+way] == nil {
 				cases[name+way] = map[string]want{}
 			}
-			cases[name+way][c.stage] = w
+			cases[name+way][c.stage] = want{"waiting", ms(took), 0, ""}
+			waits[name+way+" "+c.stage] = wait
 		}
 	}
 	for key, boxes := range cases {
@@ -321,8 +327,10 @@ func TestMarksOfEachFixtureRun(t *testing.T) {
 			switch {
 			case !ok:
 				t.Errorf("%s: no mark of %s", key, id)
-			case m.State != w.state || m.Words != w.words:
-				t.Errorf("%s: %s is %q with the words %q, want %q with %q", key, id, m.State, m.Words, w.state, w.words)
+			case m.State != w.state || m.Words != w.words || m.Sent != w.sent:
+				t.Errorf("%s: %s is %q, sent back %d×, with the words %q, want %q, %d×, %q", key, id, m.State, m.Sent, m.Words, w.state, w.sent, w.words)
+			case waits[key+" "+id] != 0 && (m.Wait == nil || *m.Wait != waits[key+" "+id]):
+				t.Errorf("%s: %s has the wait %v, want %d", key, id, m.Wait, waits[key+" "+id])
 			case w.time == noTime && m.Time != nil:
 				t.Errorf("%s: %s has the time %d, want none", key, id, *m.Time)
 			case w.time != nil && w.time != noTime && (m.Time == nil || *m.Time != *w.time):

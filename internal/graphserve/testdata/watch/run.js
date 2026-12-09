@@ -20,20 +20,21 @@
 //   task counts, and what the asking does. The stage of current is the stage of the layout that holds current.top,
 //   or current.top alone when no stage does: its time is from the earliest first of its nodes to the latest last, or
 //   to now while a node of it still runs (its time has since); its wait is the sum of the totals of its gates (the
-//   stage's gate, and every node whose runs are all waits: approved, rejected, waiting or passed), and
-//   while the run waits at a gate that is not one of them (a gate in the body of tasks), the wait under way from
-//   waiting.since (ruling 10).
+//   stage's gate, and every node the layout has as a gate), and while the run waits at a gate that is not one of them
+//   (a gate in the body of tasks), the wait under way from waiting.since (ruling 10).
 //
 // With "refresh" it checks what every gives as the state of one run's views changes: it runs, waits, is paused, is
 // interrupted, ends; and that it gives 0 to a failed run too.
 //
-// With "marks" it checks YggWatch.marks(view, layout, task, now) on each run whose pack gives a map, laid out three
-// ways: with everything open; with every stage and every top-level frame closed; with the top-level frames closed and
-// the stages open. For each, and for every box and every stage of the layout (watch spec §3.4, §3.10):
+// With "marks" it checks YggWatch.marks(view, layout, task, now, open) on each run whose pack gives a map, laid out
+// three ways: with everything open; with every stage and every top-level frame closed; with the top-level frames
+// closed and the stages open. open is the layout with everything open. For each, and for every box and every stage of
+// the layout (watch spec §3.4, §3.10):
 //
-// - There is a mark { state, time, words }: state is one of the eight states of a node, or "" for a box of the body of
-//   a foreach when no task is shown; time is null or milliseconds; words is a text. marks changes nothing of the layout
-//   it is given: a mark moves no box.
+// - There is a mark { state, time, wait, sent, words }: state is one of the eight states of a node, or "" for a box of
+//   the body of a foreach when no task is shown; time is null or milliseconds; wait is null, or a stage's milliseconds
+//   of wait; sent is a count of rejections; words is a text. marks changes nothing of the layout it is given: a mark
+//   moves no box.
 // - A box of a node takes the node's state; its time is the node's total at now once it has a first, else null.
 // - A box of the body of a foreach takes the state of the task that is shown: the task picked, else the task that is
 //   doing, else none ("" and no time). A box the view has no node for (a loop's implementer, checks and reviewers)
@@ -43,13 +44,18 @@
 //   that state, else its own. The checker works that order out again from what the frame holds.
 // - A stage, open or closed, takes the first state of that order among its nodes; else skipped when all are skipped,
 //   done when all are done or skipped, else todo. Its time is from the earliest first of its nodes to the latest last,
-//   or to now while one of them runs; null while none has started. Its words give the wait at its gates when it is a
-//   second or more ("1m waiting for a person"), with the wait under way at a gate the run waits at inside it
-//   (ruling 10), then its gates' rejections and its nodes' returns, apart.
-// - The words of a node: a loop's attempt and limit ("attempt 2 of 3") once it has one, and its open findings; the
-//   task counts of a foreach ("5 of 11", and the blocked), and on the open frame the task its body shows ("shows
-//   <slug>"); "sent back N×" for its rejections, "returned N×" for its returns. They are joined with " · ".
+//   or to now while one of them runs; null while none has started. Its wait is the time of its gates, which are the
+//   stage's gate and the nodes of kind gate in the open layout (a loop that passed is none), with the wait under way at
+//   a gate the run waits at inside it (ruling 10). Its sent is its nodes' rejections; its words their returns, then
+//   "N of M done" when it is to do with some of its nodes done (ruling 12).
+// - A node's sent is its rejections. Its words: a loop's attempt and limit ("attempt 2 of 3") once it has one, and
+//   its open findings; the task counts of a foreach ("5 of 11", and the blocked), and on the open frame the task its
+//   body shows ("shows <slug>"); "returned N×" for its returns; and for a loop or a fanout to do, "N of M done" of the
+//   nodes of the view it holds at any depth in the open layout. They are joined with " · ".
 // - A stage and a frame have the same mark open and closed, but for the task an open foreach says it shows.
+// - markText(mark, drop) writes state, "sent back N×", time, wait ("N waiting for a person", a second or more), words,
+//   leaving out the wait (drop 1), the time too (2), the words too (3), never the state or the rejections (ruling 11).
+//   A loop that passed in its first attempt adds nothing to its stage's wait, in top as in marks.
 //
 // It prints, for the Go test to hold, a line "marks NAME LAYOUT TASK JSON" for each run, layout (open, closed) and
 // task ("-" for none picked), and on the run with tasks also for the first task picked and for a copy of the view with
@@ -147,6 +153,7 @@ function stageOf(view, plan, now) {
   if (!current) return null;
   const stage = plan ? plan.stages.find((s) => s.nodes.includes(current.top)) : undefined;
   const ids = stage ? stage.nodes : [current.top];
+  const kinds = new Map(plan ? plan.boxes.map((b) => [b.id, b.kind]) : []);
   const nodes = view.nodes.filter((n) => ids.includes(n.id));
   const firsts = nodes.filter((n) => n.first).map((n) => at(n.first));
   const lasts = nodes.filter((n) => n.last).map((n) => at(n.last));
@@ -157,7 +164,7 @@ function stageOf(view, plan, now) {
     ms = Math.max(0, end - first);
   }
   let wait = 0;
-  const gates = nodes.filter((n) => (stage && n.id === stage.gate) || (n.runs.length > 0 && n.runs.every((r) => WAITS.includes(r.result))));
+  const gates = nodes.filter((n) => kinds.get(n.id) === "gate" || (stage && n.id === stage.gate));
   for (const n of gates) wait += W.total(n.time, now);
   const waiting = view.run.state === "stopped" ? view.waiting : null;
   if (waiting && !gates.some((n) => n.id === waiting.node)) wait += Math.max(0, now - at(waiting.since));
@@ -245,8 +252,7 @@ function checkRefresh() {
 const STATES = ["todo", "running", "done", "failed", "paused", "waiting", "skipped", "interrupted"];
 const ORDER = ["waiting", "paused", "failed", "interrupted", "running"]; // spec §3.4, for a frame and a stage
 const FRAMES = ["loop", "foreach", "fanout"];
-const WAITS = ["approved", "rejected", "waiting", "passed"]; // the results of a gate's runs, which are its waits
-const NONE = { state: "", time: null, words: "" };
+const NONE = { state: "", time: null, wait: null, sent: 0, words: "" };
 const printed = [];
 
 function counted(n, one) {
@@ -263,7 +269,13 @@ function shownTask(view, task) {
   return (task && view.tasks.find((t) => t.slug === task)) || view.tasks.find((t) => t.status === "doing") || null;
 }
 
-function nodeWords(n, box, view, shown) {
+// doneOf is "N of M done" for a stage or a frame to do with some of its nodes done, else "".
+function doneOf(state, nodes) {
+  const done = nodes.filter((n) => n.state === "done").length;
+  return state === "todo" && done > 0 ? done + " of " + nodes.length + " done" : "";
+}
+
+function nodeWords(n, box, view, shown, held) {
   const parts = [];
   if (n.loop && n.loop.attempt > 0) parts.push("attempt " + n.loop.attempt + " of " + n.loop.limit);
   if (n.loop && n.loop.open > 0) parts.push(counted(n.loop.open, "finding") + " open");
@@ -272,13 +284,13 @@ function nodeWords(n, box, view, shown) {
     if (view.task_counts.blocked > 0) parts.push(view.task_counts.blocked + " blocked");
     if (!box.closed && shown) parts.push("shows " + shown.slug);
   }
-  if (n.rejections > 0) parts.push("sent back " + n.rejections + "×");
   if (n.returns > 0) parts.push("returned " + n.returns + "×");
+  if (doneOf(n.state, held)) parts.push(doneOf(n.state, held));
   return parts.join(" · ");
 }
 
 // stageMark works the mark of a stage out from its nodes.
-function stageMark(view, stage, now) {
+function stageMark(view, stage, open, now) {
   const nodes = view.nodes.filter((n) => stage.nodes.includes(n.id));
   if (nodes.length === 0) return NONE;
   const states = nodes.map((n) => n.state);
@@ -291,8 +303,8 @@ function stageMark(view, stage, now) {
     const end = nodes.some((n) => n.time.since) ? now : lasts.length > 0 ? Math.max(...lasts) : Math.min(...firsts);
     time = Math.max(0, end - Math.min(...firsts));
   }
-  // A gate's runs are its waits: the view gives no kind, and only a gate's runs end so.
-  const gates = nodes.filter((n) => n.id === stage.gate || (n.runs.length > 0 && n.runs.every((r) => WAITS.includes(r.result))));
+  // The gates are the stage's and the nodes the open layout draws as gates.
+  const gates = nodes.filter((n) => n.id === stage.gate || open.boxes.some((b) => b.id === n.id && b.kind === "gate"));
   let wait = 0;
   for (const n of gates) wait += W.total(n.time, now);
   const waiting = view.run.state === "stopped" ? view.waiting : null;
@@ -301,15 +313,14 @@ function stageMark(view, stage, now) {
     wait += Math.max(0, now - at(waiting.since));
   }
   const parts = [];
-  if (wait >= 1000) parts.push(span(wait) + " waiting for a person");
   const rejections = nodes.reduce((sum, n) => sum + n.rejections, 0), returns = nodes.reduce((sum, n) => sum + n.returns, 0);
-  if (rejections > 0) parts.push("sent back " + rejections + "×");
   if (returns > 0) parts.push("returned " + returns + "×");
-  return { state: s, time: time, words: parts.join(" · ") };
+  if (doneOf(s, nodes)) parts.push(doneOf(s, nodes));
+  return { state: s, time: time, wait: wait, sent: rejections, words: parts.join(" · ") };
 }
 
 // expectedMarks works the mark of every box and stage of a layout out again.
-function expectedMarks(view, layout, task, now) {
+function expectedMarks(view, layout, task, now, open) {
   const boxes = new Map(layout.boxes.map((b) => [b.id, b]));
   const shown = shownTask(view, task);
   const inBody = (box) => {
@@ -321,19 +332,28 @@ function expectedMarks(view, layout, task, now) {
     if (got.has(box.id)) return got.get(box.id);
     let m;
     const stage = layout.stages.find((s) => s.id === box.id);
-    if (box.kind === "stage" && stage) m = stageMark(view, stage, now);
+    if (box.kind === "stage" && stage) m = stageMark(view, stage, open, now);
     else if (inBody(box) && !shown) m = NONE;
     else {
       const n = (inBody(box) ? shown.nodes : view.nodes).find((x) => x.id === box.id);
-      if (n) m = { state: n.state, time: n.first ? W.total(n.time, now) : null, words: nodeWords(n, box, view, shown) };
-      else if (boxes.has(box.parent)) m = { state: mark(boxes.get(box.parent)).state, time: null, words: "" };
+      // what a loop or a fanout holds: the nodes of the view under it in the open layout, outside a body
+      const all = new Map(open.boxes.map((b) => [b.id, b]));
+      const under = (b) => {
+        for (let p = all.get(b.parent); p; p = all.get(p.parent)) if (p.id === box.id) return true;
+        return false;
+      };
+      const held = ["loop", "fanout"].includes(box.kind) && !inBody(box)
+        ? open.boxes.filter(under).map((b) => view.nodes.find((x) => x.id === b.id)).filter((x) => x)
+        : [];
+      if (n) m = { state: n.state, time: n.first ? W.total(n.time, now) : null, wait: null, sent: n.rejections, words: nodeWords(n, box, view, shown, held) };
+      else if (boxes.has(box.parent)) m = Object.assign({}, NONE, { state: mark(boxes.get(box.parent)).state });
       else m = NONE;
     }
     got.set(box.id, m);
     return m;
   }
   for (const box of layout.boxes) mark(box);
-  for (const stage of layout.stages) got.set(stage.id, stageMark(view, stage, now));
+  for (const stage of layout.stages) got.set(stage.id, stageMark(view, stage, open, now));
   return got;
 }
 
@@ -357,8 +377,10 @@ function heldStates(view, open, frame) {
   return states;
 }
 
+const KEYS = ["state", "time", "wait", "sent", "words"];
+
 function sameMark(a, b) {
-  return a && b && a.state === b.state && a.time === b.time && a.words === b.words;
+  return a && b && KEYS.every((k) => a[k] === b[k]);
 }
 
 function checkMarks(name, view, map, now) {
@@ -374,7 +396,7 @@ function checkMarks(name, view, map, now) {
       const before = JSON.stringify(layout);
       let got;
       try {
-        got = W.marks(view, layout, task, now);
+        got = W.marks(view, layout, task, now, open);
       } catch (e) {
         fail(name + " " + way + ": marks throws: " + e);
         continue;
@@ -384,7 +406,7 @@ function checkMarks(name, view, map, now) {
         fail(name + " " + way + ": marks gives " + JSON.stringify(got) + ", want a Map from the id of a box to its mark");
         continue;
       }
-      const want = expectedMarks(view, layout, task, now);
+      const want = expectedMarks(view, layout, task, now, open);
       const shown = shownTask(view, task);
       for (const [id, w] of want) {
         const m = got.get(id);
@@ -395,6 +417,8 @@ function checkMarks(name, view, map, now) {
         }
         if (!(STATES.includes(m.state) || (m.state === "" && !shown))) fail(said + " has the state " + JSON.stringify(m.state));
         if (!(m.time === null || (typeof m.time === "number" && m.time >= 0))) fail(said + " has the time " + JSON.stringify(m.time));
+        if (!(m.wait === null || (typeof m.wait === "number" && m.wait >= 0))) fail(said + " has the wait " + JSON.stringify(m.wait));
+        if (!(Number.isInteger(m.sent) && m.sent >= 0)) fail(said + " has sent " + JSON.stringify(m.sent));
         if (typeof m.words !== "string") fail(said + " has the words " + JSON.stringify(m.words));
         want2(said, m, w);
       }
@@ -426,7 +450,7 @@ function checkMarks(name, view, map, now) {
 }
 
 function want2(said, got, expected) {
-  for (const key of ["state", "time", "words"]) {
+  for (const key of KEYS) {
     if (got[key] !== expected[key]) fail(said + ": " + key + " is " + JSON.stringify(got[key]) + ", want " + JSON.stringify(expected[key]));
   }
 }
@@ -454,9 +478,74 @@ function checkOrder() {
       const k = ids.indexOf(n.id);
       n.state = k >= 0 ? states[k] : states[states.length - 1];
     }
-    const got = W.marks(copy, YggLayout.layout(done.map, [stage.id]), "", at(copy.run.last_event) + AFTER).get(stage.id);
+    const got = W.marks(copy, YggLayout.layout(done.map, [stage.id]), "", at(copy.run.last_event) + AFTER, done.plan).get(stage.id);
     if (!got || got.state !== expected) fail("the stage " + stage.id + " whose nodes are " + states.join(", ") + " is " + (got && got.state) + ", want " + expected);
+    const all = copy.nodes.filter((n) => stage.nodes.includes(n.id)), finished = all.filter((n) => n.state === "done").length;
+    const words = expected === "todo" && finished > 0 ? finished + " of " + all.length + " done" : "";
+    if (got && got.words !== words) fail("the stage " + stage.id + " whose nodes are " + states.join(", ") + " says " + JSON.stringify(got.words) + ", want " + JSON.stringify(words));
   }
+  // A loop to do with a reviewer done says how many of its nodes are done (ruling 12), open and closed.
+  const loop = views.get("Loop");
+  if (loop && loop.plan) {
+    const copy = JSON.parse(JSON.stringify(loop.view));
+    const build = copy.nodes.find((n) => n.loop);
+    const inner = loop.plan.boxes.filter((b) => b.kind === "reviewer").map((b) => copy.nodes.find((n) => n.id === b.id)).filter((n) => n);
+    build.state = "todo";
+    inner.forEach((n, i) => { n.state = i === 0 ? "done" : "todo"; });
+    for (const closed of [[], [build.id]]) {
+      const got = W.marks(copy, YggLayout.layout(loop.map, closed), "", at(copy.run.last_event) + AFTER, loop.plan).get(build.id);
+      want("Loop to do with one reviewer done", "the words of " + build.id + (closed.length ? ", closed" : ""), got && got.words,
+        ["attempt " + build.loop.attempt + " of " + build.loop.limit, "1 of " + inner.length + " done"].join(" · "));
+    }
+  }
+}
+
+// checkPassedLoop gives the loop of the run Loop one attempt, which passed: a loop's run ends passed as an auto-passed
+// gate's does, and it is no gate. Its time adds nothing to its stage's wait, in the top line as in the stage's mark:
+// the wait is the waiting gate's alone.
+function checkPassedLoop() {
+  const loop = views.get("Loop");
+  if (!loop || !loop.plan) {
+    fail("a loop that passed needs the run Loop and its map");
+    return;
+  }
+  const copy = JSON.parse(JSON.stringify(loop.view));
+  const build = copy.nodes.find((n) => n.loop && n.runs.length > 0);
+  if (!build) {
+    fail("the run Loop has no loop with a run");
+    return;
+  }
+  build.runs = [Object.assign({}, build.runs[build.runs.length - 1], { result: "passed" })];
+  const now = at(copy.run.last_event) + AFTER;
+  const stage = loop.plan.stages.find((s) => s.nodes.includes(build.id));
+  const gate = copy.nodes.find((n) => n.id === copy.waiting.node);
+  const wait = W.total(gate.time, now);
+  want("Loop with one attempt that passed", "the stage's wait in top", W.top(copy, loop.plan, now).ms.stageWait, wait);
+  for (const closed of [[], [stage.id]]) {
+    const m = W.marks(copy, YggLayout.layout(loop.map, closed), "", now, loop.plan).get(stage.id);
+    want("Loop with one attempt that passed", "the wait of the stage's mark, " + (closed.length ? "closed" : "open"), m && m.wait, wait);
+  }
+}
+
+// checkWords holds markText's order and what each drop leaves out (ruling 11): never the state or the rejections.
+function checkWords() {
+  const mark = { state: "done", time: 25 * 60000, wait: 12 * 60000, sent: 1, words: "returned 1×" };
+  const cases = [
+    [mark, 0, "done · sent back 1× · 25m · 12m waiting for a person · returned 1×"],
+    [mark, 1, "done · sent back 1× · 25m · returned 1×"],
+    [mark, 2, "done · sent back 1× · returned 1×"],
+    [mark, 3, "done · sent back 1×"],
+    [Object.assign({}, mark, { sent: 0, wait: 999 }), 0, "done · 25m · returned 1×"],
+    [Object.assign({}, mark, { state: "todo", time: null, wait: null, sent: 0, words: "2 of 5 done" }), 0, "to do · 2 of 5 done"],
+    [Object.assign({}, NONE), 0, ""],
+  ];
+  if (typeof W.markText !== "function" || typeof W.markParts !== "function") {
+    fail("watch.js sets no YggWatch.markText and markParts");
+    return;
+  }
+  for (const [m, drop, text] of cases) want("markText", JSON.stringify(m) + " with drop " + drop, W.markText(m, drop), text);
+  want("markParts", "of a mark", JSON.stringify(W.markParts(mark)),
+    JSON.stringify({ head: "done · sent back 1×", time: "25m", wait: "12m waiting for a person", words: "returned 1×" }));
 }
 
 // idle is a copy of a view with no task doing: the one that was is to do again.
@@ -480,14 +569,16 @@ if (mode === "marks") {
     if (view.tasks.some((t) => t.status === "doing")) {
       const quiet = idle(view);
       const layout = YggLayout.layout(map);
-      const got = W.marks(quiet, layout, "", now);
-      const want = expectedMarks(quiet, layout, "", now);
+      const got = W.marks(quiet, layout, "", now, layout);
+      const want = expectedMarks(quiet, layout, "", now, layout);
       for (const [id, w] of want) want2(name + " idle: the mark of " + id, got.get(id) || {}, w);
       printed.push("marks " + name + " open idle " + JSON.stringify(Object.fromEntries(got)));
     }
   }
   if (laid === 0) fail("no run gives a map: marks was checked on nothing");
   checkOrder();
+  checkPassedLoop();
+  checkWords();
 } else if (mode === "refresh") {
   checkRefresh();
 } else {
