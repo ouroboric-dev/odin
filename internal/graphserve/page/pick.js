@@ -2,11 +2,22 @@
 // (ygg.graph-view/v1), and the words the page says of it. It draws nothing and knows nothing of the browser; the
 // page draws from what it gives. It is loaded after layout.js, whose key of a reviewer it uses.
 //
-//   YggPick.index(view)                   ->  a Map from an id that can be picked to { key, node, loop }
+//   YggPick.index(view)                   ->  a Map from an id that can be picked to { key, node, loop, frame }
 //   YggPick.order(boxes, index)           ->  the boxes of a layout in the view's order
-//   YggPick.about(box, found, view, realms)  ->  { look, name or word, note, says }
+//   YggPick.about(box, found, view, realms)  ->  { look, name or word, note, says }, and holds or closes, as below
 //   YggPick.checksOf(loop, view, realms)  ->  { names, realm }
 //   YggPick.checksWords(checks), YggPick.attemptsWords(loop), YggPick.given(node, key)
+//   YggPick.arrowLook(arrow)              ->  "line", "line back" or "line implied": the look of an arrow of the layout
+//   YggPick.arrowWords(arrow, index)      ->  the words on an arrow of the layout
+//   YggPick.head(found, store)            ->  { id, kind, lines, about }
+//   YggPick.rows(found, view, store)      ->  the rows of the fields, each a row as below
+//   YggPick.realmNotice(view, store)      ->  null, or { realm, loops, words }, as below
+//   YggPick.realmWords(store)             ->  { line, empty }, as below
+//   YggPick.legend(store)                 ->  the entries of the legend, each { look, name, about }, as below
+//   YggPick.frames(view)                  ->  the ids of the top-level frames, which open and close
+//   YggPick.holds(node)                   ->  the words of what a frame holds, for its box when it is closed
+//   YggPick.closedIn(view, before, closed)  ->  the ids of the frames a view is drawn closed with
+//   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
 //
 // The index
 //
@@ -20,33 +31,135 @@
 //   inner boxes and its reviewers, then what a foreach or a fanout holds. It follows what the layout draws:
 //   reviewers of a node that is no loop, and a body of a node that is no foreach or fanout, are not in it.
 // - An id that is there twice finds the first.
+// - frame is the id of the top-level frame that holds what the id picks, or "" when none does: the page opens that
+//   frame before it picks. See "Two levels" below.
 //
 // realms are the realms of the store document (ygg.graph-store/v1), each { name, version, checks }.
+//
+// The fields
+//
+// found is what the index gives for a pick, and store is the store, or null when the page has none. head is the
+// first line of the fields: the key of what is picked, its kind, its lines in the file, and in about the sentence of
+// the kind. rows are the keys under it: one row for each key the file writes, in the file's order, then one for each
+// key the contract gives and the file does not write. Every word and every choice of the fields is made here; the
+// page draws the rows as they are. A row:
+//
+//   key      the key as the file writes it; "" for a row that is an entry or a note, not a key
+//   value    what the file or factory.yaml holds: for a key, the value as JSON; "" for a row that has a note
+//   note     the page's own words in the place of a value, where the file holds none to show; else "". A row has
+//            a value or a note, never both. The page draws a value in the mono font and a note in the interface's
+//   about    the sentence that explains the row, from the words of the store (store.about); "" when it has none
+//   implied  true for a key the contract gives and the file does not write
+//   rows     the rows under this one
+//   opens    for a row that opens a prompt, what to ask the server for: { node } or { node, realm }; else null
+//   picks    for a row that picks a node, the id to pick; else empty
+//   says     the name of the row's button for a screen reader, when it opens or picks; else empty
+//   label    what the page calls the prompt that the row opens, over its text; else empty
+//
+// - role has under it what factory.yaml gives the role (the store's roles): agent, model, then reasoning, images and
+//   inactivity where they are set. A role with an empty model, as a scripted role has, has the note "no model" for
+//   it. A role the store lacks has one row whose note says so.
+// - input has under it a row for each entry. An entry that names a node picks it, and about says the node's output,
+//   which for a fanout is what it assembles, with the sentence of that contract. An entry that is a built-in source
+//   has the source's sentence.
+// - output has the sentence of its contract, and the key's own when the store has none for the contract.
+// - prompt opens the prompt of what is picked, by its key. A loop with realm: leaf and no prompt of its own has a row
+//   for it among the keys the contract gives. The file holds no prompt for it, so the row has a note and no value:
+//   it opens the implementer prompt of the realm the view was checked with, the one picked in the realm preview,
+//   and with no such realm it opens nothing and its note says why.
+// - A store with no words, and no store, give the same rows with every about empty.
+//
+// The realm preview
+//
+// realmNotice is what the page says under the top bar when a realm is picked: null with none (the view's verdict
+// names no realm), else { realm, loops, words }. realm is the realm's name. words is the notice's sentence: what the
+// realm changes in this graph. loops is each loop of the view with realm: leaf, at any depth and in the view's order,
+// as { id, checks, says, words }: checks are the names the store's realm of that name gives, in order (none for a realm
+// the store lacks), says is the name of the loop's button for a screen reader, and words is the number of the checks
+// and their names, or "no checks". realmWords is what the page says of the picker, under it: line says what the preview is
+// for, and empty says why the picker holds no realm, or is "" when it holds one (and with no store).
+//
+// The legend
+//
+// legend is the list of the legend's entries, in order, each { look, name, about }: look is what the page draws the
+// sample with, name is the word a person reads, about is one sentence. look is a look about gives a box ("box agent",
+// "box step", "gate", "frame", "frame dashed"), "closed" for the box of a closed frame, "line", "line back" or "line
+// implied" for an arrow, and "picked" for the mark of what is picked. A kind that has a sentence in the store has an entry named by it, with the store's
+// sentence whole; a look that several kinds share (the two dashed frames, the agent's box of an agent and a
+// reviewer) has an entry for each. The kinds of the step's look share one entry, "step", whose kinds lists them, worked
+// out with about, and whose sentence is the page's, about the map only. The sentence of a node kind is the store's,
+// "" with no words; the sentences of the lines and of the mark are the page's. A test asks that every look and every
+// kind of arrow has an entry, and that every kind of the store is reachable. The look "closed" is the box of a
+// closed frame: its sentence is the page's.
+//
+// The arrows
+//
+// arrowLook is the look the page draws an arrow of the layout with: "line implied" for one the contract implies and
+// no line of the file writes, "line back" for a way back (back_to, reruns), "line" for every other. arrowWords is
+// what the arrow says: its kind in words, with " (implied)" after it for an implied one, and on the arrow from a
+// loop's reviewers back to its implementer the attempts of the loop, which the index gives (index is what
+// YggPick.index gave for the view). The page decides neither: it draws what these give, and the legend has an entry
+// for every look arrowLook gives. One more look of a line is one more case here and one more entry of the legend,
+// and the test of the legend fails until both are there.
+//
+// Two levels
+//
+// A top-level frame is a loop, a foreach or a fanout of the view's first list: frames gives their ids, in the view's
+// order. The page draws each open or closed (YggLayout.layout(view, closed)), and what it decides of them is decided
+// here.
+//
+// - What a frame holds, for the index: everything in the body of a top-level foreach or fanout, at every depth,
+//   with the inner boxes and the reviewers of a loop in it, and the reviewers of a top-level loop. The three inner
+//   boxes of a top-level loop pick the loop itself, whose box is there when it is closed: no frame holds them.
+// - about of the box of a closed frame (box.closed) gives the look of the frame with "closed" in place of "frame", so
+//   a closed foreach is dashed as an open one is; its id as name; the note of the open frame, which is its kind;
+//   holds, the words of holds(node); and says, the open frame's name, then ", closed, holds " and those words.
+// - about of an open frame of the top level also gives closes: the name of the button that closes it. No other box
+//   has it.
+// - closedIn says which frames a view is drawn closed with. A pack opens with every top-level frame closed (before
+//   is null). A view of the pack that was on screen, with another realm or read again, keeps what was open: before
+//   is the view that was on screen and closed the ids that were closed in it, and the frames that were closed, or
+//   were not there, are closed.
 (function () {
   "use strict";
 
   const INNER = ["#implementer", "#checks", "#reviewers"];
+  const FRAMES = ["loop", "foreach", "fanout"];
 
+  // index walks the view: frame is the top-level frame the nodes of a list are in, "" for the view's first list.
   function index(view) {
     const found = new Map();
-    function add(id, key, node, loop) {
-      if (!found.has(id)) found.set(id, { key: key, node: node, loop: loop });
+    function add(id, key, node, loop, frame) {
+      if (!found.has(id)) found.set(id, { key: key, node: node, loop: loop, frame: frame });
     }
-    function walk(nodes) {
+    function walk(nodes, frame) {
       for (const node of nodes || []) {
-        add(node.id, node.id, node, null);
+        add(node.id, node.id, node, null, frame);
         if (node.kind === "loop") {
-          for (const part of INNER) add(node.id + part, node.id, node, null);
+          for (const part of INNER) add(node.id + part, node.id, node, null, frame);
           for (const reviewer of node.reviewers || []) {
             const key = globalThis.YggLayout.sessionKey(node.id, reviewer.id);
-            add(key, key, reviewer, node);
+            add(key, key, reviewer, node, frame || node.id);
           }
         }
-        if (node.kind === "foreach" || node.kind === "fanout") walk(node.body);
+        if (node.kind === "foreach" || node.kind === "fanout") walk(node.body, frame || node.id);
       }
     }
-    walk(view.nodes);
+    walk(view.nodes, "");
     return found;
+  }
+
+  // frames gives the ids of the top-level frames, in the view's order: the nodes that open and close.
+  function frames(view) {
+    return (view.nodes || []).filter((node) => FRAMES.includes(node.kind)).map((node) => node.id);
+  }
+
+  // closedIn gives the ids of the frames a view is drawn closed with: every top-level frame, but one that was open
+  // in the view that was on screen. before is that view, or null for a pack that opens; closed are the ids that were
+  // closed in it.
+  function closedIn(view, before, closed) {
+    const open = before ? frames(before).filter((id) => !closed.includes(id)) : [];
+    return frames(view).filter((id) => !open.includes(id));
   }
 
   // order gives the boxes of a layout in the index's order, which the Tab key then follows: the layout puts a
@@ -64,14 +177,72 @@
     return field ? field.value : undefined;
   }
 
-  function counted(n, one) {
-    return n + " " + one + (n === 1 ? "" : "s");
+  function counted(n, one, many) {
+    return n + " " + (n === 1 ? one : many || one + "s");
+  }
+
+  // The kinds a closed frame names among the nodes it holds, in this order, each as one and as many: the kinds the
+  // map draws with a shape of their own. They tell where the work is repeated and where a person decides.
+  const HELD = [["foreach", "foreaches"], ["fanout", "fanouts"], ["loop", "loops"], ["gate", "gates"]];
+
+  // holds says what a frame holds, for its box when it is closed.
+  //
+  // - A foreach or a fanout holds the nodes of its body at every depth: those in the body of a foreach or a fanout
+  //   inside it count too. A reviewer of a loop is no node; its loop says it. The words are the number of the nodes,
+  //   "no nodes", "1 node" or "7 nodes". Then, after a colon, the number of each kind of HELD that is among them, in
+  //   that order: "7 nodes: 1 loop, 4 gates". The other kinds are not named, and with none of HELD among the nodes
+  //   there is no colon: "2 nodes".
+  // - A loop holds its implementer, its checks and its reviewers. Every loop has the first two, so the words are the
+  //   number of its reviewers: "no reviewers", "1 reviewer" or "3 reviewers".
+  // - Any other node holds nothing: "".
+  function holds(node) {
+    if (node.kind === "loop") {
+      const reviewers = (node.reviewers || []).length;
+      return reviewers === 0 ? "no reviewers" : counted(reviewers, "reviewer");
+    }
+    if (node.kind !== "foreach" && node.kind !== "fanout") return "";
+    const kinds = new Map();
+    let nodes = 0;
+    (function count(body) {
+      for (const inner of body || []) {
+        nodes++;
+        kinds.set(inner.kind, (kinds.get(inner.kind) || 0) + 1);
+        if (inner.kind === "foreach" || inner.kind === "fanout") count(inner.body);
+      }
+    })(node.body);
+    const named = HELD.filter((kind) => kinds.has(kind[0])).map((kind) => counted(kinds.get(kind[0]), kind[0], kind[1]));
+    return (nodes === 0 ? "no nodes" : counted(nodes, "node")) + (named.length > 0 ? ": " + named.join(", ") : "");
+  }
+
+  // levelWords gives the names of the two buttons that close and open every frame, for a screen reader. Each starts
+  // with the word the button shows.
+  function levelWords() {
+    return { overview: "Overview: close every frame", details: "Details: open every frame" };
   }
 
   // attemptsWords says how often a loop tries, for the arrow from its reviewers back to its implementer.
   function attemptsWords(loop) {
     const attempts = given(loop, "attempts");
     return typeof attempts === "number" ? "up to " + counted(attempts, "attempt") : "findings";
+  }
+
+  // ---- The arrows: see the top of this file.
+
+  const WAYS_BACK = ["back_to", "reruns"];
+  const ARROW_WORDS = { back_to: "back to", reruns: "reruns", reviews: "reviews", over: "over", deviation_from: "deviation from" };
+
+  // arrowLook is the look of an arrow of the layout: a way back is dashed, an implied arrow dotted.
+  function arrowLook(arrow) {
+    if (arrow.implied) return "line implied";
+    return WAYS_BACK.includes(arrow.kind) ? "line back" : "line";
+  }
+
+  // arrowWords says an arrow in words a person reads: its kind, the attempts of a loop on the arrow from its
+  // reviewers back to its implementer, and that the contract implies it when no line of the file gives it. found is
+  // the index of the view: the arrow of the findings ends at the loop's implementer, which picks the loop.
+  function arrowWords(arrow, found) {
+    if (arrow.kind === "findings") return attemptsWords(found.get(arrow.to).node);
+    return (ARROW_WORDS[arrow.kind] || arrow.kind) + (arrow.implied ? " (implied)" : "");
   }
 
   // checksOf says what a loop's checks are: { names, realm }. A loop that names its checks has those. A loop with
@@ -97,8 +268,22 @@
   // about says what a box shows: its look (the classes of page.css), its first line (name, an id of the pack, or
   // word, one of the page's own), the note under or after it, and says, its name for a screen reader and for the
   // pointer, which holds the whole key. found is what the box picks. A reviewer's box shows the id the file gives
-  // the reviewer; says gives its session key and its loop.
+  // the reviewer; says gives its session key and its loop. The box of a closed frame says that it is closed and what
+  // it holds, and an open frame of the top level has the name of the button that closes it: see "Two levels" at the
+  // top of this file.
   function about(box, found, view, realms) {
+    const what = aboutOpen(box, found, view, realms);
+    if (!FRAMES.includes(box.kind)) return what;
+    if (box.closed === true) {
+      const held = holds(found.node);
+      return { look: what.look.replace("frame", "closed"), name: what.name, note: what.note, holds: held, says: what.says + ", closed, holds " + held };
+    }
+    if (box.parent === "") what.closes = "Close the " + box.kind + " " + found.node.id;
+    return what;
+  }
+
+  // aboutOpen is what a box shows when it is no closed frame.
+  function aboutOpen(box, found, view, realms) {
     const node = found.node;
     const role = given(node, "role");
     const roleWords = typeof role === "string" ? "role " + role : "";
@@ -144,13 +329,219 @@
     return { look: "frame dashed", name: node.id, note: words, says: node.kind + " " + node.id + words.slice(node.kind.length) };
   }
 
+  // ---- The fields of a pick: see the top of this file.
+
+  // jsonText writes a value of the file as JSON, with a space after each comma and colon.
+  function jsonText(value) {
+    if (Array.isArray(value)) return "[" + value.map(jsonText).join(", ") + "]";
+    if (value && typeof value === "object") {
+      return "{" + Object.keys(value).map((key) => JSON.stringify(key) + ": " + jsonText(value[key])).join(", ") + "}";
+    }
+    return JSON.stringify(value);
+  }
+
+  // sentence is a sentence of the store's words: part is kinds, fields, sources or contracts. It is "" for a name
+  // the store has no sentence for, for a store with no words, and for no store.
+  function sentence(store, part, name) {
+    const words = store && store.about && store.about[part];
+    return words && typeof words[name] === "string" ? words[name] : "";
+  }
+
+  // row is a row that shows a value and does nothing: the rows that do more start from it.
+  function row(key, value, about, implied) {
+    return { key: key, value: value, note: "", about: about, implied: implied, rows: [], opens: null, picks: "", says: "", label: "" };
+  }
+
+  // noted is a row that has no value of the file to show, and the page's own words in its place.
+  function noted(key, note, about, implied) {
+    const made = row(key, "", about, implied);
+    made.note = note;
+    return made;
+  }
+
+  // head is the first line of the fields: what is picked, its kind and its lines, with the kind's sentence.
+  function head(found, store) {
+    const node = found.node;
+    return {
+      id: found.key,
+      kind: found.loop ? "reviewer of loop " + found.loop.id : node.kind,
+      lines: node.line === node.end_line ? "line " + node.line : "lines " + node.line + " to " + node.end_line,
+      about: sentence(store, "kinds", node.kind),
+    };
+  }
+
+  // roleRows are the rows under role: what factory.yaml gives the role, or one row whose note says it gives none.
+  // A role with an empty model, as a scripted role has, says so in a note: a key with nothing after it says nothing.
+  function roleRows(name, store) {
+    if (!store) return [noted("", "The roles of factory.yaml could not be listed.", "", false)];
+    const role = (store.roles || []).find((r) => r.name === name);
+    if (!role) return [noted("", "factory.yaml defines no role named " + name + ".", "", false)];
+    const settings = ["reasoning", "images", "inactivity"].filter((key) => role[key] !== undefined);
+    return ["agent", "model"].concat(settings).map((key) => {
+      return key === "model" && role.model === "" ? noted(key, "no model", "", false) : row(key, String(role[key]), "", false);
+    });
+  }
+
+  // inputRows are the rows under input, one for each entry: a node, which the row picks, a built-in source, or a
+  // name the store has no sentence for. A node stands for its output, and a fanout's output is what it assembles.
+  function inputRows(entries, nodes, store) {
+    return entries.map((entry) => {
+      const name = String(entry), made = row("", name, sentence(store, "sources", name), false);
+      const found = nodes.get(name);
+      if (!found || found.key !== name || found.loop) return made;
+      made.picks = name;
+      made.says = "Pick the node " + name;
+      made.about = "";
+      const output = given(found.node, "output") || given(found.node, "assemble");
+      if (store && store.about && typeof output === "string") {
+        const said = sentence(store, "contracts", output);
+        made.about = "The output of " + name + ": " + output + "." + (said ? " " + said : "");
+      }
+      return made;
+    });
+  }
+
+  // fieldRow is the row of one key of what is picked.
+  function fieldRow(field, implied, found, nodes, store) {
+    const key = field.key, value = field.value;
+    const made = row(key, jsonText(value), sentence(store, "fields", key), implied);
+    if (key === "role" && typeof value === "string") made.rows = roleRows(value, store);
+    if (key === "input" && Array.isArray(value)) made.rows = inputRows(value, nodes, store);
+    if (key === "output" && typeof value === "string") made.about = sentence(store, "contracts", value) || made.about;
+    if (key === "prompt" && typeof value === "string") {
+      made.opens = { node: found.key };
+      made.says = "Open the prompt " + value;
+      made.label = value;
+    }
+    return made;
+  }
+
+  // leafPrompt is the row for the prompt of a loop with realm: leaf, which the file does not write: the realm of
+  // each task's leaf gives it. realm is the realm the view was checked with, or "". The file holds no value for it:
+  // what the row says is the page's, a note.
+  function leafPrompt(found, realm, store) {
+    const made = noted("prompt", "from the leaf's realm. Pick a realm in the realm preview to open its prompt.", sentence(store, "fields", "realm"), true);
+    if (!realm) return made;
+    made.label = "implementer prompt of the realm " + realm;
+    made.note = "the " + made.label + ", picked in the realm preview";
+    made.says = "Open the " + made.label;
+    made.opens = { node: found.key, realm: realm };
+    return made;
+  }
+
+  // rows are the rows of the fields of a pick: the keys the file writes, then the keys the contract gives, with the
+  // prompt of a loop with realm: leaf first among them.
+  function rows(found, view, store) {
+    const node = found.node, nodes = index(view);
+    const written = (node.fields || []).map((field) => fieldRow(field, false, found, nodes, store));
+    const implied = (node.implied || []).map((field) => fieldRow(field, true, found, nodes, store));
+    if (node.kind === "loop" && given(node, "realm") === "leaf" && given(node, "prompt") === undefined) {
+      implied.unshift(leafPrompt(found, view.verdict && view.verdict.realm ? view.verdict.realm : "", store));
+    }
+    return written.concat(implied);
+  }
+
+  // ---- The realm preview: see the top of this file.
+
+  function realmNotice(view, store) {
+    const realm = view.verdict && view.verdict.realm ? view.verdict.realm : "";
+    if (!realm) return null;
+    const own = ((store && store.realms) || []).find((r) => r.name === realm);
+    const checks = own ? own.checks || [] : [];
+    const loops = [];
+    for (const [id, found] of index(view)) {
+      if (found.key !== id || found.node.kind !== "loop" || given(found.node, "realm") !== "leaf") continue;
+      loops.push({
+        id: id,
+        checks: checks.slice(),
+        says: "Pick the loop " + id + ", which takes its checks from the realm " + realm,
+        words: checks.length > 0 ? counted(checks.length, "check") + ": " + checks.join(", ") : "no checks",
+      });
+    }
+    const words = loops.length > 0
+      ? "The realm " + realm + " is previewed. A loop with realm: leaf takes its checks from it, and the machine part of the verdict is checked against it."
+      : "The realm " + realm + " is previewed. No loop of this graph has realm: leaf, so the preview changes only the machine part of the verdict.";
+    return { realm: realm, loops: loops, words: words };
+  }
+
+  function realmWords(store) {
+    const none = !!store && (store.realms || []).length === 0;
+    return {
+      line: "A loop with realm: leaf takes its checks and its implementer prompt from the realm of each task's leaf. The preview shows the graph with one realm.",
+      empty: none ? "No realm to pick: factory.yaml has no realms section, or the realms folder holds no realm." : "",
+    };
+  }
+
+  // ---- The legend: see the top of this file.
+
+  // The page's own words in the legend: the sentences of the step's box, of a closed frame, of the three lines and
+  // of the mark. They are the page's, since they say how the page draws; the sentence of a node kind is the store's.
+  const STEP = "Boxes of this look are of one of the kinds named here. Pick a box to see what its kind does. The checks of a loop are drawn the same way.";
+  const LINE = "An arrow from one node to another. Its words say what it is: reviews, over, deviation from, or the findings that go back to a loop's implementer.";
+  const BACK = "A dashed arrow: a way back. The work goes back to an earlier node (back to, reruns).";
+  const IMPLIED = "A dotted arrow: the contract gives it, and no line of the file writes it. Its words say \"(implied)\".";
+  const PICKED = "The edge of what is picked: a thick edge in the page's text colour. Its fields are under the map, and its lines are marked in the file.";
+  const CLOSED = "A loop, a foreach or a fanout drawn as one box, with what it holds under its kind. A click opens it and shows its inside. The button with the minus sign on an open frame's caption closes it again.";
+
+  // lookOf is the look about gives a box of a kind: the same decision, run over a stand-in for the node.
+  function lookOf(kind) {
+    return about({ kind: kind }, { key: "", node: { id: "", kind: kind }, loop: null }, { nodes: [] }, []).look;
+  }
+
+  // kindsWith are the kinds of the store's words that are drawn with a look and have no entry of their own, in the
+  // store's order: the kinds an entry of that look names. A kind that has an entry of its own is not among them.
+  function kindsWith(store, look, owned) {
+    const words = (store && store.about && store.about.kinds) || {};
+    return Object.keys(words).filter((kind) => !owned.includes(kind) && lookOf(kind) === look);
+  }
+
+  // legend gives the entries of the legend in order, each { look, name, about, kinds }. look is what the page draws
+  // the sample with: a look about gives a box, closed for a closed frame, or line, line back, line implied, picked.
+  // name is what a person reads.
+  // A kind that has a sentence in the store has an entry named by it, with that sentence and no kinds ([]): the
+  // legend says of a kind only what the store says. The kinds of the step's look have one entry between them: kinds
+  // names them, worked out from about, and about is the page's words about the map alone. With no store or no
+  // words the sentences are "" and kinds is []. One more look of the map is one more entry in this list.
+  function legend(store) {
+    const entry = (look, name, about) => ({ look: look, name: name, about: about, kinds: [] });
+    const kind = (look, name) => entry(look, name, sentence(store, "kinds", name));
+    const owned = ["agent", "reviewer", "gate", "loop", "foreach", "fanout"];
+    const step = entry("box step", "step", STEP);
+    step.kinds = kindsWith(store, "box step", owned);
+    return [
+      kind("box agent", "agent"),
+      kind("box agent", "reviewer"),
+      step,
+      kind("gate", "gate"),
+      kind("frame", "loop"),
+      kind("frame dashed", "foreach"),
+      kind("frame dashed", "fanout"),
+      entry("closed", "closed frame", CLOSED),
+      entry("line", "arrow", LINE),
+      entry("line back", "way back", BACK),
+      entry("line implied", "implied arrow", IMPLIED),
+      entry("picked", "picked", PICKED),
+    ];
+  }
+
   globalThis.YggPick = {
+    legend: legend,
     index: index,
     order: order,
     about: about,
     checksOf: checksOf,
     checksWords: checksWords,
     attemptsWords: attemptsWords,
+    arrowLook: arrowLook,
+    arrowWords: arrowWords,
     given: given,
+    head: head,
+    rows: rows,
+    realmNotice: realmNotice,
+    realmWords: realmWords,
+    frames: frames,
+    holds: holds,
+    closedIn: closedIn,
+    levelWords: levelWords,
   };
 })();

@@ -6,18 +6,31 @@
 // The areas of the page, by id:
 //
 //   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack; #realm
-//                 is the realm preview; #file-toggle opens and closes the file; #mode sets light, dark or system
+//                 is the realm preview; #file-toggle opens and closes the file; #legend-toggle opens and closes the
+//                 legend; #mode sets light, dark or system
+//   #realm-help   what the realm preview is for, in a row of its own under the top bar, so that the bar keeps its
+//                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
+//                 It is the picker's description (aria-describedby)
+//   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
 //   #packs        the list of the store's packs, one button for each in #pack-list
-//   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale
-//   #map          the map of the open pack: drawMap(view) fills it, and it scrolls both ways
-//   #fields       the fields of what is picked: pick(id) fills it
+//   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
+//                 before them, in #levels, #level-overview and #level-details close and open every top-level frame
+//   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
+//   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
+//                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it. While
+//                 it is open the map has its room at the left (setLegend), and what is under it is out of view (mapView)
+//   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives
 //   #verdict      the two parts of the verdict, or the error of a pack that gives no view
-//   #file         the text of the graph file: in #lines, one element for each line, <div class="line" data-line="3">,
-//                 numbered from 1 as a node's line and end_line are
+//   #file         the side panel, with two texts of which it shows one: #show-graph and #show-prompt choose
+//     #graph-text   the text of the graph file: in #lines, one element for each line, <div class="line" data-line="3">,
+//                   numbered from 1 as a node's line and end_line are; the pack's folder in #file-dir
+//     #prompt-text  the text of the prompt opened last, in #prompt-lines, under its name in #prompt-path; a prompt
+//                   the server refuses has the refusal in #prompt-note
 //
 // The state is the one object `state` below. The page reads two documents and writes none: the store
 // (ygg.graph-store/v1), once, and the view of the open pack (ygg.graph-view/v1), again every time a pack is opened or
-// the realm preview changes, so a file changed on disk shows on the next load.
+// the realm preview changes, so a file changed on disk shows on the next load. It also reads the text of a prompt,
+// when a person opens one from the fields.
 //
 // Four rules hold in this file, and page_test.go checks them:
 //
@@ -27,7 +40,8 @@
 //   - The page's policy refuses a style attribute and a handler attribute, and says nothing when it does. So what
 //     shows is set with classes, with the hidden property and with attributes named in quotes, and what listens is
 //     added with addEventListener.
-//   - The key is in the address, so every path is relative: the script asks for 'api/store' and 'api/view?…' only.
+//   - The key is in the address, so every path is relative: the script asks for 'api/store', 'api/view?…' and
+//     'api/prompt?…' only.
 
 'use strict';
 
@@ -38,14 +52,17 @@ var state = {
   pack: '',         // what is open: '@open', a name of the store, or '' for nothing
   realm: '',        // the realm of the preview, or '' for none
   view: null,       // the view document on screen, or null
-  index: new Map(), // what each id of the drawn view picks, { key, node, loop }: see pick.js
+  index: new Map(), // what each id of the drawn view picks, { key, node, loop, frame }: see pick.js
   map: null,        // the map on screen, or null when #map holds words: see buildMap
   picked: '',       // the id of the node or reviewer that is picked on the map, or ''
-  turn: 0           // counts the views asked for, so that an answer that comes late is dropped
+  closed: new Set(), // the ids of the top-level frames of the view that are drawn closed: see "Two levels" below
+  turn: 0,          // counts the views asked for, so that an answer that comes late is dropped
+  asked: 0          // counts the prompts asked for, and the packs opened, for the same reason
 };
 
 var NAMED = '@open';            // the name of the pack the command named by folder
 var MODE_KEY = 'ygg-graph-mode'; // where the mode a person chose is kept
+var LEGEND_KEY = 'ygg-graph-legend'; // where the page keeps that the legend is open (absent when it is closed)
 var NO_STORE = { cache: 'no-store' };
 
 // ---- Small tools
@@ -100,9 +117,9 @@ applyMode(savedMode()); // now, before the page is drawn, so it is never drawn i
 
 // ---- The server
 
-// answer reads what the server said: { status, doc, error }. doc is the document of a 200; error is the text of
-// any other answer, or the page's own words when the server gave none.
-async function answer(asked) {
+// answer reads what the server said: { status, doc, error }. doc is the document of a 200, or with asText its text,
+// which may be empty; error is the text of any other answer, or the page's own words when the server gave none.
+async function answer(asked, asText) {
   var res, doc = null;
   try {
     res = await asked;
@@ -110,11 +127,11 @@ async function answer(asked) {
     return { status: 0, doc: null, error: 'The page could not reach ygg graph. Is the command still running?' };
   }
   try {
-    doc = await res.json();
+    doc = asText && res.status === 200 ? await res.text() : await res.json();
   } catch (e) {
     doc = null;
   }
-  if (res.status === 200 && doc) return { status: 200, doc: doc, error: '' };
+  if (res.status === 200 && (asText ? doc !== null : doc)) return { status: 200, doc: doc, error: '' };
   var text = doc && typeof doc.error === 'string' ? doc.error : 'ygg graph answered ' + res.status + ' and no document.';
   return { status: res.status, doc: null, error: text };
 }
@@ -128,6 +145,14 @@ function askView(pack, realm) {
   return answer(fetch('api/view?' + query, NO_STORE));
 }
 
+// askPrompt asks for the text of the prompt a row of the fields opens: opens is { node } or { node, realm }, as
+// YggPick.rows gives it, and pack is what askView takes.
+function askPrompt(pack, opens) {
+  var query = new URLSearchParams({ pack: pack, node: opens.node });
+  if (opens.realm) query.set('realm', opens.realm);
+  return answer(fetch('api/prompt?' + query, NO_STORE), true);
+}
+
 // ---- The two panels
 
 // showPanel opens or closes a panel, and its toggle says which.
@@ -138,7 +163,64 @@ function showPanel(panel, toggle, open) {
 
 function togglePanel(panel, toggle) { showPanel(panel, toggle, panel.hidden); }
 
-function openFile() { showPanel(byId('file'), byId('file-toggle'), true); }
+// ---- The legend (spec §3.6): a panel over a corner of the map, with a toggle of its own
+
+// savedLegend says whether the page kept the legend open. It starts closed.
+function savedLegend() {
+  try {
+    return localStorage.getItem(LEGEND_KEY) === 'open';
+  } catch (e) {
+    return false; // the browser keeps nothing: the legend starts closed
+  }
+}
+
+// mapView is the part of the map's area a person sees, on the screen: { left, top, right, bottom }. The open legend
+// lies over the area's left side and may be as high as the area, so all of the area to the left of the legend's right
+// edge counts as out of view, whatever the legend's height. What asks whether a box is seen, how far to scroll to
+// one, and how much room the map has, asks this and does not measure #map.
+function mapView() {
+  var area = byId('map'), b = area.getBoundingClientRect(), legend = byId('legend');
+  var covered = legend.hidden ? b.left : legend.getBoundingClientRect().right; // 0 for a legend the stylesheet hides
+  return { left: Math.max(b.left, covered), top: b.top, right: b.left + area.clientWidth, bottom: b.top + area.clientHeight };
+}
+
+// setLegend opens or closes the legend, and its toggle says which. With keep, the page keeps the choice as it keeps
+// the mode.
+//
+// The page says on <main> that the legend is open, and page.css then gives the map the legend's room at its left:
+// the map at its start is clear of the legend, and it scrolls under it. So a legend that opens moves the map aside by
+// that room. One that closes gives the room back, and the map is scrolled back by as much, as far as it goes, so
+// that what a person looks at stays where it is.
+function setLegend(open, keep) {
+  var area = byId('map'), left = area.scrollLeft, was = mapView().left;
+  byId('legend').hidden = !open;
+  byId('legend-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) mainArea().dataset.legend = 'open';
+  else delete mainArea().dataset.legend;
+  if (!open) area.scrollLeft = left - (was - mapView().left);
+  if (!keep) return;
+  try {
+    if (open) localStorage.setItem(LEGEND_KEY, 'open');
+    else localStorage.removeItem(LEGEND_KEY);
+  } catch (e) {
+    // the browser keeps nothing: the choice lasts until the page is loaded again
+  }
+}
+
+// chooseText shows one of the side panel's two texts, the graph file or the prompt opened last, and the two buttons
+// say which.
+function chooseText(prompt) {
+  byId('graph-text').hidden = prompt;
+  byId('prompt-text').hidden = !prompt;
+  byId('show-graph').setAttribute('aria-pressed', prompt ? 'false' : 'true');
+  byId('show-prompt').setAttribute('aria-pressed', prompt ? 'true' : 'false');
+}
+
+// openFile opens the side panel on the graph file.
+function openFile() {
+  chooseText(false);
+  showPanel(byId('file'), byId('file-toggle'), true);
+}
 
 // ---- The list of packs and the realm preview, from the store
 
@@ -195,9 +277,39 @@ function showRealms() {
     option.value = realm.name;
     picker.append(option);
   });
+  var words = YggPick.realmWords(state.store);
+  // A picker with no realm says why instead of what it is for, in the same place: the row under the top bar.
+  byId('realm-line').textContent = words.empty ? '' : words.line;
+  byId('realm-empty').textContent = words.empty;
 }
 
-// ---- The file
+// showNotice writes #realm-notice for the realm of the view: the realm, what it changes, and for each loop that takes
+// its checks from the leaf's realm a button that picks the loop, with the number and the names of the checks. The area
+// stays on the page, so a screen reader hears a change; with no realm it is empty and has no height. The words are
+// YggPick.realmNotice's.
+function showNotice(view) {
+  var area = byId('realm-notice'), notice = YggPick.realmNotice(view, state.store);
+  if (!notice) {
+    area.replaceChildren();
+    return;
+  }
+  var parts = [make('p', '', notice.words)];
+  if (notice.loops.length > 0) {
+    var list = make('ul');
+    notice.loops.forEach(function (loop) {
+      var button = make('button', 'id', loop.id), item = make('li');
+      button.type = 'button';
+      button.setAttribute('aria-label', loop.says);
+      button.addEventListener('click', function () { pickFrom(loop.id); });
+      item.append(button, make('span', 'caption', loop.words));
+      list.append(item);
+    });
+    parts.push(list);
+  }
+  area.replaceChildren.apply(area, parts);
+}
+
+// ---- The side panel's two texts: the graph file and a prompt
 
 // fileLines splits a text at its line breaks, LF or CRLF. A break at the end of the text starts no line.
 function fileLines(text) {
@@ -207,9 +319,8 @@ function fileLines(text) {
   return lines.map(function (line) { return line.endsWith('\r') ? line.slice(0, -1) : line; });
 }
 
-// showFile writes the text of the graph file, one element for each line, and the folder it is in. With no text it
-// says why there is none.
-function showFile(text, dir, why) {
+// lineList gives the lines of a text, one element for each, with its number.
+function lineList(text) {
   var all = document.createDocumentFragment();
   fileLines(text).forEach(function (source, i) {
     var line = make('div', 'line');
@@ -217,9 +328,52 @@ function showFile(text, dir, why) {
     line.append(make('span', 'no', String(i + 1)), make('span', 'src', source));
     all.append(line);
   });
-  byId('lines').replaceChildren(all);
+  return all;
+}
+
+// showFile writes the text of the graph file, one element for each line, and the folder it is in. With no text it
+// says why there is none.
+function showFile(text, dir, why) {
+  byId('lines').replaceChildren(lineList(text));
   byId('file-dir').textContent = dir;
   note(byId('file-note'), text === '' ? why : '');
+}
+
+// showPrompt writes the prompt opened last: its name on its button and over its text, and its lines. For a prompt
+// the server refuses it writes the refusal in place of the lines, as text.
+function showPrompt(label, got) {
+  var button = byId('show-prompt'), place = byId('prompt-note'), refused = got.status !== 200;
+  button.textContent = label;
+  button.hidden = false;
+  byId('prompt-path').textContent = label;
+  byId('prompt-lines').replaceChildren(lineList(refused ? '' : got.doc));
+  place.className = refused ? 'problem' : 'hint';
+  note(place, refused ? 'The prompt could not be opened. ' + got.error : got.doc === '' ? 'The prompt file is empty.' : '');
+}
+
+// forgetPrompt forgets the prompt opened last, and drops the answer to one that is still asked for: the side panel
+// has the graph file alone again.
+function forgetPrompt() {
+  state.asked++;
+  byId('show-prompt').hidden = true;
+  byId('prompt-path').textContent = '';
+  byId('prompt-lines').replaceChildren();
+  note(byId('prompt-note'), '');
+  chooseText(false);
+}
+
+// openPrompt asks for the prompt a row of the fields opens and shows the answer in the side panel, which it opens:
+// the text, or the server's refusal. An answer that comes after a later prompt was asked for, or after a pack was
+// opened, is dropped. While another pack is loading the fields are still of the pack that is being left, and they
+// open no prompt: to open a pack forgets the prompt, and the view that arrives would not forget this one.
+async function openPrompt(row) {
+  if (!state.map || state.map.pack !== state.pack) return;
+  var asked = ++state.asked;
+  var got = await askPrompt(state.pack, row.opens);
+  if (asked !== state.asked) return;
+  showPrompt(row.label, got);
+  chooseText(true);
+  showPanel(byId('file'), byId('file-toggle'), true);
 }
 
 // ---- The verdict (spec §3.4)
@@ -284,8 +438,6 @@ function showVerdict(verdict) {
 // length for: it cuts what is too long for its room, and puts each label where it sits on no box and no other label.
 
 var FRAMES = ['foreach', 'fanout', 'loop'];
-var WAYS_BACK = ['back_to', 'reruns'];
-var ARROW_WORDS = { back_to: 'back to', reruns: 'reruns', reviews: 'reviews', over: 'over', deviation_from: 'deviation from' };
 var NOTHING_TO_DRAW = 'There is nothing to draw: the graph has no node of a kind the map knows.';
 
 // Sizes, in the layout's units. layout.js gives a plain box 176 by 48, a gate 28 by 28, 32 between two boxes of a
@@ -300,6 +452,10 @@ var BESIDE = 6;      // from an upright line to a label beside it
 var HEAD = 8;        // the head of an arrow
 var CORRIDOR = 92;   // between the two neighbours of a gate: the gate's 28 and 32 at each side
 var HIT = 1000;      // what a label on a box or on another label costs, against 1 for each line it cuts
+var STACK = 4;       // how far the box behind a closed frame shows, under it and at its right
+var SIGN = 12;       // the square with the plus or the minus of a frame that opens or closes
+var SIGN_GAP = 6;    // from that square to the frame's id
+var CLOSER = 24;     // the square that takes the press of the button that closes a frame: the caption's height
 var MAP_PAD = 16;    // the padding of #map (page.css)
 var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
 var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
@@ -349,26 +505,39 @@ function realms() { return (state.store && state.store.realms) || []; }
 
 // ---- The boxes
 
-// drawNode draws one box as a button of the map: a click, Enter or Space picks what it stands for, by the box's id.
-function drawNode(map, box, what) {
-  var group = draw('g', 'node ' + what.look), title = draw('title');
-  title.textContent = what.says;
+// control gives a <g> that is a button of the map, with its name for a screen reader and for the pointer.
+function control(className, says) {
+  var group = draw('g', className), title = draw('title');
+  title.textContent = says;
   group.setAttribute('tabindex', '0');
   group.setAttribute('role', 'button');
-  group.setAttribute('aria-label', what.says);
+  group.setAttribute('aria-label', says);
   group.append(title);
-  if (box.kind === 'gate') drawGate(map, group, box, what);
-  else if (FRAMES.includes(box.kind)) drawFrame(map, group, box, what);
-  else drawPlain(map, group, box, what);
+  return group;
+}
+
+// onPress makes a click, Enter and Space on a button of the map do one thing.
+function onPress(group, act) {
   group.addEventListener('click', function (event) {
     event.stopPropagation(); // a click that reaches #map is a click on the ground, which picks nothing
-    pick(box.id);
+    act();
   });
   group.addEventListener('keydown', function (event) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    pick(box.id);
+    act();
   });
+}
+
+// drawNode draws one box as a button of the map: a click, Enter or Space picks what it stands for, by the box's id,
+// and opens a frame that is closed.
+function drawNode(map, box, what) {
+  var group = control('node ' + what.look, what.says);
+  if (box.closed) drawClosed(map, group, box, what);
+  else if (box.kind === 'gate') drawGate(map, group, box, what);
+  else if (FRAMES.includes(box.kind)) drawFrame(map, group, box, what);
+  else drawPlain(map, group, box, what);
+  onPress(group, function () { press(box); });
   return group;
 }
 
@@ -401,16 +570,66 @@ function drawGate(map, group, box, what) {
 }
 
 // drawFrame draws a loop, a foreach or a fanout: its edge, and its id and kind in the caption over its padding. All
-// of its area is the frame's to click, where no box of its own lies over it.
+// of its area is the frame's to click, where no box of its own lies over it. A frame that closes (what.closes) leaves
+// room at the start of its caption for the button that closes it, which drawCloser draws.
 function drawFrame(map, group, box, what) {
-  var caption = draw('text'), room = box.w - 2 * FRAME_PAD;
+  var caption = draw('text'), start = what.closes ? SIGN + SIGN_GAP : 0, room = box.w - 2 * FRAME_PAD - start;
   var name = line(map, 'tspan', 'name', what.name, room);
   var note = line(map, 'tspan', 'note', what.note, room, name);
   note.el.setAttribute('dx', '8');
-  caption.setAttribute('x', box.x + FRAME_PAD);
+  caption.setAttribute('x', box.x + FRAME_PAD + start);
   caption.setAttribute('y', box.y + 17);
   caption.append(name.el, note.el);
   group.append(rect('shape', box, 6), caption);
+}
+
+// stacked draws a box as two, one behind the other and a little down and to the right: the look of a closed frame,
+// which says that there is more inside. Both lie in r. The legend draws its sample with it too.
+function stacked(group, r, corner) {
+  var back = { x: r.x + STACK, y: r.y + STACK, w: r.w - STACK, h: r.h - STACK };
+  var front = { x: r.x, y: r.y, w: r.w - STACK, h: r.h - STACK };
+  group.append(rect('ground', back, corner), rect('shape back', back, corner), rect('ground', front, corner), rect('shape', front, corner));
+}
+
+// foldSign draws the sign of a frame that opens or closes, its top left corner at x, y: a small square with a plus
+// when a press opens the frame, and with a minus when it closes it.
+function foldSign(group, x, y, plus) {
+  var edge = rect('fold', { x: x, y: y, w: SIGN, h: SIGN }, 2), bar = draw('path', 'fold'), mid = SIGN / 2;
+  var across = 'M' + (x + 3) + ',' + (y + mid) + ' H' + (x + SIGN - 3);
+  bar.setAttribute('d', plus ? across + ' M' + (x + mid) + ',' + (y + 3) + ' V' + (y + SIGN - 3) : across);
+  group.append(edge, bar);
+}
+
+// drawClosed draws a closed frame, a box of 176 by 64: two boxes, one behind the other, the sign that a press opens
+// it, its id, and under it its kind and what it holds. As a button it says that it is not open.
+function drawClosed(map, group, box, what) {
+  var room = box.w - STACK - 2 * INSET;
+  var name = line(map, 'text', 'name', what.name, room - SIGN - SIGN_GAP);
+  var note = line(map, 'text', 'note', what.note, room), holds = line(map, 'text', 'note', what.holds, room);
+  group.setAttribute('aria-expanded', 'false');
+  stacked(group, box, 6);
+  foldSign(group, box.x + INSET, box.y + 9, true);
+  group.append(at(name, box.x + INSET + SIGN + SIGN_GAP, box.y + 20), at(note, box.x + INSET, box.y + 37),
+    at(holds, box.x + INSET, box.y + 53));
+}
+
+// closerBox is the square that takes the press of the button that closes a frame: at the start of the caption.
+function closerBox(box) {
+  return { x: box.x + FRAME_PAD - (CLOSER - SIGN) / 2, y: box.y, w: CLOSER, h: CLOSER };
+}
+
+// drawCloser draws the button that closes an open frame of the top level, on its caption: the sign with a minus, in
+// the square that takes its press. It is a button of the map as a box is, with a name from pick.js, and it says that
+// what it closes is open. It comes after its frame in the drawing, so in the order of the Tab key too: the frame, the
+// button that closes it, then what the frame holds.
+function drawCloser(box, what) {
+  var group = control('closer', what.closes), hit = draw('rect', 'hit');
+  setBox(hit, closerBox(box));
+  group.setAttribute('aria-expanded', 'true');
+  group.append(hit);
+  foldSign(group, box.x + FRAME_PAD, box.y + (CLOSER - SIGN) / 2, false);
+  onPress(group, function () { closeFrame(box.id); });
+  return group;
 }
 
 // ---- The arrows
@@ -433,18 +652,20 @@ function arrowHead() {
   return defs;
 }
 
-// arrowWords says an arrow in words a person reads: its kind, the attempts of a loop on the arrow from its reviewers
-// back to its implementer, and that the contract implies it when no line of the file gives it.
-function arrowWords(arrow) {
-  if (arrow.kind === 'findings') return YggPick.attemptsWords(state.index.get(arrow.to).node);
-  return (ARROW_WORDS[arrow.kind] || arrow.kind) + (arrow.implied ? ' (implied)' : '');
+// lineOf draws the line of a look of an arrow, "line", "line back" or "line implied": a <polyline> with the classes
+// page.css draws that look with, arrow, arrow back or arrow implied. The map's arrows and the legend's samples are
+// both drawn with it.
+function lineOf(look) {
+  return draw('polyline', look.replace('line', 'arrow'));
 }
 
-// drawArrow draws an arrow through its points: a way back is dashed, an implied one dotted. Its words go on a
-// ground of their own, in the layer over the boxes, where placeLabels puts them.
+// drawArrow draws an arrow through its points, with the look and the words pick.js gives it: a way back is dashed,
+// an implied one dotted. The page decides neither, so the test of the legend holds what the map draws. The words go
+// on a ground of their own, in the layer over the boxes, where placeLabels puts them.
 function drawArrow(map, arrow, arrows, labels) {
-  var path = draw('polyline', 'arrow' + (arrow.implied ? ' implied' : WAYS_BACK.includes(arrow.kind) ? ' back' : ''));
-  var label = draw('g'), ground = draw('rect', 'ground'), words = line(map, 'text', 'note', arrowWords(arrow), Infinity);
+  var path = lineOf(YggPick.arrowLook(arrow));
+  var label = draw('g'), ground = draw('rect', 'ground');
+  var words = line(map, 'text', 'note', YggPick.arrowWords(arrow, state.index), Infinity);
   path.setAttribute('points', arrow.points.map(function (p) { return p.x + ',' + p.y; }).join(' '));
   path.setAttribute('marker-end', 'url(#arrow-head)');
   arrows.append(path);
@@ -452,6 +673,66 @@ function drawArrow(map, arrow, arrows, labels) {
   labels.append(label);
   map.labels.push({ ground: ground, line: words, arrow: arrow, pad: LABEL_PAD, narrow: 0,
     spots: function (w) { return arrowSpots(arrow, w); } });
+}
+
+// ---- The legend's samples
+//
+// A sample is a small <svg> drawn with the classes the map draws its look with, so that the rules of page.css that
+// style the map style it: a change of a look of the map changes the sample. It is for the eye only: the name and the
+// sentence next to it carry the meaning, so a screen reader skips it.
+
+var SAMPLE_W = 56; // the room of a sample
+var SAMPLE_H = 28;
+
+// sampleOf draws the sample of a look: a look YggPick.about gives a box, "closed" for a closed frame, "line", "line
+// back" or "line implied" for an arrow, or "picked".
+function sampleOf(look) {
+  var svg = draw('svg', 'sample'), shape;
+  svg.setAttribute('width', SAMPLE_W);
+  svg.setAttribute('height', SAMPLE_H);
+  svg.setAttribute('viewBox', '0 0 ' + SAMPLE_W + ' ' + SAMPLE_H);
+  svg.setAttribute('aria-hidden', 'true');
+  if (look.indexOf('line') === 0) {
+    var path = lineOf(look), head = draw('path', 'head');
+    var end = SAMPLE_W - 2, mid = SAMPLE_H / 2;
+    path.setAttribute('points', [2, mid, end - HEAD, mid].join(','));
+    head.setAttribute('d', 'M' + (end - HEAD) + ',' + (mid - 3.5) + ' L' + end + ',' + mid + ' L' + (end - HEAD) + ',' + (mid + 3.5) + ' Z');
+    svg.append(path, head);
+    return svg;
+  }
+  var group = draw('g', 'node ' + look);
+  svg.append(group);
+  if (look === 'closed') {
+    stacked(group, { x: 2, y: 2, w: SAMPLE_W - 4, h: SAMPLE_H - 4 }, 6);
+    foldSign(group, 8, 6, true);
+    return svg;
+  }
+  if (look === 'gate') {
+    shape = draw('polygon', 'shape');
+    var cx = SAMPLE_W / 2, cy = SAMPLE_H / 2, half = SAMPLE_H / 2 - 2;
+    shape.setAttribute('points', [cx, cy - half, cx + half, cy, cx, cy + half, cx - half, cy].join(' '));
+  } else if (look.indexOf('frame') === 0) {
+    shape = rect('shape', { x: 2, y: 2, w: SAMPLE_W - 4, h: SAMPLE_H - 4 }, 6);
+  } else {
+    shape = rect('shape', { x: 2, y: 5, w: SAMPLE_W - 4, h: SAMPLE_H - 10 }, 4);
+  }
+  group.append(shape);
+  return svg;
+}
+
+// showLegend fills the legend from the entries YggPick.legend gives: for each, the sample and the name, and under
+// them the sentence, when there is one.
+function showLegend(store) {
+  var list = byId('legend-list');
+  list.replaceChildren();
+  YggPick.legend(store).forEach(function (entry) {
+    var item = make('div', 'entry'), term = make('dt'), name = make('span', 'entry-name', entry.name);
+    term.append(sampleOf(entry.look), name);
+    item.append(term);
+    if (entry.about) item.append(make('dd', 'caption', entry.about));
+    if (entry.kinds.length > 0) item.append(make('dd', 'id', entry.kinds.join(', ')));
+    list.append(item);
+  });
 }
 
 // ---- Where a label goes
@@ -583,16 +864,17 @@ function fitMap(map) {
 
 // ---- The scale
 
-// fitScale is the scale at which the whole map is in its area, and never more than 1.
+// fitScale is the scale at which the whole map is in the part of its area that is seen, and never more than 1.
 function fitScale(map) {
-  var area = byId('map');
-  var w = Math.max(area.clientWidth - 2 * MAP_PAD, 1), h = Math.max(area.clientHeight - 2 * MAP_PAD, 1);
+  var v = mapView();
+  var w = Math.max(v.right - v.left - 2 * MAP_PAD, 1), h = Math.max(v.bottom - v.top - 2 * MAP_PAD, 1);
   return Math.min(1, w / map.bounds.w, h / map.bounds.h);
 }
 
 // setScale sets the size of the drawing: from the scale that shows the map whole, or a quarter if that is less,
 // up to twice its size.
 function setScale(map, scale) {
+  byId('map').querySelectorAll('.room').forEach(function (room) { room.remove(); }); // see roomFor
   map.scale = Math.min(ZOOM_MOST, Math.max(Math.min(ZOOM_LEAST, fitScale(map)), scale));
   map.svg.setAttribute('width', Math.max(Math.floor(map.bounds.w * map.scale), 1));
   map.svg.setAttribute('height', Math.max(Math.floor(map.bounds.h * map.scale), 1));
@@ -603,11 +885,11 @@ function setScale(map, scale) {
 function zoomBy(factor) {
   var map = state.map, area = byId('map');
   if (!map) return;
-  var was = map.scale, next = was * factor;
+  var was = map.scale, next = was * factor, v = mapView(), half = (v.right - v.left) / 2; // of what is seen
   if ((was < 1 && next > 1) || (was > 1 && next < 1)) next = 1;
-  var cx = (area.scrollLeft + area.clientWidth / 2) / was, cy = (area.scrollTop + area.clientHeight / 2) / was;
+  var cx = (area.scrollLeft + half) / was, cy = (area.scrollTop + area.clientHeight / 2) / was;
   setScale(map, next);
-  area.scrollLeft = cx * map.scale - area.clientWidth / 2;
+  area.scrollLeft = cx * map.scale - half;
   area.scrollTop = cy * map.scale - area.clientHeight / 2;
 }
 
@@ -626,21 +908,26 @@ function refit() {
 
 // buildMap makes the drawing of a layout, off the page: { pack, plan, svg, boxes, lines, labels, solid, taken,
 // bounds, scale }. boxes is the Map from the id of a box to its element; solid is what a label may not sit on. The
-// boxes are drawn in the view's order, which the Tab key then follows.
-function buildMap(view, plan) {
-  var map = { pack: state.pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
+// boxes are drawn in the view's order, which the Tab key then follows. An open frame of the top level has, right
+// after it, the button that closes it. pack is the pack the view is of, as it was asked for: the caller gives it, and
+// it is not read from state.pack, which names another pack from the moment a person opens one until its view arrives.
+function buildMap(view, plan, pack) {
+  var map = { pack: pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
     solid: [], taken: [], bounds: null, scale: 1 };
   var arrows = draw('g', 'arrows'), nodes = draw('g'), labels = draw('g', 'labels');
   var full = new Set(plan.boxes.map(function (box) { return box.parent; })); // the boxes that hold a box
-  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || state.pack));
+  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || pack));
   arrows.setAttribute('aria-hidden', 'true'); // the fields of a node say what its arrows say
   labels.setAttribute('aria-hidden', 'true');
   YggPick.order(plan.boxes, state.index).forEach(function (box) {
     if (box.kind === 'reviewers' && full.has(box.id)) return; // its reviewers fill it: there is nothing to draw
-    var group = drawNode(map, box, YggPick.about(box, state.index.get(box.id), view, realms()));
+    var what = YggPick.about(box, state.index.get(box.id), view, realms()), group = drawNode(map, box, what);
     if (!map.boxes.has(box.id)) map.boxes.set(box.id, group);
-    map.solid.push({ x: box.x, y: box.y, w: box.w, h: box.h, frame: FRAMES.includes(box.kind) });
+    map.solid.push({ x: box.x, y: box.y, w: box.w, h: box.h, frame: FRAMES.includes(box.kind) && !box.closed });
     nodes.append(group);
+    if (!what.closes) return;
+    nodes.append(drawCloser(box, what)); // after its frame and before what the frame holds
+    map.solid.push(Object.assign(closerBox(box), { frame: false }));
   });
   plan.arrows.forEach(function (arrow) { drawArrow(map, arrow, arrows, labels); });
   map.svg.append(arrowHead(), arrows, nodes, labels);
@@ -653,20 +940,22 @@ function stopMap() {
   byId('map-tools').hidden = true;
 }
 
-// drawMap draws the map of a view in #map, from YggLayout.layout(view). A new map starts at its own size, at its top
-// left, and is never fitted by itself; the map of the pack that was on screen keeps its scale and its place.
-function drawMap(view) {
-  var area = byId('map'), old = state.map && state.map.pack === state.pack ? state.map : null;
+// drawMap draws the map of a view in #map, from YggLayout.layout(view, closed), with the frames of state.closed drawn
+// closed. pack is the pack the view is of. A new map starts at its own size, at its top left, and is never fitted by
+// itself; the map of the pack that was on screen keeps its scale and its place.
+function drawMap(view, pack) {
+  var area = byId('map'), old = state.map && state.map.pack === pack ? state.map : null;
   var kept = old ? { scale: old.scale, left: area.scrollLeft, top: area.scrollTop } : null;
-  var plan = YggLayout.layout(view);
+  var plan = YggLayout.layout(view, Array.from(state.closed));
   stopMap();
   state.index = YggPick.index(view);
   if (plan.boxes.length === 0) {
     area.replaceChildren(make('p', 'hint', NOTHING_TO_DRAW));
     return;
   }
-  var map = buildMap(view, plan);
+  var map = buildMap(view, plan, pack);
   byId('map-tools').hidden = false;
+  byId('levels').hidden = YggPick.frames(view).length === 0; // with no frame to open or close, the two do nothing
   area.replaceChildren(map.svg);
   fitMap(map);
   // A new view starts at its own size, at its start, where its words can be read; Fit is one press away. A view of
@@ -678,38 +967,44 @@ function drawMap(view) {
 }
 
 // ---- What is picked
+//
+// pick.js says what the fields hold: YggPick.head gives their first line, and YggPick.rows a row for each key, with
+// its sentence, the rows under it and what its button does. This file draws the rows and holds no word of a key.
 
-// jsonText writes a value of the file as JSON, with a space after each comma and colon.
-function jsonText(value) {
-  if (Array.isArray(value)) return '[' + value.map(jsonText).join(', ') + ']';
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value).map(function (key) { return JSON.stringify(key) + ': ' + jsonText(value[key]); }).join(', ') + '}';
-  }
-  return JSON.stringify(value);
+// drawValue draws what a row shows: its value, which is the file's and is drawn in the mono font, or its note, which
+// is the page's own words and is drawn as a remark in the interface font (spec §3.7). Either is text, or a button for
+// a row that opens a prompt or picks a node. The row gives the button's name for a screen reader.
+function drawValue(row) {
+  var words = row.note || row.value;
+  if (!row.opens && !row.picks) return make('span', row.note ? 'remark caption' : 'value', words);
+  var button = make('button', row.note ? 'remark' : 'value', words);
+  button.type = 'button';
+  button.setAttribute('aria-label', row.says);
+  button.addEventListener('click', function () {
+    if (row.opens) openPrompt(row);
+    else pickFrom(row.picks);
+  });
+  return button;
 }
 
-// roleWords says the agent and the model factory.yaml gives a role.
-function roleWords(name) {
-  if (!state.store) return 'The roles of factory.yaml could not be listed.';
-  var role = state.store.roles.find(function (r) { return r.name === name; });
-  if (!role) return 'factory.yaml defines no role named ' + name + '.';
-  return 'agent ' + role.agent + (role.model ? ', model ' + role.model : ', no model');
-}
-
-// pairs lists fields: each key, and its value as JSON. A role has its agent and model beside it.
-function pairs(fields) {
-  var list = make('dl', 'pairs');
-  fields.forEach(function (field) {
-    var value = make('dd');
-    value.append(make('span', 'value', jsonText(field.value)));
-    if (field.key === 'role' && typeof field.value === 'string') value.append(make('span', 'caption', roleWords(field.value)));
-    list.append(make('dt', 'caption', field.key), value);
+// drawRows draws rows as a list: for each its key, its value or its note, under them its sentence, and under that its
+// own rows.
+function drawRows(rows) {
+  var list = make('ul', 'rows');
+  rows.forEach(function (row) {
+    var item = make('li', 'row'), said = make('div', 'said');
+    if (row.value !== '' || row.note !== '') said.append(drawValue(row));
+    if (row.about) said.append(make('p', 'caption', row.about));
+    if (row.rows.length > 0) said.append(drawRows(row.rows));
+    item.append(make('span', 'key caption', row.key), said);
+    list.append(item);
   });
   return list;
 }
 
-// showFields writes #fields: the id, the kind and the lines of what is picked, its fields in the file's order, then
-// what the contract implies, and for a loop its checks. With nothing picked it says so.
+// showFields writes #fields: the id, the kind and the lines of what is picked with the kind's sentence, a row for
+// each key the file writes, then the rows of what the contract gives, and for a loop its checks. With nothing picked
+// it says so.
 function showFields(found) {
   var area = byId('fields');
   if (!found) {
@@ -717,16 +1012,15 @@ function showFields(found) {
     area.removeAttribute('tabindex');
     return;
   }
-  var node = found.node, head = make('h2'), parts = [head];
-  var lines = node.line === node.end_line ? 'line ' + node.line : 'lines ' + node.line + ' to ' + node.end_line;
-  head.append(make('span', 'id', found.key), make('span', 'caption', found.loop ? 'reviewer of loop ' + found.loop.id : node.kind),
-    make('span', 'caption', lines));
-  parts.push((node.fields || []).length > 0 ? pairs(node.fields) : make('p', 'hint', 'The file gives it no field.'));
-  if ((node.implied || []).length > 0) {
-    parts.push(make('h3', 'caption', 'Given by the contract, not written in the file'), pairs(node.implied));
-  }
-  if (node.kind === 'loop') {
-    parts.push(make('p', 'caption', 'Checks: ' + YggPick.checksWords(YggPick.checksOf(node, state.view, realms()))));
+  var first = YggPick.head(found, state.store), rows = YggPick.rows(found, state.view, state.store);
+  var written = rows.filter(function (row) { return !row.implied; }), given = rows.filter(function (row) { return row.implied; });
+  var head = make('h2'), parts = [head];
+  head.append(make('span', 'id', first.id), make('span', 'caption', first.kind), make('span', 'caption', first.lines));
+  if (first.about) parts.push(make('p', 'caption', first.about));
+  parts.push(written.length > 0 ? drawRows(written) : make('p', 'hint', 'The file gives it no field.'));
+  if (given.length > 0) parts.push(make('h3', 'caption', 'Given by the contract, not written in the file'), drawRows(given));
+  if (found.node.kind === 'loop') {
+    parts.push(make('p', 'caption', 'Checks: ' + YggPick.checksWords(YggPick.checksOf(found.node, state.view, realms()))));
   }
   area.replaceChildren.apply(area, parts);
   area.tabIndex = 0; // the fields may be longer than their area: the keys scroll what has the focus
@@ -749,38 +1043,148 @@ function mark(id) {
   return found;
 }
 
-// seen says whether any of an element is in the area that scrolls it.
-function seen(el, area) {
-  var a = el.getBoundingClientRect(), b = area.getBoundingClientRect();
-  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+// seen says whether any of a box of the map is in the part of the map's area that is seen: a box that is all under
+// the open legend is not.
+function seen(el) {
+  var a = el.getBoundingClientRect(), v = mapView();
+  return a.left < v.right && v.left < a.right && a.top < v.bottom && v.top < a.bottom;
 }
 
-// bring scrolls an area just far enough to show all of an element, with room around it for its outline. Of an
-// element larger than the area it shows the top left. Nothing glides: the area moves at once.
-function bring(el, area, room) {
-  var a = el.getBoundingClientRect(), b = area.getBoundingClientRect();
-  var left = a.left - room - b.left, right = a.right + room - (b.left + area.clientWidth);
-  var top = a.top - room - b.top, bottom = a.bottom + room - (b.top + area.clientHeight);
+// bring scrolls the map just far enough to show all of a box in the part of its area that is seen, with room around
+// the box for its outline: clear of the open legend. Of a box larger than that part it shows the top left. Nothing
+// glides: the map moves at once.
+function bring(el, room) {
+  var a = el.getBoundingClientRect(), v = mapView(), area = byId('map');
+  var left = a.left - room - v.left, right = a.right + room - v.right;
+  var top = a.top - room - v.top, bottom = a.bottom + room - v.bottom;
   if (left < 0) area.scrollLeft += left;
   else if (right > 0) area.scrollLeft += Math.min(right, left);
   if (top < 0) area.scrollTop += top;
   else if (bottom > 0) area.scrollTop += Math.min(bottom, top);
 }
 
-// reveal scrolls the file, when it is open, to the first line of what is picked, and the map to its box when no
-// part of it is in view. Nothing glides: the page moves at once, as a person who asked for less motion wants.
+// reveal scrolls the graph file, when the side panel is open on it, to the first line of what is picked, and the map
+// to its box when no part of it is in view. A panel that shows a prompt stays on the prompt. Nothing glides: the page
+// moves at once, as a person who asked for less motion wants.
 function reveal() {
   var first = byId('lines').querySelector('.picked'), box = state.map && state.map.boxes.get(state.picked);
-  if (first && !byId('file').hidden) first.scrollIntoView({ block: 'center' });
-  if (box && !seen(box, byId('map'))) bring(box, byId('map'), FOCUS_ROOM);
+  if (first && !byId('file').hidden && !byId('graph-text').hidden) first.scrollIntoView({ block: 'center' });
+  if (box && !seen(box)) bring(box, FOCUS_ROOM);
 }
 
 // pick shows the fields of a node or a reviewer in #fields, outlines its box, and marks its lines in the file. An
 // open file is scrolled to them; a closed one stays closed, and shows them when a person opens it. The id is a
 // node's, a reviewer's session key, or one of the three inner boxes of a loop, which pick the loop. '' picks
-// nothing, and #fields then says so.
+// nothing, and #fields then says so. What a closed frame holds has no box to outline: the frame is opened first.
 function pick(id) {
+  var found = state.index.get(id);
+  if (found && found.frame) openFrame(found.frame);
   if (mark(id)) reveal();
+}
+
+// pickFrom picks a node from its button in the fields, as a click on its box does: the box takes the focus, which
+// the button loses when the fields are written again, and the map moves to show the box whole. The button of the
+// realm notice picks so too.
+function pickFrom(id) {
+  pick(id);
+  var box = state.map && state.map.boxes.get(state.picked);
+  if (!box) return;
+  box.focus({ preventScroll: true });
+  bring(box, FOCUS_ROOM);
+}
+
+// ---- Two levels (spec §3.6): a top-level frame is open or closed
+//
+// state.closed holds the ids of the top-level frames that are drawn closed. pick.js says which frames there are
+// (YggPick.frames), which of them a view starts closed with (YggPick.closedIn), and which frame holds what an id
+// picks (frame, in the index); layout.js draws a closed frame as one box. To open or to close a frame is to draw the
+// map again. The pack on screen keeps its scale and its place (drawMap), and nothing else of the page is written: what
+// is picked, the prompt in the side panel, the legend and the realm preview stay as they are.
+
+var placing = false; // true while the page gives the focus to a box where it is: the map does not move for it
+
+// focusBox gives the focus to the box of an id, where the map is, and gives the box.
+function focusBox(id) {
+  var box = state.map && state.map.boxes.get(id);
+  if (!box) return null;
+  placing = true;
+  box.focus({ preventScroll: true });
+  placing = false;
+  return box;
+}
+
+// edgeOf says where the left edge of a box is on the screen, from the place and the scale of the drawing: null for
+// an id with no box.
+function edgeOf(id) {
+  var map = state.map, box = map && map.plan.boxes.find(function (b) { return b.id === id; });
+  return box ? map.svg.getBoundingClientRect().left + (box.x - map.bounds.x) * map.scale : null;
+}
+
+// roomFor gives the map's area the room to scroll as far as left. A map that a closed frame made shorter may end
+// before that: then an empty drawing of no height goes under the map, as wide as the area must be. The next drawing
+// of the map takes it away, and so does a change of the scale (setScale). The area has the open legend's room at its
+// left already, so the drawing is as wide as the part that is seen asks.
+function roomFor(left) {
+  var area = byId('map'), room = draw('svg', 'room'), v = mapView();
+  if (left <= area.scrollWidth - area.clientWidth) return;
+  room.setAttribute('width', Math.ceil(left) + (v.right - v.left) - MAP_PAD);
+  room.setAttribute('height', '0');
+  room.setAttribute('aria-hidden', 'true');
+  area.append(room);
+}
+
+// redraw draws the view on screen again, with the frames as state.closed has them, and outlines what is picked. With
+// the id of a frame it then moves the map so that the frame's left edge is where it was on the screen. The map is of
+// the pack the map before it was of: while another pack is loading, the view on screen is still the one of the pack
+// that is being left.
+function redraw(frame) {
+  if (!state.map) return;
+  var area = byId('map'), was = frame ? edgeOf(frame) : null;
+  showMap(state.view, state.map.pack);
+  var now = frame ? edgeOf(frame) : null, boxes = state.map ? state.map.boxes : new Map();
+  if (boxes.has(state.picked)) boxes.get(state.picked).classList.add('picked');
+  if (was === null || now === null) return;
+  var left = Math.max(area.scrollLeft + now - was, 0);
+  roomFor(left);
+  area.scrollLeft = left;
+}
+
+// openFrame opens a frame that is closed: the map shows its inside, at the same scale, with the frame's left edge
+// where it was.
+function openFrame(id) {
+  if (state.closed.delete(id)) redraw(id);
+}
+
+// closeFrame closes an open frame, from the button on its caption. What was picked inside it has no box any more, so
+// the frame is picked in its place. The frame's box takes the focus, which the button had, and is brought into view
+// when no part of it is.
+function closeFrame(id) {
+  var picked = state.index.get(state.picked);
+  if (picked && picked.frame === id) mark(id);
+  state.closed.add(id);
+  redraw(id);
+  var box = focusBox(id);
+  if (box && !seen(box)) bring(box, FOCUS_ROOM);
+}
+
+// showLevel closes every top-level frame, which is the overview, or opens every one, which is the details. The scale
+// stays, and the map goes to its start. In the overview a pick inside a frame moves to the frame.
+function showLevel(overview) {
+  var picked = state.index.get(state.picked), area = byId('map');
+  if (!state.map) return;
+  if (overview && picked && picked.frame) mark(picked.frame);
+  state.closed = new Set(overview ? YggPick.frames(state.view) : []);
+  redraw('');
+  area.scrollLeft = 0;
+  area.scrollTop = 0;
+}
+
+// press is a click, Enter or Space on a box: it picks what the box stands for. A closed frame is opened first, and
+// its box, drawn again around its inside, keeps the focus.
+function press(box) {
+  if (box.closed) openFrame(box.id);
+  pick(box.id);
+  if (box.closed) focusBox(box.id);
 }
 
 // noMap says in #map why there is no map, and hides the fields. The stylesheet then gives the verdict the room.
@@ -793,9 +1197,23 @@ function noMap(why) {
 
 // ---- What the page shows: a view, a pack that gives none, or no pack
 
+// showMap draws the map of a view of a pack. A fault in the drawing is the page's own, not the document's: #map says
+// so, and the verdict and the file stay.
+function showMap(view, pack) {
+  try {
+    drawMap(view, pack);
+  } catch (e) {
+    stopMap();
+    byId('map').replaceChildren(make('p', 'problem', 'The map could not be drawn. ' + (e && e.message ? e.message : e)));
+  }
+}
+
 function showView(view) {
-  // The pack that was on screen, loaded again or with another realm, keeps what was picked, if that is still there.
-  var again = state.map && state.map.pack === state.pack ? state.picked : '';
+  // The pack that was on screen, loaded again or with another realm, keeps what was picked, if that is still there,
+  // and the frames that were open. Another pack starts with every top-level frame closed.
+  var before = state.map && state.map.pack === state.pack ? state.view : null;
+  var again = before ? state.picked : '';
+  state.closed = new Set(YggPick.closedIn(view, before, Array.from(state.closed)));
   state.view = view;
   if (state.pack === NAMED) state.named = view.pack;
   // A pack whose pack.yaml does not load has no name of its own: the bar then shows the name it was opened by.
@@ -803,6 +1221,7 @@ function showView(view) {
   byId('pack-version').textContent = view.pack.version;
   showFile(view.text, view.pack.dir, 'The pack has no graph file to show.');
   showVerdict(view.verdict);
+  showNotice(view);
   pick('');
   if (!view.verdict.contract.ok) {
     noMap('There is no map: the contract refuses this graph. The file and the refusal say why.');
@@ -811,13 +1230,7 @@ function showView(view) {
   }
   byId('fields').hidden = false;
   delete mainArea().dataset.map;
-  // A fault in the drawing is the page's own, not the document's: #map says so, and the verdict and the file stay.
-  try {
-    drawMap(view);
-  } catch (e) {
-    stopMap();
-    byId('map').replaceChildren(make('p', 'problem', 'The map could not be drawn. ' + (e && e.message ? e.message : e)));
-  }
+  showMap(view, state.pack); // the one place that draws for the pack that was asked for
   if (state.map && again) pick(again);
 }
 
@@ -825,6 +1238,7 @@ function showView(view) {
 function showError(text) {
   var named = state.pack && state.pack !== NAMED;
   state.view = null;
+  byId('realm-notice').replaceChildren();
   byId('pack-name').textContent = named ? state.pack : '';
   byId('pack-version').textContent = '';
   showFile('', '', 'There is no file to show: this pack gives no view.');
@@ -835,6 +1249,7 @@ function showError(text) {
 
 function showNoPack() {
   state.view = null;
+  byId('realm-notice').replaceChildren();
   byId('pack-name').textContent = '';
   byId('pack-version').textContent = '';
   showFile('', '', 'No pack is open.');
@@ -873,8 +1288,10 @@ async function load() {
   showAnswer(got);
 }
 
+// openPack opens a pack by its name. The prompt opened last was of the pack before: it is forgotten.
 function openPack(name) {
   state.pack = name;
+  forgetPrompt();
   markOpen();
   return load();
 }
@@ -885,6 +1302,20 @@ function listen() {
     togglePanel(byId('file'), byId('file-toggle'));
     reveal(); // a file that opens shows the lines of what is picked
   });
+  byId('legend-toggle').addEventListener('click', function () { setLegend(byId('legend').hidden, true); });
+  // Escape in the legend closes it and gives the focus back to its toggle. The legend is no dialog: nothing traps the
+  // focus, and the map stays in use. The key stops here, so it does not also clear the pick.
+  byId('legend').addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    setLegend(false, true);
+    byId('legend-toggle').focus();
+  });
+  byId('show-graph').addEventListener('click', function () {
+    chooseText(false);
+    reveal(); // and so does the graph file, when it comes back in place of a prompt
+  });
+  byId('show-prompt').addEventListener('click', function () { chooseText(true); });
   byId('realm').addEventListener('change', function (event) {
     state.realm = event.target.value;
     if (state.pack) load();
@@ -893,10 +1324,13 @@ function listen() {
   byId('zoom-out').addEventListener('click', function () { zoomBy(1 / ZOOM_STEP); });
   byId('zoom-in').addEventListener('click', function () { zoomBy(ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
-  // A box that the keyboard gives the focus is brought into the map's area whole, with its outline.
+  byId('level-overview').addEventListener('click', function () { showLevel(true); });
+  byId('level-details').addEventListener('click', function () { showLevel(false); });
+  // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
+  // button that closes a frame. A box the page itself gave the focus stays where it is.
   byId('map').addEventListener('focusin', function (event) {
-    var box = event.target.closest('.node');
-    if (box && box.matches(':focus-visible')) bring(box, byId('map'), FOCUS_ROOM);
+    var box = event.target.closest('.node, .closer');
+    if (box && !placing && box.matches(':focus-visible')) bring(box, FOCUS_ROOM);
   });
   // A click on the ground of the map, and Escape in the map, the fields or the verdict, pick nothing.
   byId('map').addEventListener('click', function () { pick(''); });
@@ -923,8 +1357,11 @@ function showStore(store) {
 // then starts on the list of packs. The list is also open when the named pack gives no view, and when the packs
 // could not be listed, since the list is where the page says so.
 async function start() {
+  var levels = YggPick.levelWords();
   listen();
   byId('mode').querySelectorAll('input').forEach(function (input) { input.checked = input.value === savedMode(); });
+  byId('level-overview').setAttribute('aria-label', levels.overview);
+  byId('level-details').setAttribute('aria-label', levels.details);
   var asked = [askStore(), askView(NAMED, '')];
   var store = await asked[0];
   var first = await asked[1];
@@ -937,6 +1374,8 @@ async function start() {
     viewed = showAnswer(first);
   }
   showStore(store);
+  showLegend(state.store);
+  setLegend(savedLegend(), false);
   showPanel(byId('packs'), byId('packs-toggle'), !viewed || !byId('store-error').hidden);
 }
 

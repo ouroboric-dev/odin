@@ -20,14 +20,17 @@
   <button type="button" id="packs-toggle" aria-pressed="false" aria-controls="packs">Packs</button>
   <p class="open"><span class="id" id="pack-name"></span> <span class="version" id="pack-version"></span></p>
   <label class="caption" for="realm">Realm preview</label>
-  <select id="realm"><option value="">None</option></select>
+  <select id="realm" aria-describedby="realm-help"><option value="">None</option></select>
   <button type="button" id="file-toggle" aria-pressed="false" aria-controls="file">File</button>
+  <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
   <div class="mode" id="mode" role="radiogroup" aria-label="Mode">
     <label><input type="radio" name="mode" value="light"><span>Light</span></label>
     <label><input type="radio" name="mode" value="dark"><span>Dark</span></label>
     <label><input type="radio" name="mode" value="system" checked><span>System</span></label>
   </div>
 </header>
+<p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p>
+<div id="realm-notice" role="status" aria-label="Realm preview"></div>
 <div class="work">
   <nav id="packs" aria-label="Graph packs" hidden>
     <h2>Graph packs</h2>
@@ -36,25 +39,47 @@
     <ul id="pack-list"></ul>
   </nav>
   <main>
-    <div class="map-tools" id="map-tools" role="group" aria-label="Zoom of the map" hidden>
-      <span class="caption" id="zoom-scale" aria-live="polite"></span>
-      <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
-      <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
-      <button type="button" id="zoom-fit" aria-label="Fit the map to its area">Fit</button>
+    <div class="map-tools" id="map-tools" role="group" aria-label="Controls of the map" hidden>
+      <div class="levels" id="levels" role="group" aria-label="Levels of the map">
+        <button type="button" id="level-overview">Overview</button>
+        <button type="button" id="level-details">Details</button>
+      </div>
+      <div class="zoom" role="group" aria-label="Zoom of the map">
+        <span class="caption" id="zoom-scale" aria-live="polite"></span>
+        <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+        <button type="button" id="zoom-fit" aria-label="Fit the map to its area">Fit</button>
+      </div>
     </div>
-    <section id="map" aria-label="Map"></section>
+    <div class="map-area">
+      <section id="map" aria-label="Map"></section>
+      <aside id="legend" aria-labelledby="legend-title" tabindex="0" hidden>
+        <h2 id="legend-title">Legend</h2>
+        <dl id="legend-list"></dl>
+      </aside>
+    </div>
     <template id="map-start"><svg class="map-svg" role="group"></svg></template>
     <section id="fields" aria-label="Fields of what is picked" hidden></section>
     <section id="verdict" aria-label="Verdict" aria-live="polite"></section>
   </main>
-  <aside id="file" aria-label="The graph file" hidden>
-    <div class="file-head">
-      <h2>Graph file</h2>
-      <p class="path" id="file-dir"></p>
+  <aside id="file" aria-label="The graph file, or a prompt" hidden>
+    <div class="texts" id="texts" role="group" aria-label="Text to show">
+      <button type="button" id="show-graph" aria-pressed="true">Graph file</button>
+      <button type="button" id="show-prompt" aria-pressed="false" hidden></button>
     </div>
-    <p class="hint" id="file-note" hidden></p>
-    <div class="lines" tabindex="0" role="group" aria-label="Text of the graph file">
-      <div class="code" id="lines"></div>
+    <div class="text" id="graph-text">
+      <p class="path" id="file-dir"></p>
+      <p class="hint" id="file-note" hidden></p>
+      <div class="lines" tabindex="0" role="group" aria-label="Text of the graph file">
+        <div class="code" id="lines"></div>
+      </div>
+    </div>
+    <div class="text" id="prompt-text" hidden>
+      <p class="path" id="prompt-path"></p>
+      <p class="hint" id="prompt-note" hidden></p>
+      <div class="lines" tabindex="0" role="group" aria-label="Text of the prompt">
+        <div class="code wrapped" id="prompt-lines"></div>
+      </div>
     </div>
   </aside>
 </div>

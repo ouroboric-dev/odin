@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -478,5 +480,59 @@ func TestStoreRealmsFolderMissing(t *testing.T) {
 	cfg := &schema.Factory{Realms: &schema.Realms{Dir: filepath.Join(t.TempDir(), "nowhere")}}
 	if _, err := Store(cfg); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Store(a realms.dir that does not exist) = %v, want fs.ErrNotExist", err)
+	}
+}
+
+// The store carries the contract's words, and each role carries what factory.yaml sets for it and nothing else.
+func TestStoreHoldsTheWordsAndTheRoles(t *testing.T) {
+	cfg := storeConfig(t)
+	cfg.Roles = map[string]schema.Role{
+		"plain": {Agent: "claude", Model: "opus"},
+		"full":  {Agent: "opencode", Model: "openrouter/qwen", Reasoning: "medium", Images: true, Inactivity: "10m"},
+		"some":  {Agent: "opencode", Model: "openrouter/qwen", Reasoning: "off"},
+	}
+	s, err := Store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid(t, schema.ContractGraphStore, s)
+	want := []schema.GraphStoreRole{
+		{Name: "full", Agent: "opencode", Model: "openrouter/qwen", Reasoning: "medium", Images: true, Inactivity: "10m"},
+		{Name: "plain", Agent: "claude", Model: "opus"},
+		{Name: "some", Agent: "opencode", Model: "openrouter/qwen", Reasoning: "off"},
+	}
+	if !slices.Equal(s.Roles, want) {
+		t.Errorf("roles = %+v, want %+v", s.Roles, want)
+	}
+	if !reflect.DeepEqual(s.About, schema.About()) {
+		t.Errorf("about = %+v, want what schema.About gives", s.About)
+	}
+	if len(s.About.Kinds) == 0 || len(s.About.Fields) == 0 || len(s.About.Sources) == 0 || len(s.About.Contracts) == 0 {
+		t.Errorf("about has an empty map: %+v", s.About)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct{ Roles []map[string]any }
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"reasoning", "images", "inactivity"} {
+		if _, ok := doc.Roles[1][key]; ok {
+			t.Errorf("the role with nothing set carries %q", key)
+		}
+	}
+	if _, ok := doc.Roles[2]["images"]; ok {
+		t.Error("images: false is written, it should read as unset")
+	}
+	// A factory with no section still says its words.
+	empty, err := Store(&schema.Factory{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid(t, schema.ContractGraphStore, empty)
+	if !reflect.DeepEqual(empty.About, schema.About()) {
+		t.Error("an empty factory's store has no words")
 	}
 }

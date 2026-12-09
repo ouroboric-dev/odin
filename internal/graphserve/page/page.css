@@ -67,7 +67,8 @@
 html, body { height: 100%; }
 body {
   display: grid;
-  grid-template-rows: 72px minmax(0, 1fr);
+  /* the top bar, the line of the realm preview, the realm notice (no height when empty), the work */
+  grid-template-rows: 72px auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr); /* the window's width, whatever the map's: the map scrolls in #map */
   margin: 0;
   background: var(--bg);
@@ -98,7 +99,16 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 }
 #verdict:focus-visible { outline-offset: -2px; }
 
-/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the mode. */
+/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the
+   legend's toggle, the mode. One row, and nothing in it wraps.
+
+   The name of the open pack has its room first. Its room starts from its own width (auto), and it takes what the bar
+   has to spare, so the controls after it sit at the right. In a window too narrow for all of the row the title gives
+   way before the name does, and the name only when the title is gone. A flex row has no such order: each thing gives
+   way by its share. So the title's share is a million times the name's, which leaves the name less than a part of a
+   pixel to give, and a name that gave any would be drawn cut, with an ellipsis. A thing of the bar that takes much
+   room, as a sentence does, has no place in this row: see .realm-help. page_test.go holds this
+   (TestPageBarKeepsThePackName). */
 
 .bar {
   display: flex;
@@ -110,7 +120,8 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   white-space: nowrap;
 }
 .mark { flex: none; width: 48px; height: 48px; }
-.open { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar .version { color: var(--muted); --on: var(--bg); }
 .caption {
   color: var(--muted);
@@ -129,9 +140,27 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 :root[data-theme="light"] [data-logo="light"], :root[data-theme="dark"] [data-logo="dark"] { display: block; }
 :root[data-theme="light"] [data-logo="dark"], :root[data-theme="dark"] [data-logo="light"] { display: none; }
 
-/* A control of the top bar: a button, the realm picker, a choice of the mode. Its edge is --muted, so it is seen as
-   a control. A toggle that is on, and the chosen mode, are the page's colours turned over. */
-.bar button, .bar select, .mode span, .map-tools button {
+/* The line of the realm preview says what the picker is for, in the caption style: it is the picker's description
+   (aria-describedby). It has a row of its own under the top bar, so that the bar keeps its room for the name of the
+   open pack, and nothing cuts it: in a window too narrow for it, it goes on a second line. It is as wide as its words
+   and ends where the bar ends, at the right, which puts it under the picker. The sentence of a picker with no realm
+   shows in the same place. */
+.realm-help { grid-row: 2; justify-self: end; max-width: 100%; padding: 0 12px 8px; }
+
+/* The notice of the realm picked: under the line of the realm preview, said when it changes (role="status"), and with
+   no words the area stays, with no height and no line, as #verdict does. A loop is a button with its id, and its
+   checks as text. */
+#realm-notice { grid-row: 3; padding: 8px 16px; border-top: 1px solid var(--border); max-height: 25vh; overflow: auto; }
+#realm-notice:empty { padding: 0; border: 0; }
+#realm-notice ul { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 0; padding: 0; list-style: none; }
+#realm-notice li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+#realm-notice button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted); border-radius: 4px; background: var(--bg); color: var(--text); --on: var(--bg); cursor: pointer; }
+#realm-notice button:hover { border-color: var(--text); --on: var(--bg); }
+
+/* A control: a button of the top bar, the realm picker, a choice of the mode, a control of the map, one of the side
+   panel's two buttons. Its edge is --muted, so it is seen as a control. A toggle that is on, the chosen mode and the
+   text the side panel shows are the page's colours turned over. */
+.bar button, .bar select, .mode span, .map-tools button, .texts button {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--muted);
@@ -142,8 +171,8 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   font: inherit;
   cursor: pointer;
 }
-.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover { border-color: var(--text); --on: var(--bg); }
-.bar button[aria-pressed="true"], .mode input:checked + span {
+.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover { border-color: var(--text); --on: var(--bg); }
+.bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
   --on: var(--text);
@@ -167,6 +196,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
    (224 px): in a window too short for the three, the column scrolls. */
 
 .work {
+  grid-row: 4;
   display: flex;
   min-height: 0;
   border-top: 1px solid var(--border);
@@ -179,14 +209,16 @@ main {
   min-height: 0;
   overflow: auto;
 }
-#map { flex: 1 1 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; }
+/* The map's area holds the map and, over its top left corner, the legend. It takes the place the map took. */
+.map-area { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); }
+#map { flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; }
 #fields, #verdict {
   flex: none;
   overflow: auto;
   padding: 12px 16px;
   border-top: 1px solid var(--border);
 }
-#fields { max-height: 30vh; }
+#fields { max-height: 40vh; } /* a row for each key, with its sentence, is much to read; the map keeps its least height */
 #verdict { max-height: 40vh; }
 .hint { color: var(--muted); --on: var(--bg); }
 
@@ -198,7 +230,8 @@ main {
 #verdict:empty { padding: 0; border: 0; }
 
 /* With no map, the line that says so takes one line's room, and the verdict under it takes the rest. */
-main[data-map="none"] #map { flex: none; min-height: 0; }
+main[data-map="none"] .map-area, main[data-map="none"] #map { flex: none; min-height: 0; }
+main[data-map="none"] #legend { display: none; }
 main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 
 /* The list of packs. One button for each pack: its name, its version, and its error when the store lists one. */
@@ -270,13 +303,21 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   line-height: var(--leading-caption);
 }
 
-/* The file: the text of the graph file, one .line for each line, with its number. A line is not wrapped, so a line
-   on the page is a line of the file; a long one scrolls. */
+/* The side panel: two buttons over one of two texts, the graph file or the prompt opened last. A text is its name
+   (the pack's folder, the prompt's path), a note when there are no lines to show, and its lines: one .line for each
+   line, with its number. A line of the graph file is not wrapped, so a line on the page is a line of the file; a long
+   one scrolls. A prompt is prose: its lines wrap, each still under its one number.
+
+   The button of a long path is cut; the path is whole over the text. The outline of the focus goes around a button
+   here, not inside it as on the rest of the panel: the button of the text that shows is --text all over.
+
+   A text is a thing of the panel's grid, and its least width is 0: left to itself the grid would grow to the longest
+   line of the file, past the panel and the window, and the page would scroll sideways. */
 
 #file {
   display: grid;
   flex: none;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   width: 40vw;
   min-height: 0;
   border-left: 1px solid var(--border);
@@ -284,10 +325,23 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   color: var(--text);
   --on: var(--surface);
 }
-.file-head { padding: 12px 16px; border-bottom: 1px solid var(--border); }
-#file .path { overflow-wrap: anywhere; color: var(--muted); --on: var(--surface); }
+.texts { display: flex; gap: 4px; min-width: 0; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.texts button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#file .texts button:focus-visible { outline-offset: 2px; }
+.text { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#file .path {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  --on: var(--surface);
+}
+#file .path:empty { display: none; }
 #file .hint { padding: 12px 16px; color: var(--muted); --on: var(--surface); }
+#file .problem { padding: 12px 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .lines {
+  flex: 1 1 0;
+  min-height: 0;
   overflow: auto;
   padding: 8px 0;
   font-family: var(--font-mono);
@@ -310,21 +364,65 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   user-select: none;
 }
 .src { min-height: calc(var(--leading-mono) * 1em); padding-right: 16px; white-space: pre; }
+.wrapped { grid-template-columns: max-content minmax(0, 1fr); width: auto; }
+.wrapped .src { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 /* The lines of what is picked on the map: the page's ground in place of the panel's, and an edge at the left, so the
    colour is not the only teller. Every line has the edge's room, so no line moves when it is marked. */
 .line.picked { background: var(--bg); color: var(--text); border-left-color: var(--text); --on: var(--bg); }
 .line.picked .no { color: var(--muted); --on: var(--bg); }
 
-/* The fields of what is picked: its id, kind and lines, then each key in the caption style with its value in the
-   mono font, as JSON. */
+/* The fields of what is picked: its id, kind and lines, with the kind's sentence under them, then a row for each
+   key. A row is the key in the caption style, its value in the mono font, as JSON, and under the value the sentence
+   that explains it, in the caption style. The keys of a list are one column, so the values start on one line.
+
+   The rows under a key (what a role gives, the entries of an input) are a list of their own in the key's second
+   column, set in from it behind a line of --border, which is decoration: the place tells that they belong to the key.
+
+   A value that does something is a button with the edge of a control: the prompt, which opens in the side panel, and
+   an entry of an input that is a node, which picks it. Its words are the value's, so it reads as one.
+
+   A note (.remark) is the page's own words where the file holds no value to show: that factory.yaml defines no such
+   role, that a role has no model, where the prompt of a loop with realm: leaf comes from. The mono font is for what
+   the file holds (spec §3.7), so a note is in the interface font, in the caption style. A note that is a button, the
+   one that opens a realm's prompt, keeps the edge and the colour of a control. */
 
 #fields h2 { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
 #fields h2 .caption { font-weight: var(--weight-ui); }
-#fields h3, #fields p.caption { margin-top: 8px; }
-.pairs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin-top: 4px; }
-.pairs dd { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; min-width: 0; }
+#fields h3, #fields > p.caption { margin-top: 8px; }
+#fields h2 + p.caption { margin-top: 0; }
+.rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin-top: 4px;
+  padding: 0;
+  list-style: none;
+}
+.row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; }
+.said { min-width: 0; }
+.said .caption { max-width: 80ch; }
+.rows .rows { margin-bottom: 2px; padding-left: 12px; border-left: 1px solid var(--border); }
 .value { overflow-wrap: anywhere; white-space: pre-wrap; }
+.row button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+  line-height: var(--leading-mono);
+  text-align: left;
+  cursor: pointer;
+}
+.row button:hover { border-color: var(--text); --on: var(--bg); }
+.remark { overflow-wrap: anywhere; }
+.row button.remark { font-family: var(--font-ui); font-size: var(--size-caption); line-height: var(--leading-caption); }
+.row button + .caption { margin-top: 4px; } /* room for the outline of the focus, 4 px around the button */
 
 /* The map (spec §3.6, design §5.2): one <svg> that page.js draws from the layout. What each kind looks like:
 
@@ -336,6 +434,11 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
                         is under it, in --text.
    A foreach, a fanout  a dashed frame around its body, with its id, its kind and what it repeats over in a caption.
    A loop               a solid frame around its implementer, its checks and its reviewers, with its id in a caption.
+   A closed frame       a loop, a foreach or a fanout of the top level drawn as one box: two boxes, one behind the
+                        other, which says there is more inside, with the edge of its frame (dashed for a foreach and a
+                        fanout), a square with a plus, its id, and under it its kind and what it holds.
+   The button that      a square with a minus at the start of the caption of an open frame of the top level, where the
+   closes a frame       plus of the closed frame was. The sign is in --text, as a control's words are.
    An arrow             a line in --muted with a head. A way back (back_to, reruns) is dashed. One the contract
                         implies is dotted, and its words say "(implied)". The words name the kind, and on the arrow
                         from a loop's reviewers back to its implementer they give the attempts.
@@ -350,16 +453,18 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 
    An edge keeps its width at every scale (vector-effect), so a map zoomed far out to fit still shows its boxes. */
 
-.map-tools { display: flex; flex: none; gap: 4px; align-items: center; justify-content: flex-end; padding: 8px 16px 0; }
+.map-tools { display: flex; flex: none; gap: 16px; align-items: center; justify-content: flex-end; padding: 8px 16px 0; }
+.levels, .zoom { display: flex; gap: 4px; align-items: center; }
 .map-tools .caption { margin-right: 8px; font-variant-numeric: tabular-nums; }
 .map-svg { display: block; user-select: none; }
+.room { display: block; } /* empty, of no height: the room to keep a frame that closed where it was (page.js, roomFor) */
 .name {
   fill: var(--text);
   --on: var(--bg);
   font-family: var(--font-mono);
   font-size: var(--size-mono);
 }
-.agent .name, .frame .name { font-weight: var(--weight-ui-strong); }
+.agent .name, .frame .name, .closed .name { font-weight: var(--weight-ui-strong); }
 .word {
   fill: var(--text);
   --on: var(--bg);
@@ -378,8 +483,9 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .agent .shape { stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; }
 .step .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; }
 .gate .shape { fill: var(--accent); --as: shape; --on: var(--bg); }
-.frame .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
+.frame .shape, .closed .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
 .dashed .shape { stroke-dasharray: 6 4; }
+.fold { fill: none; stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .arrow {
   fill: none;
   stroke: var(--muted);
@@ -391,13 +497,21 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .arrow.implied { stroke-dasharray: 2 4; }
 .head { fill: var(--muted); --as: shape; --on: var(--bg); }
 .arrows, .labels { pointer-events: none; }
-.node { cursor: pointer; }
+.node, .closer { cursor: pointer; }
 /* The outline of the focus goes around the shape of a box, and not around a gate's id too. A box that a click gave
-   the focus has no outline: the browser's own would be drawn around the group. */
-.node:focus { outline-style: none; }
+   the focus has no outline: the browser's own would be drawn around the group. Of the two boxes of a closed frame
+   the one in front has the outline. The button that closes a frame has it inside the square that takes its press. */
+.node:focus, .closer:focus { outline-style: none; }
 .node:focus-visible .shape {
   outline: 2px solid var(--text);
   outline-offset: 4px;
+  --on: var(--bg);
+}
+.node:focus-visible .shape.back { outline-style: none; }
+.hit { fill: none; pointer-events: all; }
+.closer:focus-visible .hit {
+  outline: 2px solid var(--text);
+  outline-offset: -4px; /* clear of the sign inside it and of the frame's id after it */
   --on: var(--bg);
 }
 .node.picked .shape {
@@ -406,6 +520,41 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   stroke-width: 4px;
   stroke-dasharray: none;
 }
+.node.picked .shape.back { stroke-width: 1.5px; } /* of a closed frame, the box in front has the thick edge */
+
+/* The legend: a panel over the map's top left corner, in the area under the map's controls, which sit above it at the
+   right, so it covers none of them. It is in the map's area, so it keeps inside it whether the file is open or not,
+   and it scrolls inside itself when it is taller than the area. It is on the page's ground, as the map is, so a
+   sample is seen on what the map's shape is seen on. Its edge is --muted, as a control's is. Each entry is a sample
+   and a name, and under them the sentence. A sample has the classes of the map and so the map's rules: nothing here
+   draws a shape. */
+#legend {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: min(320px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+}
+/* While the legend is open, which page.js says on <main>, the map has the legend's room at its left: the 8 px before
+   the legend, the legend's width as the rule above has it, and the map's own 16 px. So the map at its start is clear
+   of the legend, and it scrolls under it; page.js counts what is under the legend as out of view (mapView). With no
+   map the legend is not shown, and the line that says so keeps its place. page_test.go holds that this room has the
+   legend's width in it (TestPageLegendLeavesTheMapRoom). */
+main[data-legend="open"]:not([data-map="none"]) #map { padding-left: calc(min(320px, calc(100% - 32px)) + 24px); }
+#legend h2 { margin-bottom: 8px; }
+#legend dl { display: grid; gap: 12px; }
+#legend dt { display: flex; align-items: center; gap: 12px; font-weight: var(--weight-ui-strong); }
+#legend dd { margin: 4px 0 0 68px; } /* under the name: the sample's room and the gap */
+.sample { flex: none; }
+.sample .node { cursor: default; }
+#legend :focus-visible { outline-offset: -2px; }
 
 /* Nothing on the page moves by itself. This holds it for what comes: a person who asked for less motion gets none. */
 @media (prefers-reduced-motion: reduce) {

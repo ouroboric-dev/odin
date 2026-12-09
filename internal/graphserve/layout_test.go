@@ -229,8 +229,8 @@ func pageScript(t *testing.T, name string) string {
 	return script
 }
 
-// checked runs a checker of testdata on a view and fails unless it says ok.
-func checked(t *testing.T, node, checker string, args ...string) {
+// checked runs a checker of testdata on a view and fails unless it says ok. It gives what the checker said.
+func checked(t *testing.T, node, checker string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command(node, append([]string{checker}, args...)...).CombinedOutput()
 	if err != nil {
@@ -239,6 +239,7 @@ func checked(t *testing.T, node, checker string, args ...string) {
 	if !strings.HasPrefix(string(out), "ok: ") {
 		t.Errorf("%s exits 0 and does not say ok:\n%s", checker, out)
 	}
+	return string(out)
 }
 
 // What a box of the map picks is worked out by pick.js, a script of the page that knows nothing of the browser:
@@ -346,6 +347,461 @@ func TestReviewerOfTheModelHasItsBox(t *testing.T) {
 			}
 			checked(t, node, "testdata/layout/run.js", layout, view)
 			checked(t, node, "testdata/pick/run.js", layout, pick, view)
+		})
+	}
+}
+
+// rowsStore writes a store for the rows of a pick and gives its path: Gungnir's words whole (schema.About), so a
+// sentence the test expects cannot drift from the contract's, one realm, and three of the roles the software graph
+// names: one with all that factory.yaml may set, one with an agent and a model alone, and one with an agent and no
+// model, as a scripted role has. The graph's other roles, reviewer among them, are not defined.
+func rowsStore(t *testing.T) string {
+	t.Helper()
+	store := schema.GraphStore{
+		GraphsDir: "/packs",
+		Packs:     []schema.GraphStorePack{{Name: "software", Version: "0.1.0", Dir: "/packs/software"}},
+		Roles: []schema.GraphStoreRole{
+			{Name: "designer", Agent: "scripted", Model: ""},
+			{Name: "implementer", Agent: "claude-code", Model: "sonnet"},
+			{Name: "planner", Agent: "opencode", Model: "a-model", Reasoning: "low", Images: true, Inactivity: "5m"},
+		},
+		Realms: []schema.GraphStoreRealm{{Name: "midgard-react", Version: "1.0.0", Checks: []string{"lint", "test"}}},
+		About:  schema.About(),
+	}
+	raw, err := json.Marshal(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(schema.ContractGraphStore, raw); err != nil {
+		t.Fatalf("the store of the test is no store: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "store.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// pickRow is a row of YggPick.rows, and pickHead what YggPick.head gives. Value is what the file or factory.yaml
+// holds; Note is the page's own words where there is no such value.
+type pickRow struct {
+	Key, Value, About string
+	Note              string
+	Implied           bool
+	Rows              []pickRow
+	Opens             *struct{ Node, Realm string }
+	Picks, Says       string
+	Label             string
+}
+
+type pickHead struct{ ID, Kind, Lines, About string }
+
+// row gives the one row with a key, or with a value when the rows have no keys, as the entries of an input.
+func row(t *testing.T, rows []pickRow, name string) pickRow {
+	t.Helper()
+	var found []pickRow
+	for _, r := range rows {
+		if r.Key == name || (r.Key == "" && r.Value == name) {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d rows named %s, want 1, in %+v", len(found), name, rows)
+	}
+	return found[0]
+}
+
+const rowsOf = `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const view = JSON.parse(fs.readFileSync(process.argv[3], "utf8")), store = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+view.verdict.realm = process.argv[5];
+const found = YggPick.index(view).get(process.argv[6]);
+console.log(JSON.stringify({ head: YggPick.head(found, store), rows: YggPick.rows(found, view, store) }));`
+
+// The fields of a pick explain themselves (spec §3.6, criterion 12): pick.js gives, for what is picked, a head with
+// the kind's sentence and a row for each key with its sentence, the rows of the role, for each input the node it
+// picks or the source's sentence, and what a prompt opens. testdata/pick/rows.js works the rows of every node and
+// reviewer out again from the view and the store, for every view of the tests; then the rows of three picks of the
+// software graph are held to what the file and Gungnir say. It runs where node is installed.
+func TestPickRows(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), rowsStore(t)
+	for _, view := range viewFiles(t) {
+		t.Run(filepath.Base(view), func(t *testing.T) {
+			checked(t, node, "testdata/pick/rows.js", layout, pick, view, store)
+		})
+	}
+
+	// rows gives the head and the rows of one pick of the software graph, checked with a realm or with none.
+	rows := func(t *testing.T, key, realm string) (pickHead, []pickRow) {
+		t.Helper()
+		var said bytes.Buffer
+		cmd := exec.Command(node, "-e", rowsOf, layout, pick, "testdata/views/software.json", store, realm, key)
+		cmd.Stderr = &said
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+		}
+		var got struct {
+			Head pickHead
+			Rows []pickRow
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("the rows of %s: %v\n%s", key, err, out)
+		}
+		return got.Head, got.Rows
+	}
+	keys := func(rows []pickRow, implied bool) []string {
+		var keys []string
+		for _, r := range rows {
+			if r.Implied == implied {
+				keys = append(keys, r.Key)
+			}
+		}
+		return keys
+	}
+	uiDesign := "The output of ui-design: ygg.ui/v1. " + schema.AboutContract("ygg.ui/v1")
+
+	t.Run("an agent: design", func(t *testing.T) {
+		head, got := rows(t, "design", "")
+		if want := (pickHead{"design", "agent", "lines 19 to 27", schema.AboutKind("agent")}); head != want {
+			t.Errorf("the head is %+v, want %+v", head, want)
+		}
+		if written := keys(got, false); !slices.Equal(written, []string{"role", "prompt", "scratch", "input", "output", "max_turns", "timeout"}) || len(keys(got, true)) != 0 {
+			t.Fatalf("the rows are %v and, implied, %v; want the seven keys the file writes, in its order", written, keys(got, true))
+		}
+		for _, key := range []string{"role", "prompt", "scratch", "input", "max_turns", "timeout"} {
+			if r := row(t, got, key); r.About == "" || r.About != schema.AboutField(key) {
+				t.Errorf("%s has the sentence %q, want Gungnir's for the key: %q", key, r.About, schema.AboutField(key))
+			}
+		}
+		if r := row(t, got, "max_turns"); r.Value != "30" || len(r.Rows) != 0 || r.Opens != nil || r.Picks != "" {
+			t.Errorf("max_turns is %+v, want the value 30 and nothing under it", r)
+		}
+		role := row(t, got, "role")
+		var settings []string
+		for _, r := range role.Rows {
+			settings = append(settings, r.Key+"="+r.Value+r.About)
+		}
+		if role.Value != `"planner"` || !slices.Equal(settings, []string{"agent=opencode", "model=a-model", "reasoning=low", "images=true", "inactivity=5m"}) {
+			t.Errorf("role is %s with %v, want planner with what factory.yaml gives it", role.Value, settings)
+		}
+		prompt := row(t, got, "prompt")
+		if prompt.Value != `"prompts/design.md"` || prompt.Opens == nil || prompt.Opens.Node != "design" || prompt.Opens.Realm != "" ||
+			prompt.Says != "Open the prompt prompts/design.md" || prompt.Label != "prompts/design.md" {
+			t.Errorf("prompt is %+v, want a row that opens the prompt of design", prompt)
+		}
+		input := row(t, got, "input")
+		for i, source := range []string{"brief", "decisions", "rejection", "date"} {
+			if len(input.Rows) != 4 {
+				t.Fatalf("input has the rows %+v, want its four entries", input.Rows)
+			}
+			if r := input.Rows[i]; r.Value != source || r.About == "" || r.About != schema.AboutSource(source) || r.Picks != "" || r.Says != "" {
+				t.Errorf("the entry %d of input is %+v, want the source %s with its sentence, and no pick", i, r, source)
+			}
+		}
+		if r := row(t, got, "output"); r.Value != `"ygg.design/v1"` || r.About == "" || r.About != schema.AboutContract("ygg.design/v1") {
+			t.Errorf("output is %+v, want the sentence of its contract", r)
+		}
+	})
+
+	t.Run("an input that is a node: spec reads design", func(t *testing.T) {
+		_, got := rows(t, "spec", "")
+		want := "The output of design: ygg.design/v1. " + schema.AboutContract("ygg.design/v1")
+		if r := row(t, row(t, got, "input").Rows, "design"); r.Picks != "design" || r.Says != "Pick the node design" || r.About != want {
+			t.Errorf("the entry design is %+v, want a pick of design with the sentence %q", r, want)
+		}
+	})
+
+	t.Run("a loop with the realm of its leaf: implement", func(t *testing.T) {
+		head, got := rows(t, "implement", "")
+		if want := (pickHead{"implement", "loop", "lines 168 to 199", schema.AboutKind("loop")}); head != want {
+			t.Errorf("the head is %+v, want %+v", head, want)
+		}
+		if written, implied := keys(got, false), keys(got, true); slices.Contains(written, "prompt") || !slices.Equal(implied, []string{"prompt"}) {
+			t.Fatalf("the rows are %v and, implied, %v; want a prompt the file does not write", written, implied)
+		}
+		prompt := row(t, got, "prompt")
+		if prompt.Opens != nil || prompt.Says != "" || !strings.Contains(prompt.Note, "leaf's realm") || !strings.Contains(prompt.Note, "realm preview") ||
+			prompt.About == "" || prompt.About != schema.AboutField("realm") {
+			t.Errorf("with no realm, prompt is %+v, want a row that opens nothing and says to pick a realm in the realm preview", prompt)
+		}
+		// The file holds no prompt for this loop: what the row says is the page's own words, a note, and no value.
+		if prompt.Value != "" {
+			t.Errorf("with no realm, prompt has the value %q, want none: the sentence is the page's, a note", prompt.Value)
+		}
+		role := row(t, got, "role")
+		if len(role.Rows) != 2 || role.Rows[0].Key+"="+role.Rows[0].Value != "agent=claude-code" || role.Rows[1].Key+"="+role.Rows[1].Value != "model=sonnet" {
+			t.Errorf("role has the rows %+v, want the agent and the model alone", role.Rows)
+		}
+		input := row(t, got, "input").Rows
+		if r := row(t, input, "ui-design"); r.Picks != "ui-design" || r.Says != "Pick the node ui-design" || r.About != uiDesign {
+			t.Errorf("the entry ui-design is %+v, want a pick of the fanout with what it assembles: %q", r, uiDesign)
+		}
+		for _, source := range []string{"task", "open_findings", "check_results", "rejection", "refusal"} {
+			if r := row(t, input, source); r.Picks != "" || r.About == "" || r.About != schema.AboutSource(source) {
+				t.Errorf("the entry %s is %+v, want the source's sentence and no pick", source, r)
+			}
+		}
+
+		_, got = rows(t, "implement", "midgard-react")
+		prompt = row(t, got, "prompt")
+		if !prompt.Implied || prompt.Opens == nil || prompt.Opens.Node != "implement" || prompt.Opens.Realm != "midgard-react" || prompt.Value != "" ||
+			!strings.Contains(prompt.Note, "midgard-react") || !strings.HasPrefix(prompt.Says, "Open ") || !strings.Contains(prompt.Says, "midgard-react") ||
+			!strings.Contains(prompt.Label, "midgard-react") {
+			t.Errorf("with the realm midgard-react, prompt is %+v, want a row that opens that realm's prompt", prompt)
+		}
+	})
+
+	t.Run("a role with no model: ui-screen", func(t *testing.T) {
+		_, got := rows(t, "ui-screen", "")
+		role := row(t, got, "role")
+		if len(role.Rows) != 2 || role.Rows[0].Key+"="+role.Rows[0].Value+role.Rows[0].Note != "agent=scripted" {
+			t.Fatalf("role has the rows %+v, want the agent and the model", role.Rows)
+		}
+		if model := role.Rows[1]; model.Key != "model" || model.Value != "" || model.Note != "no model" {
+			t.Errorf("the model of a role that has none is %+v, want the key model with no value and the note \"no model\"", model)
+		}
+	})
+
+	t.Run("a reviewer of a loop: quality", func(t *testing.T) {
+		head, got := rows(t, "implement-quality", "")
+		if want := (pickHead{"implement-quality", "reviewer of loop implement", "lines 193 to 199", schema.AboutKind(schema.KindReviewer)}); head != want {
+			t.Errorf("the head is %+v, want %+v", head, want)
+		}
+		role := row(t, got, "role")
+		if len(role.Rows) != 1 || role.Rows[0].Note != "factory.yaml defines no role named reviewer." || role.Rows[0].Value != "" || role.Rows[0].Key != "" {
+			t.Errorf("role has the rows %+v, want one whose note says factory.yaml defines no such role, with no key and no value", role.Rows)
+		}
+		if r := row(t, got, "prompt"); r.Opens == nil || r.Opens.Node != "implement-quality" || r.Opens.Realm != "" || r.Label != "prompts/reviewer-quality.md" {
+			t.Errorf("prompt is %+v, want a row that opens the prompt of the session implement-quality", r)
+		}
+		input := row(t, got, "input").Rows
+		if r := row(t, input, "ui-design"); r.Picks != "ui-design" || r.About != uiDesign {
+			t.Errorf("the entry ui-design is %+v, want a pick of the fanout", r)
+		}
+		if r := row(t, input, "change"); r.Picks != "" || r.About != schema.AboutSource("change") {
+			t.Errorf("the entry change is %+v, want the source's sentence", r)
+		}
+		if r := row(t, got, "output"); r.About == "" || r.About != schema.AboutContract("ygg.review/v1") {
+			t.Errorf("output is %+v, want the sentence of its contract", r)
+		}
+	})
+}
+
+// realmStoreFile writes a store with these realms and gives its path.
+func realmStoreFile(t *testing.T, realms []schema.GraphStoreRealm) string {
+	t.Helper()
+	raw, err := json.Marshal(schema.GraphStore{
+		GraphsDir: "/packs",
+		Packs:     []schema.GraphStorePack{{Name: "software", Version: "0.1.0", Dir: "/packs/software"}},
+		Roles:     []schema.GraphStoreRole{},
+		Realms:    realms,
+		About:     schema.About(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(schema.ContractGraphStore, raw); err != nil {
+		t.Fatalf("the store of the test is no store: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "store.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The realm preview says what it does (spec §3.6): a line for the picker, a notice with the realm and the checks
+// of each loop with realm: leaf, and a sentence for a picker with no realm. pick.js gives the words and the choices;
+// testdata/pick/realm.js works them out again from the view and the store. It runs where node is installed.
+func TestRealmNotice(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick := pageScript(t, "layout.js"), pageScript(t, "pick.js")
+	store := realmStoreFile(t, []schema.GraphStoreRealm{
+		{Name: "helheim-go", Version: "1.0.0", Checks: []string{"static", "unit", "tdd", "contract", "deps", "security", "authz", "integration"}},
+		{Name: "niflheim-local", Version: "1.0.0", Checks: []string{}},
+	})
+	empty := realmStoreFile(t, []schema.GraphStoreRealm{})
+	check := func(view, store, realm string) func(t *testing.T) {
+		return func(t *testing.T) { checked(t, node, "testdata/pick/realm.js", layout, pick, view, store, realm) }
+	}
+	helheim := "testdata/views/software-helheim-go.json"
+	t.Run("software with helheim-go", check(helheim, store, "-"))
+	t.Run("a realm of no checks", check(helheim, store, "niflheim-local"))
+	t.Run("a realm the store lacks", check(helheim, store, "midgard-react"))
+	t.Run("a graph with no loop of realm leaf", check("testdata/views/gate-after-reviewer.json", store, "helheim-go"))
+	t.Run("a graph with no realm picked", check("testdata/views/software.json", store, "-"))
+	t.Run("a loop inside a foreach", check("testdata/views/all-kinds.json", store, "helheim-go"))
+	t.Run("a store with no realm", check(helheim, empty, "-"))
+
+	// The notice of software with helheim-go, as the page draws it.
+	var said bytes.Buffer
+	cmd := exec.Command(node, "-e", `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const view = JSON.parse(fs.readFileSync(process.argv[3], "utf8")), store = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+console.log(JSON.stringify(YggPick.realmNotice(view, store)));`, layout, pick, helheim, store)
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+	}
+	var got struct {
+		Realm string
+		Loops []struct {
+			ID     string
+			Checks []string
+		}
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("the notice: %v\n%s", err, out)
+	}
+	want := []string{"static", "unit", "tdd", "contract", "deps", "security", "authz", "integration"}
+	if got.Realm != "helheim-go" || len(got.Loops) != 1 || got.Loops[0].ID != "implement" || !slices.Equal(got.Loops[0].Checks, want) {
+		t.Errorf("the notice of software with helheim-go is %s, want the realm helheim-go and the loop implement with %v", out, want)
+	}
+}
+
+// The legend has an entry for every look a box of the map can have and for every kind of arrow (spec §3.6, criterion
+// 15): testdata/pick/legend.js lays out every view, asks pick.js for the look of every box (YggPick.about) and of
+// every arrow (YggPick.arrowLook), and fails on a look that YggPick.legend does not name. The page draws a box and an
+// arrow from those two and decides neither look itself (TestPageDrawsArrowsAsPickSays holds that for an arrow), so a
+// look the map gains is a look this test sees. The sentence of a node kind is the store's, whole. It runs where node
+// is installed.
+func TestLegendHoldsEveryLook(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), rowsStore(t)
+	args := append([]string{layout, pick, store}, viewFiles(t)...)
+	checked(t, node, "testdata/pick/legend.js", args...)
+}
+
+// closedCheck runs testdata/layout/closed.js in one of its modes on every view the layout is tested on, and holds what
+// it says of the views that have top-level frames to close: the three the page is checked on by hand (all-kinds, large
+// and the view of the software graph), odd.json, which has a loop at the top level and arrows that cross the edge of
+// a frame, and keys.json, whose top-level loop has a reviewer an arrow ends at.
+func closedCheck(t *testing.T, mode string, want map[string]string) {
+	t.Helper()
+	node := nodeOrSkip(t)
+	layout := pageScript(t, "layout.js")
+	said := map[string]string{}
+	for _, view := range viewFiles(t) {
+		t.Run(filepath.Base(view), func(t *testing.T) {
+			said[filepath.Base(view)] = checked(t, node, "testdata/layout/closed.js", layout, view, mode)
+		})
+	}
+	for view, words := range want {
+		if !strings.Contains(said[view], words) {
+			t.Errorf("of %s the checker says %q, want it to say %q: the view holds what the check is for", view, said[view], words)
+		}
+	}
+}
+
+// A closed top-level frame is one box (spec §3.6, criterion 14): layout(view, closed) gives each frame named in
+// closed one box of its own kind with closed: true, 176 by 64, and no box for anything it holds; every other box is
+// there as it was, no two boxes overlap, and the top level is still one row. The result is the same on a second run
+// and for the same frames in another order. testdata/layout/closed.js closes each top-level frame alone and all of
+// them together. It runs where node is installed.
+func TestClosedFrameIsOneBox(t *testing.T) {
+	closedCheck(t, "boxes", map[string]string{
+		"all-kinds.json": "ok: 2 top-level frames, 3 closings",
+		"large.json":     "ok: 2 top-level frames, 3 closings",
+		"software.json":  "ok: 2 top-level frames, 3 closings",
+		"odd.json":       "ok: 3 top-level frames, 4 closings",
+		"keys.json":      "ok: 1 top-level frames, 1 closings",
+	})
+}
+
+// An arrow that crosses the edge of a closed frame ends at the frame's box, an arrow with both ends inside it is not
+// in the result, and two arrows that become the same are one (spec §3.6, criterion 14). The checker works the arrows
+// out from those of the open layout, on each view and on a copy of it with refs that cross each frame's edge both
+// ways, two of one kind to two nodes inside, and refs that stay inside; it fails when a view with a frame gave it no
+// arrow to move and none to make one. Of the views as they are, odd.json and keys.json have arrows that cross. It
+// runs where node is installed.
+func TestArrowsOfAClosedFrameEndAtItsBox(t *testing.T) {
+	closedCheck(t, "arrows", map[string]string{
+		"all-kinds.json": "ok: 2 top-level frames, 3 closings",
+		"large.json":     "ok: 2 top-level frames, 3 closings",
+		"software.json":  "ok: 2 top-level frames, 3 closings",
+		"odd.json":       "ok: 3 top-level frames, 4 closings",
+		"keys.json":      "ok: 1 top-level frames, 1 closings",
+	})
+}
+
+// With no closed the layout is what it was (spec §3.6, criterion 14): layout(view), layout(view, []),
+// layout(view, undefined), layout(view, null) and a list of ids that are no top-level frame give one result, compared
+// whole, for every view, and no box of it has a field more. The other tests of the layout call layout(view) and pass
+// unchanged. And a top-level frame named in the list does change the result, so the list is read. It runs where node
+// is installed.
+func TestNoClosedIsTheLayoutAsBefore(t *testing.T) {
+	closedCheck(t, "as-before", map[string]string{
+		"all-kinds.json":           "2 top-level frames change it",
+		"large.json":               "2 top-level frames change it",
+		"software.json":            "2 top-level frames change it",
+		"odd.json":                 "3 top-level frames change it",
+		"keys.json":                "1 top-level frames change it",
+		"gate-after-reviewer.json": "0 top-level frames change it",
+		"refused.json":             "0 top-level frames change it",
+	})
+}
+
+const holdsOf = `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const view = JSON.parse(fs.readFileSync(process.argv[3], "utf8")), found = YggPick.index(view), frames = YggPick.frames(view);
+const boxes = YggLayout.layout(view, frames).boxes.filter((box) => box.closed);
+console.log(JSON.stringify(boxes.map((box) => { const what = YggPick.about(box, found.get(box.id), view, []); return [box.id, what.holds, what.says]; })));`
+
+// What a closed frame says it holds (spec §3.6): pick.js gives the words, and the page writes them. A foreach or a
+// fanout says the number of the nodes of its body at every depth and, of them, the frames, the loops and the gates; a
+// loop says the number of its reviewers. testdata/pick/holds.js works the words of every node of every view out
+// again, with what else pick.js decides for the two levels: the top-level frames, the frame that holds each id, the
+// look and the name of a closed frame, the name of the button that closes an open one, the names of Overview and
+// Details, and which frames a view starts closed with. Then the words of the frames are held, as they are written on
+// the map: the software graph's two, a frame with one node (ui-design), frames with a frame inside (a loop, a
+// fanout), a frame with nothing, and loops with reviewers and with none. It runs where node is installed.
+func TestHoldsWords(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick := pageScript(t, "layout.js"), pageScript(t, "pick.js")
+	for _, view := range viewFiles(t) {
+		t.Run(filepath.Base(view), func(t *testing.T) {
+			checked(t, node, "testdata/pick/holds.js", layout, pick, view)
+		})
+	}
+	for view, want := range map[string][][3]string{
+		"software.json": {
+			{"ui-design", "1 node", "fanout ui-design over ui-outline, closed, holds 1 node"},
+			{"tasks", "7 nodes: 1 loop, 4 gates", "foreach tasks over tasks, closed, holds 7 nodes: 1 loop, 4 gates"},
+		},
+		"all-kinds.json": {{"ui-design", "2 nodes", ""}, {"tasks", "4 nodes: 1 loop, 1 gate", ""}},
+		"large.json":     {{"ui-design", "2 nodes", ""}, {"tasks", "6 nodes: 1 loop, 3 gates", ""}},
+		"odd.json":       {{"empty", "no nodes", ""}, {"bare", "no reviewers", "loop bare, findings, closed, holds no reviewers"}, {"outer", "6 nodes: 1 fanout, 1 gate", ""}},
+		"keys.json":      {{"implement", "3 reviewers", ""}},
+	} {
+		t.Run("the words of "+view, func(t *testing.T) {
+			var said bytes.Buffer
+			cmd := exec.Command(node, "-e", holdsOf, layout, pick, filepath.Join("testdata/views", view))
+			cmd.Stderr = &said
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+			}
+			var got [][3]string
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("the closed frames of %s: %v\n%s", view, err, out)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("%s has the closed frames %v, want %d of them", view, got, len(want))
+			}
+			for i, w := range want {
+				if got[i][0] != w[0] || got[i][1] != w[1] {
+					t.Errorf("the frame %s holds %q, want %s with %q", got[i][0], got[i][1], w[0], w[1])
+				}
+				if w[2] != "" && got[i][2] != w[2] {
+					t.Errorf("the closed frame %s is named %q, want %q", w[0], got[i][2], w[2])
+				}
+			}
 		})
 	}
 }

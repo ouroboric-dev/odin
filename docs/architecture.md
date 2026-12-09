@@ -831,7 +831,48 @@ The editor has three parts:
 - The server is `internal/graphserve`. It lists the packs, adds the machine part of the verdict from the checks a run
   makes before it starts (`internal/run/graphchecks.go`), and answers on `127.0.0.1` only, under a key that is new for
   every server.
-- The page is a set of files embedded in the server. It calls the server's two `api` routes and nothing else.
+- The page is a set of files embedded in the server. It calls the server's `api` routes and nothing else. Two of its
+  scripts know nothing of the browser, and tests run them in Node: `layout.js` places the boxes and the arrows, and
+  `pick.js` says what a box and a pick show. For a picked node `YggPick.rows` gives a row for each key, with its
+  sentence from the store's `about`, what `factory.yaml` gives the role, what each input stands for, and what the
+  prompt's button asks `api/prompt` for; `page.js` draws the rows and holds no word of a key. A row's `value` is what
+  the file or `factory.yaml` holds, drawn in the mono font; its `note` is the page's own words where there is no such
+  value (a role `factory.yaml` does not define, a role with no model, the prompt of a loop with `realm: leaf`), drawn
+  in the interface font.
+
+  The realm preview says what it does. `YggPick.realmWords` gives the line under the top bar, which is the picker's
+  description, and the sentence of a picker with no realm. `YggPick.realmNotice` gives the notice of a picked realm:
+  each loop with `realm: leaf`, with the number and the names of the checks it takes from that realm, and a button
+  that picks the loop.
+
+  The legend is a panel over the map's left side, which a toggle of the top bar opens. `YggPick.legend` gives its
+  entries: one for every look of a box, for a closed frame, for every look of an arrow and for the mark of the pick,
+  each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences of the lines and the
+  mark are the page's. `YggPick.arrowLook` and `YggPick.arrowWords` decide the look and the words of an arrow, and
+  `page.js` draws both from them, so the test of the legend (`testdata/pick/legend.js`) fails when the map gains a
+  look that has no entry. While the legend is open the map has the legend's room at its left, and a box under the
+  legend counts as out of view: one that takes the focus is scrolled clear of it.
+
+  The map has two levels (spec §3.6). `YggLayout.layout(view, closed)` takes a list of ids: each top-level `foreach`,
+  `fanout` or loop it names is one box of a fixed size, marked `closed`, and nothing inside it has a box. An arrow that
+  crossed the frame's edge ends at that box, and arrows that become the same (same ends, same kind) are one, which is
+  implied only when each of them is. An id that is no top-level frame changes nothing, and with no list the result is
+  the layout of every frame open. `pick.js` decides the rest: which frames are top-level (`frames`), what a closed
+  one holds in words (`holds`), the names of the controls, which frame holds a node, and which frames stay closed
+  when a view arrives (`closedIn`: all of them for another pack, the same ones for the same pack with another realm).
+  `page.js` keeps the set of closed ids and draws: a pick of a node inside a closed frame opens the frame first, and a
+  frame that closes with the pick inside takes the pick.
+
+The server has three `api` routes, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
+reasoning, images and inactivity `factory.yaml` sets for each) and the realms, with the contract's words (`about`);
+`api/view` gives the view of one pack; and `api/prompt?pack=&node=&realm=` gives the text of the prompt a run gives the
+session of one node, as `text/plain`. The route finds the file from the graph it parses, by the node's id or a
+reviewer's session key (`<loop id>-<reviewer id>`), never by joining a value of the request to a path. A loop with
+`realm: leaf` takes the implementer prompt of the realm named by `realm`. It opens two files of the pack, `pack.yaml`
+and the graph file, and the one prompt file the node names, and no other: it does not read the other prompts of the
+pack. Each is read only as a regular file of the pack or the realm, of at most 1 MiB (`graphmap.ReadFile`, which
+looks at every part of the path first): a symbolic link at any part, a folder or a pipe is a 422, and nothing behind a
+symbolic link is read. A realm whose implementer is a link or a folder is a 404, since the store does not hold it.
 
 `ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing.
 
