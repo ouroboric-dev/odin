@@ -67,8 +67,9 @@
 html, body { height: 100%; }
 body {
   display: grid;
-  /* the top bar, the line of the realm preview, the realm notice (no height when empty), the work */
-  grid-template-rows: 72px auto auto minmax(0, 1fr);
+  /* the top bar, the line of the realm preview, the realm notice (no height when empty), the run's top line and the
+     notice of its pack (no height out of the run mode), the work */
+  grid-template-rows: 72px auto auto auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr); /* the window's width, whatever the map's: the map scrolls in #map */
   margin: 0;
   background: var(--bg);
@@ -157,10 +158,27 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 #realm-notice button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted); border-radius: 4px; background: var(--bg); color: var(--text); --on: var(--bg); cursor: pointer; }
 #realm-notice button:hover { border-color: var(--text); --on: var(--bg); }
 
+/* The run mode (watch spec §3.10): the run's top line under the top bar, in place of the realm preview, which is
+   hidden then. Its first line is the run, its state and its times, with the button that leaves the run mode at the
+   right; the second the stage, the tasks and what the asking does. A line that is too long wraps: nothing cuts it.
+   The state is a word, in the strong weight, never a colour alone. Under them, the sentence of the state and the error
+   of an answer that failed. The notice of the run's pack is under the top line, as the realm notice is. */
+#run-top { grid-row: 4; padding: 8px 16px; border-top: 1px solid var(--border); }
+.run-head { display: flex; align-items: baseline; gap: 12px; }
+.run-head .run-line { flex: 1 1 auto; min-width: 0; }
+.run-head button { flex: none; }
+.run-line { overflow-wrap: anywhere; }
+.run-line .run-id, .run-line .run-state { font-weight: var(--weight-ui-strong); }
+#run-top .problem { margin-top: 4px; overflow-wrap: anywhere; color: var(--crit); --on: var(--bg); }
+#run-notice { grid-row: 5; padding: 8px 16px; border-top: 1px solid var(--border); max-height: 25vh; overflow: auto; }
+#run-notice:empty { padding: 0; border: 0; }
+#run-notice .problem { color: var(--crit); --on: var(--bg); }
+#run-notice .caption { overflow-wrap: anywhere; }
+
 /* A control: a button of the top bar, the realm picker, a choice of the mode, a control of the map, one of the side
    panel's two buttons. Its edge is --muted, so it is seen as a control. A toggle that is on, the chosen mode and the
    text the side panel shows are the page's colours turned over. */
-.bar button, .bar select, .mode span, .map-tools button, .texts button {
+.bar button, .bar select, .mode span, .map-tools button, .texts button, #run-top button {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--muted);
@@ -171,7 +189,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   font: inherit;
   cursor: pointer;
 }
-.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover { border-color: var(--text); --on: var(--bg); }
+.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover, #run-top button:hover { border-color: var(--text); --on: var(--bg); }
 .bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
@@ -196,7 +214,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
    (224 px): in a window too short for the three, the column scrolls. */
 
 .work {
-  grid-row: 4;
+  grid-row: 6;
   display: flex;
   min-height: 0;
   border-top: 1px solid var(--border);
@@ -279,7 +297,12 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .pack .note, #packs .empty { color: var(--muted); --on: var(--surface); }
 #packs .empty { padding: 8px 16px; }
 .problem { color: var(--crit); --on: var(--surface); }
-#packs > .problem { padding: 0 16px 12px; overflow-wrap: anywhere; }
+#packs > .problem, .runs > .problem { padding: 0 16px 12px; overflow-wrap: anywhere; }
+
+/* The list of runs, under the packs, drawn as the packs are: one button for each run, its id, and under it its graph,
+   the word of its state and whether a process holds it, or the error of a folder the list cannot read. */
+.runs { margin-top: 24px; }
+#run-list { padding: 0; list-style: none; }
 
 /* The verdict: one line for each part, with a sign and a word, so the colour is never the only teller. A refusal is in
    the words of the check that made it. */

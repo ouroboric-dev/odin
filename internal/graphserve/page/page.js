@@ -1,7 +1,7 @@
 // The graph editor's page: the frame and the map (spec §3.6). A plain script, read as it is served: no module, no
-// build step, no dependency. Two scripts are loaded before it, which know nothing of the browser: layout.js
-// (YggLayout: where each box and arrow of a view goes) and pick.js (YggPick: what each box stands for, and its
-// words). This file draws what they give.
+// build step, no dependency. Three scripts are loaded before it, which know nothing of the browser: layout.js
+// (YggLayout: where each box and arrow of a view goes), pick.js (YggPick: what each box stands for, and its words)
+// and watch.js (YggWatch: what the page shows of a run, and how often it asks for it). This file draws what they give.
 //
 // The areas of the page, by id:
 //
@@ -12,7 +12,12 @@
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
 //   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
-//   #packs        the list of the store's packs, one button for each in #pack-list
+//   #run-top      the top line of the open run, in the run mode only: #run-line and #run-stage, the sentence of its
+//                 state in #run-why, the error of an answer that failed in #run-problem, and #run-leave, which leaves
+//                 the run mode (see "The run mode" below)
+//   #run-notice   what the page says of the pack the run pinned: changed, or gone or refused, which has no map
+//   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
+//                 project's runs, one button for each in #run-list
 //   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
 //                 before them, in #levels, #level-overview and #level-details close and open every stage and frame
 //   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
@@ -30,7 +35,8 @@
 // The state is the one object `state` below. The page reads two documents and writes none: the store
 // (ygg.graph-store/v1), once, and the view of the open pack (ygg.graph-view/v1), again every time a pack is opened or
 // the realm preview changes, so a file changed on disk shows on the next load. It also reads the text of a prompt,
-// when a person opens one from the fields.
+// when a person opens one from the fields. With a project it reads the list of its runs (ygg.run-list/v1), and in
+// the run mode the view of the open run (ygg.run-view/v1), again and again while the run goes on.
 //
 // Four rules hold in this file, and page_test.go checks them:
 //
@@ -40,8 +46,8 @@
 //   - The page's policy refuses a style attribute and a handler attribute, and says nothing when it does. So what
 //     shows is set with classes, with the hidden property and with attributes named in quotes, and what listens is
 //     added with addEventListener.
-//   - The key is in the address, so every path is relative: the script asks for 'api/store', 'api/view?…' and
-//     'api/prompt?…' only.
+//   - The key is in the address, so every path is relative: the script asks for 'api/store', 'api/view?…',
+//     'api/prompt?…', 'api/runs' and 'api/run?…' only.
 
 'use strict';
 
@@ -58,10 +64,14 @@ var state = {
   fit: false,      // Fit is on: the map stays fitted to its area, see "The scale"
   closed: new Set(), // the ids of the stages and top-level frames of the view that are drawn closed: see "Two levels"
   turn: 0,          // counts the views asked for, so that an answer that comes late is dropped
-  asked: 0          // counts the prompts asked for, and the packs opened, for the same reason
+  asked: 0,         // counts the prompts asked for, and the packs opened, for the same reason
+  run: null,        // the open run in the run mode, or null: see "The run mode"
+  runs: false,      // the server lists the project's runs
+  listed: 0         // counts the lists of runs asked for, so that an answer that comes late is dropped
 };
 
 var NAMED = '@open';            // the name of the pack the command named by folder
+var RUN = 'run/';               // state.pack in the run mode is this and the run's id: no name of a pack holds a slash
 var MODE_KEY = 'ygg-graph-mode'; // where the mode a person chose is kept
 var LEGEND_KEY = 'ygg-graph-legend'; // where the page keeps that the legend is open (absent when it is closed)
 var FIT_KEY = 'ygg-graph-fit'; // where the page keeps that Fit is on (absent when it is off)
@@ -140,12 +150,19 @@ async function answer(asked, asText) {
 
 function askStore() { return answer(fetch('api/store', NO_STORE)); }
 
-// askView asks for the view of a pack, by a name of the store or as @open, with the realm of the preview if any.
+// askView asks for the view of a pack, by a name of the store or as @open, with the realm of the preview if any. In
+// the run mode it asks for the map of the pack the run pinned, which has no realm preview.
 function askView(pack, realm) {
-  var query = new URLSearchParams({ pack: pack });
-  if (realm) query.set('realm', realm);
+  var run = pack.indexOf(RUN) === 0;
+  var query = new URLSearchParams(run ? { run: pack.slice(RUN.length) } : { pack: pack });
+  if (realm && !run) query.set('realm', realm);
   return answer(fetch('api/view?' + query, NO_STORE));
 }
+
+// askRuns asks for the list of the project's runs, and askRun for the view of one run.
+function askRuns() { return answer(fetch('api/runs', NO_STORE)); }
+
+function askRun(id) { return answer(fetch('api/run?' + new URLSearchParams({ id: id }), NO_STORE)); }
 
 // askPrompt asks for the text of the prompt a row of the fields opens: opens is { node } or { node, realm }, as
 // YggPick.rows gives it, and pack is what askView takes.
@@ -373,7 +390,7 @@ function forgetPrompt() {
 async function openPrompt(row) {
   if (!state.map || state.map.pack !== state.pack) return;
   var asked = ++state.asked;
-  var got = await askPrompt(state.pack, row.opens);
+  var got = state.run ? { status: 404, doc: null, error: RUN_NO_PROMPT } : await askPrompt(state.pack, row.opens);
   if (asked !== state.asked) return;
   showPrompt(row.label, got);
   chooseText(true);
@@ -415,12 +432,16 @@ function say(parts) {
   else area.removeAttribute('tabindex');
 }
 
+// The map of a run's pack has the contract part of the verdict only: the run checked its machine when it started.
+var RUN_MACHINE = 'This machine: not checked again, since the run checked it when it started.';
+var RUN_NO_PROMPT = 'The page does not open the prompts of a run\'s pack. They are in the pack\'s folder.';
+
 function showVerdict(verdict) {
   var machine = verdict.realm ? 'This machine, with the realm ' + verdict.realm : 'This machine';
   say([
     part('Contract', verdict.contract),
     verdict.machine ? part(machine, verdict.machine)
-      : make('p', 'skipped', 'This machine: not checked, because the contract refuses the graph.'),
+      : make('p', 'skipped', state.run ? RUN_MACHINE : 'This machine: not checked, because the contract refuses the graph.'),
     make('p', 'aside', PROJECT_MAY_REFUSE)
   ]);
 }
@@ -1400,6 +1421,288 @@ function showAnswer(got) {
   }
 }
 
+// ---- The list of runs (watch spec §3.10)
+//
+// With a project, #runs lists its runs under the packs, in the order of the list the server gives (running first, then
+// those that wait): the page sorts nothing. An entry the list cannot read shows its error, in the list's words, and
+// opens as the others do. The list is asked again every RUNS_PACE while it is shown (spec §3.9).
+
+var RUNS_PACE = 15000;
+
+// showRuns writes the list of runs from an answer of api/runs. A server with no project answers 404: there is no
+// list, and #runs stays hidden. An answer that fails keeps the list there is, and says why under its title. The
+// button that has the focus keeps it, so a list asked again does not take the focus from a person in it.
+function showRuns(got) {
+  var area = byId('runs'), list = byId('run-list');
+  if (got.status === 404 && !state.runs) return;
+  state.runs = true;
+  area.hidden = false;
+  if (got.status !== 200) {
+    note(byId('runs-error'), 'The runs could not be listed. ' + got.error);
+    return;
+  }
+  var focused = list.contains(document.activeElement) ? document.activeElement.dataset.run : '';
+  note(byId('runs-error'), '');
+  byId('runs-dir').textContent = got.doc.project;
+  list.replaceChildren();
+  got.doc.runs.forEach(function (entry) { list.append(runItem(entry)); });
+  if (got.doc.runs.length === 0) list.append(make('li', 'empty', 'This project has no runs.'));
+  markRun();
+  list.querySelectorAll('button').forEach(function (button) {
+    if (focused && button.dataset.run === focused) button.focus();
+  });
+}
+
+// runItem is one run of the list: a button that opens it, with its id, its graph, the word of its state and whether a
+// process holds it; or with the error of a folder the list cannot read.
+function runItem(entry) {
+  var item = make('li'), button = make('button', 'pack run');
+  button.type = 'button';
+  button.dataset.run = entry.id;
+  button.append(make('span', 'id', entry.id));
+  if (entry.error) button.append(make('span', 'problem', '✗ ' + entry.error));
+  else {
+    var about = [entry.graph + ' ' + entry.graph_version, YggWatch.stateWord(entry.state)];
+    if (entry.live) about.push('live');
+    button.append(make('span', 'note', about.join(' · ')));
+  }
+  button.addEventListener('click', function () { openRun(entry.id); });
+  item.append(button);
+  return item;
+}
+
+// markRun marks the button of the open run, as markOpen marks the open pack's.
+function markRun() {
+  byId('run-list').querySelectorAll('button').forEach(function (button) {
+    if (state.run && button.dataset.run === state.run.id) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  });
+}
+
+// listRuns asks for the list again and shows it, unless a later one was asked for meanwhile.
+async function listRuns() {
+  var listed = ++state.listed;
+  var got = await askRuns();
+  if (listed !== state.listed) return;
+  showRuns(got);
+}
+
+// runsTick asks for the list of runs again while it is shown.
+function runsTick() {
+  if (state.runs && !byId('packs').hidden) listRuns();
+}
+
+// ---- The run mode (watch spec §3.9 and §3.10)
+//
+// A pick of a run, or an address that ends with #run=<id>, opens the run mode. state.run is then the open run:
+//
+//   { id, view, plan, pace, timer, error, mapAsked, from }
+//
+// view is the last view of the run that came, or null before the first; plan is the layout of the map of its pack,
+// with nothing closed, which YggWatch.top reads the stages from; pace is the time to the next request, from
+// YggWatch.every; timer is the request that waits; error is the error of the last answer, or ''; mapAsked says that
+// the map was asked for, or that there is none; from is the pack that was open before, which #run-leave opens again.
+//
+// state.pack is RUN and the run's id, so the map of the run's pack is drawn by showView as a pack's is, from
+// api/view?run= (askView), and keeps its scale, its folds and its pick between the run's answers. The realm preview is
+// hidden: a run's pack is checked as the run pinned it.
+//
+// refresh is the one function that asks for the run's view. It asks again after the pace YggWatch.every gives the
+// view: 3 s while the run runs, 15 s while it waits, and never when it ended. An answer that fails keeps the last view
+// and the pace, says its error, and the page asks again. Between two answers, tick shows the top line again once a
+// second, from the page's clock, so a time that still runs goes on.
+
+var FIRST_PACE = 15000; // the pace before a first view came: a first answer that fails is asked again
+var TICK = 1000;
+
+// showRunMode shows the run's top line and hides the realm preview, or the other way round.
+function showRunMode(on) {
+  byId('run-top').hidden = !on;
+  byId('realm-label').hidden = on;
+  byId('realm').hidden = on;
+  byId('realm-help').hidden = on;
+  byId('realm-notice').hidden = on;
+  if (!on) byId('run-notice').replaceChildren();
+}
+
+// hashRun is the run the address names after #run=, or ''.
+function hashRun() {
+  var named = /^#run=(.+)$/.exec(location.hash);
+  if (!named) return '';
+  try {
+    return decodeURIComponent(named[1]);
+  } catch (e) {
+    return '';
+  }
+}
+
+// followHash opens the run the address names, or leaves the run mode when it names none.
+function followHash() {
+  var id = hashRun();
+  if (id && !(state.run && state.run.id === id)) openRun(id);
+  else if (!id && state.run) leaveRun();
+}
+
+// openRun opens a run: the run mode, an empty map until the run's view and its pack's map come, and the asking. The
+// address ends with #run=<id>, so that a reload opens the same run.
+function openRun(id) {
+  var from = state.run ? state.run.from : state.pack;
+  endRun();
+  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, from: from };
+  state.pack = RUN + id;
+  state.turn++; // a view of a pack still asked for is dropped
+  forgetPrompt();
+  markOpen();
+  markRun();
+  showRunMode(true);
+  if (hashRun() !== id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
+  byId('run-line').replaceChildren(make('span', 'run-id', 'Run ' + id));
+  byId('run-stage').replaceChildren();
+  note(byId('run-why'), '');
+  note(byId('run-problem'), '');
+  byId('run-notice').replaceChildren();
+  state.view = null;
+  byId('pack-name').textContent = '';
+  byId('pack-version').textContent = '';
+  showFile('', '', 'The run is loading.');
+  noMap('The run is loading.');
+  say([]);
+  refresh();
+}
+
+// endRun stops the asking of the open run, and forgets it.
+function endRun() {
+  if (!state.run) return;
+  clearTimeout(state.run.timer);
+  state.run = null;
+}
+
+// quitRun leaves the run mode, as a pack opens: the address names no run any more.
+function quitRun() {
+  if (!state.run) return;
+  endRun();
+  showRunMode(false);
+  markRun();
+  history.replaceState(null, '', location.pathname + location.search);
+}
+
+// leaveRun is the button #run-leave: it leaves the run mode and opens the pack that was open before, if any.
+function leaveRun() {
+  var from = state.run ? state.run.from : '';
+  quitRun();
+  if (from && from.indexOf(RUN) !== 0) {
+    openPack(from);
+    return;
+  }
+  state.pack = '';
+  state.turn++;
+  markOpen();
+  showNoPack();
+}
+
+// refresh asks for the view of the open run, shows it, and asks again after the pace the view gives. It is the one
+// function that asks for a run's view (askRun). An answer that fails keeps the last view and the pace.
+async function refresh() {
+  var run = state.run;
+  if (!run) return;
+  var got = await askRun(run.id);
+  if (state.run !== run) return; // the run was left, or another opened, meanwhile
+  if (got.status === 200) {
+    run.view = got.doc;
+    run.pace = YggWatch.every(got.doc);
+  }
+  run.error = got.status === 200 ? '' : got.error;
+  showRun(run);
+  if (run.pace > 0) run.timer = setTimeout(refresh, run.pace);
+}
+
+// showRun shows what the last answer gave: the top line, the notice of the run's pack, the error of an answer that
+// failed; and the first time, the map of the run's pack, or why there is none.
+function showRun(run) {
+  note(byId('run-problem'), run.error ? 'The last answer failed: ' + run.error + ' The page shows the view it had, and asks again.' : '');
+  if (!run.view) return;
+  showTop(Date.now());
+  showPackNotice(run.view.pack);
+  if (run.mapAsked) return;
+  run.mapAsked = true;
+  if (run.view.pack.state === 'missing' || run.view.pack.state === 'refused') showNoRunMap(run.view.pack);
+  else loadRunMap(run);
+}
+
+// loadRunMap asks for the map of the run's pack and draws it as a pack's (load). A map that did not come is asked for
+// again with the run's next answer.
+async function loadRunMap(run) {
+  await load();
+  if (state.run !== run) return;
+  run.plan = state.view ? layoutOf(state.view) : null;
+  run.mapAsked = state.view !== null;
+  showTop(Date.now());
+}
+
+// layoutOf gives the layout of a view with nothing closed, or null for a view the layout trips on.
+function layoutOf(view) {
+  try {
+    return YggLayout.layout(view);
+  } catch (e) {
+    return null;
+  }
+}
+
+// showNoRunMap says that the pack the run pinned gives no map: the notice gives the reader's words.
+function showNoRunMap(pack) {
+  state.view = null;
+  byId('pack-name').textContent = pack.name;
+  byId('pack-version').textContent = pack.version;
+  showFile('', '', 'The pack the run pinned gives no file to show.');
+  noMap('There is no map: the pack the run pinned is ' + pack.state + '. The notice above says why.');
+  say([]);
+}
+
+// showPackNotice writes #run-notice: that the pack changed since the run started, with what changed, or that it is
+// gone or refused, with the reader's words. A pack that is the same has no notice.
+function showPackNotice(pack) {
+  var area = byId('run-notice');
+  if (pack.state === 'changed') {
+    area.replaceChildren(make('p', '', 'The pack changed since the run started. The map shows it as it is now.'), make('p', 'caption', pack.error || ''));
+  } else if (pack.state === 'missing' || pack.state === 'refused') {
+    area.replaceChildren(make('p', 'problem', 'The pack the run pinned is ' + pack.state + ', so there is no map.'), make('p', 'caption', pack.error || ''));
+  } else {
+    area.replaceChildren();
+  }
+}
+
+// part of a line of the top: words, with a class.
+function topPart(className, text) { return { className: className, text: text }; }
+
+// showLine writes the parts that have words in a line, with a dot between two.
+function showLine(place, parts) {
+  var all = [];
+  parts.forEach(function (p) {
+    if (!p.text) return;
+    if (all.length > 0) all.push(' · ');
+    all.push(make('span', p.className, p.text));
+  });
+  place.replaceChildren.apply(place, all);
+}
+
+// showTop writes the top line of the open run at now, from YggWatch.top: the run, its graph, the word of its state,
+// its times, the spend and the time since its last line; under them the stage, the tasks and what the asking does.
+function showTop(now) {
+  var run = state.run;
+  if (!run || !run.view) return;
+  var top = YggWatch.top(run.view, run.plan, now);
+  showLine(byId('run-line'), [topPart('run-id', top.run), topPart('', top.graph), topPart('run-state', top.state), topPart('', top.time),
+    topPart('', top.spend), topPart('', top.last)]);
+  showLine(byId('run-stage'), [topPart('', top.stage), topPart('', top.tasks), topPart('caption', top.asks)]);
+  note(byId('run-why'), top.why);
+}
+
+// tick shows the top line again, once a second, from the page's clock: a time that still runs goes on between two
+// answers.
+function tick() {
+  showTop(Date.now());
+}
+
 // ---- What a person does
 
 // load asks for the view of the open pack again and shows the answer, unless a later one was asked for meanwhile.
@@ -1412,8 +1715,10 @@ async function load() {
   showAnswer(got);
 }
 
-// openPack opens a pack by its name. The prompt opened last was of the pack before: it is forgotten.
+// openPack opens a pack by its name, and leaves the run mode. The prompt opened last was of the pack before: it is
+// forgotten.
 function openPack(name) {
+  quitRun();
   state.pack = name;
   forgetPrompt();
   markOpen();
@@ -1451,6 +1756,8 @@ function listen() {
   window.addEventListener('resize', fitAgain);
   byId('level-overview').addEventListener('click', function () { showLevel(true); });
   byId('level-details').addEventListener('click', function () { showLevel(false); });
+  byId('run-leave').addEventListener('click', leaveRun);
+  window.addEventListener('hashchange', followHash); // an address with #run=<id> opens that run
   // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
   // button that closes a frame. A box the page itself gave the focus stays where it is.
   byId('map').addEventListener('focusin', function (event) {
@@ -1480,7 +1787,8 @@ function showStore(store) {
 
 // start reads the store and tries the pack the command named. A 404 there means the command named none: the page
 // then starts on the list of packs. The list is also open when the named pack gives no view, and when the packs
-// could not be listed, since the list is where the page says so.
+// could not be listed, since the list is where the page says so. It reads the list of the project's runs, and opens
+// the run the address names after #run=, as the command prints it for --run.
 async function start() {
   var levels = YggPick.levelWords();
   listen();
@@ -1489,10 +1797,10 @@ async function start() {
   byId('level-details').setAttribute('aria-label', levels.details);
   byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());
   setFit(savedFit(), false); // before the first map is drawn, so that it is drawn fitted
-  var asked = [askStore(), askView(NAMED, '')];
+  var asked = [askStore(), askView(NAMED, ''), askRuns()];
   var store = await asked[0];
   var first = await asked[1];
-  var viewed = false;
+  var viewed = false, named = hashRun();
   if (first.status === 404) {
     showNoPack();
   } else {
@@ -1503,7 +1811,11 @@ async function start() {
   showStore(store);
   showLegend(state.store);
   setLegend(savedLegend(), false);
-  showPanel(byId('packs'), byId('packs-toggle'), !viewed || !byId('store-error').hidden);
+  showRuns(await asked[2]);
+  if (named) openRun(named);
+  showPanel(byId('packs'), byId('packs-toggle'), (!viewed && !named) || !byId('store-error').hidden);
+  setInterval(tick, TICK);
+  setInterval(runsTick, RUNS_PACE);
 }
 
 document.addEventListener('DOMContentLoaded', start);
