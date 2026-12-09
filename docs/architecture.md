@@ -110,6 +110,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   session gets them too). Nothing a session left in that folder reaches the next, and none is committed. A review does
   not start with a picture missing or changed. A run is refused before the UI design when the adapter of a role that
   declares `screens` reads no images (asked of the adapter, `gungnir.ImageReader`); `ygg doctor` warns of it from the config.
+  A leaf whose realm keeps a copy of a consumed leaf's contract (`leaf.contract_copy`) gets that contract (change
+  contract-input, `internal/engine/contractinput.go`): the file the realm of the one consumed leaf names
+  (`leaf.contract`), read from the commit the project umbrella records for it, as the acceptance snapshot takes it
+  (`run.RecordedFile`), never the leaf's working copy. Odin writes it to `.ygg-inputs/api_contract/openapi.yaml` for a
+  session that declares `api_contract`, and for the command of the check `leaf.contract_copy.check` alone, emptying the
+  folder first and removing it after. A leaf that consumes no such leaf, or more than one, or whose recorded commit
+  holds no regular file there, gets none: the section says why, and the check finds no file.
 - Writes the shell and the logo of the mode into every page, and shows the brief (change ui-design-quality, UI-Q06,
   spec §4.2 and §7.1). The join copies from the outline into `ygg.ui/v1` each screen's brief (`first_read`,
   `primary_action`, `density`) and the name of its shell, each state's `kind`, and the `shells` once. Every page that
