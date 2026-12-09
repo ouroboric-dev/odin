@@ -113,7 +113,11 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 	if err != nil {
 		return schema.Implement{}, err
 	}
-	text, err := promptFor(r, n, nil, map[string]string{schema.SourceOpenFindings: findings, schema.SourceCheckResults: checks})
+	extra := map[string]string{schema.SourceOpenFindings: findings, schema.SourceCheckResults: checks}
+	if err := withAPIContract(ctx, r, n, nil, extra); err != nil {
+		return schema.Implement{}, err
+	}
+	text, err := promptFor(r, n, nil, extra)
 	if err != nil {
 		return schema.Implement{}, err
 	}
@@ -181,8 +185,12 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	if err != nil {
 		return jormungandr.CheckOutcome{}, err
 	}
+	wrote, err := l.writeContractForCheck(ctx, rl, name)
+	if err != nil {
+		return jormungandr.CheckOutcome{}, errors.Join(err, dropInputs(r, n))
+	}
 	res, err := runCheckEnv(ctx, r, n.ID, n.Repo, r.RepoDir(n.Repo), spec, filepath.Join(r.Dir, rel), env)
-	if plan != nil { // the prototype pages were Odin's, for this command only
+	if plan != nil || wrote { // the prototype pages, or the consumed leaf's contract, were Odin's, for this command only
 		if derr := dropInputs(r, n); derr != nil && err == nil {
 			err = derr
 		}
@@ -358,6 +366,9 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 		if extra[schema.SourceScreens], images, err = screensFor(ctx, r, n, rv.Role, attempt); err != nil {
 			return schema.Review{}, err
 		}
+	}
+	if err := withAPIContract(ctx, r, n, &rv, extra); err != nil {
+		return schema.Review{}, err
 	}
 	// The prompt is built, and its input files written, before the snapshot: they are Odin's, not the reviewer's.
 	text, err := promptFor(r, n, &rv, extra)

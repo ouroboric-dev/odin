@@ -19,13 +19,14 @@ import (
 type Node struct {
 	Owner      string
 	Visibility gungnir.Visibility
-	Leaf       bool            // a leaf holds a README; an umbrella holds umbrella.yaml
-	Children   map[string]Node // path relative to this umbrella: child node
-	Plain      []string        // submodules that are not nodes, such as shared assets an umbrella vendors
-	Pin        Pin             // a leaf's realm leaf, and its version
-	GraphPin   Pin             // an umbrella's graph pack and its version (Realm holds the graph's name)
-	RuntimePin Pin             // an umbrella's runtime realm and its version
-	Consumes   []string        // a leaf: the sibling leaves it calls
+	Leaf       bool              // a leaf holds a README; an umbrella holds umbrella.yaml
+	Children   map[string]Node   // path relative to this umbrella: child node
+	Plain      []string          // submodules that are not nodes, such as shared assets an umbrella vendors
+	Pin        Pin               // a leaf's realm leaf, and its version
+	GraphPin   Pin               // an umbrella's graph pack and its version (Realm holds the graph's name)
+	RuntimePin Pin               // an umbrella's runtime realm and its version
+	Consumes   []string          // a leaf: the sibling leaves it calls
+	Files      map[string]string // a leaf: more files of its commit, by path, beside its README
 }
 
 // Pin is a realm leaf and the version a fixture node pins; the zero Pin is none.
@@ -84,6 +85,12 @@ func build(t testing.TB, ctx context.Context, remotes, name string, n Node, root
 	run(t, ctx, t.TempDir(), "init", "-q", dir)
 	if n.Leaf {
 		write(t, filepath.Join(dir, "README.md"), "# "+name+"\n")
+		for p, body := range n.Files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, p), body)
+		}
 	} else {
 		u := schema.Umbrella{Root: root, Owner: n.Owner, Visibility: n.Visibility, Graph: n.GraphPin.Realm, GraphVersion: n.GraphPin.Version,
 			Runtime: n.RuntimePin.Realm, RuntimeVersion: n.RuntimePin.Version, Children: map[string]schema.Child{}}

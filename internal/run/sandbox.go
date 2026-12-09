@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
@@ -194,35 +195,88 @@ func (r *Run) snapshotSources(ctx context.Context, revs map[string]string) ([]sn
 		return nil, err
 	}
 	for _, path := range r.Setup.projectLeaves() {
-		full := filepath.Join(r.Setup.ProjectPath, path)
-		n, ok := byPath[full]
-		if !ok || !n.Present {
-			return nil, fmt.Errorf("the leaf %s is not checked out", path)
-		}
-		parent := byPath[""]
-		for d := filepath.Dir(full); d != "."; d = filepath.Dir(d) {
-			if u, ok := byPath[d]; ok {
-				parent = u
-				break
-			}
-		}
-		repo := git.Repo{GitDir: n.GitDir, WorkTree: n.Dir}
-		rev := revs[path]
-		if rev == "" {
-			rel, err := filepath.Rel(parent.Path, full)
-			if err != nil {
-				return nil, err
-			}
-			if rev, err = recordedCommit(ctx, git.Repo{GitDir: parent.GitDir, WorkTree: parent.Dir}, filepath.ToSlash(rel)); err != nil {
-				return nil, fmt.Errorf("the leaf %s: %w", path, err)
-			}
-		}
-		if _, err := repo.Run(ctx, "cat-file", "-e", rev+"^{commit}"); err != nil {
-			return nil, fmt.Errorf("the leaf %s does not have the commit %s", path, rev)
+		repo, rev, err := r.leafAt(ctx, byPath, path, revs[path])
+		if err != nil {
+			return nil, err
 		}
 		sources = append(sources, snapshot.Source{Rel: path, Repo: repo, Rev: rev})
 	}
 	return sources, nil
+}
+
+// leafAt is the repo of the leaf at path, a path from the project, and the commit rev, or, when rev is empty, the
+// commit its parent umbrella records for it. byPath holds the nodes of the tree by their path from the root.
+func (r *Run) leafAt(ctx context.Context, byPath map[string]tree.Node, path, rev string) (git.Repo, string, error) {
+	full := filepath.Join(r.Setup.ProjectPath, path)
+	n, ok := byPath[full]
+	if !ok || !n.Present {
+		return git.Repo{}, "", fmt.Errorf("the leaf %s is not checked out", path)
+	}
+	parent := byPath[""]
+	for d := filepath.Dir(full); d != "."; d = filepath.Dir(d) {
+		if u, ok := byPath[d]; ok {
+			parent = u
+			break
+		}
+	}
+	repo := git.Repo{GitDir: n.GitDir, WorkTree: n.Dir}
+	if rev == "" {
+		rel, err := filepath.Rel(parent.Path, full)
+		if err != nil {
+			return git.Repo{}, "", err
+		}
+		if rev, err = recordedCommit(ctx, git.Repo{GitDir: parent.GitDir, WorkTree: parent.Dir}, filepath.ToSlash(rel)); err != nil {
+			return git.Repo{}, "", fmt.Errorf("the leaf %s: %w", path, err)
+		}
+	}
+	if _, err := repo.Run(ctx, "cat-file", "-e", rev+"^{commit}"); err != nil {
+		return git.Repo{}, "", fmt.Errorf("the leaf %s does not have the commit %s", path, rev)
+	}
+	return repo, rev, nil
+}
+
+// NoRecordedFile is why RecordedFile has no file to give: the leaf is not checked out or its umbrella records no
+// commit of it, or the file is not a regular file of that commit, or it is over the bound.
+type NoRecordedFile struct{ Reason string }
+
+func (e *NoRecordedFile) Error() string { return e.Reason }
+
+// RecordedFile reads file, a path in the leaf at leaf (a path from the project), at the commit the leaf's umbrella
+// records for it: the commit a snapshot of the project, and so the acceptance run of a pointer move, takes it at
+// (snapshotSources), never its working copy or the run's branch. It returns the bytes and the commit. A file it cannot
+// give is a *NoRecordedFile that says why: a link, a folder or a file over limit bytes is not given.
+func (r *Run) RecordedFile(ctx context.Context, leaf, file string, limit int64) ([]byte, string, error) {
+	byPath := map[string]tree.Node{}
+	if err := tree.Walk(ctx, r.Setup.Root, func(n tree.Node) error { byPath[n.Path] = n; return nil }); err != nil {
+		return nil, "", err
+	}
+	repo, rev, err := r.leafAt(ctx, byPath, leaf, "")
+	if err != nil {
+		return nil, "", &NoRecordedFile{err.Error()}
+	}
+	out, err := repo.Run(ctx, "ls-tree", "--full-tree", rev, "--", file)
+	if err != nil {
+		return nil, "", err
+	}
+	f := strings.Fields(strings.SplitN(out, "\t", 2)[0])
+	switch {
+	case out == "":
+		return nil, rev, &NoRecordedFile{fmt.Sprintf("the leaf %s has no %s at the commit %.12s that the project records for it", leaf, file, rev)}
+	case len(f) != 3 || f[1] != "blob" || (f[0] != "100644" && f[0] != "100755"):
+		return nil, rev, &NoRecordedFile{fmt.Sprintf("%s of the leaf %s is not a regular file at the commit %.12s that the project records for it", file, leaf, rev)}
+	}
+	size, err := repo.Run(ctx, "cat-file", "-s", f[2])
+	if err != nil {
+		return nil, "", err
+	}
+	if n, err := strconv.ParseInt(strings.TrimSpace(size), 10, 64); err != nil || n > limit {
+		return nil, rev, &NoRecordedFile{fmt.Sprintf("%s of the leaf %s is over %d bytes at the commit %.12s", file, leaf, limit, rev)}
+	}
+	data, err := repo.Output(ctx, "cat-file", "blob", f[2])
+	if err != nil {
+		return nil, "", err
+	}
+	return data, rev, nil
 }
 
 // recordedCommit is the commit the umbrella repo records for its child at rel: the gitlink in its HEAD.
