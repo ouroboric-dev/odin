@@ -95,7 +95,10 @@
 // "" with no words; the sentences of the lines and of the mark are the page's. A test asks that every look and every
 // kind of arrow has an entry, and that every kind of the store is reachable. The look "closed" is the box of a
 // closed frame, "stage" the box of a closed stage and "stage open" the mark of an open one: their sentences are the
-// page's, since a stage is the page's drawing and no kind of the contract.
+// page's, since a stage is the page's drawing and no kind of the contract. Last come the marks of a run (watch spec
+// §3.10): an entry for each of the eight states of a node, whose look is "run-mark state-" and the state, named with
+// the word the map writes beside the glyph (YggWatch.markWord, which a test holds equal), with a sentence of the
+// page's that says the glyph and what the state means.
 //
 // The arrows
 //
@@ -560,6 +563,15 @@
   const CLOSED = "A loop, a foreach or a fanout drawn as one box, with what it holds under its kind. A click opens it and shows its inside. The button with the minus sign on an open frame's caption closes it again.";
   const STAGE = "The work of one gate drawn as one box, with a dash-dot edge, its name, the word stage and what it holds. It runs from the node the gate sends the work back to up to the next stage. The map draws stages from the gates: the file does not write them. A click opens it.";
   const STAGE_OPEN = "An open stage: a dash-dot edge around its nodes, from above the arrows to under its boxes, with its name and the word stage at the top. The button with the minus sign there closes it again.";
+  // The marks of a run: the glyph, the word, and what the state means. The colour is named after the glyph, never alone.
+  const TODO = "In a run, an open circle: the run has not come to this yet.";
+  const RUNNING = "In a run, a solid triangle: this runs now, and its time goes on.";
+  const DONE = "In a run, a tick: this ended. The words after the time say a loop's attempts, how often a person sent the work back at a gate, and how often a node returned it.";
+  const FAILED = "In a run, a cross, in the colour of a notice: this failed, and the run stopped.";
+  const PAUSED = "In a run, two bars: the run is paused here, and goes on when it is resumed.";
+  const WAITING = "In a run, an hourglass on the colour of an approval point: the run waits here for a person to decide.";
+  const SKIPPED = "In a run, two arrows: the run passed over this, for its when or for a task that was given up.";
+  const INTERRUPTED = "In a run, a broken line, in the colour of a notice: the process that ran this stopped before it ended.";
 
   // lookOf is the look about gives a box of a kind: the same decision, run over a stand-in for the node.
   function lookOf(kind) {
@@ -574,7 +586,8 @@
   }
 
   // legend gives the entries of the legend in order, each { look, name, about, kinds }. look is what the page draws
-  // the sample with: a look about gives a box, closed for a closed frame, or line, line back, line implied, picked.
+  // the sample with: a look about gives a box, closed for a closed frame, or line, line back, line implied, picked, or
+  // the mark of a state of a run.
   // name is what a person reads.
   // A kind that has a sentence in the store has an entry named by it, with that sentence and no kinds ([]): the
   // legend says of a kind only what the store says. The kinds of the step's look have one entry between them: kinds
@@ -601,6 +614,14 @@
       entry("line back", "way back", BACK),
       entry("line implied", "implied arrow", IMPLIED),
       entry("picked", "picked", PICKED),
+      entry("run-mark state-todo", "to do", TODO),
+      entry("run-mark state-running", "running", RUNNING),
+      entry("run-mark state-done", "done", DONE),
+      entry("run-mark state-failed", "failed", FAILED),
+      entry("run-mark state-paused", "paused", PAUSED),
+      entry("run-mark state-waiting", "waiting", WAITING),
+      entry("run-mark state-skipped", "skipped", SKIPPED),
+      entry("run-mark state-interrupted", "interrupted", INTERRUPTED),
     ];
   }
 

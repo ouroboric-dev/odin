@@ -474,8 +474,15 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
                         from a loop's reviewers back to its implementer they give the attempts.
    What is picked       the edge of its box, 4 px in --text and solid.
    What has the focus   the page's outline, 4 px off the shape of the box, so both show on one box.
+   The mark of a run    in the run mode, on each box: a glyph of 12, drawn with a line of 1.5 px, and the words of the
+                        state, its time and what it says besides, in the caption's size (watch spec §3.10, §7). The
+                        glyph and the word tell the state, and the colour says it a third time: --muted for to do
+                        and skipped; --text for running (a solid triangle), done and paused; --crit for failed and
+                        interrupted, which a person acts on, as a notice; for waiting, an approval point, the
+                        glyph in --on-accent on a badge of --accent, and its words in --accent-text.
 
-   --text and --muted carry all of it, by the identity guide; --border is not used, and no status colour is.
+   --text and --muted carry all of it, by the identity guide; --border is not used, and no status colour is but in
+   the marks of a run.
 
    .ground is a patch of the page's ground: behind a box, so that an arrow that runs under it does not cross its
    words, and behind the words of a label, where they cut a line. It is meant to be seen against the lines it covers,
@@ -528,6 +535,26 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .arrow.back { stroke-dasharray: 6 4; }
 .arrow.implied { stroke-dasharray: 2 4; }
 .head { fill: var(--muted); --as: shape; --on: var(--bg); }
+.run-mark { pointer-events: none; }
+.run-mark .badge { fill: none; }
+.run-mark .glyph { fill: none; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+.mark-words {
+  fill: var(--text);
+  --on: var(--bg);
+  font-family: var(--font-ui);
+  font-size: var(--size-caption);
+}
+.state-none { display: none; } /* a box of a body that shows no task */
+.state-todo .glyph, .state-skipped .glyph { stroke: var(--muted); --on: var(--bg); }
+.state-todo .mark-words, .state-skipped .mark-words { fill: var(--muted); --on: var(--bg); }
+.state-running .glyph, .state-done .glyph, .state-paused .glyph { stroke: var(--text); --on: var(--bg); }
+.state-running .glyph { fill: var(--text); --as: shape; --on: var(--bg); }
+.state-running .mark-words, .state-done .mark-words, .state-paused .mark-words { fill: var(--text); --on: var(--bg); }
+.state-failed .glyph, .state-interrupted .glyph { stroke: var(--crit); --on: var(--bg); }
+.state-failed .mark-words, .state-interrupted .mark-words { fill: var(--crit); --on: var(--bg); }
+.state-waiting .badge { fill: var(--accent); --as: shape; --on: var(--bg); }
+.state-waiting .glyph { stroke: var(--on-accent); --on: var(--accent); }
+.state-waiting .mark-words { fill: var(--accent-text); --on: var(--bg); }
 .arrows, .labels { pointer-events: none; }
 .node, .closer { cursor: pointer; }
 /* The outline of the focus goes around the shape of a box, and not around a gate's id too. A box that a click gave

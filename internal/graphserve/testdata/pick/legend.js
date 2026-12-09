@@ -3,7 +3,9 @@
 // view it is given, and asks YggPick.about for the look of every box. It prints one line for each broken rule and
 // exits 1 when there is one; with none it prints one line that starts with "ok".
 //
-//   node legend.js LAYOUT.JS PICK.JS STORE.JSON VIEW.JSON...
+//   node legend.js LAYOUT.JS PICK.JS WATCH.JS STORE.JSON STATES VIEW.JSON...
+//
+// STATES are the states of a node of a run, joined with commas, as the contract's enum gives them.
 //
 // The rules
 //
@@ -32,6 +34,9 @@
 // - With no store, a store with no about, and a store with an about that has no kinds, the legend has the same
 //   entries, and the sentence of a node kind is "". Nothing is thrown.
 // - Every name is of one entry only, and the legend does not change the store.
+// - For each state of STATES the legend has one entry whose look is the look of that state's mark on the map of a
+//   run, "run-mark state-" and the state, named with the word the map writes beside the mark, which watch.js gives
+//   (YggWatch.markWord), with a sentence of the page's. No other entry has a look of a mark.
 "use strict";
 
 const fs = require("fs");
@@ -42,13 +47,15 @@ function fail(rule) {
   broken.push(rule);
 }
 
-const [layoutPath, pickPath, storePath, ...viewPaths] = process.argv.slice(2);
-if (!storePath || viewPaths.length === 0) {
-  console.error("usage: node legend.js LAYOUT.JS PICK.JS STORE.JSON VIEW.JSON...");
+const [layoutPath, pickPath, watchPath, storePath, statesList, ...viewPaths] = process.argv.slice(2);
+if (!statesList || viewPaths.length === 0) {
+  console.error("usage: node legend.js LAYOUT.JS PICK.JS WATCH.JS STORE.JSON STATES VIEW.JSON...");
   process.exit(2);
 }
 vm.runInThisContext(fs.readFileSync(layoutPath, "utf8"));
 vm.runInThisContext(fs.readFileSync(pickPath, "utf8"));
+vm.runInThisContext(fs.readFileSync(watchPath, "utf8"));
+const states = statesList.split(",");
 const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
 const storeBefore = JSON.stringify(store);
 
@@ -167,8 +174,20 @@ for (const entry of got) {
     if (lookOf(kind) !== entry.look) fail("the entry " + entry.name + " names the kind " + kind + ", whose look is " + lookOf(kind) + ", not " + entry.look);
   }
 }
+// The states of a run: one entry each, with the look of its mark and the word the map writes.
+const markWord = globalThis.YggWatch && globalThis.YggWatch.markWord;
+if (typeof markWord !== "function") fail("watch.js sets no YggWatch.markWord: the word of a state is said there, and the legend names an entry by it");
+for (const s of states) {
+  const look = "run-mark state-" + s;
+  const entries = got.filter((e) => e.look === look);
+  if (entries.length !== 1) fail("the legend has " + entries.length + " entries for the state " + s + " (the look " + JSON.stringify(look) + "), want one");
+  else if (markWord && entries[0].name !== markWord(s)) fail("the entry of the state " + s + " is named " + JSON.stringify(entries[0].name) + ", and the map writes " + JSON.stringify(markWord(s)));
+}
 for (const entry of got) {
-  if (entry.look.startsWith("line") || entry.look === "picked" || entry.look.startsWith("stage")) {
+  if (entry.look.startsWith("run-mark") && !states.some((s) => entry.look === "run-mark state-" + s)) fail("the entry " + entry.name + " has the look " + JSON.stringify(entry.look) + ", which is the mark of no state of a run");
+}
+for (const entry of got) {
+  if (entry.look.startsWith("line") || entry.look === "picked" || entry.look.startsWith("stage") || entry.look.startsWith("run-mark")) {
     if (entry.about === "") fail("the entry " + entry.name + " has no sentence of its own: the page's words are written in pick.js");
   }
 }
@@ -196,4 +215,4 @@ if (broken.length > 0) {
   console.log(broken.slice(0, 40).join("\n"));
   process.exit(1);
 }
-console.log("ok: " + got.length + " entries cover " + boxLooks.size + " looks of boxes and " + arrowLooks.size + " of arrows");
+console.log("ok: " + got.length + " entries cover " + boxLooks.size + " looks of boxes and " + arrowLooks.size + " of arrows, and the " + states.length + " states of a run");

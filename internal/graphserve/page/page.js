@@ -495,6 +495,7 @@ var STAGE_PAD = 12;  // from the boxes of an open stage to its mark, at each sid
 var STAGE_HEAD = 32; // the mark's caption, a CLOSER high, above the map's top, which is the top of the arrows' lanes,
                      // and 8 clear of it, where the words of an arrow in the top lane reach
 var STAGE_FOOT = 20; // from the boxes of an open stage down to its mark: room for a gate's id under the row
+var STAGE_FOOT_RUN = 36; // the same in the run mode: room for a gate's id and its mark under it
 var MAP_PAD = 16;    // the padding of #map (page.css)
 var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
 var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
@@ -576,6 +577,7 @@ function drawNode(map, box, what) {
   else if (box.kind === 'gate') drawGate(map, group, box, what);
   else if (FRAMES.includes(box.kind)) drawFrame(map, group, box, what);
   else drawPlain(map, group, box, what);
+  if (map.run && FRAMES.includes(box.kind) && !box.closed) frameMark(map, group, box, what);
   onPress(group, function () { press(box); });
   return group;
 }
@@ -588,29 +590,38 @@ function rect(className, box, corner) {
   return el;
 }
 
-// drawPlain draws a box of 176 by 48: its ground, its edge, and two lines of words.
+// drawPlain draws a box of 176 by 48: its ground, its edge, and two lines of words. In the run mode the second line
+// is the box's mark, in the place of its note.
 function drawPlain(map, group, box, what) {
   var room = box.w - 2 * INSET;
   var first = line(map, 'text', what.word ? 'word' : 'name', what.word || what.name, room);
+  group.append(rect('ground', box, 4), rect('shape', box, 4), at(first, box.x + INSET, box.y + 20));
+  if (map.run) {
+    markSlot(map, group, box.id, box.x + INSET, box.y + 37, room, group);
+    return;
+  }
   var second = line(map, 'text', 'note', what.note || '', room);
-  group.append(rect('ground', box, 4), rect('shape', box, 4), at(first, box.x + INSET, box.y + 20),
-    at(second, box.x + INSET, box.y + 37));
+  group.append(at(second, box.x + INSET, box.y + 37));
 }
 
-// drawGate draws a gate as a diamond, and its id as a label that placeLabels puts under it.
+// drawGate draws a gate as a diamond, and its id as a label that placeLabels puts under it. In the run mode its mark
+// is a second label, which placeLabels puts after the id, where it finds room.
 function drawGate(map, group, box, what) {
   var diamond = draw('polygon', 'shape'), ground = draw('rect', 'ground');
   var cx = box.x + box.w / 2, cy = box.y + box.h / 2;
   diamond.setAttribute('points', [cx, box.y, box.x + box.w, cy, cx, box.y + box.h, box.x, cy].join(' '));
   var name = line(map, 'text', 'name', what.name, 176);
   group.append(diamond, ground, name.el);
-  map.labels.push({ ground: ground, line: name, arrow: null, pad: GATE_PAD, narrow: CORRIDOR - 2 * GATE_PAD,
-    spots: function (w) { return gateSpots(box, w); } });
+  var label = { ground: ground, line: name, arrow: null, pad: GATE_PAD, narrow: CORRIDOR - 2 * GATE_PAD,
+    spots: function (w) { return gateSpots(box, w); } };
+  map.labels.push(label);
+  if (map.run) gateMark(map, group, box, label);
 }
 
 // drawFrame draws a loop, a foreach or a fanout: its edge, and its id and kind in the caption over its padding. All
 // of its area is the frame's to click, where no box of its own lies over it. A frame that closes (what.closes) leaves
-// room at the start of its caption for the button that closes it, which drawCloser draws.
+// room at the start of its caption for the button that closes it, which drawCloser draws. It gives the line of the
+// kind, after which the caption of an open stage has its mark in the run mode.
 function drawFrame(map, group, box, what) {
   var caption = draw('text'), start = what.closes ? SIGN + SIGN_GAP : 0, room = box.w - 2 * FRAME_PAD - start;
   var name = line(map, 'tspan', 'name', what.name, room);
@@ -620,6 +631,7 @@ function drawFrame(map, group, box, what) {
   caption.setAttribute('y', box.y + 17);
   caption.append(name.el, note.el);
   group.append(rect('shape', box, 6), caption);
+  return note;
 }
 
 // stacked draws a box as two, one behind the other and a little down and to the right: the look of a closed frame,
@@ -640,16 +652,22 @@ function foldSign(group, x, y, plus) {
 }
 
 // drawClosed draws a closed frame, a box of 176 by 64: two boxes, one behind the other, the sign that a press opens
-// it, its id, and under it its kind and what it holds. As a button it says that it is not open.
+// it, its id, and under it its kind and what it holds. As a button it says that it is not open. In the run mode the
+// third line is the mark of what it holds, in the place of the words of what it holds.
 function drawClosed(map, group, box, what) {
   var room = box.w - STACK - 2 * INSET;
   var name = line(map, 'text', 'name', what.name, room - SIGN - SIGN_GAP);
-  var note = line(map, 'text', 'note', what.note, room), holds = line(map, 'text', 'note', what.holds, room);
+  var note = line(map, 'text', 'note', what.note, room);
   group.setAttribute('aria-expanded', 'false');
   stacked(group, box, 6);
   foldSign(group, box.x + INSET, box.y + 9, true);
-  group.append(at(name, box.x + INSET + SIGN + SIGN_GAP, box.y + 20), at(note, box.x + INSET, box.y + 37),
-    at(holds, box.x + INSET, box.y + 53));
+  group.append(at(name, box.x + INSET + SIGN + SIGN_GAP, box.y + 20), at(note, box.x + INSET, box.y + 37));
+  if (map.run) {
+    markSlot(map, group, box.id, box.x + INSET, box.y + 53, room, group);
+    return;
+  }
+  var holds = line(map, 'text', 'note', what.holds, room);
+  group.append(at(holds, box.x + INSET, box.y + 53));
 }
 
 // closerBox is the square that takes the press of the button that closes a frame: at the start of the caption.
@@ -674,7 +692,8 @@ function drawCloser(box, what) {
 // ---- The mark of an open stage
 //
 // An open stage is marked as one group by a column around its boxes: STAGE_PAD wider than the stage's rectangle at
-// each side, from STAGE_HEAD above the map's top down to STAGE_FOOT under the stage's boxes. The layout keeps the
+// each side, from STAGE_HEAD above the map's top down to STAGE_FOOT under the stage's boxes (STAGE_FOOT_RUN in the run
+// mode, where a gate has its mark under its id). The layout keeps the
 // columns of two stages apart, and the boxes of no other stage or of none in them, so the mark needs no box to move.
 // Its caption is above the map's top, where the arrows' lanes are not, so no arrow runs through it, the stage's own
 // way back neither. Arrows that pass over the stage cross the column's sides. The caption is a frame's: the button
@@ -682,15 +701,19 @@ function drawCloser(box, what) {
 // stage's own look, dash-dot (page.css), so it is told from a loop's frame and a dashed one by its line as well as by
 // its words. The mark is no button and takes no click: the button that closes it says its name.
 
-// markOf is the rectangle of the mark of an open stage of the layout.
-function markOf(stage) {
-  return { x: stage.x - STAGE_PAD, y: -STAGE_HEAD, w: stage.w + 2 * STAGE_PAD, h: stage.y + stage.h + STAGE_FOOT + STAGE_HEAD };
+// markOf is the rectangle of the mark of an open stage of the layout. In the run mode (run) it reaches lower, so that a
+// gate's mark has room under its id inside the stage: no box moves for it.
+function markOf(stage, run) {
+  return { x: stage.x - STAGE_PAD, y: -STAGE_HEAD, w: stage.w + 2 * STAGE_PAD, h: stage.y + stage.h + (run ? STAGE_FOOT_RUN : STAGE_FOOT) + STAGE_HEAD };
 }
 
 // drawMark draws the mark of an open stage: its edge, and its caption after the room of the button that closes it.
+// mark is the mark's rectangle with the stage's id. In the run mode the caption ends with the stage's run mark, after
+// its name and the word stage, in the room they leave.
 function drawMark(map, mark, what) {
   var group = draw('g', 'mark ' + what.look);
-  drawFrame(map, group, mark, what);
+  var note = drawFrame(map, group, mark, what), start = what.closes ? SIGN + SIGN_GAP : 0;
+  if (map.run) markSlot(map, group, mark.id, mark.x + FRAME_PAD + start, mark.y + 17, mark.w - 2 * FRAME_PAD - start, null).line.after = note;
   return group;
 }
 
@@ -737,6 +760,158 @@ function drawArrow(map, arrow, arrows, labels) {
     spots: function (w) { return arrowSpots(arrow, w); } });
 }
 
+// ---- The marks of a run (watch spec §3.10)
+//
+// In the run mode each box of the map shows the state of the run there as a mark: a glyph and the words of
+// YggWatch.markText, the word of the state, its time and what it says besides ("done · 6m · sent back 1×"). The state
+// is never told by colour alone: the glyph has a shape of its own and the word says it (page.css gives each state its
+// colour). watch.js works every mark out (YggWatch.marks); the page draws them where the layout left room, and moves no
+// box: a plain box has its mark as its second line, in the place of its note; a closed frame and a closed stage as
+// their third, in the place of what they hold; an open frame in the padding under what it holds; an open stage in its
+// caption, after its name; a gate as a second label, which placeLabels puts after the gate's id. The name of a box's
+// button says its mark too.
+//
+// A place of a mark is { id, group, badge, glyph, line, x, y, room, button, says, taken }: the <g class="run-mark
+// state-…">, the badge and the glyph in it (12 square, its bottom on the words' baseline), the line of its words, the
+// start and the baseline of the glyph (x, y), for a gate's label the room it was given, and for an open frame what a
+// label may not sit on. The page asks YggWatch.marks for the
+// marks of the map's layout as it is drawn, with the folds that are closed, and the task picked (state.run.task, the
+// slug of a task, or '' for the task that is doing): when the map is built, once a second from tick to count the
+// times that run, and after each answer of the run (showMarks). A mark whose words outgrow the room of its label has
+// the labels placed again after an answer (refit); between two answers its words are cut to the room it has.
+
+var GLYPH = 12;      // the square of a glyph
+var GLYPH_GAP = 4;   // from a glyph to its words
+var MARK_SLACK = 8;  // what a gate's mark keeps for its words to grow, a time that counts on, before its next answer
+
+// The glyph of each state, in a square of 12: an open circle, a solid triangle, a tick, a cross, two bars, an
+// hourglass (on a badge of the colour of approval points), two arrows, a broken line.
+var GLYPHS = {
+  todo: 'M6,2 A4,4 0 1,1 5.99,2 Z',
+  running: 'M3.5,2 L10,6 L3.5,10 Z',
+  done: 'M2.5,6.5 L5,9 L9.5,3',
+  failed: 'M3,3 L9,9 M9,3 L3,9',
+  paused: 'M4,2.5 V9.5 M8,2.5 V9.5',
+  waiting: 'M3,2 H9 L3,10 H9 Z',
+  skipped: 'M2,3 L5,6 L2,9 M6.5,3 L9.5,6 L6.5,9',
+  interrupted: 'M7.5,1.5 L4,6 H8 L4.5,10.5'
+};
+
+// runMarks are the marks of a layout of the open run's map at now, or null with no view of the run.
+function runMarks(plan, now) {
+  if (!state.run || !state.run.view) return null;
+  return YggWatch.marks(state.run.view, plan, state.run.task, now);
+}
+
+// glyphOf draws the badge and the glyph of a mark into group, the square's top left corner at x, y.
+function glyphOf(group, x, y, scale) {
+  var badge = draw('rect', 'badge'), glyph = draw('path', 'glyph'), place = 'translate(' + x + ',' + y + ') scale(' + scale + ')';
+  badge.setAttribute('width', GLYPH);
+  badge.setAttribute('height', GLYPH);
+  badge.setAttribute('rx', '2');
+  badge.setAttribute('transform', place);
+  glyph.setAttribute('transform', place);
+  group.append(badge, glyph);
+  return { badge: badge, glyph: glyph };
+}
+
+// markSlot makes the place of the mark of the box or stage id in parent: the glyph at x, its words after it, on the
+// baseline y, in room with the glyph. button is the box's button, whose name then says the mark, or null. The words
+// are written, and measured with the map's other words by fitMap.
+function markSlot(map, parent, id, x, y, room, button) {
+  var group = draw('g', 'run-mark'), shapes = glyphOf(group, 0, 0, 1);
+  var words = line(map, 'text', 'mark-words', '', room - GLYPH - GLYPH_GAP);
+  group.append(words.el);
+  parent.append(group);
+  var slot = { id: id, group: group, badge: shapes.badge, glyph: shapes.glyph, line: words, x: x, y: y, room: null, button: button,
+    says: button ? button.getAttribute('aria-label') : '' };
+  map.states.push(slot);
+  writeMark(slot, map.run.get(id), false);
+  return slot;
+}
+
+// frameMark makes the place of an open frame's mark: in the padding under what it holds, where a label does not sit on
+// it. What a label may not sit on is as wide as the mark's words, which fitMap measures (taken).
+function frameMark(map, group, box) {
+  var slot = markSlot(map, group, box.id, box.x + FRAME_PAD, box.y + box.h - 4, box.w - 2 * FRAME_PAD, group);
+  slot.taken = { x: slot.x, y: box.y + box.h - FRAME_PAD, w: box.w - 2 * FRAME_PAD, h: FRAME_PAD, frame: false };
+  map.solid.push(slot.taken);
+}
+
+// gateMark makes the place of a gate's mark: a label of its own, on a ground, that placeLabels puts after the gate's
+// id, with the room of the glyph and some to spare. Its words are cut to the room it was given until it is placed again.
+// Its places are first right under the id (id, once placeLabels put it: its left edge, its right edge, the gate's
+// middle), then those of a gate's id.
+function gateMark(map, group, box, id) {
+  var label = draw('g'), ground = draw('rect', 'ground');
+  label.append(ground);
+  group.append(label);
+  var slot = markSlot(map, label, box.id, 0, 0, Infinity, group);
+  var extra = GLYPH + GLYPH_GAP + MARK_SLACK;
+  map.labels.push({ ground: ground, line: slot.line, arrow: null, pad: GATE_PAD, narrow: CORRIDOR - 2 * GATE_PAD - extra, extra: extra,
+    spots: function (w) {
+      var under = id.r ? [id.r.x, id.r.x + id.r.w - w, box.x + box.w / 2 - w / 2].map(function (x) { return { x: x, y: id.r.y + LABEL_H, w: w, h: LABEL_H }; }) : [];
+      return under.concat(gateSpots(box, w));
+    },
+    placed: function (r) {
+      slot.x = r.x + GATE_PAD;
+      slot.y = r.y + 11;
+      slot.room = r.w - 2 * GATE_PAD - GLYPH - GLYPH_GAP;
+    } });
+}
+
+// writeMark writes a mark in its place: the class of its state, its glyph, its words, and the name of the box's
+// button. measured, with the map on the page, it also cuts the words to their room and puts the glyph and the words
+// where they go, and says whether the words of a label were cut, which more room would show whole.
+function writeMark(slot, mark, measured) {
+  var s = mark && mark.state ? mark.state : 'none', text = YggWatch.markText(mark);
+  slot.group.setAttribute('class', 'run-mark state-' + s);
+  slot.glyph.setAttribute('d', GLYPHS[s] || '');
+  slot.line.text = text;
+  if (slot.button) {
+    var says = text ? slot.says + ', ' + text : slot.says;
+    slot.button.setAttribute('aria-label', says);
+    slot.button.querySelector('title').textContent = says;
+  }
+  if (!measured) return false;
+  slot.line.el.textContent = text;
+  slot.line.width = slot.line.el.getComputedTextLength();
+  var whole = slot.line.width;
+  cutLine(slot.line, (slot.room === null ? slot.line.room : slot.room) - before(slot.line));
+  placeMark(slot);
+  return slot.room !== null && slot.line.width < whole;
+}
+
+// placeMark puts the glyph of a mark and its words in their place, after the lines before them in a caption.
+function placeMark(slot) {
+  var x = slot.x + before(slot.line), top = slot.y - GLYPH + 2, place = 'translate(' + x + ',' + top + ') scale(1)';
+  slot.badge.setAttribute('transform', place);
+  slot.glyph.setAttribute('transform', place);
+  at(slot.line, x + GLYPH + GLYPH_GAP, slot.y);
+}
+
+// showMarks writes the marks of the map on screen at now, from the open run's last view: once a second, as tick
+// counts the times that run, and after each answer (again), when a mark whose words were cut in a label has the labels
+// placed again. It draws nothing on a map that is not the open run's.
+function showMarks(now, again) {
+  var map = state.map;
+  if (!map || !map.run) return;
+  var marks = runMarks(map.plan, now);
+  if (!marks) return;
+  var cut = false;
+  map.run = marks;
+  map.states.forEach(function (slot) { cut = writeMark(slot, marks.get(slot.id), true) || cut; });
+  if (again && cut) refit();
+}
+
+// pickTask shows the states of a task of the run on the body of its foreach: slug is the task's, or '' for the task
+// that is doing. The tasks table of the run picks a task with it.
+function pickTask(slug) {
+  if (!state.run) return;
+  state.run.task = slug;
+  showMarks(Date.now(), true);
+}
+
 // ---- The legend's samples
 //
 // A sample is a small <svg> drawn with the classes the map draws its look with, so that the rules of page.css that
@@ -747,8 +922,8 @@ var SAMPLE_W = 56; // the room of a sample
 var SAMPLE_H = 28;
 
 // sampleOf draws the sample of a look: a look YggPick.about gives a box, "closed" for a closed frame, "stage" for a
-// closed stage, "stage open" for the mark of an open one, "line", "line back" or "line implied" for an arrow, or
-// "picked".
+// closed stage, "stage open" for the mark of an open one, "line", "line back" or "line implied" for an arrow,
+// "picked", or "run-mark state-" and a state for the mark of a run's state, whose glyph it draws half as large again.
 function sampleOf(look) {
   var svg = draw('svg', 'sample'), shape;
   svg.setAttribute('width', SAMPLE_W);
@@ -765,6 +940,11 @@ function sampleOf(look) {
   }
   var group = draw('g', 'node ' + look);
   svg.append(group);
+  if (look.indexOf('run-mark state-') === 0) {
+    var big = 1.5, shapes = glyphOf(group, (SAMPLE_W - big * GLYPH) / 2, (SAMPLE_H - big * GLYPH) / 2, big);
+    shapes.glyph.setAttribute('d', GLYPHS[look.slice('run-mark state-'.length)] || '');
+    return svg;
+  }
   if (look === 'closed' || look === 'stage') {
     stacked(group, { x: 2, y: 2, w: SAMPLE_W - 4, h: SAMPLE_H - 4 }, 6);
     foldSign(group, 8, 6, true);
@@ -873,15 +1053,17 @@ function trouble(map, r, own) {
 // bestSpot gives the place of a label that costs least, the first of them: { r, cost }.
 function bestSpot(map, label) {
   var best = null;
-  label.spots(label.line.width + 2 * label.pad).forEach(function (r) {
+  label.spots(label.line.width + 2 * label.pad + (label.extra || 0)).forEach(function (r) {
     var cost = trouble(map, r, label.arrow);
     if (!best || cost < best.cost) best = { r: r, cost: cost };
   });
   return best;
 }
 
-// placeLabels puts every label: the ids of the gates first, which have the least room, then the words of the
-// arrows. A gate's id that fits nowhere whole is cut to the room between its neighbours.
+// placeLabels puts every label: the ids of the gates first, which have the least room, and in the run mode each
+// gate's mark after its id, then the words of the arrows. A gate's id that fits nowhere whole is cut to the room
+// between its neighbours. Each label keeps where it went (r), and a label with more than its line (extra: a mark's
+// glyph) is told it (placed).
 function placeLabels(map) {
   map.taken = [];
   map.labels.forEach(function (label) {
@@ -891,12 +1073,20 @@ function placeLabels(map) {
       spot = bestSpot(map, label);
     }
     setBox(label.ground, spot.r);
-    at(label.line, spot.r.x + label.pad, spot.r.y + 11);
+    label.r = spot.r;
+    if (label.placed) label.placed(spot.r);
+    else at(label.line, spot.r.x + label.pad, spot.r.y + 11);
     map.taken.push(spot.r);
   });
 }
 
 // ---- The words, measured
+
+// before is the room the lines before a line take, when it comes after them in one caption: each line's width and
+// the 8 between two.
+function before(made) {
+  return made.after ? made.after.width + 8 + before(made.after) : 0;
+}
 
 // cutLine cuts a line to a room, with an ellipsis, and notes its width. The whole text stays in the box's name.
 function cutLine(made, room) {
@@ -917,9 +1107,13 @@ function fitMap(map) {
   var widths = map.lines.map(function (made) { return made.el.getComputedTextLength(); }); // all read, then written
   map.lines.forEach(function (made, i) {
     made.width = widths[i];
-    cutLine(made, made.after ? made.room - made.after.width - 8 : made.room);
+    cutLine(made, made.room - before(made));
+  });
+  map.states.forEach(function (slot) {
+    if (slot.taken) slot.taken.w = GLYPH + GLYPH_GAP + slot.line.width + MARK_SLACK; // an open frame's mark, as wide as its words
   });
   placeLabels(map);
+  map.states.forEach(placeMark); // a run's marks, now that the words before them and the labels have their places
   var x0 = 0, y0 = 0, x1 = map.plan.width, y1 = map.plan.height;
   if (map.plan.stages.length > 0) y0 = Math.min(y0, -STAGE_HEAD); // room for a stage's caption, open or not: no stage that opens moves the map
   map.taken.concat(map.marks).forEach(function (r) {
@@ -1017,15 +1211,18 @@ function refit() {
 // ---- The drawing
 
 // buildMap makes the drawing of a layout, off the page: { pack, plan, svg, boxes, lines, labels, solid, taken,
-// marks, bounds, scale }. boxes is the Map from the id of a box to its element; solid is what a label may not sit
-// on; marks are the rectangles of the marks of the open stages. The boxes are drawn in the view's order, which the
+// marks, bounds, scale, run, states }. boxes is the Map from the id of a box to its element; solid is what a label may
+// not sit on; marks are the rectangles of the marks of the open stages. run is null, and in the run mode, for the map
+// of the open run's pack, the marks YggWatch.marks gave this layout; states are then the places the page draws them
+// in, one for each box and open stage (see "The marks of a run"). The boxes are drawn in the view's order, which the
 // Tab key then follows. An open frame of the top level in no stage has, right after it, the button that closes it;
 // an open stage has the button that closes it right before its first node. pack is the pack the view is of, as it was
 // asked for: the caller gives it, and it is not read from state.pack, which names another pack from the moment a
 // person opens one until its view arrives.
 function buildMap(view, plan, pack) {
   var map = { pack: pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
-    solid: [], taken: [], marks: [], bounds: null, scale: 1 };
+    solid: [], taken: [], marks: [], bounds: null, scale: 1, run: null, states: [] };
+  if (state.run && pack === RUN + state.run.id) map.run = runMarks(plan, Date.now()); // the run mode: see "The marks of a run"
   var stages = draw('g', 'stages'), arrows = draw('g', 'arrows'), nodes = draw('g'), labels = draw('g', 'labels');
   var full = new Set(plan.boxes.map(function (box) { return box.parent; })); // the boxes that hold a box
   var closers = new Map(); // the id of the first node of an open stage: the button that closes the stage
@@ -1035,8 +1232,8 @@ function buildMap(view, plan, pack) {
   labels.setAttribute('aria-hidden', 'true');
   plan.stages.forEach(function (stage) {
     if (stage.closed) return; // a closed stage is a box, below
-    var what = YggPick.aboutStage(stage, view), mark = markOf(stage), at = Object.assign({ id: stage.id }, mark);
-    stages.append(drawMark(map, mark, what));
+    var what = YggPick.aboutStage(stage, view), mark = markOf(stage, !!map.run), at = Object.assign({ id: stage.id }, mark);
+    stages.append(drawMark(map, at, what));
     map.marks.push(mark);
     map.solid.push(Object.assign({ frame: true }, mark), Object.assign(closerBox(at), { frame: false }));
     closers.set(stage.nodes[0], drawCloser(at, what));
@@ -1514,12 +1711,14 @@ async function runsTick() {
 //
 // A pick of a run, or an address that ends with #run=<id>, opens the run mode. state.run is then the open run:
 //
-//   { id, view, plan, pace, timer, error, mapAsked, from }
+//   { id, view, plan, pace, timer, error, mapAsked, from, task }
 //
 // view is the last view of the run that came, or null before the first; plan is the layout of the map of its pack,
 // with nothing closed, which YggWatch.top reads the stages from; pace is the time to the next request, from
 // YggWatch.every; timer is the request that waits; error is the error of the last answer, or ''; mapAsked says that
-// the map was asked for, or that there is none; from is the pack that was open before, which #run-leave opens again.
+// the map was asked for, or that there is none; from is the pack that was open before, which #run-leave opens again;
+// task is the slug of the task whose states the body of the foreach shows, or '' for the task that is doing
+// (pickTask).
 //
 // state.pack is RUN and the run's id, so the map of the run's pack is drawn by showView as a pack's is, from
 // api/view?run= (askView), and keeps its scale, its folds and its pick between the run's answers. The realm preview is
@@ -1566,7 +1765,7 @@ function followHash() {
 function openRun(id) {
   var from = state.run ? state.run.from : state.pack;
   endRun();
-  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, from: from };
+  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, from: from, task: '' };
   state.pack = RUN + id;
   state.turn++; // a view of a pack still asked for is dropped
   forgetPrompt();
@@ -1655,9 +1854,9 @@ function sentence(text) {
   return /[.!?]$/.test(said) ? said : said + '.';
 }
 
-// showRun shows what the last answer gave: the top line, the notice of the run's pack, the error of an answer that
-// failed; and the first time, the map of the run's pack, or why there is none. Before a first view came, an answer
-// that failed says that the run could not be opened, in the server's words, and the map says so too.
+// showRun shows what the last answer gave: the top line, the marks on the map, the notice of the run's pack, the error
+// of an answer that failed; and the first time, the map of the run's pack, or why there is none. Before a first view
+// came, an answer that failed says that the run could not be opened, in the server's words, and the map says so too.
 function showRun(run) {
   if (!run.view) {
     note(byId('run-problem'), 'The page could not open this run. ' + sentence(run.error) + ' It asks again every ' + run.pace / 1000 + ' s.');
@@ -1667,6 +1866,7 @@ function showRun(run) {
   }
   note(byId('run-problem'), run.error ? 'The last answer failed. ' + sentence(run.error) + ' The page shows the view it had, and asks again.' : '');
   showTop(Date.now());
+  showMarks(Date.now(), true);
   showPackNotice(run.view.pack);
   if (run.mapAsked) return;
   run.mapAsked = true;
@@ -1744,11 +1944,12 @@ function showTop(now) {
   note(byId('run-why'), top.why);
 }
 
-// tick shows the top line again, once a second, from the page's clock: a time that still runs goes on between two
-// answers.
+// tick shows the top line and the marks on the map again, once a second, from the page's clock: a time that still
+// runs goes on between two answers.
 function tick() {
   var room = roomOfTop();
   showTop(Date.now());
+  showMarks(Date.now(), false);
   if (roomOfTop() !== room) fitAgain(); // a line of the top that wraps now changes the map's area
 }
 

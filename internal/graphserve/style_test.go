@@ -2,6 +2,7 @@ package graphserve
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -576,6 +577,64 @@ func contrastFaults(rules []cssRule, tk tokens) []string {
 	return faults
 }
 
+// The colours of the marks of a run's eight states (watch spec §7): accent with on-accent marks waiting, an approval
+// point, as a badge with the glyph on it, and its words are accent-text; crit marks failed and interrupted, which a
+// person acts on; muted marks todo and skipped; text marks running and done, and paused, which §7 does not name and
+// which is no fault. The glyph is a stroke, its words a fill.
+var markColours = map[string]struct{ glyph, words string }{
+	"todo": {"muted", "muted"}, "skipped": {"muted", "muted"},
+	"running": {"text", "text"}, "done": {"text", "text"}, "paused": {"text", "text"},
+	"failed": {"crit", "crit"}, "interrupted": {"crit", "crit"},
+	"waiting": {"on-accent", "accent-text"},
+}
+
+// markColourFaults says where page.css gives a mark of a state another colour than markColours, or none: for each
+// state, the selector .state-<state> .glyph sets a stroke and .state-<state> .mark-words a fill, each one token, and
+// .state-waiting .badge fills the badge with --accent.
+func markColourFaults(rules []cssRule) []string {
+	value := func(sel, prop string) string {
+		for _, r := range rules {
+			for _, one := range strings.Split(r.sel, ",") {
+				if strings.Join(strings.Fields(one), " ") != sel {
+					continue
+				}
+				for _, d := range r.decls {
+					if d.prop == prop {
+						if m := oneVar.FindStringSubmatch(d.value); m != nil {
+							return m[1]
+						}
+						return d.value
+					}
+				}
+			}
+		}
+		return ""
+	}
+	var faults []string
+	states := slices.Sorted(maps.Keys(markColours))
+	for _, s := range states {
+		c := markColours[s]
+		switch got := value(".state-"+s+" .glyph", "stroke"); got {
+		case c.glyph:
+		case "":
+			faults = append(faults, fmt.Sprintf("the glyph of %s has no stroke: .state-%s .glyph sets none", s, s))
+		default:
+			faults = append(faults, fmt.Sprintf("the glyph of %s is --%s, want --%s", s, got, c.glyph))
+		}
+		switch got := value(".state-"+s+" .mark-words", "fill"); got {
+		case c.words:
+		case "":
+			faults = append(faults, fmt.Sprintf("the words of %s have no fill: .state-%s .mark-words sets none", s, s))
+		default:
+			faults = append(faults, fmt.Sprintf("the words of %s are --%s, want --%s", s, got, c.words))
+		}
+	}
+	if got := value(".state-waiting .badge", "fill"); got != "accent" {
+		faults = append(faults, fmt.Sprintf("the badge of waiting is --%s, want --accent: a wait for a person is an approval point", got))
+	}
+	return faults
+}
+
 // For both modes, every pair of text and background page.css uses together is 4.5:1 or more, and every stroke and
 // outline on its background 3:1 or more, computed from tokens.css (spec §3.7); and nothing in page.css dims or changes
 // a colour after that.
@@ -652,6 +711,43 @@ func TestContrast(t *testing.T) {
 		"refuses a pair inside a group":        {`@media (min-width: 1px) { p { color: var(--warn); --on: var(--surface); } }`, []string{"@media (min-width: 1px) p: color --warn on --surface is 4.46:1"}},
 	} {
 		t.Run(name, func(t *testing.T) { expectFaults(t, contrastFaults(mustCSS(t, name, c.css), tk), c.want...) })
+	}
+	// The marks of a run's states (watch spec §7, §3.10): each is a glyph and a word in the colours the spec gives, and
+	// the contrast check above computes their pairs in both modes, as it does every rule's.
+	for _, f := range markColourFaults(rules) {
+		t.Error("page.css: " + f)
+	}
+	const marks = `.run-mark .glyph { fill: none; }
+		.state-todo .glyph, .state-skipped .glyph { stroke: var(--muted); --on: var(--bg); }
+		.state-todo .mark-words, .state-skipped .mark-words { fill: var(--muted); --on: var(--bg); }
+		.state-running .glyph, .state-done .glyph, .state-paused .glyph { stroke: var(--text); --on: var(--bg); }
+		.state-running .mark-words, .state-done .mark-words, .state-paused .mark-words { fill: var(--text); --on: var(--bg); }
+		.state-failed .glyph, .state-interrupted .glyph { stroke: var(--crit); --on: var(--bg); }
+		.state-failed .mark-words, .state-interrupted .mark-words { fill: var(--crit); --on: var(--bg); }
+		.state-waiting .badge { fill: var(--accent); --as: shape; --on: var(--bg); }
+		.state-waiting .glyph { stroke: var(--on-accent); --on: var(--accent); }
+		.state-waiting .mark-words { fill: var(--accent-text); --on: var(--bg); }`
+	t.Run("accepts the marks in the colours of the spec", func(t *testing.T) {
+		expectFaults(t, markColourFaults(mustCSS(t, "", marks)))
+		expectFaults(t, contrastFaults(mustCSS(t, "", marks), tk))
+	})
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses a state with no mark":        {".state-failed .glyph, .state-interrupted .glyph", ".state-failed .glyph", "the glyph of interrupted has no stroke"},
+		"refuses a failure in a quiet colour": {"stroke: var(--crit)", "stroke: var(--muted)", "the glyph of failed is --muted, want --crit"},
+		"refuses a wait that is no approval point": {".state-waiting .badge { fill: var(--accent);", ".state-waiting .badge { fill: var(--crit);",
+			"the badge of waiting is --crit, want --accent"},
+		"refuses words of a state in another colour": {".state-todo .mark-words, .state-skipped .mark-words { fill: var(--muted);",
+			".state-todo .mark-words, .state-skipped .mark-words { fill: var(--text);", "the words of todo are --text, want --muted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(marks, c.from) {
+				t.Fatalf("the stylesheet of the test does not hold %q", c.from)
+			}
+			got := markColourFaults(mustCSS(t, name, strings.Replace(marks, c.from, c.to, 1)))
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
 	}
 	t.Run("accepts the pairs that reach their ratio", func(t *testing.T) {
 		expectFaults(t, contrastFaults(mustCSS(t, "", `body { background: var(--bg); color: var(--text); --on: var(--bg); }

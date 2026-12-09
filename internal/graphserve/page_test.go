@@ -2093,3 +2093,127 @@ func TestPageWatchesARun(t *testing.T) {
 		})
 	}
 }
+
+// ---- The run on the map (watch spec §3.10)
+
+// jsGlyph is an entry of the page's GLYPHS: a state and the path of its glyph.
+var jsGlyph = regexp.MustCompile(`(?m)^  ([a-z]+): '([^']+)',?$`)
+
+// markFaults says where the run on the map could show a mark that is not of the run's last view at the page's clock,
+// stand still, show a state by colour alone, or move a box (watch spec §3.10), which no test of Node can drive. The
+// page asks YggWatch.marks in one place, runMarks, for the layout the map is drawn with, the open run's last view and
+// its picked task; buildMap asks it for the map of the open run's pack only, and showMarks for the map on screen. Every
+// call is given the page's clock: tick writes the marks again each second, showRun after each answer, and pickTask
+// when a task is picked, which openRun starts with none. Each of the eight states of the contract has a glyph of its
+// own, and writeMark writes its class, its glyph, its words and the name of its box's button. Nothing that draws a
+// mark lays the map out: YggLayout.layout is called where it was, and a mark has places in each kind of box.
+func markFaults(js string, states []string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "runMarks(plan, now)", "YggWatch.marks(state.run.view, plan, state.run.task, now)")...)
+	faults = append(faults, callsOnlyIn(code, "YggWatch.marks(", "runMarks(plan, now)")...)
+	faults = append(faults, needIn(code, "buildMap(view, plan, pack)", "if (state.run && pack === RUN + state.run.id) map.run = runMarks(plan, Date.now());")...)
+	faults = append(faults, needIn(code, "showMarks(now, again)", "var marks = runMarks(map.plan, now);", "if (!map || !map.run) return;",
+		"writeMark(slot, marks.get(slot.id), true)", "if (again && cut) refit();")...)
+	for _, at := range regexp.MustCompile(`runMarks\(`).FindAllStringIndex(code, -1) {
+		if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+			continue
+		}
+		if head := functionAt(code, at[0]); head != "buildMap(view, plan, pack)" && head != "showMarks(now, again)" {
+			faults = append(faults, fmt.Sprintf("runMarks( is in %q: only buildMap and showMarks ask for the marks", head))
+		}
+	}
+	for _, at := range regexp.MustCompile(`showMarks\(`).FindAllStringIndex(code, -1) {
+		if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+			continue
+		}
+		if !strings.HasPrefix(code[at[0]:], "showMarks(Date.now(), ") {
+			faults = append(faults, fmt.Sprintf("showMarks is given %.30q, not the page's clock Date.now()", code[at[0]:]))
+		}
+	}
+	faults = append(faults, needIn(code, "tick()", "showMarks(Date.now(), false);")...)
+	faults = append(faults, needIn(code, "showRun(run)", "showMarks(Date.now(), true);")...)
+	faults = append(faults, needIn(code, "pickTask(slug)", "state.run.task = slug;", "showMarks(Date.now(), true);")...)
+	faults = append(faults, needIn(code, "openRun(id)", "task: ''")...)
+	faults = append(faults, needIn(code, "writeMark(slot, mark, measured)", "'run-mark state-' + s", "GLYPHS[s]", "YggWatch.markText(mark)",
+		"slot.button.setAttribute('aria-label', says);")...)
+	// a mark in every kind of box
+	faults = append(faults, needIn(code, "drawPlain(map, group, box, what)", "markSlot(")...)
+	faults = append(faults, needIn(code, "drawClosed(map, group, box, what)", "markSlot(")...)
+	faults = append(faults, needIn(code, "drawGate(map, group, box, what)", "gateMark(map, group, box, label)")...)
+	faults = append(faults, needIn(code, "drawNode(map, box, what)", "frameMark(map, group, box, what)")...)
+	faults = append(faults, needIn(code, "drawMark(map, mark, what)", "markSlot(")...)
+	// a mark moves no box: the map is laid out where it was, and nowhere else
+	for _, at := range regexp.MustCompile(`YggLayout\.layout\(`).FindAllStringIndex(code, -1) {
+		if head := functionAt(code, at[0]); !slices.Contains([]string{"drawMap(view, pack)", "stagesOf(view)", "layoutOf(view)"}, head) {
+			faults = append(faults, fmt.Sprintf("YggLayout.layout( is in %q: a mark moves no box, and the map is laid out only where it was", head))
+		}
+	}
+	// a glyph of its own for each state
+	_, rest, ok := strings.Cut(code, "\nvar GLYPHS = {\n")
+	body, _, closed := strings.Cut(rest, "\n};")
+	if !ok || !closed {
+		return append(faults, "page.js has no var GLYPHS = { … };")
+	}
+	glyphs := map[string]string{}
+	paths := map[string]string{}
+	for _, m := range jsGlyph.FindAllStringSubmatch(body, -1) {
+		if was, ok := paths[m[2]]; ok {
+			faults = append(faults, fmt.Sprintf("the glyphs of %s and %s are one shape: a state is told by its glyph, not by its colour alone", was, m[1]))
+		}
+		glyphs[m[1]], paths[m[2]] = m[2], m[1]
+	}
+	for _, s := range states {
+		if glyphs[s] == "" {
+			faults = append(faults, "GLYPHS has no glyph for the state "+s)
+		}
+	}
+	for s := range glyphs {
+		if !slices.Contains(states, s) {
+			faults = append(faults, "GLYPHS has a glyph for "+s+", which is no state of a node")
+		}
+	}
+	return faults
+}
+
+// The run on the map keeps its rules (watch spec §3.10): what the page source holds and no test of Node can drive,
+// with a breaking edit each case refuses. testdata/watch/run.js holds the marks themselves (TestMarksOfEachFixtureRun).
+func TestPageDrawsTheRunOnTheMap(t *testing.T) {
+	js, states := string(read(t, "page.js")), nodeStates(t)
+	for _, f := range markFaults(js, states) {
+		t.Error("page.js: " + f)
+	}
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses marks that stand still between two answers": {"  showMarks(Date.now(), false);\n", "\n", "tick() does not hold showMarks(Date.now(), false);"},
+		"refuses a tick that is only in a comment": {"  showMarks(Date.now(), false);\n", "  // showMarks(Date.now(), false);\n",
+			"tick() does not hold showMarks(Date.now(), false);"},
+		"refuses marks of an answer not drawn":    {"  showMarks(Date.now(), true);\n  showPackNotice", "  showPackNotice", "showRun(run) does not hold showMarks(Date.now(), true);"},
+		"refuses marks at the time of the answer": {"  showMarks(Date.now(), false);", "  showMarks(state.run.view.run.updated, false);", "showMarks is given"},
+		"refuses marks of the run on a pack's map": {"if (state.run && pack === RUN + state.run.id) map.run", "if (state.run) map.run",
+			"buildMap(view, plan, pack) does not hold if (state.run && pack === RUN + state.run.id)"},
+		"refuses marks without the picked task": {"YggWatch.marks(state.run.view, plan, state.run.task, now)", "YggWatch.marks(state.run.view, plan, '', now)",
+			"runMarks(plan, now) does not hold YggWatch.marks(state.run.view, plan, state.run.task, now)"},
+		"refuses a second place that asks for the marks": {"function pickTask(slug) {", "function peek() {\n  return YggWatch.marks(state.run.view, state.run.plan, '', Date.now());\n}\nfunction pickTask(slug) {",
+			`YggWatch.marks( is in "peek()"`},
+		"refuses a task picked and not shown":                    {"  state.run.task = slug;\n  showMarks(Date.now(), true);", "  state.run.task = slug;", "pickTask(slug) does not hold showMarks(Date.now(), true);"},
+		"refuses a run that opens on the task of the run before": {", from: from, task: '' }", ", from: from }", "openRun(id) does not hold task: ''"},
+		"refuses a plain box with no mark":                       {"    markSlot(map, group, box.id, box.x + INSET, box.y + 37, room, group);\n", "", "drawPlain(map, group, box, what) does not hold markSlot("},
+		"refuses a gate with no mark":                            {"  if (map.run) gateMark(map, group, box, label);\n", "", "drawGate(map, group, box, what) does not hold gateMark(map, group, box, label)"},
+		"refuses a mark that lays the map out again": {"function pickTask(slug) {\n  if (!state.run) return;", "function pickTask(slug) {\n  if (!state.run) return;\n  state.map.plan = YggLayout.layout(state.view, []);",
+			`YggLayout.layout( is in "pickTask(slug)"`},
+		"refuses a state told by its colour alone": {"  failed: 'M3,3 L9,9 M9,3 L3,9',", "  failed: 'M3.5,2 L10,6 L3.5,10 Z',", "the glyphs of running and failed are one shape"},
+		"refuses a state with no glyph":            {"  paused: 'M4,2.5 V9.5 M8,2.5 V9.5',\n", "", "GLYPHS has no glyph for the state paused"},
+		"refuses a button that does not say its mark": {"    slot.button.setAttribute('aria-label', says);\n", "",
+			"writeMark(slot, mark, measured) does not hold slot.button.setAttribute('aria-label', says);"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(js, c.from) {
+				t.Fatalf("page.js does not hold %q", c.from)
+			}
+			got := markFaults(strings.Replace(js, c.from, c.to, 1), states)
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}

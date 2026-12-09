@@ -847,9 +847,9 @@ The editor has three parts:
 
   The legend is a panel over the map's left side, which a toggle of the top bar opens. `YggPick.legend` gives its
   entries: one for every look of a box, for a closed frame, for a closed and an open stage, for every look of an
-  arrow and for the mark of the pick,
-  each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences of the lines and the
-  mark are the page's. `YggPick.arrowLook` and `YggPick.arrowWords` decide the look and the words of an arrow, and
+  arrow, for the mark of the pick and for each of the eight states of a run (a glyph and the word of
+  `YggWatch.markWord`), each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences
+  of the lines, the mark and the states are the page's. `YggPick.arrowLook` and `YggPick.arrowWords` decide the look and the words of an arrow, and
   `page.js` draws both from them, so the test of the legend (`testdata/pick/legend.js`) fails when the map gains a
   look that has no entry. While the legend is open the map has the legend's room at its left, and a box under the
   legend counts as out of view: one that takes the focus is scrolled clear of it.

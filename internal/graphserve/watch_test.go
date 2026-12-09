@@ -206,6 +206,134 @@ func TestWatchTopAndEvery(t *testing.T) {
 	}
 }
 
+// runMark is a mark of YggWatch.marks, as the test reads it.
+type runMark struct {
+	State string `json:"state"`
+	Time  *int64 `json:"time"`
+	Words string `json:"words"`
+}
+
+// The run on the map (watch spec §3.10, criterion 15): every box of the layout of each fixture run's pack has a mark,
+// with every stage and frame closed and with every one open. testdata/watch/run.js checks YggWatch.marks on each run
+// against the rules, which it works out again from the view (a node's state and time, a box with no node of its own,
+// the body of a foreach and the task it shows, a frame and a stage in the order of spec §3.4, a stage's time and wait,
+// the words), and that a mark moves no box of the layout; then this test holds what the marks of the fixtures are:
+// the gate that waits, a stage's time and wait worked out here from the view alone, the gate a person sent back once,
+// the loop that passed in its second attempt, the node that returned the work, the tasks and the task their body
+// shows, picked or doing or none, the run killed in a session with its stages done and skipped.
+func TestMarksOfEachFixtureRun(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, watch := pageScript(t, "layout.js"), pageScript(t, "watch.js")
+	dir := watchRuns(t)
+	said := checked(t, node, "testdata/watch/run.js", layout, watch, dir, "marks")
+	marks := map[string]map[string]runMark{} // by "NAME WAY TASK", then by the id of a box
+	for _, line := range strings.Split(said, "\n") {
+		rest, ok := strings.CutPrefix(line, "marks ")
+		if !ok {
+			continue
+		}
+		parts := strings.SplitN(rest, " ", 4)
+		if len(parts) != 4 {
+			t.Fatalf("the checker's line %q", line)
+		}
+		var got map[string]runMark
+		if err := json.Unmarshal([]byte(parts[3]), &got); err != nil {
+			t.Fatalf("the checker's line of %s: %v", parts[0], err)
+		}
+		marks[strings.Join(parts[:3], " ")] = got
+	}
+	for _, name := range append(slices.Clone(fixtureNames), "Cut") {
+		for _, way := range []string{"open", "closed"} {
+			if len(marks[name+" "+way+" -"]) == 0 {
+				t.Errorf("the checker gave no marks of %s with everything %s", name, way)
+			}
+		}
+	}
+	views := map[string]schema.RunView{}
+	for _, name := range []string{"Gate", "Loop"} {
+		b, err := os.ReadFile(filepath.Join(dir, name+".run.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v schema.RunView
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatal(err)
+		}
+		views[name] = v
+	}
+	ms := func(n int64) *int64 { return &n }
+	type want struct {
+		state string
+		time  *int64 // nil: not held; use noTime for a mark with no time
+		words string
+	}
+	noTime := ms(-1)
+	cases := map[string]map[string]want{
+		"Gate open -": {"design": {"done", nil, ""}, "spec": {"todo", noTime, ""}, "design-gate": {"waiting", nil, ""}},
+		"Gate closed -": {"spec-gate#stage": {"todo", noTime, ""}, "plan-gate#stage": {"todo", noTime, ""},
+			"feature-gate#stage": {"todo", noTime, ""}},
+		"Done open -":   {"spec-gate": {"done", nil, "sent back 1×"}, "spec": {"done", nil, ""}},
+		"Done closed -": {"design-gate#stage": {"done", nil, ""}, "spec-gate#stage": {"done", nil, "sent back 1×"}, "feature-gate#stage": {"done", nil, ""}},
+		"Loop open -": {"build": {"done", nil, "attempt 2 of 3"}, "build#implementer": {"done", noTime, ""}, "build#checks": {"done", noTime, ""},
+			"build-spec": {"done", nil, ""}, "build-quality": {"done", nil, ""}, "feature-gate": {"waiting", nil, ""}, "merge": {"todo", noTime, ""}},
+		"Tasks open -": {"tasks": {"waiting", nil, "1 of 4 · shows gallery-t002"}, "ready": {"done", nil, "returned 1×"},
+			"implement": {"done", nil, "attempt 1 of 2"}, "implement#implementer": {"done", noTime, ""}, "feature-gate": {"waiting", nil, ""},
+			"land": {"todo", noTime, ""}, "move": {"todo", noTime, ""}},
+		"Tasks open gallery-t001": {"tasks": {"waiting", nil, "1 of 4 · shows gallery-t001"}, "implement": {"done", nil, "attempt 1 of 2"},
+			"feature-gate": {"done", nil, ""}, "land": {"done", nil, ""}, "move": {"done", nil, ""}},
+		"Tasks open idle": {"tasks": {"waiting", nil, "1 of 4"}, "implement": {"", noTime, ""}, "implement#implementer": {"", noTime, ""},
+			"feature-gate": {"", noTime, ""}, "land": {"", noTime, ""}, "move": {"", noTime, ""}},
+		"Tasks closed -": {"tasks": {"waiting", nil, "1 of 4"}, "plan-gate#stage": {"done", nil, "returned 1×"}},
+		// The body node of a fanout takes its fanout's state, and has no time of its own: its items have theirs.
+		"Fanout open -":   {"ui-design": {"done", nil, ""}, "ui-screen": {"done", noTime, ""}, "ui-gate": {"waiting", nil, ""}},
+		"Fanout closed -": {"spec": {"done", nil, ""}, "ui-gate#stage": {"waiting", nil, "1m waiting for a person"}},
+		"Cut closed -": {"design-gate#stage": {"done", nil, ""}, "spec-gate#stage": {"skipped", noTime, ""},
+			"feature-gate#stage": {"skipped", noTime, ""}},
+		"Resumed closed -": {"design-gate#stage": {"done", nil, ""}, "feature-gate#stage": {"done", nil, ""}},
+	}
+	// The stage that waits, of Gate and of Loop, worked out here from the view alone, to the millisecond: its time from
+	// the earliest first of its nodes to now, since its gate still waits, and its wait at that gate.
+	for name, c := range map[string]struct {
+		stage      string
+		ids, gates []string
+	}{
+		"Gate": {"design-gate#stage", []string{"design", "design-gate"}, []string{"design-gate"}},
+		"Loop": {"feature-gate#stage", []string{"build", "feature-gate"}, []string{"feature-gate"}},
+	} {
+		v := views[name]
+		took, wait := stageOfView(t, v, v.Run.LastEvent.UnixMilli()+65000, c.ids, c.gates)
+		w := want{"waiting", ms(took), spanWords(wait) + " waiting for a person"}
+		for _, way := range []string{" closed -", " open -"} {
+			if cases[name+way] == nil {
+				cases[name+way] = map[string]want{}
+			}
+			cases[name+way][c.stage] = w
+		}
+	}
+	for key, boxes := range cases {
+		got, ok := marks[key]
+		if !ok {
+			t.Errorf("the checker gave no marks of %s", key)
+			continue
+		}
+		for id, w := range boxes {
+			m, ok := got[id]
+			switch {
+			case !ok:
+				t.Errorf("%s: no mark of %s", key, id)
+			case m.State != w.state || m.Words != w.words:
+				t.Errorf("%s: %s is %q with the words %q, want %q with %q", key, id, m.State, m.Words, w.state, w.words)
+			case w.time == noTime && m.Time != nil:
+				t.Errorf("%s: %s has the time %d, want none", key, id, *m.Time)
+			case w.time != nil && w.time != noTime && (m.Time == nil || *m.Time != *w.time):
+				t.Errorf("%s: %s has the time %v, want %d", key, id, m.Time, *w.time)
+			case w.time == nil && w.state != "" && w.state != "todo" && m.Time == nil:
+				t.Errorf("%s: %s, which ran, has no time", key, id)
+			}
+		}
+	}
+}
+
 // A tab left open overnight (watch spec §3.9, review focus 5): the run ends, and the page stops asking; the server is
 // stopped, and the page shows the error, keeps the last view and asks again at the same pace. In Node, every gives
 // 3 s for a run that runs, 15 s for one that waits, and 0 once the view is done or failed. The page's source holds the
