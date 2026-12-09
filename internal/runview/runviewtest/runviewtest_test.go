@@ -197,7 +197,7 @@ func TestEachFixtureEndsWhereItSays(t *testing.T) {
 			}
 		}
 		if len(started) != 3 || len(ended) != 3 || started[1] > ended[0] {
-			t.Errorf("items started at lines %v and ended at %v; want three of each, and two started before the first ended", started, ended)
+			t.Fatalf("items started at lines %v and ended at %v; want three of each, and two started before the first ended", started, ended)
 		}
 		end := slices.IndexFunc(ev, func(e gungnir.Event) bool { return e.Name == gungnir.EventNodeFinished && e.Node == "ui-design" })
 		if end < 0 || end < ended[len(ended)-1] || !strings.Contains(ev[end].Result, "joined 3 screen(s)") {

@@ -1,7 +1,8 @@
 // Package runviewtest makes runs for the tests of the run view (spec §6 of the watch slice of the graph editor). Each
 // helper starts a run with the real engine and Odin's scripted agent, in a project of the test's own, takes it to
 // where its comment says, and returns it closed: no process holds its lock. The runs use no network and no real agent.
-// Only tests import this package.
+// Only tests import this package. Each run takes under 10 s alone and without -race; a test builds each fixture
+// once and shares it, rather than once for each subtest.
 //
 // Resumed kills a process: it runs the test binary again as a child, which init below turns into the run that is
 // killed (see killedRun). No other helper starts a process of its own.
@@ -188,10 +189,9 @@ func Resumed(t testing.TB) Fixture {
 		r.Close()
 		t.Fatal(err)
 	}
-	out, err := engine.Advance(ctx, r)
-	if err != nil || out.Status != run.StatusDone {
+	if out := advance(t, r); out.Status != run.StatusDone {
 		r.Close()
-		t.Fatalf("run %s: Advance() after the resume = %+v, %v; want done", r.State.ID, out, err)
+		t.Fatalf("run %s: Advance() after the resume = %+v; want done", r.State.ID, out)
 	}
 	return closed(t, r)
 }
@@ -251,10 +251,14 @@ func start(t testing.TB, o run.Options) *run.Run {
 	return r
 }
 
-// advance advances r as the command does, and closes it on an error of Odin's own.
+// advance advances r as the command does, and closes it on an error of Odin's own. Every helper advances through it.
+// The call has a minute: a session that hangs (script-hang.yaml's first build step) then fails the run, and the test,
+// instead of holding the test binary until its own timeout.
 func advance(t testing.TB, r *run.Run) engine.Outcome {
 	t.Helper()
-	out, err := engine.Advance(ctx, r)
+	actx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	out, err := engine.Advance(actx, r)
 	if err != nil {
 		r.Close()
 		t.Fatalf("run %s: Advance() = %v", r.State.ID, err)
@@ -489,7 +493,7 @@ const killEnv = "RUNVIEWTEST_KILLED_RUN"
 type killSpec struct{ Project, Config, Graph string }
 
 func init() {
-	if spec, ok := os.LookupEnv(killEnv); ok {
+	if spec := os.Getenv(killEnv); spec != "" {
 		os.Exit(killedRun(spec))
 	}
 }
