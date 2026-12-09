@@ -857,8 +857,14 @@ The editor has three parts:
   Fit is a toggle (spec §3.6): `state.fit`, kept in the browser as the legend is, and said by `aria-pressed` on the
   button. One function, `fitAgain()`, fits the map when Fit is on and does nothing when it is off. `drawMap` (so a stage or a frame
   that opens or closes, the level button, another realm and another pack), `setLegend`, `showPanel`, `refit` and the
-  window's resize call it. `zoomBy` turns Fit off, a second press on Fit turns it off and keeps the scale, and a pick
+  window's resize call it. `zoomBy(factor, at)` turns Fit off (the wheel calls it with the pointer as `at`, so the point under the pointer stays under it), a second press on Fit turns it off and keeps the scale, and a pick
   changes no scale. `YggPick.fitWords` gives the button's name.
+
+  The wheel and the drag: `onWheel` on `#map` (a listener that is not passive) zooms by `YggPick.wheelScale` when the turn is
+  more vertical than sideways and Shift is not held, and calls `preventDefault` only then; any other turn scrolls sideways
+  by itself. A press of the main button that moves more than `DRAG_FROM` (4 px) drags: the scroll follows the pointer,
+  the pointer is captured when the drag starts, and the click that ends it is stopped in the capture phase before it
+  picks. `#map` shows no scroll bar. `YggPick` holds the zoom constants.
 
   The map's controls are one row, `#map-tools`, in three groups: Legend (`#legend-toggle`); out, in, Fit, the level
   button (`#level-toggle`) and the scale; File (`#file-toggle`). The top bar holds none of the three toggles. The

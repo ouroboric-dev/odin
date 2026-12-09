@@ -230,7 +230,10 @@ main {
 }
 /* The map's area holds the map and, over its top left corner, the legend. It takes the place the map took. */
 .map-area { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); }
-#map { flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; }
+#map { flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; cursor: grab; scrollbar-width: none; }
+#map::-webkit-scrollbar { display: none; }
+#map.dragging { cursor: grabbing; }
+#map svg { user-select: none; }
 #fields, #verdict {
   flex: none;
   overflow: auto;

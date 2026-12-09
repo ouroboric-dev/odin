@@ -3,6 +3,7 @@ package graphserve
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -1508,7 +1509,7 @@ func fitFaults(js, html string) []string {
 	if body, ok := jsFunc(js, "drawMap(view, pack)"); ok && strings.Index(body, "fitAgain()") < strings.Index(body, "state.map = map;") {
 		faults = append(faults, "drawMap(view, pack) fits before state.map is the new map")
 	}
-	need("zoomBy(factor)", "setFit(false, true)")
+	need("zoomBy(factor, at)", "setFit(false, true)")
 	need("fitToArea()", "setFit(", "fitAgain()")
 	for _, head := range []string{"bring(el, room)", "seen(el)", "reveal()", "pick(id)", "mark(id)", "focusBox(id)"} {
 		if body, ok := jsFunc(js, head); ok {
@@ -1639,7 +1640,7 @@ function redraw(frame) {
 function refit() {
   fitAgain();
 }
-function zoomBy(factor) {
+function zoomBy(factor, at) {
   setFit(false, true);
 }
 function fitToArea() {
@@ -1663,7 +1664,7 @@ async function start() {
 		"refuses a legend that leaves it":      {"js", "  fitAgain(); // the legend takes room\n", "", "setLegend(open, keep) does not hold fitAgain()"},
 		"refuses a panel that leaves it":       {"js", "  panel.hidden = !open;\n  fitAgain();\n", "  panel.hidden = !open;\n", "showPanel(panel, toggle, open) does not hold fitAgain()"},
 		"refuses a window that leaves it":      {"js", "window.addEventListener('resize', fitAgain);", "", "resize does not call fitAgain"},
-		"refuses a zoom that leaves Fit on":    {"js", "  setFit(false, true);\n", "", "zoomBy(factor) does not hold setFit(false, true)"},
+		"refuses a zoom that leaves Fit on":    {"js", "  setFit(false, true);\n", "", "zoomBy(factor, at) does not hold setFit(false, true)"},
 		"refuses a Fit that stays on always":   {"js", "setFit(!state.fit, true);\n  fitAgain();", "fitAgain();", "fitToArea() does not hold setFit("},
 		"refuses a fit that is not kept":       {"js", "  setFit(savedFit(), false);\n", "", "start() does not hold setFit(savedFit(), false)"},
 		"refuses a Fit that is not named":      {"js", "  byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());\n", "  // the name: YggPick.fitWords()\n", "start() does not hold byId('zoom-fit').setAttribute('aria-label'"},
@@ -2469,4 +2470,98 @@ func TestPageDrawsTheTables(t *testing.T) {
 			t.Errorf("want a fault that names #run-ledger, got %q", got)
 		}
 	})
+}
+
+// The wheel and the drag (GE-T26): a guard of the source of page.js and page.css. The scale of a turn is
+// YggPick.wheelScale (holds.js); the page turns Fit off, keeps the point under the pointer, and drags the map's scroll.
+func TestPageWheelAndDrag(t *testing.T) {
+	js, css := string(read(t, "page.js")), string(read(t, "page.css"))
+	code := jsLineComment.ReplaceAllString(js, "")
+	pick := jsLineComment.ReplaceAllString(string(read(t, "pick.js")), "")
+	for _, c := range []string{"ZOOM_STEP", "ZOOM_MOST", "ZOOM_LEAST"} {
+		if regexp.MustCompile(`\bvar\s+` + c + `\b`).MatchString(code) {
+			t.Errorf("page.js defines %s: it comes from YggPick", c)
+		}
+		if !strings.Contains(code, "YggPick."+c) {
+			t.Errorf("page.js does not take %s from YggPick", c)
+		}
+		if !strings.Contains(pick, c) {
+			t.Errorf("pick.js does not hold %s", c)
+		}
+	}
+	for _, call := range []string{
+		"YggPick.wheelScale(",
+		"addEventListener('wheel'",
+		"passive: false",
+		"zoomBy(",
+		"addEventListener('pointerdown'",
+		"addEventListener('pointermove'",
+		"addEventListener('pointerup'",
+		"addEventListener('pointercancel'",
+		"setPointerCapture(",
+		"releasePointerCapture(",
+		"addEventListener('click'",
+		"stopPropagation()",
+		"event.shiftKey",
+		"event.button",
+		"Math.abs(event.deltaY) > Math.abs(event.deltaX)",
+		"DRAG_FROM = 4",
+		"scrollLeft =",
+		"scrollTop =",
+	} {
+		if !strings.Contains(code, call) {
+			t.Errorf("page.js does not hold %s", call)
+		}
+	}
+	if !regexp.MustCompile(`function zoomBy\(factor, at\)`).MatchString(code) {
+		t.Error("page.js has no zoomBy(factor, at): the wheel zooms around a point")
+	}
+	wheel, ok := jsFunc(js, "onWheel(event)")
+	if !ok {
+		t.Fatal("page.js has no function onWheel(event)")
+	}
+	wheel = jsLineComment.ReplaceAllString(wheel, "")
+	prevent, turn := strings.Index(wheel, "event.preventDefault()"), strings.Index(wheel, "Math.abs(event.deltaY) > Math.abs(event.deltaX)")
+	shift, scale := strings.Index(wheel, "event.shiftKey"), strings.Index(wheel, "YggPick.wheelScale(")
+	if prevent < 0 || turn < 0 || shift < 0 || scale < 0 {
+		t.Errorf("onWheel lacks a part: preventDefault at %d, the vertical test at %d, Shift at %d, wheelScale at %d", prevent, turn, shift, scale)
+	} else if prevent < turn || prevent < shift {
+		t.Error("onWheel prevents the default before it tests that the turn is vertical and without Shift: a sideways turn must scroll")
+	}
+	if n := strings.Count(wheel, "preventDefault()"); n != 1 {
+		t.Errorf("onWheel holds %d preventDefault(), want 1", n)
+	}
+	if !strings.Contains(wheel, "zoomBy(") || !strings.Contains(wheel, "event.clientX") || !strings.Contains(wheel, "event.clientY") {
+		t.Error("onWheel does not zoom around the pointer: zoomBy with event.clientX and event.clientY")
+	}
+	up, ok := jsFunc(js, "dragEnd(event)")
+	if !ok {
+		t.Error("page.js has no function dragEnd(event)")
+	} else if !strings.Contains(up, "moved") {
+		t.Error("dragEnd does not read whether the press moved")
+	}
+	if !regexp.MustCompile(`(?s)addEventListener\('click',\s*function \(event\) \{.*?stopPropagation\(\)`).MatchString(code) &&
+		!strings.Contains(code, "addEventListener('click', swallowClick, true)") {
+		t.Error("page.js does not stop the click that ends a drag before it picks (a capturing click listener)")
+	}
+	if i := strings.Index(code, "setPointerCapture("); i >= 0 {
+		before := code[:i]
+		if !strings.Contains(before[strings.LastIndex(before, "function "):], "DRAG_FROM") {
+			t.Error("setPointerCapture is called before the press has moved past DRAG_FROM: the capture starts with the drag")
+		}
+	}
+	for _, want := range []string{"scrollbar-width: none", "#map::-webkit-scrollbar", "display: none", "cursor: grab", "cursor: grabbing", "user-select: none"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("page.css does not hold %s", want)
+		}
+	}
+	for _, name := range []string{"README.md", "docs/architecture.md"} {
+		b, err := os.ReadFile("../../" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "wheel") {
+			t.Errorf("%s does not say the wheel zooms the map", name)
+		}
+	}
 }

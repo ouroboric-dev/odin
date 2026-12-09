@@ -22,6 +22,8 @@
 //   YggPick.closedIn(view, before, closed, stages, stagesBefore)  ->  the ids of what a view is drawn closed with
 //   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
 //   YggPick.level(folds, closed)          ->  the level word: overview when folds is not empty and none is in closed (a Set), else details
+//   YggPick.wheelScale(scale, deltaY, deltaMode)  ->  the scale after a turn of the wheel, as below
+//   YggPick.ZOOM_STEP, ZOOM_MOST, ZOOM_LEAST      ->  the step of the buttons + and -, and the most and least scale of a turn
 //   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
 //
 // The index
@@ -288,6 +290,18 @@
   function level(folds, closed) {
     if (folds.length === 0) return "details";
     return folds.some(function (id) { return closed.has(id); }) ? "details" : "overview";
+  }
+
+  var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
+
+  // wheelScale is the scale after a turn of the wheel. A turn is px pixels: deltaY, times 100 / 3 when deltaMode is 1
+  // (lines) and times 100 when it is 2 (pages). The factor is ZOOM_STEP ** (-px / 100), so a notch of 100 px up is one
+  // step of +. A turn that crosses 1 stops on 1, and the result stays between ZOOM_LEAST and ZOOM_MOST.
+  function wheelScale(scale, deltaY, deltaMode) {
+    var px = deltaMode === 1 ? deltaY * 100 / 3 : deltaMode === 2 ? deltaY * 100 : deltaY;
+    var next = scale * Math.pow(ZOOM_STEP, -px / 100);
+    if ((scale < 1 && next > 1) || (scale > 1 && next < 1)) next = 1;
+    return Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, next));
   }
 
   // fitWords gives the name of the Fit button for a screen reader. It starts with the word the button shows and says
@@ -657,6 +671,10 @@
     closedIn: closedIn,
     levelWords: levelWords,
     level: level,
+    wheelScale: wheelScale,
+    ZOOM_STEP: ZOOM_STEP,
+    ZOOM_MOST: ZOOM_MOST,
+    ZOOM_LEAST: ZOOM_LEAST,
     fitWords: fitWords,
   };
 })();

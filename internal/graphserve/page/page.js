@@ -514,7 +514,7 @@ var STAGE_FOOT = 20; // from the boxes of an open stage down to its mark: room f
 var STAGE_FOOT_RUN = 36; // the same in the run mode: room for a gate's id and its mark under it
 var MAP_PAD = 16;    // the padding of #map (page.css)
 var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
-var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
+var DRAG_FROM = 4;   // px a press must move to be a drag of the map and not a click
 
 // mapStart is the start of every map: the empty <svg> that page.html holds in a <template>. drawMap copies it. The
 // script takes the name of SVG's space from it, since that name is written as an address, and the page's checks
@@ -1227,23 +1227,81 @@ function fitScale(map) {
 // up to twice its size.
 function setScale(map, scale) {
   byId('map').querySelectorAll('.room').forEach(function (room) { room.remove(); }); // see roomFor
-  map.scale = Math.min(ZOOM_MOST, Math.max(Math.min(ZOOM_LEAST, fitScale(map)), scale));
+  map.scale = Math.min(YggPick.ZOOM_MOST, Math.max(Math.min(YggPick.ZOOM_LEAST, fitScale(map)), scale));
   map.svg.setAttribute('width', Math.max(Math.floor(map.bounds.w * map.scale), 1));
   map.svg.setAttribute('height', Math.max(Math.floor(map.bounds.h * map.scale), 1));
   byId('zoom-scale').textContent = Math.round(map.scale * 100) + '%';
 }
 
-// zoomBy makes the map larger or smaller around the middle of what is seen. A step that crosses 100% stops on it.
-function zoomBy(factor) {
+// zoomBy makes the map larger or smaller. Without at it is around the middle of what is seen; with at, a point
+// { x, y } of the client, the point of the map under at stays under it. A step that crosses 100% stops on it.
+function zoomBy(factor, at) {
   var map = state.map, area = byId('map');
   if (!map) return;
   setFit(false, true); // a person sets the scale now
   var was = map.scale, next = was * factor, v = mapView(), half = (v.right - v.left) / 2; // of what is seen
-  if ((was < 1 && next > 1) || (was > 1 && next < 1)) next = 1;
+  if ((was < 1 && next > 1) || (was > 1 && next < 1) || Math.abs(next - 1) < 1e-9) next = 1;
+  if (at) {
+    var r = map.svg.getBoundingClientRect(), mx = (at.x - r.left) / was, my = (at.y - r.top) / was;
+    setScale(map, next);
+    var after = map.svg.getBoundingClientRect();
+    area.scrollLeft += after.left + mx * map.scale - at.x;
+    area.scrollTop += after.top + my * map.scale - at.y;
+    return;
+  }
   var cx = (area.scrollLeft + half) / was, cy = (area.scrollTop + area.clientHeight / 2) / was;
   setScale(map, next);
   area.scrollLeft = cx * map.scale - half;
   area.scrollTop = cy * map.scale - area.clientHeight / 2;
+}
+
+// onWheel: a turn that is more up or down than sideways, without Shift, zooms the map around the pointer (Ctrl with
+// it too: a pinch). It scrolls nothing. Any other turn is left to the browser, which scrolls sideways. A turn that
+// leaves the scale where it is (at the most or the least) changes nothing, Fit included.
+function onWheel(event) {
+  if (!(Math.abs(event.deltaY) > Math.abs(event.deltaX)) || event.shiftKey) return;
+  event.preventDefault();
+  var map = state.map;
+  if (!map) return;
+  var next = YggPick.wheelScale(map.scale, event.deltaY, event.deltaMode);
+  if (Math.abs(next - map.scale) < 1e-9) return;
+  zoomBy(next / map.scale, { x: event.clientX, y: event.clientY });
+}
+
+// The drag: a press of the main button on the map that moves more than DRAG_FROM px drags it, and the map's scroll
+// follows the pointer. The pointer is captured when the drag starts, not at the press, so a press that stays a click
+// is a click on its box or button. The click that ends a drag is stopped before it picks (see listen).
+var press = null;  // { id, x, y, left, top, moved } of the press that may become a drag
+var dragged = false; // a drag has just ended: the click that follows it is stopped
+
+function dragStart(event) {
+  if (event.button !== 0 || event.pointerType === 'touch' || !state.map) return; // a touch scrolls by itself
+  var area = byId('map');
+  press = { id: event.pointerId, x: event.clientX, y: event.clientY, left: area.scrollLeft, top: area.scrollTop, moved: false };
+}
+
+function dragMove(event) {
+  if (!press || event.pointerId !== press.id) return;
+  var area = byId('map'), dx = event.clientX - press.x, dy = event.clientY - press.y;
+  if (!press.moved) {
+    if (Math.abs(dx) <= DRAG_FROM && Math.abs(dy) <= DRAG_FROM) return;
+    press.moved = true;
+    area.setPointerCapture(event.pointerId);
+    area.classList.add('dragging');
+  }
+  area.scrollLeft = press.left - dx;
+  area.scrollTop = press.top - dy;
+}
+
+function dragEnd(event) {
+  if (!press || event.pointerId !== press.id) return;
+  var area = byId('map'), moved = press.moved;
+  press = null;
+  if (!moved) return;
+  area.classList.remove('dragging');
+  if (area.hasPointerCapture(event.pointerId)) area.releasePointerCapture(event.pointerId);
+  dragged = true; // the click of this release comes next; if none comes, the flag must not outlive it
+  setTimeout(function () { dragged = false; }, 0);
 }
 
 // savedFit says whether the page kept Fit on. It starts off.
@@ -2294,8 +2352,8 @@ function listen() {
     if (state.pack) load();
   });
   byId('mode').addEventListener('change', function (event) { chooseMode(event.target.value); });
-  byId('zoom-out').addEventListener('click', function () { zoomBy(1 / ZOOM_STEP); });
-  byId('zoom-in').addEventListener('click', function () { zoomBy(ZOOM_STEP); });
+  byId('zoom-out').addEventListener('click', function () { zoomBy(1 / YggPick.ZOOM_STEP); });
+  byId('zoom-in').addEventListener('click', function () { zoomBy(YggPick.ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
   window.addEventListener('resize', fitAgain);
   byId('level-toggle').addEventListener('click', function () {
@@ -2312,6 +2370,17 @@ function listen() {
   });
   // A click on the ground of the map, and Escape in the map, the fields or the verdict, pick nothing.
   byId('map').addEventListener('click', function () { pick(''); });
+  byId('map').addEventListener('click', function (event) {
+    if (!dragged) return;
+    dragged = false;
+    event.stopPropagation(); // the click that ends a drag picks nothing, not even the ground
+    event.preventDefault();
+  }, true);
+  byId('map').addEventListener('wheel', onWheel, { passive: false });
+  byId('map').addEventListener('pointerdown', dragStart);
+  byId('map').addEventListener('pointermove', dragMove);
+  byId('map').addEventListener('pointerup', dragEnd);
+  byId('map').addEventListener('pointercancel', dragEnd);
   mainArea().addEventListener('keydown', function (event) {
     if (event.key === 'Escape') pick('');
   });

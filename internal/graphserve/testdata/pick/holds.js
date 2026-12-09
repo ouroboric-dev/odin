@@ -207,6 +207,41 @@ function checkLevel(pick) {
   }
 }
 
+function near(a, b) {
+  return typeof a === "number" && Math.abs(a - b) < 1e-9;
+}
+
+// YggPick.wheelScale(scale, deltaY, deltaMode): 100 px up (deltaY -100) is one step of 1.25 more, 100 px down is
+// one step less, 3 lines (deltaMode 1) are 100 px, a page (deltaMode 2) of deltaY 1 is 100 px, a half notch is
+// the half power, a turn that crosses 1 stops on 1, and the result stays between 0.25 and 2.
+function checkWheel(pick) {
+  if (pick.ZOOM_STEP !== 1.25 || pick.ZOOM_MOST !== 2 || pick.ZOOM_LEAST !== 0.25) {
+    fail("YggPick gives the zoom constants " + [pick.ZOOM_STEP, pick.ZOOM_MOST, pick.ZOOM_LEAST] + ", want 1.25, 2 and 0.25");
+  }
+  const rules = [
+    ["100 px up from 1.25", [1.25, -100, 0], 1.25 * 1.25],
+    ["100 px down from 1.5", [1.5, 100, 0], 1.5 / 1.25],
+    ["no turn", [0.7, 0, 0], 0.7],
+    ["3 lines are 100 px", [1.25, -3, 1], 1.25 * 1.25],
+    ["3 lines down are 100 px down", [1.5, 3, 1], 1.5 / 1.25],
+    ["a page (deltaMode 2) of 1 is 100 px", [1.2, -1, 2], 1.2 * 1.25],
+    ["50 px up", [0.5, -50, 0], 0.5 * Math.pow(1.25, 0.5)],
+    ["50 px down", [0.5, 50, 0], 0.5 / Math.pow(1.25, 0.5)],
+    ["a crossing of 1 upward stops on 1", [0.9, -100, 0], 1],
+    ["a crossing of 1 downward stops on 1", [1.1, 100, 0], 1],
+    ["a turn that ends on 1 is 1", [0.8, -100, 0], 1],
+    ["a turn from 1 leaves it", [1, -100, 0], 1.25],
+    ["the most", [1.9, -100, 0], 2],
+    ["at the most, up", [2, -100, 0], 2],
+    ["the least", [0.26, 100, 0], 0.25],
+    ["at the least, down", [0.25, 100, 0], 0.25],
+  ];
+  for (const [name, args, want] of rules) {
+    const got = pick.wheelScale(args[0], args[1], args[2]);
+    if (!near(got, want)) fail("YggPick.wheelScale with " + name + " is " + JSON.stringify(got) + ", want " + want);
+  }
+}
+
 function checkFit(pick) {
   const got = pick.fitWords();
   if (typeof got !== "string" || !got.startsWith("Fit") || !/\bfitted\b/.test(got)) fail("the name of Fit is " + JSON.stringify(got) + ", want Fit and that it keeps the map fitted");
@@ -308,7 +343,7 @@ function main(args) {
   vm.runInThisContext(fs.readFileSync(args[1], "utf8"), { filename: args[1] });
   const layout = globalThis.YggLayout && globalThis.YggLayout.layout;
   const pick = globalThis.YggPick;
-  const missing = ["holds", "frames", "folds", "foldOf", "aboutStage", "order", "levelWords", "level", "fitWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
+  const missing = ["holds", "frames", "folds", "foldOf", "aboutStage", "order", "levelWords", "level", "wheelScale", "fitWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
   if (typeof layout !== "function" || missing.length > 0) {
     console.log("pick.js sets no globalThis.YggPick with " + missing.join(", "));
     return 1;
@@ -324,6 +359,7 @@ function main(args) {
     boxes = checkClosedBoxes(layout, pick, view, want);
     checkLevels(pick);
     checkLevel(pick);
+    checkWheel(pick);
     checkFit(pick);
     checkClosedIn(pick, view, want);
     stages = checkStages(layout, pick, view, want);
