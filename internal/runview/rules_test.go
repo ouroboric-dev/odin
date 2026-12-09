@@ -592,21 +592,66 @@ func TestWhatRunsNowAndWhatHasNoPlace(t *testing.T) {
 	}
 }
 
+// The shells of a fanout's outline, in the engine's order: the node of the outline draws each shell inside its own
+// session, before the fanout runs (engine verifyOutline, measureOutlineShells), and logs a check_result named
+// <outline>--shell-<name>. Those lines feed the fanout's shells, and begin no run of the fanout: its run begins at the
+// first line of the fanout itself or of its items.
 func TestTheShellsOfAFanout(t *testing.T) {
 	g := graphOf(node("outline", schema.KindAgent), fanoutOf("fan", "outline", "screen"))
 	st := stateOf(run.StatusRunning, 1)
-	st.Attempts = map[string]int{"screen-home": 1}
-	v := made(t, g, st, "held", line(1, gungnir.EventNodeStarted, "screen-home", 1), line(2, gungnir.EventNodeFinished, "screen-home", 1),
-		with(line(3, gungnir.EventCheckResult, "outline--shell-signed-in", 1), "draw: the drawing failed, and is drawn once more", ""),
-		with(line(4, gungnir.EventCheckResult, "outline--shell-signed-in", 1), "draw: kept 3 pictures, \x1b[1m0 faults", ""),
-		with(line(5, gungnir.EventCheckResult, "outline--shell-guest", 1), "draw: kept 2 pictures, 1 faults", ""))
+	st.Attempts = map[string]int{"outline": 1, "screen-home": 1}
+	v := made(t, g, st, "held", line(1, gungnir.EventNodeStarted, "outline", 1),
+		with(line(2, gungnir.EventCheckResult, "outline--shell-signed-in", 1), "draw: the drawing failed, and is drawn once more", ""),
+		with(line(3, gungnir.EventCheckResult, "outline--shell-signed-in", 1), "draw: kept 3 pictures, \x1b[1m0 faults", ""),
+		with(line(4, gungnir.EventCheckResult, "outline--shell-guest", 1), "draw: kept 2 pictures, 1 faults", ""),
+		line(5, gungnir.EventNodeFinished, "outline", 1),
+		line(7, gungnir.EventNodeStarted, "screen-home", 1), line(8, gungnir.EventNodeFinished, "screen-home", 1))
+	fan := find(t, v, "", "fan")
 	want := []schema.RunViewShell{{Name: "guest", Note: "draw: kept 2 pictures, 1 faults"}, {Name: "signed-in", Note: "draw: kept 3 pictures, [1m0 faults"}}
-	if got := find(t, v, "", "fan").Shells; !slices.Equal(got, want) {
-		t.Errorf("the shells = %+v; want %+v, each with the cleaned result of its last check", got, want)
+	if !slices.Equal(fan.Shells, want) {
+		t.Errorf("the shells = %+v; want %+v, each with the cleaned result of its last check", fan.Shells, want)
 	}
 	if len(v.Unplaced) != 0 {
 		t.Errorf("unplaced = %+v; want the shells placed", v.Unplaced)
 	}
+	if len(fan.Runs) != 1 || !fan.Runs[0].Start.Equal(at(7)) || fan.First == nil || !fan.First.Equal(at(7)) {
+		t.Errorf("the fanout's runs = %+v; want one, from its first item's line at %s, not from the outline's shells", fan.Runs, at(7))
+	}
+}
+
+// A shell's line, which the outline's node writes before the fanout runs, opens no run of the fanout: while ui-recipes
+// runs after the outline, the fanout is to do, and a hard stop at ui-recipes gives a view that holds to its contract.
+func TestAShellLineOpensNoRunOfTheFanout(t *testing.T) {
+	g := graphOf(node("outline", schema.KindAgent), node("ui-recipes", schema.KindAgent), fanoutOf("fan", "outline", "screen"), node("g", schema.KindGate))
+	lines := func() []gungnir.Event {
+		return []gungnir.Event{line(0, gungnir.EventRunStarted, "", 0), line(1, gungnir.EventNodeStarted, "outline", 1),
+			with(line(2, gungnir.EventCheckResult, "outline--shell-nav", 1), "draw: kept 2 pictures, 0 faults", ""),
+			line(3, gungnir.EventNodeFinished, "outline", 1), line(4, gungnir.EventNodeStarted, "ui-recipes", 1)}
+	}
+	t.Run("while ui-recipes runs", func(t *testing.T) {
+		st := stateOf(run.StatusRunning, 1)
+		st.Attempts = map[string]int{"outline": 1, "ui-recipes": 1}
+		v := made(t, g, st, "held", lines()...)
+		fan := find(t, v, "", "fan")
+		if fan.State != "todo" || len(fan.Runs) != 0 || fan.First != nil || fan.Time.MS != 0 || fan.Time.Since != nil {
+			t.Errorf("the fanout is %s with the runs %+v, first %v, time %+v; want todo with no run and no time", fan.State, fan.Runs, fan.First, fan.Time)
+		}
+		if len(fan.Shells) != 1 || fan.Shells[0].Name != "nav" {
+			t.Errorf("the shells = %+v; want nav", fan.Shells)
+		}
+	})
+	t.Run("a hard stop at ui-recipes", func(t *testing.T) {
+		st := stateOf(run.StatusStopped, 1)
+		st.Attempts = map[string]int{"outline": 1, "ui-recipes": 1}
+		st.Pending, st.PendingGate = "ui-recipes", gungnir.GateBudgetCap
+		v := made(t, g, st, "free", append(lines(), line(9, gungnir.EventGatePending, "ui-recipes", 1))...)
+		if fan := find(t, v, "", "fan"); fan.State != "todo" || len(fan.Runs) != 0 {
+			t.Errorf("the fanout is %s with the runs %+v; want todo with no run", fan.State, fan.Runs)
+		}
+		if r := find(t, v, "", "ui-recipes"); r.State != "waiting" {
+			t.Errorf("ui-recipes is %s; want waiting", r.State)
+		}
+	})
 }
 
 // A reviewer ran in its loop's attempt under way when it finished a session that started after that attempt's start:
@@ -668,6 +713,42 @@ func TestALoopResumedInItsLadderKeepsItsRun(t *testing.T) {
 	}
 	if r := find(t, v, "", "l-r").State; r != "done" {
 		t.Errorf("the reviewer is %s; want done", r)
+	}
+}
+
+// Ruling 6, a run of a loop reopened after a pause: it takes the attempt of the last loop_attempt line before it, not
+// the loop's attempt in run.json at the end, so a later send-back is a run of its own.
+func TestAReopenedLoopRunTakesTheAttemptOfItsLastLine(t *testing.T) {
+	g := graphOf(loopOf("l", "r"), node("b", schema.KindAgent))
+	st := stateOf(run.StatusRunning, 0)
+	st.Loops = map[string]*run.LoopRecord{"l": {State: jormungandr.State{Attempt: 2, Limit: 3, Phase: jormungandr.PhaseLadder}}}
+	v := made(t, g, st, "held",
+		line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1), line(10, gungnir.EventNodeFinished, "l", 1),
+		line(11, gungnir.EventNodeStarted, "l-r", 1), line(12, gungnir.EventRunPaused, "l-r", 1),
+		line(100, gungnir.EventRunResumed, "", 0), line(101, gungnir.EventNodeStarted, "l-r", 2), line(110, gungnir.EventNodeFinished, "l-r", 2),
+		line(111, gungnir.EventLoopAttempt, "l", 2), line(112, gungnir.EventNodeStarted, "l", 2))
+	l := find(t, v, "", "l")
+	if got := results(l.Runs); !slices.Equal(got, []string{"stopped", "sent-back", "running"}) || !slices.Equal(attempts(l.Runs), []int{1, 1, 2}) {
+		t.Errorf("the loop's runs = %v, attempts %v; want stopped, sent-back and running, of the attempts 1, 1 and 2", got, attempts(l.Runs))
+	}
+}
+
+// Ruling 6, a reviewer that finished in the attempt under way before a pause: it stays done after the resume, as the
+// attempt under way starts at its first run, not at the run the resume reopened.
+func TestAReviewerDoneBeforeAPauseStaysDone(t *testing.T) {
+	g := graphOf(loopOf("l", "r1", "r2"), node("b", schema.KindAgent))
+	st := stateOf(run.StatusRunning, 0)
+	st.Loops = map[string]*run.LoopRecord{"l": {State: jormungandr.State{Attempt: 1, Limit: 3, Phase: jormungandr.PhaseLadder}}}
+	v := made(t, g, st, "held",
+		line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1), line(10, gungnir.EventNodeFinished, "l", 1),
+		line(11, gungnir.EventNodeStarted, "l-r1", 1), line(20, gungnir.EventNodeFinished, "l-r1", 1),
+		line(21, gungnir.EventNodeStarted, "l-r2", 1), line(22, gungnir.EventRunPaused, "l-r2", 1),
+		line(100, gungnir.EventRunResumed, "", 0), line(101, gungnir.EventNodeStarted, "l-r2", 2))
+	if r1 := find(t, v, "", "l-r1").State; r1 != "done" {
+		t.Errorf("r1 is %s; want done, as it finished in attempt 1 before the pause", r1)
+	}
+	if r2 := find(t, v, "", "l-r2").State; r2 != "running" {
+		t.Errorf("r2 is %s; want running", r2)
 	}
 }
 
@@ -772,4 +853,53 @@ func TestTheStatesAndTimesOfAnItem(t *testing.T) {
 			t.Errorf("the loop = %s, %+v; want running, 6 s since %s", l.State, l.Time, at(7))
 		}
 	})
+}
+
+// A gate's decision note: the engine writes what a person gave as the decisions file, ygg.decisions/v1 as one line of
+// JSON (engine noteOf). The note of a run is the decision's own words: the reason, then each decision and each answer.
+// A note that is not such a file stays as it is.
+func TestAGatesNoteIsTheDecisionsWords(t *testing.T) {
+	g := graphOf(node("a", schema.KindAgent), node("g", schema.KindGate), node("b", schema.KindAgent))
+	for _, c := range []struct{ name, note, want string }{
+		{"a rejection's reason", `{"reason":"Name the users."}`, "Name the users."},
+		{"a reason with decisions and answers",
+			`{"decisions":[{"id":"two-users","text":"The owner and a guest."}],"answers":[{"question":"q1","text":"Yes, <b>both</b>."}],"reason":"Name the users."}`,
+			"Name the users. · decision two-users: The owner and a guest. · answer to q1: Yes, <b>both</b>."},
+		{"a note that is no decisions file", "fine", "fine"},
+		{"JSON that is no decisions file", `{"verdict":"approve"}`, `{"verdict":"approve"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v := made(t, g, stateOf(run.StatusRunning, 2), "held", line(1, gungnir.EventGatePending, "g", 1),
+				with(line(5, gungnir.EventGateRejected, "g", 0), "", c.note), line(6, gungnir.EventGatePending, "g", 2),
+				with(line(9, gungnir.EventGateApproved, "g", 0), "", c.note))
+			for i, r := range find(t, v, "", "g").Runs {
+				if r.Note != c.want {
+					t.Errorf("run %d (%s) has the note %q; want %q", i, r.Result, r.Note, c.want)
+				}
+			}
+		})
+	}
+}
+
+// The view looks the graph's nodes up from an index made once for each build, not from a copy of the graph made for
+// each line of the ledger: a line that only says a check's result allocates nothing more, however large the graph.
+func TestALineOfTheLedgerCopiesNoGraph(t *testing.T) {
+	var nodes []schema.Node
+	for i := range 120 {
+		nodes = append(nodes, node(fmt.Sprintf("n%03d", i), schema.KindAgent))
+	}
+	g := graphOf(nodes...)
+	allocs := func(checks int) float64 {
+		lines := []gungnir.Event{line(0, gungnir.EventNodeStarted, "n000", 1)}
+		for i := range checks {
+			lines = append(lines, with(line(1+i, gungnir.EventCheckResult, "n000", 1), "ok", ""))
+		}
+		in := input{state: stateOf(run.StatusRunning, 0), events: lines, lock: "held", graph: g,
+			pack: schema.RunViewPack{Name: "g", Version: "1.0.0", Dir: "/packs/g", State: "same"}}
+		return testing.AllocsPerRun(3, func() { view(in) })
+	}
+	small, large := allocs(100), allocs(1100)
+	if per := (large - small) / 1000; per >= 1 {
+		t.Errorf("a line of the ledger allocates %.1f times (%v allocations for 100 lines, %v for 1,100); want none: the graph is indexed once", per, small, large)
+	}
 }

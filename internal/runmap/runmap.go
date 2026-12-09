@@ -133,9 +133,14 @@ func New(g *schema.Graph, st *run.State) *Map {
 			}
 		}
 	}
+	// A key that two fanouts' body ids are prefixes of goes to the longest body id: ui-screen-x-home is item home of
+	// the fanout of ui-screen-x before it is item x-home of the fanout of ui-screen. Two body ids of one length that
+	// are both prefixes of a key are one id, which the graph gives one node.
+	longest := slices.Clone(m.fanouts)
+	slices.SortStableFunc(longest, func(a, b schema.Node) int { return len(bodyID(b)) - len(bodyID(a)) })
 	for _, keys := range [][]string{keysOf(st.Attempts), keysOf(st.Outputs), keysOf(st.Summaries)} {
 		for _, k := range keys {
-			for _, n := range m.fanouts {
+			for _, n := range longest {
 				if len(n.Body) == 0 {
 					continue
 				}
@@ -194,6 +199,14 @@ func walk(g *schema.Graph, st *run.State) []Step {
 
 // copyID is the id of the copy of body node b for the task with slug, as plan.Expand makes it.
 func copyID(slug, b string) string { return slug + "-" + b }
+
+// bodyID is the id of the first body node of fanout n, or "" with no body.
+func bodyID(n schema.Node) string {
+	if len(n.Body) == 0 {
+		return ""
+	}
+	return n.Body[0].ID
+}
 
 // itemKey is the session key of item x of fanout node n, as engine.sessionKey makes it.
 func itemKey(n schema.Node, x string) string { return n.Body[0].ID + "-" + x }

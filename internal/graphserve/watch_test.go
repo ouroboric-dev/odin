@@ -91,9 +91,9 @@ func spanWords(ms int64) string {
 
 // stageOfView works out, from a run view alone, the time and the wait of a stage at now, in milliseconds as the page
 // reads a date (to the millisecond): from the earliest first of its nodes to now, since one of them still runs, or to
-// the latest last; the wait is the totals of its gates, and the wait under way at a gate of the run that is none of
-// them (ruling 10).
-func stageOfView(t *testing.T, v schema.RunView, now int64, ids, gates []string) (ms, wait int64) {
+// the latest last; the wait is the time of the runs of its nodes that were waits for a person (approved, rejected,
+// waiting), and with tasks, the stage holding their foreach, of every task's nodes too (ruling 10, I-2).
+func stageOfView(t *testing.T, v schema.RunView, now int64, ids []string, tasks bool) (ms, wait int64) {
 	t.Helper()
 	first, last, runs := int64(-1), int64(-1), false
 	total := func(tm schema.RunViewTime) int64 {
@@ -113,15 +113,22 @@ func stageOfView(t *testing.T, v schema.RunView, now int64, ids, gates []string)
 			last = n.Last.UnixMilli()
 		}
 		runs = runs || n.Time.Since != nil
-		if slices.Contains(gates, n.ID) {
-			wait += total(n.Time)
-		}
 	}
 	if first < 0 {
 		t.Fatalf("no node of %v has started", ids)
 	}
-	if v.Waiting != nil && !slices.Contains(gates, v.Waiting.Node) {
-		wait += max(0, now-v.Waiting.Since.UnixMilli())
+	counted := slices.DeleteFunc(slices.Clone(v.Nodes), func(n schema.RunViewNode) bool { return !slices.Contains(ids, n.ID) })
+	if tasks {
+		for _, k := range v.Tasks {
+			counted = append(counted, k.Nodes...)
+		}
+	}
+	for _, n := range counted {
+		for _, r := range n.Runs {
+			if r.Result == "approved" || r.Result == "rejected" || r.Result == "waiting" {
+				wait += total(r.Time)
+			}
+		}
 	}
 	if runs {
 		return now - first, wait
@@ -187,15 +194,17 @@ func TestWatchTopAndEvery(t *testing.T) {
 	}
 
 	// The stage line of three runs, worked out here from the view alone, to the millisecond: the stage design of Gate
-	// and feature of Loop, each with the wait at its gate, and tasks of Tasks, which no stage holds, with the wait at
-	// the gate of its second task, which is in the body of tasks (ruling 10).
+	// and feature of Loop, each with the wait at its gate, and tasks of Tasks, which no stage holds, with the waits at
+	// the gates in the body of tasks: the one its first task's gate had, which a person approved, and the one under
+	// way at its second task's (ruling 10, I-2). The wait of tasks does not go back when a person decides.
 	for name, c := range map[string]struct {
-		stage      string
-		ids, gates []string
+		stage string
+		ids   []string
+		tasks bool
 	}{
-		"Gate":  {"design", []string{"design", "design-gate"}, []string{"design-gate"}},
-		"Loop":  {"feature", []string{"build", "feature-gate"}, []string{"feature-gate"}},
-		"Tasks": {"tasks", []string{"tasks"}, nil},
+		"Gate":  {"design", []string{"design", "design-gate"}, false},
+		"Loop":  {"feature", []string{"build", "feature-gate"}, false},
+		"Tasks": {"tasks", []string{"tasks"}, true},
 	} {
 		b, err := os.ReadFile(filepath.Join(dir, name+".run.json"))
 		if err != nil {
@@ -205,7 +214,10 @@ func TestWatchTopAndEvery(t *testing.T) {
 		if err := json.Unmarshal(b, &v); err != nil {
 			t.Fatal(err)
 		}
-		ms, wait := stageOfView(t, v, v.Run.LastEvent.UnixMilli()+65000, c.ids, c.gates)
+		ms, wait := stageOfView(t, v, v.Run.LastEvent.UnixMilli()+65000, c.ids, c.tasks)
+		if c.tasks && v.Waiting != nil && wait <= v.Run.LastEvent.UnixMilli()+65000-v.Waiting.Since.UnixMilli() {
+			t.Errorf("%s: the waits of the tasks are %d ms, no more than the wait under way: the fixture has no decided task gate", name, wait)
+		}
 		want := "Stage: " + c.stage + ", for " + spanWords(ms) + " (" + spanWords(wait) + " waiting for a person)"
 		top := tops[name]
 		if top.Stage != want {
@@ -311,14 +323,14 @@ func TestMarksOfEachFixtureRun(t *testing.T) {
 	// The stage that waits, of Gate and of Loop, worked out here from the view alone, to the millisecond: its time from
 	// the earliest first of its nodes to now, since its gate still waits, and its wait at that gate.
 	for name, c := range map[string]struct {
-		stage      string
-		ids, gates []string
+		stage string
+		ids   []string
 	}{
-		"Gate": {"design-gate#stage", []string{"design", "design-gate"}, []string{"design-gate"}},
-		"Loop": {"feature-gate#stage", []string{"build", "feature-gate"}, []string{"feature-gate"}},
+		"Gate": {"design-gate#stage", []string{"design", "design-gate"}},
+		"Loop": {"feature-gate#stage", []string{"build", "feature-gate"}},
 	} {
 		v := views[name]
-		took, wait := stageOfView(t, v, v.Run.LastEvent.UnixMilli()+65000, c.ids, c.gates)
+		took, wait := stageOfView(t, v, v.Run.LastEvent.UnixMilli()+65000, c.ids, false)
 		for _, way := range []string{" closed -", " open -"} {
 			if cases[name+way] == nil {
 				cases[name+way] = map[string]want{}
@@ -355,8 +367,8 @@ func TestMarksOfEachFixtureRun(t *testing.T) {
 
 // A tab left open overnight (watch spec §3.9, review focus 5): the run ends, and the page stops asking; the server is
 // stopped, and the page shows the error, keeps the last view and asks again at the same pace. In Node, every gives
-// 3 s for a run that runs, 15 s for one that waits, and 0 once the view is done or failed. The page's source holds the
-// rest, which no test of Node can drive: refreshFaults.
+// 3 s for a run that runs, 15 s for one that waits or failed (ygg resume restarts it: ruling 14), and 0 once the view
+// is done. The page's source holds the rest, which no test of Node can drive: refreshFaults.
 func TestTheRefreshStopsAndSurvives(t *testing.T) {
 	for _, f := range refreshFaults(string(read(t, "page.js"))) {
 		t.Error("page.js: " + f)
@@ -682,7 +694,7 @@ func TestRowsOfEachFixtureRun(t *testing.T) {
 	// a task, for the task picked.
 	runs := get("Done runs spec-gate ", 2)
 	keys("Done runs", runs, "Attempt", "Start", "Time", "Result", "Note")
-	if value(t, runs[0], "Result") != "rejected" || value(t, runs[0], "Note") != `{"reason":"Name the users."}` || value(t, runs[1], "Result") != "approved" {
+	if value(t, runs[0], "Result") != "rejected" || value(t, runs[0], "Note") != "Name the users." || value(t, runs[1], "Result") != "approved" {
 		t.Errorf("the runs of spec-gate are %v, want rejected with the reason, then approved", runs)
 	}
 	clock := regexp.MustCompile(`^(\d{4}-\d\d-\d\d )?\d\d:\d\d:\d\d$`)
@@ -772,7 +784,7 @@ func nodeOfView(t *testing.T, v schema.RunView, id string) schema.RunViewNode {
 }
 
 // evil is text a run could hold, from an agent's output or the ledger: markup, an entity, the marks that turn text
-// right to left (watch spec §3.11), and a space and a line break at its ends, which a value keeps too.
+// right to left (watch spec §3.10), and a space and a line break at its ends, which a value keeps too.
 const evil = " <script>alert(1)</script>\u200f\u202e<b>bold</b> &amp; </td>\n"
 
 // Review focus 3: a value of a row is the text of the view as it is, never escaped, cut or changed, and the page writes

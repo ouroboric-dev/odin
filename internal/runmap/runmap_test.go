@@ -136,6 +136,17 @@ func TestRule4AnItemOfAFanout(t *testing.T) {
 	wantPlace(t, m, "card-f", none())
 }
 
+// Rule 4, a key of the state that two fanouts' body ids are prefixes of: the longest body id wins, whatever the graph's
+// order. ui-screen-x-home is item home of the second fanout, not item x-home of the first.
+func TestRule4TheLongestBodyIDWins(t *testing.T) {
+	g := graph(agent("outline"), fanout("f1", "outline", agent("ui-screen")), agent("other"), fanout("f2", "other", agent("ui-screen-x")))
+	st := state()
+	st.Attempts = map[string]int{"ui-screen-x-home": 1, "ui-screen-home": 1}
+	m := New(g, st)
+	wantPlace(t, m, "ui-screen-x-home", Place{Kind: KindItem, Node: "f2", Item: "home"})
+	wantPlace(t, m, "ui-screen-home", Place{Kind: KindItem, Node: "f1", Item: "home"})
+}
+
 // Rule 5 before rule 6: a shell's key is a name no other rule places.
 func TestRule5AShellOfAFanoutsOutline(t *testing.T) {
 	g := graph(agent("ui-outline"), fanout("ui-design", "ui-outline", agent("ui-screen")))
