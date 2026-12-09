@@ -134,6 +134,27 @@ func TestARoleWithoutInactivityKeepsTheAdapterDefault(t *testing.T) {
 	}
 }
 
+// The adapter New builds says what ygg doctor says from factory.yaml (engine.ReadsImages): an opencode role reads
+// images when it sets images: true. Before this, New dropped the field, doctor passed the run, and the review of the
+// first task with screens failed with "its adapter reads no images" (a paid rebuild, 2026-12-09, at task 15 of 27).
+func TestARoleImagesReachTheOpenCodeAdapter(t *testing.T) {
+	t.Parallel()
+	for _, images := range []bool{true, false} {
+		role := schema.Role{Agent: "opencode", Model: "openrouter/x/y", Images: images}
+		a, err := New(role, t.TempDir(), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, ok := a.(gungnir.ImageReader)
+		if !ok {
+			t.Fatalf("New(opencode) is %T, which is not a gungnir.ImageReader", a)
+		}
+		if got := r.ReadsImages(); got != images {
+			t.Errorf("images: %v gives an adapter that reads images = %v", images, got)
+		}
+	}
+}
+
 func TestARoleInactivityOutOfRangeIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, v := range []string{"10s", "2h", "0s", "soon"} {
