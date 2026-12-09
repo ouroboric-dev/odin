@@ -265,3 +265,29 @@ func TestABlockedTaskWithNoReasonStillGivesABoard(t *testing.T) {
 		t.Errorf("the board lacks the fallback reason:\n%s", w.String())
 	}
 }
+
+// A run of a newer ygg has a field in a loop's state that this build does not know: the board still reads the run.
+func TestTheBoardReadsARunOfANewerYgg(t *testing.T) {
+	dir := project(t, []schema.FeatureRecord{task("g-T1", "repos/api", schema.TaskDoing, "")}, func(s *run.State) {
+		s.Loops["g-t1-implement"] = &run.LoopRecord{State: jormungandr.State{Attempt: 1, Limit: 3, Phase: jormungandr.PhaseLadder, Passed: true}}
+	})
+	name := filepath.Join(dir, ".factory", "runs", runID, "run.json")
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.Replace(string(b), `"state": {`, `"state": {"next_look": 2,`, 1)
+	if newer == string(b) {
+		t.Fatalf("run.json has no loop state:\n%s", b)
+	}
+	if err := os.WriteFile(name, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	board, err := Local{Project: dir}.Board(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := column(t, board, "g-T1"); c.Column != gungnir.ColumnVerifying {
+		t.Errorf("g-T1 is in %q, want %q: the board did not read the run", c.Column, gungnir.ColumnVerifying)
+	}
+}

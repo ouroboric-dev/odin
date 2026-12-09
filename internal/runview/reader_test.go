@@ -353,3 +353,33 @@ func TestTheViewSaysWhatIsNotThere(t *testing.T) {
 		}
 	})
 }
+
+// A run of a newer ygg: its run.json has a field in a loop's state that this build does not know. The page reads it
+// as it reads any run (change run-state-readers).
+func TestTheViewReadsARunOfANewerYgg(t *testing.T) {
+	f := fixture(t, "Loop")
+	project := t.TempDir()
+	dir := place(t, f, project, f.ID, nil)
+	name := filepath.Join(dir, "run.json")
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.Replace(string(b), `"state": {`, `"state": {"next_look": 2,`, 1)
+	if newer == string(b) {
+		t.Fatalf("the Loop fixture's run.json has no loop state:\n%s", b)
+	}
+	if err := os.WriteFile(name, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.LoadState(dir); !errors.Is(err, run.ErrNewerRun) {
+		t.Fatalf("run.LoadState = %v; the run.json should be one a writer refuses", err)
+	}
+	v := viewOf(t, NewReader(1), dir)
+	if v.Run.ID != f.ID || len(v.Nodes) == 0 {
+		t.Errorf("the view = %+v; want the run", v.Run)
+	}
+	if _, err := NewReader(1).PackDir(dir); err != nil {
+		t.Errorf("PackDir = %v", err)
+	}
+}

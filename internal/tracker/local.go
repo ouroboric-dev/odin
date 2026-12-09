@@ -34,7 +34,7 @@ func (l Local) Board(ctx context.Context) (gungnir.Board, error) {
 	if err != nil {
 		return b, err
 	}
-	st, err := run.LoadState(run.Dir(l.Project, f.Run))
+	st, err := run.LoadStateToRead(run.Dir(l.Project, f.Run))
 	if err != nil {
 		st = nil
 	}

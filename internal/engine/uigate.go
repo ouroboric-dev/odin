@@ -63,7 +63,7 @@ func OpenUIReview(project, id, gate string) (*UIReview, error) {
 		return nil, err
 	}
 	dir := run.Dir(project, id)
-	s, err := run.LoadState(dir)
+	s, err := run.LoadStateToRead(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no run %s in %s", id, project)
 	}
@@ -172,7 +172,8 @@ func (u *UIReview) Save(c uireview.Choices) (uireview.Saved, error) {
 		return none, err
 	}
 	defer unlock()
-	s, err := run.LoadState(u.dir)
+	// It reads run.json and never saves it: the choices go to the gate's files.
+	s, err := run.LoadStateToRead(u.dir)
 	if err != nil {
 		return none, err
 	}

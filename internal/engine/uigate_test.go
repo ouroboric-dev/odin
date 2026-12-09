@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -316,5 +317,32 @@ func TestAReviewOfAChangedDesignIsRefused(t *testing.T) {
 	}
 	if _, err := OpenUIReview(project, "../../x", "ui-gate"); err == nil {
 		t.Error("a path as the run id opened a review")
+	}
+}
+
+// The review page of a run of a newer ygg opens and saves the person's choices, which go to the gate's files, not
+// to run.json: neither reads run.json to save it. The approval itself needs the newer ygg (change run-state-readers).
+func TestTheUIReviewOfARunOfANewerYggOpensAndSaves(t *testing.T) {
+	t.Parallel()
+	r := uiGateRun(t, "key-points", 1)
+	project, id := r.Project, r.State.ID
+	r.Close()
+	name := filepath.Join(run.Dir(project, id), "run.json")
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.Replace(string(b), "{", `{"newer_note": "x",`, 1)
+	if err := os.WriteFile(name, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if saved := choose(t, project, id, approvedChoices()); saved == "" {
+		t.Error("the choices were not saved")
+	}
+	if after, _ := os.ReadFile(name); string(after) != newer {
+		t.Error("saving the choices changed run.json")
+	}
+	if _, err := run.Open(context.Background(), project, id, ""); !errors.Is(err, run.ErrNewerRun) {
+		t.Errorf("run.Open() = %v; the approval needs the newer ygg", err)
 	}
 }
