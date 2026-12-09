@@ -61,7 +61,8 @@ type topLine struct {
 // figure of the top line out again from each view and its map, at a time 65 s after the run's last line, and checks
 // total, every for each state, and top; then this test holds the words top gives each run. The run stopped at a gate
 // waits for a person at it, the finished run asks no more, the run killed in a session is interrupted, and the run
-// with tasks is at the step tasks, which is in no stage, with one task done, one running and two to do.
+// with tasks is at tasks, which is in no stage and is named as its own stage, with one task done, one running and two
+// to do.
 func TestWatchTopAndEvery(t *testing.T) {
 	node := nodeOrSkip(t)
 	layout, watch := pageScript(t, "layout.js"), pageScript(t, "watch.js")
@@ -88,7 +89,7 @@ func TestWatchTopAndEvery(t *testing.T) {
 		"Loop": {map[string]string{"Graph": "toy-loop 0.1.0", "State": "waiting for a person", "Why": "It waits at feature-gate."},
 			map[string]string{"Stage": "Stage: feature, for "}},
 		"Tasks": {map[string]string{"State": "waiting for a person", "Tasks": "Tasks: 1 done · 1 running · 0 blocked · 2 to do (of 4)"},
-			map[string]string{"Stage": "Step: tasks, for "}},
+			map[string]string{"Stage": "Stage: tasks, for "}},
 		"Fanout":  {map[string]string{"Why": "It waits at ui-gate."}, map[string]string{"Stage": "Stage: ui, for "}},
 		"Resumed": {map[string]string{"State": "done", "Asks": "The run has ended: the page asks no more."}, nil},
 		"Cut":     {map[string]string{"State": "interrupted", "Asks": "Asks again every 15 s."}, nil},

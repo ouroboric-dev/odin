@@ -142,7 +142,7 @@ function expectedTop(view, plan, now) {
   const stage = stageOf(view, plan, now);
   let stageWords = "";
   if (stage) {
-    stageWords = (stage.staged ? "Stage: " : "Step: ") + stage.name;
+    stageWords = "Stage: " + stage.name;
     if (stage.ms !== null) stageWords += ", for " + span(stage.ms);
     if (stage.wait >= 1000) stageWords += " (" + span(stage.wait) + " waiting for a person)";
   }

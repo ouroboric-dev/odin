@@ -36,7 +36,8 @@
 //   spend   the cost so far in USD, from run.json; "about" when it is estimated
 //   last    the time since the run's last line, or "no event yet" with none
 //   stage   "Stage: <name>, for <time>" for the stage of the layout that holds current.top, with in brackets the
-//           part that was a wait at its gates; "Step: <id>, for <time>" when no stage holds it; "" with no current.
+//           part that was a wait at its gates; when no stage holds it, current.top is named as its own stage,
+//           "Stage: <id>, for <time>"; "" with no current.
 //           A stage's time is from the earliest first of its nodes to the latest last, or to now while a node of it
 //           still runs (spec §3.4)
 //   tasks   "Tasks: 5 done · 1 running · 0 blocked · 5 to do (of 11)", or "" for a run with no task
@@ -138,7 +139,7 @@
     const stage = stageOf(view, layout, now);
     let stageWords = "";
     if (stage) {
-      stageWords = (stage.staged ? "Stage: " : "Step: ") + stage.name;
+      stageWords = "Stage: " + stage.name;
       if (stage.ms !== null) stageWords += ", for " + span(stage.ms);
       if (stage.wait >= SECOND) stageWords += " (" + span(stage.wait) + " waiting for a person)";
     }
