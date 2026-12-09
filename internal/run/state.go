@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -122,6 +123,9 @@ type State struct {
 	Exec           *ExecProcess            `json:"exec,omitempty"` // the exec node running now, if any
 	Created        time.Time               `json:"created"`
 	Updated        time.Time               `json:"updated"`
+	// Unknown is, when a reader read run.json (LoadStateToRead), the names of the fields in it that this build does
+	// not know, sorted: a newer ygg wrote them. It is never written.
+	Unknown []string `json:"-"`
 }
 
 // GateDecisions is what a person gave at a gate node, approving or rejecting it (spec §7.2, change typed-boundaries):
@@ -263,8 +267,12 @@ func ValidID(id string) bool { return idPattern.MatchString(id) }
 func Dir(project, id string) string { return filepath.Join(project, ".factory", "runs", id) }
 
 // Save writes run.json atomically: a temporary file in the same directory, synced, then renamed
-// over the old one, then the directory synced (spec §12).
+// over the old one, then the directory synced (spec §12). It refuses a state read with fields this build does not
+// know (ErrNewerRun).
 func (s *State) Save(dir string) error {
+	if err := s.Newer(dir); err != nil {
+		return err
+	}
 	s.Schema = StateSchema
 	if s.Outputs == nil {
 		s.Outputs = map[string]OutputRef{}
@@ -305,7 +313,25 @@ func writeState(dir string, data []byte) error {
 	return d.Sync()
 }
 
-// LoadState reads dir/run.json and refuses unknown fields or another schema.
+// ErrNewerRun is the refusal of a run.json with fields this build does not know: a newer ygg wrote them, and a writer
+// that saved the run would drop them.
+var ErrNewerRun = errors.New("written by a newer ygg")
+
+// newerRunError names the fields a newer ygg wrote in dir/run.json.
+type newerRunError struct {
+	dir    string
+	fields []string
+}
+
+func (e *newerRunError) Error() string {
+	return fmt.Sprintf("%s/run.json was written by a newer ygg (it has fields this ygg does not know: %s); update ygg to go on with this run", e.dir, strings.Join(e.fields, ", "))
+}
+
+func (e *newerRunError) Is(target error) bool { return target == ErrNewerRun }
+
+// LoadState reads dir/run.json for a caller that may save it: one that resumes, decides at a gate, retries or writes
+// the ledger. It refuses another schema, and a field this build does not know (ErrNewerRun): saving the state would
+// drop the field, and with it what a newer ygg keeps there. A caller that only reads the run uses LoadStateToRead.
 func LoadState(dir string) (*State, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
 	if err != nil {
@@ -317,6 +343,38 @@ func LoadState(dir string) (*State, error) {
 // ParseState is LoadState of data, the bytes of dir/run.json that the caller read: it refuses what LoadState
 // refuses, with the same words.
 func ParseState(dir string, data []byte) (*State, error) {
+	s, err := ParseStateToRead(dir, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Newer(dir); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Newer is the refusal of a writer of s, read from dir/run.json, when a newer ygg wrote it: an error that is
+// ErrNewerRun and names the fields this build does not know. It is nil when s has none.
+func (s *State) Newer(dir string) error {
+	if len(s.Unknown) == 0 {
+		return nil
+	}
+	return &newerRunError{dir: dir, fields: s.Unknown}
+}
+
+// LoadStateToRead reads dir/run.json for a caller that never saves it, such as ygg status or the run's page. It
+// refuses what LoadState refuses, except the fields this build does not know: it reads the others, and names those in
+// State.Unknown.
+func LoadStateToRead(dir string) (*State, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return nil, err
+	}
+	return ParseStateToRead(dir, data)
+}
+
+// ParseStateToRead is LoadStateToRead of data, the bytes of dir/run.json that the caller read.
+func ParseStateToRead(dir string, data []byte) (*State, error) {
 	var head struct {
 		Schema string `json:"schema"`
 		ID     string `json:"id"`
@@ -388,9 +446,10 @@ func ParseState(dir string, data []byte) (*State, error) {
 	return s, nil
 }
 
-// decodeState decodes run.json strictly. Outputs is written even when it is empty: a run.json without it was started
-// before typed boundaries, and is read in that run's shape, its gates' notes as {gate, note}, with Outputs left nil
-// for Open to refuse (ruling R49). The read-only commands still read it.
+// decodeState decodes run.json, and names in State.Unknown the fields this build does not know. Outputs is written
+// even when it is empty: a run.json without it was started before typed boundaries, and is read in that run's shape,
+// its gates' notes as {gate, note}, with Outputs left nil for Open to refuse (ruling R49). The read-only commands
+// still read it.
 func decodeState(data []byte) (*State, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -398,12 +457,14 @@ func decodeState(data []byte) (*State, error) {
 	}
 	if _, ok := fields["outputs"]; ok {
 		var s State
-		if err := strictDecode(data, &s); err != nil {
+		unknown, err := decodeKnown(data, &s)
+		if err != nil {
 			return nil, err
 		}
 		if s.Outputs == nil {
 			s.Outputs = map[string]OutputRef{}
 		}
+		s.Unknown = unknown
 		return &s, nil
 	}
 	// The outer Decisions hides State's: it takes the old shape.
@@ -411,10 +472,12 @@ func decodeState(data []byte) (*State, error) {
 		State
 		Decisions []legacyNote `json:"decisions,omitempty"`
 	}
-	if err := strictDecode(data, &old); err != nil {
+	unknown, err := decodeKnown(data, &old)
+	if err != nil {
 		return nil, err
 	}
 	s := old.State
+	s.Unknown = unknown
 	for _, n := range old.Decisions {
 		s.Decisions = append(s.Decisions, GateDecisions{Gate: n.Gate, Decisions: schema.Decisions{Decisions: []schema.Decision{{ID: legacyNoteID(&s, n.Gate), Text: n.Note}}}})
 	}
@@ -448,6 +511,71 @@ func strictDecode(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	return dec.Decode(v)
+}
+
+// maxUnknown bounds the fields decodeKnown names: past it, a run.json is not one a newer ygg wrote, and the first
+// maxUnknown names are enough to say so.
+const maxUnknown = 20
+
+// decodeKnown decodes data into v, ignoring the fields v does not know, and returns their names, sorted, once each.
+// The decoder names only the first unknown field it meets, so each name found is taken out of a copy of data, at
+// every depth, and the copy decoded again: a field of the same name that v knows elsewhere may go from the copy too,
+// which changes no name found, as the copy is only decoded to find them.
+func decodeKnown(data []byte, v any) ([]string, error) {
+	err := strictDecode(data, v)
+	name, ok := unknownField(err)
+	if !ok {
+		return nil, err
+	}
+	var tree any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber() // a number is kept as written, so the copy decodes as data does
+	if err := dec.Decode(&tree); err != nil {
+		return nil, err
+	}
+	var names []string
+	for ok && len(names) < maxUnknown && !slices.Contains(names, name) {
+		names = append(names, name)
+		tree = without(tree, name)
+		b, err := json.Marshal(tree)
+		if err != nil {
+			return nil, err
+		}
+		name, ok = unknownField(strictDecode(b, reflect.New(reflect.TypeOf(v).Elem()).Interface()))
+	}
+	slices.Sort(names)
+	// The decode that keeps what v knows: of data, not of the copy, into a v that the refused decode left empty.
+	reflect.ValueOf(v).Elem().SetZero()
+	if err := json.Unmarshal(data, v); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+// unknownField is the field that err, of a decoder that refuses unknown fields, names.
+func unknownField(err error) (string, bool) {
+	const prefix = "json: unknown field "
+	if err == nil || !strings.HasPrefix(err.Error(), prefix) {
+		return "", false
+	}
+	name, err := strconv.Unquote(strings.TrimPrefix(err.Error(), prefix))
+	return name, err == nil
+}
+
+// without is tree, decoded JSON, with no field name at any depth.
+func without(tree any, name string) any {
+	switch t := tree.(type) {
+	case map[string]any:
+		delete(t, name)
+		for k, v := range t {
+			t[k] = without(v, name)
+		}
+	case []any:
+		for i, v := range t {
+			t[i] = without(v, name)
+		}
+	}
+	return tree
 }
 
 // ExecProcess is an exec node's running command: its process group, and its leader's start time,

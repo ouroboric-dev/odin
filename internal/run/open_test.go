@@ -59,6 +59,19 @@ func TestOpenRefusesWhatWouldMisleadARun(t *testing.T) {
 			t.Errorf("Open() = %v, want lines were removed", err)
 		}
 	})
+	t.Run("a run of a newer ygg", func(t *testing.T) {
+		project, id, _ := start(t)
+		name := filepath.Join(Dir(project, id), "run.json")
+		b, _ := os.ReadFile(name)
+		os.WriteFile(name, []byte(strings.Replace(string(b), "{", `{"newer_note": "x",`, 1)), 0o644)
+		_, err := Open(ctx, project, id, "")
+		if !errors.Is(err, ErrNewerRun) || !strings.Contains(err.Error(), "written by a newer ygg (it has fields this ygg does not know: newer_note)") {
+			t.Errorf("Open() = %v, want a refusal that names the field a newer ygg wrote", err)
+		}
+		if after, _ := os.ReadFile(name); !strings.Contains(string(after), "newer_note") {
+			t.Error("the refused Open() rewrote run.json without the field it did not know")
+		}
+	})
 	t.Run("a looser mode is logged", func(t *testing.T) {
 		project, id, _ := start(t)
 		r, err := Open(ctx, project, id, gungnir.ModeUnattended)

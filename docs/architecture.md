@@ -28,6 +28,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a run could read, and a resume refuses a pack or a realm that changed. A run of schema `ygg.run/v2`,
   which a realm led, is refused by `resume` and `status`; `ygg doctor` reports it as a WARN, and its
   folder can go. A pack or realm that is a subfolder of a repo is hashed from its committed files.
+- Reads `run.json` by intent (change run-state-readers). A caller that may save it (`resume`, `approve`,
+  `reject`, `retry`, `score`, the bridge's export) uses `run.LoadState`, which refuses a field this build does not
+  know with `run.ErrNewerRun`: the words name the fields and ask for a newer ygg, and nothing is saved. A caller
+  that only reads it (`status`, `report`, `doctor`, the tracker, the bridge's spend, the UI review page and the run
+  view) uses `run.LoadStateToRead`, which reads the fields it knows and names the others in `State.Unknown`;
+  `ygg doctor` reports such a run as a WARN.
 - Loads the project's runtime realm (change gallery-runtime, spec §9.4): a realm with no leaf that names
   services and the needs they provide (`provides`), pinned once per project as `runtime` and
   `runtime_version` in `umbrella.yaml`. The spec stage names it under `runtime` in `docs/leaves.yaml`, and
@@ -923,7 +929,7 @@ runs (the watch spec of 2026-12-09, §3.8). `api/runs` gives the list of the pro
 `graphmap.Build` of the pack the run pinned, with no machine part; `api/view` takes `pack` or `run`, not both. A run id
 is compared with `run.ValidID` before it is joined to a path, and a missing or repeated one is a 404. What is not
 there (no such run, no `run.json`, a pack that is gone) is a 404. What is there and refused (a `run.json` that
-`run.LoadState` refuses, a file over its limit, a symbolic link on the path, a pack that gives no map) is a 422, with
+`run.LoadStateToRead` refuses, a file over its limit, a symbolic link on the path, a pack that gives no map) is a 422, with
 the reader's words. Each answer is held to its schema before it is sent, and a run's view to `RunView.Check` too: one
 that breaks its contract is a 500. The routes are in `internal/graphserve/runs.go`, behind the same guard of the host,
 the key and the method.

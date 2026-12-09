@@ -203,7 +203,7 @@ func lastState(project string) *run.State {
 	if len(ids) == 0 {
 		return nil
 	}
-	s, err := run.LoadState(run.Dir(project, slices.Max(ids)))
+	s, err := run.LoadStateToRead(run.Dir(project, slices.Max(ids)))
 	if err != nil {
 		return nil
 	}
