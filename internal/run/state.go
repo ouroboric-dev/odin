@@ -311,6 +311,12 @@ func LoadState(dir string) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseState(dir, data)
+}
+
+// ParseState is LoadState of data, the bytes of dir/run.json that the caller read: it refuses what LoadState
+// refuses, with the same words.
+func ParseState(dir string, data []byte) (*State, error) {
 	var head struct {
 		Schema string `json:"schema"`
 		ID     string `json:"id"`

@@ -1,0 +1,24 @@
+{
+  "id": "home",
+  "layout": "A grid.",
+  "sections": [
+    {
+      "name": "Grid",
+      "content": "Tiles."
+    }
+  ],
+  "base_components": [
+    "navigation",
+    "image"
+  ],
+  "product_components": [
+    "photo-grid"
+  ],
+  "prototype": "<main class=\"ds-page\" data-component=\"photo-grid\"><figure data-part=\"tile\"><img class=\"ds-image\" data-variant=\"rounded\" src=\"placeholder.svg\" alt=\"A sample photo\"/></figure></main>",
+  "states": [
+    {
+      "id": "empty",
+      "prototype": "<main class=\"ds-page\"><p>No albums yet.</p></main>"
+    }
+  ]
+}

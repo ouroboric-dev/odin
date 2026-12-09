@@ -67,8 +67,9 @@
 html, body { height: 100%; }
 body {
   display: grid;
-  /* the top bar, the line of the realm preview, the realm notice (no height when empty), the work */
-  grid-template-rows: 72px auto auto minmax(0, 1fr);
+  /* the top bar, the line of the realm preview, the realm notice (no height when empty), the run's top line and the
+     notice of its pack (no height out of the run mode), the work */
+  grid-template-rows: 72px auto auto auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr); /* the window's width, whatever the map's: the map scrolls in #map */
   margin: 0;
   background: var(--bg);
@@ -157,10 +158,28 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 #realm-notice button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted); border-radius: 4px; background: var(--bg); color: var(--text); --on: var(--bg); cursor: pointer; }
 #realm-notice button:hover { border-color: var(--text); --on: var(--bg); }
 
+/* The run mode (watch spec §3.10): the run's top line under the top bar, in place of the realm preview, which is
+   hidden then. Its first line is the run, its state and its times, with the button that leaves the run mode at the
+   right; the second the stage, the tasks and what the asking does. A line that is too long wraps: nothing cuts it.
+   The state is a word, in the strong weight, never a colour alone. Under them, the sentence of the state and the error
+   of an answer that failed. The notice of the run's pack is under the top line, as the realm notice is. */
+#run-top { grid-row: 4; padding: 8px 16px; border-top: 1px solid var(--border); }
+.run-head { display: flex; align-items: baseline; gap: 12px; }
+.run-head .run-line { flex: 1 1 auto; min-width: 0; }
+.run-head button { flex: none; }
+.run-line { overflow-wrap: anywhere; }
+.run-line .run-id, .run-line .run-state { font-weight: var(--weight-ui-strong); }
+#run-top .problem { margin-top: 4px; overflow-wrap: anywhere; color: var(--crit); --on: var(--bg); }
+#run-ledger { margin-top: 4px; overflow-wrap: anywhere; }
+#run-notice { grid-row: 5; padding: 8px 16px; border-top: 1px solid var(--border); max-height: 25vh; overflow: auto; }
+#run-notice:empty { padding: 0; border: 0; }
+#run-notice .problem { color: var(--crit); --on: var(--bg); }
+#run-notice .caption { overflow-wrap: anywhere; }
+
 /* A control: a button of the top bar, the realm picker, a choice of the mode, a control of the map, one of the side
    panel's two buttons. Its edge is --muted, so it is seen as a control. A toggle that is on, the chosen mode and the
    text the side panel shows are the page's colours turned over. */
-.bar button, .bar select, .mode span, .map-tools button, .texts button {
+.bar button, .bar select, .mode span, .map-tools button, .texts button, #run-top button {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--muted);
@@ -171,7 +190,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   font: inherit;
   cursor: pointer;
 }
-.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover { border-color: var(--text); --on: var(--bg); }
+.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover, #run-top button:hover { border-color: var(--text); --on: var(--bg); }
 .bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
@@ -196,7 +215,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
    (224 px): in a window too short for the three, the column scrolls. */
 
 .work {
-  grid-row: 4;
+  grid-row: 6;
   display: flex;
   min-height: 0;
   border-top: 1px solid var(--border);
@@ -219,6 +238,8 @@ main {
   border-top: 1px solid var(--border);
 }
 #fields { max-height: 40vh; } /* a row for each key, with its sentence, is much to read; the map keeps its least height */
+/* In the run mode, the names the map has no place for: a table under the fields, when there are some. */
+#unplaced { flex: none; max-height: 25vh; overflow: auto; padding: 12px 16px; border-top: 1px solid var(--border); }
 #verdict { max-height: 40vh; }
 .hint { color: var(--muted); --on: var(--bg); }
 
@@ -279,7 +300,12 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .pack .note, #packs .empty { color: var(--muted); --on: var(--surface); }
 #packs .empty { padding: 8px 16px; }
 .problem { color: var(--crit); --on: var(--surface); }
-#packs > .problem { padding: 0 16px 12px; overflow-wrap: anywhere; }
+#packs > .problem, .runs > .problem { padding: 0 16px 12px; overflow-wrap: anywhere; }
+
+/* The list of runs, under the packs, drawn as the packs are: one button for each run, its id, and under it its graph,
+   the word of its state and whether a process holds it, or the error of a folder the list cannot read. */
+.runs { margin-top: 24px; }
+#run-list { padding: 0; list-style: none; }
 
 /* The verdict: one line for each part, with a sign and a word, so the colour is never the only teller. A refusal is in
    the words of the check that made it. */
@@ -367,6 +393,55 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .wrapped { grid-template-columns: max-content minmax(0, 1fr); width: auto; }
 .wrapped .src { overflow-wrap: anywhere; white-space: pre-wrap; }
 
+/* The run's text, the side panel's third text in the run mode (watch spec §3.10): the gate that waits for a person,
+   where it waits, the name of its file and the file's text, which is prose and wraps as a prompt does, a line under
+   each number; then what runs now, the tasks and the items of each fanout, each a table. The whole text scrolls as one,
+   and the gate's text, which may be long, scrolls in its own room too, so that it does not push the tables out of
+   sight. */
+.run-panel { flex: 1 1 0; min-height: 0; overflow: auto; padding-bottom: 16px; }
+.run-panel .lines { max-height: 50vh; border-bottom: 1px solid var(--border); }
+#waiting h2 { padding: 12px 16px 8px; overflow-wrap: anywhere; }
+.run-table-place { padding: 12px 16px 0; }
+#unplaced.run-table-place, #fields .run-table-place { padding: 12px 0 0; }
+
+/* A table of the run: its name as its caption, the keys as its head in the caption style, a row for each line, with a
+   line of --border, which is decoration, under each. A value is text as the run wrote it: it keeps its line breaks,
+   and wraps at any letter where it must (overflow-wrap: anywhere, which an auto-layout table counts in its narrowest
+   width, where break-word is not), so a long path or slug does not make the panel scroll sideways. A row of the tasks
+   table starts with a button, its task's slug, with the edge of a control; the task picked is the button turned over,
+   as a toggle that is on. A table takes the focus, so the keys reach it. */
+.run-table { width: 100%; border-collapse: collapse; }
+.run-table caption { padding-bottom: 4px; font-weight: var(--weight-ui-strong); text-align: left; }
+.run-table th, .run-table td { padding: 4px 12px 4px 0; border-bottom: 1px solid var(--border); text-align: left; vertical-align: baseline; overflow-wrap: break-word; }
+.run-table th {
+  color: var(--muted);
+  --on: var(--surface);
+  font-size: var(--size-caption);
+  font-weight: var(--weight-ui);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+main .run-table th { color: var(--muted); --on: var(--bg); }
+.run-table td { white-space: pre-wrap; overflow-wrap: anywhere; }
+#file .run-table .hint { padding: 4px 0; } /* the line of a table with no row, in a cell as a value is */
+.run-table button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+  line-height: var(--leading-mono);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.run-table button:hover { border-color: var(--text); --on: var(--bg); }
+.run-table button[aria-pressed="true"] { background: var(--text); color: var(--bg); --on: var(--text); }
+
 /* The lines of what is picked on the map: the page's ground in place of the panel's, and an edge at the left, so the
    colour is not the only teller. Every line has the edge's room, so no line moves when it is marked. */
 .line.picked { background: var(--bg); color: var(--text); border-left-color: var(--text); --on: var(--bg); }
@@ -451,8 +526,15 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
                         from a loop's reviewers back to its implementer they give the attempts.
    What is picked       the edge of its box, 4 px in --text and solid.
    What has the focus   the page's outline, 4 px off the shape of the box, so both show on one box.
+   The mark of a run    in the run mode, on each box: a glyph of 12, drawn with a line of 1.5 px, and the words of the
+                        state, its time and what it says besides, in the caption's size (watch spec §3.10, §7). The
+                        glyph and the word tell the state, and the colour says it a third time: --muted for to do
+                        and skipped; --text for running (a solid triangle), done and paused; --crit for failed and
+                        interrupted, which a person acts on, as a notice; for waiting, an approval point, the
+                        glyph in --on-accent on a badge of --accent, and its words in --accent-text.
 
-   --text and --muted carry all of it, by the identity guide; --border is not used, and no status colour is.
+   --text and --muted carry all of it, by the identity guide; --border is not used, and no status colour is but in
+   the marks of a run.
 
    .ground is a patch of the page's ground: behind a box, so that an arrow that runs under it does not cross its
    words, and behind the words of a label, where they cut a line. It is meant to be seen against the lines it covers,
@@ -505,6 +587,26 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .arrow.back { stroke-dasharray: 6 4; }
 .arrow.implied { stroke-dasharray: 2 4; }
 .head { fill: var(--muted); --as: shape; --on: var(--bg); }
+.run-mark { pointer-events: none; }
+.run-mark .badge { fill: none; }
+.run-mark .glyph { fill: none; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+.mark-words {
+  fill: var(--text);
+  --on: var(--bg);
+  font-family: var(--font-ui);
+  font-size: var(--size-caption);
+}
+.state-none { display: none; } /* a box of a body that shows no task */
+.state-todo .glyph, .state-skipped .glyph { stroke: var(--muted); --on: var(--bg); }
+.state-todo .mark-words, .state-skipped .mark-words { fill: var(--muted); --on: var(--bg); }
+.state-running .glyph, .state-done .glyph, .state-paused .glyph { stroke: var(--text); --on: var(--bg); }
+.state-running .glyph { fill: var(--text); --as: shape; --on: var(--bg); }
+.state-running .mark-words, .state-done .mark-words, .state-paused .mark-words { fill: var(--text); --on: var(--bg); }
+.state-failed .glyph, .state-interrupted .glyph { stroke: var(--crit); --on: var(--bg); }
+.state-failed .mark-words, .state-interrupted .mark-words { fill: var(--crit); --on: var(--bg); }
+.state-waiting .badge { fill: var(--accent); --as: shape; --on: var(--bg); }
+.state-waiting .glyph { stroke: var(--on-accent); --on: var(--accent); }
+.state-waiting .mark-words { fill: var(--accent-text); --on: var(--bg); }
 .arrows, .labels { pointer-events: none; }
 .node, .closer { cursor: pointer; }
 /* The outline of the focus goes around the shape of a box, and not around a gate's id too. A box that a click gave

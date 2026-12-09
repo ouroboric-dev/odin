@@ -1,7 +1,7 @@
 // The graph editor's page: the frame and the map (spec §3.6). A plain script, read as it is served: no module, no
-// build step, no dependency. Two scripts are loaded before it, which know nothing of the browser: layout.js
-// (YggLayout: where each box and arrow of a view goes) and pick.js (YggPick: what each box stands for, and its
-// words). This file draws what they give.
+// build step, no dependency. Three scripts are loaded before it, which know nothing of the browser: layout.js
+// (YggLayout: where each box and arrow of a view goes), pick.js (YggPick: what each box stands for, and its words)
+// and watch.js (YggWatch: what the page shows of a run, and how often it asks for it). This file draws what they give.
 //
 // The areas of the page, by id:
 //
@@ -12,25 +12,36 @@
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
 //   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
-//   #packs        the list of the store's packs, one button for each in #pack-list
+//   #run-top      the top line of the open run, in the run mode only: #run-line and #run-stage, the sentence of its
+//                 state in #run-why, the notice of the lines of its ledger that do not parse in #run-ledger, the error
+//                 of an answer that failed in #run-problem, and #run-leave, which leaves the run mode (see "The run
+//                 mode" below)
+//   #run-notice   what the page says of the pack the run pinned: changed, or gone or refused, which has no map
+//   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
+//                 project's runs, one button for each in #run-list
 //   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
 //                 before them, in #levels, #level-overview and #level-details close and open every stage and frame
 //   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
 //                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it. While
 //                 it is open the map has its room at the left (setLegend), and what is under it is out of view (mapView)
-//   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives
+//   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives, and in the run mode
+//                 the table of its runs
+//   #unplaced     in the run mode, the table of the names the map has no place for, when there are some
 //   #verdict      the two parts of the verdict, or the error of a pack that gives no view
-//   #file         the side panel, with two texts of which it shows one: #show-graph and #show-prompt choose
+//   #file         the side panel, with texts of which it shows one: #show-graph, #show-prompt and, in the run mode,
+//                 #show-run choose
 //     #graph-text   the text of the graph file: in #lines, one element for each line, <div class="line" data-line="3">,
 //                   numbered from 1 as a node's line and end_line are; the pack's folder in #file-dir
 //     #prompt-text  the text of the prompt opened last, in #prompt-lines, under its name in #prompt-path; a prompt
 //                   the server refuses has the refusal in #prompt-note
+//     #run-text     in the run mode, the gate that waits for a person and the run's tables (see "The tables of a run")
 //
 // The state is the one object `state` below. The page reads two documents and writes none: the store
 // (ygg.graph-store/v1), once, and the view of the open pack (ygg.graph-view/v1), again every time a pack is opened or
 // the realm preview changes, so a file changed on disk shows on the next load. It also reads the text of a prompt,
-// when a person opens one from the fields.
+// when a person opens one from the fields. With a project it reads the list of its runs (ygg.run-list/v1), and in
+// the run mode the view of the open run (ygg.run-view/v1), again and again while the run goes on.
 //
 // Four rules hold in this file, and page_test.go checks them:
 //
@@ -40,8 +51,8 @@
 //   - The page's policy refuses a style attribute and a handler attribute, and says nothing when it does. So what
 //     shows is set with classes, with the hidden property and with attributes named in quotes, and what listens is
 //     added with addEventListener.
-//   - The key is in the address, so every path is relative: the script asks for 'api/store', 'api/view?…' and
-//     'api/prompt?…' only.
+//   - The key is in the address, so every path is relative: the script asks for 'api/store', 'api/view?…',
+//     'api/prompt?…', 'api/runs' and 'api/run?…' only.
 
 'use strict';
 
@@ -58,10 +69,14 @@ var state = {
   fit: false,      // Fit is on: the map stays fitted to its area, see "The scale"
   closed: new Set(), // the ids of the stages and top-level frames of the view that are drawn closed: see "Two levels"
   turn: 0,          // counts the views asked for, so that an answer that comes late is dropped
-  asked: 0          // counts the prompts asked for, and the packs opened, for the same reason
+  asked: 0,         // counts the prompts asked for, and the packs opened, for the same reason
+  run: null,        // the open run in the run mode, or null: see "The run mode"
+  runs: false,      // the server lists the project's runs
+  listed: 0         // counts the lists of runs asked for, so that an answer that comes late is dropped
 };
 
 var NAMED = '@open';            // the name of the pack the command named by folder
+var RUN = 'run/';               // state.pack in the run mode is this and the run's id: no name of a pack holds a slash
 var MODE_KEY = 'ygg-graph-mode'; // where the mode a person chose is kept
 var LEGEND_KEY = 'ygg-graph-legend'; // where the page keeps that the legend is open (absent when it is closed)
 var FIT_KEY = 'ygg-graph-fit'; // where the page keeps that Fit is on (absent when it is off)
@@ -120,7 +135,9 @@ applyMode(savedMode()); // now, before the page is drawn, so it is never drawn i
 // ---- The server
 
 // answer reads what the server said: { status, doc, error }. doc is the document of a 200, or with asText its text,
-// which may be empty; error is the text of any other answer, or the page's own words when the server gave none.
+// which may be empty; error is the text of any other answer, or the page's own words when the server gave none. Each
+// route the page asks (api/...) answers a 404 with a document; a 404 with none is the server's answer to a key it does
+// not know, as when ygg graph was started again, with a new key, under the page that was open.
 async function answer(asked, asText) {
   var res, doc = null;
   try {
@@ -135,17 +152,37 @@ async function answer(asked, asText) {
   }
   if (res.status === 200 && (asText ? doc !== null : doc)) return { status: 200, doc: doc, error: '' };
   var text = doc && typeof doc.error === 'string' ? doc.error : 'ygg graph answered ' + res.status + ' and no document.';
+  if (res.status === 404 && !(doc && typeof doc.error === 'string')) {
+    text = 'ygg graph answered 404 and no document: the address of this page holds a key the server does not know, as when ' +
+      'ygg graph was started again. Open the new address the command printed.';
+  }
   return { status: res.status, doc: null, error: text };
 }
 
 function askStore() { return answer(fetch('api/store', NO_STORE)); }
 
-// askView asks for the view of a pack, by a name of the store or as @open, with the realm of the preview if any.
+// askView asks for the view of a pack, by a name of the store or as @open, with the realm of the preview if any. In
+// the run mode it asks for the map of the pack the run pinned, which has no realm preview.
 function askView(pack, realm) {
-  var query = new URLSearchParams({ pack: pack });
-  if (realm) query.set('realm', realm);
+  var run = pack.indexOf(RUN) === 0;
+  var query = new URLSearchParams(run ? { run: pack.slice(RUN.length) } : { pack: pack });
+  if (realm && !run) query.set('realm', realm);
   return answer(fetch('api/view?' + query, NO_STORE));
 }
+
+// nameOf is the name the page shows for what it opened (state.pack, or the pack of a map): a pack's name; in the run
+// mode the name of the pack the run pinned, or the run's id while there is no view of the run. The page's own name of
+// a run, RUN and its id, is never shown.
+function nameOf(pack) {
+  if (pack.indexOf(RUN) !== 0) return pack;
+  var run = state.run;
+  return run && run.view && run.view.pack.name ? run.view.pack.name : 'the run ' + pack.slice(RUN.length);
+}
+
+// askRuns asks for the list of the project's runs, and askRun for the view of one run.
+function askRuns() { return answer(fetch('api/runs', NO_STORE)); }
+
+function askRun(id) { return answer(fetch('api/run?' + new URLSearchParams({ id: id }), NO_STORE)); }
 
 // askPrompt asks for the text of the prompt a row of the fields opens: opens is { node } or { node, realm }, as
 // YggPick.rows gives it, and pack is what askView takes.
@@ -211,18 +248,21 @@ function setLegend(open, keep) {
   }
 }
 
-// chooseText shows one of the side panel's two texts, the graph file or the prompt opened last, and the two buttons
-// say which.
-function chooseText(prompt) {
-  byId('graph-text').hidden = prompt;
-  byId('prompt-text').hidden = !prompt;
-  byId('show-graph').setAttribute('aria-pressed', prompt ? 'false' : 'true');
-  byId('show-prompt').setAttribute('aria-pressed', prompt ? 'true' : 'false');
+// chooseText shows one of the side panel's texts, by the id of its element: #graph-text, the graph file; #prompt-text,
+// the prompt opened last; or #run-text, the run's text in the run mode (see "The tables of a run"). The buttons say
+// which.
+function chooseText(text) {
+  byId('graph-text').hidden = text !== 'graph-text';
+  byId('prompt-text').hidden = text !== 'prompt-text';
+  byId('run-text').hidden = text !== 'run-text';
+  byId('show-graph').setAttribute('aria-pressed', text === 'graph-text' ? 'true' : 'false');
+  byId('show-prompt').setAttribute('aria-pressed', text === 'prompt-text' ? 'true' : 'false');
+  byId('show-run').setAttribute('aria-pressed', text === 'run-text' ? 'true' : 'false');
 }
 
 // openFile opens the side panel on the graph file.
 function openFile() {
-  chooseText(false);
+  chooseText('graph-text');
   showPanel(byId('file'), byId('file-toggle'), true);
 }
 
@@ -363,7 +403,7 @@ function forgetPrompt() {
   byId('prompt-path').textContent = '';
   byId('prompt-lines').replaceChildren();
   note(byId('prompt-note'), '');
-  chooseText(false);
+  chooseText('graph-text');
 }
 
 // openPrompt asks for the prompt a row of the fields opens and shows the answer in the side panel, which it opens:
@@ -373,10 +413,10 @@ function forgetPrompt() {
 async function openPrompt(row) {
   if (!state.map || state.map.pack !== state.pack) return;
   var asked = ++state.asked;
-  var got = await askPrompt(state.pack, row.opens);
+  var got = state.run ? { status: 404, doc: null, error: RUN_NO_PROMPT } : await askPrompt(state.pack, row.opens);
   if (asked !== state.asked) return;
   showPrompt(row.label, got);
-  chooseText(true);
+  chooseText('prompt-text');
   showPanel(byId('file'), byId('file-toggle'), true);
 }
 
@@ -415,12 +455,16 @@ function say(parts) {
   else area.removeAttribute('tabindex');
 }
 
+// The map of a run's pack has the contract part of the verdict only: the run checked its machine when it started.
+var RUN_MACHINE = 'This machine: not checked again, since the run checked it when it started.';
+var RUN_NO_PROMPT = 'The page does not open the prompts of a run\'s pack. They are in the pack\'s folder.';
+
 function showVerdict(verdict) {
   var machine = verdict.realm ? 'This machine, with the realm ' + verdict.realm : 'This machine';
   say([
     part('Contract', verdict.contract),
     verdict.machine ? part(machine, verdict.machine)
-      : make('p', 'skipped', 'This machine: not checked, because the contract refuses the graph.'),
+      : make('p', 'skipped', state.run ? RUN_MACHINE : 'This machine: not checked, because the contract refuses the graph.'),
     make('p', 'aside', PROJECT_MAY_REFUSE)
   ]);
 }
@@ -465,6 +509,7 @@ var STAGE_PAD = 12;  // from the boxes of an open stage to its mark, at each sid
 var STAGE_HEAD = 32; // the mark's caption, a CLOSER high, above the map's top, which is the top of the arrows' lanes,
                      // and 8 clear of it, where the words of an arrow in the top lane reach
 var STAGE_FOOT = 20; // from the boxes of an open stage down to its mark: room for a gate's id under the row
+var STAGE_FOOT_RUN = 36; // the same in the run mode: room for a gate's id and its mark under it
 var MAP_PAD = 16;    // the padding of #map (page.css)
 var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
 var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
@@ -546,6 +591,7 @@ function drawNode(map, box, what) {
   else if (box.kind === 'gate') drawGate(map, group, box, what);
   else if (FRAMES.includes(box.kind)) drawFrame(map, group, box, what);
   else drawPlain(map, group, box, what);
+  if (map.run && FRAMES.includes(box.kind) && !box.closed) frameMark(map, group, box, what);
   onPress(group, function () { press(box); });
   return group;
 }
@@ -558,29 +604,38 @@ function rect(className, box, corner) {
   return el;
 }
 
-// drawPlain draws a box of 176 by 48: its ground, its edge, and two lines of words.
+// drawPlain draws a box of 176 by 48: its ground, its edge, and two lines of words. In the run mode the second line
+// is the box's mark, in the place of its note.
 function drawPlain(map, group, box, what) {
   var room = box.w - 2 * INSET;
   var first = line(map, 'text', what.word ? 'word' : 'name', what.word || what.name, room);
+  group.append(rect('ground', box, 4), rect('shape', box, 4), at(first, box.x + INSET, box.y + 20));
+  if (map.run) {
+    markSlot(map, group, box.id, box.x + INSET, box.y + 37, room, group);
+    return;
+  }
   var second = line(map, 'text', 'note', what.note || '', room);
-  group.append(rect('ground', box, 4), rect('shape', box, 4), at(first, box.x + INSET, box.y + 20),
-    at(second, box.x + INSET, box.y + 37));
+  group.append(at(second, box.x + INSET, box.y + 37));
 }
 
-// drawGate draws a gate as a diamond, and its id as a label that placeLabels puts under it.
+// drawGate draws a gate as a diamond, and its id as a label that placeLabels puts under it. In the run mode its mark
+// is a second label, which placeLabels puts after the id, where it finds room.
 function drawGate(map, group, box, what) {
   var diamond = draw('polygon', 'shape'), ground = draw('rect', 'ground');
   var cx = box.x + box.w / 2, cy = box.y + box.h / 2;
   diamond.setAttribute('points', [cx, box.y, box.x + box.w, cy, cx, box.y + box.h, box.x, cy].join(' '));
   var name = line(map, 'text', 'name', what.name, 176);
   group.append(diamond, ground, name.el);
-  map.labels.push({ ground: ground, line: name, arrow: null, pad: GATE_PAD, narrow: CORRIDOR - 2 * GATE_PAD,
-    spots: function (w) { return gateSpots(box, w); } });
+  var label = { ground: ground, line: name, arrow: null, pad: GATE_PAD, narrow: CORRIDOR - 2 * GATE_PAD,
+    spots: function (w) { return gateSpots(box, w); } };
+  map.labels.push(label);
+  if (map.run) gateMark(map, group, box, label);
 }
 
 // drawFrame draws a loop, a foreach or a fanout: its edge, and its id and kind in the caption over its padding. All
 // of its area is the frame's to click, where no box of its own lies over it. A frame that closes (what.closes) leaves
-// room at the start of its caption for the button that closes it, which drawCloser draws.
+// room at the start of its caption for the button that closes it, which drawCloser draws. It gives the line of the
+// kind, after which the caption of an open stage has its mark in the run mode.
 function drawFrame(map, group, box, what) {
   var caption = draw('text'), start = what.closes ? SIGN + SIGN_GAP : 0, room = box.w - 2 * FRAME_PAD - start;
   var name = line(map, 'tspan', 'name', what.name, room);
@@ -590,6 +645,7 @@ function drawFrame(map, group, box, what) {
   caption.setAttribute('y', box.y + 17);
   caption.append(name.el, note.el);
   group.append(rect('shape', box, 6), caption);
+  return note;
 }
 
 // stacked draws a box as two, one behind the other and a little down and to the right: the look of a closed frame,
@@ -610,16 +666,26 @@ function foldSign(group, x, y, plus) {
 }
 
 // drawClosed draws a closed frame, a box of 176 by 64: two boxes, one behind the other, the sign that a press opens
-// it, its id, and under it its kind and what it holds. As a button it says that it is not open.
+// it, its id, and under it its kind and what it holds. As a button it says that it is not open. In the run mode the
+// mark of what it holds has two lines: the third line, in the place of the words of what it holds, has the glyph, the
+// state, the rejections and the mark's other words; the second, after the kind, its time and its wait (ruling 11).
 function drawClosed(map, group, box, what) {
   var room = box.w - STACK - 2 * INSET;
   var name = line(map, 'text', 'name', what.name, room - SIGN - SIGN_GAP);
-  var note = line(map, 'text', 'note', what.note, room), holds = line(map, 'text', 'note', what.holds, room);
+  var note = line(map, 'text', 'note', what.note, room);
   group.setAttribute('aria-expanded', 'false');
   stacked(group, box, 6);
   foldSign(group, box.x + INSET, box.y + 9, true);
-  group.append(at(name, box.x + INSET + SIGN + SIGN_GAP, box.y + 20), at(note, box.x + INSET, box.y + 37),
-    at(holds, box.x + INSET, box.y + 53));
+  group.append(at(name, box.x + INSET + SIGN + SIGN_GAP, box.y + 20), at(note, box.x + INSET, box.y + 37));
+  if (map.run) {
+    var slot = markSlot(map, group, box.id, box.x + INSET, box.y + 53, room, group);
+    slot.second = line(map, 'text', 'mark-words', '', room, note);
+    slot.secondAt = { x: box.x + INSET, y: box.y + 37 };
+    slot.group.append(slot.second.el);
+    return;
+  }
+  var holds = line(map, 'text', 'note', what.holds, room);
+  group.append(at(holds, box.x + INSET, box.y + 53));
 }
 
 // closerBox is the square that takes the press of the button that closes a frame: at the start of the caption.
@@ -644,7 +710,8 @@ function drawCloser(box, what) {
 // ---- The mark of an open stage
 //
 // An open stage is marked as one group by a column around its boxes: STAGE_PAD wider than the stage's rectangle at
-// each side, from STAGE_HEAD above the map's top down to STAGE_FOOT under the stage's boxes. The layout keeps the
+// each side, from STAGE_HEAD above the map's top down to STAGE_FOOT under the stage's boxes (STAGE_FOOT_RUN in the run
+// mode, where a gate has its mark under its id). The layout keeps the
 // columns of two stages apart, and the boxes of no other stage or of none in them, so the mark needs no box to move.
 // Its caption is above the map's top, where the arrows' lanes are not, so no arrow runs through it, the stage's own
 // way back neither. Arrows that pass over the stage cross the column's sides. The caption is a frame's: the button
@@ -652,15 +719,19 @@ function drawCloser(box, what) {
 // stage's own look, dash-dot (page.css), so it is told from a loop's frame and a dashed one by its line as well as by
 // its words. The mark is no button and takes no click: the button that closes it says its name.
 
-// markOf is the rectangle of the mark of an open stage of the layout.
-function markOf(stage) {
-  return { x: stage.x - STAGE_PAD, y: -STAGE_HEAD, w: stage.w + 2 * STAGE_PAD, h: stage.y + stage.h + STAGE_FOOT + STAGE_HEAD };
+// markOf is the rectangle of the mark of an open stage of the layout. In the run mode (run) it reaches lower, so that a
+// gate's mark has room under its id inside the stage: no box moves for it.
+function markOf(stage, run) {
+  return { x: stage.x - STAGE_PAD, y: -STAGE_HEAD, w: stage.w + 2 * STAGE_PAD, h: stage.y + stage.h + (run ? STAGE_FOOT_RUN : STAGE_FOOT) + STAGE_HEAD };
 }
 
 // drawMark draws the mark of an open stage: its edge, and its caption after the room of the button that closes it.
-function drawMark(map, mark, what) {
+// mark is the mark's rectangle with the stage's id. In the run mode the caption ends with the stage's run mark, after
+// its name and the word stage, in the room they leave; button, the button that closes the stage, then says it too.
+function drawMark(map, mark, what, button) {
   var group = draw('g', 'mark ' + what.look);
-  drawFrame(map, group, mark, what);
+  var note = drawFrame(map, group, mark, what), start = what.closes ? SIGN + SIGN_GAP : 0;
+  if (map.run) markSlot(map, group, mark.id, mark.x + FRAME_PAD + start, mark.y + 17, mark.w - 2 * FRAME_PAD - start, button).line.after = note;
   return group;
 }
 
@@ -707,6 +778,219 @@ function drawArrow(map, arrow, arrows, labels) {
     spots: function (w) { return arrowSpots(arrow, w); } });
 }
 
+// ---- The marks of a run (watch spec §3.10)
+//
+// In the run mode each box of the map shows the state of the run there as a mark: a glyph and the words of
+// YggWatch.markText, the word of the state, the rejections, its time, a stage's wait and what it says besides ("done ·
+// sent back 1× · 6m"). Where the room is short the wait goes first, then the time, then the other words are cut: the
+// state and the rejections stay (ruling 11), and the button's name and the top line keep the whole. The state
+// is never told by colour alone: the glyph has a shape of its own and the word says it (page.css gives each state its
+// colour). watch.js works every mark out (YggWatch.marks); the page draws them where the layout left room, and moves no
+// box: a plain box has its mark as its second line, in the place of its note; a closed frame and a closed stage as
+// their third, in the place of what they hold, with the time and the wait on the second, after the kind; an open frame
+// in the padding under what it holds; an open stage in its caption, after its name; a gate as a second label, which
+// placeLabels puts under the gate's id, inside the open stage that holds it. The name of a box's button, and of the
+// button that closes an open stage, says its mark too.
+//
+// A place of a mark is { id, group, badge, glyph, line, x, y, room, button, says, taken, second, secondAt, label,
+// level }: the <g class="run-mark state-…">, the badge and the glyph in it (12 square, its bottom on the baseline
+// of the words), the line of its words, the start and the baseline of the glyph (x, y), for a gate's label the room it
+// was given, for an open frame what a label may not sit on, for a closed box the line of its time and where it starts,
+// and for a gate's label that it is one and what it left out of the words when it was placed (YggWatch.markText's
+// drop). The page asks YggWatch.marks for the
+// marks of the map's layout as it is drawn, with the folds that are closed, and the task picked (state.run.task, the
+// slug of a task, or '' for the task that is doing): when the map is built, once a second from tick to count the
+// times that run, and after each answer of the run (showMarks). A mark whose words outgrow the room of its label has
+// the labels placed again after an answer (refit); between two answers its words are cut to the room it has.
+
+var GLYPH = 12;      // the square of a glyph
+var GLYPH_GAP = 4;   // from a glyph to its words
+var MARK_SLACK = 8;  // what a gate's mark keeps for its words to grow, a time that counts on, before its next answer
+
+// The glyph of each state, in a square of 12: an open circle, a solid triangle, a tick, a cross, two bars, an
+// hourglass (on a badge of the colour of approval points), two arrows, a broken line.
+var GLYPHS = {
+  todo: 'M6,2 A4,4 0 1,1 5.99,2 Z',
+  running: 'M3.5,2 L10,6 L3.5,10 Z',
+  done: 'M2.5,6.5 L5,9 L9.5,3',
+  failed: 'M3,3 L9,9 M9,3 L3,9',
+  paused: 'M4,2.5 V9.5 M8,2.5 V9.5',
+  waiting: 'M3,2 H9 L3,10 H9 Z',
+  skipped: 'M2,3 L5,6 L2,9 M6.5,3 L9.5,6 L6.5,9',
+  interrupted: 'M7.5,1.5 L4,6 H8 L4.5,10.5'
+};
+
+// runMarks are the marks of a layout of the open run's map at now, or null with no view of the run.
+function runMarks(plan, now) {
+  if (!state.run || !state.run.view) return null;
+  return YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan);
+}
+
+// glyphOf draws the badge and the glyph of a mark into group, the square's top left corner at x, y.
+function glyphOf(group, x, y, scale) {
+  var badge = draw('rect', 'badge'), glyph = draw('path', 'glyph'), place = 'translate(' + x + ',' + y + ') scale(' + scale + ')';
+  badge.setAttribute('width', GLYPH);
+  badge.setAttribute('height', GLYPH);
+  badge.setAttribute('rx', '2');
+  badge.setAttribute('transform', place);
+  glyph.setAttribute('transform', place);
+  group.append(badge, glyph);
+  return { badge: badge, glyph: glyph };
+}
+
+// markSlot makes the place of the mark of the box or stage id in parent: the glyph at x, its words after it, on the
+// baseline y, in room with the glyph. button is the box's button, whose name then says the mark, or null. The words
+// are written, and measured with the map's other words by fitMap.
+function markSlot(map, parent, id, x, y, room, button) {
+  var group = draw('g', 'run-mark'), shapes = glyphOf(group, 0, 0, 1);
+  var words = line(map, 'text', 'mark-words', '', room - GLYPH - GLYPH_GAP);
+  group.append(words.el);
+  parent.append(group);
+  var slot = { id: id, group: group, badge: shapes.badge, glyph: shapes.glyph, line: words, x: x, y: y, room: null, button: button,
+    says: button ? button.getAttribute('aria-label') : '' };
+  map.states.push(slot);
+  writeMark(slot, map.run.get(id), false);
+  return slot;
+}
+
+// frameMark makes the place of an open frame's mark: in the padding under what it holds, where a label does not sit on
+// it. What a label may not sit on is as wide as the mark's words, which fitMap measures (taken).
+function frameMark(map, group, box) {
+  var slot = markSlot(map, group, box.id, box.x + FRAME_PAD, box.y + box.h - 4, box.w - 2 * FRAME_PAD, group);
+  slot.taken = { x: slot.x, y: box.y + box.h - FRAME_PAD, w: box.w - 2 * FRAME_PAD, h: FRAME_PAD, frame: false };
+  map.solid.push(slot.taken);
+}
+
+// gateMark makes the place of a gate's mark: a label of its own, on a ground, that placeLabels puts after the gate's
+// id, with the room of the glyph and some to spare. Its places are first right under the id (id, once placeLabels put
+// it: its left edge, its right edge, the gate's middle, and the inner edge of its open stage), then those of a gate's
+// id. A gate in an open stage keeps its mark inside the stage (inside). Where no place is free, placeLabels makes its
+// words shorter (shorter: the wait, the time, the other words), never by the state or the rejections (ruling 11).
+// Its words are fitted to the room it was given until it is placed again.
+function gateMark(map, group, box, id) {
+  var label = draw('g'), ground = draw('rect', 'ground');
+  label.append(ground);
+  group.append(label);
+  var slot = markSlot(map, label, box.id, 0, 0, Infinity, group);
+  var extra = GLYPH + GLYPH_GAP + MARK_SLACK, inside = stageAround(map, box);
+  slot.label = true;
+  slot.level = 0;
+  function words(level) {
+    slot.level = level;
+    setText(slot.line, YggWatch.markText(map.run.get(box.id), level));
+  }
+  map.labels.push({ ground: ground, line: slot.line, arrow: null, pad: GATE_PAD, narrow: 0, extra: extra, inside: inside,
+    first: function () { words(0); },
+    shorter: function () {
+      if (slot.level >= 3) return false;
+      words(slot.level + 1);
+      return true;
+    },
+    spots: function (w) {
+      var xs = id.r ? [id.r.x, id.r.x + id.r.w - w, box.x + box.w / 2 - w / 2] : [];
+      if (id.r && inside) xs.push(inside.x + inside.w - w - GATE_PAD);
+      var under = xs.map(function (x) { return { x: x, y: id.r.y + LABEL_H, w: w, h: LABEL_H }; });
+      return under.concat(gateSpots(box, w));
+    },
+    placed: function (r) {
+      slot.x = r.x + GATE_PAD;
+      slot.y = r.y + 11;
+      slot.room = r.w - 2 * GATE_PAD - GLYPH - GLYPH_GAP;
+    } });
+}
+
+// stageAround is the rectangle of the open stage that holds a box of the top level, or null.
+function stageAround(map, box) {
+  var stage = map.plan.stages.find(function (s) { return !s.closed && s.nodes.indexOf(box.id) >= 0; });
+  return stage ? markOf(stage, true) : null;
+}
+
+// setText writes a line's text whole, and notes its width.
+function setText(made, text) {
+  made.text = text;
+  made.el.textContent = text;
+  made.width = made.el.getComputedTextLength();
+}
+
+// fitWords writes in made the first of texts that fits room, else the last of them cut to the room, but never by the
+// first keep letters. It gives the index of what it wrote, or the number of texts when it cut.
+function fitWords(made, texts, room, keep) {
+  for (var i = 0; i < texts.length; i++) {
+    setText(made, texts[i]);
+    if (made.width <= room) return i;
+  }
+  cutLine(made, room, keep);
+  return texts.length;
+}
+
+// fitMark fits the words of a mark to their room, with what YggWatch.markText leaves out where the room is short: the
+// wait, then the time, then the other words, cut; never the state or the rejections (ruling 11). A closed box has the
+// state, the rejections and the other words on its third line, and the time and the wait on its second. It gives what
+// was left out of the words (markText's drop).
+function fitMark(slot, mark) {
+  var room = (slot.room === null ? slot.line.room : slot.room) - before(slot.line);
+  var head = Array.from(YggWatch.markText(mark, 3)).length;
+  if (slot.second) {
+    var p = YggWatch.markParts(mark);
+    fitWords(slot.second, [[p.time, p.wait].filter(Boolean).join(' · '), p.time, ''], slot.second.room - before(slot.second), 0);
+    return fitWords(slot.line, [YggWatch.markText(mark, 2)], room, head) === 0 ? 0 : 3;
+  }
+  return fitWords(slot.line, [0, 1, 2].map(function (drop) { return YggWatch.markText(mark, drop); }), room, head);
+}
+
+// writeMark writes a mark in its place: the class of its state, its glyph, its words, and the name of the box's
+// button, which says the whole. measured, with the map on the page, it also fits the words to their room (fitMark)
+// and puts the glyph and the words where they go, and says whether a label's words lost more than when it was placed,
+// which more room would show.
+function writeMark(slot, mark, measured) {
+  var s = mark && mark.state ? mark.state : 'none', text = YggWatch.markText(mark, 0);
+  slot.group.setAttribute('class', 'run-mark state-' + s);
+  slot.glyph.setAttribute('d', GLYPHS[s] || '');
+  slot.line.text = text;
+  if (slot.button) {
+    var says = text ? slot.says + ', ' + text : slot.says;
+    slot.button.setAttribute('aria-label', says);
+    slot.button.querySelector('title').textContent = says;
+  }
+  if (!measured) return false;
+  var level = fitMark(slot, mark);
+  placeMark(slot);
+  return !!slot.label && level > slot.level;
+}
+
+// placeMark puts the glyph of a mark and its words in their place, after the lines before them in a caption.
+function placeMark(slot) {
+  var x = slot.x + before(slot.line), top = slot.y - GLYPH + 2, place = 'translate(' + x + ',' + top + ') scale(1)';
+  slot.badge.setAttribute('transform', place);
+  slot.glyph.setAttribute('transform', place);
+  at(slot.line, x + GLYPH + GLYPH_GAP, slot.y);
+  if (slot.second) at(slot.second, slot.secondAt.x + before(slot.second), slot.secondAt.y);
+}
+
+// showMarks writes the marks of the map on screen at now, from the open run's last view: once a second, as tick
+// counts the times that run, and after each answer (again), when a mark whose words were cut in a label has the labels
+// placed again. It draws nothing on a map that is not the open run's.
+function showMarks(now, again) {
+  var map = state.map;
+  if (!map || !map.run) return;
+  var marks = runMarks(map.plan, now);
+  if (!marks) return;
+  var cut = false;
+  map.run = marks;
+  map.states.forEach(function (slot) { cut = writeMark(slot, marks.get(slot.id), true) || cut; });
+  if (again && cut) refit();
+}
+
+// pickTask shows the states of a task of the run on the body of its foreach: slug is the task's, or '' for the task
+// that is doing. The tasks table of the run picks a task with it, and says which is picked; the runs of a body node
+// picked on the map are then the picked task's.
+function pickTask(slug) {
+  if (!state.run) return;
+  state.run.task = slug;
+  showMarks(Date.now(), true);
+  showTables(Date.now());
+}
+
 // ---- The legend's samples
 //
 // A sample is a small <svg> drawn with the classes the map draws its look with, so that the rules of page.css that
@@ -717,8 +1001,8 @@ var SAMPLE_W = 56; // the room of a sample
 var SAMPLE_H = 28;
 
 // sampleOf draws the sample of a look: a look YggPick.about gives a box, "closed" for a closed frame, "stage" for a
-// closed stage, "stage open" for the mark of an open one, "line", "line back" or "line implied" for an arrow, or
-// "picked".
+// closed stage, "stage open" for the mark of an open one, "line", "line back" or "line implied" for an arrow,
+// "picked", or "run-mark state-" and a state for the mark of a run's state, whose glyph it draws half as large again.
 function sampleOf(look) {
   var svg = draw('svg', 'sample'), shape;
   svg.setAttribute('width', SAMPLE_W);
@@ -735,6 +1019,11 @@ function sampleOf(look) {
   }
   var group = draw('g', 'node ' + look);
   svg.append(group);
+  if (look.indexOf('run-mark state-') === 0) {
+    var big = 1.5, shapes = glyphOf(group, (SAMPLE_W - big * GLYPH) / 2, (SAMPLE_H - big * GLYPH) / 2, big);
+    shapes.glyph.setAttribute('d', GLYPHS[look.slice('run-mark state-'.length)] || '');
+    return svg;
+  }
   if (look === 'closed' || look === 'stage') {
     stacked(group, { x: 2, y: 2, w: SAMPLE_W - 4, h: SAMPLE_H - 4 }, 6);
     foldSign(group, 8, 6, true);
@@ -840,43 +1129,59 @@ function trouble(map, r, own) {
   return cost;
 }
 
-// bestSpot gives the place of a label that costs least, the first of them: { r, cost }.
+// bestSpot gives the place of a label that costs least, the first of them: { r, cost }. A label that must stay inside
+// a rectangle (inside) pays as for a box out of it.
 function bestSpot(map, label) {
   var best = null;
-  label.spots(label.line.width + 2 * label.pad).forEach(function (r) {
-    var cost = trouble(map, r, label.arrow);
+  label.spots(label.line.width + 2 * label.pad + (label.extra || 0)).forEach(function (r) {
+    var cost = trouble(map, r, label.arrow) + (label.inside && !within(r, label.inside) ? HIT : 0);
     if (!best || cost < best.cost) best = { r: r, cost: cost };
   });
   return best;
 }
 
-// placeLabels puts every label: the ids of the gates first, which have the least room, then the words of the
-// arrows. A gate's id that fits nowhere whole is cut to the room between its neighbours.
+// placeLabels puts every label: the ids of the gates first, which have the least room, and in the run mode each
+// gate's mark after its id, then the words of the arrows. A gate's id that fits nowhere whole is cut to the room
+// between its neighbours. A label that can be shorter (a gate's mark) starts whole (first) and is made shorter
+// (shorter) while it fits nowhere. Each label keeps where it went (r), and a label with more than its line (extra: a
+// mark's glyph) is told it (placed).
 function placeLabels(map) {
   map.taken = [];
   map.labels.forEach(function (label) {
+    if (label.first) label.first();
     var spot = bestSpot(map, label);
+    while (spot.cost >= HIT && label.shorter && label.shorter()) spot = bestSpot(map, label);
     if (spot.cost >= HIT && label.line.width > label.narrow && label.narrow > 0) {
       cutLine(label.line, label.narrow);
       spot = bestSpot(map, label);
     }
     setBox(label.ground, spot.r);
-    at(label.line, spot.r.x + label.pad, spot.r.y + 11);
+    label.r = spot.r;
+    if (label.placed) label.placed(spot.r);
+    else at(label.line, spot.r.x + label.pad, spot.r.y + 11);
     map.taken.push(spot.r);
   });
 }
 
 // ---- The words, measured
 
-// cutLine cuts a line to a room, with an ellipsis, and notes its width. The whole text stays in the box's name.
-function cutLine(made, room) {
+// before is the room the lines before a line take, when it comes after them in one caption: each line's width and
+// the 8 between two.
+function before(made) {
+  return made.after ? made.after.width + 8 + before(made.after) : 0;
+}
+
+// cutLine cuts a line to a room, with an ellipsis, and notes its width; never by its first least letters, which stay
+// even past the room. The whole text stays in the box's name.
+function cutLine(made, room, least) {
   if (made.width <= room) return;
-  var letters = Array.from(made.text), keep = Math.ceil(letters.length * room / made.width);
+  var letters = Array.from(made.text), min = Math.min(least || 0, letters.length);
+  var keep = Math.max(min + 1, Math.ceil(letters.length * room / made.width));
   do {
     keep--;
-    made.el.textContent = keep > 0 ? letters.slice(0, keep).join('') + '…' : '';
+    made.el.textContent = keep >= letters.length ? made.text : keep > 0 ? letters.slice(0, keep).join('') + '…' : '';
     made.width = made.el.getComputedTextLength();
-  } while (keep > 0 && made.width > room);
+  } while (keep > min && made.width > room);
 }
 
 // fitMap writes the words of a map that is on the page, each cut to its room, puts the labels, and sets the
@@ -887,9 +1192,14 @@ function fitMap(map) {
   var widths = map.lines.map(function (made) { return made.el.getComputedTextLength(); }); // all read, then written
   map.lines.forEach(function (made, i) {
     made.width = widths[i];
-    cutLine(made, made.after ? made.room - made.after.width - 8 : made.room);
+    cutLine(made, made.room - before(made));
+  });
+  map.states.forEach(function (slot) {
+    if (!slot.label) fitMark(slot, map.run.get(slot.id)); // a gate's mark is fitted as placeLabels places it
+    if (slot.taken) slot.taken.w = GLYPH + GLYPH_GAP + slot.line.width + MARK_SLACK; // an open frame's mark, as wide as its words
   });
   placeLabels(map);
+  map.states.forEach(placeMark); // a run's marks, now that the words before them and the labels have their places
   var x0 = 0, y0 = 0, x1 = map.plan.width, y1 = map.plan.height;
   if (map.plan.stages.length > 0) y0 = Math.min(y0, -STAGE_HEAD); // room for a stage's caption, open or not: no stage that opens moves the map
   map.taken.concat(map.marks).forEach(function (r) {
@@ -987,29 +1297,32 @@ function refit() {
 // ---- The drawing
 
 // buildMap makes the drawing of a layout, off the page: { pack, plan, svg, boxes, lines, labels, solid, taken,
-// marks, bounds, scale }. boxes is the Map from the id of a box to its element; solid is what a label may not sit
-// on; marks are the rectangles of the marks of the open stages. The boxes are drawn in the view's order, which the
+// marks, bounds, scale, run, states }. boxes is the Map from the id of a box to its element; solid is what a label may
+// not sit on; marks are the rectangles of the marks of the open stages. run is null, and in the run mode, for the map
+// of the open run's pack, the marks YggWatch.marks gave this layout; states are then the places the page draws them
+// in, one for each box and open stage (see "The marks of a run"). The boxes are drawn in the view's order, which the
 // Tab key then follows. An open frame of the top level in no stage has, right after it, the button that closes it;
 // an open stage has the button that closes it right before its first node. pack is the pack the view is of, as it was
 // asked for: the caller gives it, and it is not read from state.pack, which names another pack from the moment a
 // person opens one until its view arrives.
 function buildMap(view, plan, pack) {
   var map = { pack: pack, plan: plan, svg: mapStart().cloneNode(true), boxes: new Map(), lines: [], labels: [],
-    solid: [], taken: [], marks: [], bounds: null, scale: 1 };
+    solid: [], taken: [], marks: [], bounds: null, scale: 1, run: null, states: [] };
+  if (state.run && pack === RUN + state.run.id) map.run = runMarks(plan, Date.now()); // the run mode: see "The marks of a run"
   var stages = draw('g', 'stages'), arrows = draw('g', 'arrows'), nodes = draw('g'), labels = draw('g', 'labels');
   var full = new Set(plan.boxes.map(function (box) { return box.parent; })); // the boxes that hold a box
   var closers = new Map(); // the id of the first node of an open stage: the button that closes the stage
-  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || pack));
+  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || nameOf(pack)));
   stages.setAttribute('aria-hidden', 'true'); // the button that closes a stage says its name
   arrows.setAttribute('aria-hidden', 'true'); // the fields of a node say what its arrows say
   labels.setAttribute('aria-hidden', 'true');
   plan.stages.forEach(function (stage) {
     if (stage.closed) return; // a closed stage is a box, below
-    var what = YggPick.aboutStage(stage, view), mark = markOf(stage), at = Object.assign({ id: stage.id }, mark);
-    stages.append(drawMark(map, mark, what));
+    var what = YggPick.aboutStage(stage, view), mark = markOf(stage, !!map.run), at = Object.assign({ id: stage.id }, mark);
+    closers.set(stage.nodes[0], drawCloser(at, what));
+    stages.append(drawMark(map, at, what, closers.get(stage.nodes[0])));
     map.marks.push(mark);
     map.solid.push(Object.assign({ frame: true }, mark), Object.assign(closerBox(at), { frame: false }));
-    closers.set(stage.nodes[0], drawCloser(at, what));
   });
   YggPick.order(plan.boxes, state.index, plan.stages).forEach(function (box) {
     if (box.kind === 'reviewers' && full.has(box.id)) return; // its reviewers fill it: there is nothing to draw
@@ -1099,10 +1412,11 @@ function drawRows(rows) {
 }
 
 // showFields writes #fields: the id, the kind and the lines of what is picked with the kind's sentence, a row for
-// each key the file writes, then the rows of what the contract gives, and for a loop its checks. With nothing picked
-// it says so.
+// each key the file writes, then the rows of what the contract gives, and for a loop its checks; in the run mode,
+// under them, the table of its runs (showPicked). With nothing picked it says so.
 function showFields(found) {
   var area = byId('fields');
+  if (state.run) state.run.picked = null;
   if (!found) {
     area.replaceChildren(make('p', 'hint', 'Nothing is picked.'));
     area.removeAttribute('tabindex');
@@ -1117,6 +1431,11 @@ function showFields(found) {
   if (given.length > 0) parts.push(make('h3', 'caption', 'Given by the contract, not written in the file'), drawRows(given));
   if (found.node.kind === 'loop') {
     parts.push(make('p', 'caption', 'Checks: ' + YggPick.checksWords(YggPick.checksOf(found.node, state.view, realms()))));
+  }
+  if (state.run) {
+    state.run.picked = { id: found.key, place: make('div', 'run-table-place') };
+    parts.push(state.run.picked.place);
+    showPicked(Date.now());
   }
   area.replaceChildren.apply(area, parts);
   area.tabIndex = 0; // the fields may be longer than their area: the keys scroll what has the focus
@@ -1341,7 +1660,7 @@ function showView(view) {
   state.view = view;
   if (state.pack === NAMED) state.named = view.pack;
   // A pack whose pack.yaml does not load has no name of its own: the bar then shows the name it was opened by.
-  byId('pack-name').textContent = view.pack.name || (state.pack === NAMED ? '' : state.pack);
+  byId('pack-name').textContent = view.pack.name || (state.pack === NAMED ? '' : nameOf(state.pack));
   byId('pack-version').textContent = view.pack.version;
   showFile(view.text, view.pack.dir, 'The pack has no graph file to show.');
   showVerdict(view.verdict);
@@ -1363,12 +1682,12 @@ function showError(text) {
   var named = state.pack && state.pack !== NAMED;
   state.view = null;
   byId('realm-notice').replaceChildren();
-  byId('pack-name').textContent = named ? state.pack : '';
+  byId('pack-name').textContent = named ? nameOf(state.pack) : '';
   byId('pack-version').textContent = '';
   showFile('', '', 'There is no file to show: this pack gives no view.');
   pick('');
   noMap('There is no map: this pack gives no view. The words under this say why.');
-  say([said(named ? 'No view of ' + state.pack : 'No view', false, '', text)]);
+  say([said(named ? 'No view of ' + nameOf(state.pack) : 'No view', false, '', text)]);
 }
 
 function showNoPack() {
@@ -1377,7 +1696,7 @@ function showNoPack() {
   byId('pack-name').textContent = '';
   byId('pack-version').textContent = '';
   showFile('', '', 'No pack is open.');
-  noMap('No pack is open. Pick one from the list of packs.');
+  noMap(state.runs ? 'No pack or run is open. Pick one from the list.' : 'No pack is open. Pick one from the list of packs.');
   say([]);
 }
 
@@ -1400,6 +1719,509 @@ function showAnswer(got) {
   }
 }
 
+// ---- The list of runs (watch spec §3.10)
+//
+// With a project, #runs lists its runs under the packs, in the order of the list the server gives (running first, then
+// those that wait): the page sorts nothing. An entry the list cannot read shows its error, in the list's words, and
+// opens as the others do. The list is asked again every RUNS_PACE while it is shown (spec §3.9).
+
+var RUNS_PACE = 15000;
+
+// showRuns writes the list of runs from an answer of api/runs. A server with no project answers 404: there is no
+// list, and #runs stays hidden. An answer that fails keeps the list there is, and says why under its title. The
+// button that has the focus keeps it, so a list asked again does not take the focus from a person in it.
+function showRuns(got) {
+  var area = byId('runs'), list = byId('run-list');
+  if (got.status === 404 && !state.runs) {
+    byId('packs-toggle').textContent = 'Packs'; // a server with no project has no runs to list
+    return;
+  }
+  state.runs = true;
+  area.hidden = false;
+  if (got.status !== 200) {
+    note(byId('runs-error'), 'The runs could not be listed. ' + got.error);
+    return;
+  }
+  var focused = list.contains(document.activeElement) ? document.activeElement.dataset.run : '';
+  note(byId('runs-error'), '');
+  byId('runs-dir').textContent = got.doc.project;
+  list.replaceChildren();
+  got.doc.runs.forEach(function (entry) { list.append(runItem(entry)); });
+  if (got.doc.runs.length === 0) list.append(make('li', 'empty', 'This project has no runs.'));
+  markRun();
+  list.querySelectorAll('button').forEach(function (button) {
+    if (focused && button.dataset.run === focused) button.focus();
+  });
+}
+
+// runItem is one run of the list: a button that opens it, with its id, its graph, the word of its state and whether a
+// process holds it; or with the error of a folder the list cannot read.
+function runItem(entry) {
+  var item = make('li'), button = make('button', 'pack run');
+  button.type = 'button';
+  button.dataset.run = entry.id;
+  button.append(make('span', 'id', entry.id));
+  if (entry.error) button.append(make('span', 'problem', '✗ ' + entry.error));
+  else {
+    var about = [entry.graph + ' ' + entry.graph_version, YggWatch.stateWord(entry.state)];
+    if (entry.live) about.push('live');
+    button.append(make('span', 'note', about.join(' · ')));
+  }
+  button.addEventListener('click', function () { openRun(entry.id); });
+  item.append(button);
+  return item;
+}
+
+// markRun marks the button of the open run, as markOpen marks the open pack's.
+function markRun() {
+  byId('run-list').querySelectorAll('button').forEach(function (button) {
+    if (state.run && button.dataset.run === state.run.id) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  });
+}
+
+// listRuns asks for the list again and shows it, unless a later one was asked for meanwhile.
+async function listRuns() {
+  var listed = ++state.listed;
+  var got = await askRuns();
+  if (listed !== state.listed) return;
+  showRuns(got);
+}
+
+// runsTick asks for the list of runs again while it is shown, and then waits RUNS_PACE from the answer: one request at a
+// time, however slow the answers. The list is also asked for when its panel opens (listen).
+async function runsTick() {
+  try {
+    if (state.runs && !byId('packs').hidden) await listRuns();
+  } catch (e) {
+    note(byId('runs-error'), NOT_EXPECTED + e);
+  }
+  setTimeout(runsTick, RUNS_PACE);
+}
+
+// ---- The run mode (watch spec §3.9 and §3.10)
+//
+// A pick of a run, or an address that ends with #run=<id>, opens the run mode. state.run is then the open run:
+//
+//   { id, view, plan, pace, timer, error, mapAsked, packState, gate, picked, from, task }
+//
+// view is the last view of the run that came, or null before the first; plan is the layout of the map of its pack,
+// with nothing closed, which YggWatch.top reads the stages from; pace is the time to the next request, from
+// YggWatch.every; timer is the request that waits; error is the error of the last answer, or ''; mapAsked says that
+// the map was asked for, or that there is none; packState is the state of the run's pack when it was (pack.state), so
+// that the map is asked for again when it changes; gate is what showGate wrote last of the gate that waits; picked is
+// the node picked on the map and the place of the table of its runs in the fields, or null (showFields); from is the
+// pack that was open before, which #run-leave opens again; task is the slug of the task whose states the body of the
+// foreach shows, or '' for the task that is doing (pickTask).
+//
+// state.pack is RUN and the run's id, so the map of the run's pack is drawn by showView as a pack's is, from
+// api/view?run= (askView), and keeps its scale, its folds and its pick between the run's answers. The realm preview is
+// hidden: a run's pack is checked as the run pinned it.
+//
+// refresh is the one function that asks for the run's view. It asks again after the pace YggWatch.every gives the
+// view: 3 s while the run runs, 15 s while it waits, and never when it ended. An answer that fails keeps the last view
+// and the pace, says its error, and the page asks again. Between two answers, tick shows the top line again once a
+// second, from the page's clock, so a time that still runs goes on.
+
+var FIRST_PACE = 15000; // the pace before a first view came: a first answer that fails is asked again
+var TICK = 1000;
+
+// showRunMode shows the run's top line and the button of the run's text in the side panel, and hides the realm
+// preview, or the other way round; out of the run mode the side panel goes back to the graph file.
+function showRunMode(on) {
+  byId('run-top').hidden = !on;
+  byId('realm-label').hidden = on;
+  byId('realm').hidden = on;
+  byId('realm-help').hidden = on;
+  byId('realm-notice').hidden = on;
+  byId('show-run').hidden = !on;
+  if (on) return;
+  byId('run-notice').replaceChildren();
+  byId('unplaced').hidden = true;
+  if (!byId('run-text').hidden) chooseText('graph-text');
+}
+
+// hashRun is the run the address names after #run=, or ''. A name that does not decode is given as it is written.
+function hashRun() {
+  var named = /^#run=(.+)$/.exec(location.hash);
+  if (!named) return '';
+  try {
+    return decodeURIComponent(named[1]);
+  } catch (e) {
+    return named[1]; // not a run id: the server says so, and the page shows its words
+  }
+}
+
+// followHash opens the run the address names, or leaves the run mode when it names none.
+function followHash() {
+  var id = hashRun();
+  if (id && !(state.run && state.run.id === id)) openRun(id);
+  else if (!id && state.run) leaveRun();
+}
+
+// openRun opens a run: the run mode, an empty map until the run's view and its pack's map come, and the asking. The
+// address ends with #run=<id>, so that a reload opens the same run.
+function openRun(id) {
+  var from = state.run ? state.run.from : state.pack;
+  endRun();
+  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, packState: '', gate: null, picked: null, from: from, task: '' };
+  state.pack = RUN + id;
+  state.turn++; // a view of a pack still asked for is dropped
+  forgetPrompt();
+  markOpen();
+  markRun();
+  showRunMode(true);
+  forgetTables();
+  chooseText('run-text');
+  showPanel(byId('file'), byId('file-toggle'), true); // the gate that waits for a person, and what runs now
+  if (hashRun() !== id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
+  byId('run-line').replaceChildren(make('span', 'run-id', 'Run ' + id));
+  byId('run-stage').replaceChildren();
+  note(byId('run-why'), '');
+  note(byId('run-problem'), '');
+  byId('run-notice').replaceChildren();
+  state.view = null;
+  byId('pack-name').textContent = '';
+  byId('pack-version').textContent = '';
+  showFile('', '', 'The run is loading.');
+  noMap('The run is loading.');
+  say([]);
+  refresh();
+}
+
+// endRun stops the asking of the open run, and forgets it.
+function endRun() {
+  if (!state.run) return;
+  clearTimeout(state.run.timer);
+  state.run = null;
+}
+
+// quitRun leaves the run mode, as a pack opens: the address names no run any more.
+function quitRun() {
+  if (!state.run) return;
+  endRun();
+  showRunMode(false);
+  markRun();
+  history.replaceState(null, '', location.pathname + location.search);
+}
+
+// leaveRun is the button #run-leave: it leaves the run mode and opens the pack that was open before, if any.
+function leaveRun() {
+  var from = state.run ? state.run.from : '';
+  quitRun();
+  if (from && from.indexOf(RUN) !== 0) {
+    openPack(from);
+    return;
+  }
+  state.pack = '';
+  state.turn++;
+  markOpen();
+  showNoPack();
+  showPanel(byId('packs'), byId('packs-toggle'), true); // the list of runs, where the run was, and the packs
+  listRuns();
+}
+
+// refresh asks for the view of the open run, shows it, and asks again after the pace the view gives. It is the one
+// function that asks for a run's view (askRun), and only openRun calls it: the timer calls it again. An answer that
+// fails keeps the last view and the pace. The next request is set before the answer is drawn, and a fault in the
+// drawing is shown, as showAnswer shows one: the asking goes on. With Fit on, a top line or a notice that changed
+// height fits the map again (fitAgain), as a panel that opens does.
+async function refresh() {
+  var run = state.run;
+  if (!run) return;
+  var got = await askRun(run.id);
+  if (state.run !== run) return; // the run was left, or another opened, meanwhile
+  if (got.status === 200) {
+    run.view = got.doc;
+    run.pace = YggWatch.every(got.doc);
+  }
+  run.error = got.status === 200 ? '' : got.error;
+  if (run.pace > 0) run.timer = setTimeout(refresh, run.pace); // first: a fault in the drawing stops no asking
+  var room = roomOfTop();
+  try {
+    showRun(run);
+  } catch (e) {
+    note(byId('run-problem'), NOT_EXPECTED + e);
+  }
+  if (roomOfTop() !== room) fitAgain(); // the top line or the notice changed height, and so did the map's area
+}
+
+// roomOfTop is the height of the run's top line and the notice of its pack. When it changes, the map's area does.
+function roomOfTop() { return byId('run-top').offsetHeight + byId('run-notice').offsetHeight; }
+
+// sentence ends a text of the server's with a full stop, so that the page's own words after it are a sentence of their
+// own.
+function sentence(text) {
+  var said = String(text).trim();
+  return /[.!?]$/.test(said) ? said : said + '.';
+}
+
+// showRun shows what the last answer gave: the top line, the notice of the lines of the ledger that do not parse, the
+// marks on the map, the tables, the gate that waits, the notice of the run's pack, the error of an answer that failed;
+// and the first time, and again when the state of the run's pack changed (it changed, or came back, or went), the map
+// of the run's pack, or why there is none: the notice says what the map shows. Before a first view came, an answer
+// that failed says that the run could not be opened, in the server's words, and the map says so too.
+function showRun(run) {
+  if (!run.view) {
+    note(byId('run-problem'), 'The page could not open this run. ' + sentence(run.error) + ' It asks again every ' + run.pace / 1000 + ' s.');
+    showFile('', '', 'The page could not open this run.');
+    noMap('There is no map: the page could not open this run. The words above say why.');
+    return;
+  }
+  note(byId('run-problem'), run.error ? 'The last answer failed. ' + sentence(run.error) + ' The page shows the view it had, and asks again.' : '');
+  showTop(Date.now());
+  note(byId('run-ledger'), YggWatch.ledgerWords(run.view));
+  showTables(Date.now());
+  showGate(run.view.waiting);
+  showMarks(Date.now(), true);
+  showPackNotice(run.view.pack);
+  if (run.mapAsked && run.packState === run.view.pack.state) return;
+  run.mapAsked = true;
+  run.packState = run.view.pack.state;
+  if (run.view.pack.state === 'missing' || run.view.pack.state === 'refused') showNoRunMap(run.view.pack);
+  else loadRunMap(run);
+}
+
+// loadRunMap asks for the map of the run's pack and draws it as a pack's (load). A map that did not come is asked for
+// again with the run's next answer.
+async function loadRunMap(run) {
+  await load();
+  if (state.run !== run) return;
+  run.plan = state.view ? layoutOf(state.view) : null;
+  run.mapAsked = state.view !== null;
+  showTop(Date.now());
+}
+
+// layoutOf gives the layout of a view with nothing closed, or null for a view the layout trips on.
+function layoutOf(view) {
+  try {
+    return YggLayout.layout(view);
+  } catch (e) {
+    return null;
+  }
+}
+
+// showNoRunMap says that the pack the run pinned gives no map: the notice gives the reader's words.
+function showNoRunMap(pack) {
+  state.view = null;
+  byId('pack-name').textContent = pack.name;
+  byId('pack-version').textContent = pack.version;
+  showFile('', '', 'The pack the run pinned gives no file to show.');
+  noMap('There is no map: the pack the run pinned is ' + pack.state + '. The notice above says why.');
+  say([]);
+}
+
+// showPackNotice writes #run-notice: that the pack changed since the run started, with what changed, or that it is
+// gone or refused, with the reader's words. A pack that is the same has no notice. The area is a status, which a
+// screen reader says when it is written, so it is written only when its words change.
+function showPackNotice(pack) {
+  var area = byId('run-notice'), parts = [];
+  if (pack.state === 'changed') {
+    parts = [make('p', '', 'The pack changed since the run started. The map shows it as it is now.'), make('p', 'caption', pack.error || '')];
+  } else if (pack.state === 'missing' || pack.state === 'refused') {
+    parts = [make('p', 'problem', 'The pack the run pinned is ' + pack.state + ', so there is no map.'), make('p', 'caption', pack.error || '')];
+  }
+  var words = parts.map(function (p) { return p.textContent; }).join('');
+  if (area.textContent === words) return; // a status that is written again is said again: it is written when it changes
+  area.replaceChildren.apply(area, parts);
+}
+
+// part of a line of the top: words, with a class.
+function topPart(className, text) { return { className: className, text: text }; }
+
+// showLine writes the parts that have words in a line, with a dot between two.
+function showLine(place, parts) {
+  var all = [];
+  parts.forEach(function (p) {
+    if (!p.text) return;
+    if (all.length > 0) all.push(' · ');
+    all.push(make('span', p.className, p.text));
+  });
+  place.replaceChildren.apply(place, all);
+}
+
+// showTop writes the top line of the open run at now, from YggWatch.top: the run, its graph, the word of its state,
+// its times, the spend and the time since its last line; under them the stage, the tasks and what the asking does.
+function showTop(now) {
+  var run = state.run;
+  if (!run || !run.view) return;
+  var top = YggWatch.top(run.view, run.plan, now);
+  showLine(byId('run-line'), [topPart('run-id', top.run), topPart('', top.graph), topPart('run-state', top.state), topPart('', top.time),
+    topPart('', top.spend), topPart('', top.last)]);
+  showLine(byId('run-stage'), [topPart('', top.stage), topPart('', top.tasks), topPart('caption', top.asks)]);
+  note(byId('run-why'), top.why);
+}
+
+// tick shows the top line, the marks on the map and the tables again, once a second, from the page's clock: a time
+// that still runs goes on between two answers.
+function tick() {
+  var room = roomOfTop();
+  showTop(Date.now());
+  showMarks(Date.now(), false);
+  showTables(Date.now());
+  if (roomOfTop() !== room) fitAgain(); // a line of the top that wraps now changes the map's area
+}
+
+// ---- The tables of a run (watch spec §3.10)
+//
+// In the run mode the side panel has a third text, the run's (#run-text, chosen with #show-run, and chosen and opened
+// when a run opens): the gate that waits for a person (#waiting), what runs now (#run-sessions), the tasks
+// (#run-tasks) and the items of each fanout (#run-items). The fields of a node picked on the map have the table of its
+// runs under them (showFields), and the names the map has no place for are a table under the map (#unplaced).
+//
+// watch.js gives every row (YggWatch.rows): a list of { key, value }, and every value is text. Most of it is the
+// run's, from agents and the ledger: a name, a title, a note, a reason. The page writes each value with textContent,
+// whatever it holds, and so the gate's text, a line for each of its lines (spec §3.10). A table is a <table> with its
+// name as its caption and the keys as its head; it takes the focus (tabindex 0), so the keys reach each one and
+// scroll to it. A row of the tasks table holds a button, the task's slug, that picks the task (pickTask) with a click,
+// Enter or Space, and says whether it is picked (aria-pressed); a press on the task picked picks none, which shows the
+// task that is doing. The tables are written after each answer and once a second, as the marks are, so the times that
+// run go on, and when a task or a node is picked. A table keeps its elements while its rows keep their keys and their
+// number, and only a text that changed is written: a button keeps the focus, and a table read with a screen reader is
+// not written again under it each second.
+
+// runRows gives the rows of a table of the open run at now, from its last view with the task picked: what is tasks,
+// sessions, unplaced, items of the fanout id, or runs of the node id.
+function runRows(what, now, id) {
+  return YggWatch.rows(state.run.view, what, now, id, state.run.task);
+}
+
+// fillTable writes rows into the table in place, whose caption is name: with no row, one line that says empty. With
+// picks, the first value of a row is a task's slug, and its cell holds the button that picks the task.
+function fillTable(place, name, rows, empty, picks) {
+  var table = place.querySelector('table');
+  if (!table) {
+    table = make('table', 'run-table');
+    table.tabIndex = 0; // every table is reached with Tab
+    table.append(make('caption', ''), make('thead'), make('tbody'));
+    place.replaceChildren(table);
+  }
+  if (table.caption.textContent !== name) table.caption.textContent = name;
+  var keys = rows.length > 0 ? rows[0].map(function (c) { return c.key; }) : [], head = table.tHead, body = table.tBodies[0];
+  if (head.dataset.keys !== keys.join('\n')) {
+    head.dataset.keys = keys.join('\n');
+    if (keys.length > 0) head.replaceChildren(headRow(keys));
+    else head.replaceChildren();
+    body.replaceChildren();
+  }
+  if (rows.length === 0) {
+    if (body.textContent !== empty || body.rows.length !== 1) body.replaceChildren(emptyRow(empty));
+    return;
+  }
+  while (body.rows.length > rows.length) body.lastElementChild.remove();
+  while (body.rows.length < rows.length) body.append(tableRow(keys.length, picks));
+  rows.forEach(function (row, i) {
+    row.forEach(function (c, j) {
+      var cell = body.rows[i].cells[j], at = picks && j === 0 ? cell.firstElementChild : cell;
+      if (at.textContent !== c.value) at.textContent = c.value; // a value of the run is text, whatever it holds
+    });
+    if (picks) markTask(body.rows[i].cells[0].firstElementChild, row[0].value);
+  });
+}
+
+// headRow is the head of a table: a cell for each key, which names its column.
+function headRow(keys) {
+  var line = make('tr');
+  keys.forEach(function (key) {
+    var cell = make('th', '', key);
+    cell.setAttribute('scope', 'col');
+    line.append(cell);
+  });
+  return line;
+}
+
+// emptyRow is the one line of a table with no row: it says so.
+function emptyRow(empty) {
+  var line = make('tr'), cell = make('td', 'hint', empty);
+  line.append(cell);
+  return line;
+}
+
+// tableRow is a row of n empty cells; with picks, the first holds the button that picks the row's task.
+function tableRow(n, picks) {
+  var line = make('tr');
+  for (var j = 0; j < n; j++) line.append(make('td'));
+  if (!picks) return line;
+  var button = make('button', 'id');
+  button.type = 'button';
+  button.addEventListener('click', function () { pickTask(button.dataset.task === state.run.task ? '' : button.dataset.task); });
+  line.cells[0].append(button);
+  return line;
+}
+
+// markTask gives the button of a row of the tasks table its task, and says whether that task is the one picked.
+function markTask(button, slug) {
+  button.dataset.task = slug;
+  button.setAttribute('aria-pressed', state.run.task === slug ? 'true' : 'false');
+}
+
+// showTables writes the tables of the open run at now, from its last view: what runs now, the tasks, the items of each
+// fanout, the names with no place, and the runs of what is picked. It writes nothing before a first view came. The
+// tasks table and the table of the names with no place are shown only when they have a row.
+function showTables(now) {
+  var run = state.run;
+  if (!run || !run.view) return;
+  fillTable(byId('run-sessions'), 'Running now', runRows('sessions', now, ''), 'No session runs now.', false);
+  var tasks = runRows('tasks', now, '');
+  byId('run-tasks').hidden = tasks.length === 0;
+  fillTable(byId('run-tasks'), 'Tasks', tasks, '', true);
+  showItems(now);
+  var unplaced = runRows('unplaced', now, '');
+  byId('unplaced').hidden = unplaced.length === 0;
+  fillTable(byId('unplaced'), 'Names the map has no place for, with their lines of the ledger', unplaced, '', false);
+  showPicked(now);
+}
+
+// showItems writes a table of the items of each fanout of the run into #run-items, in the order of the view's nodes.
+function showItems(now) {
+  var area = byId('run-items'), fanouts = state.run.view.nodes.filter(function (n) { return n.items; });
+  while (area.children.length > fanouts.length) area.lastElementChild.remove();
+  while (area.children.length < fanouts.length) area.append(make('div', 'run-table-place'));
+  fanouts.forEach(function (n, i) {
+    fillTable(area.children[i], 'Items of ' + n.id, runRows('items', now, n.id), 'It has no item yet.', false);
+  });
+}
+
+// showPicked writes the table of the runs of the node picked on the map, under its fields, at now. With no run, it
+// says what YggWatch.noRuns says: a body node of a foreach with no task shown asks for a task to be picked.
+function showPicked(now) {
+  var run = state.run;
+  if (!run || !run.view || !run.picked) return;
+  fillTable(run.picked.place, 'Runs of ' + run.picked.id, runRows('runs', now, run.picked.id), YggWatch.noRuns(run.view, run.picked.id, run.task), false);
+}
+
+// showGate writes the gate the run waits at into the run's text: where it waits, the name of its file, and the file's
+// text as text, a line for each of its lines; in the place of the text, why there is none. The lines are written again
+// only when the gate or its text changed, so a person who reads them keeps their place. With no gate that waits, the
+// run's text says so.
+function showGate(waiting) {
+  var run = state.run, said = waiting ? [waiting.node, waiting.task || '', waiting.file, waiting.text || '', waiting.error || ''].join('\n') : '';
+  if (run.gate === said) return;
+  run.gate = said;
+  byId('waiting').hidden = !waiting;
+  note(byId('not-waiting'), waiting ? '' : 'The run waits at no gate.');
+  if (!waiting) return;
+  byId('gate-where').textContent = 'It waits for a person at ' + waiting.node + (waiting.task ? ', in the task ' + waiting.task : '') + '.';
+  byId('gate-file').textContent = waiting.file;
+  byId('gate-lines').replaceChildren(lineList(waiting.text || ''));
+  var place = byId('gate-note');
+  place.className = waiting.error ? 'problem' : 'hint';
+  note(place, waiting.error ? 'There is no text to show. ' + sentence(waiting.error) : waiting.text ? '' : 'The file of the gate is empty.');
+}
+
+// forgetTables empties the tables and the gate of the run before, as a run opens.
+function forgetTables() {
+  byId('run-sessions').replaceChildren();
+  byId('run-tasks').replaceChildren();
+  byId('run-items').replaceChildren();
+  byId('unplaced').replaceChildren();
+  byId('unplaced').hidden = true;
+  byId('waiting').hidden = true;
+  byId('gate-lines').replaceChildren();
+  note(byId('not-waiting'), '');
+  note(byId('run-ledger'), '');
+}
+
 // ---- What a person does
 
 // load asks for the view of the open pack again and shows the answer, unless a later one was asked for meanwhile.
@@ -1412,8 +2234,10 @@ async function load() {
   showAnswer(got);
 }
 
-// openPack opens a pack by its name. The prompt opened last was of the pack before: it is forgotten.
+// openPack opens a pack by its name, and leaves the run mode. The prompt opened last was of the pack before: it is
+// forgotten.
 function openPack(name) {
+  quitRun();
   state.pack = name;
   forgetPrompt();
   markOpen();
@@ -1421,7 +2245,10 @@ function openPack(name) {
 }
 
 function listen() {
-  byId('packs-toggle').addEventListener('click', function () { togglePanel(byId('packs'), byId('packs-toggle')); });
+  byId('packs-toggle').addEventListener('click', function () {
+    togglePanel(byId('packs'), byId('packs-toggle'));
+    if (!byId('packs').hidden && state.runs) listRuns(); // a list that opens is of now
+  });
   byId('file-toggle').addEventListener('click', function () {
     togglePanel(byId('file'), byId('file-toggle'));
     reveal(); // a file that opens shows the lines of what is picked
@@ -1436,10 +2263,11 @@ function listen() {
     byId('legend-toggle').focus();
   });
   byId('show-graph').addEventListener('click', function () {
-    chooseText(false);
+    chooseText('graph-text');
     reveal(); // and so does the graph file, when it comes back in place of a prompt
   });
-  byId('show-prompt').addEventListener('click', function () { chooseText(true); });
+  byId('show-prompt').addEventListener('click', function () { chooseText('prompt-text'); });
+  byId('show-run').addEventListener('click', function () { chooseText('run-text'); });
   byId('realm').addEventListener('change', function (event) {
     state.realm = event.target.value;
     if (state.pack) load();
@@ -1451,6 +2279,8 @@ function listen() {
   window.addEventListener('resize', fitAgain);
   byId('level-overview').addEventListener('click', function () { showLevel(true); });
   byId('level-details').addEventListener('click', function () { showLevel(false); });
+  byId('run-leave').addEventListener('click', leaveRun);
+  window.addEventListener('hashchange', followHash); // an address with #run=<id> opens that run
   // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
   // button that closes a frame. A box the page itself gave the focus stays where it is.
   byId('map').addEventListener('focusin', function (event) {
@@ -1480,7 +2310,8 @@ function showStore(store) {
 
 // start reads the store and tries the pack the command named. A 404 there means the command named none: the page
 // then starts on the list of packs. The list is also open when the named pack gives no view, and when the packs
-// could not be listed, since the list is where the page says so.
+// could not be listed, since the list is where the page says so. It reads the list of the project's runs, and opens
+// the run the address names after #run=, as the command prints it for --run.
 async function start() {
   var levels = YggPick.levelWords();
   listen();
@@ -1489,10 +2320,10 @@ async function start() {
   byId('level-details').setAttribute('aria-label', levels.details);
   byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());
   setFit(savedFit(), false); // before the first map is drawn, so that it is drawn fitted
-  var asked = [askStore(), askView(NAMED, '')];
+  var asked = [askStore(), askView(NAMED, ''), askRuns()];
   var store = await asked[0];
   var first = await asked[1];
-  var viewed = false;
+  var viewed = false, named = hashRun();
   if (first.status === 404) {
     showNoPack();
   } else {
@@ -1503,7 +2334,11 @@ async function start() {
   showStore(store);
   showLegend(state.store);
   setLegend(savedLegend(), false);
-  showPanel(byId('packs'), byId('packs-toggle'), !viewed || !byId('store-error').hidden);
+  showRuns(await asked[2]);
+  if (named) openRun(named);
+  showPanel(byId('packs'), byId('packs-toggle'), (!viewed && !named) || !byId('store-error').hidden);
+  setInterval(tick, TICK);
+  setTimeout(runsTick, RUNS_PACE);
 }
 
 document.addEventListener('DOMContentLoaded', start);

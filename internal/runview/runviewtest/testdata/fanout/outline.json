@@ -1,0 +1,75 @@
+{
+  "title": "Example Studio",
+  "slug": "example-studio",
+  "summary": "Albums.",
+  "shells": [
+    {
+      "name": "signed-in",
+      "header": "<nav class=\"ds-nav\" data-variant=\"left\"><img class=\"ds-image\" src=\"logo/logo.svg\" alt=\"Example Studio\"/><a href=\"home.html\">Albums</a><a href=\"viewer.html\">A photo</a></nav>",
+      "footer": "<footer><p>Example Studio</p></footer>"
+    }
+  ],
+  "screens": [
+    {
+      "id": "home",
+      "name": "Home",
+      "address": "/",
+      "purpose": "Lists the albums.",
+      "first_read": "The albums of the family.",
+      "primary_action": "Open an album",
+      "density": "balanced",
+      "shell": "signed-in",
+      "components": [
+        "photo-grid"
+      ],
+      "states": [
+        {
+          "id": "empty",
+          "name": "No albums",
+          "kind": "failure",
+          "requirement": "An empty list says so."
+        }
+      ]
+    },
+    {
+      "id": "viewer",
+      "name": "Viewer",
+      "address": "/photo/1",
+      "purpose": "Shows one photo.",
+      "first_read": "The photo.",
+      "primary_action": "",
+      "density": "spacious",
+      "shell": "signed-in",
+      "components": []
+    },
+    {
+      "id": "login",
+      "name": "Sign in",
+      "address": "/login",
+      "purpose": "Signs a visitor in.",
+      "first_read": "The two fields.",
+      "primary_action": "Sign in",
+      "density": "compact",
+      "shell": "",
+      "components": []
+    }
+  ],
+  "flows": [
+    {
+      "from": "home",
+      "to": "viewer",
+      "action": "Press a photo."
+    },
+    {
+      "from": "login",
+      "to": "home",
+      "action": "Sign in."
+    }
+  ],
+  "components": [
+    {
+      "name": "photo-grid",
+      "purpose": "The photos."
+    }
+  ]
+}

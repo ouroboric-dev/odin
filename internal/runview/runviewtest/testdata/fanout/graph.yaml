@@ -1,0 +1,19 @@
+# The fanout fixture graph: the spec names the leaves, the outline and the recipes run for a UI realm only, the
+# fanout runs one session for each screen of the outline, two side by side, and draws none (render: skip), and the
+# UI gate reviews the design the fanout joined.
+name: fanout
+version: 1.0.0
+schema: 2
+nodes:
+  - { id: spec, kind: agent, role: planner, prompt: prompts/u.md, scratch: true, input: [decisions, refusal], output: ygg.spec/v1 }
+  - { id: ui-outline, kind: agent, role: planner, prompt: prompts/u.md, scratch: true, when: ui-realm, input: [spec, design_input, rejection], output: ygg.ui-outline/v1 }
+  - { id: ui-recipes, kind: agent, role: planner, prompt: prompts/u.md, scratch: true, when: ui-realm, input: [spec, design_input, ui-outline, rejection], output: ygg.ui-recipes/v1 }
+  - id: ui-design
+    kind: fanout
+    over: ui-outline
+    assemble: ygg.ui/v1
+    parallel: 2
+    render: skip
+    nodes:
+      - { id: ui-screen, kind: agent, role: planner, prompt: prompts/u.md, scratch: true, input: [design_input, ui-outline, ui-recipes, rejection, date], output: ygg.ui-screen/v1 }
+  - { id: ui-gate, kind: gate, gate: ui, reruns: ui-outline }

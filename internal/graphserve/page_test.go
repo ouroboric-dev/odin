@@ -158,7 +158,7 @@ func TestPageLoadsOwnFilesOnly(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"link a/tokens.css", "link a/page.css", "script a/layout.js", "script a/pick.js", "script a/page.js", "link a/logo/favicon.svg",
+	for _, want := range []string{"link a/tokens.css", "link a/page.css", "script a/layout.js", "script a/pick.js", "script a/watch.js", "script a/page.js", "link a/logo/favicon.svg",
 		"link a/logo/favicon.ico", "img a/logo/ouroboric-icon.svg", "img a/logo/ouroboric-icon-dark.svg"} {
 		if !loaded[want] {
 			t.Errorf("page.html does not load %s", want)
@@ -191,8 +191,9 @@ func TestPageLoadsOwnFilesOnly(t *testing.T) {
 			t.Errorf("%s: %s", name, f)
 		}
 	}
-	if js := string(read(t, "page.js")); !strings.Contains(js, "fetch('api/store'") || !strings.Contains(js, "fetch('api/view?'") || !strings.Contains(js, "fetch('api/prompt?'") {
-		t.Error("page.js does not fetch 'api/store', 'api/view?' and 'api/prompt?'")
+	if js := string(read(t, "page.js")); !strings.Contains(js, "fetch('api/store'") || !strings.Contains(js, "fetch('api/view?'") || !strings.Contains(js, "fetch('api/prompt?'") ||
+		!strings.Contains(js, "fetch('api/runs'") || !strings.Contains(js, "fetch('api/run?'") {
+		t.Error("page.js does not fetch 'api/store', 'api/view?', 'api/prompt?', 'api/runs' and 'api/run?'")
 	}
 
 	for name, c := range map[string]struct{ html, want string }{
@@ -245,11 +246,11 @@ func TestPageLoadsOwnFilesOnly(t *testing.T) {
 
 const jsQuote = `['"` + "`" + `]`
 
-// pageScripts are the scripts page.html loads, in the order it loads them. layout.js and pick.js know nothing of the
-// browser, and page.js draws what they give.
-var pageScripts = []string{"layout.js", "pick.js", "page.js"}
+// pageScripts are the scripts page.html loads, in the order it loads them. layout.js, pick.js and watch.js know nothing
+// of the browser, and page.js draws what they give.
+var pageScripts = []string{"layout.js", "pick.js", "watch.js", "page.js"}
 
-// The page loads its scripts in that order, and no other script; and the two that a test runs in Node name nothing
+// The page loads its scripts in that order, and no other script; and the three that a test runs in Node name nothing
 // of the browser.
 func TestPageScripts(t *testing.T) {
 	tags, err := scanHTML(pageHTML(t))
@@ -265,7 +266,7 @@ func TestPageScripts(t *testing.T) {
 	if !slices.Equal(loaded, pageScripts) {
 		t.Errorf("page.html loads the scripts %v, want %v in that order", loaded, pageScripts)
 	}
-	for _, name := range []string{"layout.js", "pick.js"} {
+	for _, name := range []string{"layout.js", "pick.js", "watch.js"} {
 		// What a script says of itself in a comment is free: its code is held, without its line comments.
 		code := jsLineComment.ReplaceAllString(string(read(t, name)), "")
 		if strings.TrimSpace(code) == "" || !strings.Contains(code, "globalThis.") {
@@ -1049,13 +1050,19 @@ func TestPageFieldsAndTexts(t *testing.T) {
 	for _, tag := range tags {
 		byID[tag.attrs["id"]] = tag
 	}
-	for id, pressed := range map[string]string{"show-graph": "true", "show-prompt": "false"} {
+	for id, pressed := range map[string]string{"show-graph": "true", "show-prompt": "false", "show-run": "false"} {
 		if got := byID[id]; got.name != "button" || got.attrs["type"] != "button" || got.attrs["aria-pressed"] != pressed {
 			t.Errorf(`the side panel's #%s is %v, want a <button type="button" aria-pressed=%q>`, id, got, pressed)
 		}
 	}
 	if _, hidden := byID["show-prompt"].attrs["hidden"]; !hidden {
 		t.Error("#show-prompt is on the page before a prompt was opened")
+	}
+	if _, hidden := byID["show-run"].attrs["hidden"]; !hidden {
+		t.Error("#show-run is on the page before a run was opened")
+	}
+	if _, hidden := byID["run-text"].attrs["hidden"]; !hidden {
+		t.Error("page.html has no #run-text that starts hidden")
 	}
 	if got := byID["texts"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
 		t.Errorf("the two buttons are in %v, want a named group #texts", got)
@@ -1072,8 +1079,8 @@ func TestPageFieldsAndTexts(t *testing.T) {
 			scrolled++
 		}
 	}
-	if scrolled != 2 || byID["lines"].name == "" || byID["prompt-lines"].name == "" {
-		t.Errorf("page.html has %d named groups of lines that take the focus, want 2, with #lines and #prompt-lines in them", scrolled)
+	if scrolled != 3 || byID["lines"].name == "" || byID["prompt-lines"].name == "" || byID["gate-lines"].name == "" {
+		t.Errorf("page.html has %d named groups of lines that take the focus, want 3, with #lines, #prompt-lines and #gate-lines in them", scrolled)
 	}
 
 	const helper = "function byId(id) { return document.getElementById(id); }\n"
@@ -1835,4 +1842,556 @@ func TestPageTakesStagesFromTheLayout(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ---- The run mode (watch spec §3.9 and §3.10)
+
+// needIn gives a fault for each text of wants that the function head of a script does not hold, or one when the
+// script has no such function.
+func needIn(code, head string, wants ...string) []string {
+	body, ok := jsFunc(code, head)
+	if !ok {
+		return []string{"no function " + head}
+	}
+	var faults []string
+	for _, want := range wants {
+		if !strings.Contains(body, want) {
+			faults = append(faults, fmt.Sprintf("%s does not hold %s", head, want))
+		}
+	}
+	return faults
+}
+
+// callsOnlyIn gives a fault for each call of name in a script that is not in the function in: name is the start of a
+// call, such as "askRun(". The function that defines it is no call.
+func callsOnlyIn(code, name, in string) []string {
+	var faults []string
+	for _, at := range regexp.MustCompile(regexp.QuoteMeta(name)).FindAllStringIndex(code, -1) {
+		if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+			continue
+		}
+		if head := functionAt(code, at[0]); head != in {
+			faults = append(faults, fmt.Sprintf("%s is in %q: only %s may hold it", name, head, in))
+		}
+	}
+	return faults
+}
+
+// The ways a script writes the view or the pace of a run.
+var (
+	jsRunView = regexp.MustCompile(`\brun\.view\s*=[^=]`)
+	jsRunPace = regexp.MustCompile(`\.pace\s*=[^=]`)
+)
+
+// refreshFaults says where the asking for a run's view could stop when it should go on, or go on when it should stop
+// (watch spec §3.9, review focus 5: a tab left open overnight). refresh() is the one function that asks for a run's
+// view (askRun) and the one that asks again (setTimeout(refresh); nothing asks with setInterval. It takes the view and
+// the pace from an answer of 200 only, in the one block that reads it, and nowhere else does the script write a run's
+// view or a pace: so an answer that fails keeps the last view and the pace. After the answer it returns only when the
+// run was left; it shows what it has, the error with it, and asks again only while the pace is more than 0, which
+// YggWatch.every gives for a run that ended. The pace before a first view is FIRST_PACE, so a first answer that fails
+// is asked again too. One chain of requests runs at a time: only openRun calls refresh(), and it stops the run before
+// (endRun) before it opens one; a pack that opens leaves the run mode (quitRun). The next request is set before the
+// answer is drawn, and a fault in the drawing is caught and shown, so it stops no asking.
+func refreshFaults(js string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, callsOnlyIn(code, "askRun(", "refresh()")...)
+	faults = append(faults, callsOnlyIn(code, "setTimeout(refresh", "refresh()")...)
+	if strings.Contains(code, "setInterval(refresh") {
+		faults = append(faults, "setInterval(refresh asks at a pace of its own: refresh asks again at the pace of the view")
+	}
+	body, ok := jsFunc(code, "refresh()")
+	if !ok {
+		return append(faults, "no function refresh()")
+	}
+	const ok200 = "if (got.status === 200) {"
+	_, rest, found := strings.Cut(body, ok200)
+	block, _, _ := strings.Cut(rest, "}")
+	if !found {
+		faults = append(faults, "refresh() does not read the answer in "+ok200)
+	}
+	for _, set := range []string{"run.view = got.doc;", "run.pace = YggWatch.every(got.doc);"} {
+		if found && !strings.Contains(block, set) {
+			faults = append(faults, fmt.Sprintf("refresh() does not hold %s in %s", set, ok200))
+		}
+	}
+	for what, re := range map[string]*regexp.Regexp{"a run's view": jsRunView, "a pace": jsRunPace} {
+		if n := len(re.FindAllString(code, -1)); n != 1 {
+			faults = append(faults, fmt.Sprintf("page.js writes %s %d times, want once, in refresh() for an answer of 200: an answer that fails keeps the last view and the pace", what, n))
+		}
+	}
+	if _, after, ok := strings.Cut(body, "await askRun("); !ok || strings.Count(after, "return") != 1 || !strings.Contains(after, "if (state.run !== run) return;") {
+		faults = append(faults, "refresh() returns after the answer when the run was not left: an answer that fails would stop the asking")
+	}
+	faults = append(faults, needIn(code, "refresh()", "run.error = got.status === 200 ? '' : got.error;", "showRun(run);",
+		"if (run.pace > 0) run.timer = setTimeout(refresh, run.pace);")...)
+	faults = append(faults, needIn(code, "openRun(id)", "pace: FIRST_PACE", "refresh();", "endRun();")...)
+	faults = append(faults, callsOnlyIn(code, "refresh()", "openRun(id)")...)
+	if body, ok := jsFunc(code, "openRun(id)"); ok {
+		if ends, opens := strings.Index(body, "endRun();"), strings.Index(body, "state.run = {"); ends >= 0 && (opens < 0 || ends > opens) {
+			faults = append(faults, "openRun(id) opens the run before it stops the one before (endRun();): two chains of requests would run")
+		}
+	}
+	faults = append(faults, needIn(code, "openPack(name)", "quitRun();")...)
+	asks, shows := strings.Index(body, "run.timer = setTimeout(refresh"), strings.Index(body, "showRun(run);")
+	if asks >= 0 && shows >= 0 && asks > shows {
+		faults = append(faults, "refresh() sets the next request after it draws the answer: a fault in the drawing would stop the asking")
+	}
+	if !regexp.MustCompile(`try \{\s*showRun\(run\);\s*\} catch \(e\) \{\s*note\(byId\('run-problem'\), NOT_EXPECTED \+ e\);`).MatchString(body) {
+		faults = append(faults, "refresh() does not catch a fault of showRun(run) and show it in #run-problem with NOT_EXPECTED, as showAnswer does")
+	}
+	if !strings.Contains(code, "var FIRST_PACE = 15000;") {
+		faults = append(faults, "page.js has no var FIRST_PACE = 15000;")
+	}
+	faults = append(faults, needIn(code, "endRun()", "clearTimeout(state.run.timer);")...)
+	return faults
+}
+
+// tickFaults says where a time that still runs could stand still between two answers (watch spec §3.9): start() shows
+// the top line again every TICK, which is a second, through tick(), which gives it the page's clock; showTop reads
+// the top line from YggWatch.top at the time it is given, and is the one function that does. Every call of showTop is
+// given the page's clock.
+func tickFaults(js string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	if !strings.Contains(code, "var TICK = 1000;") {
+		faults = append(faults, "page.js has no var TICK = 1000;")
+	}
+	faults = append(faults, needIn(code, "start()", "setInterval(tick, TICK);")...)
+	faults = append(faults, needIn(code, "tick()", "showTop(Date.now())", "var room = roomOfTop();", "if (roomOfTop() !== room) fitAgain();")...)
+	// with Fit on, a top line or a notice that changed height fits the map again, as a panel that opens does
+	faults = append(faults, needIn(code, "refresh()", "var room = roomOfTop();", "if (roomOfTop() !== room) fitAgain();")...)
+	faults = append(faults, needIn(code, "roomOfTop()", "byId('run-top').offsetHeight", "byId('run-notice').offsetHeight")...)
+	faults = append(faults, needIn(code, "showTop(now)", "YggWatch.top(run.view, run.plan, now)")...)
+	faults = append(faults, callsOnlyIn(code, "YggWatch.top(", "showTop(now)")...)
+	for _, at := range regexp.MustCompile(`showTop\(`).FindAllStringIndex(code, -1) {
+		if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+			continue
+		}
+		if !strings.HasPrefix(code[at[0]:], "showTop(Date.now())") {
+			faults = append(faults, fmt.Sprintf("showTop is given %.30q, not the page's clock Date.now()", code[at[0]:]))
+		}
+	}
+	return faults
+}
+
+// runListFaults says where the list of runs could leave the order of the list, hide an entry's error, open no run,
+// or leave no way out of the run mode (watch spec §3.10, §3.9). showRuns writes the entries as the list gives them and
+// sorts nothing, and keeps the list there is when an answer fails; an entry shows its error; a pick opens the run;
+// #run-leave leaves the run mode; an address with #run=<id> opens that run, at the start and when it changes; and the
+// list is asked again every RUNS_PACE, 15 s, while it is shown.
+func runListFaults(js, html string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "showRuns(got)", "got.doc.runs.forEach(function (entry) { list.append(runItem(entry)); });")...)
+	for _, head := range []string{"showRuns(got)", "runItem(entry)"} {
+		if body, ok := jsFunc(code, head); ok && regexp.MustCompile(`\.(sort|reverse|toSorted|toReversed)\(`).MatchString(body) {
+			faults = append(faults, head+" sorts the runs: the page keeps the order of the list")
+		}
+	}
+	if body, ok := jsFunc(code, "showRuns(got)"); ok {
+		failed, cleared := strings.Index(body, "if (got.status !== 200) {"), strings.Index(body, "list.replaceChildren()")
+		if failed < 0 || cleared < 0 || cleared < failed || !strings.Contains(body[failed:cleared], "return;") {
+			faults = append(faults, "showRuns(got) clears the list before it returns on an answer that failed: the last list stays")
+		}
+	}
+	faults = append(faults, needIn(code, "runItem(entry)", "if (entry.error) button.append(make('span', 'problem', '✗ ' + entry.error));",
+		"button.addEventListener('click', function () { openRun(entry.id); });")...)
+	faults = append(faults, needIn(code, "listen()", "byId('run-leave').addEventListener('click', leaveRun);", "window.addEventListener('hashchange', followHash);")...)
+	faults = append(faults, needIn(code, "start()", "hashRun()", "if (named) openRun(named);", "setTimeout(runsTick, RUNS_PACE);")...)
+	faults = append(faults, needIn(code, "followHash()", "openRun(id)", "leaveRun()")...)
+	faults = append(faults, needIn(code, "runsTick()", "!byId('packs').hidden", "await listRuns()", "setTimeout(runsTick, RUNS_PACE);")...)
+	if strings.Contains(code, "setInterval(runsTick") {
+		faults = append(faults, "setInterval(runsTick asks again before the answer came: one list is asked for at a time")
+	}
+	faults = append(faults, needIn(code, "listen()", "if (!byId('packs').hidden && state.runs) listRuns();")...)
+	faults = append(faults, needIn(code, "leaveRun()", "showPanel(byId('packs'), byId('packs-toggle'), true);")...)
+	// a run left with no pack before it, and a page whose list holds runs, says a pack or a run is picked from the list
+	faults = append(faults, needIn(code, "showNoPack()", "state.runs ? 'No pack or run is open. Pick one from the list.'")...)
+	// a server started again has a new key: an answer of 404 with no document says so, and where the page is now
+	faults = append(faults, needIn(code, "answer(asked, asText)", "res.status === 404", "Open the new address the command printed.")...)
+	if !strings.Contains(code, "var RUNS_PACE = 15000;") {
+		faults = append(faults, "page.js has no var RUNS_PACE = 15000;")
+	}
+	if !regexp.MustCompile(`<button type="button" id="run-leave">[^<]+</button>`).MatchString(html) {
+		faults = append(faults, `page.html has no <button type="button" id="run-leave"> with words`)
+	}
+	return faults
+}
+
+// runMapFaults says where the run mode could draw a map that is not of the run's pack, show the realm preview, or say
+// nothing of a pack that changed or that gives no map (watch spec §3.10). In the run mode askView asks api/view?run=
+// with no realm, and the map is drawn by showView as a pack's; showRunMode hides the four parts of the realm preview;
+// a pack that is missing or refused is asked for no map, and the page says why there is none; showPackNotice says
+// that a pack changed, and gives the reader's words.
+func runMapFaults(js, html string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "askView(pack, realm)", "{ run: pack.slice(RUN.length) }", "if (realm && !run)")...)
+	faults = append(faults, needIn(code, "openRun(id)", "state.pack = RUN + id;", "showRunMode(true);")...)
+	faults = append(faults, needIn(code, "quitRun()", "showRunMode(false);")...)
+	faults = append(faults, needIn(code, "showRunMode(on)", "byId('realm-label').hidden = on;", "byId('realm').hidden = on;",
+		"byId('realm-help').hidden = on;", "byId('realm-notice').hidden = on;", "byId('run-top').hidden = !on;")...)
+	faults = append(faults, needIn(code, "showRun(run)", "if (run.view.pack.state === 'missing' || run.view.pack.state === 'refused') showNoRunMap(run.view.pack);",
+		"else loadRunMap(run);", "showPackNotice(run.view.pack);")...)
+	faults = append(faults, needIn(code, "loadRunMap(run)", "await load();", "layoutOf(state.view)")...)
+	// the map is asked for again when the state of the run's pack changes, so that the notice says what the map shows
+	faults = append(faults, needIn(code, "showRun(run)", "if (run.mapAsked && run.packState === run.view.pack.state) return;", "run.packState = run.view.pack.state;")...)
+	faults = append(faults, needIn(code, "showNoRunMap(pack)", "noMap(")...)
+	faults = append(faults, needIn(code, "showPackNotice(pack)", "pack.state === 'changed'", "pack.error", "if (area.textContent === words) return;")...)
+	// a run that could not be opened says so, in the server's words, and the map does not stay on loading
+	faults = append(faults, needIn(code, "showRun(run)", "'The page could not open this run. ' + sentence(run.error)", "noMap('There is no map: the page could not open this run.")...)
+	// the page's own name of a run is never shown
+	faults = append(faults, needIn(code, "showError(text)", "byId('pack-name').textContent = named ? nameOf(state.pack) : ''", "'No view of ' + nameOf(state.pack)")...)
+	faults = append(faults, needIn(code, "showView(view)", "nameOf(state.pack)")...)
+	faults = append(faults, needIn(code, "buildMap(view, plan, pack)", "nameOf(pack)")...)
+	if !regexp.MustCompile(`<div id="run-notice" role="status"`).MatchString(html) {
+		faults = append(faults, `page.html has no <div id="run-notice" role="status">: the notice of the run's pack is said when it changes`)
+	}
+	return faults
+}
+
+// The run mode keeps its rules (watch spec §3.9 and §3.10): what the page source holds and no test of Node can drive,
+// the list of runs, the map of the run's pack, and the count of a time between two answers.
+func TestPageWatchesARun(t *testing.T) {
+	js, html := string(read(t, "page.js")), pageHTML(t)
+	for _, f := range runListFaults(js, html) {
+		t.Error("the list of runs: " + f)
+	}
+	for _, f := range runMapFaults(js, html) {
+		t.Error("the map of a run: " + f)
+	}
+	for _, f := range tickFaults(js) {
+		t.Error("the count of a time: " + f)
+	}
+	for name, c := range map[string]struct {
+		from, to string
+		faults   func(js, html string) []string
+		want     string
+	}{
+		"refuses a list sorted by the page": {"got.doc.runs.forEach(", "got.doc.runs.sort(byTime).forEach(", runListFaults, "showRuns(got) sorts the runs"},
+		"refuses a list cleared by an answer that failed": {"  if (got.status !== 200) {\n    note(byId('runs-error')", "  list.replaceChildren();\n  if (got.status !== 200) {\n    note(byId('runs-error')", runListFaults,
+			"showRuns(got) clears the list before it returns"},
+		"refuses an entry that hides its error": {"if (entry.error) button.append(make('span', 'problem', '✗ ' + entry.error));", "", runListFaults,
+			"runItem(entry) does not hold if (entry.error)"},
+		"refuses an address that opens no run":    {"if (named) openRun(named);", "", runListFaults, "start() does not hold if (named) openRun(named);"},
+		"refuses a list asked again while hidden": {"!byId('packs').hidden", "true", runListFaults, "runsTick() does not hold !byId('packs').hidden"},
+		"refuses a realm preview shown in a run":  {"byId('realm').hidden = on;", "", runMapFaults, "showRunMode(on) does not hold byId('realm').hidden = on;"},
+		"refuses a map asked of a pack that is gone": {"if (run.view.pack.state === 'missing' || run.view.pack.state === 'refused') showNoRunMap(run.view.pack);\n  else loadRunMap(run);",
+			"loadRunMap(run);", runMapFaults, "showRun(run) does not hold if (run.view.pack.state === 'missing'"},
+		"refuses a changed pack said nowhere": {"pack.state === 'changed'", "false", runMapFaults, "showPackNotice(pack) does not hold pack.state === 'changed'"},
+		"refuses a top line at the time of the answer": {"function tick() {\n  var room = roomOfTop();\n  showTop(Date.now());", "function tick() {\n  var room = roomOfTop();\n  showTop(state.run.view.run.updated);",
+			func(js, _ string) []string { return tickFaults(js) }, "tick() does not hold showTop(Date.now())"},
+		"refuses a list asked again before its answer": {"  setTimeout(runsTick, RUNS_PACE);\n}", "  setInterval(runsTick, RUNS_PACE);\n}", runListFaults,
+			"setInterval(runsTick"},
+		"refuses a list that opens stale":                     {"if (!byId('packs').hidden && state.runs) listRuns();", "", runListFaults, "listen() does not hold if (!byId('packs').hidden"},
+		"refuses a run left to a closed list":                 {"  showPanel(byId('packs'), byId('packs-toggle'), true);", "", runListFaults, "leaveRun() does not hold showPanel("},
+		"refuses a notice said again with the same words":     {"  if (area.textContent === words) return;", "", runMapFaults, "showPackNotice(pack) does not hold if (area.textContent === words) return;"},
+		"refuses a run that could not be opened left loading": {"    noMap('There is no map: the page could not open this run.", "    noMap('There is no map yet.", runMapFaults, "showRun(run) does not hold noMap("},
+		"refuses the page's own name of a run shown":          {"'No view of ' + nameOf(state.pack)", "'No view of ' + state.pack", runMapFaults, "showError(text) does not hold 'No view of ' + nameOf(state.pack)"},
+		"refuses a top line that grows and fits nothing": {"  if (roomOfTop() !== room) fitAgain(); // a line", "  // a line", func(js, _ string) []string { return tickFaults(js) },
+			"tick() does not hold if (roomOfTop() !== room) fitAgain();"},
+		"refuses a top line that never ticks": {"setInterval(tick, TICK);", "", func(js, _ string) []string { return tickFaults(js) }, "start() does not hold setInterval(tick, TICK);"},
+		"refuses a map asked for once whatever its pack does": {"if (run.mapAsked && run.packState === run.view.pack.state) return;", "if (run.mapAsked) return;", runMapFaults,
+			"showRun(run) does not hold if (run.mapAsked && run.packState"},
+		"refuses a list of packs named where runs are listed too": {"state.runs ? 'No pack or run is open. Pick one from the list.'", "'No pack is open. Pick one from the list of packs.'",
+			runListFaults, "showNoPack() does not hold state.runs ?"},
+		"refuses a 404 of a server started again said as any 404": {"Open the new address the command printed.", "", runListFaults, "answer(asked, asText) does not hold Open the new address"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(js, c.from) {
+				t.Fatalf("page.js does not hold %q", c.from)
+			}
+			got := c.faults(strings.Replace(js, c.from, c.to, 1), html)
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
+// ---- The run on the map (watch spec §3.10)
+
+// jsGlyph is an entry of the page's GLYPHS: a state and the path of its glyph.
+var jsGlyph = regexp.MustCompile(`(?m)^  ([a-z]+): '([^']+)',?$`)
+
+// markFaults says where the run on the map could show a mark that is not of the run's last view at the page's clock,
+// stand still, show a state by colour alone, or move a box (watch spec §3.10), which no test of Node can drive. The
+// page asks YggWatch.marks in one place, runMarks, for the layout the map is drawn with, the open run's last view and
+// its picked task; buildMap asks it for the map of the open run's pack only, and showMarks for the map on screen. Every
+// call is given the page's clock: tick writes the marks again each second, showRun after each answer, and pickTask
+// when a task is picked, which openRun starts with none. Each of the eight states of the contract has a glyph of its
+// own, and writeMark writes its class, its glyph, its words and the name of its box's button. Nothing that draws a
+// mark lays the map out: YggLayout.layout is called where it was, and a mark has places in each kind of box.
+func markFaults(js string, states []string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "runMarks(plan, now)", "YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)")...)
+	faults = append(faults, callsOnlyIn(code, "YggWatch.marks(", "runMarks(plan, now)")...)
+	faults = append(faults, needIn(code, "buildMap(view, plan, pack)", "if (state.run && pack === RUN + state.run.id) map.run = runMarks(plan, Date.now());")...)
+	faults = append(faults, needIn(code, "showMarks(now, again)", "var marks = runMarks(map.plan, now);", "if (!map || !map.run) return;",
+		"writeMark(slot, marks.get(slot.id), true)", "if (again && cut) refit();")...)
+	for _, at := range regexp.MustCompile(`runMarks\(`).FindAllStringIndex(code, -1) {
+		if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+			continue
+		}
+		if head := functionAt(code, at[0]); head != "buildMap(view, plan, pack)" && head != "showMarks(now, again)" {
+			faults = append(faults, fmt.Sprintf("runMarks( is in %q: only buildMap and showMarks ask for the marks", head))
+		}
+	}
+	for _, at := range regexp.MustCompile(`showMarks\(`).FindAllStringIndex(code, -1) {
+		if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+			continue
+		}
+		if !strings.HasPrefix(code[at[0]:], "showMarks(Date.now(), ") {
+			faults = append(faults, fmt.Sprintf("showMarks is given %.30q, not the page's clock Date.now()", code[at[0]:]))
+		}
+	}
+	faults = append(faults, needIn(code, "tick()", "showMarks(Date.now(), false);")...)
+	faults = append(faults, needIn(code, "showRun(run)", "showMarks(Date.now(), true);")...)
+	faults = append(faults, needIn(code, "pickTask(slug)", "state.run.task = slug;", "showMarks(Date.now(), true);")...)
+	faults = append(faults, needIn(code, "openRun(id)", "task: ''")...)
+	faults = append(faults, needIn(code, "writeMark(slot, mark, measured)", "'run-mark state-' + s", "GLYPHS[s]", "YggWatch.markText(mark, 0)",
+		"slot.button.setAttribute('aria-label', says);", "var level = fitMark(slot, mark);")...)
+	// the words of a mark lose the wait, then the time, then the other words, never the state or the rejections (ruling 11)
+	faults = append(faults, needIn(code, "fitMark(slot, mark)", "var head = Array.from(YggWatch.markText(mark, 3)).length;",
+		"[0, 1, 2].map(function (drop) { return YggWatch.markText(mark, drop); }), room, head);", "[YggWatch.markText(mark, 2)], room, head)")...)
+	faults = append(faults, needIn(code, "cutLine(made, room, least)", "} while (keep > min && made.width > room);")...)
+	faults = append(faults, needIn(code, "fitMap(map)", "if (!slot.label) fitMark(slot, map.run.get(slot.id));")...)
+	faults = append(faults, needIn(code, "placeLabels(map)", "while (spot.cost >= HIT && label.shorter && label.shorter()) spot = bestSpot(map, label);")...)
+	// a gate's mark stays inside its open stage, and an open stage's mark is said by the button that closes it
+	faults = append(faults, needIn(code, "gateMark(map, group, box, id)", "inside: inside")...)
+	faults = append(faults, needIn(code, "bestSpot(map, label)", "(label.inside && !within(r, label.inside) ? HIT : 0)")...)
+	faults = append(faults, needIn(code, "buildMap(view, plan, pack)", "drawMark(map, at, what, closers.get(stage.nodes[0]))")...)
+	// a mark in every kind of box
+	faults = append(faults, needIn(code, "drawPlain(map, group, box, what)", "markSlot(")...)
+	faults = append(faults, needIn(code, "drawClosed(map, group, box, what)", "markSlot(")...)
+	faults = append(faults, needIn(code, "drawGate(map, group, box, what)", "gateMark(map, group, box, label)")...)
+	faults = append(faults, needIn(code, "drawNode(map, box, what)", "frameMark(map, group, box, what)")...)
+	faults = append(faults, needIn(code, "drawMark(map, mark, what, button)", "mark.w - 2 * FRAME_PAD - start, button)")...)
+	// a mark moves no box: the map is laid out where it was, and nowhere else
+	for _, at := range regexp.MustCompile(`YggLayout\.layout\(`).FindAllStringIndex(code, -1) {
+		if head := functionAt(code, at[0]); !slices.Contains([]string{"drawMap(view, pack)", "stagesOf(view)", "layoutOf(view)"}, head) {
+			faults = append(faults, fmt.Sprintf("YggLayout.layout( is in %q: a mark moves no box, and the map is laid out only where it was", head))
+		}
+	}
+	// a glyph of its own for each state
+	_, rest, ok := strings.Cut(code, "\nvar GLYPHS = {\n")
+	body, _, closed := strings.Cut(rest, "\n};")
+	if !ok || !closed {
+		return append(faults, "page.js has no var GLYPHS = { … };")
+	}
+	glyphs := map[string]string{}
+	paths := map[string]string{}
+	for _, m := range jsGlyph.FindAllStringSubmatch(body, -1) {
+		if was, ok := paths[m[2]]; ok {
+			faults = append(faults, fmt.Sprintf("the glyphs of %s and %s are one shape: a state is told by its glyph, not by its colour alone", was, m[1]))
+		}
+		glyphs[m[1]], paths[m[2]] = m[2], m[1]
+	}
+	for _, s := range states {
+		if glyphs[s] == "" {
+			faults = append(faults, "GLYPHS has no glyph for the state "+s)
+		}
+	}
+	for s := range glyphs {
+		if !slices.Contains(states, s) {
+			faults = append(faults, "GLYPHS has a glyph for "+s+", which is no state of a node")
+		}
+	}
+	return faults
+}
+
+// The run on the map keeps its rules (watch spec §3.10): what the page source holds and no test of Node can drive,
+// with a breaking edit each case refuses. testdata/watch/run.js holds the marks themselves (TestMarksOfEachFixtureRun).
+func TestPageDrawsTheRunOnTheMap(t *testing.T) {
+	js, states := string(read(t, "page.js")), nodeStates(t)
+	for _, f := range markFaults(js, states) {
+		t.Error("page.js: " + f)
+	}
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses marks that stand still between two answers": {"  showMarks(Date.now(), false);\n", "\n", "tick() does not hold showMarks(Date.now(), false);"},
+		"refuses a tick that is only in a comment": {"  showMarks(Date.now(), false);\n", "  // showMarks(Date.now(), false);\n",
+			"tick() does not hold showMarks(Date.now(), false);"},
+		"refuses marks of an answer not drawn":    {"  showMarks(Date.now(), true);\n  showPackNotice", "  showPackNotice", "showRun(run) does not hold showMarks(Date.now(), true);"},
+		"refuses marks at the time of the answer": {"  showMarks(Date.now(), false);", "  showMarks(state.run.view.run.updated, false);", "showMarks is given"},
+		"refuses marks of the run on a pack's map": {"if (state.run && pack === RUN + state.run.id) map.run", "if (state.run) map.run",
+			"buildMap(view, plan, pack) does not hold if (state.run && pack === RUN + state.run.id)"},
+		"refuses marks without the picked task": {"YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)", "YggWatch.marks(state.run.view, plan, '', now, state.run.plan)",
+			"runMarks(plan, now) does not hold YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)"},
+		"refuses marks with no kinds of the open map": {"YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)", "YggWatch.marks(state.run.view, plan, state.run.task, now)",
+			"runMarks(plan, now) does not hold YggWatch.marks(state.run.view, plan, state.run.task, now, state.run.plan)"},
+		"refuses a mark cut through its rejections": {"YggWatch.markText(mark, drop); }), room, head);", "YggWatch.markText(mark, drop); }), room, 0);",
+			"fitMark(slot, mark) does not hold [0, 1, 2].map"},
+		"refuses a closed box cut through its rejections": {"[YggWatch.markText(mark, 2)], room, head)", "[YggWatch.markText(mark, 2)], room, 0)",
+			"fitMark(slot, mark) does not hold [YggWatch.markText(mark, 2)], room, head)"},
+		"refuses a cut past the letters it keeps": {"} while (keep > min && made.width > room);", "} while (keep > 0 && made.width > room);",
+			"cutLine(made, room, least) does not hold"},
+		"refuses a mark that only a comment fits": {"    if (!slot.label) fitMark(slot, map.run.get(slot.id));", "    // if (!slot.label) fitMark(slot, map.run.get(slot.id));",
+			"fitMap(map) does not hold if (!slot.label) fitMark"},
+		"refuses a gate's mark that is never made shorter": {"    while (spot.cost >= HIT && label.shorter && label.shorter()) spot = bestSpot(map, label);\n", "",
+			"placeLabels(map) does not hold while (spot.cost >= HIT"},
+		"refuses a gate's mark out of its stage": {" + (label.inside && !within(r, label.inside) ? HIT : 0)", "", "bestSpot(map, label) does not hold"},
+		"refuses an open stage whose mark no button says": {"drawMark(map, at, what, closers.get(stage.nodes[0]))", "drawMark(map, at, what, null)",
+			"buildMap(view, plan, pack) does not hold drawMark(map, at, what, closers.get(stage.nodes[0]))"},
+		"refuses a second place that asks for the marks": {"function pickTask(slug) {", "function peek() {\n  return YggWatch.marks(state.run.view, state.run.plan, '', Date.now());\n}\nfunction pickTask(slug) {",
+			`YggWatch.marks( is in "peek()"`},
+		"refuses a task picked and not shown":                    {"  state.run.task = slug;\n  showMarks(Date.now(), true);", "  state.run.task = slug;", "pickTask(slug) does not hold showMarks(Date.now(), true);"},
+		"refuses a run that opens on the task of the run before": {", from: from, task: '' }", ", from: from }", "openRun(id) does not hold task: ''"},
+		"refuses a plain box with no mark":                       {"    markSlot(map, group, box.id, box.x + INSET, box.y + 37, room, group);\n", "", "drawPlain(map, group, box, what) does not hold markSlot("},
+		"refuses a gate with no mark":                            {"  if (map.run) gateMark(map, group, box, label);\n", "", "drawGate(map, group, box, what) does not hold gateMark(map, group, box, label)"},
+		"refuses a mark that lays the map out again": {"function pickTask(slug) {\n  if (!state.run) return;", "function pickTask(slug) {\n  if (!state.run) return;\n  state.map.plan = YggLayout.layout(state.view, []);",
+			`YggLayout.layout( is in "pickTask(slug)"`},
+		"refuses a state told by its colour alone": {"  failed: 'M3,3 L9,9 M9,3 L3,9',", "  failed: 'M3.5,2 L10,6 L3.5,10 Z',", "the glyphs of running and failed are one shape"},
+		"refuses a state with no glyph":            {"  paused: 'M4,2.5 V9.5 M8,2.5 V9.5',\n", "", "GLYPHS has no glyph for the state paused"},
+		"refuses a button that does not say its mark": {"    slot.button.setAttribute('aria-label', says);\n", "",
+			"writeMark(slot, mark, measured) does not hold slot.button.setAttribute('aria-label', says);"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(js, c.from) {
+				t.Fatalf("page.js does not hold %q", c.from)
+			}
+			got := markFaults(strings.Replace(js, c.from, c.to, 1), states)
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
+// ---- The tables of a run, its waiting gate and the notice of its ledger (watch spec §3.10)
+
+// tableFaults says where the tables of a run could show what is not the run's last view at the page's clock, stand
+// still, write a text of the run as anything but text, or be out of reach of the keys, and where the gate that waits
+// or the lines of the ledger that do not parse could be said nowhere (watch spec §3.10, review focus 3), which
+// no test of Node can drive. The page asks YggWatch.rows in one place, runRows, for the open run's last view and its
+// picked task. fillTable writes every value with textContent and makes every table take the focus; a row of the tasks
+// table holds a button that picks the task. The tables are written after each answer, once a second, when a task is
+// picked and when a node is, at the page's clock. showGate writes the gate's text a line for each of its lines, each
+// as text (lineList), under the name of its file, and its error in its place; showRun says the ledger's notice. The
+// run's text in the side panel opens with the run.
+func tableFaults(js, html string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "runRows(what, now, id)", "YggWatch.rows(state.run.view, what, now, id, state.run.task)")...)
+	faults = append(faults, callsOnlyIn(code, "YggWatch.rows(", "runRows(what, now, id)")...)
+	faults = append(faults, needIn(code, "fillTable(place, name, rows, empty, picks)", "if (at.textContent !== c.value) at.textContent = c.value;", "table.tabIndex = 0;")...)
+	faults = append(faults, needIn(code, "tableRow(n, picks)", "button.addEventListener('click', function () { pickTask(")...)
+	faults = append(faults, needIn(code, "markTask(button, slug)", "button.setAttribute('aria-pressed', state.run.task === slug ? 'true' : 'false');")...)
+	faults = append(faults, needIn(code, "showTables(now)", "runRows('sessions', now, '')", "runRows('tasks', now, '')", "runRows('unplaced', now, '')",
+		"showItems(now);", "showPicked(now);")...)
+	faults = append(faults, needIn(code, "showItems(now)", "runRows('items', now, n.id)")...)
+	faults = append(faults, needIn(code, "showPicked(now)", "runRows('runs', now, run.picked.id)", "YggWatch.noRuns(run.view, run.picked.id, run.task)")...)
+	faults = append(faults, needIn(code, "tick()", "showTables(Date.now());")...)
+	faults = append(faults, needIn(code, "showRun(run)", "showTables(Date.now());", "showGate(run.view.waiting);",
+		"note(byId('run-ledger'), YggWatch.ledgerWords(run.view));")...)
+	faults = append(faults, needIn(code, "pickTask(slug)", "showTables(Date.now());")...)
+	faults = append(faults, needIn(code, "showFields(found)", "showPicked(Date.now());")...)
+	// every call is given the page's clock, but showTables', which passes on its own
+	for _, name := range []string{"showTables(", "showPicked("} {
+		for _, at := range regexp.MustCompile(regexp.QuoteMeta(name)).FindAllStringIndex(code, -1) {
+			if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
+				continue
+			}
+			if name == "showPicked(" && strings.HasPrefix(code[at[0]:], "showPicked(now);") && functionAt(code, at[0]) == "showTables(now)" {
+				continue
+			}
+			if !strings.HasPrefix(code[at[0]:], name+"Date.now())") {
+				faults = append(faults, fmt.Sprintf("%s is given %.30q, not the page's clock Date.now()", name, code[at[0]:]))
+			}
+		}
+	}
+	faults = append(faults, needIn(code, "showGate(waiting)", "byId('gate-lines').replaceChildren(lineList(waiting.text || ''));",
+		"byId('gate-file').textContent = waiting.file;", "note(place, waiting.error ? 'There is no text to show. ' + sentence(waiting.error)")...)
+	faults = append(faults, needIn(code, "lineList(text)", "make('span', 'src', source)")...)
+	faults = append(faults, needIn(code, "openRun(id)", "chooseText('run-text');")...)
+	for _, want := range []string{`<p id="run-ledger" hidden></p>`, `<section id="unplaced"`, `id="gate-lines"`, `<button type="button" id="show-run"`} {
+		if !strings.Contains(html, want) {
+			faults = append(faults, "page.html has no "+want)
+		}
+	}
+	return faults
+}
+
+// A value of a table of the run that is long and has no space, a path or a slug, wraps where it must, so the panel
+// does not scroll sideways: overflow-wrap: anywhere, which an auto-layout table counts in its narrowest width, where
+// break-word is not.
+func TestRunTablesWrapLongValues(t *testing.T) {
+	wraps := func(rules []cssRule) bool {
+		for _, r := range rules {
+			for _, d := range r.decls {
+				if r.sel == ".run-table td" && len(r.at) == 0 && d.prop == "overflow-wrap" && d.value == "anywhere" {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	css := cssText(t, "page.css")
+	if !wraps(mustCSS(t, "page.css", css)) {
+		t.Error("page.css: .run-table td has no overflow-wrap: anywhere")
+	}
+	if wraps(mustCSS(t, "page.css", strings.Replace(css, ".run-table td { white-space: pre-wrap; overflow-wrap: anywhere; }", ".run-table td { white-space: pre-wrap; }", 1))) {
+		t.Error("the check finds overflow-wrap: anywhere where the rule has none")
+	}
+}
+
+// The tables of a run, its waiting gate and the notice of its ledger keep their rules (watch spec §3.10): what the
+// page source holds and no test of Node can drive, with a breaking edit each case refuses. testdata/watch/run.js holds
+// the rows themselves (TestRowsOfEachFixtureRun, TestRowsKeepTextAsText).
+func TestPageDrawsTheTables(t *testing.T) {
+	js, html := string(read(t, "page.js")), pageHTML(t)
+	for _, f := range tableFaults(js, html) {
+		t.Error("page.js: " + f)
+	}
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses a value written as other than it is": {"if (at.textContent !== c.value) at.textContent = c.value;", "if (at.textContent !== c.value) at.textContent = c.value.trim();",
+			"does not hold if (at.textContent !== c.value) at.textContent = c.value;"},
+		"refuses a table that Tab skips": {"table.tabIndex = 0;", "", "does not hold table.tabIndex = 0;"},
+		"refuses a row of a task that picks nothing": {"button.addEventListener('click', function () { pickTask(", "button.addEventListener('click', function () { (",
+			"tableRow(n, picks) does not hold button.addEventListener('click', function () { pickTask("},
+		"refuses a button that does not say its task is picked": {"button.setAttribute('aria-pressed', state.run.task === slug ? 'true' : 'false');", "",
+			"markTask(button, slug) does not hold"},
+		"refuses tables that stand still between two answers": {"  showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line", "  if (roomOfTop() !== room) fitAgain(); // a line",
+			"tick() does not hold showTables(Date.now());"},
+		"refuses a tick that is only in a comment": {"  showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line", "  // showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line",
+			"tick() does not hold showTables(Date.now());"},
+		"refuses tables at the time of the answer":      {"  showTables(Date.now());\n  if (roomOfTop() !== room) fitAgain(); // a line", "  showTables(state.run.view.run.updated);\n  if (roomOfTop() !== room) fitAgain(); // a line", "showTables( is given"},
+		"refuses a second place that asks for the rows": {"function runRows(what, now, id) {", "function peekRows() {\n  return YggWatch.rows(state.run.view, 'tasks', Date.now());\n}\nfunction runRows(what, now, id) {", `YggWatch.rows( is in "peekRows()"`},
+		"refuses rows without the picked task":          {"YggWatch.rows(state.run.view, what, now, id, state.run.task)", "YggWatch.rows(state.run.view, what, now, id, '')", "runRows(what, now, id) does not hold"},
+		"refuses a gate that waits shown nowhere":       {"  showGate(run.view.waiting);\n", "  // showGate(run.view.waiting);\n", "showRun(run) does not hold showGate(run.view.waiting);"},
+		"refuses a gate's text in one line":             {"byId('gate-lines').replaceChildren(lineList(waiting.text || ''));", "byId('gate-lines').textContent = waiting.text || '';", "showGate(waiting) does not hold byId('gate-lines')"},
+		"refuses a gate's file not named":               {"byId('gate-file').textContent = waiting.file;", "", "showGate(waiting) does not hold byId('gate-file')"},
+		"refuses a gate's error not shown": {"note(place, waiting.error ? 'There is no text to show. ' + sentence(waiting.error)", "note(place, false ? ''",
+			"showGate(waiting) does not hold note(place, waiting.error ?"},
+		"refuses lines of a text that are not text":      {"make('span', 'src', source)", "make('span', 'src')", "lineList(text) does not hold make('span', 'src', source)"},
+		"refuses unreadable lines said nowhere":          {"  note(byId('run-ledger'), YggWatch.ledgerWords(run.view));\n", "", "showRun(run) does not hold note(byId('run-ledger')"},
+		"refuses a task picked and its tables not shown": {"  state.run.task = slug;\n  showMarks(Date.now(), true);\n  showTables(Date.now());", "  state.run.task = slug;\n  showMarks(Date.now(), true);", "pickTask(slug) does not hold showTables(Date.now());"},
+		"refuses a pick whose runs are not shown":        {"showPicked(Date.now());\n  }\n  area.replaceChildren", "\n  }\n  area.replaceChildren", "showFields(found) does not hold showPicked(Date.now());"},
+		"refuses a run whose text does not open with it": {"  chooseText('run-text');\n", "", "openRun(id) does not hold chooseText('run-text');"},
+		"refuses runs of a pick at the time of the answer": {"showPicked(Date.now());\n  }\n  area.replaceChildren", "showPicked(state.run.view.run.updated);\n  }\n  area.replaceChildren",
+			"showPicked( is given"},
+		"refuses the sessions left out of the tables": {"runRows('sessions', now, '')", "[]", "showTables(now) does not hold runRows('sessions', now, '')"},
+		"refuses the names with no place left out":    {"runRows('unplaced', now, '')", "[]", "showTables(now) does not hold runRows('unplaced', now, '')"},
+		"refuses the items of a fanout left out":      {"runRows('items', now, n.id)", "[]", "showItems(now) does not hold runRows('items', now, n.id)"},
+		"refuses a body node that says it has not run": {"YggWatch.noRuns(run.view, run.picked.id, run.task)", "'It has not run.'",
+			"showPicked(now) does not hold YggWatch.noRuns("},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(js, c.from) {
+				t.Fatalf("page.js does not hold %q", c.from)
+			}
+			got := tableFaults(strings.Replace(js, c.from, c.to, 1), html)
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+	t.Run("refuses a page with no notice of the ledger", func(t *testing.T) {
+		got := tableFaults(js, strings.Replace(html, `<p id="run-ledger" hidden></p>`, "", 1))
+		if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, `page.html has no <p id="run-ledger"`) }) {
+			t.Errorf("want a fault that names #run-ledger, got %q", got)
+		}
+	})
 }

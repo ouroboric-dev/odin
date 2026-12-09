@@ -847,9 +847,9 @@ The editor has three parts:
 
   The legend is a panel over the map's left side, which a toggle of the top bar opens. `YggPick.legend` gives its
   entries: one for every look of a box, for a closed frame, for a closed and an open stage, for every look of an
-  arrow and for the mark of the pick,
-  each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences of the lines and the
-  mark are the page's. `YggPick.arrowLook` and `YggPick.arrowWords` decide the look and the words of an arrow, and
+  arrow, for the mark of the pick and for each of the eight states of a run (a glyph and the word of
+  `YggWatch.markWord`), each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences
+  of the lines, the mark and the states are the page's. `YggPick.arrowLook` and `YggPick.arrowWords` decide the look and the words of an arrow, and
   `page.js` draws both from them, so the test of the legend (`testdata/pick/legend.js`) fails when the map gains a
   look that has no entry. While the legend is open the map has the legend's room at its left, and a box under the
   legend counts as out of view: one that takes the focus is scrolled clear of it.
@@ -886,7 +886,7 @@ The editor has three parts:
   in the drawing's bounds, not by moving boxes. The page never closes a frame that is in a stage, and a stage that
   closes with the pick inside leaves nothing picked.
 
-The server has three `api` routes, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
+The server has three `api` routes for the packs, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
 reasoning, images and inactivity `factory.yaml` sets for each) and the realms, with the contract's words (`about`);
 `api/view` gives the view of one pack; and `api/prompt?pack=&node=&realm=` gives the text of the prompt a run gives the
 session of one node, as `text/plain`. The route finds the file from the graph it parses, by the node's id or a
@@ -897,7 +897,23 @@ pack. Each is read only as a regular file of the pack or the realm, of at most 1
 looks at every part of the path first): a symbolic link at any part, a folder or a pipe is a 422, and nothing behind a
 symbolic link is read. A realm whose implementer is a link or a folder is a 404, since the store does not hold it.
 
-`ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing.
+The server also reads the runs of one project, `Options.Project`, through one `runview.Reader` that keeps at most 16
+runs (the watch spec of 2026-12-09, §3.8). `api/runs` gives the list of the project's runs, Gungnir's
+`ygg.run-list/v1`. `api/run?id=<run id>` gives the view of one run, `ygg.run-view/v1`. `api/view?run=<run id>` gives
+`graphmap.Build` of the pack the run pinned, with no machine part; `api/view` takes `pack` or `run`, not both. A run id
+is compared with `run.ValidID` before it is joined to a path, and a missing or repeated one is a 404. What is not
+there (no such run, no `run.json`, a pack that is gone) is a 404. What is there and refused (a `run.json` that
+`run.LoadState` refuses, a file over its limit, a symbolic link on the path, a pack that gives no map) is a 422, with
+the reader's words. Each answer is held to its schema before it is sent, and a run's view to `RunView.Check` too: one
+that breaks its contract is a 500. The routes are in `internal/graphserve/runs.go`, behind the same guard of the host,
+the key and the method.
+
+`ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing. `--project` names the project, `.` by
+default, and the command makes it absolute. `--run <run id>` names a run of the project. The command refuses a value
+that is not a run id in the words of `ygg status`, `"ID" is not a run id`. It refuses a run that is not there, or
+that is neither a folder nor a symbolic link, with `no run ID in DIR`; the server refuses the link. The address it
+prints then ends with `#run=<id>`. With no argument and no `graphs` section, the command needs `.factory/runs` in the
+project, a folder or a symbolic link.
 
 ## Depends on
 

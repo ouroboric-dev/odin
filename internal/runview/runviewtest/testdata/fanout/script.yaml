@@ -1,0 +1,15 @@
+# The scripted answers of the fanout fixture run. Each output @{file}, in single quotes, is the document in that file
+# of this folder, which runviewtest.Fanout checks against its contract and writes in, on one line, before the run starts.
+steps:
+  spec:
+    - result: { status: ok, summary: wrote the spec, usage: { in: 1000, out: 100, turns: 2 }, output: '@{spec.json}' }
+  ui-outline:
+    - result: { status: ok, summary: outlined three screens, usage: { in: 1000, out: 100, turns: 2 }, output: '@{outline.json}' }
+  ui-recipes:
+    - result: { status: ok, summary: wrote the recipes, usage: { in: 1000, out: 100, turns: 2 }, output: '@{recipes.json}' }
+  ui-screen-home:
+    - result: { status: ok, summary: designed home, usage: { in: 100, out: 10, turns: 1 }, output: '@{screens/home.json}' }
+  ui-screen-viewer:
+    - result: { status: ok, summary: designed viewer, usage: { in: 100, out: 10, turns: 1 }, output: '@{screens/viewer.json}' }
+  ui-screen-login:
+    - result: { status: ok, summary: designed login, usage: { in: 100, out: 10, turns: 1 }, output: '@{screens/login.json}' }
