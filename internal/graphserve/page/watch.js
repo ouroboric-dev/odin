@@ -39,7 +39,8 @@
 //           part that was a wait at its gates; when no stage holds it, current.top is named as its own stage,
 //           "Stage: <id>, for <time>"; "" with no current.
 //           A stage's time is from the earliest first of its nodes to the latest last, or to now while a node of it
-//           still runs (spec §3.4)
+//           still runs (spec §3.4). While the run waits for a person, the wait under way counts in the stage's
+//           wait whatever level its gate is at: a gate in the body of tasks counts for "Stage: tasks" (ruling 10)
 //   tasks   "Tasks: 5 done · 1 running · 0 blocked · 5 to do (of 11)", or "" for a run with no task
 //   asks    what the asking does: "Asks again every 3 s.", or that the run ended and the page asks no more
 //   ms      the figures under the words: time, wait, stopped, last (null with no line), stage (null with no time)
@@ -94,8 +95,9 @@
     return WORDS[state] || String(state);
   }
 
-  // stageOf gives the stage of current, or the step of current when no stage of the layout holds it: { name, staged,
-  // ms, wait }, or null with no current. ms is null while no node of it has started.
+  // stageOf gives the stage of current, or current.top as its own stage when no stage of the layout holds it: { name,
+  // staged, ms, wait }, or null with no current. ms is null while no node of it has started. wait is the totals of its
+  // top-level gates, and the wait under way of a run that waits at a gate that is none of them, from waiting.since.
   function stageOf(view, layout, now) {
     const current = view.run.current;
     if (!current) return null;
@@ -103,13 +105,18 @@
     const ids = stage ? stage.nodes : [current.top];
     const kinds = new Map(layout ? layout.boxes.map((b) => [b.id, b.kind]) : []);
     const nodes = view.nodes.filter((n) => ids.includes(n.id));
-    let first = null, last = null, runs = false, wait = 0;
+    const waiting = view.run.state === "stopped" ? view.waiting : null;
+    let first = null, last = null, runs = false, wait = 0, counted = false;
     for (const n of nodes) {
       if (n.first) first = first === null ? at(n.first) : Math.min(first, at(n.first));
       if (n.last) last = last === null ? at(n.last) : Math.max(last, at(n.last));
       if (n.time.since) runs = true;
-      if (kinds.get(n.id) === "gate" || (stage && n.id === stage.gate)) wait += total(n.time, now);
+      if (kinds.get(n.id) === "gate" || (stage && n.id === stage.gate)) {
+        wait += total(n.time, now);
+        counted = counted || (waiting !== null && n.id === waiting.node);
+      }
     }
+    if (waiting && !counted) wait += Math.max(0, Number(now) - at(waiting.since));
     let ms = null;
     if (first !== null) ms = Math.max(0, (runs ? Number(now) : last === null ? first : last) - first);
     return { name: stage ? stage.name : current.top, staged: !!stage, ms: ms, wait: wait };

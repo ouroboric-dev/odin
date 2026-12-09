@@ -19,9 +19,12 @@
 //   waiting for a person and the time stopped, the spend, the time since the last line, the stage of current, the
 //   task counts, and what the asking does. The stage of current is the stage of the layout that holds current.top,
 //   or current.top alone when no stage does: its time is from the earliest first of its nodes to the latest last, or
-//   to now while a node of it still runs (its time has since); its wait is the sum of the totals of its gates.
+//   to now while a node of it still runs (its time has since); its wait is the sum of the totals of its gates, and
+//   while the run waits at a gate that is not one of them (a gate in the body of tasks), the wait under way from
+//   waiting.since (ruling 10).
 //
-// With "refresh" it checks the pace of a run that runs, waits and ends, in that order, and that the asking stops.
+// With "refresh" it checks what every gives as the state of one run's views changes: it runs, waits, is paused, is
+// interrupted, ends; and that it gives 0 to a failed run too.
 "use strict";
 
 const fs = require("fs");
@@ -126,9 +129,10 @@ function stageOf(view, plan, now) {
     ms = Math.max(0, end - first);
   }
   let wait = 0;
-  for (const n of nodes) {
-    if (kinds.get(n.id) === "gate" || (stage && n.id === stage.gate)) wait += W.total(n.time, now);
-  }
+  const gates = nodes.filter((n) => kinds.get(n.id) === "gate" || (stage && n.id === stage.gate));
+  for (const n of gates) wait += W.total(n.time, now);
+  const waiting = view.run.state === "stopped" ? view.waiting : null;
+  if (waiting && !gates.some((n) => n.id === waiting.node)) wait += Math.max(0, now - at(waiting.since));
   return { name: stage ? stage.name : current.top, staged: !!stage, ms: ms, wait: wait };
 }
 
@@ -188,7 +192,7 @@ function checkTop(name, view, plan, now) {
   return got;
 }
 
-// ---- refresh: a run that runs, waits, then ends
+// ---- refresh: what every gives as one run runs, waits, ends
 
 function checkRefresh() {
   const base = views.get("Gate");
@@ -205,13 +209,7 @@ function checkRefresh() {
     ["done", done.view, 0],
     ["failed", withState(base.view, "failed"), 0],
   ];
-  let asked = 0;
-  for (const [what, view, pace] of steps) {
-    want("refresh", "every of a run " + what, W.every(view), pace);
-    asked++;
-    if (W.every(view) === 0) break; // the asking stops at 0: no step after the run ended is asked for
-  }
-  want("refresh", "the answers asked for", asked, 5);
+  for (const [what, view, pace] of steps) want("refresh", "every of a run " + what, W.every(view), pace);
 }
 
 if (mode === "refresh") {
@@ -234,7 +232,7 @@ if (broken.length > 0) {
   process.exit(1);
 }
 if (mode === "refresh") {
-  console.log("ok: the asking runs every 3 s, waits every 15 s and stops at the end");
+  console.log("ok: every gives 3 s to a run that runs, 15 s to one that waits, and 0 to one that ended");
 } else {
   console.log("ok: " + views.size + " runs");
   for (const [name, { top }] of views) console.log("top " + name + " " + JSON.stringify(top));

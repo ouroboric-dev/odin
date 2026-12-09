@@ -159,6 +159,15 @@ function askView(pack, realm) {
   return answer(fetch('api/view?' + query, NO_STORE));
 }
 
+// nameOf is the name the page shows for what it opened (state.pack, or the pack of a map): a pack's name; in the run
+// mode the name of the pack the run pinned, or the run's id while there is no view of the run. The page's own name of
+// a run, RUN and its id, is never shown.
+function nameOf(pack) {
+  if (pack.indexOf(RUN) !== 0) return pack;
+  var run = state.run;
+  return run && run.view && run.view.pack.name ? run.view.pack.name : 'the run ' + pack.slice(RUN.length);
+}
+
 // askRuns asks for the list of the project's runs, and askRun for the view of one run.
 function askRuns() { return answer(fetch('api/runs', NO_STORE)); }
 
@@ -1020,7 +1029,7 @@ function buildMap(view, plan, pack) {
   var stages = draw('g', 'stages'), arrows = draw('g', 'arrows'), nodes = draw('g'), labels = draw('g', 'labels');
   var full = new Set(plan.boxes.map(function (box) { return box.parent; })); // the boxes that hold a box
   var closers = new Map(); // the id of the first node of an open stage: the button that closes the stage
-  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || pack));
+  map.svg.setAttribute('aria-label', 'Map of the graph pack ' + (view.pack.name || nameOf(pack)));
   stages.setAttribute('aria-hidden', 'true'); // the button that closes a stage says its name
   arrows.setAttribute('aria-hidden', 'true'); // the fields of a node say what its arrows say
   labels.setAttribute('aria-hidden', 'true');
@@ -1362,7 +1371,7 @@ function showView(view) {
   state.view = view;
   if (state.pack === NAMED) state.named = view.pack;
   // A pack whose pack.yaml does not load has no name of its own: the bar then shows the name it was opened by.
-  byId('pack-name').textContent = view.pack.name || (state.pack === NAMED ? '' : state.pack);
+  byId('pack-name').textContent = view.pack.name || (state.pack === NAMED ? '' : nameOf(state.pack));
   byId('pack-version').textContent = view.pack.version;
   showFile(view.text, view.pack.dir, 'The pack has no graph file to show.');
   showVerdict(view.verdict);
@@ -1384,12 +1393,12 @@ function showError(text) {
   var named = state.pack && state.pack !== NAMED;
   state.view = null;
   byId('realm-notice').replaceChildren();
-  byId('pack-name').textContent = named ? state.pack : '';
+  byId('pack-name').textContent = named ? nameOf(state.pack) : '';
   byId('pack-version').textContent = '';
   showFile('', '', 'There is no file to show: this pack gives no view.');
   pick('');
   noMap('There is no map: this pack gives no view. The words under this say why.');
-  say([said(named ? 'No view of ' + state.pack : 'No view', false, '', text)]);
+  say([said(named ? 'No view of ' + nameOf(state.pack) : 'No view', false, '', text)]);
 }
 
 function showNoPack() {
@@ -1434,7 +1443,10 @@ var RUNS_PACE = 15000;
 // button that has the focus keeps it, so a list asked again does not take the focus from a person in it.
 function showRuns(got) {
   var area = byId('runs'), list = byId('run-list');
-  if (got.status === 404 && !state.runs) return;
+  if (got.status === 404 && !state.runs) {
+    byId('packs-toggle').textContent = 'Packs'; // a server with no project has no runs to list
+    return;
+  }
   state.runs = true;
   area.hidden = false;
   if (got.status !== 200) {
@@ -1487,9 +1499,15 @@ async function listRuns() {
   showRuns(got);
 }
 
-// runsTick asks for the list of runs again while it is shown.
-function runsTick() {
-  if (state.runs && !byId('packs').hidden) listRuns();
+// runsTick asks for the list of runs again while it is shown, and then waits RUNS_PACE from the answer: one request at a
+// time, however slow the answers. The list is also asked for when its panel opens (listen).
+async function runsTick() {
+  try {
+    if (state.runs && !byId('packs').hidden) await listRuns();
+  } catch (e) {
+    note(byId('runs-error'), NOT_EXPECTED + e);
+  }
+  setTimeout(runsTick, RUNS_PACE);
 }
 
 // ---- The run mode (watch spec §3.9 and §3.10)
@@ -1525,14 +1543,14 @@ function showRunMode(on) {
   if (!on) byId('run-notice').replaceChildren();
 }
 
-// hashRun is the run the address names after #run=, or ''.
+// hashRun is the run the address names after #run=, or ''. A name that does not decode is given as it is written.
 function hashRun() {
   var named = /^#run=(.+)$/.exec(location.hash);
   if (!named) return '';
   try {
     return decodeURIComponent(named[1]);
   } catch (e) {
-    return '';
+    return named[1]; // not a run id: the server says so, and the page shows its words
   }
 }
 
@@ -1598,10 +1616,15 @@ function leaveRun() {
   state.turn++;
   markOpen();
   showNoPack();
+  showPanel(byId('packs'), byId('packs-toggle'), true); // the list of runs, where the run was, and the packs
+  listRuns();
 }
 
 // refresh asks for the view of the open run, shows it, and asks again after the pace the view gives. It is the one
-// function that asks for a run's view (askRun). An answer that fails keeps the last view and the pace.
+// function that asks for a run's view (askRun), and only openRun calls it: the timer calls it again. An answer that
+// fails keeps the last view and the pace. The next request is set before the answer is drawn, and a fault in the
+// drawing is shown, as showAnswer shows one: the asking goes on. With Fit on, a top line or a notice that changed
+// height fits the map again (fitAgain), as a panel that opens does.
 async function refresh() {
   var run = state.run;
   if (!run) return;
@@ -1612,15 +1635,37 @@ async function refresh() {
     run.pace = YggWatch.every(got.doc);
   }
   run.error = got.status === 200 ? '' : got.error;
-  showRun(run);
-  if (run.pace > 0) run.timer = setTimeout(refresh, run.pace);
+  if (run.pace > 0) run.timer = setTimeout(refresh, run.pace); // first: a fault in the drawing stops no asking
+  var room = roomOfTop();
+  try {
+    showRun(run);
+  } catch (e) {
+    note(byId('run-problem'), NOT_EXPECTED + e);
+  }
+  if (roomOfTop() !== room) fitAgain(); // the top line or the notice changed height, and so did the map's area
+}
+
+// roomOfTop is the height of the run's top line and the notice of its pack. When it changes, the map's area does.
+function roomOfTop() { return byId('run-top').offsetHeight + byId('run-notice').offsetHeight; }
+
+// sentence ends a text of the server's with a full stop, so that the page's own words after it are a sentence of their
+// own.
+function sentence(text) {
+  var said = String(text).trim();
+  return /[.!?]$/.test(said) ? said : said + '.';
 }
 
 // showRun shows what the last answer gave: the top line, the notice of the run's pack, the error of an answer that
-// failed; and the first time, the map of the run's pack, or why there is none.
+// failed; and the first time, the map of the run's pack, or why there is none. Before a first view came, an answer
+// that failed says that the run could not be opened, in the server's words, and the map says so too.
 function showRun(run) {
-  note(byId('run-problem'), run.error ? 'The last answer failed: ' + run.error + ' The page shows the view it had, and asks again.' : '');
-  if (!run.view) return;
+  if (!run.view) {
+    note(byId('run-problem'), 'The page could not open this run. ' + sentence(run.error) + ' It asks again every ' + run.pace / 1000 + ' s.');
+    showFile('', '', 'The page could not open this run.');
+    noMap('There is no map: the page could not open this run. The words above say why.');
+    return;
+  }
+  note(byId('run-problem'), run.error ? 'The last answer failed. ' + sentence(run.error) + ' The page shows the view it had, and asks again.' : '');
   showTop(Date.now());
   showPackNotice(run.view.pack);
   if (run.mapAsked) return;
@@ -1659,16 +1704,18 @@ function showNoRunMap(pack) {
 }
 
 // showPackNotice writes #run-notice: that the pack changed since the run started, with what changed, or that it is
-// gone or refused, with the reader's words. A pack that is the same has no notice.
+// gone or refused, with the reader's words. A pack that is the same has no notice. The area is a status, which a
+// screen reader says when it is written, so it is written only when its words change.
 function showPackNotice(pack) {
-  var area = byId('run-notice');
+  var area = byId('run-notice'), parts = [];
   if (pack.state === 'changed') {
-    area.replaceChildren(make('p', '', 'The pack changed since the run started. The map shows it as it is now.'), make('p', 'caption', pack.error || ''));
+    parts = [make('p', '', 'The pack changed since the run started. The map shows it as it is now.'), make('p', 'caption', pack.error || '')];
   } else if (pack.state === 'missing' || pack.state === 'refused') {
-    area.replaceChildren(make('p', 'problem', 'The pack the run pinned is ' + pack.state + ', so there is no map.'), make('p', 'caption', pack.error || ''));
-  } else {
-    area.replaceChildren();
+    parts = [make('p', 'problem', 'The pack the run pinned is ' + pack.state + ', so there is no map.'), make('p', 'caption', pack.error || '')];
   }
+  var words = parts.map(function (p) { return p.textContent; }).join('');
+  if (area.textContent === words) return; // a status that is written again is said again: it is written when it changes
+  area.replaceChildren.apply(area, parts);
 }
 
 // part of a line of the top: words, with a class.
@@ -1700,7 +1747,9 @@ function showTop(now) {
 // tick shows the top line again, once a second, from the page's clock: a time that still runs goes on between two
 // answers.
 function tick() {
+  var room = roomOfTop();
   showTop(Date.now());
+  if (roomOfTop() !== room) fitAgain(); // a line of the top that wraps now changes the map's area
 }
 
 // ---- What a person does
@@ -1726,7 +1775,10 @@ function openPack(name) {
 }
 
 function listen() {
-  byId('packs-toggle').addEventListener('click', function () { togglePanel(byId('packs'), byId('packs-toggle')); });
+  byId('packs-toggle').addEventListener('click', function () {
+    togglePanel(byId('packs'), byId('packs-toggle'));
+    if (!byId('packs').hidden && state.runs) listRuns(); // a list that opens is of now
+  });
   byId('file-toggle').addEventListener('click', function () {
     togglePanel(byId('file'), byId('file-toggle'));
     reveal(); // a file that opens shows the lines of what is picked
@@ -1815,7 +1867,7 @@ async function start() {
   if (named) openRun(named);
   showPanel(byId('packs'), byId('packs-toggle'), (!viewed && !named) || !byId('store-error').hidden);
   setInterval(tick, TICK);
-  setInterval(runsTick, RUNS_PACE);
+  setTimeout(runsTick, RUNS_PACE);
 }
 
 document.addEventListener('DOMContentLoaded', start);

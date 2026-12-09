@@ -1884,7 +1884,9 @@ var (
 // view or a pace: so an answer that fails keeps the last view and the pace. After the answer it returns only when the
 // run was left; it shows what it has, the error with it, and asks again only while the pace is more than 0, which
 // YggWatch.every gives for a run that ended. The pace before a first view is FIRST_PACE, so a first answer that fails
-// is asked again too.
+// is asked again too. One chain of requests runs at a time: only openRun calls refresh(), and it stops the run before
+// (endRun) before it opens one; a pack that opens leaves the run mode (quitRun). The next request is set before the
+// answer is drawn, and a fault in the drawing is caught and shown, so it stops no asking.
 func refreshFaults(js string) []string {
 	code := jsLineComment.ReplaceAllString(js, "")
 	var faults []string
@@ -1918,7 +1920,21 @@ func refreshFaults(js string) []string {
 	}
 	faults = append(faults, needIn(code, "refresh()", "run.error = got.status === 200 ? '' : got.error;", "showRun(run);",
 		"if (run.pace > 0) run.timer = setTimeout(refresh, run.pace);")...)
-	faults = append(faults, needIn(code, "openRun(id)", "pace: FIRST_PACE", "refresh();")...)
+	faults = append(faults, needIn(code, "openRun(id)", "pace: FIRST_PACE", "refresh();", "endRun();")...)
+	faults = append(faults, callsOnlyIn(code, "refresh()", "openRun(id)")...)
+	if body, ok := jsFunc(code, "openRun(id)"); ok {
+		if ends, opens := strings.Index(body, "endRun();"), strings.Index(body, "state.run = {"); ends >= 0 && (opens < 0 || ends > opens) {
+			faults = append(faults, "openRun(id) opens the run before it stops the one before (endRun();): two chains of requests would run")
+		}
+	}
+	faults = append(faults, needIn(code, "openPack(name)", "quitRun();")...)
+	asks, shows := strings.Index(body, "run.timer = setTimeout(refresh"), strings.Index(body, "showRun(run);")
+	if asks >= 0 && shows >= 0 && asks > shows {
+		faults = append(faults, "refresh() sets the next request after it draws the answer: a fault in the drawing would stop the asking")
+	}
+	if !regexp.MustCompile(`try \{\s*showRun\(run\);\s*\} catch \(e\) \{\s*note\(byId\('run-problem'\), NOT_EXPECTED \+ e\);`).MatchString(body) {
+		faults = append(faults, "refresh() does not catch a fault of showRun(run) and show it in #run-problem with NOT_EXPECTED, as showAnswer does")
+	}
 	if !strings.Contains(code, "var FIRST_PACE = 15000;") {
 		faults = append(faults, "page.js has no var FIRST_PACE = 15000;")
 	}
@@ -1937,7 +1953,10 @@ func tickFaults(js string) []string {
 		faults = append(faults, "page.js has no var TICK = 1000;")
 	}
 	faults = append(faults, needIn(code, "start()", "setInterval(tick, TICK);")...)
-	faults = append(faults, needIn(code, "tick()", "showTop(Date.now())")...)
+	faults = append(faults, needIn(code, "tick()", "showTop(Date.now())", "var room = roomOfTop();", "if (roomOfTop() !== room) fitAgain();")...)
+	// with Fit on, a top line or a notice that changed height fits the map again, as a panel that opens does
+	faults = append(faults, needIn(code, "refresh()", "var room = roomOfTop();", "if (roomOfTop() !== room) fitAgain();")...)
+	faults = append(faults, needIn(code, "roomOfTop()", "byId('run-top').offsetHeight", "byId('run-notice').offsetHeight")...)
 	faults = append(faults, needIn(code, "showTop(now)", "YggWatch.top(run.view, run.plan, now)")...)
 	faults = append(faults, callsOnlyIn(code, "YggWatch.top(", "showTop(now)")...)
 	for _, at := range regexp.MustCompile(`showTop\(`).FindAllStringIndex(code, -1) {
@@ -1974,9 +1993,14 @@ func runListFaults(js, html string) []string {
 	faults = append(faults, needIn(code, "runItem(entry)", "if (entry.error) button.append(make('span', 'problem', '✗ ' + entry.error));",
 		"button.addEventListener('click', function () { openRun(entry.id); });")...)
 	faults = append(faults, needIn(code, "listen()", "byId('run-leave').addEventListener('click', leaveRun);", "window.addEventListener('hashchange', followHash);")...)
-	faults = append(faults, needIn(code, "start()", "hashRun()", "if (named) openRun(named);", "setInterval(runsTick, RUNS_PACE);")...)
+	faults = append(faults, needIn(code, "start()", "hashRun()", "if (named) openRun(named);", "setTimeout(runsTick, RUNS_PACE);")...)
 	faults = append(faults, needIn(code, "followHash()", "openRun(id)", "leaveRun()")...)
-	faults = append(faults, needIn(code, "runsTick()", "!byId('packs').hidden", "listRuns()")...)
+	faults = append(faults, needIn(code, "runsTick()", "!byId('packs').hidden", "await listRuns()", "setTimeout(runsTick, RUNS_PACE);")...)
+	if strings.Contains(code, "setInterval(runsTick") {
+		faults = append(faults, "setInterval(runsTick asks again before the answer came: one list is asked for at a time")
+	}
+	faults = append(faults, needIn(code, "listen()", "if (!byId('packs').hidden && state.runs) listRuns();")...)
+	faults = append(faults, needIn(code, "leaveRun()", "showPanel(byId('packs'), byId('packs-toggle'), true);")...)
 	if !strings.Contains(code, "var RUNS_PACE = 15000;") {
 		faults = append(faults, "page.js has no var RUNS_PACE = 15000;")
 	}
@@ -2003,7 +2027,13 @@ func runMapFaults(js, html string) []string {
 		"else loadRunMap(run);", "showPackNotice(run.view.pack);")...)
 	faults = append(faults, needIn(code, "loadRunMap(run)", "await load();", "layoutOf(state.view)")...)
 	faults = append(faults, needIn(code, "showNoRunMap(pack)", "noMap(")...)
-	faults = append(faults, needIn(code, "showPackNotice(pack)", "pack.state === 'changed'", "pack.error")...)
+	faults = append(faults, needIn(code, "showPackNotice(pack)", "pack.state === 'changed'", "pack.error", "if (area.textContent === words) return;")...)
+	// a run that could not be opened says so, in the server's words, and the map does not stay on loading
+	faults = append(faults, needIn(code, "showRun(run)", "'The page could not open this run. ' + sentence(run.error)", "noMap('There is no map: the page could not open this run.")...)
+	// the page's own name of a run is never shown
+	faults = append(faults, needIn(code, "showError(text)", "byId('pack-name').textContent = named ? nameOf(state.pack) : ''", "'No view of ' + nameOf(state.pack)")...)
+	faults = append(faults, needIn(code, "showView(view)", "nameOf(state.pack)")...)
+	faults = append(faults, needIn(code, "buildMap(view, plan, pack)", "nameOf(pack)")...)
 	if !regexp.MustCompile(`<div id="run-notice" role="status"`).MatchString(html) {
 		faults = append(faults, `page.html has no <div id="run-notice" role="status">: the notice of the run's pack is said when it changes`)
 	}
@@ -2039,8 +2069,17 @@ func TestPageWatchesARun(t *testing.T) {
 		"refuses a map asked of a pack that is gone": {"if (run.view.pack.state === 'missing' || run.view.pack.state === 'refused') showNoRunMap(run.view.pack);\n  else loadRunMap(run);",
 			"loadRunMap(run);", runMapFaults, "showRun(run) does not hold if (run.view.pack.state === 'missing'"},
 		"refuses a changed pack said nowhere": {"pack.state === 'changed'", "false", runMapFaults, "showPackNotice(pack) does not hold pack.state === 'changed'"},
-		"refuses a top line at the time of the answer": {"function tick() {\n  showTop(Date.now());", "function tick() {\n  showTop(state.run.view.run.updated);",
+		"refuses a top line at the time of the answer": {"function tick() {\n  var room = roomOfTop();\n  showTop(Date.now());", "function tick() {\n  var room = roomOfTop();\n  showTop(state.run.view.run.updated);",
 			func(js, _ string) []string { return tickFaults(js) }, "tick() does not hold showTop(Date.now())"},
+		"refuses a list asked again before its answer": {"  setTimeout(runsTick, RUNS_PACE);\n}", "  setInterval(runsTick, RUNS_PACE);\n}", runListFaults,
+			"setInterval(runsTick"},
+		"refuses a list that opens stale":                     {"if (!byId('packs').hidden && state.runs) listRuns();", "", runListFaults, "listen() does not hold if (!byId('packs').hidden"},
+		"refuses a run left to a closed list":                 {"  showPanel(byId('packs'), byId('packs-toggle'), true);", "", runListFaults, "leaveRun() does not hold showPanel("},
+		"refuses a notice said again with the same words":     {"  if (area.textContent === words) return;", "", runMapFaults, "showPackNotice(pack) does not hold if (area.textContent === words) return;"},
+		"refuses a run that could not be opened left loading": {"    noMap('There is no map: the page could not open this run.", "    noMap('There is no map yet.", runMapFaults, "showRun(run) does not hold noMap("},
+		"refuses the page's own name of a run shown":          {"'No view of ' + nameOf(state.pack)", "'No view of ' + state.pack", runMapFaults, "showError(text) does not hold 'No view of ' + nameOf(state.pack)"},
+		"refuses a top line that grows and fits nothing": {"  if (roomOfTop() !== room) fitAgain(); // a line", "  // a line", func(js, _ string) []string { return tickFaults(js) },
+			"tick() does not hold if (roomOfTop() !== room) fitAgain();"},
 		"refuses a top line that never ticks": {"setInterval(tick, TICK);", "", func(js, _ string) []string { return tickFaults(js) }, "start() does not hold setInterval(tick, TICK);"},
 	} {
 		t.Run(name, func(t *testing.T) {
