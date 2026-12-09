@@ -846,7 +846,8 @@ The editor has three parts:
   that picks the loop.
 
   The legend is a panel over the map's left side, which a toggle of the top bar opens. `YggPick.legend` gives its
-  entries: one for every look of a box, for a closed frame, for every look of an arrow and for the mark of the pick,
+  entries: one for every look of a box, for a closed frame, for a closed and an open stage, for every look of an
+  arrow and for the mark of the pick,
   each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences of the lines and the
   mark are the page's. `YggPick.arrowLook` and `YggPick.arrowWords` decide the look and the words of an arrow, and
   `page.js` draws both from them, so the test of the legend (`testdata/pick/legend.js`) fails when the map gains a
@@ -868,6 +869,22 @@ The editor has three parts:
   when a view arrives (`closedIn`: all of them for another pack, the same ones for the same pack with another realm).
   `page.js` keeps the set of closed ids and draws: a pick of a node inside a closed frame opens the frame first, and a
   frame that closes with the pick inside takes the pick.
+
+  Stages are a third grouping of the top level, and the rule is in `layout.js` once. The top-level row is made of
+  columns (a node that reviews a node before it joins that node's column). Each top-level gate, in order, takes the
+  node its first `reruns` names; when that node is a top-level node before the gate, a stage starts at its column, or
+  the gate joins the latest stage when its column is in it. A stage runs to the column before the next stage, and the
+  last one to its gate. A gate with nothing before it, and a view with no such gate, make no stage. The result of
+  `layout` has `stages`: for each, `id` (`<gate id>#stage`), `name` (the gate's id without `-gate`), `gate`, `nodes`
+  (the ids of its top-level nodes, in order), its rectangle and `closed`. A stage whose id is in `closed` is one box of
+  kind `stage`; nothing in it has a box, whether a frame inside is named in `closed` or not, and its arrows end at the
+  box as a closed frame's do. An open stage moves no box: with nothing closed, `boxes` and `arrows` are what they were
+  before stages. `pick.js` and `page.js` take the stages from that result and work none out. `YggPick.folds` gives
+  what opens and closes (every stage, and every top-level frame in no stage), `foldOf` the stage or frame that holds a
+  node, and `aboutStage` what a stage says. The page draws an open stage as a dash-dot outline from above the arrows'
+  lanes to under its boxes, with its close button, name and the word `stage` at the top; the room it needs is given
+  in the drawing's bounds, not by moving boxes. The page never closes a frame that is in a stage, and a stage that
+  closes with the pick inside leaves nothing picked.
 
 The server has three `api` routes, all `GET`, all under the key: `api/store` lists the packs, the roles (with the
 reasoning, images and inactivity `factory.yaml` sets for each) and the realms, with the contract's words (`about`);
