@@ -441,7 +441,7 @@ function check(layout, view) {
   if (JSON.stringify(view) !== before) fail("layout changes the view it is given");
   if (JSON.stringify(layout(view)) !== JSON.stringify(result)) fail("layout gives two results for one view");
   const shape = result && Object.keys(result).sort().join(",");
-  if (shape !== "arrows,boxes,height,width" || !Array.isArray(result.boxes) || !Array.isArray(result.arrows)) {
+  if (shape !== "arrows,boxes,height,stages,width" || !Array.isArray(result.boxes) || !Array.isArray(result.arrows)) {
     fail("the result is not {width, height, boxes, arrows}");
     return "";
   }

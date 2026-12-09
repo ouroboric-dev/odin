@@ -19,6 +19,10 @@
 //   or fanout). The box of a closed frame has the look of the frame with "closed" in place of "frame", so a closed
 //   foreach is dashed as an open one is: "closed" is one more look of the map, and the legend has its entry. The
 //   views hold a closed frame of each of the two looks of a frame.
+// - Every view is laid out again with its stages and its top-level frames closed (layout(view).stages), as the
+//   overview of the page. The box of a closed stage (YggPick.about with the stages) and the mark of an open stage
+//   (YggPick.aboutStage) are two more looks of the map, "stage" and "stage open": the legend has an entry for each,
+//   with a sentence of the page's, and the views hold both.
 // - YggPick.legend(store) is a list of entries { look, name, about }, three texts each, with a name. It has an entry
 //   for every look a box has, for every look an arrow has, and one for "picked", the mark of what is picked.
 // - Every kind of store.about.kinds is reachable in the legend, in one way: an entry named by the kind, whose about is
@@ -54,7 +58,7 @@ if (!pick || typeof pick.arrowLook !== "function" || typeof pick.arrowWords !== 
   process.exit(1);
 }
 
-const boxLooks = new Set(), arrowLooks = new Set(), kinds = new Set(), closedOf = new Set();
+const boxLooks = new Set(), arrowLooks = new Set(), kinds = new Set(), closedOf = new Set(), stageLooks = new Set();
 
 // arrowsOf asks pick.js for the look and the words of every arrow of a layout.
 function arrowsOf(plan, found) {
@@ -99,6 +103,19 @@ for (const path of viewPaths) {
     else if (what.look !== open.replace("frame", "closed")) fail("the closed frame " + box.id + " has the look " + JSON.stringify(what.look) + ", want that of the open frame, " + JSON.stringify(open) + ", with closed in place of frame");
     else closedOf.add(open);
   }
+  // The stages: the box of a closed stage, and the mark of an open one, are looks of the map too.
+  const stages = globalThis.YggLayout.layout(view).stages;
+  for (const stage of stages) stageLooks.add(globalThis.YggPick.aboutStage(stage, view).look);
+  const overview = globalThis.YggLayout.layout(view, stages.map((s) => s.id).concat(frames));
+  arrowsOf(overview, found);
+  for (const box of overview.boxes) {
+    const what = globalThis.YggPick.about(box, found.get(box.id), view, store.realms, overview.stages);
+    if (box.kind === "stage") stageLooks.add(what.look);
+  }
+}
+for (const look of stageLooks) boxLooks.add(look);
+for (const look of ["stage", "stage open"]) {
+  if (!stageLooks.has(look)) fail("no stage of the views has the look " + JSON.stringify(look) + ": the views do not cover the map");
 }
 if (closedOf.size > 0) boxLooks.add("closed");
 for (const look of ["frame", "frame dashed"]) {
@@ -151,7 +168,7 @@ for (const entry of got) {
   }
 }
 for (const entry of got) {
-  if (entry.look.startsWith("line") || entry.look === "picked") {
+  if (entry.look.startsWith("line") || entry.look === "picked" || entry.look.startsWith("stage")) {
     if (entry.about === "") fail("the entry " + entry.name + " has no sentence of its own: the page's words are written in pick.js");
   }
 }

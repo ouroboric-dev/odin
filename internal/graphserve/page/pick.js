@@ -3,8 +3,9 @@
 // page draws from what it gives. It is loaded after layout.js, whose key of a reviewer it uses.
 //
 //   YggPick.index(view)                   ->  a Map from an id that can be picked to { key, node, loop, frame }
-//   YggPick.order(boxes, index)           ->  the boxes of a layout in the view's order
-//   YggPick.about(box, found, view, realms)  ->  { look, name or word, note, says }, and holds or closes, as below
+//   YggPick.order(boxes, index, stages)   ->  the boxes of a layout in the view's order
+//   YggPick.about(box, found, view, realms, stages)  ->  { look, name or word, note, says }, and holds or closes, as below
+//   YggPick.aboutStage(stage, view)       ->  the same, for a stage of the layout, open or closed
 //   YggPick.checksOf(loop, view, realms)  ->  { names, realm }
 //   YggPick.checksWords(checks), YggPick.attemptsWords(loop), YggPick.given(node, key)
 //   YggPick.arrowLook(arrow)              ->  "line", "line back" or "line implied": the look of an arrow of the layout
@@ -14,9 +15,11 @@
 //   YggPick.realmNotice(view, store)      ->  null, or { realm, loops, words }, as below
 //   YggPick.realmWords(store)             ->  { line, empty }, as below
 //   YggPick.legend(store)                 ->  the entries of the legend, each { look, name, about }, as below
-//   YggPick.frames(view)                  ->  the ids of the top-level frames, which open and close
-//   YggPick.holds(node)                   ->  the words of what a frame holds, for its box when it is closed
-//   YggPick.closedIn(view, before, closed)  ->  the ids of the frames a view is drawn closed with
+//   YggPick.frames(view)                  ->  the ids of the top-level frames
+//   YggPick.folds(view, stages)           ->  the ids of what opens and closes: the stages, and the frames in none
+//   YggPick.foldOf(found, stages)         ->  what must be open for the box of a pick to be drawn
+//   YggPick.holds(node, view)             ->  the words of what a frame or a stage holds, for its closed box
+//   YggPick.closedIn(view, before, closed, stages, stagesBefore)  ->  the ids of what a view is drawn closed with
 //   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
 //   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
 //
@@ -91,7 +94,8 @@
 // out with about, and whose sentence is the page's, about the map only. The sentence of a node kind is the store's,
 // "" with no words; the sentences of the lines and of the mark are the page's. A test asks that every look and every
 // kind of arrow has an entry, and that every kind of the store is reachable. The look "closed" is the box of a
-// closed frame: its sentence is the page's.
+// closed frame, "stage" the box of a closed stage and "stage open" the mark of an open one: their sentences are the
+// page's, since a stage is the page's drawing and no kind of the contract.
 //
 // The arrows
 //
@@ -121,6 +125,26 @@
 //   is null). A view of the pack that was on screen, with another realm or read again, keeps what was open: before
 //   is the view that was on screen and closed the ids that were closed in it, and the frames that were closed, or
 //   were not there, are closed.
+//
+// Stages
+//
+// The layout works the stages out (YggLayout.layout(view, closed).stages); this file takes them as they are and
+// works none out again. A stage opens and closes as a frame does, so the page treats both alike, as folds: a fold is
+// a stage, or a top-level frame that is in no stage. A frame inside a stage is not a fold: it is open whenever its
+// stage is, and nothing closes it alone.
+//
+// - folds(view, stages) are the ids of the folds, in the view's order, a stage at the place of its first node. It is
+//   what Overview closes, and closedIn takes folds in the place of frames when it is given the stages of the view and
+//   of the view before (stages and stagesBefore). With no stages both are as above.
+// - foldOf(found, stages) is the fold that must be open for the box of a pick to be drawn: the stage that holds its
+//   top-level node, else the top-level frame that holds it (frame in the index), else "".
+// - holds(stage, view) counts a stage's top-level nodes as holds counts a frame's: "3 nodes: 1 gate".
+// - about(box, found, view, realms, stages): a top-level frame in a stage has no closes. The box of a closed stage
+//   (kind "stage", which the index does not have: a stage is not picked) is what aboutStage gives for it.
+// - aboutStage(stage, view) is what a stage shows. Closed: the look "stage", its name, the note "stage", holds, and
+//   says, "stage " and its name, then ", closed, holds " and those words. Open, for its mark: the look "stage open",
+//   its name, the note "stage", says, "stage " and its name, and closes, the name of the button that closes it.
+// - order(boxes, index, stages) puts the box of a closed stage at the place of its first node.
 (function () {
   "use strict";
 
@@ -155,19 +179,41 @@
     return (view.nodes || []).filter((node) => FRAMES.includes(node.kind)).map((node) => node.id);
   }
 
-  // closedIn gives the ids of the frames a view is drawn closed with: every top-level frame, but one that was open
-  // in the view that was on screen. before is that view, or null for a pack that opens; closed are the ids that were
-  // closed in it.
-  function closedIn(view, before, closed) {
-    const open = before ? frames(before).filter((id) => !closed.includes(id)) : [];
-    return frames(view).filter((id) => !open.includes(id));
+  // folds gives the ids of what opens and closes, in the view's order: each stage of the layout, at the place of its
+  // first node, and each top-level frame that is in no stage. With no stages it is frames(view).
+  function folds(view, stages) {
+    const all = [];
+    for (const node of view.nodes || []) {
+      const stage = (stages || []).find((s) => s.nodes.includes(node.id));
+      if (stage && !all.includes(stage.id)) all.push(stage.id);
+      if (!stage && FRAMES.includes(node.kind)) all.push(node.id);
+    }
+    return all;
+  }
+
+  // foldOf gives the fold that must be open for the box of a pick to be drawn: the stage of its top-level node, else
+  // its top-level frame, else "". found is what the index gives for the pick.
+  function foldOf(found, stages) {
+    const top = found.frame || found.key;
+    const stage = (stages || []).find((s) => s.nodes.includes(top));
+    return stage ? stage.id : found.frame;
+  }
+
+  // closedIn gives the ids of what a view is drawn closed with: every fold, but one that was open in the view that
+  // was on screen. before is that view, or null for a pack that opens; closed are the ids that were closed in it;
+  // stages and stagesBefore are the stages of the two views.
+  function closedIn(view, before, closed, stages, stagesBefore) {
+    const open = before ? folds(before, stagesBefore).filter((id) => !closed.includes(id)) : [];
+    return folds(view, stages).filter((id) => !open.includes(id));
   }
 
   // order gives the boxes of a layout in the index's order, which the Tab key then follows: the layout puts a
-  // node that reviews another in that one's column, wherever the view has it.
-  function order(boxes, found) {
+  // node that reviews another in that one's column, wherever the view has it. The box of a closed stage has the place
+  // of its first node.
+  function order(boxes, found, stages) {
     const place = new Map();
     Array.from(found.keys()).forEach((id, i) => place.set(id, i));
+    for (const stage of stages || []) place.set(stage.id, place.get(stage.nodes[0]));
     return boxes.slice().sort((a, b) => place.get(a.id) - place.get(b.id));
   }
 
@@ -196,29 +242,40 @@
   // - A loop holds its implementer, its checks and its reviewers. Every loop has the first two, so the words are the
   //   number of its reviewers: "no reviewers", "1 reviewer" or "3 reviewers".
   // - Any other node holds nothing: "".
-  function holds(node) {
+  // - A stage of the layout (it has nodes, the ids of its top-level nodes) holds those nodes, with view the view they
+  //   are of. They are counted as the nodes of a body are, but not what they hold in turn: "3 nodes: 1 gate".
+  function holds(node, view) {
+    if (Array.isArray(node.nodes)) {
+      const top = (view.nodes || []).filter((n) => node.nodes.includes(n.id));
+      return heldWords(node.nodes.map((id) => top.find((n) => n.id === id).kind));
+    }
     if (node.kind === "loop") {
       const reviewers = (node.reviewers || []).length;
       return reviewers === 0 ? "no reviewers" : counted(reviewers, "reviewer");
     }
     if (node.kind !== "foreach" && node.kind !== "fanout") return "";
-    const kinds = new Map();
-    let nodes = 0;
+    const kinds = [];
     (function count(body) {
       for (const inner of body || []) {
-        nodes++;
-        kinds.set(inner.kind, (kinds.get(inner.kind) || 0) + 1);
+        kinds.push(inner.kind);
         if (inner.kind === "foreach" || inner.kind === "fanout") count(inner.body);
       }
     })(node.body);
-    const named = HELD.filter((kind) => kinds.has(kind[0])).map((kind) => counted(kinds.get(kind[0]), kind[0], kind[1]));
-    return (nodes === 0 ? "no nodes" : counted(nodes, "node")) + (named.length > 0 ? ": " + named.join(", ") : "");
+    return heldWords(kinds);
   }
 
-  // levelWords gives the names of the two buttons that close and open every frame, for a screen reader. Each starts
-  // with the word the button shows.
+  // heldWords says how many nodes of these kinds there are, and of them the kinds of HELD.
+  function heldWords(kinds) {
+    const named = HELD.map((kind) => [kind, kinds.filter((k) => k === kind[0]).length])
+      .filter((pair) => pair[1] > 0)
+      .map((pair) => counted(pair[1], pair[0][0], pair[0][1]));
+    return (kinds.length === 0 ? "no nodes" : counted(kinds.length, "node")) + (named.length > 0 ? ": " + named.join(", ") : "");
+  }
+
+  // levelWords gives the names of the two buttons that close and open every stage and frame, for a screen reader.
+  // Each starts with the word the button shows.
   function levelWords() {
-    return { overview: "Overview: close every frame", details: "Details: open every frame" };
+    return { overview: "Overview: close every stage and every frame", details: "Details: open every stage and every frame" };
   }
 
   // fitWords gives the name of the Fit button for a screen reader. It starts with the word the button shows and says
@@ -277,16 +334,28 @@
   // pointer, which holds the whole key. found is what the box picks. A reviewer's box shows the id the file gives
   // the reviewer; says gives its session key and its loop. The box of a closed frame says that it is closed and what
   // it holds, and an open frame of the top level has the name of the button that closes it: see "Two levels" at the
-  // top of this file.
-  function about(box, found, view, realms) {
+  // top of this file. stages are the stages of the layout, for the box of a closed stage and for a frame in a stage,
+  // whose box has no button that closes it: see "Stages" at the top of this file.
+  function about(box, found, view, realms, stages) {
+    if (box.kind === "stage") return aboutStage((stages || []).find((s) => s.id === box.id), view);
     const what = aboutOpen(box, found, view, realms);
     if (!FRAMES.includes(box.kind)) return what;
     if (box.closed === true) {
       const held = holds(found.node);
       return { look: what.look.replace("frame", "closed"), name: what.name, note: what.note, holds: held, says: what.says + ", closed, holds " + held };
     }
-    if (box.parent === "") what.closes = "Close the " + box.kind + " " + found.node.id;
+    const staged = (stages || []).some((s) => s.nodes.includes(box.id));
+    if (box.parent === "" && !staged) what.closes = "Close the " + box.kind + " " + found.node.id;
     return what;
+  }
+
+  // aboutStage says what a stage shows: closed, its box; open, the mark around its nodes.
+  function aboutStage(stage, view) {
+    if (stage.closed) {
+      const held = holds(stage, view);
+      return { look: "stage", name: stage.name, note: "stage", holds: held, says: "stage " + stage.name + ", closed, holds " + held };
+    }
+    return { look: "stage open", name: stage.name, note: "stage", says: "stage " + stage.name, closes: "Close the stage " + stage.name };
   }
 
   // aboutOpen is what a box shows when it is no closed frame.
@@ -489,6 +558,8 @@
   const IMPLIED = "A dotted arrow: the contract gives it, and no line of the file writes it. Its words say \"(implied)\".";
   const PICKED = "The edge of what is picked: a thick edge in the page's text colour. Its fields are under the map, and its lines are marked in the file.";
   const CLOSED = "A loop, a foreach or a fanout drawn as one box, with what it holds under its kind. A click opens it and shows its inside. The button with the minus sign on an open frame's caption closes it again.";
+  const STAGE = "The work of one gate drawn as one box, with a dash-dot edge, its name, the word stage and what it holds. It runs from the node the gate sends the work back to up to the next stage. The map draws stages from the gates: the file does not write them. A click opens it.";
+  const STAGE_OPEN = "An open stage: a dash-dot edge around its nodes, from above the arrows to under its boxes, with its name and the word stage at the top. The button with the minus sign there closes it again.";
 
   // lookOf is the look about gives a box of a kind: the same decision, run over a stand-in for the node.
   function lookOf(kind) {
@@ -524,6 +595,8 @@
       kind("frame dashed", "foreach"),
       kind("frame dashed", "fanout"),
       entry("closed", "closed frame", CLOSED),
+      entry("stage", "closed stage", STAGE),
+      entry("stage open", "open stage", STAGE_OPEN),
       entry("line", "arrow", LINE),
       entry("line back", "way back", BACK),
       entry("line implied", "implied arrow", IMPLIED),
@@ -546,7 +619,10 @@
     rows: rows,
     realmNotice: realmNotice,
     realmWords: realmWords,
+    aboutStage: aboutStage,
     frames: frames,
+    folds: folds,
+    foldOf: foldOf,
     holds: holds,
     closedIn: closedIn,
     levelWords: levelWords,

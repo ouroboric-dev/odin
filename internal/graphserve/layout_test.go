@@ -3,9 +3,11 @@ package graphserve
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -744,6 +746,220 @@ func TestNoClosedIsTheLayoutAsBefore(t *testing.T) {
 		"gate-after-reviewer.json": "0 top-level frames change it",
 		"refused.json":             "0 top-level frames change it",
 	})
+}
+
+// madeViews writes the views made for the stages, beside the fixtures, and gives their paths by name. Each holds what
+// no fixture holds:
+//
+//   - back.json: a gate that sends the work back into an earlier stage (g3 to a) joins the latest stage.
+//   - nothing-before.json: a gate first in the row, a gate whose reruns names no node, and one that names itself:
+//     none makes a stage.
+//   - no-gate.json: a view with no gate has no stage.
+//   - crossing.json: a node of a later range (r) that reviews a node of an earlier stage (a) is in that stage, and a
+//     ref from the later stage's gate to it crosses between the two stages.
+func madeViews(t *testing.T) map[string]string {
+	t.Helper()
+	node := func(id, kind string) string {
+		return fmt.Sprintf(`{"id": %q, "kind": %q, "line": 1, "end_line": 1, "fields": []}`, id, kind)
+	}
+	ref := func(from, to, kind string) string {
+		return fmt.Sprintf(`{"from": %q, "to": %q, "kind": %q}`, from, to, kind)
+	}
+	view := func(nodes, refs []string) string {
+		return `{"nodes": [` + strings.Join(nodes, ", ") + `], "refs": [` + strings.Join(refs, ", ") + `]}`
+	}
+	made := map[string]string{
+		"back.json": view(
+			[]string{node("a", "agent"), node("g1", "gate"), node("b", "agent"), node("g2", "gate"), node("c", "publish"), node("g3", "gate"), node("d", "agent")},
+			[]string{ref("g1", "a", "reruns"), ref("g2", "b", "reruns"), ref("g3", "a", "reruns"), ref("d", "c", "back_to")}),
+		"nothing-before.json": view(
+			[]string{node("g0", "gate"), node("a", "agent"), node("g1", "gate"), node("b", "agent"), node("g2", "gate")},
+			[]string{ref("g0", "a", "reruns"), ref("g1", "no-such-node", "reruns"), ref("g2", "g2", "reruns"), ref("b", "a", "back_to")}),
+		"no-gate.json": view(
+			[]string{node("a", "agent"), node("b", "agent"), node("c", "publish")},
+			[]string{ref("b", "a", "reviews"), ref("c", "a", "back_to")}),
+		"crossing.json": view(
+			[]string{node("a", "agent"), node("g1", "gate"), node("b", "agent"), node("r", "agent"), node("g2", "gate")},
+			[]string{ref("g1", "a", "reruns"), ref("r", "a", "reviews"), ref("g2", "b", "reruns"), ref("g2", "r", "deviation_from")}),
+	}
+	dir := t.TempDir()
+	paths := map[string]string{}
+	for name, text := range made {
+		paths[name] = filepath.Join(dir, name)
+		if err := os.WriteFile(paths[name], []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return paths
+}
+
+// stageViews are the fixtures and the made views, by name.
+func stageViews(t *testing.T) map[string]string {
+	t.Helper()
+	views := madeViews(t)
+	for _, view := range viewFiles(t) {
+		views[filepath.Base(view)] = view
+	}
+	return views
+}
+
+// stagesCheck runs testdata/layout/stages.js in one of its modes on the fixtures and the made views, and holds what it
+// says of some of them.
+func stagesCheck(t *testing.T, want map[string]string, mode ...string) {
+	t.Helper()
+	node := nodeOrSkip(t)
+	layout := pageScript(t, "layout.js")
+	said := map[string]string{}
+	for name, view := range stageViews(t) {
+		t.Run(name, func(t *testing.T) {
+			said[name] = checked(t, node, "testdata/layout/stages.js", append([]string{layout, view}, mode...)...)
+		})
+	}
+	for view, words := range want {
+		if !strings.Contains(said[view], words) {
+			t.Errorf("of %s the checker says %q, want it to say %q", view, said[view], words)
+		}
+	}
+}
+
+const stagesSaid = `const fs = require("fs");
+require("vm").runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+const got = YggLayout.layout(JSON.parse(fs.readFileSync(process.argv[2], "utf8")));
+console.log(JSON.stringify(got.stages.map((s) => [s.id, s.name, s.gate].concat(s.nodes))));`
+
+// A view has stages (spec §3.6, criterion 17): one for each gate that sends the work back to a node before it, from
+// that node, or from the node it hangs under when it reviews one (ruling A), up to the start of the next stage; the
+// last ends at its last gate. A node that reviews a node is in that node's stage (ruling B). A gate that sends the work
+// back into an earlier stage joins the latest one; a gate with no top-level node before it to send the work back to
+// has none. testdata/layout/stages.js works the stages out again from the view, for every fixture and every made view,
+// and holds the result's list with nothing closed and with stages and frames closed. Then the stages of some views are
+// held as they are: the four of voluspa/software, with tasks, grade and retro in none. It runs where node is installed.
+func TestStagesOfAView(t *testing.T) {
+	stagesCheck(t, map[string]string{"software.json": "ok: 4 stages, 19 nodes in them", "large.json": "ok: 51 stages", "refused.json": "ok: 0 stages"}, "rule")
+	node := nodeOrSkip(t)
+	layout := pageScript(t, "layout.js")
+	views := stageViews(t)
+	for view, want := range map[string][][]string{
+		"software.json": {
+			{"design-gate#stage", "design", "design-gate", "design", "design-gate", "design-docs"},
+			{"spec-gate#stage", "spec", "spec-gate", "spec", "conformance", "spec-gate", "spec-docs"},
+			{"ui-gate#stage", "ui", "ui-gate", "ui-outline", "ui-recipes", "ui-design", "ui-gate", "ui-docs"},
+			{"plan-gate#stage", "plan", "plan-gate", "plan", "reuse-review", "plan-docs", "reuse-docs", "ready", "leaves", "plan-gate"},
+		},
+		// The gate's implied reruns names the reviewer conformance, which hangs under spec: the stage starts at spec.
+		"gate-after-reviewer.json": {{"spec-gate#stage", "spec", "spec-gate", "spec", "conformance", "spec-gate"}},
+		"keys.json":                {{"check#stage", "check", "check", "implement", "check"}},
+		"odd.json":                 {{"under-last#stage", "under-last", "under-last", "last", "under-last"}},
+		"refused.json":             {},
+		"back.json":                {{"g1#stage", "g1", "g1", "a", "g1"}, {"g2#stage", "g2", "g2", "b", "g2", "c", "g3"}},
+		"nothing-before.json":      {},
+		"no-gate.json":             {},
+		"crossing.json":            {{"g1#stage", "g1", "g1", "a", "g1", "r"}, {"g2#stage", "g2", "g2", "b", "g2"}},
+	} {
+		t.Run("the stages of "+view, func(t *testing.T) {
+			var said bytes.Buffer
+			cmd := exec.Command(node, "-e", stagesSaid, layout, views[view])
+			cmd.Stderr = &said
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+			}
+			var got [][]string
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("the stages of %s: %v\n%s", view, err, out)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("the stages of %s are %v, want %v", view, got, want)
+			}
+		})
+	}
+}
+
+// A closed stage is one box (spec §3.6, criterion 17): layout(view, closed) gives each stage named in closed one box of
+// the kind stage with closed: true, 176 by 64, in the place of its columns, and no box for anything it holds, a frame
+// among its nodes either, even with that frame's id in closed. Its arrows end at its box as a closed frame's do
+// (criterion 14). testdata/layout/stages.js closes each stage alone, with its frames, all of them, and all with every
+// top-level frame, on each view and on a copy with refs that cross each stage's edge. It runs where node is installed.
+func TestClosedStageIsOneBox(t *testing.T) {
+	stagesCheck(t, map[string]string{
+		"software.json":            "ok: 4 stages, 7 closings",
+		"keys.json":                "ok: 1 stages, 3 closings",
+		"gate-after-reviewer.json": "ok: 1 stages, 2 closings",
+		"crossing.json":            "ok: 2 stages, 4 closings",
+	}, "closed")
+}
+
+// STAGE_PAD is how far the mark of an open stage reaches past its rectangle at each side, as page.js draws it.
+var jsStagePad = regexp.MustCompile(`(?m)^var STAGE_PAD = (\d+);`)
+
+// An open stage moves no box (ruling 6): with nothing closed the layout of every fixture is, as JSON, what it was before
+// stages (testdata/layout/open-digests.json holds a digest of each, made with the layout.js of the commit before them:
+// make it again only for a change that means to move a box). And the mark of an open stage keeps clear: its column, as
+// wide as page.js draws its outline (STAGE_PAD more at each side), holds no box that is not the stage's, and two open
+// stages' columns do not touch, with every stage open and with one open among closed ones. It runs where node is
+// installed.
+func TestOpenStagesMoveNoBox(t *testing.T) {
+	m := jsStagePad.FindStringSubmatch(string(read(t, "page.js")))
+	if m == nil {
+		t.Fatal("page.js has no var STAGE_PAD: the room of a stage's mark at each side")
+	}
+	stagesCheck(t, map[string]string{
+		"software.json":            "ok: 4 stages, the layout as before stages, 8 open stages keep clear by " + m[1],
+		"gate-after-reviewer.json": "the layout as before stages",
+		"large.json":               "the layout as before stages",
+		"crossing.json":            "ok: 2 stages",
+	}, "open", "testdata/layout/open-digests.json", m[1])
+}
+
+const stageWordsOf = `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const view = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+const plan = YggLayout.layout(view, YggLayout.layout(view).stages.map((s) => s.id));
+const boxes = plan.boxes.filter((box) => box.kind === "stage");
+console.log(JSON.stringify(boxes.map((box) => { const what = YggPick.about(box, undefined, view, [], plan.stages); return [box.id, what.holds, what.says]; })));`
+
+// What a closed stage says (spec §3.6): its name, the word stage, and what it holds, counted as a frame's words are but
+// of its top-level nodes alone (ruling 3), with that it is closed for a screen reader. testdata/pick/holds.js works
+// the words of every stage out again, with what else pick.js decides of them, on the made views here and on every
+// fixture in TestHoldsWords. Then the words of the stages of voluspa/software and two more views are held. It runs
+// where node is installed.
+func TestHoldsWordsOfAStage(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick := pageScript(t, "layout.js"), pageScript(t, "pick.js")
+	views := stageViews(t)
+	for name, view := range madeViews(t) {
+		t.Run(name, func(t *testing.T) {
+			checked(t, node, "testdata/pick/holds.js", layout, pick, view)
+		})
+	}
+	for view, want := range map[string][][3]string{
+		"software.json": {
+			{"design-gate#stage", "3 nodes: 1 gate", "stage design, closed, holds 3 nodes: 1 gate"},
+			{"spec-gate#stage", "4 nodes: 1 gate", "stage spec, closed, holds 4 nodes: 1 gate"},
+			{"ui-gate#stage", "5 nodes: 1 fanout, 1 gate", "stage ui, closed, holds 5 nodes: 1 fanout, 1 gate"},
+			{"plan-gate#stage", "7 nodes: 1 gate", "stage plan, closed, holds 7 nodes: 1 gate"},
+		},
+		"keys.json":     {{"check#stage", "2 nodes: 1 loop, 1 gate", "stage check, closed, holds 2 nodes: 1 loop, 1 gate"}},
+		"crossing.json": {{"g1#stage", "3 nodes: 1 gate", "stage g1, closed, holds 3 nodes: 1 gate"}, {"g2#stage", "2 nodes: 1 gate", "stage g2, closed, holds 2 nodes: 1 gate"}},
+	} {
+		t.Run("the words of "+view, func(t *testing.T) {
+			var said bytes.Buffer
+			cmd := exec.Command(node, "-e", stageWordsOf, layout, pick, views[view])
+			cmd.Stderr = &said
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("node: %v\n%s%s", err, out, said.Bytes())
+			}
+			var got [][3]string
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("the closed stages of %s: %v\n%s", view, err, out)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("the closed stages of %s say %v, want %v", view, got, want)
+			}
+		})
+	}
 }
 
 const holdsOf = `const fs = require("fs"), vm = require("vm");

@@ -255,7 +255,7 @@ function lay(layout, view, shut) {
     return null;
   }
   const shape = got && Object.keys(got).sort().join(",");
-  if (shape !== "arrows,boxes,height,width" || !Array.isArray(got.boxes) || !Array.isArray(got.arrows)) {
+  if (shape !== "arrows,boxes,height,stages,width" || !Array.isArray(got.boxes) || !Array.isArray(got.arrows)) {
     fail("the result is not {width, height, boxes, arrows}");
     return null;
   }
