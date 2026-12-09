@@ -38,19 +38,30 @@ func Take(path string) (release func(), err error) {
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
+// procLocks is the kernel's list of the locks held now. A test points it at a file that is not there.
+var procLocks = "/proc/locks"
+
 // Held reports whether a process holds the lock at path. It reads /proc/locks and neither takes
-// the lock nor creates the file, so a check never makes another process's Take fail.
+// the lock nor creates the file, so a check never makes another process's Take fail. When /proc/locks
+// cannot be opened it says false: HeldOrUnknown says that it cannot tell.
 func Held(path string) bool {
+	held, _ := HeldOrUnknown(path)
+	return held
+}
+
+// HeldOrUnknown is Held with a second answer: known is false when /proc/locks cannot be opened, and held is then
+// false. A lock file that is not there is not held, and that is known. It stats path and never opens it.
+func HeldOrUnknown(path string) (held, known bool) {
 	var st syscall.Stat_t
 	if err := syscall.Stat(path, &st); err != nil {
-		return false
+		return false, true
 	}
 	major := (st.Dev>>8)&0xfff | (st.Dev>>32)&^0xfff
 	minor := st.Dev&0xff | (st.Dev>>12)&^0xff
 	id := fmt.Sprintf("%02x:%02x:%d", major, minor, st.Ino)
-	f, err := os.Open("/proc/locks")
+	f, err := os.Open(procLocks)
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -58,8 +69,8 @@ func Held(path string) bool {
 		// 1: FLOCK  ADVISORY  WRITE 4242 08:20:12345 0 EOF
 		fields := strings.Fields(sc.Text())
 		if len(fields) >= 6 && fields[1] == "FLOCK" && fields[5] == id {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }

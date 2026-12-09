@@ -53,3 +53,39 @@ func TestHeldNeitherLocksNorCreates(t *testing.T) {
 		r()
 	}
 }
+
+// HeldOrUnknown gives what Held gives, and says when it cannot tell: Held reads a /proc/locks it cannot open as "not
+// held", and HeldOrUnknown as not known.
+func TestHeldOrUnknownAgreesWithHeld(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	agree := func(when string, want bool) {
+		t.Helper()
+		held, known := HeldOrUnknown(path)
+		if held != Held(path) || held != want || !known {
+			t.Errorf("%s: HeldOrUnknown() = %t, %t and Held() = %t; want %t, true and %t", when, held, known, Held(path), want, want)
+		}
+	}
+	agree("no lock file", false)
+	release, err := Take(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agree("held", true)
+	release()
+	agree("released", false)
+
+	release, err = Take(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	old := procLocks
+	procLocks = filepath.Join(t.TempDir(), "no-locks")
+	defer func() { procLocks = old }()
+	if held, known := HeldOrUnknown(path); held || known {
+		t.Errorf("HeldOrUnknown() with no /proc/locks = %t, %t; want false, false", held, known)
+	}
+	if Held(path) {
+		t.Error("Held() with no /proc/locks = true; want false, as before")
+	}
+}

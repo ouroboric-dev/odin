@@ -50,7 +50,7 @@ func Collect(dir string) (*Run, error) {
 		r.experiment(dir, state, events)
 		return r, nil
 	}
-	r.clock(events)
+	r.Time = Clock(events)
 	taskUsage := map[string]Usage{}
 	slugs := taskSlugs(state)
 	for _, e := range events {
