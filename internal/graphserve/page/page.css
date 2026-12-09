@@ -100,8 +100,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 }
 #verdict:focus-visible { outline-offset: -2px; }
 
-/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the
-   legend's toggle, the mode. One row, and nothing in it wraps.
+/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the mode. One row, and nothing in it wraps.
 
    The name of the open pack has its room first. Its room starts from its own width (auto), and it takes what the bar
    has to spare, so the controls after it sit at the right. In a window too narrow for all of the row the title gives

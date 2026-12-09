@@ -1098,7 +1098,7 @@ func TestPageFieldsAndTexts(t *testing.T) {
 	})
 }
 
-// The legend (spec §3.6) is a panel the top bar's toggle opens: the toggle says its state, the panel has a name and a
+// The legend (spec §3.6) is a panel the toggle on the map's row opens: the toggle says its state, the panel has a name and a
 // list, and it starts closed. Its samples are drawn with the classes of the map, so every look of the legend has a
 // rule in page.css that styles it, and page.css has no rule that draws a sample on its own.
 func TestPageHoldsTheLegend(t *testing.T) {
@@ -1548,6 +1548,11 @@ func TestPageMapControls(t *testing.T) {
 	tools, _, _ = strings.Cut(tools, `class="map-area"`)
 	if strings.Contains(tools, `id="level-overview"`) || strings.Contains(tools, `id="level-details"`) || strings.Contains(tools, `id="levels"`) {
 		t.Error("the row still holds the two level buttons")
+	}
+	for _, id := range []string{"legend-group", "zoom-group"} {
+		if !regexp.MustCompile(`<div[^>]*\bid="` + id + `"[^>]*\shidden[\s>]`).MatchString(html) {
+			t.Errorf("#%s has no hidden attribute: before the first map the row would show its controls", id)
+		}
 	}
 	if n := strings.Count(html, `id="level-toggle"`); n != 1 {
 		t.Errorf("page.html has %d #level-toggle, want 1", n)
@@ -2530,6 +2535,12 @@ func TestPageWheelAndDrag(t *testing.T) {
 	}
 	if i, j := strings.Index(wheel, "preventDefault()"), strings.Index(wheel, "scrollLeft"); i < 0 || j < 0 || i > j {
 		t.Error("onWheel must prevent the default and scroll sideways itself with scrollLeft, after it")
+	}
+	if i, j := strings.Index(wheel, "if (!state.map) return"), strings.Index(wheel, "preventDefault()"); i < 0 || j < 0 || i > j {
+		t.Error("onWheel must return before preventDefault() when there is no map: the wheel then scrolls the page")
+	}
+	if i, j := strings.Index(wheel, "setFit(false, true)"), strings.Index(wheel, "< 1e-9"); i < 0 || j < 0 || i > j {
+		t.Error("onWheel must turn Fit off before it returns for a scale that does not move: a turn turns Fit off, as - does")
 	}
 	if strings.Contains(wheel, "scrollTop") {
 		t.Error("onWheel changes scrollTop: nothing scrolls up or down by the wheel")

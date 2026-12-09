@@ -6,8 +6,7 @@
 // The areas of the page, by id:
 //
 //   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack; #realm
-//                 is the realm preview; #file-toggle opens and closes the file; #legend-toggle opens and closes the
-//                 legend; #mode sets light, dark or system
+//                 is the realm preview; #mode sets light, dark or system
 //   #realm-help   what the realm preview is for, in a row of its own under the top bar, so that the bar keeps its
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
@@ -1257,9 +1256,10 @@ function zoomBy(factor, at) {
 
 // onWheel takes every turn of the wheel on the map: nothing scrolls up or down by it. A turn that is more up or down
 // than sideways, without Shift, zooms the map around the pointer (Ctrl with it too: a pinch). Any other turn scrolls
-// sideways, here: by deltaX, or by deltaY with Shift. A turn that leaves the scale where it is (at the most or the
-// least) changes nothing, Fit included.
+// sideways, here: by deltaX, or by deltaY with Shift. A turn that zooms turns Fit off, even where the scale does not
+// move (at the most or the least). With no map the turn is left to the page.
 function onWheel(event) {
+  if (!state.map) return; // with no map the wheel is the page's: a long message in the area scrolls
   event.preventDefault();
   var map = state.map, area = byId('map');
   if (!(Math.abs(event.deltaY) > Math.abs(event.deltaX)) || event.shiftKey) {
@@ -1267,7 +1267,7 @@ function onWheel(event) {
     area.scrollLeft += (event.shiftKey ? event.deltaY || event.deltaX : event.deltaX) * unit;
     return;
   }
-  if (!map) return;
+  setFit(false, true); // a turn turns Fit off, as - and + do, even where the scale does not move
   var next = YggPick.wheelScale(map.scale, event.deltaY, event.deltaMode);
   if (Math.abs(next - map.scale) < 1e-9) return;
   zoomBy(next / map.scale, { x: event.clientX, y: event.clientY });

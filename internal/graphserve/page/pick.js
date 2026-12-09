@@ -20,7 +20,7 @@
 //   YggPick.foldOf(found, stages)         ->  what must be open for the box of a pick to be drawn
 //   YggPick.holds(node, view)             ->  the words of what a frame or a stage holds, for its closed box
 //   YggPick.closedIn(view, before, closed, stages, stagesBefore)  ->  the ids of what a view is drawn closed with
-//   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
+//   YggPick.levelWords()                  ->  { overview, details }: the names of the level button, one for each word it shows
 //   YggPick.level(folds, closed)          ->  the level word: overview when folds is not empty and none is in closed (a Set), else details
 //   YggPick.wheelScale(scale, deltaY, deltaMode)  ->  the scale after a turn of the wheel, as below
 //   YggPick.ZOOM_STEP, ZOOM_MOST, ZOOM_LEAST      ->  the step of the buttons + and -, and the most and least scale of a turn
@@ -278,7 +278,7 @@
     return (kinds.length === 0 ? "no nodes" : counted(kinds.length, "node")) + (named.length > 0 ? ": " + named.join(", ") : "");
   }
 
-  // levelWords gives the names of the two buttons that close and open every stage and frame, for a screen reader.
+  // levelWords gives the names of the level button, one for each word it shows (it closes or opens every stage and frame), for a screen reader.
   // Each starts with the word the button shows.
   function levelWords() {
     return { overview: "Overview: close every stage and every frame", details: "Details: open every stage and every frame" };
