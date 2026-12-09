@@ -26,9 +26,27 @@
 //   with its kind and its id. No other box has closes.
 // - YggPick.levelWords() gives the names of the two buttons that close and open every frame: overview starts with
 //   "Overview" and details with "Details", and each says what it does.
+// - YggPick.fitWords() gives the name of the Fit button for a screen reader: it starts with "Fit" and says what the
+//   button does, that it keeps the map fitted. It says nothing of on or off: aria-pressed says that.
 // - YggPick.closedIn(view, before, closed) gives the frames to draw closed. With no view before, every top-level
 //   frame. With the view that was on screen and its closed frames, every top-level frame that was closed or was not
 //   there: what was open stays open.
+//
+// The stages, which the layout gives (layout(view).stages; testdata/layout/stages.js holds the rule):
+//
+// - YggPick.holds(stage, view) says what a stage holds, counted as a frame's words are, but of the stage's top-level
+//   nodes alone: "3 nodes: 1 gate".
+// - YggPick.folds(view, stages) are what opens and closes, in the view's order: each stage, at the place of its first
+//   node, and each top-level frame in no stage. With no stages it is YggPick.frames(view).
+// - YggPick.foldOf(found, stages) is what must be open for the box of a pick to be drawn: the stage of its top-level
+//   node, else the top-level frame that holds it, else "".
+// - YggPick.closedIn(view, before, closed, stages, stagesBefore) is closedIn with folds in place of frames.
+// - YggPick.about(box, found, view, realms, stages) of a frame in a stage gives no closes: a frame inside an open
+//   stage is open. Of the box of a closed stage it gives the look "stage", the stage's name, the note "stage", holds,
+//   and says: "stage ", the name, ", closed, holds " and the words. YggPick.aboutStage(stage, view) of an open stage
+//   gives the look "stage open", the name, the note "stage", says "stage " and the name, and closes, "Close the stage "
+//   and the name.
+// - YggPick.order(boxes, index, stages) puts the box of a closed stage at the place of its first node.
 "use strict";
 
 const fs = require("fs");
@@ -172,6 +190,12 @@ function checkLevels(pick) {
   if (!got.details.startsWith("Details") || !/\bopen/i.test(got.details)) fail("the name of Details is " + JSON.stringify(got.details) + ", want Details and that it opens every frame");
 }
 
+function checkFit(pick) {
+  const got = pick.fitWords();
+  if (typeof got !== "string" || !got.startsWith("Fit") || !/\bfitted\b/.test(got)) fail("the name of Fit is " + JSON.stringify(got) + ", want Fit and that it keeps the map fitted");
+  else if (/\b(on|off)\b/i.test(got)) fail("the name of Fit is " + JSON.stringify(got) + ": it says on or off, which aria-pressed says");
+}
+
 function checkClosedIn(pick, view, want) {
   const same = (got, list, when) => {
     if (JSON.stringify(got) !== JSON.stringify(list)) fail("closedIn " + when + " gives " + JSON.stringify(got) + ", want " + JSON.stringify(list));
@@ -190,6 +214,72 @@ function checkClosedIn(pick, view, want) {
   same(pick.closedIn(view, before, []), [first], "with the frame " + first + " new in the file, and the others open");
 }
 
+// countWords says a count of nodes of these kinds as holds says it: "7 nodes: 1 loop, 4 gates".
+function countWords(kinds) {
+  const count = kinds.length === 0 ? "no nodes" : kinds.length === 1 ? "1 node" : kinds.length + " nodes";
+  const named = [];
+  for (const [kind, one, many] of NAMED) {
+    const n = kinds.filter((k) => k === kind).length;
+    if (n > 0) named.push(n + " " + (n === 1 ? one : many));
+  }
+  return named.length > 0 ? count + ": " + named.join(", ") : count;
+}
+
+function checkStages(layout, pick, view, want) {
+  const same = (got, list, what) => {
+    if (JSON.stringify(got) !== JSON.stringify(list)) fail(what + " gives " + JSON.stringify(got) + ", want " + JSON.stringify(list));
+  };
+  const stages = layout(view).stages;
+  const staged = new Map();
+  for (const s of stages) for (const id of s.nodes) staged.set(id, s);
+  for (const s of stages) {
+    const kinds = s.nodes.map((id) => view.nodes.find((n) => n.id === id).kind);
+    same(pick.holds(s, view), countWords(kinds), "YggPick.holds of the stage " + s.id);
+  }
+  const folds = [];
+  for (const n of view.nodes) {
+    const s = staged.get(n.id);
+    if (s && s.nodes[0] === n.id && !folds.includes(s.id)) folds.push(s.id);
+    if (!s && FRAMES.includes(n.kind)) folds.push(n.id);
+  }
+  same(pick.folds(view, stages), folds, "YggPick.folds with the stages");
+  same(pick.folds(view), want.frames, "YggPick.folds with no stages");
+  const index = pick.index(view);
+  for (const [id, found] of index) {
+    const s = staged.get(found.frame || found.key);
+    same(pick.foldOf(found, stages), s ? s.id : found.frame, "YggPick.foldOf for " + id);
+  }
+  same(pick.closedIn(view, null, [], stages, []), folds, "closedIn with stages and no view before");
+  same(pick.closedIn(view, view, [], stages, stages), [], "closedIn with stages, every one open before");
+  same(pick.closedIn(view, view, folds, stages, stages), folds, "closedIn with stages, every one closed before");
+  if (folds.length > 0) same(pick.closedIn(view, view, folds.slice(1), stages, stages), folds.slice(1), "closedIn with stages, the first open before");
+  // The frames of the open layout: one in a stage has no button that closes it.
+  for (const box of layout(view).boxes) {
+    if (box.parent !== "" || !FRAMES.includes(box.kind)) continue;
+    const what = pick.about(box, index.get(box.id), view, [], stages);
+    const closes = staged.has(box.id) ? undefined : "Close the " + box.kind + " " + box.id;
+    same(what.closes, closes, "about of the top-level frame " + box.id + ", closes");
+  }
+  // The closed stages, and the open ones.
+  const shut = layout(view, stages.map((s) => s.id));
+  for (const box of shut.boxes.filter((b) => b.kind === "stage")) {
+    const s = shut.stages.find((st) => st.id === box.id);
+    const kinds = s.nodes.map((id) => view.nodes.find((n) => n.id === id).kind);
+    const what = pick.about(box, index.get(box.id), view, [], shut.stages);
+    const words = countWords(kinds);
+    same([what.look, what.name, what.note, what.holds, what.says, what.closes], ["stage", s.name, "stage", words, "stage " + s.name + ", closed, holds " + words, undefined], "about of the closed stage " + s.id);
+  }
+  for (const s of stages) {
+    const what = pick.aboutStage(s, view);
+    same([what.look, what.name, what.note, what.says, what.closes, what.holds], ["stage open", s.name, "stage", "stage " + s.name, "Close the stage " + s.name, undefined], "aboutStage of the open stage " + s.id);
+  }
+  const place = new Map(Array.from(index.keys()).map((id, i) => [id, i]));
+  const at = (box) => (box.kind === "stage" ? place.get(shut.stages.find((s) => s.id === box.id).nodes[0]) : place.get(box.id));
+  const ordered = pick.order(shut.boxes, index, shut.stages).map(at);
+  if (ordered.some((p, i) => p === undefined || (i > 0 && p < ordered[i - 1]))) fail("YggPick.order with closed stages gives the places " + JSON.stringify(ordered) + ", want the index's order, a stage at its first node");
+  return stages.length;
+}
+
 // ---- The run.
 
 function main(args) {
@@ -201,7 +291,7 @@ function main(args) {
   vm.runInThisContext(fs.readFileSync(args[1], "utf8"), { filename: args[1] });
   const layout = globalThis.YggLayout && globalThis.YggLayout.layout;
   const pick = globalThis.YggPick;
-  const missing = ["holds", "frames", "levelWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
+  const missing = ["holds", "frames", "folds", "foldOf", "aboutStage", "order", "levelWords", "fitWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
   if (typeof layout !== "function" || missing.length > 0) {
     console.log("pick.js sets no globalThis.YggPick with " + missing.join(", "));
     return 1;
@@ -210,18 +300,21 @@ function main(args) {
   const before = JSON.stringify(view);
   const want = expected(view);
   let boxes = 0;
+  let stages = 0;
   try {
     checkHolds(pick, want);
     checkFrames(pick, view, want);
     boxes = checkClosedBoxes(layout, pick, view, want);
     checkLevels(pick);
+    checkFit(pick);
     checkClosedIn(pick, view, want);
+    stages = checkStages(layout, pick, view, want);
   } catch (e) {
     fail("the check throws: " + (e && e.stack ? e.stack : e));
   }
   if (JSON.stringify(view) !== before) fail("the pick changes the view it is given");
   if (broken.length === 0) {
-    console.log("ok: " + want.frames.length + " top-level frames, " + want.nodes.length + " nodes and reviewers with their words, " + boxes + " closed boxes");
+    console.log("ok: " + want.frames.length + " top-level frames, " + want.nodes.length + " nodes and reviewers with their words, " + boxes + " closed boxes, " + stages + " stages");
     return 0;
   }
   for (const rule of broken.slice(0, SHOWN)) console.log(rule);

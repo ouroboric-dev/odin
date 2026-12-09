@@ -119,9 +119,9 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   padding: 12px;
   white-space: nowrap;
 }
-.mark { flex: none; width: 48px; height: 48px; }
+.bar .mark { flex: none; width: 48px; height: 48px; }
 .title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bar .open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar .version { color: var(--muted); --on: var(--bg); }
 .caption {
   color: var(--muted);
@@ -439,6 +439,13 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
                         fanout), a square with a plus, its id, and under it its kind and what it holds.
    The button that      a square with a minus at the start of the caption of an open frame of the top level, where the
    closes a frame       plus of the closed frame was. The sign is in --text, as a control's words are.
+   A closed stage       the work of one gate drawn as one box: two boxes, one behind the other, as a closed frame,
+                        with a dash-dot edge, a square with a plus, the stage's name, and under it the word stage and
+                        what it holds. The dash-dot line and the word tell it from a closed frame.
+   An open stage        a dash-dot edge around a column that holds the stage's boxes, from above the arrows down to
+                        under the boxes, with the button that closes it, the name and the word stage in a caption at
+                        its top. The line tells it from a loop's solid frame and a foreach's dashed one; the word
+                        stage says it too. It takes no click: a click there is a click on the ground.
    An arrow             a line in --muted with a head. A way back (back_to, reruns) is dashed. One the contract
                         implies is dotted, and its words say "(implied)". The words name the kind, and on the arrow
                         from a loop's reviewers back to its implementer they give the attempts.
@@ -464,7 +471,7 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   font-family: var(--font-mono);
   font-size: var(--size-mono);
 }
-.agent .name, .frame .name, .closed .name { font-weight: var(--weight-ui-strong); }
+.agent .name, .frame .name, .closed .name, .stage .name { font-weight: var(--weight-ui-strong); }
 .word {
   fill: var(--text);
   --on: var(--bg);
@@ -483,8 +490,10 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .agent .shape { stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; }
 .step .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; }
 .gate .shape { fill: var(--accent); --as: shape; --on: var(--bg); }
-.frame .shape, .closed .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
+.frame .shape, .closed .shape, .stage .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
 .dashed .shape { stroke-dasharray: 6 4; }
+.stage .shape { stroke-dasharray: 12 3 2 3; }
+.stage.open .shape { pointer-events: none; }
 .fold { fill: none; stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .arrow {
   fill: none;

@@ -91,9 +91,15 @@ starts, so a change to it shows after the command is started again. The page ser
 give it to nobody. The address works on this machine only. Beside the pack's view, the server gives the text of a
 node's prompt file at `api/prompt?pack=<name>&node=<node id or reviewer key>`, and, for a loop that takes its prompt
 from the realm of the task's leaf, `&realm=<name>`; it reads a regular file of the pack or the realm of at most 1 MiB,
-and refuses a link or a folder. The map opens as an overview: each foreach, fanout or loop of the graph's top level is
-one box that says what it holds, such as `7 nodes: 1 loop, 4 gates`. A click on the box opens it, and the button on an
-open frame's caption closes it again; **Overview** and **Details**, beside the zoom, close and open them all. A realm
+and refuses a link or a folder. The map opens as an overview. A stage is the work of one gate of the top level: from
+the node its `reruns` sends the work back to, up to the gate, and on to the next stage. In `software` the stages are
+`design`, `spec`, `ui` and `plan`. Each stage, and each foreach, fanout or loop of the top level that is in no stage,
+is one box that says what it holds, such as `7 nodes: 1 loop, 4 gates`. A click or Enter on the box opens it, and the
+button on the caption of an open stage or frame closes it again; an open stage is a dash-dot outline that moves no
+box, and a frame inside it is open. **Overview** and **Details**, beside the zoom, close and open them all. **Fit** is
+a toggle: while it is on, the map stays fitted to its area after a stage or a frame opens or closes, after **Overview** or **Details**, after a panel or the legend opens or closes, after the window changes its
+size, and when another pack or realm is shown; **−** or **+** turns it off, and so does a second press on **Fit**. The
+page keeps whether Fit is on, as it keeps the mode, and with Fit off a pack opens at 100%. A realm
 picked for the preview keeps what is open, and another pack starts closed. A node picked on the map shows its keys under the map, each with a sentence that says
 what the key does: the role with the agent and the model `factory.yaml` gives it, each entry of the input with what it
 stands for, and the prompt as a button that opens the prompt's text in the side panel, in place of the graph file.
