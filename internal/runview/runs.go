@@ -64,9 +64,14 @@ type runs struct {
 // stopLines end every session, loop and fanout run open when they come.
 var stopLines = []gungnir.EventName{gungnir.EventRunFailed, gungnir.EventRunPaused, gungnir.EventRunResumed, gungnir.EventRunStarted}
 
+// notLoopLines are the lines of a loop's name that start no run of the loop: its waits and its returns.
+var notLoopLines = []gungnir.EventName{gungnir.EventGatePending, gungnir.EventGateApproved, gungnir.EventGateRejected,
+	gungnir.EventGateAutoPassed, gungnir.EventNodeReturned}
+
 // count splits the lines of each name into runs. fanoutOf gives the fanout a name is placed on (the fanout, an item or
-// a shell of it), or "". The runs still open at the end are closed by close.
-func count(events []gungnir.Event, fanoutOf func(string) string) *runs {
+// a shell of it), or "". loopOf gives the loop a name is placed on (the loop, its implementer's session or a
+// reviewer's), or "", with the loop's attempt in run.json. The runs still open at the end are closed by close.
+func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(string) (string, int)) *runs {
 	r := &runs{session: map[string][]*span{}, wait: map[string][]*span{}, loop: map[string][]*span{}, fanout: map[string][]*span{},
 		rejections: map[string]int{}, returns: map[string]int{}, checks: map[string]string{}}
 	session, wait, loop, fanout := map[string]*span{}, map[string]*span{}, map[string]*span{}, map[string]*span{}
@@ -104,13 +109,23 @@ func count(events []gungnir.Event, fanoutOf func(string) string) *runs {
 		if name == "" {
 			continue
 		}
+		// Ruling 6: a loop with no open run starts one at a line of the loop or of its sessions. A resume in the
+		// ladder writes no loop_attempt line, so the rest of the attempt is a run with the attempt of run.json.
+		if l, attempt := loopOf(name); l != "" && loop[l] == nil && !slices.Contains(notLoopLines, e.Name) &&
+			!(e.Name == gungnir.EventLoopAttempt && e.Result != "passed") {
+			if attempt == 0 {
+				attempt = e.Attempt
+			}
+			begin(r.loop, loop, l, i, e).attempt = attempt
+		}
 		switch e.Name {
 		case gungnir.EventNodeStarted:
 			end(session, name, e, resRetried, "")
 			begin(r.session, session, name, i, e).role = e.Role
 		case gungnir.EventNodeFinished, gungnir.EventDocsPublished, gungnir.EventTasksReady:
 			// A publish node ends with docs_published and a tasks node with tasks_ready: the two node kinds Odin runs
-			// whose end line is not node_finished.
+			// whose end line is not node_finished. A node skipped for its when has a node_finished with no attempt,
+			// whose result the engine's skip starts with "skipped:".
 			if e.Name == gungnir.EventNodeFinished && e.Attempt == 0 && strings.HasPrefix(e.Result, "skipped:") {
 				closed(r.session, name, i, e, resSkipped, e.Result)
 			} else if s := session[name]; s != nil && s.attempt == e.Attempt {
@@ -164,11 +179,12 @@ func count(events []gungnir.Event, fanoutOf func(string) string) *runs {
 	return r
 }
 
-// close ends the runs no line ended at the run's last line: a wait is waiting; any other run is running when the run
-// counts on (on), and interrupted when it does not.
-func (r *runs) close(on bool, last time.Time) {
+// close ends the runs no line ended at the run's last line: a wait is waiting; any other run is running when the run's
+// state is running or unknown (live), and interrupted when it is not (ruling 7): no process runs a session while the
+// run waits for a person or is paused. Whether its time still runs is the rule of "counts on", in span.time.
+func (r *runs) close(live bool, last time.Time) {
 	open := resInterrupted
-	if on {
+	if live {
 		open = resRunning
 	}
 	shut := func(all map[string][]*span, result string) {

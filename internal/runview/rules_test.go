@@ -608,3 +608,168 @@ func TestTheShellsOfAFanout(t *testing.T) {
 		t.Errorf("unplaced = %+v; want the shells placed", v.Unplaced)
 	}
 }
+
+// A reviewer ran in its loop's attempt under way when it finished a session that started after that attempt's start:
+// its session attempts count its own sessions, retries and repairs included, not the loop's attempts, and the ladder
+// stops at the first rung that fails.
+func TestAReviewerRanInTheLoopsAttemptUnderWay(t *testing.T) {
+	g := graphOf(node("a", schema.KindAgent), loopOf("l", "r1", "r2"), node("b", schema.KindAgent))
+	st := func(attempt int) *run.State {
+		s := stateOf(run.StatusRunning, 1)
+		s.Loops = map[string]*run.LoopRecord{"l": {State: jormungandr.State{Attempt: attempt, Limit: 3, Phase: jormungandr.PhaseLadder}}}
+		return s
+	}
+	t.Run("r1 fails attempt 1, so r2 is first asked in attempt 2", func(t *testing.T) {
+		v := made(t, g, st(2), "held",
+			line(1, gungnir.EventLoopAttempt, "l", 1), line(2, gungnir.EventNodeStarted, "l", 1), line(3, gungnir.EventNodeFinished, "l", 1),
+			line(4, gungnir.EventNodeStarted, "l-r1", 1), line(5, gungnir.EventNodeFinished, "l-r1", 1),
+			line(6, gungnir.EventLoopAttempt, "l", 2), line(7, gungnir.EventNodeStarted, "l", 2), line(8, gungnir.EventNodeFinished, "l", 2),
+			line(9, gungnir.EventNodeStarted, "l-r1", 2), line(10, gungnir.EventNodeFinished, "l-r1", 2),
+			line(11, gungnir.EventNodeStarted, "l-r2", 1), line(12, gungnir.EventNodeFinished, "l-r2", 1))
+		if r1, r2 := find(t, v, "", "l-r1").State, find(t, v, "", "l-r2").State; r1 != "done" || r2 != "done" {
+			t.Errorf("r1 is %s and r2 %s; want both done, as both finished in attempt 2", r1, r2)
+		}
+	})
+	t.Run("a reviewer whose session was retried inside one attempt", func(t *testing.T) {
+		v := made(t, g, st(1), "held",
+			line(1, gungnir.EventLoopAttempt, "l", 1), line(2, gungnir.EventNodeStarted, "l", 1), line(3, gungnir.EventNodeFinished, "l", 1),
+			line(4, gungnir.EventNodeStarted, "l-r1", 1), line(5, gungnir.EventNodeStarted, "l-r1", 2), line(6, gungnir.EventNodeFinished, "l-r1", 2))
+		if r1 := find(t, v, "", "l-r1").State; r1 != "done" {
+			t.Errorf("r1 is %s; want done, as its retried session finished in attempt 1", r1)
+		}
+	})
+	t.Run("a reviewer whose session number is the attempt under way but ran before it", func(t *testing.T) {
+		v := made(t, g, st(2), "held",
+			line(1, gungnir.EventLoopAttempt, "l", 1), line(2, gungnir.EventNodeStarted, "l", 1), line(3, gungnir.EventNodeFinished, "l", 1),
+			line(4, gungnir.EventNodeStarted, "l-r1", 1), line(5, gungnir.EventNodeStarted, "l-r1", 2), line(6, gungnir.EventNodeFinished, "l-r1", 2),
+			line(7, gungnir.EventLoopAttempt, "l", 2), line(8, gungnir.EventNodeStarted, "l", 2), line(9, gungnir.EventNodeFinished, "l", 2))
+		if r1 := find(t, v, "", "l-r1").State; r1 != "todo" {
+			t.Errorf("r1 is %s; want todo, as it has not run in attempt 2", r1)
+		}
+	})
+}
+
+// Ruling 6: a resume in the ladder writes no loop_attempt line, so a line of the loop's sessions starts its run again.
+func TestALoopResumedInItsLadderKeepsItsRun(t *testing.T) {
+	g := graphOf(loopOf("l", "r"), node("b", schema.KindAgent))
+	st := stateOf(run.StatusRunning, 1)
+	st.Loops = map[string]*run.LoopRecord{"l": {State: jormungandr.State{Attempt: 1, Limit: 3, Phase: jormungandr.PhaseLadder, Passed: true}}}
+	v := made(t, g, st, "held",
+		line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1), line(10, gungnir.EventNodeFinished, "l", 1),
+		line(11, gungnir.EventNodeStarted, "l-r", 1), line(12, gungnir.EventRunPaused, "l-r", 1),
+		line(100, gungnir.EventRunResumed, "", 0), line(101, gungnir.EventNodeStarted, "l-r", 2), line(120, gungnir.EventNodeFinished, "l-r", 2),
+		with(line(121, gungnir.EventLoopAttempt, "l", 1), "passed", ""), line(122, gungnir.EventNodeStarted, "b", 1))
+	l := find(t, v, "", "l")
+	if got := results(l.Runs); !slices.Equal(got, []string{"stopped", "passed"}) || !slices.Equal(attempts(l.Runs), []int{1, 1}) {
+		t.Errorf("the loop's runs = %v, attempts %v; want stopped then passed, both of attempt 1", got, attempts(l.Runs))
+	}
+	if l.Time.MS != ms(32) || l.Time.Since != nil || l.State != "done" {
+		t.Errorf("the loop is %s, time %+v; want done, 32 s (12 s before the pause, 20 s after the resume)", l.State, l.Time)
+	}
+	if r := find(t, v, "", "l-r").State; r != "done" {
+		t.Errorf("the reviewer is %s; want done", r)
+	}
+}
+
+// Ruling 7: a session with no end line is interrupted unless the run's state is running or unknown, so a run that
+// stops for a person while a session's end was never written still has a view.
+func TestASessionCutWhileTheRunWaitsIsInterrupted(t *testing.T) {
+	g := graphOf(loopOf("l", "r"), node("b", schema.KindAgent))
+	st := stateOf(run.StatusStopped, 0)
+	st.Pending, st.PendingGate = "l", gungnir.GateBudgetCap
+	st.Loops = map[string]*run.LoopRecord{"l": {State: jormungandr.State{Attempt: 1, Limit: 3, Phase: jormungandr.PhaseLadder}}}
+	// The spend journal could not be written as the reviewer's session came back: no end line, and a budget-cap stop.
+	v := made(t, g, st, "free", line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1),
+		line(10, gungnir.EventNodeFinished, "l", 1), line(11, gungnir.EventNodeStarted, "l-r", 1), line(20, gungnir.EventGatePending, "l", 1))
+	r := find(t, v, "", "l-r")
+	if r.State != "interrupted" || results(r.Runs)[0] != "interrupted" {
+		t.Errorf("the reviewer is %s with the runs %v; want interrupted", r.State, results(r.Runs))
+	}
+	if l := find(t, v, "", "l"); l.State != "waiting" {
+		t.Errorf("the loop is %s; want waiting, as the run waits at it", l.State)
+	}
+	if v.Waiting == nil || v.Waiting.Node != "l" || len(v.Sessions) != 0 {
+		t.Errorf("waiting = %+v, sessions = %+v; want the wait at l and no session", v.Waiting, v.Sessions)
+	}
+}
+
+// A decision or a resume that the ledger has and run.json does not show yet closes the open wait or stop: the time is
+// not counted twice.
+func TestAWaitDecidedBeforeRunJSONIsCountedOnce(t *testing.T) {
+	g := graphOf(node("a", schema.KindAgent), node("g", schema.KindGate), node("b", schema.KindAgent))
+	st := stateOf(run.StatusStopped, 1)
+	st.Pending, st.PendingGate = "g", gungnir.GateDesign
+	v := made(t, g, st, "free", line(0, gungnir.EventRunStarted, "", 0), line(1, gungnir.EventNodeStarted, "a", 1),
+		line(5, gungnir.EventNodeFinished, "a", 1), line(6, gungnir.EventGatePending, "g", 1), line(9, gungnir.EventGateApproved, "g", 0))
+	if w := v.Run.WaitingForPerson; w.MS != ms(3) || w.Since != nil {
+		t.Errorf("the time waiting for a person = %+v; want the 3 s of the decided wait, once, and no since", w)
+	}
+	ps := stateOf(run.StatusPaused, 0)
+	ps.Paused = &run.Pause{Node: "a", Reason: "quota", Since: at(4)}
+	v = made(t, g, ps, "free", line(0, gungnir.EventRunStarted, "", 0), line(1, gungnir.EventNodeStarted, "a", 1), line(4, gungnir.EventRunPaused, "a", 1),
+		line(7, gungnir.EventRunResumed, "", 0))
+	if s := v.Run.StoppedTime; s.MS != ms(3) || s.Since != nil {
+		t.Errorf("the time stopped = %+v; want the 3 s of the ended stop, once, and no since", s)
+	}
+}
+
+// The states and the time of a fanout's items, and a loop's time that still runs.
+func TestTheStatesAndTimesOfAnItem(t *testing.T) {
+	g := graphOf(node("outline", schema.KindAgent), fanoutOf("fan", "outline", "screen"), loopOf("l"))
+	withItems := func(st *run.State) *run.State {
+		st.Attempts = map[string]int{"screen-home": 1, "screen-login": 1}
+		return st
+	}
+	items := func(t *testing.T, v *schema.RunView) map[string]schema.RunViewItem {
+		out := map[string]schema.RunViewItem{}
+		for _, it := range find(t, v, "", "fan").Items {
+			out[it.ID] = it
+		}
+		return out
+	}
+	t.Run("paused", func(t *testing.T) {
+		st := withItems(stateOf(run.StatusPaused, 1))
+		st.Paused = &run.Pause{Node: "screen-home", Reason: "quota", Since: at(3)}
+		v := made(t, g, st, "free", line(1, gungnir.EventNodeStarted, "screen-home", 1), line(3, gungnir.EventRunPaused, "screen-home", 1))
+		if it := items(t, v)["home"]; it.State != "paused" || find(t, v, "", "fan").State != "paused" {
+			t.Errorf("the item is %s and the fanout %s; want both paused", it.State, find(t, v, "", "fan").State)
+		}
+	})
+	t.Run("interrupted, with its time", func(t *testing.T) {
+		v := made(t, g, withItems(stateOf(run.StatusRunning, 1)), "free", line(1, gungnir.EventNodeStarted, "screen-home", 1),
+			line(4, gungnir.EventNodeStarted, "screen-login", 1), line(6, gungnir.EventNodeFinished, "screen-login", 1))
+		it := items(t, v)
+		if it["home"].State != "interrupted" || it["home"].Time.MS != ms(5) || it["home"].Time.Since != nil {
+			t.Errorf("home = %+v; want interrupted, 5 s up to the last line, no since", it["home"])
+		}
+		if it["login"].State != "done" || it["login"].Time.MS != ms(2) {
+			t.Errorf("login = %+v; want done in 2 s", it["login"])
+		}
+	})
+	t.Run("running, with its time", func(t *testing.T) {
+		v := made(t, g, withItems(stateOf(run.StatusRunning, 1)), "held", line(1, gungnir.EventNodeStarted, "screen-home", 1),
+			line(4, gungnir.EventCheckResult, "fan", 0))
+		if h := items(t, v)["home"]; h.State != "running" || h.Time.MS != ms(3) || h.Time.Since == nil || !h.Time.Since.Equal(at(4)) {
+			t.Errorf("home = %+v; want running, 3 s since %s", h, at(4))
+		}
+	})
+	t.Run("failed, and the item another item's failure cut is interrupted", func(t *testing.T) {
+		v := made(t, g, withItems(stateOf(run.StatusFailed, 1)), "free", line(1, gungnir.EventNodeStarted, "screen-home", 1),
+			line(2, gungnir.EventNodeStarted, "screen-login", 1), line(3, gungnir.EventNodeFailed, "screen-login", 1),
+			line(4, gungnir.EventRunFailed, "fan", 0))
+		it := items(t, v)
+		if it["login"].State != "failed" || it["home"].State != "interrupted" {
+			t.Errorf("login is %s and home %s; want failed, and interrupted: home did not fail, the run stopped it", it["login"].State, it["home"].State)
+		}
+		if s := find(t, v, "", "fan").State; s != "failed" {
+			t.Errorf("the fanout is %s; want failed", s)
+		}
+	})
+	t.Run("a loop's time that still runs", func(t *testing.T) {
+		v := made(t, g, stateOf(run.StatusRunning, 2), "held", line(1, gungnir.EventLoopAttempt, "l", 1), line(2, gungnir.EventNodeStarted, "l", 1),
+			line(7, gungnir.EventCheckResult, "outline", 1))
+		if l := find(t, v, "", "l"); l.Time.MS != ms(6) || l.Time.Since == nil || !l.Time.Since.Equal(at(7)) || l.State != "running" {
+			t.Errorf("the loop = %s, %+v; want running, 6 s since %s", l.State, l.Time, at(7))
+		}
+	})
+}

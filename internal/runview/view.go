@@ -109,8 +109,8 @@ func view(in input) *schema.RunView {
 			b.fanouts[n.ID] = n
 		}
 	}
-	b.runs = count(in.events, b.fanoutOf)
-	b.runs.close(b.on, b.last)
+	b.runs = count(in.events, b.fanoutOf, b.loopOfName)
+	b.runs.close(b.live(), b.last)
 
 	v := &schema.RunView{Pack: in.pack, Ledger: in.ledger, Nodes: []schema.RunViewNode{}, Tasks: []schema.RunViewTask{}, Sessions: []schema.RunViewSession{},
 		Unplaced: []schema.RunViewUnplaced{}}
@@ -170,6 +170,23 @@ func runState(status run.Status, lockAnswer string) string {
 	return "unknown"
 }
 
+// live says whether a process may run a session of the run now: its state is running or unknown (ruling 7).
+func (b *builder) live() bool { return b.state == string(run.StatusRunning) || b.state == "unknown" }
+
+// loopOfName is the loop a name is placed on, the loop or a session under it, with the loop's attempt in run.json;
+// else "".
+func (b *builder) loopOfName(name string) (string, int) {
+	p := b.m.Place(name)
+	l := b.loopOf(p)
+	if l == "" {
+		return "", 0
+	}
+	if rec := b.st.Loops[l]; rec != nil {
+		return l, rec.State.Attempt
+	}
+	return l, 0
+}
+
 // fanoutOf is the fanout a name is placed on: the fanout itself, an item or a shell of it; else "".
 func (b *builder) fanoutOf(name string) string {
 	p := b.m.Place(name)
@@ -203,7 +220,9 @@ func (b *builder) head(lockAnswer string) schema.RunViewHead {
 	h.Started, h.LastEvent = &first, &last
 	clock := metrics.Clock(b.events)
 	h.Time = b.still(clock.Elapsed, time.Time{}, b.on)
-	// The open wait at a gate, and the open stop of a pause, count up to the last line, and still run from there.
+	// The open wait at a gate, and the open stop of a pause, count up to the last line, and still run from there. A
+	// wait the ledger already decided, or a stop it already resumed, is not open: run.json is saved after its line,
+	// and Clock counts it.
 	var pending, paused time.Time
 	for _, e := range b.events {
 		switch e.Name {
@@ -211,8 +230,14 @@ func (b *builder) head(lockAnswer string) schema.RunViewHead {
 			if e.Node == st.Pending {
 				pending = e.Time
 			}
+		case gungnir.EventGateApproved, gungnir.EventGateRejected:
+			if e.Node == st.Pending {
+				pending = time.Time{}
+			}
 		case gungnir.EventRunPaused:
 			paused = e.Time
+		case gungnir.EventRunResumed:
+			paused = time.Time{}
 		}
 	}
 	waits := st.Status == run.StatusStopped && !pending.IsZero()
@@ -268,11 +293,11 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 				v.Loop.GaveUp = metrics.Clean(rec.Escalation.Reason)
 			}
 		}
-		under := 0 // the loop's attempt under way
-		if rec := b.st.Loops[name]; rec != nil {
-			under = rec.State.Attempt
-		} else if l := lastOf(attempts); l != nil {
-			under = l.attempt
+		// A reviewer ran in the attempt under way when it finished a session that started in the loop's last run: its
+		// sessions' attempts count its own sessions, not the loop's attempts.
+		under := -1
+		if l := lastOf(attempts); l != nil {
+			under = l.at
 		}
 		// The implementer's session, which has the loop's name, is inside the loop.
 		if l := lastOf(b.runs.session[name]); l != nil && (l.result == resRunning || l.result == resInterrupted) {
@@ -282,7 +307,7 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 			rname := name + "-" + rv.ID
 			rp := runmap.Place{Kind: runmap.KindReviewer, Node: n.ID, Reviewer: rv.ID, Task: slug}
 			rspans := b.runs.session[rname]
-			ran := slices.ContainsFunc(rspans, func(s *span) bool { return s.attempt == under && s.result == resFinished })
+			ran := slices.ContainsFunc(rspans, func(s *span) bool { return s.at >= under && s.result == resFinished })
 			r := b.leaf(n.SessionKey(rv), rp, rspans, steps, ran, nil)
 			b.states[rp] = r.State
 			members = append(members, r.State)
@@ -301,7 +326,7 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 		if s := foreachRun(b.events, b.st.Features, b.last); s != nil {
 			if s.open {
 				s.result = resInterrupted
-				if b.on {
+				if b.live() {
 					s.result = resRunning
 				}
 			}
@@ -395,13 +420,17 @@ func (b *builder) own(p runmap.Place, last *span, steps []int, ran bool) string 
 }
 
 // frame is the state of a frame: the first of frameOrder that a node inside it has, else its own.
+//
+// The frame's own state is one of the states it chooses from: a loop the run waits at (a stop of the loop itself) is
+// waiting, whatever a session inside it left.
 func frame(members []string, own func() string) string {
+	self := own()
 	for _, s := range frameOrder {
-		if slices.Contains(members, s) {
+		if s == self || slices.Contains(members, s) {
 			return s
 		}
 	}
-	return own()
+	return self
 }
 
 // items are the items of fanout n: every name placed on it as an item, by id.
