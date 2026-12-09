@@ -881,7 +881,7 @@ function cutLine(made, room) {
 
 // fitMap writes the words of a map that is on the page, each cut to its room, puts the labels, and sets the
 // viewBox around the layout, the labels and the marks of the open stages, which reach above the layout's top and
-// past its sides. It runs again when a font comes, since the words change width then.
+// past its sides. A plan with a stage keeps the room above its top for a caption whether a stage is open or not. It runs again when a font comes, since the words change width then.
 function fitMap(map) {
   map.lines.forEach(function (made) { made.el.textContent = made.text; });
   var widths = map.lines.map(function (made) { return made.el.getComputedTextLength(); }); // all read, then written
@@ -891,6 +891,7 @@ function fitMap(map) {
   });
   placeLabels(map);
   var x0 = 0, y0 = 0, x1 = map.plan.width, y1 = map.plan.height;
+  if (map.plan.stages.length > 0) y0 = Math.min(y0, -STAGE_HEAD); // room for a stage's caption, open or not: no stage that opens moves the map
   map.taken.concat(map.marks).forEach(function (r) {
     x0 = Math.min(x0, r.x);
     y0 = Math.min(y0, r.y);

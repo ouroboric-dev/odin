@@ -855,7 +855,7 @@ The editor has three parts:
   legend counts as out of view: one that takes the focus is scrolled clear of it.
 
   Fit is a toggle (spec §3.6): `state.fit`, kept in the browser as the legend is, and said by `aria-pressed` on the
-  button. One function, `fitAgain()`, fits the map when Fit is on and does nothing when it is off. `drawMap` (so a frame
+  button. One function, `fitAgain()`, fits the map when Fit is on and does nothing when it is off. `drawMap` (so a stage or a frame
   that opens or closes, Overview, Details, another realm and another pack), `setLegend`, `showPanel`, `refit` and the
   window's resize call it. `zoomBy` turns Fit off, a second press on Fit turns it off and keeps the scale, and a pick
   changes no scale. `YggPick.fitWords` gives the button's name.
@@ -873,7 +873,7 @@ The editor has three parts:
   Stages are a third grouping of the top level, and the rule is in `layout.js` once. The top-level row is made of
   columns (a node that reviews a node before it joins that node's column). Each top-level gate, in order, takes the
   node its first `reruns` names; when that node is a top-level node before the gate, a stage starts at its column, or
-  the gate joins the latest stage when its column is in it. A stage runs to the column before the next stage, and the
+  the gate joins the latest stage when its column is in it or before it. A gate whose node to send back to lies in a column after the gate's own makes no stage. A stage runs to the column before the next stage, and the
   last one to its gate. A gate with nothing before it, and a view with no such gate, make no stage. The result of
   `layout` has `stages`: for each, `id` (`<gate id>#stage`), `name` (the gate's id without `-gate`), `gate`, `nodes`
   (the ids of its top-level nodes, in order), its rectangle and `closed`. A stage whose id is in `closed` is one box of

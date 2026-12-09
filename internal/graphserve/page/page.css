@@ -119,9 +119,9 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   padding: 12px;
   white-space: nowrap;
 }
-.mark { flex: none; width: 48px; height: 48px; }
+.bar .mark { flex: none; width: 48px; height: 48px; }
 .title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bar .open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar .version { color: var(--muted); --on: var(--bg); }
 .caption {
   color: var(--muted);
