@@ -1615,6 +1615,10 @@ func TestPageFitStaysOn(t *testing.T) {
 	for _, f := range fitFaults(string(read(t, "page.js")), pageHTML(t)) {
 		t.Error(f)
 	}
+	// Fit fills the area: a map smaller than its area is made larger, up to the most the zoom has, not only to 100%.
+	if body, _ := jsFunc(jsLineComment.ReplaceAllString(string(read(t, "page.js")), ""), "fitScale(map)"); !strings.Contains(body, "YggPick.ZOOM_MOST") || strings.Contains(body, "Math.min(1,") {
+		t.Error("fitScale(map) stops at 100%: Fit makes a small map as large as its area allows, up to YggPick.ZOOM_MOST")
+	}
 	const html = `<button type="button" id="zoom-fit" aria-pressed="false">Fit</button>`
 	const js = `function fitAgain() {
   if (!state.fit || !state.map) return;

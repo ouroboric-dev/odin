@@ -1215,11 +1215,12 @@ function fitMap(map) {
 
 // ---- The scale
 
-// fitScale is the scale at which the whole map is in the part of its area that is seen, and never more than 1.
+// fitScale is the scale at which the whole map fills the part of its area that is seen: smaller for a large map,
+// larger for a small one, up to the most the zoom has (YggPick.ZOOM_MOST).
 function fitScale(map) {
   var v = mapView();
   var w = Math.max(v.right - v.left - 2 * MAP_PAD, 1), h = Math.max(v.bottom - v.top - 2 * MAP_PAD, 1);
-  return Math.min(1, w / map.bounds.w, h / map.bounds.h);
+  return Math.min(YggPick.ZOOM_MOST, w / map.bounds.w, h / map.bounds.h);
 }
 
 // setScale sets the size of the drawing: from the scale that shows the map whole, or a quarter if that is less,
