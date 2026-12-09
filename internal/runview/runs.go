@@ -1,6 +1,7 @@
 package runview
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -69,12 +70,14 @@ var notLoopLines = []gungnir.EventName{gungnir.EventGatePending, gungnir.EventGa
 	gungnir.EventGateAutoPassed, gungnir.EventNodeReturned}
 
 // count splits the lines of each name into runs. fanoutOf gives the fanout a name is placed on (the fanout, an item or
-// a shell of it), or "". loopOf gives the loop a name is placed on (the loop, its implementer's session or a
-// reviewer's), or "", with the loop's attempt in run.json. The runs still open at the end are closed by close.
-func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(string) (string, int)) *runs {
+// a shell of it), or "", and whether a line of the name begins a run of the fanout: a shell's does not. loopOf gives
+// the loop a name is placed on (the loop, its implementer's session or a reviewer's), or "", with the loop's attempt in
+// run.json. The runs still open at the end are closed by close.
+func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf func(string) (string, int)) *runs {
 	r := &runs{session: map[string][]*span{}, wait: map[string][]*span{}, loop: map[string][]*span{}, fanout: map[string][]*span{},
 		rejections: map[string]int{}, returns: map[string]int{}, checks: map[string]string{}}
 	session, wait, loop, fanout := map[string]*span{}, map[string]*span{}, map[string]*span{}, map[string]*span{}
+	lastAttempt := map[string]int{} // the attempt of each loop's last loop_attempt line so far
 	end := func(open map[string]*span, name string, e gungnir.Event, result, note string) {
 		if s := open[name]; s != nil {
 			s.end, s.open, s.result, s.note = e.Time, false, result, note
@@ -110,14 +113,20 @@ func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(str
 			continue
 		}
 		// Ruling 6: a loop with no open run starts one at a line of the loop or of its sessions. A resume in the
-		// ladder writes no loop_attempt line, so the rest of the attempt is a run with the attempt of run.json. A known
-		// limit: a line of the loop's name that the engine wrote after its passed line would open a run with no end.
+		// ladder writes no loop_attempt line, so the rest of the attempt is a run with the attempt of the loop's last
+		// loop_attempt line before it; with none, the attempt of run.json. A known limit: a line of the loop's name
+		// that the engine wrote after its passed line would open a run with no end.
 		if l, attempt := loopOf(name); l != "" && loop[l] == nil && !slices.Contains(notLoopLines, e.Name) &&
 			!(e.Name == gungnir.EventLoopAttempt && e.Result != "passed") {
-			if attempt == 0 {
+			if a, ok := lastAttempt[l]; ok {
+				attempt = a
+			} else if attempt == 0 {
 				attempt = e.Attempt
 			}
 			begin(r.loop, loop, l, i, e).attempt = attempt
+		}
+		if e.Name == gungnir.EventLoopAttempt {
+			lastAttempt[name] = e.Attempt
 		}
 		switch e.Name {
 		case gungnir.EventNodeStarted:
@@ -140,9 +149,9 @@ func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(str
 			end(wait, name, e, resStopped, "") // a wait no decision ended: a gate_pending does not come twice
 			begin(r.wait, wait, name, i, e).note = e.Note
 		case gungnir.EventGateApproved:
-			end(wait, name, e, resApproved, e.Note)
+			end(wait, name, e, resApproved, decisionWords(e.Note))
 		case gungnir.EventGateRejected:
-			end(wait, name, e, resRejected, e.Note)
+			end(wait, name, e, resRejected, decisionWords(e.Note))
 			r.rejections[name]++
 		case gungnir.EventGateAutoPassed:
 			closed(r.wait, name, i, e, resPassed, e.Note)
@@ -164,7 +173,9 @@ func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(str
 		case gungnir.EventCheckResult:
 			r.checks[name] = e.Result
 		}
-		if f := fanoutOf(name); f != "" {
+		// A shell's line joins the fanout's run that is open, and begins none: the node of the outline draws the shells
+		// inside its own session, before ui-recipes and before the fanout runs (engine verifyOutline).
+		if f, begins := fanoutOf(name); f != "" && (begins || fanout[f] != nil) {
 			s := fanout[f]
 			if s == nil {
 				s = begin(r.fanout, fanout, f, i, e)
@@ -178,6 +189,36 @@ func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(str
 		}
 	}
 	return r
+}
+
+// decisionWords is the note of a gate's decision in the decision's own words. The engine writes what a person gave as
+// the decisions file, ygg.decisions/v1 as one line of JSON (engine noteOf): the words are its reason, then each
+// decision, "decision <id>: <text>", then each answer, "answer to <question>: <text>", joined with " · ". A note that
+// is not such a file is its own words.
+func decisionWords(raw string) string {
+	if !strings.HasPrefix(raw, "{") {
+		return raw
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var d schema.Decisions
+	if err := dec.Decode(&d); err != nil || dec.More() {
+		return raw
+	}
+	var words []string
+	if d.Reason != "" {
+		words = append(words, d.Reason)
+	}
+	for _, x := range d.Decisions {
+		words = append(words, "decision "+x.ID+": "+x.Text)
+	}
+	for _, a := range d.Answers {
+		words = append(words, "answer to "+a.Question+": "+a.Text)
+	}
+	if len(words) == 0 {
+		return raw
+	}
+	return strings.Join(words, " · ")
 }
 
 // close ends the runs no line ended at the run's last line: a wait is waiting. A session's run, or a run of a node Odin

@@ -682,7 +682,7 @@ func TestRowsOfEachFixtureRun(t *testing.T) {
 	// a task, for the task picked.
 	runs := get("Done runs spec-gate ", 2)
 	keys("Done runs", runs, "Attempt", "Start", "Time", "Result", "Note")
-	if value(t, runs[0], "Result") != "rejected" || value(t, runs[0], "Note") != `{"reason":"Name the users."}` || value(t, runs[1], "Result") != "approved" {
+	if value(t, runs[0], "Result") != "rejected" || value(t, runs[0], "Note") != "Name the users." || value(t, runs[1], "Result") != "approved" {
 		t.Errorf("the runs of spec-gate are %v, want rejected with the reason, then approved", runs)
 	}
 	clock := regexp.MustCompile(`^(\d{4}-\d\d-\d\d )?\d\d:\d\d:\d\d$`)

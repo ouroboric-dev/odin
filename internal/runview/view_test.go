@@ -137,7 +137,7 @@ func TestTheViewOfEachFixtureRun(t *testing.T) {
 			}
 		}
 		spec := nodeOf(t, v.Nodes, "spec-gate")
-		if spec.Rejections != 1 || len(spec.Runs) != 2 || spec.Runs[0].Result != "rejected" || spec.Runs[0].Note != `{"reason":"Name the users."}` {
+		if spec.Rejections != 1 || len(spec.Runs) != 2 || spec.Runs[0].Result != "rejected" || spec.Runs[0].Note != "Name the users." {
 			t.Errorf("spec-gate = %+v; want one rejection, then an approval", spec)
 		}
 		if r := nodeOf(t, v.Nodes, "spec").Runs; len(r) != 2 || r[1].Attempt != 2 {

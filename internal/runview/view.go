@@ -61,17 +61,21 @@ func view(in input) *schema.RunView {
 	if g == nil {
 		g = &schema.Graph{}
 	}
-	b := &builder{st: st, g: g, m: runmap.New(g, st), events: in.events, states: map[runmap.Place]string{}}
+	b := &builder{st: st, m: runmap.New(g, st), events: in.events, states: map[runmap.Place]string{}}
 	b.walk = b.m.Walk()
 	b.state = runState(st.Status, in.lock)
 	b.on = countsOn(b.state)
 	if len(in.events) > 0 {
 		b.last = in.events[len(in.events)-1].Time
 	}
-	b.fanouts = map[string]schema.Node{}
+	// The graph's nodes are indexed once: the rules look a node up for each line of the ledger.
+	b.byID = map[string]schema.Node{}
 	for _, n := range all(g.Nodes) {
-		if n.Kind == schema.KindFanout {
-			b.fanouts[n.ID] = n
+		if _, ok := b.byID[n.ID]; !ok { // the first in the graph's order, as a scan of the graph finds it
+			b.byID[n.ID] = n
+		}
+		if n.Kind == schema.KindForeach {
+			b.foreachs = append(b.foreachs, n)
 		}
 	}
 	b.runs = count(in.events, b.fanoutOf, b.loopOfName)
@@ -108,17 +112,17 @@ func view(in input) *schema.RunView {
 
 // builder holds what the rules read while the view is made.
 type builder struct {
-	st      *run.State
-	g       *schema.Graph
-	m       *runmap.Map
-	walk    []runmap.Step
-	events  []gungnir.Event
-	runs    *runs
-	fanouts map[string]schema.Node // the fanout nodes of the graph, by id
-	state   string                 // the run's state
-	on      bool                   // the run counts on
-	last    time.Time              // the time of the ledger's last line
-	states  map[runmap.Place]string
+	st       *run.State
+	m        *runmap.Map
+	walk     []runmap.Step
+	events   []gungnir.Event
+	runs     *runs
+	byID     map[string]schema.Node // the nodes of the graph, at any depth, by id
+	foreachs []schema.Node          // the foreach nodes of the graph, at any depth, in the graph's order
+	state    string                 // the run's state
+	on       bool                   // the run counts on
+	last     time.Time              // the time of the ledger's last line
+	states   map[runmap.Place]string
 }
 
 // runState is the run's state: its status, and for a running run whether a process holds its lock.
@@ -152,18 +156,21 @@ func (b *builder) loopOfName(name string) (string, int) {
 	return l, 0
 }
 
-// fanoutOf is the fanout a name is placed on: the fanout itself, an item or a shell of it; else "".
-func (b *builder) fanoutOf(name string) string {
+// fanoutOf is the fanout a name is placed on: the fanout itself, an item or a shell of it; else "". begins says that a
+// line of the name may begin a run of the fanout: a line of the fanout or of an item does, a shell's does not.
+func (b *builder) fanoutOf(name string) (fanout string, begins bool) {
 	p := b.m.Place(name)
 	switch p.Kind {
-	case runmap.KindItem, runmap.KindShell:
-		return p.Node
+	case runmap.KindItem:
+		return p.Node, true
+	case runmap.KindShell:
+		return p.Node, false
 	case runmap.KindNode:
-		if _, ok := b.fanouts[p.Node]; ok {
-			return p.Node
+		if n, ok := b.byID[p.Node]; ok && n.Kind == schema.KindFanout {
+			return p.Node, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // head is the run's top line.
@@ -258,11 +265,13 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 				v.Loop.GaveUp = metrics.Clean(rec.Escalation.Reason)
 			}
 		}
-		// A reviewer ran in the attempt under way when it finished a session that started in the loop's last run: its
-		// sessions' attempts count its own sessions, not the loop's attempts.
+		// A reviewer ran in the attempt under way when it finished a session that started in that attempt: from the
+		// first of the loop's runs with the attempt of its last run, so a reviewer that finished before a pause, in the
+		// attempt a resume reopened (ruling 6), is still done. Its sessions' attempts count its own sessions, not the
+		// loop's attempts.
 		under := -1
 		if l := lastOf(attempts); l != nil {
-			under = l.at
+			under = attempts[slices.IndexFunc(attempts, func(s *span) bool { return s.attempt == l.attempt })].at
 		}
 		// The implementer's session, which has the loop's name, is inside the loop.
 		if l := lastOf(b.runs.session[name]); l != nil && (l.result == resRunning || l.result == resInterrupted) {
@@ -481,10 +490,7 @@ func (b *builder) task(f schema.FeatureRecord) schema.RunViewTask {
 	if p := b.st.Position; p >= 0 && p < len(b.walk) && b.walk[p].Task == slug {
 		t.Step = b.walk[p].Body
 	}
-	for _, fe := range all(b.g.Nodes) {
-		if fe.Kind != schema.KindForeach {
-			continue
-		}
+	for _, fe := range b.foreachs {
 		for _, bn := range fe.Body {
 			t.Nodes = append(t.Nodes, b.nodes(bn, slug, nil)...)
 		}
@@ -531,7 +537,7 @@ func (b *builder) loopOf(p runmap.Place) string {
 	case runmap.KindReviewer:
 		return name
 	case runmap.KindNode, runmap.KindCopy:
-		if n, ok := nodeByID(b.g.Nodes, p.Node); ok && n.Kind == schema.KindLoop {
+		if n, ok := b.byID[p.Node]; ok && n.Kind == schema.KindLoop {
 			return name
 		}
 	}
@@ -605,16 +611,6 @@ func all(nodes []schema.Node) []schema.Node {
 		out = append(out, all(n.Body)...)
 	}
 	return out
-}
-
-// nodeByID is the node of the graph with the id, at any depth.
-func nodeByID(nodes []schema.Node, id string) (schema.Node, bool) {
-	for _, n := range all(nodes) {
-		if n.ID == id {
-			return n, true
-		}
-	}
-	return schema.Node{}, false
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
