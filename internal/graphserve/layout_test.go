@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -670,13 +671,46 @@ console.log(JSON.stringify(YggPick.realmNotice(view, store)));`, layout, pick, h
 // 15): testdata/pick/legend.js lays out every view, asks pick.js for the look of every box (YggPick.about) and of
 // every arrow (YggPick.arrowLook), and fails on a look that YggPick.legend does not name. The page draws a box and an
 // arrow from those two and decides neither look itself (TestPageDrawsArrowsAsPickSays holds that for an arrow), so a
-// look the map gains is a look this test sees. The sentence of a node kind is the store's, whole. It runs where node
-// is installed.
+// look the map gains is a look this test sees. The sentence of a node kind is the store's, whole. And it has an entry
+// for each of the eight states a node of a run has (watch spec §3.10), which this test reads from the enum of the
+// contract ygg.run-view/v1: the look of a state's mark, named with the word the map writes beside it
+// (YggWatch.markWord). It runs where node is installed.
 func TestLegendHoldsEveryLook(t *testing.T) {
 	node := nodeOrSkip(t)
-	layout, pick, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), rowsStore(t)
-	args := append([]string{layout, pick, store}, viewFiles(t)...)
-	checked(t, node, "testdata/pick/legend.js", args...)
+	layout, pick, watch, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), pageScript(t, "watch.js"), rowsStore(t)
+	states := nodeStates(t)
+	if len(states) != 8 {
+		t.Fatalf("the contract gives a node %d states %v, want the eight of watch spec §7", len(states), states)
+	}
+	args := append([]string{layout, pick, watch, store, strings.Join(states, ",")}, viewFiles(t)...)
+	said := checked(t, node, "testdata/pick/legend.js", args...)
+	if !strings.Contains(said, "and the 8 states of a run") {
+		t.Errorf("the checker says %q: it checked no state of a run", said)
+	}
+}
+
+// nodeStates are the states of a node of a run view, as the enum of the contract's schema gives them.
+func nodeStates(t *testing.T) []string {
+	t.Helper()
+	name, ok := schema.ContractRunView.SchemaFile()
+	if !ok {
+		t.Fatal("ygg.run-view/v1 has no schema file")
+	}
+	b, err := fs.ReadFile(schema.SchemaFS(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Defs map[string]struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Defs["node"].Properties["state"].Enum
 }
 
 // closedCheck runs testdata/layout/closed.js in one of its modes on every view the layout is tested on, and holds what
