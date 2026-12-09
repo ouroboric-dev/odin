@@ -80,7 +80,9 @@ func TestAResumeInTheMiddleOfARoundAsksOnlyTheReviewersThatHaveNotAnswered(t *te
 		"  build-simple:\n    - result: { status: ok, report: [] }\n" +
 		"  build-quality:\n    - { error: \"usage limit reached\", kind: quota, usage: { in: 30, out: 3, turns: 1 } }\n" +
 		"    - result: { status: ok, report: [] }\n"
-	// One attempt only, so the loop gives up after this round and no second implementer session is needed.
+	// One attempt only. The reviewers' first look is then on the last attempt, so spec's finding gives the loop its
+	// one extra attempt (change first-look-attempt); the script has no second piece of work, so that attempt fails the
+	// check and the loop gives up with no second review round.
 	nodes := strings.Replace(threeReviewers, "attempts: 3", "attempts: 1", 1)
 	r := startWith(t, setup{mode: "key-points", pack: unitCheck, nodes: nodes, script: script})
 	out, err := Advance(context.Background(), r)
@@ -98,8 +100,8 @@ func TestAResumeInTheMiddleOfARoundAsksOnlyTheReviewersThatHaveNotAnswered(t *te
 		t.Fatalf("the resume: %+v, %v; want a stop at the loop that gave up", out, err)
 	}
 	got := r.State.Attempts
-	if got["build"] != 1 || got["build-spec"] != 1 || got["build-simple"] != 1 || got["build-quality"] != 2 {
-		t.Errorf("sessions after the resume: implementer %d, spec %d, simple %d, quality %d; want 1, 1, 1 and 2 (the quota, then the review)",
+	if got["build"] != 2 || got["build-spec"] != 1 || got["build-simple"] != 1 || got["build-quality"] != 2 {
+		t.Errorf("sessions after the resume: implementer %d, spec %d, simple %d, quality %d; want 2 (the extra attempt), 1, 1 and 2 (the quota, then the review)",
 			got["build"], got["build-spec"], got["build-simple"], got["build-quality"])
 	}
 	if l := r.State.Loops["build"].State.Looked; l["quality"] != 1 {

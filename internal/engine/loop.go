@@ -121,7 +121,7 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 	text = jormungandr.WithDisputeFormat(text, in.Open, n.Checks)
 	started := func() error {
 		return r.Log(gungnir.Event{Name: gungnir.EventLoopAttempt, Node: n.ID, Attempt: attempt,
-			Result: fmt.Sprintf("attempt %d of %d starts with %d finding(s) open", attempt, l.rec.State.Limit, len(in.Open))})
+			Result: fmt.Sprintf("attempt %d of %d starts with %d finding(s) open", attempt, l.rec.State.Limit, len(in.Open)) + extraNote(l.rec.State, attempt)})
 	}
 	ans, res, ev, err := sessionWithOutput[schema.Implement](ctx, r, sessionSpec{key: n.ID, role: n.Role, repo: n.Repo, text: text,
 		output: schema.ContractImplement, maxTurns: n.MaxTurns, maxTokens: n.MaxTokens, timeout: time.Duration(n.Timeout), started: started})
@@ -483,4 +483,14 @@ func (l *loopSteps) origin(source string) gungnir.FindingOrigin {
 		return gungnir.OriginReview
 	}
 	return gungnir.OriginCheck
+}
+
+// extraNote is what the ledger line that starts the loop's extra attempt adds (change first-look-attempt): the attempt
+// is one more than the bound, given once because the reviewers' first look came on the last attempt within it.
+func extraNote(st jormungandr.State, attempt int) string {
+	if st.Extra == 0 || attempt != st.Extra {
+		return ""
+	}
+	return fmt.Sprintf("; one more than the bound of %d attempts, given once because the reviewers first looked at attempt %d, the last within the bound",
+		st.Extra-1, st.FirstLook)
 }
