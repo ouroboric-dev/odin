@@ -1,0 +1,14 @@
+# The scripted answers of the loop fixture run, on the toy loop graph: the spec reviewer raises a blocker in attempt
+# 1, the implementer fixes it in attempt 2, and the reviewer closes it with its proof, so the loop passes in attempt 2.
+steps:
+  build:
+    - actions: [ { write: { path: build.txt, content: "done\n" } } ]
+      result: { status: ok, summary: built it, usage: { in: 2000, out: 400, turns: 5 }, output: '{"summary": "done"}' }
+    - actions: [ { write: { path: build.txt, content: "done done\n" } } ]
+      result: { status: ok, summary: wrote done twice, usage: { in: 2000, out: 400, turns: 5 }, output: '{"summary": "done"}' }
+  build-spec:
+    - result: { status: ok, summary: found a blocker, usage: { in: 800, out: 100, turns: 2 }, report: [ { id: spec-1, source: spec, severity: blocker, location: "build.txt:1", claim: "build.txt doesn't say done twice", status: open } ] }
+    - result: { status: ok, summary: closed spec-1, usage: { in: 800, out: 100, turns: 2 }, report: [ { id: spec-1, source: spec, severity: blocker, location: "build.txt:1", claim: "now fixed", status: fixed, proof: "build.txt:1 says done twice; check unit passed" } ] }
+  build-quality:
+    - result: { status: ok, summary: reviewed, report: [], usage: { in: 800, out: 100, turns: 2 } }
+    - result: { status: ok, summary: reviewed, report: [], usage: { in: 800, out: 100, turns: 2 } }

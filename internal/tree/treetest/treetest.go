@@ -56,7 +56,7 @@ func Deep() Node {
 
 // Project builds a project umbrella that is its own tree's root, with the given leaves (path from
 // the project), and returns its fresh clone. The leaves stay unchecked-out, as in a fresh clone.
-func Project(t *testing.T, leaves ...string) string {
+func Project(t testing.TB, leaves ...string) string {
 	t.Helper()
 	project := Node{Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPrivate, Children: map[string]Node{}}
 	for _, l := range leaves {
@@ -67,7 +67,7 @@ func Project(t *testing.T, leaves ...string) string {
 
 // Build makes the tree's repos and returns the path of a fresh clone of the root, with no
 // submodule initialised.
-func Build(t *testing.T, root Node) string {
+func Build(t testing.TB, root Node) string {
 	t.Helper()
 	ctx := context.Background()
 	remotes := t.TempDir()
@@ -78,7 +78,7 @@ func Build(t *testing.T, root Node) string {
 }
 
 // build makes node's repo and its children's, and returns the URL of its bare remote.
-func build(t *testing.T, ctx context.Context, remotes, name string, n Node, root bool) string {
+func build(t testing.TB, ctx context.Context, remotes, name string, n Node, root bool) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "src")
 	run(t, ctx, t.TempDir(), "init", "-q", dir)
@@ -119,14 +119,14 @@ func build(t *testing.T, ctx context.Context, remotes, name string, n Node, root
 	return bare
 }
 
-func run(t *testing.T, ctx context.Context, dir string, args ...string) {
+func run(t testing.TB, ctx context.Context, dir string, args ...string) {
 	t.Helper()
 	if _, err := git.Run(ctx, dir, args...); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func write(t *testing.T, path, body string) {
+func write(t testing.TB, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

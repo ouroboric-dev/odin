@@ -1,0 +1,7 @@
+# The graph pack of the fanout fixture run: a spec, then the UI design of three screens, one session for each
+# screen, two at a time, and the UI gate. It needs a design input. The realms the spec names, one of which has a
+# user interface, are written by runviewtest.Fanout into a realm store of the test's own.
+name: fanout
+version: 0.1.0
+graph: graph.yaml
+design_input: true
