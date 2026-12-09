@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="a/page.css">
 <script src="a/layout.js"></script>
 <script src="a/pick.js"></script>
+<script src="a/watch.js"></script>
 <script src="a/page.js"></script>
 </head>
 <body>
@@ -17,9 +18,9 @@
   <img class="mark" data-logo="light" src="a/logo/ouroboric-icon.svg" alt="" width="48" height="48">
   <img class="mark" data-logo="dark" src="a/logo/ouroboric-icon-dark.svg" alt="" width="48" height="48">
   <h1 class="title">Graph editor</h1>
-  <button type="button" id="packs-toggle" aria-pressed="false" aria-controls="packs">Packs</button>
+  <button type="button" id="packs-toggle" aria-pressed="false" aria-controls="packs">Packs and runs</button>
   <p class="open"><span class="id" id="pack-name"></span> <span class="version" id="pack-version"></span></p>
-  <label class="caption" for="realm">Realm preview</label>
+  <label class="caption" id="realm-label" for="realm">Realm preview</label>
   <select id="realm" aria-describedby="realm-help"><option value="">None</option></select>
   <button type="button" id="file-toggle" aria-pressed="false" aria-controls="file">File</button>
   <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
@@ -31,12 +32,28 @@
 </header>
 <p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p>
 <div id="realm-notice" role="status" aria-label="Realm preview"></div>
+<section id="run-top" aria-label="The run" hidden>
+  <div class="run-head">
+    <p class="run-line" id="run-line"></p>
+    <button type="button" id="run-leave">Leave the run</button>
+  </div>
+  <p class="run-line" id="run-stage"></p>
+  <p class="caption" id="run-why" hidden></p>
+  <p class="problem" id="run-problem" hidden></p>
+</section>
+<div id="run-notice" role="status" aria-label="The pack of the run"></div>
 <div class="work">
-  <nav id="packs" aria-label="Graph packs" hidden>
+  <nav id="packs" aria-label="Graph packs and runs" hidden>
     <h2>Graph packs</h2>
     <p class="path" id="graphs-dir"></p>
     <p class="problem" id="store-error" hidden></p>
     <ul id="pack-list"></ul>
+    <div class="runs" id="runs" hidden>
+      <h2>Runs</h2>
+      <p class="path" id="runs-dir"></p>
+      <p class="problem" id="runs-error" hidden></p>
+      <ul id="run-list"></ul>
+    </div>
   </nav>
   <main>
     <div class="map-tools" id="map-tools" role="group" aria-label="Controls of the map" hidden>
