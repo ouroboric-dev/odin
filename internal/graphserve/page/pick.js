@@ -7,6 +7,8 @@
 //   YggPick.about(box, found, view, realms)  ->  { look, name or word, note, says }, and holds or closes, as below
 //   YggPick.checksOf(loop, view, realms)  ->  { names, realm }
 //   YggPick.checksWords(checks), YggPick.attemptsWords(loop), YggPick.given(node, key)
+//   YggPick.arrowLook(arrow)              ->  "line", "line back" or "line implied": the look of an arrow of the layout
+//   YggPick.arrowWords(arrow, index)      ->  the words on an arrow of the layout
 //   YggPick.head(found, store)            ->  { id, kind, lines, about }
 //   YggPick.rows(found, view, store)      ->  the rows of the fields, each a row as below
 //   YggPick.realmNotice(view, store)      ->  null, or { realm, loops, words }, as below
@@ -43,7 +45,9 @@
 // page draws the rows as they are. A row:
 //
 //   key      the key as the file writes it; "" for a row that is an entry or a note, not a key
-//   value    what the row shows as its value: for a key, the value as JSON
+//   value    what the file or factory.yaml holds: for a key, the value as JSON; "" for a row that has a note
+//   note     the page's own words in the place of a value, where the file holds none to show; else "". A row has
+//            a value or a note, never both. The page draws a value in the mono font and a note in the interface's
 //   about    the sentence that explains the row, from the words of the store (store.about); "" when it has none
 //   implied  true for a key the contract gives and the file does not write
 //   rows     the rows under this one
@@ -53,14 +57,16 @@
 //   label    what the page calls the prompt that the row opens, over its text; else empty
 //
 // - role has under it what factory.yaml gives the role (the store's roles): agent, model, then reasoning, images and
-//   inactivity where they are set. A role the store lacks has one row whose value says so.
+//   inactivity where they are set. A role with an empty model, as a scripted role has, has the note "no model" for
+//   it. A role the store lacks has one row whose note says so.
 // - input has under it a row for each entry. An entry that names a node picks it, and about says the node's output,
 //   which for a fanout is what it assembles, with the sentence of that contract. An entry that is a built-in source
 //   has the source's sentence.
 // - output has the sentence of its contract, and the key's own when the store has none for the contract.
 // - prompt opens the prompt of what is picked, by its key. A loop with realm: leaf and no prompt of its own has a row
-//   for it among the keys the contract gives: it opens the implementer prompt of the realm the view was checked
-//   with, the one picked in the realm preview, and with no such realm it opens nothing and its value says why.
+//   for it among the keys the contract gives. The file holds no prompt for it, so the row has a note and no value:
+//   it opens the implementer prompt of the realm the view was checked with, the one picked in the realm preview,
+//   and with no such realm it opens nothing and its note says why.
 // - A store with no words, and no store, give the same rows with every about empty.
 //
 // The realm preview
@@ -70,7 +76,7 @@
 // realm changes in this graph. loops is each loop of the view with realm: leaf, at any depth and in the view's order,
 // as { id, checks, says, words }: checks are the names the store's realm of that name gives, in order (none for a realm
 // the store lacks), says is the name of the loop's button for a screen reader, and words is the number of the checks
-// and their names, or "no checks". realmWords is what the page says beside the picker: line says what the preview is
+// and their names, or "no checks". realmWords is what the page says of the picker, under it: line says what the preview is
 // for, and empty says why the picker holds no realm, or is "" when it holds one (and with no store).
 //
 // The legend
@@ -85,6 +91,16 @@
 // "" with no words; the sentences of the lines and of the mark are the page's. A test asks that every look and every
 // kind of arrow has an entry, and that every kind of the store is reachable. The look "closed" is the box of a
 // closed frame: its sentence is the page's.
+//
+// The arrows
+//
+// arrowLook is the look the page draws an arrow of the layout with: "line implied" for one the contract implies and
+// no line of the file writes, "line back" for a way back (back_to, reruns), "line" for every other. arrowWords is
+// what the arrow says: its kind in words, with " (implied)" after it for an implied one, and on the arrow from a
+// loop's reviewers back to its implementer the attempts of the loop, which the index gives (index is what
+// YggPick.index gave for the view). The page decides neither: it draws what these give, and the legend has an entry
+// for every look arrowLook gives. One more look of a line is one more case here and one more entry of the legend,
+// and the test of the legend fails until both are there.
 //
 // Two levels
 //
@@ -210,6 +226,25 @@
     return typeof attempts === "number" ? "up to " + counted(attempts, "attempt") : "findings";
   }
 
+  // ---- The arrows: see the top of this file.
+
+  const WAYS_BACK = ["back_to", "reruns"];
+  const ARROW_WORDS = { back_to: "back to", reruns: "reruns", reviews: "reviews", over: "over", deviation_from: "deviation from" };
+
+  // arrowLook is the look of an arrow of the layout: a way back is dashed, an implied arrow dotted.
+  function arrowLook(arrow) {
+    if (arrow.implied) return "line implied";
+    return WAYS_BACK.includes(arrow.kind) ? "line back" : "line";
+  }
+
+  // arrowWords says an arrow in words a person reads: its kind, the attempts of a loop on the arrow from its
+  // reviewers back to its implementer, and that the contract implies it when no line of the file gives it. found is
+  // the index of the view: the arrow of the findings ends at the loop's implementer, which picks the loop.
+  function arrowWords(arrow, found) {
+    if (arrow.kind === "findings") return attemptsWords(found.get(arrow.to).node);
+    return (ARROW_WORDS[arrow.kind] || arrow.kind) + (arrow.implied ? " (implied)" : "");
+  }
+
   // checksOf says what a loop's checks are: { names, realm }. A loop that names its checks has those. A loop with
   // realm: leaf has the checks of the realm the view was checked with, the one picked in the realm preview, and
   // realm then names it; with no such realm, names is null: the checks come from the leaf's realm, and no one
@@ -314,7 +349,14 @@
 
   // row is a row that shows a value and does nothing: the rows that do more start from it.
   function row(key, value, about, implied) {
-    return { key: key, value: value, about: about, implied: implied, rows: [], opens: null, picks: "", says: "", label: "" };
+    return { key: key, value: value, note: "", about: about, implied: implied, rows: [], opens: null, picks: "", says: "", label: "" };
+  }
+
+  // noted is a row that has no value of the file to show, and the page's own words in its place.
+  function noted(key, note, about, implied) {
+    const made = row(key, "", about, implied);
+    made.note = note;
+    return made;
   }
 
   // head is the first line of the fields: what is picked, its kind and its lines, with the kind's sentence.
@@ -328,13 +370,16 @@
     };
   }
 
-  // roleRows are the rows under role: what factory.yaml gives the role, or one row that says it gives none.
+  // roleRows are the rows under role: what factory.yaml gives the role, or one row whose note says it gives none.
+  // A role with an empty model, as a scripted role has, says so in a note: a key with nothing after it says nothing.
   function roleRows(name, store) {
-    if (!store) return [row("", "The roles of factory.yaml could not be listed.", "", false)];
+    if (!store) return [noted("", "The roles of factory.yaml could not be listed.", "", false)];
     const role = (store.roles || []).find((r) => r.name === name);
-    if (!role) return [row("", "factory.yaml defines no role named " + name + ".", "", false)];
+    if (!role) return [noted("", "factory.yaml defines no role named " + name + ".", "", false)];
     const settings = ["reasoning", "images", "inactivity"].filter((key) => role[key] !== undefined);
-    return ["agent", "model"].concat(settings).map((key) => row(key, String(role[key]), "", false));
+    return ["agent", "model"].concat(settings).map((key) => {
+      return key === "model" && role.model === "" ? noted(key, "no model", "", false) : row(key, String(role[key]), "", false);
+    });
   }
 
   // inputRows are the rows under input, one for each entry: a node, which the row picks, a built-in source, or a
@@ -372,12 +417,13 @@
   }
 
   // leafPrompt is the row for the prompt of a loop with realm: leaf, which the file does not write: the realm of
-  // each task's leaf gives it. realm is the realm the view was checked with, or "".
+  // each task's leaf gives it. realm is the realm the view was checked with, or "". The file holds no value for it:
+  // what the row says is the page's, a note.
   function leafPrompt(found, realm, store) {
-    const made = row("prompt", "from the leaf's realm. Pick a realm in the realm preview to open its prompt.", sentence(store, "fields", "realm"), true);
+    const made = noted("prompt", "from the leaf's realm. Pick a realm in the realm preview to open its prompt.", sentence(store, "fields", "realm"), true);
     if (!realm) return made;
     made.label = "implementer prompt of the realm " + realm;
-    made.value = "the " + made.label + ", picked in the realm preview";
+    made.note = "the " + made.label + ", picked in the realm preview";
     made.says = "Open the " + made.label;
     made.opens = { node: found.key, realm: realm };
     return made;
@@ -486,6 +532,8 @@
     checksOf: checksOf,
     checksWords: checksWords,
     attemptsWords: attemptsWords,
+    arrowLook: arrowLook,
+    arrowWords: arrowWords,
     given: given,
     head: head,
     rows: rows,

@@ -6,14 +6,19 @@
 // The areas of the page, by id:
 //
 //   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack; #realm
-//                 is the realm preview, with #realm-line beside it, and #realm-empty when it holds no realm; #file-toggle opens and closes the file; #legend-toggle opens and closes the legend; #mode sets light, dark or system
-//   #realm-notice what a picked realm changes, under the top bar: showNotice(view) fills it, and it is empty with no realm
+//                 is the realm preview; #file-toggle opens and closes the file; #legend-toggle opens and closes the
+//                 legend; #mode sets light, dark or system
+//   #realm-help   what the realm preview is for, in a row of its own under the top bar, so that the bar keeps its
+//                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
+//                 It is the picker's description (aria-describedby)
+//   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
 //   #packs        the list of the store's packs, one button for each in #pack-list
 //   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
 //                 before them, in #levels, #level-overview and #level-details close and open every top-level frame
 //   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
-//                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it
+//                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it. While
+//                 it is open the map has its room at the left (setLegend), and what is under it is out of view (mapView)
 //   #fields       the fields of what is picked: pick(id) fills it with the rows YggPick.rows gives
 //   #verdict      the two parts of the verdict, or the error of a pack that gives no view
 //   #file         the side panel, with two texts of which it shows one: #show-graph and #show-prompt choose
@@ -169,11 +174,30 @@ function savedLegend() {
   }
 }
 
+// mapView is the part of the map's area a person sees, on the screen: { left, top, right, bottom }. The open legend
+// lies over the area's left side and may be as high as the area, so all of the area to the left of the legend's right
+// edge counts as out of view, whatever the legend's height. What asks whether a box is seen, how far to scroll to
+// one, and how much room the map has, asks this and does not measure #map.
+function mapView() {
+  var area = byId('map'), b = area.getBoundingClientRect(), legend = byId('legend');
+  var covered = legend.hidden ? b.left : legend.getBoundingClientRect().right; // 0 for a legend the stylesheet hides
+  return { left: Math.max(b.left, covered), top: b.top, right: b.left + area.clientWidth, bottom: b.top + area.clientHeight };
+}
+
 // setLegend opens or closes the legend, and its toggle says which. With keep, the page keeps the choice as it keeps
 // the mode.
+//
+// The page says on <main> that the legend is open, and page.css then gives the map the legend's room at its left:
+// the map at its start is clear of the legend, and it scrolls under it. So a legend that opens moves the map aside by
+// that room. One that closes gives the room back, and the map is scrolled back by as much, as far as it goes, so
+// that what a person looks at stays where it is.
 function setLegend(open, keep) {
+  var area = byId('map'), left = area.scrollLeft, was = mapView().left;
   byId('legend').hidden = !open;
   byId('legend-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) mainArea().dataset.legend = 'open';
+  else delete mainArea().dataset.legend;
+  if (!open) area.scrollLeft = left - (was - mapView().left);
   if (!keep) return;
   try {
     if (open) localStorage.setItem(LEGEND_KEY, 'open');
@@ -254,7 +278,7 @@ function showRealms() {
     picker.append(option);
   });
   var words = YggPick.realmWords(state.store);
-  // A picker with no realm says why instead of what it is for: the bar has room for three lines.
+  // A picker with no realm says why instead of what it is for, in the same place: the row under the top bar.
   byId('realm-line').textContent = words.empty ? '' : words.line;
   byId('realm-empty').textContent = words.empty;
 }
@@ -414,8 +438,6 @@ function showVerdict(verdict) {
 // length for: it cuts what is too long for its room, and puts each label where it sits on no box and no other label.
 
 var FRAMES = ['foreach', 'fanout', 'loop'];
-var WAYS_BACK = ['back_to', 'reruns'];
-var ARROW_WORDS = { back_to: 'back to', reruns: 'reruns', reviews: 'reviews', over: 'over', deviation_from: 'deviation from' };
 var NOTHING_TO_DRAW = 'There is nothing to draw: the graph has no node of a kind the map knows.';
 
 // Sizes, in the layout's units. layout.js gives a plain box 176 by 48, a gate 28 by 28, 32 between two boxes of a
@@ -630,18 +652,20 @@ function arrowHead() {
   return defs;
 }
 
-// arrowWords says an arrow in words a person reads: its kind, the attempts of a loop on the arrow from its reviewers
-// back to its implementer, and that the contract implies it when no line of the file gives it.
-function arrowWords(arrow) {
-  if (arrow.kind === 'findings') return YggPick.attemptsWords(state.index.get(arrow.to).node);
-  return (ARROW_WORDS[arrow.kind] || arrow.kind) + (arrow.implied ? ' (implied)' : '');
+// lineOf draws the line of a look of an arrow, "line", "line back" or "line implied": a <polyline> with the classes
+// page.css draws that look with, arrow, arrow back or arrow implied. The map's arrows and the legend's samples are
+// both drawn with it.
+function lineOf(look) {
+  return draw('polyline', look.replace('line', 'arrow'));
 }
 
-// drawArrow draws an arrow through its points: a way back is dashed, an implied one dotted. Its words go on a
-// ground of their own, in the layer over the boxes, where placeLabels puts them.
+// drawArrow draws an arrow through its points, with the look and the words pick.js gives it: a way back is dashed,
+// an implied one dotted. The page decides neither, so the test of the legend holds what the map draws. The words go
+// on a ground of their own, in the layer over the boxes, where placeLabels puts them.
 function drawArrow(map, arrow, arrows, labels) {
-  var path = draw('polyline', 'arrow' + (arrow.implied ? ' implied' : WAYS_BACK.includes(arrow.kind) ? ' back' : ''));
-  var label = draw('g'), ground = draw('rect', 'ground'), words = line(map, 'text', 'note', arrowWords(arrow), Infinity);
+  var path = lineOf(YggPick.arrowLook(arrow));
+  var label = draw('g'), ground = draw('rect', 'ground');
+  var words = line(map, 'text', 'note', YggPick.arrowWords(arrow, state.index), Infinity);
   path.setAttribute('points', arrow.points.map(function (p) { return p.x + ',' + p.y; }).join(' '));
   path.setAttribute('marker-end', 'url(#arrow-head)');
   arrows.append(path);
@@ -669,7 +693,7 @@ function sampleOf(look) {
   svg.setAttribute('viewBox', '0 0 ' + SAMPLE_W + ' ' + SAMPLE_H);
   svg.setAttribute('aria-hidden', 'true');
   if (look.indexOf('line') === 0) {
-    var path = draw('polyline', look.replace('line', 'arrow')), head = draw('path', 'head');
+    var path = lineOf(look), head = draw('path', 'head');
     var end = SAMPLE_W - 2, mid = SAMPLE_H / 2;
     path.setAttribute('points', [2, mid, end - HEAD, mid].join(','));
     head.setAttribute('d', 'M' + (end - HEAD) + ',' + (mid - 3.5) + ' L' + end + ',' + mid + ' L' + (end - HEAD) + ',' + (mid + 3.5) + ' Z');
@@ -840,10 +864,10 @@ function fitMap(map) {
 
 // ---- The scale
 
-// fitScale is the scale at which the whole map is in its area, and never more than 1.
+// fitScale is the scale at which the whole map is in the part of its area that is seen, and never more than 1.
 function fitScale(map) {
-  var area = byId('map');
-  var w = Math.max(area.clientWidth - 2 * MAP_PAD, 1), h = Math.max(area.clientHeight - 2 * MAP_PAD, 1);
+  var v = mapView();
+  var w = Math.max(v.right - v.left - 2 * MAP_PAD, 1), h = Math.max(v.bottom - v.top - 2 * MAP_PAD, 1);
   return Math.min(1, w / map.bounds.w, h / map.bounds.h);
 }
 
@@ -861,11 +885,11 @@ function setScale(map, scale) {
 function zoomBy(factor) {
   var map = state.map, area = byId('map');
   if (!map) return;
-  var was = map.scale, next = was * factor;
+  var was = map.scale, next = was * factor, v = mapView(), half = (v.right - v.left) / 2; // of what is seen
   if ((was < 1 && next > 1) || (was > 1 && next < 1)) next = 1;
-  var cx = (area.scrollLeft + area.clientWidth / 2) / was, cy = (area.scrollTop + area.clientHeight / 2) / was;
+  var cx = (area.scrollLeft + half) / was, cy = (area.scrollTop + area.clientHeight / 2) / was;
   setScale(map, next);
-  area.scrollLeft = cx * map.scale - area.clientWidth / 2;
+  area.scrollLeft = cx * map.scale - half;
   area.scrollTop = cy * map.scale - area.clientHeight / 2;
 }
 
@@ -947,11 +971,13 @@ function drawMap(view, pack) {
 // pick.js says what the fields hold: YggPick.head gives their first line, and YggPick.rows a row for each key, with
 // its sentence, the rows under it and what its button does. This file draws the rows and holds no word of a key.
 
-// drawValue draws the value of a row: text, or a button for a row that opens a prompt or picks a node. The row gives
-// the button's name for a screen reader.
+// drawValue draws what a row shows: its value, which is the file's and is drawn in the mono font, or its note, which
+// is the page's own words and is drawn as a remark in the interface font (spec §3.7). Either is text, or a button for
+// a row that opens a prompt or picks a node. The row gives the button's name for a screen reader.
 function drawValue(row) {
-  if (!row.opens && !row.picks) return make('span', 'value', row.value);
-  var button = make('button', 'value', row.value);
+  var words = row.note || row.value;
+  if (!row.opens && !row.picks) return make('span', row.note ? 'remark caption' : 'value', words);
+  var button = make('button', row.note ? 'remark' : 'value', words);
   button.type = 'button';
   button.setAttribute('aria-label', row.says);
   button.addEventListener('click', function () {
@@ -961,12 +987,13 @@ function drawValue(row) {
   return button;
 }
 
-// drawRows draws rows as a list: for each its key, its value, under them its sentence, and under that its own rows.
+// drawRows draws rows as a list: for each its key, its value or its note, under them its sentence, and under that its
+// own rows.
 function drawRows(rows) {
   var list = make('ul', 'rows');
   rows.forEach(function (row) {
     var item = make('li', 'row'), said = make('div', 'said');
-    if (row.value !== '') said.append(drawValue(row));
+    if (row.value !== '' || row.note !== '') said.append(drawValue(row));
     if (row.about) said.append(make('p', 'caption', row.about));
     if (row.rows.length > 0) said.append(drawRows(row.rows));
     item.append(make('span', 'key caption', row.key), said);
@@ -1016,18 +1043,20 @@ function mark(id) {
   return found;
 }
 
-// seen says whether any of an element is in the area that scrolls it.
-function seen(el, area) {
-  var a = el.getBoundingClientRect(), b = area.getBoundingClientRect();
-  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+// seen says whether any of a box of the map is in the part of the map's area that is seen: a box that is all under
+// the open legend is not.
+function seen(el) {
+  var a = el.getBoundingClientRect(), v = mapView();
+  return a.left < v.right && v.left < a.right && a.top < v.bottom && v.top < a.bottom;
 }
 
-// bring scrolls an area just far enough to show all of an element, with room around it for its outline. Of an
-// element larger than the area it shows the top left. Nothing glides: the area moves at once.
-function bring(el, area, room) {
-  var a = el.getBoundingClientRect(), b = area.getBoundingClientRect();
-  var left = a.left - room - b.left, right = a.right + room - (b.left + area.clientWidth);
-  var top = a.top - room - b.top, bottom = a.bottom + room - (b.top + area.clientHeight);
+// bring scrolls the map just far enough to show all of a box in the part of its area that is seen, with room around
+// the box for its outline: clear of the open legend. Of a box larger than that part it shows the top left. Nothing
+// glides: the map moves at once.
+function bring(el, room) {
+  var a = el.getBoundingClientRect(), v = mapView(), area = byId('map');
+  var left = a.left - room - v.left, right = a.right + room - v.right;
+  var top = a.top - room - v.top, bottom = a.bottom + room - v.bottom;
   if (left < 0) area.scrollLeft += left;
   else if (right > 0) area.scrollLeft += Math.min(right, left);
   if (top < 0) area.scrollTop += top;
@@ -1040,7 +1069,7 @@ function bring(el, area, room) {
 function reveal() {
   var first = byId('lines').querySelector('.picked'), box = state.map && state.map.boxes.get(state.picked);
   if (first && !byId('file').hidden && !byId('graph-text').hidden) first.scrollIntoView({ block: 'center' });
-  if (box && !seen(box, byId('map'))) bring(box, byId('map'), FOCUS_ROOM);
+  if (box && !seen(box)) bring(box, FOCUS_ROOM);
 }
 
 // pick shows the fields of a node or a reviewer in #fields, outlines its box, and marks its lines in the file. An
@@ -1061,7 +1090,7 @@ function pickFrom(id) {
   var box = state.map && state.map.boxes.get(state.picked);
   if (!box) return;
   box.focus({ preventScroll: true });
-  bring(box, byId('map'), FOCUS_ROOM);
+  bring(box, FOCUS_ROOM);
 }
 
 // ---- Two levels (spec §3.6): a top-level frame is open or closed
@@ -1093,11 +1122,12 @@ function edgeOf(id) {
 
 // roomFor gives the map's area the room to scroll as far as left. A map that a closed frame made shorter may end
 // before that: then an empty drawing of no height goes under the map, as wide as the area must be. The next drawing
-// of the map takes it away, and so does a change of the scale (setScale).
+// of the map takes it away, and so does a change of the scale (setScale). The area has the open legend's room at its
+// left already, so the drawing is as wide as the part that is seen asks.
 function roomFor(left) {
-  var area = byId('map'), room = draw('svg', 'room');
+  var area = byId('map'), room = draw('svg', 'room'), v = mapView();
   if (left <= area.scrollWidth - area.clientWidth) return;
-  room.setAttribute('width', Math.ceil(left) + area.clientWidth - MAP_PAD);
+  room.setAttribute('width', Math.ceil(left) + (v.right - v.left) - MAP_PAD);
   room.setAttribute('height', '0');
   room.setAttribute('aria-hidden', 'true');
   area.append(room);
@@ -1129,12 +1159,12 @@ function openFrame(id) {
 // the frame is picked in its place. The frame's box takes the focus, which the button had, and is brought into view
 // when no part of it is.
 function closeFrame(id) {
-  var picked = state.index.get(state.picked), area = byId('map');
+  var picked = state.index.get(state.picked);
   if (picked && picked.frame === id) mark(id);
   state.closed.add(id);
   redraw(id);
   var box = focusBox(id);
-  if (box && !seen(box, area)) bring(box, area, FOCUS_ROOM);
+  if (box && !seen(box)) bring(box, FOCUS_ROOM);
 }
 
 // showLevel closes every top-level frame, which is the overview, or opens every one, which is the details. The scale
@@ -1300,7 +1330,7 @@ function listen() {
   // button that closes a frame. A box the page itself gave the focus stays where it is.
   byId('map').addEventListener('focusin', function (event) {
     var box = event.target.closest('.node, .closer');
-    if (box && !placing && box.matches(':focus-visible')) bring(box, byId('map'), FOCUS_ROOM);
+    if (box && !placing && box.matches(':focus-visible')) bring(box, FOCUS_ROOM);
   });
   // A click on the ground of the map, and Escape in the map, the fields or the verdict, pick nothing.
   byId('map').addEventListener('click', function () { pick(''); });

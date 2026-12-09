@@ -7,9 +7,14 @@
 //
 // The rules
 //
-// - The looks the boxes of the views have are found by running YggLayout.layout and YggPick.about, and the looks of
-//   the arrows from the layout: an implied arrow is "line implied", a back_to or a reruns is "line back", every other
-//   is "line". There are boxes of the five looks of the map and arrows of the three.
+// - The looks the boxes of the views have are found by running YggLayout.layout and YggPick.about. There are boxes of
+//   the five looks of the map.
+// - The look of an arrow is what YggPick.arrowLook gives for it, asked for every arrow of every layout, with the
+//   frames open and closed. The page draws an arrow with that look and with no decision of its own (page_test.go
+//   holds that), so a look of a line that the map gains is a look the legend must have. A look of an arrow is "line",
+//   or "line" and more after a space. There are arrows of the three looks the map has.
+// - Every arrow has words, YggPick.arrowWords(arrow, index): a text that is not empty. The words of an implied arrow
+//   end with "(implied)", as the legend's sentence of the implied arrow says, and the words of no other arrow do.
 // - Every view is laid out again with its top-level frames closed (the nodes of its first list of kind loop, foreach
 //   or fanout). The box of a closed frame has the look of the frame with "closed" in place of "frame", so a closed
 //   foreach is dashed as an open one is: "closed" is one more look of the map, and the legend has its entry. The
@@ -43,8 +48,33 @@ vm.runInThisContext(fs.readFileSync(pickPath, "utf8"));
 const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
 const storeBefore = JSON.stringify(store);
 
-const BACK = ["back_to", "reruns"];
+const pick = globalThis.YggPick;
+if (!pick || typeof pick.arrowLook !== "function" || typeof pick.arrowWords !== "function") {
+  console.log("pick.js sets no YggPick.arrowLook and YggPick.arrowWords: the look and the words of an arrow are decided there, so that this checker asks for them");
+  process.exit(1);
+}
+
 const boxLooks = new Set(), arrowLooks = new Set(), kinds = new Set(), closedOf = new Set();
+
+// arrowsOf asks pick.js for the look and the words of every arrow of a layout.
+function arrowsOf(plan, found) {
+  for (const arrow of plan.arrows) {
+    const said = "the arrow " + arrow.kind + " from " + arrow.from + " to " + arrow.to;
+    let look, words;
+    try {
+      look = pick.arrowLook(arrow);
+      words = pick.arrowWords(arrow, found);
+    } catch (e) {
+      fail("YggPick.arrowLook or YggPick.arrowWords throws on " + said + ": " + e);
+      continue;
+    }
+    if (typeof look !== "string" || (look !== "line" && !look.startsWith("line "))) fail(said + " has the look " + JSON.stringify(look) + ", want line, or line and more after a space");
+    else arrowLooks.add(look);
+    if (typeof words !== "string" || words === "") fail(said + " has the words " + JSON.stringify(words) + ", want a text");
+    else if (words.endsWith("(implied)") !== (arrow.implied === true)) fail(said + (arrow.implied ? ", which is implied, does not say so: " : ", which is not implied, says that it is: ") + JSON.stringify(words));
+  }
+}
+
 for (const path of viewPaths) {
   const view = JSON.parse(fs.readFileSync(path, "utf8"));
   const plan = globalThis.YggLayout.layout(view);
@@ -54,11 +84,11 @@ for (const path of viewPaths) {
     const what = globalThis.YggPick.about(box, found.get(box.id), view, store.realms);
     boxLooks.add(what.look);
   }
-  for (const arrow of plan.arrows) {
-    arrowLooks.add(arrow.implied ? "line implied" : BACK.includes(arrow.kind) ? "line back" : "line");
-  }
+  arrowsOf(plan, found);
   const frames = view.nodes.filter((node) => ["loop", "foreach", "fanout"].includes(node.kind)).map((node) => node.id);
-  for (const box of globalThis.YggLayout.layout(view, frames).boxes) {
+  const closed = globalThis.YggLayout.layout(view, frames);
+  arrowsOf(closed, found);
+  for (const box of closed.boxes) {
     const what = globalThis.YggPick.about(box, found.get(box.id), view, store.realms);
     if (!frames.includes(box.id) || box.parent !== "") {
       boxLooks.add(what.look);

@@ -67,7 +67,8 @@
 html, body { height: 100%; }
 body {
   display: grid;
-  grid-template-rows: 72px auto minmax(0, 1fr); /* the top bar, the realm notice (no height when empty), the work */
+  /* the top bar, the line of the realm preview, the realm notice (no height when empty), the work */
+  grid-template-rows: 72px auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr); /* the window's width, whatever the map's: the map scrolls in #map */
   margin: 0;
   background: var(--bg);
@@ -98,7 +99,16 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 }
 #verdict:focus-visible { outline-offset: -2px; }
 
-/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the legend's toggle, the mode. */
+/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the
+   legend's toggle, the mode. One row, and nothing in it wraps.
+
+   The name of the open pack has its room first. Its room starts from its own width (auto), and it takes what the bar
+   has to spare, so the controls after it sit at the right. In a window too narrow for all of the row the title gives
+   way before the name does, and the name only when the title is gone. A flex row has no such order: each thing gives
+   way by its share. So the title's share is a million times the name's, which leaves the name less than a part of a
+   pixel to give, and a name that gave any would be drawn cut, with an ellipsis. A thing of the bar that takes much
+   room, as a sentence does, has no place in this row: see .realm-help. page_test.go holds this
+   (TestPageBarKeepsThePackName). */
 
 .bar {
   display: flex;
@@ -110,7 +120,8 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   white-space: nowrap;
 }
 .mark { flex: none; width: 48px; height: 48px; }
-.open { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar .version { color: var(--muted); --on: var(--bg); }
 .caption {
   color: var(--muted);
@@ -129,12 +140,17 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 :root[data-theme="light"] [data-logo="light"], :root[data-theme="dark"] [data-logo="dark"] { display: block; }
 :root[data-theme="light"] [data-logo="dark"], :root[data-theme="dark"] [data-logo="light"] { display: none; }
 
-/* The line beside the realm preview says what it is for, in the caption style, at most three lines of it. */
-.realm-help { flex: 0 1 44ch; min-width: 0; max-height: calc(3 * var(--size-caption) * var(--leading-caption)); overflow: hidden; white-space: normal; }
+/* The line of the realm preview says what the picker is for, in the caption style: it is the picker's description
+   (aria-describedby). It has a row of its own under the top bar, so that the bar keeps its room for the name of the
+   open pack, and nothing cuts it: in a window too narrow for it, it goes on a second line. It is as wide as its words
+   and ends where the bar ends, at the right, which puts it under the picker. The sentence of a picker with no realm
+   shows in the same place. */
+.realm-help { grid-row: 2; justify-self: end; max-width: 100%; padding: 0 12px 8px; }
 
-/* The notice of the realm picked: under the top bar, said when it changes (role="status"), and with no words the area
-   stays, with no height and no line, as #verdict does. A loop is a button with its id, and its checks as text. */
-#realm-notice { grid-row: 2; padding: 8px 16px; border-top: 1px solid var(--border); max-height: 25vh; overflow: auto; }
+/* The notice of the realm picked: under the line of the realm preview, said when it changes (role="status"), and with
+   no words the area stays, with no height and no line, as #verdict does. A loop is a button with its id, and its
+   checks as text. */
+#realm-notice { grid-row: 3; padding: 8px 16px; border-top: 1px solid var(--border); max-height: 25vh; overflow: auto; }
 #realm-notice:empty { padding: 0; border: 0; }
 #realm-notice ul { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 0; padding: 0; list-style: none; }
 #realm-notice li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -180,7 +196,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
    (224 px): in a window too short for the three, the column scrolls. */
 
 .work {
-  grid-row: 3;
+  grid-row: 4;
   display: flex;
   min-height: 0;
   border-top: 1px solid var(--border);
@@ -293,7 +309,10 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
    one scrolls. A prompt is prose: its lines wrap, each still under its one number.
 
    The button of a long path is cut; the path is whole over the text. The outline of the focus goes around a button
-   here, not inside it as on the rest of the panel: the button of the text that shows is --text all over. */
+   here, not inside it as on the rest of the panel: the button of the text that shows is --text all over.
+
+   A text is a thing of the panel's grid, and its least width is 0: left to itself the grid would grow to the longest
+   line of the file, past the panel and the window, and the page would scroll sideways. */
 
 #file {
   display: grid;
@@ -309,7 +328,7 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 .texts { display: flex; gap: 4px; min-width: 0; padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .texts button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #file .texts button:focus-visible { outline-offset: 2px; }
-.text { display: flex; flex-direction: column; min-height: 0; }
+.text { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #file .path {
   padding: 8px 16px;
   border-bottom: 1px solid var(--border);
@@ -361,7 +380,12 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
    column, set in from it behind a line of --border, which is decoration: the place tells that they belong to the key.
 
    A value that does something is a button with the edge of a control: the prompt, which opens in the side panel, and
-   an entry of an input that is a node, which picks it. Its words are the value's, so it reads as one. */
+   an entry of an input that is a node, which picks it. Its words are the value's, so it reads as one.
+
+   A note (.remark) is the page's own words where the file holds no value to show: that factory.yaml defines no such
+   role, that a role has no model, where the prompt of a loop with realm: leaf comes from. The mono font is for what
+   the file holds (spec §3.7), so a note is in the interface font, in the caption style. A note that is a button, the
+   one that opens a realm's prompt, keeps the edge and the colour of a control. */
 
 #fields h2 { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
 #fields h2 .caption { font-weight: var(--weight-ui); }
@@ -396,6 +420,8 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   cursor: pointer;
 }
 .row button:hover { border-color: var(--text); --on: var(--bg); }
+.remark { overflow-wrap: anywhere; }
+.row button.remark { font-family: var(--font-ui); font-size: var(--size-caption); line-height: var(--leading-caption); }
 .row button + .caption { margin-top: 4px; } /* room for the outline of the focus, 4 px around the button */
 
 /* The map (spec §3.6, design §5.2): one <svg> that page.js draws from the layout. What each kind looks like:
@@ -516,6 +542,12 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   color: var(--text);
   --on: var(--bg);
 }
+/* While the legend is open, which page.js says on <main>, the map has the legend's room at its left: the 8 px before
+   the legend, the legend's width as the rule above has it, and the map's own 16 px. So the map at its start is clear
+   of the legend, and it scrolls under it; page.js counts what is under the legend as out of view (mapView). With no
+   map the legend is not shown, and the line that says so keeps its place. page_test.go holds that this room has the
+   legend's width in it (TestPageLegendLeavesTheMapRoom). */
+main[data-legend="open"]:not([data-map="none"]) #map { padding-left: calc(min(320px, calc(100% - 32px)) + 24px); }
 #legend h2 { margin-bottom: 8px; }
 #legend dl { display: grid; gap: 12px; }
 #legend dt { display: flex; align-items: center; gap: 12px; font-weight: var(--weight-ui-strong); }

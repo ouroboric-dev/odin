@@ -13,16 +13,20 @@
 //   lines, and the sentence the store has for the kind.
 // - There is one row for each key the file writes, in the file's order, then one for each key the contract gives.
 //   A row has the key, the value as JSON, and the sentence the store has for the key.
+// - value is what the file or factory.yaml holds, and nothing else. What the page says of its own, where there is no
+//   such value to show, is the row's note. A row has a value or a note, and never both.
 // - Under role there is a row for the agent and one for the model that factory.yaml gives the role, then one each for
-//   reasoning, images and inactivity where the store's role has them. A role the store lacks has one row, which says
-//   so; with no store, the row says the roles could not be listed.
+//   reasoning, images and inactivity where the store's role has them. A role with an empty model has no value for
+//   it: the row's note says "no model". A role the store lacks has one row, whose note says so; with no store, the
+//   note says the roles could not be listed.
 // - Under input there is a row for each entry, in order. An entry that names a node (the view has a ref of the kind
 //   input for it) picks that node, and says the node's output, which for a fanout is what it assembles, with the
 //   contract's sentence. An entry that is a built-in source has the source's sentence.
 // - output has its contract's sentence, and the key's own sentence when the store has none for the contract.
 // - prompt opens the prompt of what is picked: it names the key, and nothing else. A loop with realm: leaf that
-//   writes no prompt has a row for it among the keys the contract gives: with the realm the view was checked with,
-//   it opens that realm's prompt; with none, it opens nothing and says to pick a realm in the realm preview.
+//   writes no prompt has a row for it among the keys the contract gives. The file holds no prompt for it, so the row
+//   has no value, and a note: with the realm the view was checked with, the note names the realm and the row opens
+//   that realm's prompt; with none, the row opens nothing and the note says to pick a realm in the realm preview.
 // - A row that opens or picks has a name for a screen reader, and no other row has one.
 // - With a store that has no words, and with no store, every sentence is empty, and the rows are the same rows.
 // - Neither function changes the view or the store.
@@ -85,14 +89,19 @@ function sentence(store, part, name) {
 // plain is a row with nothing but what every row has. A wanted text is a text, wanted whole, or { json: value },
 // the JSON of a value in any spacing, or { holds: words }, a text that holds the words: see same.
 function plain(key, value, about, implied) {
-  return { key: key, value: value, about: about, implied: implied, rows: [], opens: null, picks: "", says: "", label: "" };
+  return { key: key, value: value, note: "", about: about, implied: implied, rows: [], opens: null, picks: "", says: "", label: "" };
+}
+
+// noted is a row with no value, and the page's own words in its place.
+function noted(key, note, about, implied) {
+  return Object.assign(plain(key, "", about, implied), { note: note });
 }
 
 function wantRole(name, store) {
-  if (!store) return [plain("", "The roles of factory.yaml could not be listed.", "", false)];
+  if (!store) return [noted("", "The roles of factory.yaml could not be listed.", "", false)];
   const role = (store.roles || []).find((r) => r.name === name);
-  if (!role) return [plain("", "factory.yaml defines no role named " + name + ".", "", false)];
-  const rows = [plain("agent", role.agent, "", false), plain("model", role.model, "", false)];
+  if (!role) return [noted("", "factory.yaml defines no role named " + name + ".", "", false)];
+  const rows = [plain("agent", role.agent, "", false), role.model === "" ? noted("model", "no model", "", false) : plain("model", role.model, "", false)];
   if (role.reasoning !== undefined) rows.push(plain("reasoning", role.reasoning, "", false));
   if (role.images !== undefined) rows.push(plain("images", String(role.images), "", false));
   if (role.inactivity !== undefined) rows.push(plain("inactivity", role.inactivity, "", false));
@@ -136,7 +145,7 @@ function wantRows(pick, view, store, byId) {
   const rows = (node.fields || []).map((f) => row(f, false));
   if (node.kind === "loop" && fieldOf(node, "realm") === "leaf" && fieldOf(node, "prompt") === undefined) {
     const realm = view.verdict && view.verdict.realm ? view.verdict.realm : "";
-    const want = plain("prompt", { holds: realm || "realm preview" }, sentence(store, "fields", "realm"), true);
+    const want = noted("prompt", { holds: realm || "realm preview" }, sentence(store, "fields", "realm"), true);
     if (realm) {
       want.opens = { node: pick.key, realm: realm };
       want.says = { holds: realm };
@@ -177,8 +186,8 @@ function shown(want) {
   return "holds" in want ? "a text that holds " + JSON.stringify(want.holds) : "the JSON of " + JSON.stringify(want.json);
 }
 
-const TEXTS = ["key", "value", "about", "picks", "says", "label"];
-const ROW_KEYS = ["about", "implied", "key", "label", "opens", "picks", "rows", "says", "value"];
+const TEXTS = ["key", "value", "note", "about", "picks", "says", "label"];
+const ROW_KEYS = ["about", "implied", "key", "label", "note", "opens", "picks", "rows", "says", "value"];
 
 // compare checks the rows of one place against the wanted ones, and the rows under them.
 function compare(where, got, want) {
@@ -186,9 +195,9 @@ function compare(where, got, want) {
     fail(where + ": the rows are " + JSON.stringify(got) + ", want a list");
     return;
   }
-  const keys = (rows) => rows.map((r) => (r && typeof r.key === "string" ? r.key || JSON.stringify(r.value) : "?")).join(" ");
+  const keys = (rows) => rows.map((r) => (r && typeof r.key === "string" ? r.key || JSON.stringify(r.value || r.note) : "?")).join(" ");
   if (got.length !== want.length) {
-    fail(where + ": the rows are " + keys(got) + ", want " + want.map((w) => w.key || shown(w.value)).join(" "));
+    fail(where + ": the rows are " + keys(got) + ", want " + want.map((w) => w.key || shown(w.value || w.note)).join(" "));
     return;
   }
   want.forEach((w, i) => {
@@ -201,6 +210,7 @@ function compare(where, got, want) {
     for (const name of TEXTS) {
       if (!same(g[name], w[name])) fail(at + ": " + name + " is " + JSON.stringify(g[name]) + ", want " + shown(w[name]));
     }
+    if ((g.value === "") === (g.note === "")) fail(at + ": the row has the value " + JSON.stringify(g.value) + " and the note " + JSON.stringify(g.note) + ", want one of the two");
     if (g.implied !== w.implied) fail(at + ": implied is " + JSON.stringify(g.implied) + ", want " + w.implied);
     if (JSON.stringify(g.opens) !== JSON.stringify(w.opens)) fail(at + ": opens is " + JSON.stringify(g.opens) + ", want " + JSON.stringify(w.opens));
     compare(at, g.rows, w.rows);

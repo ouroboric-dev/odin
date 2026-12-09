@@ -352,15 +352,16 @@ func TestReviewerOfTheModelHasItsBox(t *testing.T) {
 }
 
 // rowsStore writes a store for the rows of a pick and gives its path: Gungnir's words whole (schema.About), so a
-// sentence the test expects cannot drift from the contract's, one realm, and two of the roles the software graph
-// names, one with all that factory.yaml may set and one with an agent and a model alone. The graph's other roles,
-// reviewer among them, are not defined.
+// sentence the test expects cannot drift from the contract's, one realm, and three of the roles the software graph
+// names: one with all that factory.yaml may set, one with an agent and a model alone, and one with an agent and no
+// model, as a scripted role has. The graph's other roles, reviewer among them, are not defined.
 func rowsStore(t *testing.T) string {
 	t.Helper()
 	store := schema.GraphStore{
 		GraphsDir: "/packs",
 		Packs:     []schema.GraphStorePack{{Name: "software", Version: "0.1.0", Dir: "/packs/software"}},
 		Roles: []schema.GraphStoreRole{
+			{Name: "designer", Agent: "scripted", Model: ""},
 			{Name: "implementer", Agent: "claude-code", Model: "sonnet"},
 			{Name: "planner", Agent: "opencode", Model: "a-model", Reasoning: "low", Images: true, Inactivity: "5m"},
 		},
@@ -381,9 +382,11 @@ func rowsStore(t *testing.T) string {
 	return path
 }
 
-// pickRow is a row of YggPick.rows, and pickHead what YggPick.head gives.
+// pickRow is a row of YggPick.rows, and pickHead what YggPick.head gives. Value is what the file or factory.yaml
+// holds; Note is the page's own words where there is no such value.
 type pickRow struct {
 	Key, Value, About string
+	Note              string
 	Implied           bool
 	Rows              []pickRow
 	Opens             *struct{ Node, Realm string }
@@ -520,9 +523,13 @@ func TestPickRows(t *testing.T) {
 			t.Fatalf("the rows are %v and, implied, %v; want a prompt the file does not write", written, implied)
 		}
 		prompt := row(t, got, "prompt")
-		if prompt.Opens != nil || prompt.Says != "" || !strings.Contains(prompt.Value, "leaf's realm") || !strings.Contains(prompt.Value, "realm preview") ||
+		if prompt.Opens != nil || prompt.Says != "" || !strings.Contains(prompt.Note, "leaf's realm") || !strings.Contains(prompt.Note, "realm preview") ||
 			prompt.About == "" || prompt.About != schema.AboutField("realm") {
 			t.Errorf("with no realm, prompt is %+v, want a row that opens nothing and says to pick a realm in the realm preview", prompt)
+		}
+		// The file holds no prompt for this loop: what the row says is the page's own words, a note, and no value.
+		if prompt.Value != "" {
+			t.Errorf("with no realm, prompt has the value %q, want none: the sentence is the page's, a note", prompt.Value)
 		}
 		role := row(t, got, "role")
 		if len(role.Rows) != 2 || role.Rows[0].Key+"="+role.Rows[0].Value != "agent=claude-code" || role.Rows[1].Key+"="+role.Rows[1].Value != "model=sonnet" {
@@ -540,10 +547,21 @@ func TestPickRows(t *testing.T) {
 
 		_, got = rows(t, "implement", "midgard-react")
 		prompt = row(t, got, "prompt")
-		if !prompt.Implied || prompt.Opens == nil || prompt.Opens.Node != "implement" || prompt.Opens.Realm != "midgard-react" ||
-			!strings.Contains(prompt.Value, "midgard-react") || !strings.HasPrefix(prompt.Says, "Open ") || !strings.Contains(prompt.Says, "midgard-react") ||
+		if !prompt.Implied || prompt.Opens == nil || prompt.Opens.Node != "implement" || prompt.Opens.Realm != "midgard-react" || prompt.Value != "" ||
+			!strings.Contains(prompt.Note, "midgard-react") || !strings.HasPrefix(prompt.Says, "Open ") || !strings.Contains(prompt.Says, "midgard-react") ||
 			!strings.Contains(prompt.Label, "midgard-react") {
 			t.Errorf("with the realm midgard-react, prompt is %+v, want a row that opens that realm's prompt", prompt)
+		}
+	})
+
+	t.Run("a role with no model: ui-screen", func(t *testing.T) {
+		_, got := rows(t, "ui-screen", "")
+		role := row(t, got, "role")
+		if len(role.Rows) != 2 || role.Rows[0].Key+"="+role.Rows[0].Value+role.Rows[0].Note != "agent=scripted" {
+			t.Fatalf("role has the rows %+v, want the agent and the model", role.Rows)
+		}
+		if model := role.Rows[1]; model.Key != "model" || model.Value != "" || model.Note != "no model" {
+			t.Errorf("the model of a role that has none is %+v, want the key model with no value and the note \"no model\"", model)
 		}
 	})
 
@@ -553,8 +571,8 @@ func TestPickRows(t *testing.T) {
 			t.Errorf("the head is %+v, want %+v", head, want)
 		}
 		role := row(t, got, "role")
-		if len(role.Rows) != 1 || role.Rows[0].Value != "factory.yaml defines no role named reviewer." {
-			t.Errorf("role has the rows %+v, want one that says factory.yaml defines no such role", role.Rows)
+		if len(role.Rows) != 1 || role.Rows[0].Note != "factory.yaml defines no role named reviewer." || role.Rows[0].Value != "" || role.Rows[0].Key != "" {
+			t.Errorf("role has the rows %+v, want one whose note says factory.yaml defines no such role, with no key and no value", role.Rows)
 		}
 		if r := row(t, got, "prompt"); r.Opens == nil || r.Opens.Node != "implement-quality" || r.Opens.Realm != "" || r.Label != "prompts/reviewer-quality.md" {
 			t.Errorf("prompt is %+v, want a row that opens the prompt of the session implement-quality", r)
@@ -595,7 +613,7 @@ func realmStoreFile(t *testing.T, realms []schema.GraphStoreRealm) string {
 	return path
 }
 
-// The realm preview says what it does (spec §3.6): a line beside the picker, a notice with the realm and the checks
+// The realm preview says what it does (spec §3.6): a line for the picker, a notice with the realm and the checks
 // of each loop with realm: leaf, and a sentence for a picker with no realm. pick.js gives the words and the choices;
 // testdata/pick/realm.js works them out again from the view and the store. It runs where node is installed.
 func TestRealmNotice(t *testing.T) {
@@ -647,8 +665,11 @@ console.log(JSON.stringify(YggPick.realmNotice(view, store)));`, layout, pick, h
 }
 
 // The legend has an entry for every look a box of the map can have and for every kind of arrow (spec §3.6, criterion
-// 15): testdata/pick/legend.js lays out every view, asks pick.js for the look of every box, and fails on a look that
-// YggPick.legend does not name. The sentence of a node kind is the store's, whole. It runs where node is installed.
+// 15): testdata/pick/legend.js lays out every view, asks pick.js for the look of every box (YggPick.about) and of
+// every arrow (YggPick.arrowLook), and fails on a look that YggPick.legend does not name. The page draws a box and an
+// arrow from those two and decides neither look itself (TestPageDrawsArrowsAsPickSays holds that for an arrow), so a
+// look the map gains is a look this test sees. The sentence of a node kind is the store's, whole. It runs where node
+// is installed.
 func TestLegendHoldsEveryLook(t *testing.T) {
 	node := nodeOrSkip(t)
 	layout, pick, store := pageScript(t, "layout.js"), pageScript(t, "pick.js"), rowsStore(t)

@@ -1002,6 +1002,40 @@ func TestPageFieldsAndTexts(t *testing.T) {
 	if body, ok := jsFunc(js, "pickFrom(id)"); !ok || !strings.Contains(body, "pick(id);") {
 		t.Error("page.js has no function pickFrom(id) that calls pick(id)")
 	}
+	// A note is the page's own words in the place of a value (spec §3.7 keeps the mono font for the file, ids and
+	// durations): the page draws it in the interface font, in the caption style. A button's words are in the mono
+	// font by the rule of a row's button, so the button of a note has a rule that gives it the interface font.
+	if !strings.Contains(js, "row.note") || !strings.Contains(js, "'remark caption'") {
+		t.Error("page.js does not draw the note of a row as a remark in the caption style")
+	}
+	var noteButton bool
+	for _, r := range mustCSS(t, "page.css", cssText(t, "page.css")) {
+		for _, d := range r.decls {
+			if !strings.Contains(r.sel, ".remark") || d.prop != "font-family" && d.prop != "font" {
+				continue
+			}
+			if d.value != "var(--font-ui)" {
+				t.Errorf("page.css: %s { %s: %s }: a note is drawn in the interface font", r, d.prop, d.value)
+			}
+			noteButton = noteButton || strings.Contains(r.sel, "button")
+		}
+	}
+	if !noteButton {
+		t.Error("page.css has no rule that gives the button of a note (button.remark) the interface font")
+	}
+	// A long line of the file scrolls inside its text. Each text is a thing of the side panel's grid, which would
+	// grow to its longest line and widen the page, were its least width not 0.
+	var textMin string
+	for _, r := range mustCSS(t, "page.css", cssText(t, "page.css")) {
+		for _, d := range r.decls {
+			if r.sel == ".text" && len(r.at) == 0 && d.prop == "min-width" {
+				textMin = d.value
+			}
+		}
+	}
+	if textMin != "0" {
+		t.Errorf("page.css: .text has the min-width %q, want 0: a long line of the file would widen the side panel past the window", textMin)
+	}
 
 	tags, err := scanHTML(page)
 	if err != nil {
@@ -1124,5 +1158,303 @@ func TestPageHoldsTheLegend(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// flexOf reads the flex of the rule with a selector: how much it grows, how much it gives way, and the room it
+// starts from. It reads the shorthand of three parts and the shorthand of one number, which is that number, 1 and 0%.
+func flexOf(rules []cssRule, sel string) (grow, shrink float64, basis string, ok bool) {
+	for _, r := range rules {
+		for _, d := range r.decls {
+			if r.sel != sel || len(r.at) != 0 || d.prop != "flex" {
+				continue
+			}
+			parts := strings.Fields(d.value)
+			switch len(parts) {
+			case 1:
+				if _, err := fmt.Sscanf(parts[0], "%g", &grow); err != nil {
+					return 0, 0, "", false
+				}
+				return grow, 1, "0%", true
+			case 3:
+				if _, err := fmt.Sscanf(parts[0]+" "+parts[1], "%g %g", &grow, &shrink); err != nil {
+					return 0, 0, "", false
+				}
+				return grow, shrink, parts[2], true
+			}
+			return 0, 0, "", false
+		}
+	}
+	return 0, 0, "", false
+}
+
+// The properties that cut a text to a room, or keep it from the next line.
+var cssCuts = []string{"height", "max-height", "overflow", "overflow-x", "overflow-y", "text-overflow", "line-clamp", "-webkit-line-clamp"}
+
+// barFaults says where the top bar could again leave the open pack's name no room, or cut the line of the realm
+// preview (spec §3.6). Both happened when the line was a thing of the bar's one row: it took 44 letters of the row,
+// and the name, the one thing of the row that gives way, had what was left of it. So the line is not in the bar: it
+// is the element after it, still the picker's description, and no rule cuts it. In the bar, the name's room is its
+// own width (a flex-basis of auto: with 0 it is given only what the others leave), and the page's title gives way
+// before the name does. A flex row has no order of giving way, only shares, and a name that gives a twentieth of a
+// pixel is drawn cut, with an ellipsis (seen at 960 px with a share of a thousand). So the title's share is at
+// least barOrder times the name's, and the title may go down to no width.
+func barFaults(page string, rules []cssRule) []string {
+	tags, err := scanHTML(page)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var faults []string
+	bar, line := strings.Index(page, "</header>"), strings.Index(page, `id="realm-help"`)
+	switch {
+	case bar < 0 || line < 0:
+		return []string{"page.html has no <header> that closes, or no #realm-help"}
+	case line < bar:
+		faults = append(faults, "#realm-help is in the top bar: there it takes the room of the open pack's name")
+	}
+	inside, _, _ := strings.Cut(page[line:], "</p>")
+	for _, id := range []string{"realm-line", "realm-empty"} {
+		if !strings.Contains(inside, `id="`+id+`"`) {
+			faults = append(faults, "#"+id+" is not in #realm-help: the line and the sentence of an empty picker show in one place")
+		}
+	}
+	for _, tag := range tags {
+		if tag.attrs["id"] == "realm" && tag.attrs["aria-describedby"] != "realm-help" {
+			faults = append(faults, "the realm picker is not described by #realm-help: the line is the picker's, wherever it is drawn")
+		}
+	}
+	for _, r := range rules {
+		if !strings.Contains(r.sel, "realm-help") {
+			continue
+		}
+		for _, d := range r.decls {
+			if slices.Contains(cssCuts, d.prop) || d.prop == "white-space" && d.value != "normal" {
+				faults = append(faults, fmt.Sprintf("page.css: %s { %s: %s } cuts the line of the realm preview", r, d.prop, d.value))
+			}
+		}
+	}
+	_, nameGives, nameRoom, okName := flexOf(rules, ".open")
+	_, titleGives, _, okTitle := flexOf(rules, ".title")
+	switch {
+	case !okName || !okTitle:
+		faults = append(faults, "page.css gives .open or .title no flex the check can read")
+	case nameRoom != "auto":
+		faults = append(faults, fmt.Sprintf("the room of .open starts from %s, want auto: the name of the open pack is given its own width first, not what the bar has left", nameRoom))
+	case titleGives < barOrder*nameGives:
+		faults = append(faults, fmt.Sprintf(".title gives way by %g and .open by %g, want %g times as much: the title gives way before the name of the open pack, which then loses no part of a pixel",
+			titleGives, nameGives, float64(barOrder)))
+	}
+	var titleLeast string
+	for _, r := range rules {
+		for _, d := range r.decls {
+			if r.sel == ".title" && len(r.at) == 0 && d.prop == "min-width" {
+				titleLeast = d.value
+			}
+		}
+	}
+	if titleLeast != "0" {
+		faults = append(faults, fmt.Sprintf(".title has the min-width %q, want 0: with its words as its least width it gives way to nothing", titleLeast))
+	}
+	return faults
+}
+
+// barOrder is how many times the title's share of what the bar lacks is the name's. A name of 400 px then gives
+// less than a sixty-fourth of a pixel, the least a browser lays out, while the title has any width left.
+const barOrder = 100000
+
+// The top bar has room for the name of the open pack, and the line of the realm preview is whole (spec §3.6).
+func TestPageBarKeepsThePackName(t *testing.T) {
+	for _, f := range barFaults(pageHTML(t), mustCSS(t, "page.css", cssText(t, "page.css"))) {
+		t.Error(f)
+	}
+	const page = `<header class="bar"><h1 class="title">Graph editor</h1><p class="open"></p><select id="realm" aria-describedby="realm-help"></select></header>
+<p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p>`
+	const css = ".title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; }\n.open { flex: 1 1 auto; min-width: 0; overflow: hidden; }\n.realm-help { grid-row: 2; padding: 0 12px 8px; }\n"
+	t.Run("accepts a line under the bar and a name with its own room", func(t *testing.T) {
+		expectFaults(t, barFaults(page, mustCSS(t, "the test", css)))
+	})
+	for name, c := range map[string]struct {
+		in, from, to string
+		want         []string
+	}{
+		"refuses the line in the bar": {"page", `</header>
+<p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p>`,
+			`<p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p></header>`,
+			[]string{"#realm-help is in the top bar"}},
+		"refuses a picker with no description": {"page", ` aria-describedby="realm-help"`, "", []string{"the realm picker is not described by #realm-help"}},
+		"refuses the empty sentence elsewhere": {"page", ` <span id="realm-empty"></span></p>`, `</p><p><span id="realm-empty"></span></p>`,
+			[]string{"#realm-empty is not in #realm-help"}},
+		"refuses a line cut to three lines": {"css", "grid-row: 2;", "max-height: 3em; overflow: hidden;",
+			[]string{"{ max-height: 3em } cuts the line", "{ overflow: hidden } cuts the line"}},
+		"refuses a line kept on one line": {"css", "grid-row: 2;", "white-space: nowrap;", []string{"{ white-space: nowrap } cuts the line"}},
+		"refuses a name given what is left": {"css", ".open { flex: 1 1 auto;", ".open { flex: 1;",
+			[]string{"the room of .open starts from 0%, want auto"}},
+		"refuses a name that gives way with the title": {"css", ".title { flex: 0 1000000 auto;", ".title { flex: 0 1 auto;",
+			[]string{".title gives way by 1 and .open by 1"}},
+		"refuses a name that gives a part of a pixel": {"css", ".title { flex: 0 1000000 auto;", ".title { flex: 0 1000 auto;",
+			[]string{".title gives way by 1000 and .open by 1, want 100000 times as much"}},
+		"refuses a title that cannot give way": {"css", ".title { flex: 0 1000000 auto; min-width: 0;", ".title { flex: 0 1000000 auto;",
+			[]string{`.title has the min-width "", want 0`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, s := page, css
+			if c.in == "page" {
+				p = strings.Replace(page, c.from, c.to, 1)
+			} else {
+				s = strings.Replace(css, c.from, c.to, 1)
+			}
+			if p == page && s == css {
+				t.Fatalf("the sample of the test does not hold %q", c.from)
+			}
+			expectFaults(t, barFaults(p, mustCSS(t, "the test", s)), c.want...)
+		})
+	}
+}
+
+// legendRoomFaults says where the open legend could again lie over the start of the map, or over a box that has the
+// focus (spec §3.6). The legend is a panel over the map's left side. While it is open the page says so on <main>
+// (data-legend), and a rule of page.css then gives #map a padding at its left that holds the legend's own width, so
+// the map at its start is clear of the legend, and the two cannot drift. What is under the legend is out of view:
+// mapView gives the part of the map's area a person sees, and what decides whether a box is seen (seen), how far the
+// map scrolls to show one (bring) and what scale shows the whole map (fitScale) measure that part, not #map.
+func legendRoomFaults(js string, rules []cssRule) []string {
+	var faults []string
+	var width, room string
+	for _, r := range rules {
+		for _, d := range r.decls {
+			if r.sel == "#legend" && d.prop == "width" {
+				width = d.value
+			}
+			if strings.Contains(r.sel, `[data-legend="open"]`) && strings.HasSuffix(r.sel, "#map") && d.prop == "padding-left" {
+				room = d.value
+			}
+		}
+	}
+	switch {
+	case width == "":
+		faults = append(faults, "page.css gives #legend no width")
+	case room == "":
+		faults = append(faults, `page.css has no rule that gives #map a padding-left while <main> has data-legend="open": the open legend lies over the start of the map`)
+	case !strings.Contains(room, width):
+		faults = append(faults, fmt.Sprintf("the room of #map beside the open legend is %s, which does not hold the legend's width, %s", room, width))
+	}
+	for _, need := range [][2]string{
+		{"setLegend(open, keep)", "dataset.legend"},
+		{"mapView()", "byId('legend')"},
+		{"seen(el)", "mapView()"},
+		{"bring(el, room)", "mapView()"},
+		{"fitScale(map)", "mapView()"},
+	} {
+		body, ok := jsFunc(js, need[0])
+		switch {
+		case !ok:
+			faults = append(faults, "no function "+need[0])
+		case !strings.Contains(body, need[1]):
+			faults = append(faults, fmt.Sprintf("%s does not hold %s: what is under the open legend is out of view", need[0], need[1]))
+		}
+	}
+	return faults
+}
+
+// The open legend leaves the map its start, and a box that takes the focus is brought clear of it (spec §3.6).
+func TestPageLegendLeavesTheMapRoom(t *testing.T) {
+	for _, f := range legendRoomFaults(string(read(t, "page.js")), mustCSS(t, "page.css", cssText(t, "page.css"))) {
+		t.Error(f)
+	}
+	const css = "#legend { position: absolute; width: min(320px, calc(100% - 32px)); }\n" +
+		`main[data-legend="open"]:not([data-map="none"]) #map { padding-left: calc(min(320px, calc(100% - 32px)) + 24px); }` + "\n"
+	const js = `function setLegend(open, keep) {
+  if (open) mainArea().dataset.legend = 'open';
+}
+function mapView() {
+  var legend = byId('legend');
+}
+function seen(el) {
+  var v = mapView();
+}
+function bring(el, room) {
+  var v = mapView();
+}
+function fitScale(map) {
+  var v = mapView();
+}
+`
+	t.Run("accepts a map with room beside the legend", func(t *testing.T) {
+		expectFaults(t, legendRoomFaults(js, mustCSS(t, "the test", css)))
+	})
+	for name, c := range map[string]struct {
+		in, from, to string
+		want         string
+	}{
+		"refuses a map with no room":          {"css", `main[data-legend="open"]:not([data-map="none"]) #map`, "#map", "page.css has no rule that gives #map a padding-left"},
+		"refuses a room of another width":     {"css", "padding-left: calc(min(320px, calc(100% - 32px)) + 24px)", "padding-left: 344px", "does not hold the legend's width"},
+		"refuses a legend the page keeps mum": {"js", "  if (open) mainArea().dataset.legend = 'open';\n", "", "setLegend(open, keep) does not hold dataset.legend"},
+		"refuses a box seen under the legend": {"js", "function seen(el) {\n  var v = mapView();", "function seen(el) {\n  var v = byId('map').getBoundingClientRect();", "seen(el) does not hold mapView()"},
+		"refuses a box brought under it":      {"js", "function bring(el, room) {\n  var v = mapView();", "function bring(el, room) {\n  var v = byId('map').getBoundingClientRect();", "bring(el, room) does not hold mapView()"},
+		"refuses a fit under the legend":      {"js", "function fitScale(map) {\n  var v = mapView();", "function fitScale(map) {\n  var v = byId('map').clientWidth;", "fitScale(map) does not hold mapView()"},
+		"refuses a view that knows no legend": {"js", "  var legend = byId('legend');\n", "", "mapView() does not hold byId('legend')"},
+		"refuses a script with no such view":  {"js", "function mapView() {", "function wholeArea() {", "no function mapView()"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			j, s := js, css
+			if c.in == "js" {
+				j = strings.Replace(js, c.from, c.to, 1)
+			} else {
+				s = strings.Replace(css, c.from, c.to, 1)
+			}
+			if j == js && s == css {
+				t.Fatalf("the sample of the test does not hold %q", c.from)
+			}
+			expectFaults(t, legendRoomFaults(j, mustCSS(t, "the test", s)), c.want)
+		})
+	}
+}
+
+// jsArrowDecides finds a place that reads what decides the look or the words of an arrow.
+var jsArrowDecides = regexp.MustCompile(`\barrow\s*\.\s*(?:kind|implied)\b|\barrow\s*\[`)
+
+// arrowFaults says where the page would decide the look or the words of an arrow itself (spec §3.6, criterion 15).
+// pick.js decides both (YggPick.arrowLook and YggPick.arrowWords), where a test runs them: testdata/pick/legend.js
+// asks them for every arrow of every view, and fails on a look that the legend has no entry for. That test holds
+// the map only while the page draws an arrow from what the two give, so the page reads neither the kind of an arrow
+// nor whether it is implied.
+func arrowFaults(js string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	for _, call := range []string{"YggPick.arrowLook(arrow)", "YggPick.arrowWords(arrow, state.index)"} {
+		if !strings.Contains(code, call) {
+			faults = append(faults, "it does not call "+call+": the look and the words of an arrow are pick.js's to decide")
+		}
+	}
+	if m := jsArrowDecides.FindString(code); m != "" {
+		faults = append(faults, fmt.Sprintf("it reads %q: the look and the words of an arrow are pick.js's to decide, where a test runs them", m))
+	}
+	return faults
+}
+
+// The page draws an arrow with the look and the words pick.js gives it, and decides neither.
+func TestPageDrawsArrowsAsPickSays(t *testing.T) {
+	for _, f := range arrowFaults(string(read(t, "page.js"))) {
+		t.Error("page.js: " + f)
+	}
+	const good = "var path = draw('polyline', YggPick.arrowLook(arrow).replace('line', 'arrow'));\n" +
+		"var words = line(map, 'text', 'note', YggPick.arrowWords(arrow, state.index), Infinity); // arrow.kind is pick.js's\n" +
+		"path.setAttribute('points', arrow.points.map(function (p) { return p.x + ',' + p.y; }).join(' '));\n"
+	t.Run("accepts an arrow drawn from what pick.js gives", func(t *testing.T) { expectFaults(t, arrowFaults(good)) })
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses a look decided by the page":  {"YggPick.arrowLook(arrow).replace('line', 'arrow')", "'arrow' + (arrow.implied ? ' implied' : '')", "it does not call YggPick.arrowLook(arrow)"},
+		"refuses words decided by the page":   {"YggPick.arrowWords(arrow, state.index)", "WORDS[arrow.kind]", "it does not call YggPick.arrowWords(arrow, state.index)"},
+		"refuses a kind read beside the call": {"join(' '));\n", "join(' '));\nif (arrow.kind === 'over') path.classList.add('wide');\n", `it reads "arrow.kind"`},
+		"refuses a kind read by its name":     {"join(' '));\n", "join(' '));\nif (arrow['implied']) path.classList.add('dotted');\n", `it reads "arrow["`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(good, c.from) {
+				t.Fatalf("the script of the test does not hold %q", c.from)
+			}
+			got := arrowFaults(strings.Replace(good, c.from, c.to, 1))
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
 	}
 }
