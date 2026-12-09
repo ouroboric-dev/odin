@@ -1,8 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode/utf8"
 
+	"github.com/ouroboric-dev/gleipnir/checks"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -69,4 +75,45 @@ func replan(r *run.Run, over []schema.Node) error {
 		}
 	}
 	return nil
+}
+
+// refusalOf is the refusal a gate's failed check sends back: the error, and, as a loop check's finding carries it
+// (gleipnir checks.Result.Findings), the end of the check's output. The log is on the host, outside the
+// implementer's sandbox, so its path alone tells the implementer nothing it can read.
+func refusalOf(err error) string {
+	refusal := err.Error()
+	var cf *checkFailed
+	if errors.As(err, &cf) {
+		if tail := logEnd(cf.log, checks.TailBytes); tail != "" {
+			refusal += "\nthe end of its output:\n" + tail
+		}
+	}
+	return refusal
+}
+
+// logEnd is the last limit bytes of the log at path, from the first whole rune, trimmed; "" when it can't be read.
+func logEnd(path string, limit int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := max(st.Size()-int64(limit), 0)
+	b, err := io.ReadAll(io.NewSectionReader(f, start, st.Size()-start))
+	if err != nil {
+		return ""
+	}
+	for start > 0 && len(b) > 0 && !utf8.RuneStart(b[0]) {
+		b = b[1:]
+	}
+	if start > 0 && len(b) > 0 {
+		if r, _ := utf8.DecodeRune(b); r == utf8.RuneError {
+			b = b[1:]
+		}
+	}
+	return strings.TrimSpace(string(b))
 }
