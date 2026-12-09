@@ -18,6 +18,7 @@
 //   YggPick.holds(node)                   ->  the words of what a frame holds, for its box when it is closed
 //   YggPick.closedIn(view, before, closed)  ->  the ids of the frames a view is drawn closed with
 //   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
+//   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
 //
 // The index
 //
@@ -218,6 +219,12 @@
   // with the word the button shows.
   function levelWords() {
     return { overview: "Overview: close every frame", details: "Details: open every frame" };
+  }
+
+  // fitWords gives the name of the Fit button for a screen reader. It starts with the word the button shows and says
+  // nothing of on or off: the button says its state with aria-pressed.
+  function fitWords() {
+    return "Fit: keep the map fitted to its area";
   }
 
   // attemptsWords says how often a loop tries, for the arrow from its reviewers back to its implementer.
@@ -543,5 +550,6 @@
     holds: holds,
     closedIn: closedIn,
     levelWords: levelWords,
+    fitWords: fitWords,
   };
 })();

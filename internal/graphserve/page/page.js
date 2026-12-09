@@ -55,6 +55,7 @@ var state = {
   index: new Map(), // what each id of the drawn view picks, { key, node, loop, frame }: see pick.js
   map: null,        // the map on screen, or null when #map holds words: see buildMap
   picked: '',       // the id of the node or reviewer that is picked on the map, or ''
+  fit: false,      // Fit is on: the map stays fitted to its area, see "The scale"
   closed: new Set(), // the ids of the top-level frames of the view that are drawn closed: see "Two levels" below
   turn: 0,          // counts the views asked for, so that an answer that comes late is dropped
   asked: 0          // counts the prompts asked for, and the packs opened, for the same reason
@@ -63,6 +64,7 @@ var state = {
 var NAMED = '@open';            // the name of the pack the command named by folder
 var MODE_KEY = 'ygg-graph-mode'; // where the mode a person chose is kept
 var LEGEND_KEY = 'ygg-graph-legend'; // where the page keeps that the legend is open (absent when it is closed)
+var FIT_KEY = 'ygg-graph-fit'; // where the page keeps that Fit is on (absent when it is off)
 var NO_STORE = { cache: 'no-store' };
 
 // ---- Small tools
@@ -159,6 +161,7 @@ function askPrompt(pack, opens) {
 function showPanel(panel, toggle, open) {
   panel.hidden = !open;
   toggle.setAttribute('aria-pressed', open ? 'true' : 'false');
+  fitAgain(); // a panel that opens or closes changes the room of the map
 }
 
 function togglePanel(panel, toggle) { showPanel(panel, toggle, panel.hidden); }
@@ -198,6 +201,7 @@ function setLegend(open, keep) {
   if (open) mainArea().dataset.legend = 'open';
   else delete mainArea().dataset.legend;
   if (!open) area.scrollLeft = left - (was - mapView().left);
+  fitAgain(); // the legend takes the room it has at the left of the map, or gives it back
   if (!keep) return;
   try {
     if (open) localStorage.setItem(LEGEND_KEY, 'open');
@@ -885,6 +889,7 @@ function setScale(map, scale) {
 function zoomBy(factor) {
   var map = state.map, area = byId('map');
   if (!map) return;
+  setFit(false, true); // a person sets the scale now
   var was = map.scale, next = was * factor, v = mapView(), half = (v.right - v.left) / 2; // of what is seen
   if ((was < 1 && next > 1) || (was > 1 && next < 1)) next = 1;
   var cx = (area.scrollLeft + half) / was, cy = (area.scrollTop + area.clientHeight / 2) / was;
@@ -893,8 +898,46 @@ function zoomBy(factor) {
   area.scrollTop = cy * map.scale - area.clientHeight / 2;
 }
 
+// savedFit says whether the page kept Fit on. It starts off.
+function savedFit() {
+  try {
+    return localStorage.getItem(FIT_KEY) === 'on';
+  } catch (e) {
+    return false; // the browser keeps nothing: Fit starts off
+  }
+}
+
+// setFit turns Fit on or off, and the button says which (aria-pressed). With keep, the page keeps the choice as it
+// keeps the legend. It changes no scale: fitAgain does.
+function setFit(on, keep) {
+  state.fit = on;
+  byId('zoom-fit').setAttribute('aria-pressed', on ? 'true' : 'false');
+  if (!keep) return;
+  try {
+    if (on) localStorage.setItem(FIT_KEY, 'on');
+    else localStorage.removeItem(FIT_KEY);
+  } catch (e) {
+    // the browser keeps nothing: the choice lasts until the page is loaded again
+  }
+}
+
+// fitAgain fits the map to its area when Fit is on, and does nothing when it is off. It is the one function that
+// fits: whatever changes the size of the map or of its area calls it after the change (drawMap, setLegend, showPanel,
+// refit and the window's resize), and so must whatever else does, such as a stage that opens or closes. A fitted map
+// is whole in its area, so it is at the start of it.
+function fitAgain() {
+  if (!state.fit || !state.map) return;
+  var area = byId('map');
+  setScale(state.map, fitScale(state.map));
+  area.scrollLeft = 0;
+  area.scrollTop = 0;
+}
+
+// fitToArea is the button of Fit: with Fit off it turns it on and fits the map, with Fit on it turns it off and keeps
+// the scale.
 function fitToArea() {
-  if (state.map) setScale(state.map, fitScale(state.map));
+  setFit(!state.fit, true);
+  fitAgain();
 }
 
 // refit measures the words of the map again: a font that comes late changes how wide they are.
@@ -902,6 +945,7 @@ function refit() {
   if (!state.map) return;
   fitMap(state.map);
   setScale(state.map, state.map.scale);
+  fitAgain();
 }
 
 // ---- The drawing
@@ -958,12 +1002,14 @@ function drawMap(view, pack) {
   byId('levels').hidden = YggPick.frames(view).length === 0; // with no frame to open or close, the two do nothing
   area.replaceChildren(map.svg);
   fitMap(map);
-  // A new view starts at its own size, at its start, where its words can be read; Fit is one press away. A view of
-  // the same pack, after a realm change or a reload, keeps the scale and the place it had.
+  // With Fit off, a new view starts at its own size, at its start, where its words can be read; Fit is one press
+  // away. A view of the same pack, after a realm change or a reload, keeps the scale and the place it had. With Fit
+  // on, every map is fitted, once it is the map on screen (fitAgain).
   setScale(map, kept ? kept.scale : 1);
   area.scrollLeft = kept ? kept.left : 0;
   area.scrollTop = kept ? kept.top : 0;
   state.map = map;
+  fitAgain();
 }
 
 // ---- What is picked
@@ -1143,6 +1189,7 @@ function redraw(frame) {
   showMap(state.view, state.map.pack);
   var now = frame ? edgeOf(frame) : null, boxes = state.map ? state.map.boxes : new Map();
   if (boxes.has(state.picked)) boxes.get(state.picked).classList.add('picked');
+  if (state.fit) return; // the map is fitted again, whole and at its start: there is no edge to keep
   if (was === null || now === null) return;
   var left = Math.max(area.scrollLeft + now - was, 0);
   roomFor(left);
@@ -1324,6 +1371,7 @@ function listen() {
   byId('zoom-out').addEventListener('click', function () { zoomBy(1 / ZOOM_STEP); });
   byId('zoom-in').addEventListener('click', function () { zoomBy(ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
+  window.addEventListener('resize', fitAgain);
   byId('level-overview').addEventListener('click', function () { showLevel(true); });
   byId('level-details').addEventListener('click', function () { showLevel(false); });
   // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
@@ -1362,6 +1410,8 @@ async function start() {
   byId('mode').querySelectorAll('input').forEach(function (input) { input.checked = input.value === savedMode(); });
   byId('level-overview').setAttribute('aria-label', levels.overview);
   byId('level-details').setAttribute('aria-label', levels.details);
+  byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());
+  setFit(savedFit(), false); // before the first map is drawn, so that it is drawn fitted
   var asked = [askStore(), askView(NAMED, '')];
   var store = await asked[0];
   var first = await asked[1];

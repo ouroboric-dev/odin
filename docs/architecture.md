@@ -853,6 +853,12 @@ The editor has three parts:
   look that has no entry. While the legend is open the map has the legend's room at its left, and a box under the
   legend counts as out of view: one that takes the focus is scrolled clear of it.
 
+  Fit is a toggle (spec §3.6): `state.fit`, kept in the browser as the legend is, and said by `aria-pressed` on the
+  button. One function, `fitAgain()`, fits the map when Fit is on and does nothing when it is off. `drawMap` (so a frame
+  that opens or closes, Overview, Details, another realm and another pack), `setLegend`, `showPanel`, `refit` and the
+  window's resize call it. `zoomBy` turns Fit off, a second press on Fit turns it off and keeps the scale, and a pick
+  changes no scale. `YggPick.fitWords` gives the button's name.
+
   The map has two levels (spec §3.6). `YggLayout.layout(view, closed)` takes a list of ids: each top-level `foreach`,
   `fanout` or loop it names is one box of a fixed size, marked `closed`, and nothing inside it has a box. An arrow that
   crossed the frame's edge ends at that box, and arrows that become the same (same ends, same kind) are one, which is

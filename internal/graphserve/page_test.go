@@ -529,10 +529,14 @@ func TestPageHasItsAreas(t *testing.T) {
 	}
 	// The map's controls: zoom in, zoom out and fit, three buttons with a name each, in a group with a name, and the
 	// place the script writes the scale in.
-	for _, id := range []string{"zoom-out", "zoom-in", "zoom-fit"} {
+	for _, id := range []string{"zoom-out", "zoom-in"} {
 		if got := byID[id]; got.name != "button" || strings.TrimSpace(got.attrs["aria-label"]) == "" {
 			t.Errorf(`the map's control #%s is %v, want a <button> with an aria-label`, id, got)
 		}
+	}
+	// Fit is a toggle: its name comes from pick.js, and TestPageFitStaysOn holds the rest.
+	if got := byID["zoom-fit"]; got.name != "button" {
+		t.Errorf("the map's control #zoom-fit is %v, want a <button>", got)
 	}
 	if got := byID["map-tools"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
 		t.Errorf("the map's controls are in %v, want a named group #map-tools", got)
@@ -713,7 +717,7 @@ func jsFunc(js, head string) (string, bool) {
 // startFaults says where the map does by itself what only a person does. A pick opens no panel: it marks and scrolls
 // the lines of a file that is open, and a file a person closed stays closed (design §5.2 draws the fields of a pick
 // beside a closed file). And a new view is not fitted by itself: it starts at its own size, where its words can be
-// read, and Fit is a control.
+// read, and Fit is a control. With Fit on, drawMap calls fitAgain(), the one function that fits when Fit is on.
 func startFaults(js string) []string {
 	var faults []string
 	for _, head := range []string{"pick(id)", "mark(id)", "reveal()"} {
@@ -1452,6 +1456,133 @@ func TestPageDrawsArrowsAsPickSays(t *testing.T) {
 				t.Fatalf("the script of the test does not hold %q", c.from)
 			}
 			got := arrowFaults(strings.Replace(good, c.from, c.to, 1))
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
+// fitFaults says where Fit does not stay on (spec §3.6, criterion 16). The state is state.fit. One function, fitAgain(),
+// fits the map when Fit is on and does nothing when it is off: drawMap (which every frame that opens or closes,
+// Overview, Details, another realm and another pack go through), setLegend, showPanel (the side panel opens or
+// closes), refit and the window's resize call it. The buttons of the zoom turn Fit off before they change the scale,
+// the button of Fit turns it on or off, and the page keeps the choice as it keeps the legend. A pick moves the map
+// to a box (bring) and never changes a scale, so it names neither.
+func fitFaults(js, html string) []string {
+	var faults []string
+	if m := regexp.MustCompile(`<button[^>]*id="zoom-fit"[^>]*>`).FindString(html); !strings.Contains(m, `aria-pressed="false"`) {
+		faults = append(faults, `page.html: #zoom-fit has no aria-pressed="false": Fit says its state`)
+	}
+	need := func(head string, wants ...string) {
+		body, ok := jsFunc(js, head)
+		if !ok {
+			faults = append(faults, "no function "+head)
+			return
+		}
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				faults = append(faults, fmt.Sprintf("%s does not hold %s", head, want))
+			}
+		}
+	}
+	need("fitAgain()", "state.fit", "fitScale(state.map)", "setScale(")
+	need("setFit(on, keep)", "state.fit = on", "aria-pressed", "FIT_KEY")
+	need("savedFit()", "FIT_KEY")
+	for _, head := range []string{"drawMap(view, pack)", "setLegend(open, keep)", "showPanel(panel, toggle, open)", "refit()"} {
+		need(head, "fitAgain()")
+	}
+	need("drawMap(view, pack)", "state.map = map;")
+	if body, ok := jsFunc(js, "drawMap(view, pack)"); ok && strings.Index(body, "fitAgain()") < strings.Index(body, "state.map = map;") {
+		faults = append(faults, "drawMap(view, pack) fits before state.map is the new map")
+	}
+	need("zoomBy(factor)", "setFit(false, true)")
+	need("fitToArea()", "setFit(", "fitAgain()")
+	for _, head := range []string{"bring(el, room)", "seen(el)", "reveal()", "pick(id)", "mark(id)", "focusBox(id)"} {
+		if body, ok := jsFunc(js, head); ok {
+			for _, name := range []string{"fitAgain(", "setScale(", "fitToArea(", "setFit("} {
+				if strings.Contains(body, name) {
+					faults = append(faults, fmt.Sprintf("%s calls %s: a pick changes no scale", head, name))
+				}
+			}
+		}
+	}
+	if !strings.Contains(js, "addEventListener('resize', fitAgain)") {
+		faults = append(faults, "the window's resize does not call fitAgain")
+	}
+	for _, call := range []string{"YggPick.fitWords()", "setFit(savedFit(), false)"} {
+		if !strings.Contains(js, call) {
+			faults = append(faults, "page.js does not call "+call)
+		}
+	}
+	return faults
+}
+
+func TestPageFitStaysOn(t *testing.T) {
+	for _, f := range fitFaults(string(read(t, "page.js")), pageHTML(t)) {
+		t.Error(f)
+	}
+	const html = `<button type="button" id="zoom-fit" aria-pressed="false">Fit</button>`
+	const js = `function fitAgain() {
+  if (!state.fit || !state.map) return;
+  setScale(state.map, fitScale(state.map));
+}
+function setFit(on, keep) {
+  state.fit = on;
+  byId('zoom-fit').setAttribute('aria-pressed', on);
+  localStorage.setItem(FIT_KEY, 'on');
+}
+function savedFit() { return localStorage.getItem(FIT_KEY) === 'on'; }
+function drawMap(view, pack) {
+  state.map = map;
+  fitAgain();
+}
+function setLegend(open, keep) {
+  fitAgain();
+}
+function showPanel(panel, toggle, open) {
+  fitAgain();
+}
+function refit() {
+  fitAgain();
+}
+function zoomBy(factor) {
+  setFit(false, true);
+}
+function fitToArea() {
+  setFit(!state.fit, true);
+  fitAgain();
+}
+function bring(el, room) {
+  area.scrollLeft = 0;
+}
+listen(function () { window.addEventListener('resize', fitAgain); YggPick.fitWords(); setFit(savedFit(), false); });
+`
+	t.Run("accepts a page whose Fit stays on", func(t *testing.T) { expectFaults(t, fitFaults(js, html)) })
+	for name, c := range map[string]struct{ in, from, to, want string }{
+		"refuses a Fit that says no state":    {"html", ` aria-pressed="false"`, "", "has no aria-pressed"},
+		"refuses a map drawn and not fitted":  {"js", "  state.map = map;\n  fitAgain();\n", "  state.map = map;\n", "drawMap(view, pack) does not hold fitAgain()"},
+		"refuses a fit before the new map":    {"js", "  state.map = map;\n  fitAgain();", "  fitAgain();\n  state.map = map;", "fits before state.map is the new map"},
+		"refuses a legend that leaves it":     {"js", "function setLegend(open, keep) {\n  fitAgain();\n", "function setLegend(open, keep) {\n", "setLegend(open, keep) does not hold fitAgain()"},
+		"refuses a panel that leaves it":      {"js", "function showPanel(panel, toggle, open) {\n  fitAgain();\n", "function showPanel(panel, toggle, open) {\n", "showPanel(panel, toggle, open) does not hold fitAgain()"},
+		"refuses a window that leaves it":     {"js", "window.addEventListener('resize', fitAgain);", "", "resize does not call fitAgain"},
+		"refuses a zoom that leaves Fit on":   {"js", "  setFit(false, true);\n", "", "zoomBy(factor) does not hold setFit(false, true)"},
+		"refuses a Fit that stays on always":  {"js", "setFit(!state.fit, true);\n  fitAgain();", "fitAgain();", "fitToArea() does not hold setFit("},
+		"refuses a fit that is not kept":      {"js", "setFit(savedFit(), false);", "", "page.js does not call setFit(savedFit(), false)"},
+		"refuses a fit that ignores the flag": {"js", "if (!state.fit || !state.map) return;\n", "", "fitAgain() does not hold state.fit"},
+		"refuses a pick that changes a scale": {"js", "function bring(el, room) {\n  area.scrollLeft = 0;", "function bring(el, room) {\n  setScale(state.map, 1);", "bring(el, room) calls setScale("},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, j := html, js
+			if c.in == "html" {
+				h = strings.Replace(h, c.from, c.to, 1)
+			} else {
+				if !strings.Contains(j, c.from) {
+					t.Fatalf("the script of the test does not hold %q", c.from)
+				}
+				j = strings.Replace(j, c.from, c.to, 1)
+			}
+			got := fitFaults(j, h)
 			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
 				t.Errorf("want a fault that holds %q, got %q", c.want, got)
 			}

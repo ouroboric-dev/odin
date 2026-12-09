@@ -93,7 +93,10 @@ node's prompt file at `api/prompt?pack=<name>&node=<node id or reviewer key>`, a
 from the realm of the task's leaf, `&realm=<name>`; it reads a regular file of the pack or the realm of at most 1 MiB,
 and refuses a link or a folder. The map opens as an overview: each foreach, fanout or loop of the graph's top level is
 one box that says what it holds, such as `7 nodes: 1 loop, 4 gates`. A click on the box opens it, and the button on an
-open frame's caption closes it again; **Overview** and **Details**, beside the zoom, close and open them all. A realm
+open frame's caption closes it again; **Overview** and **Details**, beside the zoom, close and open them all. **Fit** is a toggle: while it is on, the map stays fitted to its area after a frame opens or
+closes, after **Overview** or **Details**, after a panel or the legend opens or closes, after the window changes its
+size, and when another pack or realm is shown; **−** or **+** turns it off, and so does a second press on **Fit**. The
+page keeps whether Fit is on, as it keeps the mode, and with Fit off a pack opens at 100%. A realm
 picked for the preview keeps what is open, and another pack starts closed. A node picked on the map shows its keys under the map, each with a sentence that says
 what the key does: the role with the agent and the model `factory.yaml` gives it, each entry of the input with what it
 stands for, and the prompt as a button that opens the prompt's text in the side panel, in place of the graph file.

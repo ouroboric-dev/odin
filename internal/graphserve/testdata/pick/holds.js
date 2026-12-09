@@ -26,6 +26,8 @@
 //   with its kind and its id. No other box has closes.
 // - YggPick.levelWords() gives the names of the two buttons that close and open every frame: overview starts with
 //   "Overview" and details with "Details", and each says what it does.
+// - YggPick.fitWords() gives the name of the Fit button for a screen reader: it starts with "Fit" and says what the
+//   button does, that it keeps the map fitted. It says nothing of on or off: aria-pressed says that.
 // - YggPick.closedIn(view, before, closed) gives the frames to draw closed. With no view before, every top-level
 //   frame. With the view that was on screen and its closed frames, every top-level frame that was closed or was not
 //   there: what was open stays open.
@@ -172,6 +174,12 @@ function checkLevels(pick) {
   if (!got.details.startsWith("Details") || !/\bopen/i.test(got.details)) fail("the name of Details is " + JSON.stringify(got.details) + ", want Details and that it opens every frame");
 }
 
+function checkFit(pick) {
+  const got = pick.fitWords();
+  if (typeof got !== "string" || !got.startsWith("Fit") || !/\bfitted\b/.test(got)) fail("the name of Fit is " + JSON.stringify(got) + ", want Fit and that it keeps the map fitted");
+  else if (/\b(on|off)\b/i.test(got)) fail("the name of Fit is " + JSON.stringify(got) + ": it says on or off, which aria-pressed says");
+}
+
 function checkClosedIn(pick, view, want) {
   const same = (got, list, when) => {
     if (JSON.stringify(got) !== JSON.stringify(list)) fail("closedIn " + when + " gives " + JSON.stringify(got) + ", want " + JSON.stringify(list));
@@ -201,7 +209,7 @@ function main(args) {
   vm.runInThisContext(fs.readFileSync(args[1], "utf8"), { filename: args[1] });
   const layout = globalThis.YggLayout && globalThis.YggLayout.layout;
   const pick = globalThis.YggPick;
-  const missing = ["holds", "frames", "levelWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
+  const missing = ["holds", "frames", "levelWords", "fitWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
   if (typeof layout !== "function" || missing.length > 0) {
     console.log("pick.js sets no globalThis.YggPick with " + missing.join(", "));
     return 1;
@@ -215,6 +223,7 @@ function main(args) {
     checkFrames(pick, view, want);
     boxes = checkClosedBoxes(layout, pick, view, want);
     checkLevels(pick);
+    checkFit(pick);
     checkClosedIn(pick, view, want);
   } catch (e) {
     fail("the check throws: " + (e && e.stack ? e.stack : e));
