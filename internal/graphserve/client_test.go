@@ -2,10 +2,16 @@ package graphserve
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -153,12 +159,13 @@ func TestSecondClient(t *testing.T) {
 // Spec criterion 14: a second client that uses only api/runs, api/run and api/view?run= lists the runs of each fixture's
 // project, opens each run and its map, and holds every answer to its contract. Another host, another key and another
 // method are refused, as for the routes of slice 1. Spec criterion 8, through the server: serving the routes changes
-// no byte and no name of the run's folder.
+// no byte, no name, no mode and no time in the fixture's project, the run's folder included (spec §5: the server
+// writes no file in the project).
 func TestSecondClientReadsTheRuns(t *testing.T) {
 	for _, name := range fixtureNames {
 		t.Run(name, func(t *testing.T) {
 			f := fixture(t, name)
-			before := snapshot(t, f.Dir)
+			before := projectSnapshot(t, f.Project)
 			page := serving(t, newServer(t, Options{Config: &schema.Factory{}, ConfigPath: "factory.yaml", Project: f.Project}))
 			call := func(route string) (int, []byte) {
 				t.Helper()
@@ -219,9 +226,38 @@ func TestSecondClientReadsTheRuns(t *testing.T) {
 					}
 				}
 			}
-			if after := snapshot(t, f.Dir); after != before {
-				t.Errorf("serving the run changed its folder %s", f.Dir)
+			if after := projectSnapshot(t, f.Project); after != before {
+				t.Errorf("serving the run changed its project %s", f.Project)
 			}
 		})
 	}
+}
+
+// projectSnapshot is a hash of every path under dir, with its mode and its modification time, and of every regular
+// file's bytes: a new file, a removed one, a write, a chmod or a touch changes it.
+func projectSnapshot(t *testing.T, dir string) string {
+	t.Helper()
+	h := sha256.New()
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00%s\x00%d\x00", p, info.Mode(), info.ModTime().UnixNano())
+		if info.Mode().IsRegular() {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			h.Write(b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }

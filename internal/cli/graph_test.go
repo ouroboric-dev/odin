@@ -72,6 +72,20 @@ func TestGraphRuns(t *testing.T) {
 	gate := runviewtest.Gate(t)
 	without := graphConfig(t, false)
 	empty := t.TempDir()
+	// A file where the run's folder, or the runs folder, should be is no run (spec §3.1 says the folder).
+	fileRun, fileRuns := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(fileRun, ".factory", "runs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fileRun, ".factory", "runs", gate.ID), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fileRuns, ".factory"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fileRuns, ".factory", "runs"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		args []string
 		want string
@@ -82,10 +96,40 @@ func TestGraphRuns(t *testing.T) {
 		"a run of another project": {[]string{"graph", "--config", without, "--project", empty, "--run", gate.ID}, "no run " + gate.ID + " in " + empty},
 		"no argument, no section, a project with no runs": {[]string{"graph", "--config", without, "--project", empty},
 			"ygg graph needs a graph or a run: name a pack folder, add a graphs section to " + without + ", or start it in a project with runs"},
+		"a run that is a file": {[]string{"graph", "--config", without, "--project", fileRun, "--run", gate.ID}, "no run " + gate.ID + " in " + fileRun},
+		"no argument, no section, runs that are a file": {[]string{"graph", "--config", without, "--project", fileRuns},
+			"ygg graph needs a graph or a run: name a pack folder, add a graphs section to " + without + ", or start it in a project with runs"},
 	} {
 		code, out, errOut := ygg(t, c.args...)
 		if code != ExitRefused || errOut != "ygg: "+c.want+"\n" || strings.Contains(out, "127.0.0.1") {
 			t.Errorf("%s: exit %d, want %d with %q:\n%s%s", name, code, ExitRefused, c.want, out, errOut)
+		}
+	}
+
+	// A symbolic link passes the command, at the run's folder and at the runs folder: the server refuses it, as it
+	// refuses a link at any part of a run's path.
+	linked := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(linked, ".factory"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(gate.Project, ".factory", "runs"), filepath.Join(linked, ".factory", "runs")); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"a run folder behind a link":   {"graph", "--config", without, "--project", linked, "--run", gate.ID},
+		"a runs folder that is a link": {"graph", "--config", without, "--project", linked},
+	} {
+		address, stop := graphServing(t, args...)
+		res, err := http.Get(address + "api/runs")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("%s: the runs = %d, want 422", name, res.StatusCode)
+		}
+		if code, printed := stop(); code != ExitDone {
+			t.Errorf("%s: exit %d:\n%s", name, code, printed)
 		}
 	}
 

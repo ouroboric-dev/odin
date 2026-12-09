@@ -53,7 +53,7 @@ func (c *command) graph(args []string) int {
 		if !run.ValidID(runID) {
 			return c.refuse(fmt.Errorf("%q is not a run id", runID))
 		}
-		if _, err := os.Lstat(run.Dir(project, runID)); err != nil {
+		if !folderOrLink(run.Dir(project, runID)) {
 			return c.refuse(fmt.Errorf("no run %s in %s", runID, project))
 		}
 	}
@@ -68,7 +68,7 @@ func (c *command) graph(args []string) int {
 	open := ""
 	if len(pos) == 0 {
 		// The page needs something to show: the packs of graphs.dir, or the runs of the project.
-		if _, err := os.Lstat(filepath.Join(project, ".factory", "runs")); cfg.Graphs == nil && err != nil {
+		if cfg.Graphs == nil && !folderOrLink(filepath.Join(project, ".factory", "runs")) {
 			return c.refuse(fmt.Errorf("ygg graph needs a graph or a run: name a pack folder, add a graphs section to %s, "+
 				"or start it in a project with runs", config))
 		}
@@ -113,4 +113,11 @@ func (c *command) graph(args []string) int {
 		return ExitFailed
 	}
 	return ExitDone
+}
+
+// folderOrLink says that path is a folder, or a symbolic link, which it does not follow: the server refuses a link on a
+// run's path (watch spec §3.7), with words of its own. Anything else, or nothing, is no folder of runs.
+func folderOrLink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && (info.IsDir() || info.Mode()&iofs.ModeSymlink != 0)
 }

@@ -909,9 +909,11 @@ that breaks its contract is a 500. The routes are in `internal/graphserve/runs.g
 the key and the method.
 
 `ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing. `--project` names the project, `.` by
-default, and the command makes it absolute. `--run <run id>` names a run of the project: the command refuses a value
-that is not a run id and a run that is not there, in the words of `ygg status`, and the address it prints ends with
-`#run=<id>`. With no argument and no `graphs` section, the command needs a folder `.factory/runs` in the project.
+default, and the command makes it absolute. `--run <run id>` names a run of the project. The command refuses a value
+that is not a run id in the words of `ygg status`, `"ID" is not a run id`. It refuses a run that is not there, or
+that is neither a folder nor a symbolic link, with `no run ID in DIR`; the server refuses the link. The address it
+prints then ends with `#run=<id>`. With no argument and no `graphs` section, the command needs `.factory/runs` in the
+project, a folder or a symbolic link.
 
 ## Depends on
 
