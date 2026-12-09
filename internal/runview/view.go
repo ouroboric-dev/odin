@@ -2,42 +2,27 @@
 // folder and gives the typed document ygg.run-view/v1 that the page draws on the map of the pack the run pinned. It
 // writes nothing, and takes no lock.
 //
-// Build reads; view makes the document from what Build read, and reads nothing, so each rule is tested on hand-made
-// lines.
+// A Reader reads (reader.go, read.go, list.go); view makes the document from what it read, and reads nothing, so each
+// rule is tested on hand-made lines.
 package runview
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/graphmap"
-	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runmap"
 )
 
-// The limits of a read (spec §3.7).
+// The limits of what the view holds.
 const (
-	maxLedger = 64 << 20 // the ledger, in all
-	maxLine   = 1 << 20  // one line of it; a longer line is unreadable
-	maxNote   = 2000     // a note, in bytes, once cleaned
-	maxLines  = 50       // the lines of a name with no place that the view lists
+	maxNote  = 2000 // a note, in bytes, once cleaned
+	maxLines = 50   // the lines of a name with no place that the view lists
 )
 
 // The states of a node (spec §3.5).
@@ -55,31 +40,11 @@ const (
 // frameOrder is the order in which a frame takes a state of what it holds (spec §3.4).
 var frameOrder = []string{stWaiting, stPaused, stFailed, stInterrupted, stRunning}
 
-// Build reads the run in dir, a folder of .factory/runs, and gives its view (spec §3.4, §3.5).
-func Build(dir string) (*schema.RunView, error) {
-	st, err := run.LoadState(dir)
-	if err != nil {
-		return nil, err
-	}
-	events, led, err := readLedger(filepath.Join(dir, "ledger.jsonl"))
-	if err != nil {
-		return nil, err
-	}
-	pack, g := readPack(st)
-	in := input{state: st, events: events, ledger: led, pack: pack, graph: g, lock: "unknown"}
-	if held, known := lock.HeldOrUnknown(filepath.Join(dir, "lock")); known && held {
-		in.lock = "held"
-	} else if known {
-		in.lock = "free"
-	}
-	v := view(in)
-	if w := v.Waiting; w != nil && w.File != "" {
-		w.Text, w.Error = gateText(dir, w.File)
-	}
-	return v, nil
-}
+// Build reads the run in dir, a folder <project>/.factory/runs/<id>, and gives its view (spec §3.4, §3.5): it is
+// NewReader(1).View(dir), which reads only the files of spec §3.7, each through the guarded reads of read.go.
+func Build(dir string) (*schema.RunView, error) { return NewReader(1).View(dir) }
 
-// input is what the view is made of: what Build read.
+// input is what the view is made of: what the Reader read.
 type input struct {
 	state  *run.State
 	events []gungnir.Event
@@ -89,7 +54,7 @@ type input struct {
 	graph  *schema.Graph      // the pinned pack's graph; nil when the pack is missing or refused
 }
 
-// view makes the run's view from what Build read. It reads nothing.
+// view makes the run's view from what the Reader read. It reads nothing.
 func view(in input) *schema.RunView {
 	st := in.state
 	g := in.graph
@@ -617,125 +582,6 @@ func (b *builder) unplaced() []schema.RunViewUnplaced {
 		}
 	}
 	return out
-}
-
-// readLedger reads the ledger at path: each whole line that parses as an event, and the count of those that do not. A
-// last line with no line break is still being written, and is not read. No ledger is a ledger with no line.
-func readLedger(path string) ([]gungnir.Event, schema.RunViewLedger, error) {
-	var led schema.RunViewLedger
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, led, nil
-	}
-	if err != nil {
-		return nil, led, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxLedger+1))
-	if err != nil {
-		return nil, led, err
-	}
-	if len(data) > maxLedger {
-		return nil, led, fmt.Errorf("the ledger %s is over %d MiB", path, maxLedger>>20)
-	}
-	if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
-		data = data[:i]
-	} else {
-		data = nil
-	}
-	var events []gungnir.Event
-	if len(data) == 0 {
-		return events, led, nil
-	}
-	for _, l := range bytes.Split(data, []byte("\n")) {
-		led.Lines++
-		var e gungnir.Event
-		if len(l) > maxLine || json.Unmarshal(l, &e) != nil {
-			led.Unreadable++
-			if led.FirstUnreadable == 0 {
-				led.FirstUnreadable = led.Lines
-			}
-			continue
-		}
-		events = append(events, e)
-	}
-	return events, led, nil
-}
-
-// readPack reads the pack the run pinned through the graph editor's reader, and says whether it is still the same
-// (spec §3.5, §3.7). The graph is nil when the pack is missing or refused.
-func readPack(st *run.State) (schema.RunViewPack, *schema.Graph) {
-	p := schema.RunViewPack{Name: st.Graph, Version: st.GraphVersion, Dir: st.GraphDir}
-	refused := func(err error) (schema.RunViewPack, *schema.Graph) {
-		p.State, p.Error = "refused", metrics.Clean(err.Error())
-		return p, nil
-	}
-	missing := func(err error) (schema.RunViewPack, *schema.Graph) {
-		p.State, p.Error = "missing", metrics.Clean(err.Error())
-		return p, nil
-	}
-	dir := st.GraphDir
-	if !filepath.IsAbs(dir) {
-		return refused(fmt.Errorf("graph_dir %q is not an absolute path", dir))
-	}
-	info, err := os.Lstat(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return missing(err)
-	case err != nil:
-		return refused(err)
-	case info.Mode()&fs.ModeSymlink != 0:
-		return refused(fmt.Errorf("%s is a symbolic link: the graph editor reads only a folder of the pack", dir))
-	case !info.IsDir():
-		return refused(fmt.Errorf("%s is not a folder", dir))
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "pack.yaml")); errors.Is(err, fs.ErrNotExist) {
-		return missing(err)
-	}
-	pack, text, err := graphmap.GraphText(dir)
-	if err != nil {
-		return refused(err)
-	}
-	g, err := schema.ParseGraph(filepath.Join(dir, pack.Graph), text)
-	if err != nil {
-		return refused(err)
-	}
-	gv, err := graphmap.Build(dir)
-	if err != nil {
-		return refused(err)
-	}
-	if !gv.Verdict.Contract.OK {
-		return refused(errors.New(gv.Verdict.Contract.Refusal))
-	}
-	var changed []string
-	if pack.Version != st.GraphVersion {
-		changed = append(changed, fmt.Sprintf("the pack's version is %s; the run pinned %s", pack.Version, st.GraphVersion))
-	}
-	if sum := sha256.Sum256(text); hex.EncodeToString(sum[:]) != st.GraphSHA256 {
-		changed = append(changed, fmt.Sprintf("its graph file %s is not the one the run pinned", pack.Graph))
-	}
-	p.State = "same"
-	if len(changed) > 0 {
-		p.State, p.Error = "changed", metrics.Clean(strings.Join(changed, "; "))
-	}
-	return p, g
-}
-
-// gateText reads the gate file the run waits at: a file of the run's gates folder, at most 1 MiB, with no link on its
-// path, as UTF-8 text. It gives the text, or why there is none.
-func gateText(dir, file string) (text, why string) {
-	rel := filepath.Clean(filepath.FromSlash(file))
-	if !filepath.IsLocal(rel) || !strings.HasPrefix(rel, "gates"+string(filepath.Separator)) {
-		return "", metrics.Clean(fmt.Sprintf("the gate file %s is not a file of the run's gates folder", file))
-	}
-	b, err := graphmap.ReadFile(dir, rel, "run")
-	if err != nil {
-		return "", metrics.Clean(err.Error())
-	}
-	if !utf8.Valid(b) {
-		return "", metrics.Clean(fmt.Sprintf("the gate file %s is not UTF-8 text", file))
-	}
-	return string(b), ""
 }
 
 // note is text from the run on one line, cleaned with metrics.Clean and cut at 2,000 bytes.

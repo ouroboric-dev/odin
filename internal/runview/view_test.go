@@ -3,11 +3,9 @@ package runview_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -19,66 +17,10 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runview/runviewtest"
 )
 
-// keep is the folder the shared fixture runs live in until the package's tests end.
-var keep string
-
-func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "runview-fixtures-")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
-	}
-	keep = dir
-	code := m.Run()
-	os.RemoveAll(dir)
-	os.Exit(code)
-}
-
-// kept is the test that asks for a fixture first, with folders that last until the package's tests end, so the
-// fixture is built once and shared.
-type kept struct{ testing.TB }
-
-func (k kept) TempDir() string {
-	d, err := os.MkdirTemp(keep, "f-")
-	if err != nil {
-		k.Fatal(err)
-	}
-	return d
-}
-
-type shared struct {
-	once sync.Once
-	ok   bool
-	f    runviewtest.Fixture
-}
-
-var (
-	fixturesMu sync.Mutex
-	fixtures   = map[string]*shared{}
-	builders   = map[string]func(testing.TB) runviewtest.Fixture{
-		"Gate": runviewtest.Gate, "Done": runviewtest.Done, "Loop": runviewtest.Loop, "Tasks": runviewtest.Tasks,
-		"Fanout": runviewtest.Fanout, "Resumed": runviewtest.Resumed,
-	}
-)
-
-// fixture is the fixture run of the name, built once for the package's tests.
+// fixture is the fixture run of the name, built once for the tests of both packages of this folder (fixtures_test.go).
 func fixture(t *testing.T, name string) runviewtest.Fixture {
 	t.Helper()
-	fixturesMu.Lock()
-	s := fixtures[name]
-	if s == nil {
-		s = &shared{}
-		fixtures[name] = s
-	}
-	fixturesMu.Unlock()
-	s.once.Do(func() {
-		s.f = builders[name](kept{t})
-		s.ok = true
-	})
-	if !s.ok {
-		t.Fatalf("the fixture %s could not be built", name)
-	}
-	return s.f
+	return runview.SharedFixture(t, name)
 }
 
 // build is the view of the run in dir, held to its contract: the schema of ygg.run-view/v1 and RunView.Check.
