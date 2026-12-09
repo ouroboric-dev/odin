@@ -545,15 +545,10 @@ func TestPageHasItsAreas(t *testing.T) {
 	if _, ok := byID["zoom-scale"]; !ok {
 		t.Error("page.html has no #zoom-scale for the scale of the map")
 	}
-	// The two levels of the map: a button for the overview and one for the details, in a named group of their own.
+	// The two levels of the map: one button, #level-toggle, that says the level it moves to (TestPageMapControls).
 	// The script gives each its full name from pick.js, which holds the words.
-	for _, id := range []string{"level-overview", "level-details"} {
-		if got := byID[id]; got.name != "button" {
-			t.Errorf("the map's control #%s is %v, want a <button>", id, got)
-		}
-	}
-	if got := byID["levels"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
-		t.Errorf("the levels of the map are in %v, want a named group #levels", got)
+	if got := byID["level-toggle"]; got.name != "button" {
+		t.Errorf("the map's control #level-toggle is %v, want a <button>", got)
 	}
 	// The start of the map: one empty <svg>, a named group, in a <template> the script copies. The script makes every
 	// other element of the map in that element's space, so it holds no address, not even the name of SVG's space.
@@ -1528,6 +1523,86 @@ func fitFaults(js, html string) []string {
 		faults = append(faults, "the window's resize does not call fitAgain")
 	}
 	return faults
+}
+
+// The map's row (GE-T25): three groups in #map-tools, in this order: the legend's toggle; the zoom's out, in, Fit, the
+// one level button and the scale; the file's toggle. The top bar holds neither toggle. Every write of state.closed is
+// followed by showLevelWord(), the one function that sets the level button, and the row's buttons look pressed as the
+// bar's do.
+func TestPageMapControls(t *testing.T) {
+	html, js, css := pageHTML(t), string(read(t, "page.js")), string(read(t, "page.css"))
+	bar, rest, ok := strings.Cut(html, "</header>")
+	if !ok {
+		t.Fatal("page.html has no </header>")
+	}
+	for _, id := range []string{"file-toggle", "legend-toggle"} {
+		if strings.Contains(bar, `id="`+id+`"`) {
+			t.Errorf("the top bar holds #%s: it belongs to the map's row", id)
+		}
+	}
+	_, tools, ok := strings.Cut(rest, `id="map-tools"`)
+	if !ok {
+		t.Fatal("page.html has no #map-tools")
+	}
+	tools, _, _ = strings.Cut(tools, `class="map-area"`)
+	if strings.Contains(tools, `id="level-overview"`) || strings.Contains(tools, `id="level-details"`) || strings.Contains(tools, `id="levels"`) {
+		t.Error("the row still holds the two level buttons")
+	}
+	if n := strings.Count(html, `id="level-toggle"`); n != 1 {
+		t.Errorf("page.html has %d #level-toggle, want 1", n)
+	}
+	last := -1
+	for _, id := range []string{"legend-toggle", "zoom-out", "zoom-in", "zoom-fit", "level-toggle", "zoom-scale", "file-toggle"} {
+		at := strings.Index(tools, `id="`+id+`"`)
+		if at < 0 {
+			t.Errorf("#map-tools has no #%s", id)
+			continue
+		}
+		if at < last {
+			t.Errorf("#%s is out of order in #map-tools: want legend, out, in, Fit, level, scale, file", id)
+		}
+		last = at
+	}
+	if n := strings.Count(tools, `role="group"`); n < 3 {
+		t.Errorf("#map-tools has %d named groups, want its three", n)
+	}
+	code := jsLineComment.ReplaceAllString(js, "")
+	for _, call := range []string{"YggPick.level(", "YggPick.levelWords()", "showLevel(word === 'overview')"} {
+		if !strings.Contains(code, call) {
+			t.Errorf("page.js does not hold %s", call)
+		}
+	}
+	if _, ok := jsFunc(code, "showLevelWord()"); !ok {
+		t.Error("page.js has no function showLevelWord()")
+	}
+	// every write of state.closed is followed by showLevelWord() in its function
+	writes := regexp.MustCompile(`state\.closed(\.add\(|\.delete\(| = )`)
+	for _, at := range writes.FindAllStringIndex(code, -1) {
+		line := strings.LastIndex(code[:at[0]], "\nfunction ")
+		if line < 0 {
+			line = strings.LastIndex(code[:at[0]], "\nasync function ")
+		}
+		end := strings.Index(code[at[0]:], "\n}")
+		if line < 0 || end < 0 {
+			t.Errorf("a write of state.closed at %d is in no function", at[0])
+			continue
+		}
+		if !strings.Contains(code[at[1]:at[0]+end], "showLevelWord()") {
+			t.Errorf("the write of state.closed at %q is not followed by showLevelWord()", strings.TrimSpace(code[at[0]:at[0]+30]))
+		}
+	}
+	// the row's pressed look: the rule of the bar's pressed buttons names the row's buttons too
+	if !regexp.MustCompile(`\.map-tools button\[aria-pressed="true"\]`).MatchString(css) ||
+		!regexp.MustCompile(`\.map-tools button\[aria-expanded="true"\]`).MatchString(css) {
+		t.Error("page.css gives the row's pressed buttons no pressed look")
+	}
+	if !regexp.MustCompile(`\.map-tools\s*\{[^}]*flex-wrap:\s*wrap`).MatchString(css) {
+		t.Error("page.css does not let the row wrap")
+	}
+	// with no map the row keeps File: stopMap hides the rest, and the row itself is never hidden
+	if strings.Contains(code, "byId('map-tools').hidden") {
+		t.Error("page.js hides the whole row: File must stay reachable with no map")
+	}
 }
 
 func TestPageFitStaysOn(t *testing.T) {

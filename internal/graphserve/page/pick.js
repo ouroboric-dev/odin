@@ -21,6 +21,7 @@
 //   YggPick.holds(node, view)             ->  the words of what a frame or a stage holds, for its closed box
 //   YggPick.closedIn(view, before, closed, stages, stagesBefore)  ->  the ids of what a view is drawn closed with
 //   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
+//   YggPick.level(folds, closed)          ->  the level word: overview when folds is not empty and none is in closed (a Set), else details
 //   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
 //
 // The index
@@ -279,6 +280,14 @@
   // Each starts with the word the button shows.
   function levelWords() {
     return { overview: "Overview: close every stage and every frame", details: "Details: open every stage and every frame" };
+  }
+
+  // level is the word of the one level button: "overview" when there are folds and every one is open, which is the
+  // level the map is at, else "details". An id of closed that is no fold counts for nothing. The button shows the
+  // word and its press moves the map to that word's level (page.js, showLevelWord).
+  function level(folds, closed) {
+    if (folds.length === 0) return "details";
+    return folds.some(function (id) { return closed.has(id); }) ? "details" : "overview";
   }
 
   // fitWords gives the name of the Fit button for a screen reader. It starts with the word the button shows and says
@@ -647,6 +656,7 @@
     holds: holds,
     closedIn: closedIn,
     levelWords: levelWords,
+    level: level,
     fitWords: fitWords,
   };
 })();

@@ -22,8 +22,6 @@
   <p class="open"><span class="id" id="pack-name"></span> <span class="version" id="pack-version"></span></p>
   <label class="caption" id="realm-label" for="realm">Realm preview</label>
   <select id="realm" aria-describedby="realm-help"><option value="">None</option></select>
-  <button type="button" id="file-toggle" aria-pressed="false" aria-controls="file">File</button>
-  <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
   <div class="mode" id="mode" role="radiogroup" aria-label="Mode">
     <label><input type="radio" name="mode" value="light"><span>Light</span></label>
     <label><input type="radio" name="mode" value="dark"><span>Dark</span></label>
@@ -57,16 +55,19 @@
     </div>
   </nav>
   <main>
-    <div class="map-tools" id="map-tools" role="group" aria-label="Controls of the map" hidden>
-      <div class="levels" id="levels" role="group" aria-label="Levels of the map">
-        <button type="button" id="level-overview">Overview</button>
-        <button type="button" id="level-details">Details</button>
+    <div class="map-tools" id="map-tools" role="group" aria-label="Controls of the map">
+      <div class="tools-left" id="legend-group" role="group" aria-label="Legend of the map">
+        <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
       </div>
-      <div class="zoom" role="group" aria-label="Zoom of the map">
-        <span class="caption" id="zoom-scale" aria-live="polite"></span>
+      <div class="zoom" id="zoom-group" role="group" aria-label="Zoom and level of the map">
         <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
         <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
         <button type="button" id="zoom-fit" aria-pressed="false">Fit</button>
+        <button type="button" id="level-toggle">Overview</button>
+        <span class="caption" id="zoom-scale" aria-live="polite"></span>
+      </div>
+      <div class="tools-right" role="group" aria-label="File of the pack">
+        <button type="button" id="file-toggle" aria-pressed="false" aria-controls="file">File</button>
       </div>
     </div>
     <div class="map-area">

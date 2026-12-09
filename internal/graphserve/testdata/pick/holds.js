@@ -26,6 +26,8 @@
 //   with its kind and its id. No other box has closes.
 // - YggPick.levelWords() gives the names of the two buttons that close and open every frame: overview starts with
 //   "Overview" and details with "Details", and each says what it does.
+// - YggPick.level(folds, closed) is the word of the one level button: "overview" when folds is not empty and no id of
+//   folds is in closed (a Set), else "details". An id of closed that is no fold counts for nothing.
 // - YggPick.fitWords() gives the name of the Fit button for a screen reader: it starts with "Fit" and says what the
 //   button does, that it keeps the map fitted. It says nothing of on or off: aria-pressed says that.
 // - YggPick.closedIn(view, before, closed) gives the frames to draw closed. With no view before, every top-level
@@ -190,6 +192,21 @@ function checkLevels(pick) {
   if (!got.details.startsWith("Details") || !/\bopen/i.test(got.details)) fail("the name of Details is " + JSON.stringify(got.details) + ", want Details and that it opens every frame");
 }
 
+function checkLevel(pick) {
+  const rules = [
+    ["no folds", [], [], "details"],
+    ["no folds and an id in closed", [], ["a"], "details"],
+    ["every fold open", ["a", "b"], [], "overview"],
+    ["one fold closed", ["a", "b"], ["b"], "details"],
+    ["every fold closed", ["a", "b"], ["a", "b"], "details"],
+    ["an id in closed that is no fold", ["a", "b"], ["zz"], "overview"],
+  ];
+  for (const [name, folds, closed, want] of rules) {
+    const got = pick.level(folds, new Set(closed));
+    if (got !== want) fail("YggPick.level with " + name + " is " + JSON.stringify(got) + ", want " + JSON.stringify(want));
+  }
+}
+
 function checkFit(pick) {
   const got = pick.fitWords();
   if (typeof got !== "string" || !got.startsWith("Fit") || !/\bfitted\b/.test(got)) fail("the name of Fit is " + JSON.stringify(got) + ", want Fit and that it keeps the map fitted");
@@ -291,7 +308,7 @@ function main(args) {
   vm.runInThisContext(fs.readFileSync(args[1], "utf8"), { filename: args[1] });
   const layout = globalThis.YggLayout && globalThis.YggLayout.layout;
   const pick = globalThis.YggPick;
-  const missing = ["holds", "frames", "folds", "foldOf", "aboutStage", "order", "levelWords", "fitWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
+  const missing = ["holds", "frames", "folds", "foldOf", "aboutStage", "order", "levelWords", "level", "fitWords", "closedIn", "index", "about"].filter((fn) => !pick || typeof pick[fn] !== "function");
   if (typeof layout !== "function" || missing.length > 0) {
     console.log("pick.js sets no globalThis.YggPick with " + missing.join(", "));
     return 1;
@@ -306,6 +323,7 @@ function main(args) {
     checkFrames(pick, view, want);
     boxes = checkClosedBoxes(layout, pick, view, want);
     checkLevels(pick);
+    checkLevel(pick);
     checkFit(pick);
     checkClosedIn(pick, view, want);
     stages = checkStages(layout, pick, view, want);

@@ -191,7 +191,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   cursor: pointer;
 }
 .bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover, #run-top button:hover { border-color: var(--text); --on: var(--bg); }
-.bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
+.bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .map-tools button[aria-pressed="true"], .map-tools button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
   --on: var(--text);
@@ -542,9 +542,12 @@ main .run-table th { color: var(--muted); --on: var(--bg); }
 
    An edge keeps its width at every scale (vector-effect), so a map zoomed far out to fit still shows its boxes. */
 
-.map-tools { display: flex; flex: none; gap: 16px; align-items: center; justify-content: flex-end; padding: 8px 16px 0; }
-.levels, .zoom { display: flex; gap: 4px; align-items: center; }
-.map-tools .caption { margin-right: 8px; font-variant-numeric: tabular-nums; }
+.map-tools { display: flex; flex: none; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 16px 0; }
+.tools-left, .tools-right, .zoom { display: flex; gap: 4px; align-items: center; }
+.tools-left, .tools-right { flex: 1 1 0; min-width: max-content; }
+.tools-right { justify-content: flex-end; }
+.zoom { flex-wrap: wrap; justify-content: center; }
+.map-tools .caption { margin-left: 8px; font-variant-numeric: tabular-nums; }
 .map-svg { display: block; user-select: none; }
 .room { display: block; } /* empty, of no height: the room to keep a frame that closed where it was (page.js, roomFor) */
 .name {

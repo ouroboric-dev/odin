@@ -19,8 +19,10 @@
 //   #run-notice   what the page says of the pack the run pinned: changed, or gone or refused, which has no map
 //   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
 //                 project's runs, one button for each in #run-list
-//   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
-//                 before them, in #levels, #level-overview and #level-details close and open every stage and frame
+//   #map-tools    the map's row, always shown, in three groups: #legend-toggle (#legend-group); #zoom-out, #zoom-in,
+//                 #zoom-fit, #level-toggle and the scale in #zoom-scale (#zoom-group); and #file-toggle. With no map
+//                 only File shows (stopMap). #level-toggle says the level it moves to and closes or opens every stage
+//                 and frame (showLevelWord, showLevel)
 //   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
 //                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it. While
@@ -1344,7 +1346,8 @@ function buildMap(view, plan, pack) {
 // stopMap forgets the map on screen and hides its controls.
 function stopMap() {
   state.map = null;
-  byId('map-tools').hidden = true;
+  byId('legend-group').hidden = true; // with no map the row keeps File, which stays reachable
+  byId('zoom-group').hidden = true;
 }
 
 // drawMap draws the map of a view in #map, from YggLayout.layout(view, closed), with the frames of state.closed drawn
@@ -1361,8 +1364,8 @@ function drawMap(view, pack) {
     return;
   }
   var map = buildMap(view, plan, pack);
-  byId('map-tools').hidden = false;
-  byId('levels').hidden = YggPick.folds(view, plan.stages).length === 0; // with nothing to open or close, the two do nothing
+  byId('legend-group').hidden = false;
+  byId('zoom-group').hidden = false;
   area.replaceChildren(map.svg);
   fitMap(map);
   // With Fit off, a new view starts at its own size, at its start, where its words can be read; Fit is one press
@@ -1372,6 +1375,7 @@ function drawMap(view, pack) {
   area.scrollLeft = kept ? kept.left : 0;
   area.scrollTop = kept ? kept.top : 0;
   state.map = map;
+  showLevelWord(); // the level button's word, for the folds this map has
   fitAgain();
 }
 
@@ -1585,6 +1589,7 @@ function redraw(frame) {
 // where it was.
 function openFold(id) {
   if (state.closed.delete(id)) redraw(id);
+  showLevelWord();
 }
 
 // closeFold closes an open stage or frame, from the button that closes it. What was picked inside it has no box any
@@ -1596,6 +1601,7 @@ function closeFold(id) {
   if (picked && YggPick.foldOf(picked, state.map.plan.stages) === id) mark(id);
   state.closed.add(id);
   redraw(id);
+  showLevelWord();
   var box = focusBox(id);
   if (box && !seen(box)) bring(box, FOCUS_ROOM);
 }
@@ -1610,8 +1616,22 @@ function showLevel(overview) {
   if (overview && fold) mark(fold);
   state.closed = new Set(overview ? YggPick.folds(state.view, state.map.plan.stages) : []);
   redraw('');
+  showLevelWord();
   area.scrollLeft = 0;
   area.scrollTop = 0;
+}
+
+// showLevelWord sets the one level button: its word is YggPick.level of the folds and the closed ones, and its name
+// is the words for that word. With nothing to open or close, or no map, it is hidden. Every change of state.closed is
+// followed by it (and drawMap calls it for the map it has drawn).
+function showLevelWord() {
+  var button = byId('level-toggle');
+  var folds = state.map ? YggPick.folds(state.view, state.map.plan.stages) : [];
+  button.hidden = folds.length === 0;
+  var word = YggPick.level(folds, state.closed);
+  button.dataset.word = word;
+  button.textContent = word === 'overview' ? 'Overview' : 'Details';
+  button.setAttribute('aria-label', YggPick.levelWords()[word]);
 }
 
 // press is a click, Enter or Space on a box: it picks what the box stands for. A closed frame is opened first, and
@@ -1657,6 +1677,7 @@ function showView(view) {
   var before = state.map && state.map.pack === state.pack ? state.view : null;
   var again = before ? state.picked : '';
   state.closed = new Set(YggPick.closedIn(view, before, Array.from(state.closed), stagesOf(view), before ? state.map.plan.stages : []));
+  showLevelWord(); // drawMap sets it again for the map of the new view
   state.view = view;
   if (state.pack === NAMED) state.named = view.pack;
   // A pack whose pack.yaml does not load has no name of its own: the bar then shows the name it was opened by.
@@ -2277,8 +2298,10 @@ function listen() {
   byId('zoom-in').addEventListener('click', function () { zoomBy(ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
   window.addEventListener('resize', fitAgain);
-  byId('level-overview').addEventListener('click', function () { showLevel(true); });
-  byId('level-details').addEventListener('click', function () { showLevel(false); });
+  byId('level-toggle').addEventListener('click', function () {
+    var word = byId('level-toggle').dataset.word;
+    showLevel(word === 'overview');
+  });
   byId('run-leave').addEventListener('click', leaveRun);
   window.addEventListener('hashchange', followHash); // an address with #run=<id> opens that run
   // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
@@ -2313,11 +2336,9 @@ function showStore(store) {
 // could not be listed, since the list is where the page says so. It reads the list of the project's runs, and opens
 // the run the address names after #run=, as the command prints it for --run.
 async function start() {
-  var levels = YggPick.levelWords();
   listen();
   byId('mode').querySelectorAll('input').forEach(function (input) { input.checked = input.value === savedMode(); });
-  byId('level-overview').setAttribute('aria-label', levels.overview);
-  byId('level-details').setAttribute('aria-label', levels.details);
+  showLevelWord();
   byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());
   setFit(savedFit(), false); // before the first map is drawn, so that it is drawn fitted
   var asked = [askStore(), askView(NAMED, ''), askRuns()];
