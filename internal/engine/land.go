@@ -235,7 +235,7 @@ func failLanding(r *run.Run, n schema.Node, ev gungnir.Event, err error) error {
 		return lerr
 	}
 	if workRefused(err) {
-		if sent, serr := sendBack(r, n, err.Error()); sent || serr != nil {
+		if sent, serr := sendBack(r, n, refusalOf(err)); sent || serr != nil {
 			return serr
 		}
 	}

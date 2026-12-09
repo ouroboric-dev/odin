@@ -128,6 +128,46 @@ func TestAPointerMoveWhoseAcceptanceFailsSendsTheWorkBackIntoTheLoop(t *testing.
 	}
 }
 
+// The refusal that goes back carries the end of the failed check's output, as a loop check's finding does: the log
+// is on the host, out of the implementer's sandbox. Before this, a rebuild's implementer read only "check accept
+// failed: exit status 1 (output: <a host path>)", answered that it could not read the log, and guessed for 6
+// attempts while the log named the one-line fix (2026-12-09, task 16 of 27).
+func TestAPointerRefusalCarriesTheEndOfTheChecksOutput(t *testing.T) {
+	t.Parallel()
+	checks := "checks:\n  unit: [test, -f, out.txt]\n" +
+		"  accept: [sh, -c, 'echo starting; echo \"accept: copy the API contract over the web copy\"; test -f repos/app/fixed.txt']\n"
+	nodes := loopOfBuild + "  - { id: merge, kind: merge, repo: repos/app, checks: [unit] }\n" +
+		"  - { id: move, kind: pointer, repo: repos/app, checks: [unit], acceptance: [accept], back_to: build }\n"
+	r := startPack(t, "key-points", "", checks, nodes, fixScript)
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	prompt := promptOf(t, r, "build-2")
+	for _, want := range []string{"pointer move refused (acceptance)", "the end of its output:", "starting\naccept: copy the API contract over the web copy"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the second attempt's prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestTheEndOfALogKeepsItsLastBytesWhole(t *testing.T) {
+	t.Parallel()
+	p := filepath.Join(t.TempDir(), "a.log")
+	if err := os.WriteFile(p, []byte(strings.Repeat("é", 10)+"\nlast line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := logEnd(p, 12); got != "last line" {
+		t.Errorf("logEnd(12) = %q, want %q: a cut rune is dropped and the text trimmed", got, "last line")
+	}
+	if got := logEnd(p, 1000); !strings.HasPrefix(got, "é") || !strings.HasSuffix(got, "last line") {
+		t.Errorf("logEnd(1000) = %q, want the whole log", got)
+	}
+	if got := logEnd(filepath.Join(t.TempDir(), "none.log"), 100); got != "" {
+		t.Errorf("logEnd of a missing log = %q, want empty", got)
+	}
+}
+
 // A failure of Odin's own under a gate's checks is not the implementer's to fix (review I-5): the node
 // fails as it did before refusals went back, and no return is spent.
 func checkNotSentBack(t *testing.T, r *run.Run, out Outcome, err error, want string) {
