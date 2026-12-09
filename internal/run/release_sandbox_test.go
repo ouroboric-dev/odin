@@ -252,9 +252,11 @@ func TestReleaseSandboxStopsBeforeTheGrader(t *testing.T) {
 		down    bool          // the sandbox does not stop
 		want    string        // in ExportApp's error; "" is no error
 	}{
-		"a release that is made":    {},
-		"a release.sh that fails":   {script: "#!/bin/sh\necho broken build >&2\nexit 3\n", want: "exited 3"},
-		"a release that times out":  {script: "#!/bin/sh\nexec sleep 30\n", timeout: 200 * time.Millisecond, want: "did not finish within 200ms"},
+		"a release that is made":  {},
+		"a release.sh that fails": {script: "#!/bin/sh\necho broken build >&2\nexit 3\n", want: "exited 3"},
+		// The time limit also covers the snapshot and the sandbox's start, so it leaves room for them on a busy
+		// CI machine; the script sleeps far past it.
+		"a release that times out":  {script: "#!/bin/sh\nexec sleep 30\n", timeout: 3 * time.Second, want: "did not finish within 3s"},
 		"a sandbox that won't stop": {down: true, want: "does not stop"},
 	}
 	for name, tc := range cases {
