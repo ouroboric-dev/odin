@@ -13,18 +13,18 @@
 // The rules (watch spec §3.4, §3.9 and §3.10)
 //
 // - total(time, now) is ms, and with since the milliseconds from since to now added. A now before since adds nothing.
-// - every(view) is 3000 while run.state is running; 15000 while it is stopped, paused, interrupted or unknown; 0 when
-//   it is done or failed.
+// - every(view) is 3000 while run.state is running; 15000 while it is stopped, paused, interrupted, unknown or failed
+//   (ygg resume restarts a failed run: ruling 14); 0 when it is done.
 // - top(view, layout, now) gives the run's id, its graph and version, the word of its state, its time with the time
 //   waiting for a person and the time stopped, the spend, the time since the last line, the stage of current, the
 //   task counts, and what the asking does. The stage of current is the stage of the layout that holds current.top,
 //   or current.top alone when no stage does: its time is from the earliest first of its nodes to the latest last, or
-//   to now while a node of it still runs (its time has since); its wait is the sum of the totals of its gates (the
-//   stage's gate, and every node the layout has as a gate), and while the run waits at a gate that is not one of them
-//   (a gate in the body of tasks), the wait under way from waiting.since (ruling 10).
+//   to now while a node of it still runs (its time has since); its wait is the time of the runs that were waits for a
+//   person (approved, rejected, waiting) of its nodes, and of every task's nodes that copy a box of the body of a
+//   foreach among them: a wait at a gate in the body of tasks counts, decided or under way (ruling 10), and once.
 //
 // With "refresh" it checks what every gives as the state of one run's views changes: it runs, waits, is paused, is
-// interrupted, ends; and that it gives 0 to a failed run too.
+// interrupted, fails and is asked on (ruling 14), ends.
 //
 // With "marks" it checks YggWatch.marks(view, layout, task, now, open) on each run whose pack gives a map, laid out
 // three ways: with everything open; with every stage and every top-level frame closed; with the top-level frames
@@ -44,10 +44,10 @@
 //   that state, else its own. The checker works that order out again from what the frame holds.
 // - A stage, open or closed, takes the first state of that order among its nodes; else skipped when all are skipped,
 //   done when all are done or skipped, else todo. Its time is from the earliest first of its nodes to the latest last,
-//   or to now while one of them runs; null while none has started. Its wait is the time of its gates, which are the
-//   stage's gate and the nodes of kind gate in the open layout (a loop that passed is none), with the wait under way at
-//   a gate the run waits at inside it (ruling 10). Its sent is its nodes' rejections; its words their returns, then
-//   "N of M done" when it is to do with some of its nodes done (ruling 12).
+//   or to now while one of them runs; null while none has started. Its wait is the time of the runs that were waits
+//   for a person (approved, rejected, waiting) of its nodes and of the tasks' copies of the body of a foreach among
+//   them, in the open layout (a loop that passed is none). Its sent is the rejections of the same nodes; its words
+//   their returns, then "N of M done" when it is to do with some of its nodes done (ruling 12).
 // - A node's sent is its rejections. Its words: a loop's attempt and limit ("attempt 2 of 3") once it has one, and
 //   its open findings; the task counts of a foreach ("5 of 11", and the blocked), and on the open frame the task its
 //   body shows ("shows <slug>"); "returned N×" for its returns; and for a loop or a fanout to do, "N of M done" of the
@@ -86,6 +86,11 @@
 // nothing while every line of the ledger parses, and else how many do not and where the first is, and that ygg
 // metrics verifies the ledger. It prints for each table a line "rows JSON", the JSON { name, what, id, task, rows },
 // for the Go test to hold.
+//
+// YggWatch.noRuns(view, id, task), what the table of the runs of a node says with no row, is "It has not run." for a
+// node of the view; for a body node of a foreach, which runs only in a task, "It has not run in the task <slug>." with
+// the task shown (picked, else doing), and with none shown, "Pick a task in the tasks table to see its runs.": on each
+// run, and on a copy with no task doing.
 "use strict";
 
 const fs = require("fs");
@@ -142,7 +147,7 @@ for (const name of runs) {
   views.set(name, { view: view, map: map, plan: map ? YggLayout.layout(map) : null });
 }
 
-const PACE = { running: 3000, stopped: 15000, paused: 15000, interrupted: 15000, unknown: 15000, done: 0, failed: 0 };
+const PACE = { running: 3000, stopped: 15000, paused: 15000, interrupted: 15000, unknown: 15000, failed: 15000, done: 0 };
 
 // withState is a copy of a view whose run has another state.
 function withState(view, s) {
@@ -174,12 +179,35 @@ const WORDS = {
   done: "done",
 };
 
+// WAITS are the results of a run that was a wait for a person.
+const WAITS = new Set(["approved", "rejected", "waiting"]);
+
+// waitsOf gives what the nodes ids of a stage were waited at and sent back: the runs of WAITS and the rejections of the
+// nodes, and of the nodes of every task whose box is in the body of a foreach among them, in the open layout.
+function waitsOf(view, ids, open, now) {
+  const counted = view.nodes.filter((n) => ids.includes(n.id));
+  if (open) {
+    const parent = new Map(open.boxes.map((b) => [b.id, b.parent]));
+    const foreachs = open.boxes.filter((b) => b.kind === "foreach" && ids.includes(b.id)).map((b) => b.id);
+    const inBody = (id) => {
+      for (let p = parent.get(id); p; p = parent.get(p)) if (foreachs.includes(p)) return true;
+      return false;
+    };
+    for (const t of view.tasks) counted.push(...t.nodes.filter((n) => inBody(n.id)));
+  }
+  let wait = 0, sent = 0;
+  for (const n of counted) {
+    sent += n.rejections;
+    wait += n.runs.filter((r) => WAITS.has(r.result)).reduce((sum, r) => sum + W.total(r.time, now), 0);
+  }
+  return { wait: wait, sent: sent };
+}
+
 function stageOf(view, plan, now) {
   const current = view.run.current;
   if (!current) return null;
   const stage = plan ? plan.stages.find((s) => s.nodes.includes(current.top)) : undefined;
   const ids = stage ? stage.nodes : [current.top];
-  const kinds = new Map(plan ? plan.boxes.map((b) => [b.id, b.kind]) : []);
   const nodes = view.nodes.filter((n) => ids.includes(n.id));
   const firsts = nodes.filter((n) => n.first).map((n) => at(n.first));
   const lasts = nodes.filter((n) => n.last).map((n) => at(n.last));
@@ -189,11 +217,7 @@ function stageOf(view, plan, now) {
     const end = nodes.some((n) => n.time.since) ? now : lasts.length > 0 ? Math.max(...lasts) : first;
     ms = Math.max(0, end - first);
   }
-  let wait = 0;
-  const gates = nodes.filter((n) => kinds.get(n.id) === "gate" || (stage && n.id === stage.gate));
-  for (const n of gates) wait += W.total(n.time, now);
-  const waiting = view.run.state === "stopped" ? view.waiting : null;
-  if (waiting && !gates.some((n) => n.id === waiting.node)) wait += Math.max(0, now - at(waiting.since));
+  const wait = waitsOf(view, ids, plan, now).wait;
   return { name: stage ? stage.name : current.top, staged: !!stage, ms: ms, wait: wait };
 }
 
@@ -267,8 +291,8 @@ function checkRefresh() {
     ["waiting", base.view, 15000],
     ["paused", withState(base.view, "paused"), 15000],
     ["interrupted", withState(base.view, "interrupted"), 15000],
+    ["failed", withState(base.view, "failed"), 15000],
     ["done", done.view, 0],
-    ["failed", withState(base.view, "failed"), 0],
   ];
   for (const [what, view, pace] of steps) want("refresh", "every of a run " + what, W.every(view), pace);
 }
@@ -329,20 +353,12 @@ function stageMark(view, stage, open, now) {
     const end = nodes.some((n) => n.time.since) ? now : lasts.length > 0 ? Math.max(...lasts) : Math.min(...firsts);
     time = Math.max(0, end - Math.min(...firsts));
   }
-  // The gates are the stage's and the nodes the open layout draws as gates.
-  const gates = nodes.filter((n) => n.id === stage.gate || open.boxes.some((b) => b.id === n.id && b.kind === "gate"));
-  let wait = 0;
-  for (const n of gates) wait += W.total(n.time, now);
-  const waiting = view.run.state === "stopped" ? view.waiting : null;
-  const current = view.run.current;
-  if (waiting && current && stage.nodes.includes(current.top) && !gates.some((n) => n.id === waiting.node)) {
-    wait += Math.max(0, now - at(waiting.since));
-  }
+  const { wait, sent } = waitsOf(view, stage.nodes, open, now);
   const parts = [];
-  const rejections = nodes.reduce((sum, n) => sum + n.rejections, 0), returns = nodes.reduce((sum, n) => sum + n.returns, 0);
+  const returns = nodes.reduce((sum, n) => sum + n.returns, 0);
   if (returns > 0) parts.push("returned " + returns + "×");
   if (doneOf(s, nodes)) parts.push(doneOf(s, nodes));
-  return { state: s, time: time, wait: wait, sent: rejections, words: parts.join(" · ") };
+  return { state: s, time: time, wait: wait, sent: sent, words: parts.join(" · ") };
 }
 
 // expectedMarks works the mark of every box and stage of a layout out again.
@@ -553,6 +569,58 @@ function checkPassedLoop() {
   }
 }
 
+// checkTaskWaits holds what a stage that holds tasks counts of the gates of its tasks (I-2): a stage made of tasks
+// alone, on the run Tasks, whose first task's gate was decided and whose second task's gate waits. Its wait is the
+// time of every task's waits, the decided ones too, and its sent their rejections, in the mark as in the top line; a
+// rejection given at the first task's gate adds one to sent and its time to the wait.
+function checkTaskWaits() {
+  const tasks = views.get("Tasks");
+  if (!tasks || !tasks.plan) {
+    fail("the waits of the tasks need the run Tasks and its map");
+    return;
+  }
+  const now = at(tasks.view.run.last_event) + AFTER;
+  const decided = tasks.view.tasks.some((t) => t.nodes.some((n) => n.runs.some((r) => r.result === "approved")));
+  if (!decided) fail("the run Tasks has no task whose gate a person decided");
+  const sent = JSON.parse(JSON.stringify(tasks.view));
+  const gate = sent.tasks[0].nodes.find((n) => n.runs.some((r) => r.result === "approved"));
+  if (gate) {
+    gate.rejections++;
+    gate.runs.unshift(Object.assign({}, gate.runs[0], { result: "rejected", time: { ms: 60000 } }));
+  }
+  for (const [what, view] of [["as it is", tasks.view], ["with a rejection at a task's gate", sent]]) {
+    const layout = JSON.parse(JSON.stringify(tasks.plan));
+    layout.stages.push({ id: "tasks#check", name: "tasks", gate: "", nodes: ["tasks"], x: 0, y: 0, w: 0, h: 0, closed: false });
+    const m = W.marks(view, layout, "", now, layout).get("tasks#check");
+    const expected = waitsOf(view, ["tasks"], tasks.plan, now);
+    want("Tasks " + what, "the wait of a stage of tasks", m && m.wait, expected.wait);
+    want("Tasks " + what, "the rejections of a stage of tasks", m && m.sent, expected.sent);
+    want("Tasks " + what, "the stage's wait in top", W.top(view, tasks.plan, now).ms.stageWait, expected.wait);
+  }
+  const base = waitsOf(tasks.view, ["tasks"], tasks.plan, now), more = waitsOf(sent, ["tasks"], tasks.plan, now);
+  if (gate && (more.sent !== base.sent + 1 || more.wait !== base.wait + 60000)) {
+    fail("a rejection at a task's gate gives the stage of tasks " + JSON.stringify(more) + ", from " + JSON.stringify(base));
+  }
+}
+
+// checkZeroWait holds that a run stopped at a gate with no gate_pending line, whose waiting has the zero time and an
+// error, adds nothing to its stage's wait (M-7): the run Tasks, with its waits under way taken out.
+function checkZeroWait() {
+  const tasks = views.get("Tasks");
+  if (!tasks || !tasks.plan || !tasks.view.waiting) {
+    fail("a wait with the zero time needs the run Tasks, its map and its wait");
+    return;
+  }
+  const copy = JSON.parse(JSON.stringify(tasks.view));
+  copy.waiting.since = "0001-01-01T00:00:00Z";
+  copy.waiting.error = "no line of the ledger names the gate the run waits at";
+  for (const n of copy.nodes.concat(...copy.tasks.map((t) => t.nodes))) n.runs = n.runs.filter((r) => r.result !== "waiting");
+  const now = at(copy.run.last_event) + AFTER;
+  const top = W.top(copy, tasks.plan, now);
+  want("Tasks with a wait of the zero time", "the stage's wait in top", top.ms.stageWait, waitsOf(copy, ["tasks"], tasks.plan, now).wait);
+  if (!(top.ms.stageWait <= top.ms.time)) fail("Tasks with a wait of the zero time: the stage waited " + top.ms.stageWait + " ms, more than the run's " + top.ms.time);
+}
+
 // checkWords holds markText's order and what each drop leaves out (ruling 11): never the state or the rejections.
 function checkWords() {
   const mark = { state: "done", time: 25 * 60000, wait: 12 * 60000, sent: 1, words: "returned 1×" };
@@ -669,6 +737,24 @@ function checkRows(name, view, what, now, id, task) {
   printed.push("rows " + JSON.stringify({ name: name, what: what, id: id || "", task: task || "", rows: got }));
 }
 
+// checkNoRuns holds what the table of the runs of each node says with no row, with no task picked and with each task
+// picked.
+function checkNoRuns(name, view) {
+  if (typeof W.noRuns !== "function") {
+    fail("watch.js sets no YggWatch.noRuns");
+    return;
+  }
+  const body = new Set(view.tasks.flatMap((t) => t.nodes.map((n) => n.id)));
+  for (const task of [""].concat(view.tasks.map((t) => t.slug))) {
+    const shown = shownTask(view, task);
+    for (const id of view.nodes.map((n) => n.id).concat(...body)) {
+      const expected = view.nodes.some((n) => n.id === id) ? "It has not run."
+        : shown ? "It has not run in the task " + shown.slug + "." : "Pick a task in the tasks table to see its runs.";
+      want(name, "the words of no run of " + id + (task ? " with the task " + task : ""), W.noRuns(view, id, task), expected);
+    }
+  }
+}
+
 // checkLedger holds the notice of the lines of the ledger that do not parse.
 function checkLedger(name, view) {
   if (typeof W.ledgerWords !== "function") {
@@ -707,6 +793,12 @@ if (mode === "rows") {
     want(name, "rows of a table of no name", JSON.stringify(W.rows(view, "nothing", now, "", "")), "[]");
     want(name, "runs of no node", JSON.stringify(W.rows(view, "runs", now, "no-such-node", "")), "[]");
     want(name, "items of no node", JSON.stringify(W.rows(view, "items", now, "no-such-node", "")), "[]");
+    checkNoRuns(name, view);
+    checkNoRuns(name + " idle", idle(view));
+    if (typeof W.noRuns === "function" && view.tasks.length > 0) {
+      const id = view.tasks[0].nodes[0].id;
+      want(name + " idle", "the words of no run of the body node " + id, W.noRuns(idle(view), id, ""), "Pick a task in the tasks table to see its runs.");
+    }
     checkLedger(name, view);
   }
 } else if (mode === "marks") {
@@ -732,6 +824,8 @@ if (mode === "rows") {
   if (laid === 0) fail("no run gives a map: marks was checked on nothing");
   checkOrder();
   checkPassedLoop();
+  checkTaskWaits();
+  checkZeroWait();
   checkWords();
 } else if (mode === "refresh") {
   checkRefresh();
@@ -753,7 +847,7 @@ if (broken.length > 0) {
   process.exit(1);
 }
 if (mode === "refresh") {
-  console.log("ok: every gives 3 s to a run that runs, 15 s to one that waits, and 0 to one that ended");
+  console.log("ok: every gives 3 s to a run that runs, 15 s to one that waits or failed, and 0 to one that is done");
 } else if (mode === "marks") {
   console.log("ok: the marks of " + views.size + " runs");
   for (const line of printed) console.log(line);

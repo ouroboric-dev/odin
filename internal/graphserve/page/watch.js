@@ -12,12 +12,13 @@
 //   YggWatch.markParts(mark)          ->  the parts of a mark's words: { head, time, wait, words }
 //   YggWatch.markText(mark, drop)     ->  the words of a mark as the map writes them, such as "done · 6m".
 //   YggWatch.rows(view, what, now, id, task)  ->  the rows of a table of the run, as below
+//   YggWatch.noRuns(view, id, task)   ->  what the table of the runs of the node id says when it has no row
 //   YggWatch.ledgerWords(view)        ->  the notice of the lines of the ledger that do not parse, or nothing
 //
 // now is the page's clock, in milliseconds (Date.now()). layout is what YggLayout.layout gives for the map of the
 // pack the run pinned, or null when the pack gives no map: for top, with nothing closed; for marks, as the map is
-// drawn, with the stages and frames it draws closed, and open the same map with nothing closed, which gives the kinds
-// of the nodes inside a closed stage or frame.
+// drawn, with the stages and frames it draws closed, and open the same map with nothing closed, which gives the boxes
+// inside a closed stage or frame: what a frame holds, and the body of a foreach.
 //
 // A time
 //
@@ -29,7 +30,8 @@
 // The pace (spec §3.9)
 //
 // The page asks again every 3 s while the run's state is running, every 15 s while it is stopped (at a gate, for a
-// person), paused, interrupted or unknown, and stops asking when it is done or failed.
+// person), paused, interrupted, unknown or failed, and stops asking when it is done. ygg resume restarts a failed run,
+// so the page asks on, as for a run that waits (ruling 14).
 //
 // The top line
 //
@@ -44,14 +46,15 @@
 //   spend   the cost so far in USD, from run.json; "about" when it is estimated
 //   last    the time since the run's last line, or "no event yet" with none
 //   stage   "Stage: <name>, for <time>" for the stage of the layout that holds current.top, with in brackets the
-//           part that was a wait at its gates (the stage's gate and every node the layout has as a gate); when no
-//           stage holds it, current.top is named as its own stage,
+//           part that was a wait for a person; when no stage holds it, current.top is named as its own stage,
 //           "Stage: <id>, for <time>"; "" with no current.
 //           A stage's time is from the earliest first of its nodes to the latest last, or to now while a node of it
-//           still runs (spec §3.4). While the run waits for a person, the wait under way counts in the stage's
-//           wait whatever level its gate is at: a gate in the body of tasks counts for "Stage: tasks" (ruling 10)
+//           still runs (spec §3.4). Its wait is the time of the runs of its nodes that are waits for a person (the
+//           results approved, rejected and waiting), and for a foreach among them, of the runs of every task's copies
+//           of its body: a wait at a gate in the body of tasks counts for "Stage: tasks", the one under way (ruling
+//           10) as the ones decided, so the wait never goes back when a person decides
 //   tasks   "Tasks: 5 done · 1 running · 0 blocked · 5 to do (of 11)", or "" for a run with no task
-//   asks    what the asking does: "Asks again every 3 s.", or that the run ended and the page asks no more
+//   asks    what the asking does: "Asks again every 3 s.", or that the run is done and the page asks no more
 //   ms      the figures under the words: time, wait, stopped, last (null with no line), stage (null with no time)
 //           and stageWait
 //
@@ -78,12 +81,13 @@
 // - A stage, open or closed, takes the first state of the order of §3.4 among its nodes; with none of them, skipped
 //   when every node is skipped, done when every node is done or skipped, else todo. Its time is from the earliest
 //   first of its nodes to the latest last, or to now while one of them runs (its time has since); null while none has
-//   started. The part that was a wait (wait) is the time of its gates, and, while the run waits for a person at a gate
-//   inside one of its nodes (a gate in the body of tasks), that wait under way (ruling 10). The view gives no kind:
-//   the gates of a stage are its stage's gate and the nodes of kind gate in open. A loop's attempt that passed is no
-//   wait.
-// - sent is a node's rejections, and a stage's the sum of its nodes'. words, joined with " · ": a loop's attempt and
-//   limit once it has an attempt ("attempt 2 of 3") and its open findings ("1 finding open"); a foreach's task counts,
+//   started. The part that was a wait (wait) is the time of the runs that are waits for a person (approved, rejected,
+//   waiting) of its nodes, and of every task's copies of the body of a foreach among them (open says which boxes are
+//   in that body): a gate's waits, a loop's that gave up and waited, the waits at the gates of the tasks, decided or
+//   under way (ruling 10). A loop's attempt that passed is no wait.
+// - sent is a node's rejections, and a stage's the sum of the rejections of its nodes and of those tasks' copies.
+//   words, joined with " · ": a loop's attempt and limit once it has an attempt ("attempt 2 of 3") and its open
+//   findings ("1 finding open"); a foreach's task counts,
 //   done of all ("5 of 11"), with the blocked ("1 blocked"), and on its open frame the task its body shows ("shows
 //   <slug>"); a node's returns ("returned 1×"), apart from its rejections, never added (§3.4). A stage's words give the
 //   returns of its nodes. A stage, or a loop or a fanout, that is to do with some of its nodes done says how many
@@ -102,7 +106,7 @@
 //
 // rows gives the rows of a table of the run at now: a list of rows, each a list of { key, value } with the same keys
 // in the same order, each value a text. A value from the run (a name, a title, a note, a reason, a role) is the text of
-// the view as it is: rows never escapes, cuts or changes it, and the page writes it as text (spec §3.11). what is:
+// the view as it is: rows never escapes, cuts or changes it, and the page writes it as text (spec §3.10). what is:
 //
 //   tasks     each task of the view, in its order: Task, its slug (the first value, which the page's button of the row
 //             picks); Title; Status (to do, running, done, blocked); Step, the body node of the step at position when
@@ -122,13 +126,17 @@
 //
 // Another what, an id of no node and a node with no items give no row.
 //
+// noRuns says what the table of the runs of id says with no row: a body node of a foreach runs only in a task, so with
+// no task shown (none picked, none doing) it says "Pick a task in the tasks table to see its runs."; with a task shown,
+// "It has not run in the task <slug>."; any other node "It has not run.".
+//
 // ledgerWords says, while lines of the ledger do not parse (ledger.unreadable), how many and where the first is, and
 // that the view leaves them out and that ygg metrics verifies the ledger (spec §3.7); "" while every line parses.
 (function () {
   "use strict";
 
   const PACE_LIVE = 3000; // a run that runs
-  const PACE_WAIT = 15000; // a run that waits, or that the page cannot tell
+  const PACE_WAIT = 15000; // a run that waits, that failed (ygg resume restarts it), or that the page cannot tell
   const SECOND = 1000;
 
   const WORDS = {
@@ -155,7 +163,7 @@
 
   function every(view) {
     const s = view && view.run ? view.run.state : "";
-    if (s === "done" || s === "failed") return 0;
+    if (s === "done") return 0;
     if (s === "running") return PACE_LIVE;
     return PACE_WAIT;
   }
@@ -180,38 +188,49 @@
     const current = view.run.current;
     if (!current) return null;
     const stage = layout ? layout.stages.find((s) => s.nodes.includes(current.top)) : undefined;
-    const figures = stageTime(view, stage ? stage.nodes : [current.top], stage ? stage.gate : "", kindsOf(layout), now);
+    const figures = stageTime(view, stage ? stage.nodes : [current.top], layout, now);
     return { name: stage ? stage.name : current.top, staged: !!stage, ms: figures.ms, wait: figures.wait };
   }
 
-  // kindsOf gives the kind of each box of a layout, by its id.
-  function kindsOf(layout) {
-    return new Map(layout ? layout.boxes.map((b) => [b.id, b.kind]) : []);
+  const WAITS = ["approved", "rejected", "waiting"]; // the results of a run that was a wait for a person
+
+  // copiesOf gives the nodes of every task of the view that copy a box of the body of a foreach among ids: open is
+  // the layout with nothing closed, whose boxes say which are in that body, at any depth; none without a layout.
+  function copiesOf(view, ids, open) {
+    if (!open) return [];
+    const boxes = new Map(open.boxes.map((b) => [b.id, b]));
+    const body = new Set();
+    for (const b of open.boxes) {
+      for (let p = boxes.get(b.parent); p; p = boxes.get(p.parent)) {
+        if (p.kind === "foreach" && ids.includes(p.id)) body.add(b.id);
+      }
+    }
+    const out = [];
+    for (const t of view.tasks || []) for (const n of t.nodes) if (body.has(n.id)) out.push(n);
+    return out;
   }
 
-  // stageTime gives the time of the top-level nodes ids, a stage of the layout whose gate is gate, or the node of
-  // current alone: { ms, wait }. ms is from the earliest first of the nodes to the latest last, or to now while one
-  // of them runs (its time has since); null while none has started. wait is the totals of its gates: gate, and every
-  // node whose kind (kinds, by id) is gate. While the run waits for a person at a gate inside one of the nodes, which
-  // is none of them (a gate in the body of tasks), the wait under way from waiting.since is added (ruling 10).
-  function stageTime(view, ids, gate, kinds, now) {
+  // stageTime gives the figures of the top-level nodes ids, a stage of the layout or the node of current alone:
+  // { ms, wait, sent }. ms is from the earliest first of the nodes to the latest last, or to now while one of them
+  // runs (its time has since); null while none has started. wait is the time at now of the runs that were waits for
+  // a person (WAITS) of the nodes and of the tasks' copies of the body of a foreach among them (copiesOf, from open,
+  // the layout with nothing closed); sent is the rejections of the same nodes. A wait under way is a run of the node
+  // it is at, so it counts once, at whatever level its gate is (ruling 10).
+  function stageTime(view, ids, open, now) {
     const nodes = view.nodes.filter((n) => ids.includes(n.id));
-    const current = view.run.current;
-    const waiting = view.run.state === "stopped" && current && ids.includes(current.top) ? view.waiting : null;
-    let first = null, last = null, runs = false, wait = 0, counted = false;
+    let first = null, last = null, runs = false, wait = 0, sent = 0;
     for (const n of nodes) {
       if (n.first) first = first === null ? at(n.first) : Math.min(first, at(n.first));
       if (n.last) last = last === null ? at(n.last) : Math.max(last, at(n.last));
       if (n.time.since) runs = true;
-      if (n.id === gate || kinds.get(n.id) === "gate") {
-        wait += total(n.time, now);
-        counted = counted || (waiting && n.id === waiting.node);
-      }
     }
-    if (waiting && !counted) wait += Math.max(0, Number(now) - at(waiting.since));
+    for (const n of nodes.concat(copiesOf(view, ids, open))) {
+      sent += n.rejections;
+      for (const r of n.runs) if (WAITS.includes(r.result)) wait += total(r.time, now);
+    }
     let ms = null;
     if (first !== null) ms = Math.max(0, (runs ? Number(now) : last === null ? first : last) - first);
-    return { ms: ms, wait: wait };
+    return { ms: ms, wait: wait, sent: sent };
   }
 
   // ---- The marks: see the top of this file.
@@ -281,8 +300,8 @@
     return parts.join(" · ");
   }
 
-  // stageMark is the mark of a stage of the layout, open or closed.
-  function stageMark(view, stage, kinds, now) {
+  // stageMark is the mark of a stage of the layout, open or closed; open is the layout with nothing closed.
+  function stageMark(view, stage, open, now) {
     const nodes = view.nodes.filter((n) => stage.nodes.includes(n.id));
     if (nodes.length === 0) return NONE;
     const states = nodes.map((n) => n.state);
@@ -292,20 +311,19 @@
       else if (states.every((x) => x === "done" || x === "skipped")) s = "done";
       else s = "todo";
     }
-    const figures = stageTime(view, stage.nodes, stage.gate, kinds, now);
+    const figures = stageTime(view, stage.nodes, open, now);
     const parts = [];
     const returns = nodes.reduce((sum, n) => sum + n.returns, 0);
     if (returns > 0) parts.push("returned " + returns + "×");
     const done = doneOf(s, nodes);
     if (done) parts.push(done);
-    const sent = nodes.reduce((sum, n) => sum + n.rejections, 0);
-    return { state: s, time: figures.ms, wait: figures.wait, sent: sent, words: parts.join(" · ") };
+    return { state: s, time: figures.ms, wait: figures.wait, sent: figures.sent, words: parts.join(" · ") };
   }
 
   function marks(view, layout, task, now, open) {
     const got = new Map();
     if (!layout) return got;
-    const plan = open || layout, kinds = kindsOf(plan);
+    const plan = open || layout;
     const boxes = new Map(layout.boxes.map((b) => [b.id, b]));
     const nodes = new Map(view.nodes.map((n) => [n.id, n]));
     const tasks = view.tasks || [];
@@ -331,7 +349,7 @@
       const body = inBody(box);
       const n = body ? copies.get(box.id) : nodes.get(box.id);
       let m = NONE;
-      if (stage) m = stageMark(view, stage, kinds, now);
+      if (stage) m = stageMark(view, stage, plan, now);
       else if (body && !shown) m = NONE;
       else if (n) {
         m = { state: n.state, time: n.first ? total(n.time, now) : null, wait: null, sent: n.rejections, words: nodeWords(n, box, view, shown, held(box)) };
@@ -340,7 +358,7 @@
       return m;
     }
     for (const box of layout.boxes) mark(box);
-    for (const stage of layout.stages) got.set(stage.id, stageMark(view, stage, kinds, now));
+    for (const stage of layout.stages) got.set(stage.id, stageMark(view, stage, plan, now));
     return got;
   }
 
@@ -410,6 +428,13 @@
     return n ? n.runs.map((r) => runRow(r, now)) : [];
   }
 
+  function noRuns(view, id, task) {
+    const tasks = view.tasks || [];
+    if (view.nodes.some((n) => n.id === id) || !tasks.some((t) => t.nodes.some((n) => n.id === id))) return "It has not run.";
+    const shown = (task && tasks.find((t) => t.slug === task)) || tasks.find((t) => t.status === "doing") || null;
+    return shown ? "It has not run in the task " + shown.slug + "." : "Pick a task in the tasks table to see its runs.";
+  }
+
   function ledgerWords(view) {
     const l = view.ledger;
     if (!l || !(l.unreadable > 0)) return "";
@@ -473,6 +498,7 @@
     markParts: markParts,
     markText: markText,
     rows: rows,
+    noRuns: noRuns,
     ledgerWords: ledgerWords,
   };
 })();

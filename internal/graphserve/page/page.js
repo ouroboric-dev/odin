@@ -135,7 +135,9 @@ applyMode(savedMode()); // now, before the page is drawn, so it is never drawn i
 // ---- The server
 
 // answer reads what the server said: { status, doc, error }. doc is the document of a 200, or with asText its text,
-// which may be empty; error is the text of any other answer, or the page's own words when the server gave none.
+// which may be empty; error is the text of any other answer, or the page's own words when the server gave none. Each
+// route the page asks (api/...) answers a 404 with a document; a 404 with none is the server's answer to a key it does
+// not know, as when ygg graph was started again, with a new key, under the page that was open.
 async function answer(asked, asText) {
   var res, doc = null;
   try {
@@ -150,6 +152,10 @@ async function answer(asked, asText) {
   }
   if (res.status === 200 && (asText ? doc !== null : doc)) return { status: 200, doc: doc, error: '' };
   var text = doc && typeof doc.error === 'string' ? doc.error : 'ygg graph answered ' + res.status + ' and no document.';
+  if (res.status === 404 && !(doc && typeof doc.error === 'string')) {
+    text = 'ygg graph answered 404 and no document: the address of this page holds a key the server does not know, as when ' +
+      'ygg graph was started again. Open the new address the command printed.';
+  }
   return { status: res.status, doc: null, error: text };
 }
 
@@ -1690,7 +1696,7 @@ function showNoPack() {
   byId('pack-name').textContent = '';
   byId('pack-version').textContent = '';
   showFile('', '', 'No pack is open.');
-  noMap('No pack is open. Pick one from the list of packs.');
+  noMap(state.runs ? 'No pack or run is open. Pick one from the list.' : 'No pack is open. Pick one from the list of packs.');
   say([]);
 }
 
@@ -1797,14 +1803,15 @@ async function runsTick() {
 //
 // A pick of a run, or an address that ends with #run=<id>, opens the run mode. state.run is then the open run:
 //
-//   { id, view, plan, pace, timer, error, mapAsked, gate, picked, from, task }
+//   { id, view, plan, pace, timer, error, mapAsked, packState, gate, picked, from, task }
 //
 // view is the last view of the run that came, or null before the first; plan is the layout of the map of its pack,
 // with nothing closed, which YggWatch.top reads the stages from; pace is the time to the next request, from
 // YggWatch.every; timer is the request that waits; error is the error of the last answer, or ''; mapAsked says that
-// the map was asked for, or that there is none; gate is what showGate wrote last of the gate that waits; picked is the
-// node picked on the map and the place of the table of its runs in the fields, or null (showFields); from is the pack
-// that was open before, which #run-leave opens again; task is the slug of the task whose states the body of the
+// the map was asked for, or that there is none; packState is the state of the run's pack when it was (pack.state), so
+// that the map is asked for again when it changes; gate is what showGate wrote last of the gate that waits; picked is
+// the node picked on the map and the place of the table of its runs in the fields, or null (showFields); from is the
+// pack that was open before, which #run-leave opens again; task is the slug of the task whose states the body of the
 // foreach shows, or '' for the task that is doing (pickTask).
 //
 // state.pack is RUN and the run's id, so the map of the run's pack is drawn by showView as a pack's is, from
@@ -1857,7 +1864,7 @@ function followHash() {
 function openRun(id) {
   var from = state.run ? state.run.from : state.pack;
   endRun();
-  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, gate: null, picked: null, from: from, task: '' };
+  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, packState: '', gate: null, picked: null, from: from, task: '' };
   state.pack = RUN + id;
   state.turn++; // a view of a pack still asked for is dropped
   forgetPrompt();
@@ -1951,8 +1958,9 @@ function sentence(text) {
 
 // showRun shows what the last answer gave: the top line, the notice of the lines of the ledger that do not parse, the
 // marks on the map, the tables, the gate that waits, the notice of the run's pack, the error of an answer that failed;
-// and the first time, the map of the run's pack, or why there is none. Before a first view came, an answer that
-// failed says that the run could not be opened, in the server's words, and the map says so too.
+// and the first time, and again when the state of the run's pack changed (it changed, or came back, or went), the map
+// of the run's pack, or why there is none: the notice says what the map shows. Before a first view came, an answer
+// that failed says that the run could not be opened, in the server's words, and the map says so too.
 function showRun(run) {
   if (!run.view) {
     note(byId('run-problem'), 'The page could not open this run. ' + sentence(run.error) + ' It asks again every ' + run.pace / 1000 + ' s.');
@@ -1967,8 +1975,9 @@ function showRun(run) {
   showGate(run.view.waiting);
   showMarks(Date.now(), true);
   showPackNotice(run.view.pack);
-  if (run.mapAsked) return;
+  if (run.mapAsked && run.packState === run.view.pack.state) return;
   run.mapAsked = true;
+  run.packState = run.view.pack.state;
   if (run.view.pack.state === 'missing' || run.view.pack.state === 'refused') showNoRunMap(run.view.pack);
   else loadRunMap(run);
 }
@@ -2062,7 +2071,7 @@ function tick() {
 //
 // watch.js gives every row (YggWatch.rows): a list of { key, value }, and every value is text. Most of it is the
 // run's, from agents and the ledger: a name, a title, a note, a reason. The page writes each value with textContent,
-// whatever it holds, and so the gate's text, a line for each of its lines (spec §3.11). A table is a <table> with its
+// whatever it holds, and so the gate's text, a line for each of its lines (spec §3.10). A table is a <table> with its
 // name as its caption and the keys as its head; it takes the focus (tabindex 0), so the keys reach each one and
 // scroll to it. A row of the tasks table holds a button, the task's slug, that picks the task (pickTask) with a click,
 // Enter or Space, and says whether it is picked (aria-pressed); a press on the task picked picks none, which shows the
@@ -2173,11 +2182,12 @@ function showItems(now) {
   });
 }
 
-// showPicked writes the table of the runs of the node picked on the map, under its fields, at now.
+// showPicked writes the table of the runs of the node picked on the map, under its fields, at now. With no run, it
+// says what YggWatch.noRuns says: a body node of a foreach with no task shown asks for a task to be picked.
 function showPicked(now) {
   var run = state.run;
   if (!run || !run.view || !run.picked) return;
-  fillTable(run.picked.place, 'Runs of ' + run.picked.id, runRows('runs', now, run.picked.id), 'It has not run.', false);
+  fillTable(run.picked.place, 'Runs of ' + run.picked.id, runRows('runs', now, run.picked.id), YggWatch.noRuns(run.view, run.picked.id, run.task), false);
 }
 
 // showGate writes the gate the run waits at into the run's text: where it waits, the name of its file, and the file's

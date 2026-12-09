@@ -405,9 +405,11 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
 #unplaced.run-table-place, #fields .run-table-place { padding: 12px 0 0; }
 
 /* A table of the run: its name as its caption, the keys as its head in the caption style, a row for each line, with a
-   line of --border, which is decoration, under each. A value is text as the run wrote it: it wraps anywhere and keeps
-   its line breaks. A row of the tasks table starts with a button, its task's slug, with the edge of a control; the
-   task picked is the button turned over, as a toggle that is on. A table takes the focus, so the keys reach it. */
+   line of --border, which is decoration, under each. A value is text as the run wrote it: it keeps its line breaks,
+   and wraps at any letter where it must (overflow-wrap: anywhere, which an auto-layout table counts in its narrowest
+   width, where break-word is not), so a long path or slug does not make the panel scroll sideways. A row of the tasks
+   table starts with a button, its task's slug, with the edge of a control; the task picked is the button turned over,
+   as a toggle that is on. A table takes the focus, so the keys reach it. */
 .run-table { width: 100%; border-collapse: collapse; }
 .run-table caption { padding-bottom: 4px; font-weight: var(--weight-ui-strong); text-align: left; }
 .run-table th, .run-table td { padding: 4px 12px 4px 0; border-bottom: 1px solid var(--border); text-align: left; vertical-align: baseline; overflow-wrap: break-word; }
@@ -420,7 +422,7 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   white-space: nowrap;
 }
 main .run-table th { color: var(--muted); --on: var(--bg); }
-.run-table td { white-space: pre-wrap; }
+.run-table td { white-space: pre-wrap; overflow-wrap: anywhere; }
 #file .run-table .hint { padding: 4px 0; } /* the line of a table with no row, in a cell as a value is */
 .run-table button {
   min-height: 24px;

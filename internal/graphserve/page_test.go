@@ -2007,6 +2007,10 @@ func runListFaults(js, html string) []string {
 	}
 	faults = append(faults, needIn(code, "listen()", "if (!byId('packs').hidden && state.runs) listRuns();")...)
 	faults = append(faults, needIn(code, "leaveRun()", "showPanel(byId('packs'), byId('packs-toggle'), true);")...)
+	// a run left with no pack before it, and a page whose list holds runs, says a pack or a run is picked from the list
+	faults = append(faults, needIn(code, "showNoPack()", "state.runs ? 'No pack or run is open. Pick one from the list.'")...)
+	// a server started again has a new key: an answer of 404 with no document says so, and where the page is now
+	faults = append(faults, needIn(code, "answer(asked, asText)", "res.status === 404", "Open the new address the command printed.")...)
 	if !strings.Contains(code, "var RUNS_PACE = 15000;") {
 		faults = append(faults, "page.js has no var RUNS_PACE = 15000;")
 	}
@@ -2032,6 +2036,8 @@ func runMapFaults(js, html string) []string {
 	faults = append(faults, needIn(code, "showRun(run)", "if (run.view.pack.state === 'missing' || run.view.pack.state === 'refused') showNoRunMap(run.view.pack);",
 		"else loadRunMap(run);", "showPackNotice(run.view.pack);")...)
 	faults = append(faults, needIn(code, "loadRunMap(run)", "await load();", "layoutOf(state.view)")...)
+	// the map is asked for again when the state of the run's pack changes, so that the notice says what the map shows
+	faults = append(faults, needIn(code, "showRun(run)", "if (run.mapAsked && run.packState === run.view.pack.state) return;", "run.packState = run.view.pack.state;")...)
 	faults = append(faults, needIn(code, "showNoRunMap(pack)", "noMap(")...)
 	faults = append(faults, needIn(code, "showPackNotice(pack)", "pack.state === 'changed'", "pack.error", "if (area.textContent === words) return;")...)
 	// a run that could not be opened says so, in the server's words, and the map does not stay on loading
@@ -2087,6 +2093,11 @@ func TestPageWatchesARun(t *testing.T) {
 		"refuses a top line that grows and fits nothing": {"  if (roomOfTop() !== room) fitAgain(); // a line", "  // a line", func(js, _ string) []string { return tickFaults(js) },
 			"tick() does not hold if (roomOfTop() !== room) fitAgain();"},
 		"refuses a top line that never ticks": {"setInterval(tick, TICK);", "", func(js, _ string) []string { return tickFaults(js) }, "start() does not hold setInterval(tick, TICK);"},
+		"refuses a map asked for once whatever its pack does": {"if (run.mapAsked && run.packState === run.view.pack.state) return;", "if (run.mapAsked) return;", runMapFaults,
+			"showRun(run) does not hold if (run.mapAsked && run.packState"},
+		"refuses a list of packs named where runs are listed too": {"state.runs ? 'No pack or run is open. Pick one from the list.'", "'No pack is open. Pick one from the list of packs.'",
+			runListFaults, "showNoPack() does not hold state.runs ?"},
+		"refuses a 404 of a server started again said as any 404": {"Open the new address the command printed.", "", runListFaults, "answer(asked, asText) does not hold Open the new address"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.Contains(js, c.from) {
@@ -2253,7 +2264,7 @@ func TestPageDrawsTheRunOnTheMap(t *testing.T) {
 
 // tableFaults says where the tables of a run could show what is not the run's last view at the page's clock, stand
 // still, write a text of the run as anything but text, or be out of reach of the keys, and where the gate that waits
-// or the lines of the ledger that do not parse could be said nowhere (watch spec §3.10, §3.11, review focus 3), which
+// or the lines of the ledger that do not parse could be said nowhere (watch spec §3.10, review focus 3), which
 // no test of Node can drive. The page asks YggWatch.rows in one place, runRows, for the open run's last view and its
 // picked task. fillTable writes every value with textContent and makes every table take the focus; a row of the tasks
 // table holds a button that picks the task. The tables are written after each answer, once a second, when a task is
@@ -2271,7 +2282,7 @@ func tableFaults(js, html string) []string {
 	faults = append(faults, needIn(code, "showTables(now)", "runRows('sessions', now, '')", "runRows('tasks', now, '')", "runRows('unplaced', now, '')",
 		"showItems(now);", "showPicked(now);")...)
 	faults = append(faults, needIn(code, "showItems(now)", "runRows('items', now, n.id)")...)
-	faults = append(faults, needIn(code, "showPicked(now)", "runRows('runs', now, run.picked.id)")...)
+	faults = append(faults, needIn(code, "showPicked(now)", "runRows('runs', now, run.picked.id)", "YggWatch.noRuns(run.view, run.picked.id, run.task)")...)
 	faults = append(faults, needIn(code, "tick()", "showTables(Date.now());")...)
 	faults = append(faults, needIn(code, "showRun(run)", "showTables(Date.now());", "showGate(run.view.waiting);",
 		"note(byId('run-ledger'), YggWatch.ledgerWords(run.view));")...)
@@ -2301,6 +2312,29 @@ func tableFaults(js, html string) []string {
 		}
 	}
 	return faults
+}
+
+// A value of a table of the run that is long and has no space, a path or a slug, wraps where it must, so the panel
+// does not scroll sideways: overflow-wrap: anywhere, which an auto-layout table counts in its narrowest width, where
+// break-word is not.
+func TestRunTablesWrapLongValues(t *testing.T) {
+	wraps := func(rules []cssRule) bool {
+		for _, r := range rules {
+			for _, d := range r.decls {
+				if r.sel == ".run-table td" && len(r.at) == 0 && d.prop == "overflow-wrap" && d.value == "anywhere" {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	css := cssText(t, "page.css")
+	if !wraps(mustCSS(t, "page.css", css)) {
+		t.Error("page.css: .run-table td has no overflow-wrap: anywhere")
+	}
+	if wraps(mustCSS(t, "page.css", strings.Replace(css, ".run-table td { white-space: pre-wrap; overflow-wrap: anywhere; }", ".run-table td { white-space: pre-wrap; }", 1))) {
+		t.Error("the check finds overflow-wrap: anywhere where the rule has none")
+	}
 }
 
 // The tables of a run, its waiting gate and the notice of its ledger keep their rules (watch spec §3.10): what the
@@ -2341,6 +2375,8 @@ func TestPageDrawsTheTables(t *testing.T) {
 		"refuses the sessions left out of the tables": {"runRows('sessions', now, '')", "[]", "showTables(now) does not hold runRows('sessions', now, '')"},
 		"refuses the names with no place left out":    {"runRows('unplaced', now, '')", "[]", "showTables(now) does not hold runRows('unplaced', now, '')"},
 		"refuses the items of a fanout left out":      {"runRows('items', now, n.id)", "[]", "showItems(now) does not hold runRows('items', now, n.id)"},
+		"refuses a body node that says it has not run": {"YggWatch.noRuns(run.view, run.picked.id, run.task)", "'It has not run.'",
+			"showPicked(now) does not hold YggWatch.noRuns("},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.Contains(js, c.from) {
