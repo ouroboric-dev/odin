@@ -6,8 +6,7 @@
 // The areas of the page, by id:
 //
 //   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack; #realm
-//                 is the realm preview; #file-toggle opens and closes the file; #legend-toggle opens and closes the
-//                 legend; #mode sets light, dark or system
+//                 is the realm preview; #mode sets light, dark or system
 //   #realm-help   what the realm preview is for, in a row of its own under the top bar, so that the bar keeps its
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
@@ -19,8 +18,10 @@
 //   #run-notice   what the page says of the pack the run pinned: changed, or gone or refused, which has no map
 //   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
 //                 project's runs, one button for each in #run-list
-//   #map-tools    the map's controls, shown with a map: #zoom-out, #zoom-in and #zoom-fit, and the scale in #zoom-scale;
-//                 before them, in #levels, #level-overview and #level-details close and open every stage and frame
+//   #map-tools    the map's row, always shown, in three groups: #legend-toggle (#legend-group); #zoom-out, #zoom-in,
+//                 #zoom-fit, #level-toggle and the scale in #zoom-scale (#zoom-group); and #file-toggle. With no map
+//                 only File shows (stopMap). #level-toggle says the level it moves to and closes or opens every stage
+//                 and frame (showLevelWord, showLevel)
 //   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
 //                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it. While
@@ -512,7 +513,7 @@ var STAGE_FOOT = 20; // from the boxes of an open stage down to its mark: room f
 var STAGE_FOOT_RUN = 36; // the same in the run mode: room for a gate's id and its mark under it
 var MAP_PAD = 16;    // the padding of #map (page.css)
 var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
-var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
+var DRAG_FROM = 4;   // px a press must move to be a drag of the map and not a click
 
 // mapStart is the start of every map: the empty <svg> that page.html holds in a <template>. drawMap copies it. The
 // script takes the name of SVG's space from it, since that name is written as an address, and the page's checks
@@ -1214,34 +1215,100 @@ function fitMap(map) {
 
 // ---- The scale
 
-// fitScale is the scale at which the whole map is in the part of its area that is seen, and never more than 1.
+// fitScale is the scale at which the whole map fills the part of its area that is seen: smaller for a large map,
+// larger for a small one, up to the most the zoom has (YggPick.ZOOM_MOST).
 function fitScale(map) {
   var v = mapView();
   var w = Math.max(v.right - v.left - 2 * MAP_PAD, 1), h = Math.max(v.bottom - v.top - 2 * MAP_PAD, 1);
-  return Math.min(1, w / map.bounds.w, h / map.bounds.h);
+  return Math.min(YggPick.ZOOM_MOST, w / map.bounds.w, h / map.bounds.h);
 }
 
 // setScale sets the size of the drawing: from the scale that shows the map whole, or a quarter if that is less,
 // up to twice its size.
 function setScale(map, scale) {
   byId('map').querySelectorAll('.room').forEach(function (room) { room.remove(); }); // see roomFor
-  map.scale = Math.min(ZOOM_MOST, Math.max(Math.min(ZOOM_LEAST, fitScale(map)), scale));
+  map.scale = Math.min(YggPick.ZOOM_MOST, Math.max(Math.min(YggPick.ZOOM_LEAST, fitScale(map)), scale));
   map.svg.setAttribute('width', Math.max(Math.floor(map.bounds.w * map.scale), 1));
   map.svg.setAttribute('height', Math.max(Math.floor(map.bounds.h * map.scale), 1));
   byId('zoom-scale').textContent = Math.round(map.scale * 100) + '%';
 }
 
-// zoomBy makes the map larger or smaller around the middle of what is seen. A step that crosses 100% stops on it.
-function zoomBy(factor) {
+// zoomBy makes the map larger or smaller. Without at it is around the middle of what is seen; with at, a point
+// { x, y } of the client, the point of the map under at stays under it. A step that crosses 100% stops on it.
+function zoomBy(factor, at) {
   var map = state.map, area = byId('map');
   if (!map) return;
   setFit(false, true); // a person sets the scale now
   var was = map.scale, next = was * factor, v = mapView(), half = (v.right - v.left) / 2; // of what is seen
-  if ((was < 1 && next > 1) || (was > 1 && next < 1)) next = 1;
+  if ((was < 1 && next > 1) || (was > 1 && next < 1) || Math.abs(next - 1) < 1e-9) next = 1;
+  if (at) {
+    var r = map.svg.getBoundingClientRect(), mx = (at.x - r.left) / was, my = (at.y - r.top) / was;
+    setScale(map, next);
+    var after = map.svg.getBoundingClientRect();
+    area.scrollLeft += after.left + mx * map.scale - at.x;
+    area.scrollTop += after.top + my * map.scale - at.y;
+    return;
+  }
   var cx = (area.scrollLeft + half) / was, cy = (area.scrollTop + area.clientHeight / 2) / was;
   setScale(map, next);
   area.scrollLeft = cx * map.scale - half;
   area.scrollTop = cy * map.scale - area.clientHeight / 2;
+}
+
+// onWheel takes every turn of the wheel on the map: nothing scrolls up or down by it. A turn that is more up or down
+// than sideways, without Shift, zooms the map around the pointer (Ctrl with it too: a pinch). Any other turn scrolls
+// sideways, here: by deltaX, or by deltaY with Shift. A turn that zooms turns Fit off, even where the scale does not
+// move (at the most or the least). With no map the turn is left to the page.
+function onWheel(event) {
+  if (!state.map) return; // with no map the wheel is the page's: a long message in the area scrolls
+  event.preventDefault();
+  var map = state.map, area = byId('map');
+  if (!(Math.abs(event.deltaY) > Math.abs(event.deltaX)) || event.shiftKey) {
+    var unit = event.deltaMode === 1 ? 100 / 3 : event.deltaMode === 2 ? 100 : 1; // lines and pages, as wheelScale
+    area.scrollLeft += (event.shiftKey ? event.deltaY || event.deltaX : event.deltaX) * unit;
+    return;
+  }
+  setFit(false, true); // a turn turns Fit off, as - and + do, even where the scale does not move
+  var next = YggPick.wheelScale(map.scale, event.deltaY, event.deltaMode);
+  if (Math.abs(next - map.scale) < 1e-9) return;
+  zoomBy(next / map.scale, { x: event.clientX, y: event.clientY });
+}
+
+// The drag: a press of the main button on the map that moves more than DRAG_FROM px drags it, and the map's scroll
+// follows the pointer. The pointer is captured when the drag starts, not at the press, so a press that stays a click
+// is a click on its box or button. The click that ends a drag is stopped before it picks (see listen).
+var drag = null;  // { id, x, y, left, top, moved } of the press that may become a drag
+var dragged = false; // a drag has just ended: the click that follows it is stopped
+
+function dragStart(event) {
+  if (event.button !== 0 || event.pointerType === 'touch' || !state.map) return; // a touch scrolls by itself
+  var area = byId('map');
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: area.scrollLeft, top: area.scrollTop, moved: false };
+}
+
+function dragMove(event) {
+  if (!drag || event.pointerId !== drag.id) return;
+  if (event.buttons === 0) return dragEnd(event); // the button was let go where the page heard nothing
+  var area = byId('map'), dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  if (!drag.moved) {
+    if (Math.abs(dx) <= DRAG_FROM && Math.abs(dy) <= DRAG_FROM) return;
+    drag.moved = true;
+    area.setPointerCapture(event.pointerId);
+    area.classList.add('dragging');
+  }
+  area.scrollLeft = drag.left - dx;
+  area.scrollTop = drag.top - dy;
+}
+
+function dragEnd(event) {
+  if (!drag || event.pointerId !== drag.id) return;
+  var area = byId('map'), moved = drag.moved;
+  drag = null;
+  if (!moved) return;
+  area.classList.remove('dragging');
+  if (area.hasPointerCapture(event.pointerId)) area.releasePointerCapture(event.pointerId);
+  dragged = true; // the click of this release comes next; if none comes, the flag must not outlive it
+  setTimeout(function () { dragged = false; }, 0);
 }
 
 // savedFit says whether the page kept Fit on. It starts off.
@@ -1344,7 +1411,8 @@ function buildMap(view, plan, pack) {
 // stopMap forgets the map on screen and hides its controls.
 function stopMap() {
   state.map = null;
-  byId('map-tools').hidden = true;
+  byId('legend-group').hidden = true; // with no map the row keeps File, which stays reachable
+  byId('zoom-group').hidden = true;
 }
 
 // drawMap draws the map of a view in #map, from YggLayout.layout(view, closed), with the frames of state.closed drawn
@@ -1361,8 +1429,8 @@ function drawMap(view, pack) {
     return;
   }
   var map = buildMap(view, plan, pack);
-  byId('map-tools').hidden = false;
-  byId('levels').hidden = YggPick.folds(view, plan.stages).length === 0; // with nothing to open or close, the two do nothing
+  byId('legend-group').hidden = false;
+  byId('zoom-group').hidden = false;
   area.replaceChildren(map.svg);
   fitMap(map);
   // With Fit off, a new view starts at its own size, at its start, where its words can be read; Fit is one press
@@ -1372,6 +1440,7 @@ function drawMap(view, pack) {
   area.scrollLeft = kept ? kept.left : 0;
   area.scrollTop = kept ? kept.top : 0;
   state.map = map;
+  showLevelWord(); // the level button's word, for the folds this map has
   fitAgain();
 }
 
@@ -1585,6 +1654,7 @@ function redraw(frame) {
 // where it was.
 function openFold(id) {
   if (state.closed.delete(id)) redraw(id);
+  showLevelWord();
 }
 
 // closeFold closes an open stage or frame, from the button that closes it. What was picked inside it has no box any
@@ -1596,6 +1666,7 @@ function closeFold(id) {
   if (picked && YggPick.foldOf(picked, state.map.plan.stages) === id) mark(id);
   state.closed.add(id);
   redraw(id);
+  showLevelWord();
   var box = focusBox(id);
   if (box && !seen(box)) bring(box, FOCUS_ROOM);
 }
@@ -1610,8 +1681,22 @@ function showLevel(overview) {
   if (overview && fold) mark(fold);
   state.closed = new Set(overview ? YggPick.folds(state.view, state.map.plan.stages) : []);
   redraw('');
+  showLevelWord();
   area.scrollLeft = 0;
   area.scrollTop = 0;
+}
+
+// showLevelWord sets the one level button: its word is YggPick.level of the folds and the closed ones, and its name
+// is the words for that word. With nothing to open or close, or no map, it is hidden. Every change of state.closed is
+// followed by it (and drawMap calls it for the map it has drawn).
+function showLevelWord() {
+  var button = byId('level-toggle');
+  var folds = state.map ? YggPick.folds(state.view, state.map.plan.stages) : [];
+  button.hidden = folds.length === 0;
+  var word = YggPick.level(folds, state.closed);
+  button.dataset.word = word;
+  button.textContent = word === 'overview' ? 'Overview' : 'Details';
+  button.setAttribute('aria-label', YggPick.levelWords()[word]);
 }
 
 // press is a click, Enter or Space on a box: it picks what the box stands for. A closed frame is opened first, and
@@ -1657,6 +1742,7 @@ function showView(view) {
   var before = state.map && state.map.pack === state.pack ? state.view : null;
   var again = before ? state.picked : '';
   state.closed = new Set(YggPick.closedIn(view, before, Array.from(state.closed), stagesOf(view), before ? state.map.plan.stages : []));
+  showLevelWord(); // drawMap sets it again for the map of the new view
   state.view = view;
   if (state.pack === NAMED) state.named = view.pack;
   // A pack whose pack.yaml does not load has no name of its own: the bar then shows the name it was opened by.
@@ -2273,12 +2359,14 @@ function listen() {
     if (state.pack) load();
   });
   byId('mode').addEventListener('change', function (event) { chooseMode(event.target.value); });
-  byId('zoom-out').addEventListener('click', function () { zoomBy(1 / ZOOM_STEP); });
-  byId('zoom-in').addEventListener('click', function () { zoomBy(ZOOM_STEP); });
+  byId('zoom-out').addEventListener('click', function () { zoomBy(1 / YggPick.ZOOM_STEP); });
+  byId('zoom-in').addEventListener('click', function () { zoomBy(YggPick.ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
   window.addEventListener('resize', fitAgain);
-  byId('level-overview').addEventListener('click', function () { showLevel(true); });
-  byId('level-details').addEventListener('click', function () { showLevel(false); });
+  byId('level-toggle').addEventListener('click', function () {
+    var word = byId('level-toggle').dataset.word;
+    showLevel(word === 'overview');
+  });
   byId('run-leave').addEventListener('click', leaveRun);
   window.addEventListener('hashchange', followHash); // an address with #run=<id> opens that run
   // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
@@ -2289,6 +2377,18 @@ function listen() {
   });
   // A click on the ground of the map, and Escape in the map, the fields or the verdict, pick nothing.
   byId('map').addEventListener('click', function () { pick(''); });
+  byId('map').addEventListener('click', function (event) {
+    if (!dragged) return;
+    dragged = false;
+    event.stopPropagation(); // the click that ends a drag picks nothing, not even the ground
+    event.preventDefault();
+  }, true);
+  byId('map').addEventListener('wheel', onWheel, { passive: false });
+  byId('map').addEventListener('pointerdown', dragStart);
+  byId('map').addEventListener('pointermove', dragMove);
+  byId('map').addEventListener('lostpointercapture', dragEnd);
+  window.addEventListener('pointerup', dragEnd); // wherever the button is let go
+  window.addEventListener('pointercancel', dragEnd);
   mainArea().addEventListener('keydown', function (event) {
     if (event.key === 'Escape') pick('');
   });
@@ -2313,11 +2413,9 @@ function showStore(store) {
 // could not be listed, since the list is where the page says so. It reads the list of the project's runs, and opens
 // the run the address names after #run=, as the command prints it for --run.
 async function start() {
-  var levels = YggPick.levelWords();
   listen();
   byId('mode').querySelectorAll('input').forEach(function (input) { input.checked = input.value === savedMode(); });
-  byId('level-overview').setAttribute('aria-label', levels.overview);
-  byId('level-details').setAttribute('aria-label', levels.details);
+  showLevelWord();
   byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());
   setFit(savedFit(), false); // before the first map is drawn, so that it is drawn fitted
   var asked = [askStore(), askView(NAMED, ''), askRuns()];

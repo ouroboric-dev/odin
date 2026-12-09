@@ -100,8 +100,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 }
 #verdict:focus-visible { outline-offset: -2px; }
 
-/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the file's toggle, the
-   legend's toggle, the mode. One row, and nothing in it wraps.
+/* The top bar: the mark, the title, the list's toggle, the open pack, the realm preview, the mode. One row, and nothing in it wraps.
 
    The name of the open pack has its room first. Its room starts from its own width (auto), and it takes what the bar
    has to spare, so the controls after it sit at the right. In a window too narrow for all of the row the title gives
@@ -191,7 +190,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   cursor: pointer;
 }
 .bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover, #run-top button:hover { border-color: var(--text); --on: var(--bg); }
-.bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
+.bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .map-tools button[aria-pressed="true"], .map-tools button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
   --on: var(--text);
@@ -230,7 +229,10 @@ main {
 }
 /* The map's area holds the map and, over its top left corner, the legend. It takes the place the map took. */
 .map-area { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); }
-#map { flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; }
+#map { flex: 1 1 0; min-width: 0; min-height: calc(16 * var(--size-ui)); overflow: auto; padding: 16px; cursor: grab; scrollbar-width: none; }
+#map::-webkit-scrollbar { display: none; }
+#map.dragging { cursor: grabbing; }
+#map svg { user-select: none; }
 #fields, #verdict {
   flex: none;
   overflow: auto;
@@ -542,9 +544,12 @@ main .run-table th { color: var(--muted); --on: var(--bg); }
 
    An edge keeps its width at every scale (vector-effect), so a map zoomed far out to fit still shows its boxes. */
 
-.map-tools { display: flex; flex: none; gap: 16px; align-items: center; justify-content: flex-end; padding: 8px 16px 0; }
-.levels, .zoom { display: flex; gap: 4px; align-items: center; }
-.map-tools .caption { margin-right: 8px; font-variant-numeric: tabular-nums; }
+.map-tools { display: flex; flex: none; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 16px 0; }
+.tools-left, .tools-right, .zoom { display: flex; gap: 4px; align-items: center; }
+.tools-left, .tools-right { flex: 1 1 0; min-width: max-content; }
+.tools-right { justify-content: flex-end; }
+.zoom { flex-wrap: wrap; justify-content: center; }
+.map-tools .caption { margin-left: 8px; font-variant-numeric: tabular-nums; }
 .map-svg { display: block; user-select: none; }
 .room { display: block; } /* empty, of no height: the room to keep a frame that closed where it was (page.js, roomFor) */
 .name {

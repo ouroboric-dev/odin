@@ -845,7 +845,7 @@ The editor has three parts:
   each loop with `realm: leaf`, with the number and the names of the checks it takes from that realm, and a button
   that picks the loop.
 
-  The legend is a panel over the map's left side, which a toggle of the top bar opens. `YggPick.legend` gives its
+  The legend is a panel over the map's left side, which a toggle of the map's row opens. `YggPick.legend` gives its
   entries: one for every look of a box, for a closed frame, for a closed and an open stage, for every look of an
   arrow, for the mark of the pick and for each of the eight states of a run (a glyph and the word of
   `YggWatch.markWord`), each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences
@@ -856,9 +856,22 @@ The editor has three parts:
 
   Fit is a toggle (spec §3.6): `state.fit`, kept in the browser as the legend is, and said by `aria-pressed` on the
   button. One function, `fitAgain()`, fits the map when Fit is on and does nothing when it is off. `drawMap` (so a stage or a frame
-  that opens or closes, Overview, Details, another realm and another pack), `setLegend`, `showPanel`, `refit` and the
-  window's resize call it. `zoomBy` turns Fit off, a second press on Fit turns it off and keeps the scale, and a pick
+  that opens or closes, the level button, another realm and another pack), `setLegend`, `showPanel`, `refit` and the
+  window's resize call it. `zoomBy(factor, at)` turns Fit off (the wheel calls it with the pointer as `at`, so the point under the pointer stays under it), a second press on Fit turns it off and keeps the scale, and a pick
   changes no scale. `YggPick.fitWords` gives the button's name.
+
+  The wheel and the drag: `onWheel` on `#map` (a listener that is not passive) returns when there is no map, and otherwise
+  calls `preventDefault` on every turn (Ruling 61). It zooms by `YggPick.wheelScale` when the turn is more vertical than
+  sideways and Shift is not held, and turns Fit off then even if the scale does not move; any other turn it scrolls
+  sideways itself (by `deltaX`, or `deltaY` with Shift), never up or down. A press of the main button that moves more than `DRAG_FROM` (4 px) drags: the scroll follows the pointer,
+  the pointer is captured when the drag starts, and the click that ends it is stopped in the capture phase before it
+  picks. `#map` shows no scroll bar. `YggPick` holds the zoom constants.
+
+  The map's controls are one row, `#map-tools`, in three groups: Legend (`#legend-toggle`); out, in, Fit, the level
+  button (`#level-toggle`) and the scale; File (`#file-toggle`). The top bar holds none of the three toggles. The
+  level button shows `YggPick.level(folds, closed)`: Overview when there are folds and every one is open (a press
+  closes them all), else Details (a press opens them all). `showLevelWord` sets it, and every write of
+  `state.closed` is followed by it. With no map only File shows. The row wraps; Fit has the bar's pressed look.
 
   The map has two levels (spec §3.6). `YggLayout.layout(view, closed)` takes a list of ids: each top-level `foreach`,
   `fanout` or loop it names is one box of a fixed size, marked `closed`, and nothing inside it has a box. An arrow that

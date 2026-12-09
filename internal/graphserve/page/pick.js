@@ -20,7 +20,10 @@
 //   YggPick.foldOf(found, stages)         ->  what must be open for the box of a pick to be drawn
 //   YggPick.holds(node, view)             ->  the words of what a frame or a stage holds, for its closed box
 //   YggPick.closedIn(view, before, closed, stages, stagesBefore)  ->  the ids of what a view is drawn closed with
-//   YggPick.levelWords()                  ->  { overview, details }: the names of the two buttons of the levels
+//   YggPick.levelWords()                  ->  { overview, details }: the names of the level button, one for each word it shows
+//   YggPick.level(folds, closed)          ->  the level word: overview when folds is not empty and none is in closed (a Set), else details
+//   YggPick.wheelScale(scale, deltaY, deltaMode)  ->  the scale after a turn of the wheel, as below
+//   YggPick.ZOOM_STEP, ZOOM_MOST, ZOOM_LEAST      ->  the step of the buttons + and -, and the most and least scale of a turn
 //   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
 //
 // The index
@@ -275,10 +278,32 @@
     return (kinds.length === 0 ? "no nodes" : counted(kinds.length, "node")) + (named.length > 0 ? ": " + named.join(", ") : "");
   }
 
-  // levelWords gives the names of the two buttons that close and open every stage and frame, for a screen reader.
+  // levelWords gives the names of the level button, one for each word it shows (it closes or opens every stage and frame), for a screen reader.
   // Each starts with the word the button shows.
   function levelWords() {
     return { overview: "Overview: close every stage and every frame", details: "Details: open every stage and every frame" };
+  }
+
+  // level is the word of the one level button: "overview" when there are folds and every one is open, which is the
+  // level the map is at, else "details". An id of closed that is no fold counts for nothing. The button shows the
+  // word and its press moves the map to that word's level (page.js, showLevelWord).
+  function level(folds, closed) {
+    if (folds.length === 0) return "details";
+    return folds.some(function (id) { return closed.has(id); }) ? "details" : "overview";
+  }
+
+  var ZOOM_STEP = 1.25, ZOOM_MOST = 2, ZOOM_LEAST = 0.25;
+
+  // wheelScale is the scale after a turn of the wheel. A turn is px pixels: deltaY, times 100 / 3 when deltaMode is 1
+  // (lines) and times 100 when it is 2 (pages). The factor is ZOOM_STEP ** (-px / 100), so a notch of 100 px up is one
+  // step of +. A turn that crosses 1 stops on 1, and the result stays between ZOOM_LEAST and ZOOM_MOST, but a turn never moves the scale against its direction.
+  function wheelScale(scale, deltaY, deltaMode) {
+    var px = deltaMode === 1 ? deltaY * 100 / 3 : deltaMode === 2 ? deltaY * 100 : deltaY;
+    var next = scale * Math.pow(ZOOM_STEP, -px / 100);
+    if ((scale < 1 && next > 1) || (scale > 1 && next < 1)) next = 1;
+    // the limits clamp only in the direction of the turn: a turn never moves the scale against it (a map fitted
+    // below ZOOM_LEAST stays there for a turn down)
+    return next < scale ? Math.min(scale, Math.max(ZOOM_LEAST, next)) : Math.max(scale, Math.min(ZOOM_MOST, next));
   }
 
   // fitWords gives the name of the Fit button for a screen reader. It starts with the word the button shows and says
@@ -647,6 +672,11 @@
     holds: holds,
     closedIn: closedIn,
     levelWords: levelWords,
+    level: level,
+    wheelScale: wheelScale,
+    ZOOM_STEP: ZOOM_STEP,
+    ZOOM_MOST: ZOOM_MOST,
+    ZOOM_LEAST: ZOOM_LEAST,
     fitWords: fitWords,
   };
 })();

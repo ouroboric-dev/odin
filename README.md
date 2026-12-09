@@ -102,14 +102,14 @@ the node its `reruns` sends the work back to, up to the gate, and on to the next
 `design`, `spec`, `ui` and `plan`. Each stage, and each foreach, fanout or loop of the top level that is in no stage,
 is one box that says what it holds, such as `7 nodes: 1 loop, 4 gates`. A click or Enter on the box opens it, and the
 button on the caption of an open stage or frame closes it again; an open stage is a dash-dot outline that moves no
-box, and a frame inside it is open. **Overview** and **Details**, beside the zoom, close and open them all. **Fit** is
-a toggle: while it is on, the map stays fitted to its area after a stage or a frame opens or closes, after **Overview** or **Details**, after a panel or the legend opens or closes, after the window changes its
-size, and when another pack or realm is shown; **−** or **+** turns it off, and so does a second press on **Fit**. The
-page keeps whether Fit is on, as it keeps the mode, and with Fit off a pack opens at 100%. A realm
+box, and a frame inside it is open. The map has a row of controls above it, in three groups: **Legend** at the left; **−**, **+**, **Fit**, one level button and the scale in the middle; **File** at the right. The one level button says **Overview** while every stage and every frame in no stage is open, and a press closes them all; otherwise it says **Details**, and a press opens them all. It is hidden when there is nothing to open or close. With no map, as when the contract refuses the graph, only **File** shows. Fit looks pressed while it is on. **Fit** is
+a toggle: while it is on, the map stays fitted to its area after a stage or a frame opens or closes, after the level button, after a panel or the legend opens or closes, after the window changes its
+size, and when another pack or realm is shown; **−**, **+** and the mouse wheel turn it off, and so does a second press on **Fit**. The
+page keeps whether Fit is on, as it keeps the mode, and with Fit off a pack opens at 100%. The wheel zooms the map around the pointer, one notch of 100 px being one step of **+** or **−**, stopping on 100% when a turn crosses it and between 25% and 200%; with Shift, or sideways, it scrolls sideways. Dragging the map moves it (a press that moves 4 px or less is a click), and the map shows no scroll bar. A realm
 picked for the preview keeps what is open, and another pack starts closed. A node picked on the map shows its keys under the map, each with a sentence that says
 what the key does: the role with the agent and the model `factory.yaml` gives it, each entry of the input with what it
 stands for, and the prompt as a button that opens the prompt's text in the side panel, in place of the graph file.
-**Legend**, in the top bar, opens a panel beside the start of the map that lists every shape and every line the map
+**Legend**, in the map's row, opens a panel beside the start of the map that lists every shape and every line the map
 draws, each with its name and one sentence; the page keeps whether it is open. The realm preview is a picker of the
 realms of `realms.dir`, and the line under the top bar says what it is for. With a realm picked, a notice under that
 line names each loop that takes its checks from the realm of the task's leaf, with the checks that realm gives it and a

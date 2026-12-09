@@ -3,6 +3,7 @@ package graphserve
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -545,15 +546,10 @@ func TestPageHasItsAreas(t *testing.T) {
 	if _, ok := byID["zoom-scale"]; !ok {
 		t.Error("page.html has no #zoom-scale for the scale of the map")
 	}
-	// The two levels of the map: a button for the overview and one for the details, in a named group of their own.
+	// The two levels of the map: one button, #level-toggle, that says the level it moves to (TestPageMapControls).
 	// The script gives each its full name from pick.js, which holds the words.
-	for _, id := range []string{"level-overview", "level-details"} {
-		if got := byID[id]; got.name != "button" {
-			t.Errorf("the map's control #%s is %v, want a <button>", id, got)
-		}
-	}
-	if got := byID["levels"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
-		t.Errorf("the levels of the map are in %v, want a named group #levels", got)
+	if got := byID["level-toggle"]; got.name != "button" {
+		t.Errorf("the map's control #level-toggle is %v, want a <button>", got)
 	}
 	// The start of the map: one empty <svg>, a named group, in a <template> the script copies. The script makes every
 	// other element of the map in that element's space, so it holds no address, not even the name of SVG's space.
@@ -1102,7 +1098,7 @@ func TestPageFieldsAndTexts(t *testing.T) {
 	})
 }
 
-// The legend (spec §3.6) is a panel the top bar's toggle opens: the toggle says its state, the panel has a name and a
+// The legend (spec §3.6) is a panel the toggle on the map's row opens: the toggle says its state, the panel has a name and a
 // list, and it starts closed. Its samples are drawn with the classes of the map, so every look of the legend has a
 // rule in page.css that styles it, and page.css has no rule that draws a sample on its own.
 func TestPageHoldsTheLegend(t *testing.T) {
@@ -1513,7 +1509,7 @@ func fitFaults(js, html string) []string {
 	if body, ok := jsFunc(js, "drawMap(view, pack)"); ok && strings.Index(body, "fitAgain()") < strings.Index(body, "state.map = map;") {
 		faults = append(faults, "drawMap(view, pack) fits before state.map is the new map")
 	}
-	need("zoomBy(factor)", "setFit(false, true)")
+	need("zoomBy(factor, at)", "setFit(false, true)")
 	need("fitToArea()", "setFit(", "fitAgain()")
 	for _, head := range []string{"bring(el, room)", "seen(el)", "reveal()", "pick(id)", "mark(id)", "focusBox(id)"} {
 		if body, ok := jsFunc(js, head); ok {
@@ -1530,9 +1526,98 @@ func fitFaults(js, html string) []string {
 	return faults
 }
 
+// The map's row (GE-T25): three groups in #map-tools, in this order: the legend's toggle; the zoom's out, in, Fit, the
+// one level button and the scale; the file's toggle. The top bar holds neither toggle. Every write of state.closed is
+// followed by showLevelWord(), the one function that sets the level button, and the row's buttons look pressed as the
+// bar's do.
+func TestPageMapControls(t *testing.T) {
+	html, js, css := pageHTML(t), string(read(t, "page.js")), string(read(t, "page.css"))
+	bar, rest, ok := strings.Cut(html, "</header>")
+	if !ok {
+		t.Fatal("page.html has no </header>")
+	}
+	for _, id := range []string{"file-toggle", "legend-toggle"} {
+		if strings.Contains(bar, `id="`+id+`"`) {
+			t.Errorf("the top bar holds #%s: it belongs to the map's row", id)
+		}
+	}
+	_, tools, ok := strings.Cut(rest, `id="map-tools"`)
+	if !ok {
+		t.Fatal("page.html has no #map-tools")
+	}
+	tools, _, _ = strings.Cut(tools, `class="map-area"`)
+	if strings.Contains(tools, `id="level-overview"`) || strings.Contains(tools, `id="level-details"`) || strings.Contains(tools, `id="levels"`) {
+		t.Error("the row still holds the two level buttons")
+	}
+	for _, id := range []string{"legend-group", "zoom-group"} {
+		if !regexp.MustCompile(`<div[^>]*\bid="` + id + `"[^>]*\shidden[\s>]`).MatchString(html) {
+			t.Errorf("#%s has no hidden attribute: before the first map the row would show its controls", id)
+		}
+	}
+	if n := strings.Count(html, `id="level-toggle"`); n != 1 {
+		t.Errorf("page.html has %d #level-toggle, want 1", n)
+	}
+	last := -1
+	for _, id := range []string{"legend-toggle", "zoom-out", "zoom-in", "zoom-fit", "level-toggle", "zoom-scale", "file-toggle"} {
+		at := strings.Index(tools, `id="`+id+`"`)
+		if at < 0 {
+			t.Errorf("#map-tools has no #%s", id)
+			continue
+		}
+		if at < last {
+			t.Errorf("#%s is out of order in #map-tools: want legend, out, in, Fit, level, scale, file", id)
+		}
+		last = at
+	}
+	if n := strings.Count(tools, `role="group"`); n < 3 {
+		t.Errorf("#map-tools has %d named groups, want its three", n)
+	}
+	code := jsLineComment.ReplaceAllString(js, "")
+	for _, call := range []string{"YggPick.level(", "YggPick.levelWords()", "showLevel(word === 'overview')"} {
+		if !strings.Contains(code, call) {
+			t.Errorf("page.js does not hold %s", call)
+		}
+	}
+	if _, ok := jsFunc(code, "showLevelWord()"); !ok {
+		t.Error("page.js has no function showLevelWord()")
+	}
+	// every write of state.closed is followed by showLevelWord() in its function
+	writes := regexp.MustCompile(`state\.closed(\.add\(|\.delete\(| = )`)
+	for _, at := range writes.FindAllStringIndex(code, -1) {
+		line := strings.LastIndex(code[:at[0]], "\nfunction ")
+		if line < 0 {
+			line = strings.LastIndex(code[:at[0]], "\nasync function ")
+		}
+		end := strings.Index(code[at[0]:], "\n}")
+		if line < 0 || end < 0 {
+			t.Errorf("a write of state.closed at %d is in no function", at[0])
+			continue
+		}
+		if !strings.Contains(code[at[1]:at[0]+end], "showLevelWord()") {
+			t.Errorf("the write of state.closed at %q is not followed by showLevelWord()", strings.TrimSpace(code[at[0]:at[0]+30]))
+		}
+	}
+	// the row's pressed look: the rule of the bar's pressed buttons names the row's buttons too
+	if !regexp.MustCompile(`\.map-tools button\[aria-pressed="true"\]`).MatchString(css) ||
+		!regexp.MustCompile(`\.map-tools button\[aria-expanded="true"\]`).MatchString(css) {
+		t.Error("page.css gives the row's pressed buttons no pressed look")
+	}
+	if !regexp.MustCompile(`\.map-tools\s*\{[^}]*flex-wrap:\s*wrap`).MatchString(css) {
+		t.Error("page.css does not let the row wrap")
+	}
+	// with no map the row keeps File: stopMap hides the rest, and the row itself is never hidden
+	if strings.Contains(code, "byId('map-tools').hidden") {
+		t.Error("page.js hides the whole row: File must stay reachable with no map")
+	}
+}
+
 func TestPageFitStaysOn(t *testing.T) {
 	for _, f := range fitFaults(string(read(t, "page.js")), pageHTML(t)) {
 		t.Error(f)
+	}
+	// Fit fills the area: a map smaller than its area is made larger, up to the most the zoom has, not only to 100%.
+	if body, _ := jsFunc(jsLineComment.ReplaceAllString(string(read(t, "page.js")), ""), "fitScale(map)"); !strings.Contains(body, "YggPick.ZOOM_MOST") || strings.Contains(body, "Math.min(1,") {
+		t.Error("fitScale(map) stops at 100%: Fit makes a small map as large as its area allows, up to YggPick.ZOOM_MOST")
 	}
 	const html = `<button type="button" id="zoom-fit" aria-pressed="false">Fit</button>`
 	const js = `function fitAgain() {
@@ -1564,7 +1649,7 @@ function redraw(frame) {
 function refit() {
   fitAgain();
 }
-function zoomBy(factor) {
+function zoomBy(factor, at) {
   setFit(false, true);
 }
 function fitToArea() {
@@ -1588,7 +1673,7 @@ async function start() {
 		"refuses a legend that leaves it":      {"js", "  fitAgain(); // the legend takes room\n", "", "setLegend(open, keep) does not hold fitAgain()"},
 		"refuses a panel that leaves it":       {"js", "  panel.hidden = !open;\n  fitAgain();\n", "  panel.hidden = !open;\n", "showPanel(panel, toggle, open) does not hold fitAgain()"},
 		"refuses a window that leaves it":      {"js", "window.addEventListener('resize', fitAgain);", "", "resize does not call fitAgain"},
-		"refuses a zoom that leaves Fit on":    {"js", "  setFit(false, true);\n", "", "zoomBy(factor) does not hold setFit(false, true)"},
+		"refuses a zoom that leaves Fit on":    {"js", "  setFit(false, true);\n", "", "zoomBy(factor, at) does not hold setFit(false, true)"},
 		"refuses a Fit that stays on always":   {"js", "setFit(!state.fit, true);\n  fitAgain();", "fitAgain();", "fitToArea() does not hold setFit("},
 		"refuses a fit that is not kept":       {"js", "  setFit(savedFit(), false);\n", "", "start() does not hold setFit(savedFit(), false)"},
 		"refuses a Fit that is not named":      {"js", "  byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());\n", "  // the name: YggPick.fitWords()\n", "start() does not hold byId('zoom-fit').setAttribute('aria-label'"},
@@ -2394,4 +2479,133 @@ func TestPageDrawsTheTables(t *testing.T) {
 			t.Errorf("want a fault that names #run-ledger, got %q", got)
 		}
 	})
+}
+
+// The wheel and the drag (GE-T26): a guard of the source of page.js and page.css. The scale of a turn is
+// YggPick.wheelScale (holds.js); the page turns Fit off, keeps the point under the pointer, and drags the map's scroll.
+func TestPageWheelAndDrag(t *testing.T) {
+	js, css := string(read(t, "page.js")), string(read(t, "page.css"))
+	code := jsLineComment.ReplaceAllString(js, "")
+	pick := jsLineComment.ReplaceAllString(string(read(t, "pick.js")), "")
+	for _, c := range []string{"ZOOM_STEP", "ZOOM_MOST", "ZOOM_LEAST"} {
+		if regexp.MustCompile(`\bvar\s+` + c + `\b`).MatchString(code) {
+			t.Errorf("page.js defines %s: it comes from YggPick", c)
+		}
+		if !strings.Contains(code, "YggPick."+c) {
+			t.Errorf("page.js does not take %s from YggPick", c)
+		}
+		if !strings.Contains(pick, c) {
+			t.Errorf("pick.js does not hold %s", c)
+		}
+	}
+	for _, call := range []string{
+		"YggPick.wheelScale(",
+		"addEventListener('wheel'",
+		"passive: false",
+		"zoomBy(",
+		"addEventListener('pointerdown'",
+		"addEventListener('pointermove'",
+		"addEventListener('pointerup'",
+		"addEventListener('pointercancel'",
+		"setPointerCapture(",
+		"releasePointerCapture(",
+		"addEventListener('click'",
+		"stopPropagation()",
+		"event.shiftKey",
+		"event.button",
+		"Math.abs(event.deltaY) > Math.abs(event.deltaX)",
+		"DRAG_FROM = 4",
+		"scrollLeft =",
+		"scrollTop =",
+	} {
+		if !strings.Contains(code, call) {
+			t.Errorf("page.js does not hold %s", call)
+		}
+	}
+	if !regexp.MustCompile(`function zoomBy\(factor, at\)`).MatchString(code) {
+		t.Error("page.js has no zoomBy(factor, at): the wheel zooms around a point")
+	}
+	wheel, ok := jsFunc(js, "onWheel(event)")
+	if !ok {
+		t.Fatal("page.js has no function onWheel(event)")
+	}
+	wheel = jsLineComment.ReplaceAllString(wheel, "")
+	if n := strings.Count(wheel, "preventDefault()"); n != 1 {
+		t.Errorf("onWheel holds %d preventDefault(), want 1: the page takes every turn", n)
+	}
+	turn, shift, scale := strings.Index(wheel, "Math.abs(event.deltaY) > Math.abs(event.deltaX)"), strings.Index(wheel, "event.shiftKey"), strings.Index(wheel, "YggPick.wheelScale(")
+	if turn < 0 || shift < 0 || scale < 0 {
+		t.Errorf("onWheel lacks a part: the vertical test at %d, Shift at %d, wheelScale at %d", turn, shift, scale)
+	}
+	if i, j := strings.Index(wheel, "preventDefault()"), strings.Index(wheel, "scrollLeft"); i < 0 || j < 0 || i > j {
+		t.Error("onWheel must prevent the default and scroll sideways itself with scrollLeft, after it")
+	}
+	if i, j := strings.Index(wheel, "if (!state.map) return"), strings.Index(wheel, "preventDefault()"); i < 0 || j < 0 || i > j {
+		t.Error("onWheel must return before preventDefault() when there is no map: the wheel then scrolls the page")
+	}
+	if i, j := strings.Index(wheel, "setFit(false, true)"), strings.Index(wheel, "< 1e-9"); i < 0 || j < 0 || i > j {
+		t.Error("onWheel must turn Fit off before it returns for a scale that does not move: a turn turns Fit off, as - does")
+	}
+	if strings.Contains(wheel, "scrollTop") {
+		t.Error("onWheel changes scrollTop: nothing scrolls up or down by the wheel")
+	}
+	for _, want := range []string{"deltaMode"} {
+		if !strings.Contains(wheel, want) {
+			t.Errorf("onWheel does not read %s for a sideways scroll", want)
+		}
+	}
+	if !strings.Contains(wheel, "zoomBy(") || !strings.Contains(wheel, "event.clientX") || !strings.Contains(wheel, "event.clientY") {
+		t.Error("onWheel does not zoom around the pointer: zoomBy with event.clientX and event.clientY")
+	}
+	if !strings.Contains(code, "window.addEventListener('pointerup', dragEnd)") {
+		t.Error("the end of a press is not heard on the window: a release outside the map would leave the drag on")
+	}
+	if !strings.Contains(code, "event.buttons === 0") || !strings.Contains(code, "lostpointercapture") {
+		t.Error("a move with no button held, and a lost capture, must end the press")
+	}
+	up, ok := jsFunc(js, "dragEnd(event)")
+	if !ok {
+		t.Error("page.js has no function dragEnd(event)")
+	} else if !strings.Contains(up, "moved") {
+		t.Error("dragEnd does not read whether the press moved")
+	}
+	if !regexp.MustCompile(`(?s)addEventListener\('click',\s*function \(event\) \{.*?stopPropagation\(\)`).MatchString(code) &&
+		!strings.Contains(code, "addEventListener('click', swallowClick, true)") {
+		t.Error("page.js does not stop the click that ends a drag before it picks (a capturing click listener)")
+	}
+	if i := strings.Index(code, "setPointerCapture("); i >= 0 {
+		before := code[:i]
+		if !strings.Contains(before[strings.LastIndex(before, "function "):], "DRAG_FROM") {
+			t.Error("setPointerCapture is called before the press has moved past DRAG_FROM: the capture starts with the drag")
+		}
+	}
+	for _, want := range []string{"scrollbar-width: none", "#map::-webkit-scrollbar", "display: none", "cursor: grab", "cursor: grabbing", "user-select: none"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("page.css does not hold %s", want)
+		}
+	}
+	for _, name := range []string{"README.md", "docs/architecture.md"} {
+		b, err := os.ReadFile("../../" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "wheel") {
+			t.Errorf("%s does not say the wheel zooms the map", name)
+		}
+	}
+}
+
+// A top-level var, let or const of page.js must not take the name of one of its top-level functions: the last one
+// written replaces the function (GE-T26 review: `var press` replaced `function press(box)`).
+func TestPageNoNameTaken(t *testing.T) {
+	code := jsLineComment.ReplaceAllString(string(read(t, "page.js")), "")
+	funcs := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^(?:async )?function ([A-Za-z_$][\w$]*)`).FindAllStringSubmatch(code, -1) {
+		funcs[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`(?m)^(?:var|let|const) ([A-Za-z_$][\w$]*)`).FindAllStringSubmatch(code, -1) {
+		if funcs[m[1]] {
+			t.Errorf("page.js declares %s as a variable and as a function", m[1])
+		}
+	}
 }
