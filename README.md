@@ -22,7 +22,7 @@ ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir
 ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
 ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]
 ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
-ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]
+ygg graph   [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
 ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
 ygg grade   <run-id> [--task <id>] [--project <dir>]
 ygg metrics <run-id|first..last> [--json] [--project <dir>]
@@ -81,11 +81,17 @@ operator gives it with `--decisions`.
 
 `ygg graph` serves the graph editor: a page that shows a graph pack as a map, with the text of its `graph.yaml` beside
 it, and says whether a run on this machine would accept the pack. Start it in one of three ways. With no argument, the
-page opens on the list of the packs in `graphs.dir` of `factory.yaml`; this needs a `graphs` section. With a name, such
-as `ygg graph software`, it opens that pack from `graphs.dir`. With a folder, such as `ygg graph ./my-pack`, it opens the
-pack in that folder. A pack with no graph is refused. `--config` names the `factory.yaml` to read, `factory.yaml` in the
-current folder by default. The editor only reads: it never writes a file, and it asks git only for the commit state of a pack,
-without taking a lock. A pack with a change that is not committed still opens, and the machine part says a run would
+page opens on the list of the packs in `graphs.dir` of `factory.yaml`, and on the runs of the project; this needs a
+`graphs` section or a project with runs. With a name, such as `ygg graph software`, it opens that pack from `graphs.dir`.
+With a folder, such as `ygg graph ./my-pack`, it opens the pack in that folder. A pack with no graph is refused.
+`--config` names the `factory.yaml` to read, `factory.yaml` in the current folder by default. `--project` names the
+project whose runs the page lists, the current folder by default: the runs are the folders of `.factory/runs`.
+`--run <run-id>` names one of them, and the page opens on that run, on the map of the pack it pinned. A value that is
+not a run id is refused in the words of `ygg status`, `"ID" is not a run id`; a run the project does not have is
+refused with `no run ID in DIR`. The server gives the list of the runs at `api/runs`, the view of one run at
+`api/run?id=<run id>`, and the map of the pack a run pinned at `api/view?run=<run id>`, with no machine part, since the
+run's pack was judged when the run started. The editor only reads: it never writes a file, and it asks git only for
+the commit state of a pack, without taking a lock. A pack with a change that is not committed still opens, and the machine part says a run would
 refuse it. A change to a pack shows the next time the page loads the pack. `factory.yaml` is read when the command
 starts, so a change to it shows after the command is started again. The page serves on `127.0.0.1` only and prints its address, which holds a key:
 give it to nobody. The address works on this machine only. Beside the pack's view, the server gives the text of a

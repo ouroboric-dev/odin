@@ -21,6 +21,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/runview"
 )
 
 // Options are what the graph editor's server reads from.
@@ -28,18 +29,22 @@ type Options struct {
 	Config     *schema.Factory // parsed factory.yaml
 	ConfigPath string
 	Open       string // the folder of a pack named by path, or empty
+	Project    string // the project whose runs the run routes read, absolute; empty: no project
 }
 
-// Server serves the graph editor: its page, the page's files and three routes that read, all under a key that is new
-// for every server and that only the operator is told. Slice 1 has no route that writes.
+// Server serves the graph editor: its page, the page's files and the routes that read, all under a key that is new
+// for every server and that only the operator is told. No route writes.
 //
 // A request names a pack or a realm by a name the store lists, or the open folder as @open. The server finds the
-// folder from the store's own entry, never from the name of the request, and reads it again for every request.
+// folder from the store's own entry, never from the name of the request, and reads it again for every request. A
+// request names a run of the project by its id (runs.go).
 type Server struct {
-	cfg  *schema.Factory
-	path string
-	open string
-	key  string
+	cfg     *schema.Factory
+	path    string
+	open    string
+	project string
+	runs    *runview.Reader // what the run routes read of each run, kept for the next request
+	key     string
 }
 
 // NewServer makes a server with a key of its own: 16 random bytes in hex.
@@ -51,7 +56,8 @@ func NewServer(o Options) (*Server, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	return &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, key: hex.EncodeToString(b)}, nil
+	return &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
+		key: hex.EncodeToString(b)}, nil
 }
 
 // openName is the name of the pack the command named by folder.
@@ -112,6 +118,14 @@ func (s *Server) Handler(port int) http.Handler {
 		case rest == "api/prompt":
 			if allow(w, r, http.MethodGet) {
 				s.servePrompt(w, r)
+			}
+		case rest == "api/runs":
+			if allow(w, r, http.MethodGet) {
+				s.serveRuns(w)
+			}
+		case rest == "api/run":
+			if allow(w, r, http.MethodGet) {
+				s.serveRun(w, r)
 			}
 		default:
 			http.NotFound(w, r)
@@ -204,9 +218,13 @@ func (s *Server) serveStore(w http.ResponseWriter) {
 }
 
 // serveView gives the view of one pack. Its folder comes from the store's own entry for the name, listed again for
-// this request, or is the open folder.
+// this request, or is the open folder. With run, it is the pack the run pinned (serveRunPack).
 func (s *Server) serveView(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if _, ok := q["run"]; ok {
+		s.serveRunPack(w, q)
+		return
+	}
 	names, previews := q["pack"], q["realm"]
 	if len(names) != 1 || len(previews) > 1 {
 		fail(w, http.StatusNotFound, errors.New("name one pack, and at most one realm"))

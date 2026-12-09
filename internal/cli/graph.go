@@ -5,22 +5,26 @@ import (
 	"fmt"
 	iofs "io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/graphserve"
 	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/run"
 )
 
 // graph serves the graph editor (graph editor spec §3.1): a page that shows a graph pack as a map with the verdict
-// of whether a run on this machine would accept it. It listens on 127.0.0.1 only and serves until it is interrupted.
-// It reads and never writes.
+// of whether a run on this machine would accept it, and the runs of the project on the map of their pack (watch spec
+// §3.1). It listens on 127.0.0.1 only and serves until it is interrupted. It reads and never writes.
 func (c *command) graph(args []string) int {
 	var port int
-	var config string
+	var config, project, runID string
 	fs := flag.NewFlagSet("ygg graph", flag.ContinueOnError)
 	fs.SetOutput(c.err)
 	fs.StringVar(&config, "config", "factory.yaml", "the factory config")
 	fs.IntVar(&port, "port", 0, "the port on 127.0.0.1 to serve the page on; 0 takes a free one")
+	fs.StringVar(&project, "project", ".", "the project whose runs the page lists")
+	fs.StringVar(&runID, "run", "", "a run of the project for the page to open on")
 	// As c.parse does: flags may come before, between or after the argument, which is at most one.
 	var pos []string
 	for {
@@ -39,6 +43,20 @@ func (c *command) graph(args []string) int {
 	if port < 0 || port > 65535 {
 		return c.refuse(fmt.Errorf("--port %d is no port", port))
 	}
+	project, err := filepath.Abs(project)
+	if err != nil {
+		return c.refuse(err)
+	}
+	// --run names a run as ygg status does: a run id, of a run folder of the project. The id is checked before it is
+	// joined to a path.
+	if runID != "" {
+		if !run.ValidID(runID) {
+			return c.refuse(fmt.Errorf("%q is not a run id", runID))
+		}
+		if !folderOrLink(run.Dir(project, runID)) {
+			return c.refuse(fmt.Errorf("no run %s in %s", runID, project))
+		}
+	}
 	data, err := os.ReadFile(config)
 	if err != nil {
 		return c.refuse(err)
@@ -49,8 +67,10 @@ func (c *command) graph(args []string) int {
 	}
 	open := ""
 	if len(pos) == 0 {
-		if cfg.Graphs == nil {
-			return c.refuse(fmt.Errorf("ygg graph needs a graph: name a pack folder, or add a graphs section to %s", config))
+		// The page needs something to show: the packs of graphs.dir, or the runs of the project.
+		if cfg.Graphs == nil && !folderOrLink(filepath.Join(project, ".factory", "runs")) {
+			return c.refuse(fmt.Errorf("ygg graph needs a graph or a run: name a pack folder, add a graphs section to %s, "+
+				"or start it in a project with runs", config))
 		}
 	} else {
 		var graphs *realm.Store
@@ -76,11 +96,14 @@ func (c *command) graph(args []string) int {
 			return c.refuse(fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", pack.Name))
 		}
 	}
-	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open})
+	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project})
 	if err != nil {
 		return c.refuse(err)
 	}
 	err = server.Serve(c.ctx, port, func(address string) {
+		if runID != "" {
+			address += "#run=" + runID
+		}
 		fmt.Fprintf(c.out, "The graph editor at:\n\n  %s\n\n"+
 			"The address holds a key: give it to nobody. It works on this machine only. The page reads your files and writes nothing.\n"+
 			"Stop this with Ctrl-C.\n", address)
@@ -90,4 +113,11 @@ func (c *command) graph(args []string) int {
 		return ExitFailed
 	}
 	return ExitDone
+}
+
+// folderOrLink says that path is a folder, or a symbolic link, which it does not follow: the server refuses a link on a
+// run's path (watch spec §3.7), with words of its own. Anything else, or nothing, is no folder of runs.
+func folderOrLink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && (info.IsDir() || info.Mode()&iofs.ModeSymlink != 0)
 }
