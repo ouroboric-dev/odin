@@ -85,7 +85,8 @@ func (r *Reader) List(project string) (*schema.RunList, error) {
 	return out, nil
 }
 
-// readListed reads the run.json of the run id, unless it has the size and time it had when was was read.
+// readListed reads the run.json of the run id, unless it is the file, of the size and time, that was was read from.
+// A run.json replaced between its look and its open is opened once more.
 func readListed(project, id string, was *listed) *listed {
 	rel := filepath.Join(runsFolder, id, "run.json")
 	name := filepath.Join(project, rel)
@@ -96,12 +97,17 @@ func readListed(project, id string, was *listed) *listed {
 	if was != nil && unchanged(info, was.info) {
 		return was
 	}
-	l := &listed{info: info}
-	f, err := openIn(project, rel, maxState)
+	f, err := openAgain(project, rel, maxState)
 	if err != nil {
 		return &listed{err: metrics.Clean(err.Error())}
 	}
 	defer f.Close()
+	// What is kept is the look at the file that is read: it may have been replaced since the look above.
+	l := &listed{}
+	l.info, err = f.Stat()
+	if err != nil {
+		return &listed{err: metrics.Clean(err.Error())}
+	}
 	b, err := readAll(f, name, maxState)
 	if err == nil {
 		err = decodeRecord(name, b, &l.rec)

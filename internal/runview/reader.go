@@ -151,7 +151,7 @@ func locate(dir string) (runAt, error) {
 
 // readState reads the run's run.json, at most 16 MiB, and refuses what run.LoadState refuses.
 func readState(at runAt) (*run.State, error) {
-	f, err := openIn(at.project, at.rel("run.json"), maxState)
+	f, err := openAgain(at.project, at.rel("run.json"), maxState)
 	if err != nil {
 		return nil, err
 	}
@@ -239,31 +239,58 @@ func gateText(at runAt, file string) (text, why string) {
 	return string(b), ""
 }
 
-// packRead is what the pinned pack gave, read through the graph editor's reader, and the Lstat of its pack.yaml and
-// graph file taken before the read.
+// packRead is what the pinned pack gave, read through the graph editor's reader, and the files it depends on, each
+// looked at before the read.
 type packRead struct {
-	dir, file   string      // the pack's folder, and its graph file's path in it
-	pack, graph fs.FileInfo // the Lstat of pack.yaml and of the graph file before the read; nil: not to keep
-	version     string
-	sha         string        // the graph file's SHA-256
-	g           *schema.Graph // nil when the pack is refused
-	refusal     error
+	dir     string
+	file    string        // the graph file's path in the pack, as pack.yaml names it
+	files   []string      // the files the answer depends on, from the pack; nil: the answer is not kept
+	stamp   []fs.FileInfo // each file's look before the read; nil for a file that was not there
+	version string
+	sha     string        // the graph file's SHA-256
+	g       *schema.Graph // nil when the pack is refused
+	refusal error
 }
 
-// stamp is the Lstat of the pack's pack.yaml and of its graph file file, or nil.
-func stamp(dir, file string) (pack, graph fs.FileInfo) {
-	if file == "" {
-		return nil, nil
+// packFiles are the files of the pack in dir that graphmap.Build reads, and so that its answer depends on: pack.yaml,
+// the graph file file, and the prompt of each node and reviewer of g (CheckPrompts reads them). A path that is not
+// local to the pack is left out: the reader refuses it, and its refusal depends on pack.yaml or the graph alone.
+func packFiles(file string, g *schema.Graph) []string {
+	out := []string{"pack.yaml"}
+	if filepath.IsLocal(file) {
+		out = append(out, file)
 	}
-	p, err := os.Lstat(filepath.Join(dir, "pack.yaml"))
-	if err != nil {
-		return nil, nil
+	if g == nil {
+		return out
 	}
-	g, err := os.Lstat(filepath.Join(dir, file))
-	if err != nil {
-		return nil, nil
+	for _, n := range all(g.Nodes) {
+		prompts := []string{n.Prompt}
+		for _, r := range n.Reviewers {
+			prompts = append(prompts, r.Prompt)
+		}
+		for _, x := range prompts {
+			if x != "" && filepath.IsLocal(x) && !slices.Contains(out, x) {
+				out = append(out, x)
+			}
+		}
 	}
-	return p, g
+	return out
+}
+
+// stampOf looks at each file of the pack in dir: pack.yaml and the graph file with Lstat, as the reader refuses a
+// link there, and a prompt with Stat, as CheckPrompts reads it through a link. A file that is not there has nil.
+func stampOf(dir string, files []string) []fs.FileInfo {
+	out := make([]fs.FileInfo, len(files))
+	for i, f := range files {
+		look := os.Stat
+		if i < 2 {
+			look = os.Lstat
+		}
+		if info, err := look(filepath.Join(dir, f)); err == nil {
+			out[i] = info
+		}
+	}
+	return out
 }
 
 // unchanged says that a and b are the same file, of the same size and time.
@@ -271,39 +298,64 @@ func unchanged(a, b fs.FileInfo) bool {
 	return a != nil && b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-// loadPack reads the pack in dir through the graph editor's reader: graphmap.GraphText and schema.ParseGraph for the
-// graph, and graphmap.Build for the map (spec §3.7). file is the graph file's path in the pack as the last read gave
-// it, or "": the pack's files are looked at before the read, and the answer is kept while they do not change. A test
-// replaces it to count the reads.
-var loadPack = readPackDir
-
-func readPackDir(dir, file string) *packRead {
-	if file == "" {
-		// The graph file's path is in pack.yaml: a first read learns it, so the files are looked at before the read.
-		if pk, _, _ := graphmap.GraphText(dir); pk != nil {
-			file = pk.Graph
+// fresh says that the pack's files are as they were when p was read.
+func (p *packRead) fresh() bool {
+	if p.files == nil {
+		return false
+	}
+	now := stampOf(p.dir, p.files)
+	for i := range now {
+		if (now[i] == nil) != (p.stamp[i] == nil) || now[i] != nil && !unchanged(now[i], p.stamp[i]) {
+			return false
 		}
 	}
+	return true
+}
+
+// loadPack reads the pack in dir through the graph editor's reader: graphmap.GraphText and schema.ParseGraph for the
+// graph, and graphmap.Build for the map (spec §3.7). files are the pack's files as the last read gave them, or nil:
+// they are looked at before the read, and the answer is kept while they do not change. A test replaces it to count
+// the reads.
+var loadPack = readPackDir
+
+func readPackDir(dir string, files []string) *packRead {
+	if files == nil {
+		// The graph file and the prompts are named in the pack: a first read learns them, so that they are looked at
+		// before the read.
+		pk, text, _ := graphmap.GraphText(dir)
+		switch {
+		case pk == nil:
+		case text == nil:
+			files = packFiles(pk.Graph, nil)
+		default:
+			g, _ := schema.ParseGraph(filepath.Join(dir, pk.Graph), text)
+			files = packFiles(pk.Graph, g)
+		}
+	}
+	stamp := stampOf(dir, files)
 	p := &packRead{dir: dir}
-	p.pack, p.graph = stamp(dir, file)
-	pk, text, err := graphmap.GraphText(dir)
-	if err != nil {
-		p.refusal = err
-		if pk == nil || pk.Graph != file {
-			p.pack, p.graph = nil, nil
+	// keep keeps the answer when the read depends on the files that were looked at.
+	keep := func(read []string) *packRead {
+		if files != nil && slices.Equal(read, files) {
+			p.files, p.stamp = files, stamp
 		}
 		return p
 	}
-	p.file, p.version = pk.Graph, pk.Version
-	if p.file != file {
-		p.pack, p.graph = nil, nil
+	pk, text, err := graphmap.GraphText(dir)
+	if err != nil {
+		p.refusal = err
+		if pk == nil {
+			return p
+		}
+		return keep(packFiles(pk.Graph, nil))
 	}
+	p.file, p.version = pk.Graph, pk.Version
 	sum := sha256.Sum256(text)
 	p.sha = hex.EncodeToString(sum[:])
 	g, err := schema.ParseGraph(filepath.Join(dir, pk.Graph), text)
 	if err != nil {
 		p.refusal = err
-		return p
+		return keep(packFiles(pk.Graph, nil))
 	}
 	gv, err := graphmap.Build(dir)
 	switch {
@@ -314,11 +366,11 @@ func readPackDir(dir, file string) *packRead {
 	default:
 		p.g = g
 	}
-	return p
+	return keep(packFiles(pk.Graph, g))
 }
 
 // packOf is the pack the run pinned, and whether it is still the same (spec §3.5, §3.7). The graph is nil when the
-// pack is missing or refused. The pack is read again only when its pack.yaml or its graph file changed.
+// pack is missing or refused. The pack is read again only when a file it depends on changed (packFiles).
 func (k *runRead) packOf(st *run.State) (schema.RunViewPack, *schema.Graph) {
 	p := schema.RunViewPack{Name: st.Graph, Version: st.GraphVersion, Dir: st.GraphDir}
 	if state, err := checkPackDir(st.GraphDir); err != nil {
@@ -327,17 +379,12 @@ func (k *runRead) packOf(st *run.State) (schema.RunViewPack, *schema.Graph) {
 		return p, nil
 	}
 	c := k.pack
-	if c == nil || c.dir != st.GraphDir || c.pack == nil {
-		c = nil
-	} else if pack, graph := stamp(c.dir, c.file); !unchanged(pack, c.pack) || !unchanged(graph, c.graph) {
-		c = nil
-	}
-	if c == nil {
-		file := ""
-		if k.pack != nil && k.pack.dir == st.GraphDir {
-			file = k.pack.file
+	if c == nil || c.dir != st.GraphDir || !c.fresh() {
+		var files []string
+		if c != nil && c.dir == st.GraphDir {
+			files = c.files
 		}
-		c = loadPack(st.GraphDir, file)
+		c = loadPack(st.GraphDir, files)
 		k.pack = c
 	}
 	if c.refusal != nil {

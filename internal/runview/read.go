@@ -57,6 +57,7 @@ func openFile(dir, rel string, limit int64) (file, error) {
 	if err != nil {
 		return nil, err
 	}
+	checked(dir, rel)
 	// O_NONBLOCK: a part swapped for a pipe since it was looked at does not hold the read.
 	f, err := root.OpenFile(filepath.Clean(rel), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -64,13 +65,30 @@ func openFile(dir, rel string, limit int64) (file, error) {
 	}
 	got, err := f.Stat()
 	if err == nil && !os.SameFile(info, got) {
-		err = fmt.Errorf("%s changed while it was opened: the run view reads it on a later request", filepath.Join(dir, rel))
+		err = fmt.Errorf("%s: %w", filepath.Join(dir, rel), errChanged)
 	}
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
 	return f, nil
+}
+
+// errChanged is openFile's error for a file that is not the one it looked at: it was replaced in between, as
+// State.Save replaces run.json by a rename. The file is not read.
+var errChanged = errors.New("the file changed while it was opened: the run view reads it again on a later request")
+
+// checked runs between openFile's look at a path and its open. A test replaces it to replace the file there.
+var checked = func(dir, rel string) {}
+
+// openAgain is openIn, tried once more when the file was replaced between the look and the open (errChanged): a run
+// saves run.json often, by a rename.
+func openAgain(dir, rel string, limit int64) (file, error) {
+	f, err := openIn(dir, rel, limit)
+	if errors.Is(err, errChanged) {
+		f, err = openIn(dir, rel, limit)
+	}
+	return f, err
 }
 
 // look looks at the file rel of the folder dir as openFile does, and opens nothing: it gives the file's Lstat.

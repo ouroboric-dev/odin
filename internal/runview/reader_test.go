@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,14 +183,15 @@ func TestAPollDoesNotReadThePackAgain(t *testing.T) {
 	dir := place(t, g, t.TempDir(), g.ID, func(s *run.State) { s.GraphDir = pack })
 	calls := 0
 	was := loadPack
-	loadPack = func(dir, file string) *packRead {
+	loadPack = func(dir string, files []string) *packRead {
 		calls++
-		return was(dir, file)
+		return was(dir, files)
 	}
 	t.Cleanup(func() { loadPack = was })
 
 	r := NewReader(16)
 	graph := filepath.Join(pack, "graph.yaml")
+	prompt := filepath.Join(pack, "prompts", "spec.md")
 	for _, c := range []struct {
 		name  string
 		edit  func(t *testing.T)
@@ -207,6 +209,21 @@ func TestAPollDoesNotReadThePackAgain(t *testing.T) {
 			}
 		}, 3, "changed"},
 		{"a pack.yaml changed", func(t *testing.T) { appendTo(t, filepath.Join(pack, "pack.yaml"), "# a line more\n") }, 4, "changed"},
+		{"a poll after that", func(*testing.T) {}, 4, "changed"},
+		// The contract reads the prompts (graphmap.Build): a prompt that is gone refuses the pack, as a fresh read does.
+		{"a prompt removed", func(t *testing.T) {
+			if err := os.Rename(prompt, prompt+".away"); err != nil {
+				t.Fatal(err)
+			}
+		}, 5, "refused"},
+		{"a poll while it is gone", func(*testing.T) {}, 5, "refused"},
+		{"the prompt back", func(t *testing.T) {
+			if err := os.Rename(prompt+".away", prompt); err != nil {
+				t.Fatal(err)
+			}
+		}, 6, "changed"},
+		{"a prompt edited", func(t *testing.T) { appendTo(t, prompt, "One more line.\n") }, 7, "changed"},
+		{"a poll at the end", func(*testing.T) {}, 7, "changed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.edit(t)
@@ -214,11 +231,60 @@ func TestAPollDoesNotReadThePackAgain(t *testing.T) {
 			if calls != c.calls || v.Pack.State != c.state {
 				t.Errorf("the pack was read %d times, and is %s; want %d and %s", calls, v.Pack.State, c.calls, c.state)
 			}
+			// The kept answer is the answer of a fresh read of the same files.
+			calls--
+			same(t, "the pack of the poll and of a fresh reader", v.Pack, viewOf(t, NewReader(1), dir).Pack)
 		})
 	}
-	t.Run("another reader", func(t *testing.T) {
-		if v := viewOf(t, NewReader(1), dir); calls != 5 || v.Pack.State != "changed" {
-			t.Errorf("the pack was read %d times, and is %s; want 5 and changed", calls, v.Pack.State)
+	t.Run("a path pack.yaml names outside the pack is not looked at", func(t *testing.T) {
+		if got := packFiles("../graph.yaml", nil); !slices.Equal(got, []string{"pack.yaml"}) {
+			t.Errorf("packFiles = %v; want pack.yaml alone", got)
+		}
+		g := &schema.Graph{Nodes: []schema.Node{{ID: "a", Kind: schema.KindAgent, Prompt: "/etc/x.md"},
+			{ID: "b", Kind: schema.KindLoop, Prompt: "prompts/b.md", Reviewers: []schema.Reviewer{{ID: "r", Prompt: "../r.md"}}}}}
+		if got := packFiles("graph.yaml", g); !slices.Equal(got, []string{"pack.yaml", "graph.yaml", "prompts/b.md"}) {
+			t.Errorf("packFiles = %v; want pack.yaml, the graph and the one local prompt", got)
+		}
+	})
+}
+
+// Review M1: State.Save replaces run.json by a rename, which may come between the look at the file and its open.
+func TestARunJSONReplacedWhileItIsOpenedIsReadAgain(t *testing.T) {
+	g := fixture(t, "Gate")
+	project := t.TempDir()
+	dir := place(t, g, project, g.ID, nil)
+	st, err := run.LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// swap replaces run.json between the look and the open, times times.
+	swap := func(t *testing.T, times int) {
+		was := checked
+		checked = func(d, rel string) {
+			if filepath.Base(rel) == "run.json" && times > 0 {
+				times--
+				if err := st.Save(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		t.Cleanup(func() { checked = was })
+	}
+	t.Run("once", func(t *testing.T) {
+		swap(t, 1)
+		viewOf(t, NewReader(1), dir)
+		swap(t, 1)
+		if l := listOf(t, NewReader(1), project); len(l.Runs) != 1 || l.Runs[0].Error != "" {
+			t.Errorf("the list = %+v; want the run", l.Runs)
+		}
+	})
+	t.Run("on every open", func(t *testing.T) {
+		swap(t, 1000)
+		if _, err := NewReader(1).View(dir); !errors.Is(err, errChanged) {
+			t.Errorf("View = %v; want the guard's refusal", err)
+		}
+		if l := listOf(t, NewReader(1), project); len(l.Runs) != 1 || l.Runs[0].Error == "" {
+			t.Errorf("the list = %+v; want the run with an error", l.Runs)
 		}
 	})
 }
