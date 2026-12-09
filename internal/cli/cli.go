@@ -40,7 +40,7 @@ const usage = `usage:
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
   ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]   (takes up a task the run gave up)
   ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]   (the UI gate's page, on 127.0.0.1)
-  ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]   (the graph editor's page, on 127.0.0.1)
+  ygg graph   [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]   (the graph editor's page, on 127.0.0.1)
   ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
   ygg grade   <run-id> [--task <id>] [--project <dir>]
   ygg metrics <run-id|first..last> [--json] [--project <dir>]

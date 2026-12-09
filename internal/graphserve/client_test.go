@@ -13,11 +13,9 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
-// The second client uses only the routes of the spec: the address Serve tells, api/store, api/view and api/prompt. Every answer
-// validates against its contract.
-func TestSecondClient(t *testing.T) {
-	cfg := storeConfig(t)
-	s := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml"})
+// serving serves s on a free port of 127.0.0.1 until the test ends, and gives the address Serve tells.
+func serving(t *testing.T, s *Server) string {
+	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
 	addr := make(chan string, 1)
 	done := make(chan error, 1)
@@ -30,7 +28,7 @@ func TestSecondClient(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Serve told no address")
 	}
-	defer func() {
+	t.Cleanup(func() {
 		stop()
 		select {
 		case err := <-done:
@@ -40,23 +38,45 @@ func TestSecondClient(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Error("Serve did not stop")
 		}
-	}()
+	})
 	u, err := url.Parse(page)
 	if err != nil || u.Scheme != "http" || !strings.HasPrefix(u.Host, "127.0.0.1:") || !strings.HasPrefix(u.Path, "/g/") || !strings.HasSuffix(u.Path, "/") {
 		t.Fatalf("the address is %q", page)
 	}
+	return page
+}
+
+// request makes one request over the network, as a client does, and gives the status and the body. host, when not
+// "", is the request's Host.
+func request(t *testing.T, method, address, host string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host != "" {
+		req.Host = host
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, b
+}
+
+// The second client uses only the routes of the spec: the address Serve tells, api/store, api/view and api/prompt. Every answer
+// validates against its contract.
+func TestSecondClient(t *testing.T) {
+	cfg := storeConfig(t)
+	page := serving(t, newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml"}))
 	call := func(route string) (int, []byte) {
 		t.Helper()
-		resp, err := http.Get(page + route)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp.StatusCode, b
+		return request(t, http.MethodGet, page+route, "")
 	}
 	if code, b := call(""); code != http.StatusOK || !strings.Contains(string(b), "Graph editor") {
 		t.Fatalf("the page = %d: %s", code, b)
@@ -127,5 +147,81 @@ func TestSecondClient(t *testing.T) {
 		if code != http.StatusNotFound || json.Unmarshal(b, &e) != nil || e.Error == "" {
 			t.Errorf("%s = %d: %s, want 404 with an error", route, code, b)
 		}
+	}
+}
+
+// Spec criterion 14: a second client that uses only api/runs, api/run and api/view?run= lists the runs of each fixture's
+// project, opens each run and its map, and holds every answer to its contract. Another host, another key and another
+// method are refused, as for the routes of slice 1. Spec criterion 8, through the server: serving the routes changes
+// no byte and no name of the run's folder.
+func TestSecondClientReadsTheRuns(t *testing.T) {
+	for _, name := range fixtureNames {
+		t.Run(name, func(t *testing.T) {
+			f := fixture(t, name)
+			before := snapshot(t, f.Dir)
+			page := serving(t, newServer(t, Options{Config: &schema.Factory{}, ConfigPath: "factory.yaml", Project: f.Project}))
+			call := func(route string) (int, []byte) {
+				t.Helper()
+				return request(t, http.MethodGet, page+route, "")
+			}
+
+			code, b := call("api/runs")
+			if code != http.StatusOK {
+				t.Fatalf("runs = %d: %s", code, b)
+			}
+			list, err := schema.Decode[schema.RunList](schema.ContractRunList, b)
+			if err != nil {
+				t.Fatalf("the list does not hold to its contract: %v\n%s", err, b)
+			}
+			if list.Project != f.Project || len(list.Runs) != 1 || list.Runs[0].ID != f.ID || list.Runs[0].Error != "" {
+				t.Fatalf("the list of %s is %s, want the run %s", f.Project, b, f.ID)
+			}
+			for _, entry := range list.Runs {
+				code, b := call("api/run?" + url.Values{"id": {entry.ID}}.Encode())
+				if code != http.StatusOK {
+					t.Fatalf("run %s = %d: %s", entry.ID, code, b)
+				}
+				v, err := schema.Decode[schema.RunView](schema.ContractRunView, b)
+				if err != nil {
+					t.Fatalf("the view of %s does not hold to its contract: %v\n%s", entry.ID, err, b)
+				}
+				if v.Run.ID != entry.ID || v.Run.Status != *entry.Status || v.Pack.State != "same" || len(v.Nodes) == 0 {
+					t.Errorf("the view of %s is of %+v, its pack %+v, with %d nodes", entry.ID, v.Run, v.Pack, len(v.Nodes))
+				}
+				code, b = call("api/view?" + url.Values{"run": {entry.ID}}.Encode())
+				if code != http.StatusOK {
+					t.Fatalf("the map of %s = %d: %s", entry.ID, code, b)
+				}
+				m, err := schema.Decode[schema.GraphView](schema.ContractGraphView, b)
+				if err != nil {
+					t.Fatalf("the map of %s does not hold to its contract: %v\n%s", entry.ID, err, b)
+				}
+				if m.Pack.Dir != v.Pack.Dir || m.Pack.Name != v.Pack.Name || !m.Verdict.Contract.OK || m.Verdict.Machine != nil || len(m.Nodes) == 0 {
+					t.Errorf("the map of %s is of %+v, with the verdict %+v and %d nodes", entry.ID, m.Pack, m.Verdict, len(m.Nodes))
+				}
+			}
+
+			u, err := url.Parse(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrong := strings.Replace(page, u.Path, "/g/"+strings.Repeat("0", 32)+"/", 1)
+			for _, route := range []string{"api/runs", "api/run?id=" + f.ID, "api/view?run=" + f.ID} {
+				if code, b := request(t, http.MethodGet, page+route, "evil.example:"+u.Port()); code != http.StatusForbidden {
+					t.Errorf("%s from another host = %d: %s; want 403", route, code, b)
+				}
+				if code, b := request(t, http.MethodGet, wrong+route, ""); code != http.StatusNotFound {
+					t.Errorf("%s with another key = %d: %s; want 404", route, code, b)
+				}
+				for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+					if code, b := request(t, m, page+route, ""); code != http.StatusMethodNotAllowed {
+						t.Errorf("%s %s = %d: %s; want 405", m, route, code, b)
+					}
+				}
+			}
+			if after := snapshot(t, f.Dir); after != before {
+				t.Errorf("serving the run changed its folder %s", f.Dir)
+			}
+		})
 	}
 }

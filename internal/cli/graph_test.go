@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/graphserve"
 	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/runview/runviewtest"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -47,10 +49,11 @@ func TestGraphRefusals(t *testing.T) {
 		"a negative port":              {[]string{"graph", "--config", with, "--port", "-1"}, "is no port"},
 		"a name and no graphs section": {[]string{"graph", "--config", without, "midgard-toy"}, "no graphs section"},
 		"a folder whose pack has none": {[]string{"graph", "--config", with, noGraph}, "the pack helheim-toy holds no graph; --graph names a graph pack, such as software in Voluspa"},
-		"no argument, no section":      {[]string{"graph", "--config", without}, "ygg graph needs a graph: name a pack folder, or add a graphs section to " + without},
-		"a name the store lacks":       {[]string{"graph", "--config", with, "nowhere"}, "nowhere"},
-		"a config that is not there":   {[]string{"graph", "--config", filepath.Join(t.TempDir(), "none.yaml")}, "none.yaml"},
-		"two arguments":                {[]string{"graph", "--config", with, "a", "b"}, "argument"},
+		"no argument, no section, no runs": {[]string{"graph", "--config", without, "--project", t.TempDir()},
+			"ygg graph needs a graph or a run: name a pack folder, add a graphs section to " + without + ", or start it in a project with runs"},
+		"a name the store lacks":     {[]string{"graph", "--config", with, "nowhere"}, "nowhere"},
+		"a config that is not there": {[]string{"graph", "--config", filepath.Join(t.TempDir(), "none.yaml")}, "none.yaml"},
+		"two arguments":              {[]string{"graph", "--config", with, "a", "b"}, "argument"},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		var out, errOut strings.Builder
@@ -60,6 +63,83 @@ func TestGraphRefusals(t *testing.T) {
 			t.Errorf("%s: exit %d, want %d with %q:\n%s%s", name, code, ExitRefused, c.want, out.String(), errOut.String())
 		}
 	}
+}
+
+// The flags of the runs (watch spec §3.1): --run names a run of --project, and the address then opens on it. With no
+// argument and no graphs section, a project with runs is served.
+func TestGraphRuns(t *testing.T) {
+	t.Parallel()
+	gate := runviewtest.Gate(t)
+	without := graphConfig(t, false)
+	empty := t.TempDir()
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"a value that is not a run id": {[]string{"graph", "--config", without, "--project", gate.Project, "--run", "42"}, `"42" is not a run id`},
+		"a run that is not there": {[]string{"graph", "--config", without, "--project", gate.Project, "--run", "20261209-000000-000000"},
+			"no run 20261209-000000-000000 in " + gate.Project},
+		"a run of another project": {[]string{"graph", "--config", without, "--project", empty, "--run", gate.ID}, "no run " + gate.ID + " in " + empty},
+		"no argument, no section, a project with no runs": {[]string{"graph", "--config", without, "--project", empty},
+			"ygg graph needs a graph or a run: name a pack folder, add a graphs section to " + without + ", or start it in a project with runs"},
+	} {
+		code, out, errOut := ygg(t, c.args...)
+		if code != ExitRefused || errOut != "ygg: "+c.want+"\n" || strings.Contains(out, "127.0.0.1") {
+			t.Errorf("%s: exit %d, want %d with %q:\n%s%s", name, code, ExitRefused, c.want, out, errOut)
+		}
+	}
+
+	// The project is made absolute: a relative --project names the same runs.
+	rel, err := filepath.Rel(mustGetwd(t), gate.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"--run":                     {"graph", "--config", without, "--project", rel, "--run", gate.ID},
+		"no argument, with runs":    {"graph", "--config", without, "--project", gate.Project},
+		"--run with a pack by path": {"graph", "--config", without, "--project", gate.Project, "--run", gate.ID, filepath.Join(realmsDir(t), "midgard-toy")},
+	} {
+		address, stop := graphServing(t, args...)
+		res, err := http.Get(address + "api/runs")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := schema.Decode[schema.RunList](schema.ContractRunList, body)
+		if res.StatusCode != http.StatusOK || err != nil || list.Project != gate.Project || len(list.Runs) != 1 || list.Runs[0].ID != gate.ID {
+			t.Errorf("%s: the runs = %d, %v: %s", name, res.StatusCode, err, body)
+		}
+		res, err = http.Get(address + "api/run?id=" + gate.ID)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Errorf("%s: the run = %d", name, res.StatusCode)
+		}
+		code, printed := stop()
+		line := regexp.MustCompile(`(?m)^  (http://127\.0\.0\.1:[0-9]+/g/[0-9a-f]+/\S*)$`).FindStringSubmatch(printed)
+		want := address
+		if slices.Contains(args, "--run") {
+			want += "#run=" + gate.ID
+		}
+		if code != ExitDone || line == nil || line[1] != want {
+			t.Errorf("%s: exit %d, want the address %s; printed:\n%s", name, code, want, printed)
+		}
+	}
+}
+
+func mustGetwd(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wd
 }
 
 // The refusal of a pack with no graph has the words of ygg run.
