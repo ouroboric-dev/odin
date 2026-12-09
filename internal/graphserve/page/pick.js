@@ -296,12 +296,14 @@
 
   // wheelScale is the scale after a turn of the wheel. A turn is px pixels: deltaY, times 100 / 3 when deltaMode is 1
   // (lines) and times 100 when it is 2 (pages). The factor is ZOOM_STEP ** (-px / 100), so a notch of 100 px up is one
-  // step of +. A turn that crosses 1 stops on 1, and the result stays between ZOOM_LEAST and ZOOM_MOST.
+  // step of +. A turn that crosses 1 stops on 1, and the result stays between ZOOM_LEAST and ZOOM_MOST, but a turn never moves the scale against its direction.
   function wheelScale(scale, deltaY, deltaMode) {
     var px = deltaMode === 1 ? deltaY * 100 / 3 : deltaMode === 2 ? deltaY * 100 : deltaY;
     var next = scale * Math.pow(ZOOM_STEP, -px / 100);
     if ((scale < 1 && next > 1) || (scale > 1 && next < 1)) next = 1;
-    return Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, next));
+    // the limits clamp only in the direction of the turn: a turn never moves the scale against it (a map fitted
+    // below ZOOM_LEAST stays there for a turn down)
+    return next < scale ? Math.min(scale, Math.max(ZOOM_LEAST, next)) : Math.max(scale, Math.min(ZOOM_MOST, next));
   }
 
   // fitWords gives the name of the Fit button for a screen reader. It starts with the word the button shows and says

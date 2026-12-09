@@ -233,6 +233,9 @@ function checkWheel(pick) {
     ["a turn from 1 leaves it", [1, -100, 0], 1.25],
     ["the most", [1.9, -100, 0], 2],
     ["at the most, up", [2, -100, 0], 2],
+    ["below the least, a notch down stays", [0.2, 100, 0], 0.2],
+    ["below the least, a notch up goes to the least", [0.2, -100, 0], 0.25],
+    ["below the least, a small notch up", [0.2, -10, 0], 0.2 * Math.pow(1.25, 0.1)],
     ["the least", [0.26, 100, 0], 0.25],
     ["at the least, down", [0.25, 100, 0], 0.25],
   ];

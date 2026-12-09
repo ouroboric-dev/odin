@@ -1255,13 +1255,18 @@ function zoomBy(factor, at) {
   area.scrollTop = cy * map.scale - area.clientHeight / 2;
 }
 
-// onWheel: a turn that is more up or down than sideways, without Shift, zooms the map around the pointer (Ctrl with
-// it too: a pinch). It scrolls nothing. Any other turn is left to the browser, which scrolls sideways. A turn that
-// leaves the scale where it is (at the most or the least) changes nothing, Fit included.
+// onWheel takes every turn of the wheel on the map: nothing scrolls up or down by it. A turn that is more up or down
+// than sideways, without Shift, zooms the map around the pointer (Ctrl with it too: a pinch). Any other turn scrolls
+// sideways, here: by deltaX, or by deltaY with Shift. A turn that leaves the scale where it is (at the most or the
+// least) changes nothing, Fit included.
 function onWheel(event) {
-  if (!(Math.abs(event.deltaY) > Math.abs(event.deltaX)) || event.shiftKey) return;
   event.preventDefault();
-  var map = state.map;
+  var map = state.map, area = byId('map');
+  if (!(Math.abs(event.deltaY) > Math.abs(event.deltaX)) || event.shiftKey) {
+    var unit = event.deltaMode === 1 ? 100 / 3 : event.deltaMode === 2 ? 100 : 1; // lines and pages, as wheelScale
+    area.scrollLeft += (event.shiftKey ? event.deltaY || event.deltaX : event.deltaX) * unit;
+    return;
+  }
   if (!map) return;
   var next = YggPick.wheelScale(map.scale, event.deltaY, event.deltaMode);
   if (Math.abs(next - map.scale) < 1e-9) return;
@@ -1271,32 +1276,33 @@ function onWheel(event) {
 // The drag: a press of the main button on the map that moves more than DRAG_FROM px drags it, and the map's scroll
 // follows the pointer. The pointer is captured when the drag starts, not at the press, so a press that stays a click
 // is a click on its box or button. The click that ends a drag is stopped before it picks (see listen).
-var press = null;  // { id, x, y, left, top, moved } of the press that may become a drag
+var drag = null;  // { id, x, y, left, top, moved } of the press that may become a drag
 var dragged = false; // a drag has just ended: the click that follows it is stopped
 
 function dragStart(event) {
   if (event.button !== 0 || event.pointerType === 'touch' || !state.map) return; // a touch scrolls by itself
   var area = byId('map');
-  press = { id: event.pointerId, x: event.clientX, y: event.clientY, left: area.scrollLeft, top: area.scrollTop, moved: false };
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: area.scrollLeft, top: area.scrollTop, moved: false };
 }
 
 function dragMove(event) {
-  if (!press || event.pointerId !== press.id) return;
-  var area = byId('map'), dx = event.clientX - press.x, dy = event.clientY - press.y;
-  if (!press.moved) {
+  if (!drag || event.pointerId !== drag.id) return;
+  if (event.buttons === 0) return dragEnd(event); // the button was let go where the page heard nothing
+  var area = byId('map'), dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  if (!drag.moved) {
     if (Math.abs(dx) <= DRAG_FROM && Math.abs(dy) <= DRAG_FROM) return;
-    press.moved = true;
+    drag.moved = true;
     area.setPointerCapture(event.pointerId);
     area.classList.add('dragging');
   }
-  area.scrollLeft = press.left - dx;
-  area.scrollTop = press.top - dy;
+  area.scrollLeft = drag.left - dx;
+  area.scrollTop = drag.top - dy;
 }
 
 function dragEnd(event) {
-  if (!press || event.pointerId !== press.id) return;
-  var area = byId('map'), moved = press.moved;
-  press = null;
+  if (!drag || event.pointerId !== drag.id) return;
+  var area = byId('map'), moved = drag.moved;
+  drag = null;
   if (!moved) return;
   area.classList.remove('dragging');
   if (area.hasPointerCapture(event.pointerId)) area.releasePointerCapture(event.pointerId);
@@ -2379,8 +2385,9 @@ function listen() {
   byId('map').addEventListener('wheel', onWheel, { passive: false });
   byId('map').addEventListener('pointerdown', dragStart);
   byId('map').addEventListener('pointermove', dragMove);
-  byId('map').addEventListener('pointerup', dragEnd);
-  byId('map').addEventListener('pointercancel', dragEnd);
+  byId('map').addEventListener('lostpointercapture', dragEnd);
+  window.addEventListener('pointerup', dragEnd); // wherever the button is let go
+  window.addEventListener('pointercancel', dragEnd);
   mainArea().addEventListener('keydown', function (event) {
     if (event.key === 'Escape') pick('');
   });

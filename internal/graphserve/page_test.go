@@ -2521,18 +2521,32 @@ func TestPageWheelAndDrag(t *testing.T) {
 		t.Fatal("page.js has no function onWheel(event)")
 	}
 	wheel = jsLineComment.ReplaceAllString(wheel, "")
-	prevent, turn := strings.Index(wheel, "event.preventDefault()"), strings.Index(wheel, "Math.abs(event.deltaY) > Math.abs(event.deltaX)")
-	shift, scale := strings.Index(wheel, "event.shiftKey"), strings.Index(wheel, "YggPick.wheelScale(")
-	if prevent < 0 || turn < 0 || shift < 0 || scale < 0 {
-		t.Errorf("onWheel lacks a part: preventDefault at %d, the vertical test at %d, Shift at %d, wheelScale at %d", prevent, turn, shift, scale)
-	} else if prevent < turn || prevent < shift {
-		t.Error("onWheel prevents the default before it tests that the turn is vertical and without Shift: a sideways turn must scroll")
-	}
 	if n := strings.Count(wheel, "preventDefault()"); n != 1 {
-		t.Errorf("onWheel holds %d preventDefault(), want 1", n)
+		t.Errorf("onWheel holds %d preventDefault(), want 1: the page takes every turn", n)
+	}
+	turn, shift, scale := strings.Index(wheel, "Math.abs(event.deltaY) > Math.abs(event.deltaX)"), strings.Index(wheel, "event.shiftKey"), strings.Index(wheel, "YggPick.wheelScale(")
+	if turn < 0 || shift < 0 || scale < 0 {
+		t.Errorf("onWheel lacks a part: the vertical test at %d, Shift at %d, wheelScale at %d", turn, shift, scale)
+	}
+	if i, j := strings.Index(wheel, "preventDefault()"), strings.Index(wheel, "scrollLeft"); i < 0 || j < 0 || i > j {
+		t.Error("onWheel must prevent the default and scroll sideways itself with scrollLeft, after it")
+	}
+	if strings.Contains(wheel, "scrollTop") {
+		t.Error("onWheel changes scrollTop: nothing scrolls up or down by the wheel")
+	}
+	for _, want := range []string{"deltaMode"} {
+		if !strings.Contains(wheel, want) {
+			t.Errorf("onWheel does not read %s for a sideways scroll", want)
+		}
 	}
 	if !strings.Contains(wheel, "zoomBy(") || !strings.Contains(wheel, "event.clientX") || !strings.Contains(wheel, "event.clientY") {
 		t.Error("onWheel does not zoom around the pointer: zoomBy with event.clientX and event.clientY")
+	}
+	if !strings.Contains(code, "window.addEventListener('pointerup', dragEnd)") {
+		t.Error("the end of a press is not heard on the window: a release outside the map would leave the drag on")
+	}
+	if !strings.Contains(code, "event.buttons === 0") || !strings.Contains(code, "lostpointercapture") {
+		t.Error("a move with no button held, and a lost capture, must end the press")
 	}
 	up, ok := jsFunc(js, "dragEnd(event)")
 	if !ok {
@@ -2562,6 +2576,21 @@ func TestPageWheelAndDrag(t *testing.T) {
 		}
 		if !strings.Contains(string(b), "wheel") {
 			t.Errorf("%s does not say the wheel zooms the map", name)
+		}
+	}
+}
+
+// A top-level var, let or const of page.js must not take the name of one of its top-level functions: the last one
+// written replaces the function (GE-T26 review: `var press` replaced `function press(box)`).
+func TestPageNoNameTaken(t *testing.T) {
+	code := jsLineComment.ReplaceAllString(string(read(t, "page.js")), "")
+	funcs := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^(?:async )?function ([A-Za-z_$][\w$]*)`).FindAllStringSubmatch(code, -1) {
+		funcs[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`(?m)^(?:var|let|const) ([A-Za-z_$][\w$]*)`).FindAllStringSubmatch(code, -1) {
+		if funcs[m[1]] {
+			t.Errorf("page.js declares %s as a variable and as a function", m[1])
 		}
 	}
 }
