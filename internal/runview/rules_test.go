@@ -591,3 +591,20 @@ func TestWhatRunsNowAndWhatHasNoPlace(t *testing.T) {
 		t.Errorf("the loop's figures = %+v; want attempt 2 of 3, ladder", l.Loop)
 	}
 }
+
+func TestTheShellsOfAFanout(t *testing.T) {
+	g := graphOf(node("outline", schema.KindAgent), fanoutOf("fan", "outline", "screen"))
+	st := stateOf(run.StatusRunning, 1)
+	st.Attempts = map[string]int{"screen-home": 1}
+	v := made(t, g, st, "held", line(1, gungnir.EventNodeStarted, "screen-home", 1), line(2, gungnir.EventNodeFinished, "screen-home", 1),
+		with(line(3, gungnir.EventCheckResult, "outline--shell-signed-in", 1), "draw: the drawing failed, and is drawn once more", ""),
+		with(line(4, gungnir.EventCheckResult, "outline--shell-signed-in", 1), "draw: kept 3 pictures, \x1b[1m0 faults", ""),
+		with(line(5, gungnir.EventCheckResult, "outline--shell-guest", 1), "draw: kept 2 pictures, 1 faults", ""))
+	want := []schema.RunViewShell{{Name: "guest", Note: "draw: kept 2 pictures, 1 faults"}, {Name: "signed-in", Note: "draw: kept 3 pictures, [1m0 faults"}}
+	if got := find(t, v, "", "fan").Shells; !slices.Equal(got, want) {
+		t.Errorf("the shells = %+v; want %+v, each with the cleaned result of its last check", got, want)
+	}
+	if len(v.Unplaced) != 0 {
+		t.Errorf("unplaced = %+v; want the shells placed", v.Unplaced)
+	}
+}
