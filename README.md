@@ -96,7 +96,13 @@ one box that says what it holds, such as `7 nodes: 1 loop, 4 gates`. A click on 
 open frame's caption closes it again; **Overview** and **Details**, beside the zoom, close and open them all. A realm
 picked for the preview keeps what is open, and another pack starts closed. A node picked on the map shows its keys under the map, each with a sentence that says
 what the key does: the role with the agent and the model `factory.yaml` gives it, each entry of the input with what it
-stands for, and the prompt as a button that opens the prompt's text in the side panel, in place of the graph file. The
+stands for, and the prompt as a button that opens the prompt's text in the side panel, in place of the graph file.
+**Legend**, in the top bar, opens a panel beside the start of the map that lists every shape and every line the map
+draws, each with its name and one sentence; the page keeps whether it is open. The realm preview is a picker of the
+realms of `realms.dir`, and the line under the top bar says what it is for. With a realm picked, a notice under that
+line names each loop that takes its checks from the realm of the task's leaf, with the checks that realm gives it and a
+button that picks the loop; when the graph has no such loop, the notice says that the preview changes only the machine
+part of the verdict. The
 editor runs until interrupted (Ctrl-C). The verdict has
 two parts. The contract part says whether the pack follows the graph contract. The machine part says whether this
 machine has what the graph names. What a person meets first is the pack's commit state and links, a prompt file that is

@@ -59,7 +59,7 @@ func (s *Server) servePrompt(w http.ResponseWriter, r *http.Request) {
 		rel = rev.Prompt
 	case n.Prompt != "":
 		rel = n.Prompt
-	case n.Kind == schema.KindLoop && n.RealmFrom == "leaf":
+	case n.Kind == schema.KindLoop && n.RealmFrom == schema.RealmLeaf:
 		if realmName == "" {
 			fail(w, http.StatusNotFound, fmt.Errorf("node %s takes its prompt from a realm: name one", n.ID))
 			return

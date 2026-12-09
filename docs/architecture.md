@@ -835,7 +835,23 @@ The editor has three parts:
   scripts know nothing of the browser, and tests run them in Node: `layout.js` places the boxes and the arrows, and
   `pick.js` says what a box and a pick show. For a picked node `YggPick.rows` gives a row for each key, with its
   sentence from the store's `about`, what `factory.yaml` gives the role, what each input stands for, and what the
-  prompt's button asks `api/prompt` for; `page.js` draws the rows and holds no word of a key.
+  prompt's button asks `api/prompt` for; `page.js` draws the rows and holds no word of a key. A row's `value` is what
+  the file or `factory.yaml` holds, drawn in the mono font; its `note` is the page's own words where there is no such
+  value (a role `factory.yaml` does not define, a role with no model, the prompt of a loop with `realm: leaf`), drawn
+  in the interface font.
+
+  The realm preview says what it does. `YggPick.realmWords` gives the line under the top bar, which is the picker's
+  description, and the sentence of a picker with no realm. `YggPick.realmNotice` gives the notice of a picked realm:
+  each loop with `realm: leaf`, with the number and the names of the checks it takes from that realm, and a button
+  that picks the loop.
+
+  The legend is a panel over the map's left side, which a toggle of the top bar opens. `YggPick.legend` gives its
+  entries: one for every look of a box, for a closed frame, for every look of an arrow and for the mark of the pick,
+  each drawn as the map draws it. The sentence of a node kind is the store's, and the sentences of the lines and the
+  mark are the page's. `YggPick.arrowLook` and `YggPick.arrowWords` decide the look and the words of an arrow, and
+  `page.js` draws both from them, so the test of the legend (`testdata/pick/legend.js`) fails when the map gains a
+  look that has no entry. While the legend is open the map has the legend's room at its left, and a box under the
+  legend counts as out of view: one that takes the focus is scrolled clear of it.
 
   The map has two levels (spec §3.6). `YggLayout.layout(view, closed)` takes a list of ids: each top-level `foreach`,
   `fanout` or loop it names is one box of a fixed size, marked `closed`, and nothing inside it has a box. An arrow that
