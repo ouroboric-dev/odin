@@ -60,6 +60,32 @@
 // It prints, for the Go test to hold, a line "marks NAME LAYOUT TASK JSON" for each run, layout (open, closed) and
 // task ("-" for none picked), and on the run with tasks also for the first task picked and for a copy of the view with
 // no task doing ("idle").
+//
+// With "rows" it checks YggWatch.rows(view, what, now, id, task) on each run, the tables of the side panel and of the
+// fields (watch spec §3.10): a list of rows, each a list of { key, value }, every value a text, and the same keys in the
+// same order in every row of a table. It works each table out again from the view:
+//
+// - tasks: for each task of the view, in its order: Task, its slug; Title; Status, the word of its status (to do,
+//   running, done, blocked); Step, the body node of the step at position when it is the task's, else ""; Attempt, the
+//   attempt of the task's loop, "a of l", from the loop at its step, else its last loop with an attempt, else "";
+//   Time, its time at now once it started (ms more than 0, or since), else ""; Note, why it is blocked, or "".
+// - items, of the fanout id: for each item: Item, its id; State, the word of its state; Attempt; Time, at now once it
+//   ran, else ""; Note, the note of its last run, or "".
+// - runs, of the node id, a node of the view, else of the task shown (the one picked, else the one that is doing): for
+//   each run: Attempt, or "" for 0; Start, the clock time of its start in the page's time zone, HH:MM:SS, with the date
+//   before it when that is not the date of now; Time, at now; Result, the word of its result (gave up, sent back, else
+//   the result); Note, or "".
+// - sessions: for each session: Task or item, its task's slug, else its item, else ""; Node, its box; Role; Attempt,
+//   the loop's "a of l" for a session under a loop, else its attempt; Attempt's time, from the start of the loop's
+//   attempt, else from its own start, to now; Task's time, the time of its task at now, or "".
+// - unplaced: for each name with no place: Name; Lines, how many; The lines, one line of text for each of the first
+//   lines, "#seq event at HH:MM:SS", and "…and N more" for those past them.
+//
+// An unknown table, an id of no node, and a node with no items give no row. Every value is the text of the view as it
+// is: a name, a note or a reason is never escaped, cut or changed (review focus 3). YggWatch.ledgerWords(view) says
+// nothing while every line of the ledger parses, and else how many do not and where the first is, and that ygg
+// metrics verifies the ledger. It prints for each table a line "rows JSON", the JSON { name, what, id, task, rows },
+// for the Go test to hold.
 "use strict";
 
 const fs = require("fs");
@@ -555,7 +581,135 @@ function idle(view) {
   return copy;
 }
 
-if (mode === "marks") {
+// ---- rows, worked out again
+
+const TASK_WORDS = { todo: "to do", doing: "running", done: "done", blocked: "blocked" };
+const STATE_WORDS = { todo: "to do", running: "running", done: "done", failed: "failed", paused: "paused", waiting: "waiting", skipped: "skipped", interrupted: "interrupted" };
+const RESULT_WORDS = {
+  finished: "finished", failed: "failed", retried: "retried", stopped: "stopped", interrupted: "interrupted", running: "running",
+  skipped: "skipped", approved: "approved", rejected: "rejected", passed: "passed", waiting: "waiting", "gave-up": "gave up", "sent-back": "sent back",
+};
+
+function two(n) {
+  return String(n).padStart(2, "0");
+}
+
+// clock is the time of a date of the view in the local time zone, with its date before it when that is not now's.
+function clock(ms, now) {
+  const d = new Date(ms), n = new Date(now);
+  const time = two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return time;
+  return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + time;
+}
+
+function table(rows) {
+  return rows.map((row) => row.map(([key, value]) => ({ key: key, value: value })));
+}
+
+function expectedRows(view, what, now, id, task) {
+  const shown = shownTask(view, task);
+  if (what === "tasks") {
+    return table(view.tasks.map((t) => {
+      const loops = t.nodes.filter((n) => n.loop && n.loop.attempt > 0);
+      const loop = loops.find((n) => n.id === t.step) || loops[loops.length - 1];
+      const ran = t.time.ms > 0 || !!t.time.since;
+      return [["Task", t.slug], ["Title", t.title], ["Status", TASK_WORDS[t.status]], ["Step", t.step || ""],
+        ["Attempt", loop ? loop.loop.attempt + " of " + loop.loop.limit : ""], ["Time", ran ? span(W.total(t.time, now)) : ""], ["Note", t.why || ""]];
+    }));
+  }
+  if (what === "items") {
+    const n = view.nodes.find((x) => x.id === id);
+    return table(((n && n.items) || []).map((it) => [["Item", it.id], ["State", STATE_WORDS[it.state]], ["Attempt", String(it.attempt)],
+      ["Time", it.runs.length > 0 ? span(W.total(it.time, now)) : ""], ["Note", it.note || ""]]));
+  }
+  if (what === "runs") {
+    const n = view.nodes.find((x) => x.id === id) || (shown && shown.nodes.find((x) => x.id === id));
+    return table((n ? n.runs : []).map((r) => [["Attempt", r.attempt > 0 ? String(r.attempt) : ""], ["Start", clock(at(r.start), now)],
+      ["Time", span(W.total(r.time, now))], ["Result", RESULT_WORDS[r.result]], ["Note", r.note || ""]]));
+  }
+  if (what === "sessions") {
+    return table(view.sessions.map((s) => {
+      const t = s.task ? view.tasks.find((x) => x.slug === s.task) : null;
+      return [["Task or item", s.task || s.item || ""], ["Node", s.box], ["Role", s.role], ["Attempt", s.loop ? s.loop.attempt + " of " + s.loop.limit : String(s.attempt)],
+        ["Attempt's time", span(now - at(s.loop ? s.loop.since : s.since))], ["Task's time", t ? span(W.total(t.time, now)) : ""]];
+    }));
+  }
+  if (what === "unplaced") {
+    return table(view.unplaced.map((u) => {
+      const lines = u.lines.map((l) => "#" + l.seq + " " + l.event + " at " + clock(at(l.time), now));
+      if (u.count > u.lines.length) lines.push("…and " + (u.count - u.lines.length) + " more");
+      return [["Name", u.name], ["Lines", String(u.count)], ["The lines", lines.join("\n")]];
+    }));
+  }
+  return [];
+}
+
+// checkRows checks one table and prints it.
+function checkRows(name, view, what, now, id, task) {
+  let got;
+  try {
+    got = W.rows(view, what, now, id, task);
+  } catch (e) {
+    fail(name + ": rows of " + what + " " + id + " throws: " + e);
+    return;
+  }
+  const said = name + ": rows of " + what + (id ? " " + id : "") + (task ? " with the task " + task : "");
+  if (!Array.isArray(got)) {
+    fail(said + " is " + JSON.stringify(got) + ", want a list");
+    return;
+  }
+  for (const row of got) {
+    if (!Array.isArray(row) || !row.every((c) => c && typeof c.key === "string" && typeof c.value === "string" && Object.keys(c).length === 2)) {
+      fail(said + ": the row " + JSON.stringify(row) + " is not a list of { key, value } texts");
+    }
+  }
+  const keys = got.length > 0 && Array.isArray(got[0]) ? got[0].map((c) => c && c.key).join() : "";
+  if (got.some((row) => !Array.isArray(row) || row.map((c) => c && c.key).join() !== keys)) fail(said + ": the rows do not have the same keys");
+  want(said, "the rows", JSON.stringify(got), JSON.stringify(expectedRows(view, what, now, id, task)));
+  printed.push("rows " + JSON.stringify({ name: name, what: what, id: id || "", task: task || "", rows: got }));
+}
+
+// checkLedger holds the notice of the lines of the ledger that do not parse.
+function checkLedger(name, view) {
+  if (typeof W.ledgerWords !== "function") {
+    fail("watch.js sets no YggWatch.ledgerWords");
+    return;
+  }
+  const expected = (l) => l.unreadable > 0
+    ? "Lines of the ledger that do not parse: " + l.unreadable + (l.first_unreadable ? ", the first at line " + l.first_unreadable : "") +
+      ". The view leaves them out, and does not verify the ledger: ygg metrics verifies it."
+    : "";
+  want(name, "the ledger's notice", W.ledgerWords(view), expected(view.ledger));
+  const copy = JSON.parse(JSON.stringify(view));
+  for (const [unreadable, first] of [[0, 0], [3, 7], [1, 0]]) {
+    copy.ledger.unreadable = unreadable;
+    if (first) copy.ledger.first_unreadable = first;
+    else delete copy.ledger.first_unreadable;
+    want(name, "the ledger's notice with " + unreadable + " lines unread", W.ledgerWords(copy), expected(copy.ledger));
+  }
+  want(name, "the ledger's notice with 3 lines unread", W.ledgerWords(Object.assign({}, view, { ledger: { lines: 9, unreadable: 3, first_unreadable: 7 } })),
+    "Lines of the ledger that do not parse: 3, the first at line 7. The view leaves them out, and does not verify the ledger: ygg metrics verifies it.");
+}
+
+if (mode === "rows") {
+  if (typeof W.rows !== "function") {
+    console.log("watch.js sets no YggWatch.rows");
+    process.exit(1);
+  }
+  for (const [name, { view }] of views) {
+    const now = at(view.run.last_event || view.run.updated) + AFTER;
+    for (const what of ["tasks", "sessions", "unplaced"]) checkRows(name, view, what, now, "", "");
+    for (const n of view.nodes) {
+      checkRows(name, view, "runs", now, n.id, "");
+      if (n.items) checkRows(name, view, "items", now, n.id, "");
+    }
+    for (const t of view.tasks) for (const n of t.nodes) checkRows(name, view, "runs", now, n.id, t.slug);
+    want(name, "rows of a table of no name", JSON.stringify(W.rows(view, "nothing", now, "", "")), "[]");
+    want(name, "runs of no node", JSON.stringify(W.rows(view, "runs", now, "no-such-node", "")), "[]");
+    want(name, "items of no node", JSON.stringify(W.rows(view, "items", now, "no-such-node", "")), "[]");
+    checkLedger(name, view);
+  }
+} else if (mode === "marks") {
   if (typeof W.marks !== "function") {
     console.log("watch.js sets no YggWatch.marks");
     process.exit(1);
@@ -602,6 +756,9 @@ if (mode === "refresh") {
   console.log("ok: every gives 3 s to a run that runs, 15 s to one that waits, and 0 to one that ended");
 } else if (mode === "marks") {
   console.log("ok: the marks of " + views.size + " runs");
+  for (const line of printed) console.log(line);
+} else if (mode === "rows") {
+  console.log("ok: the rows of " + views.size + " runs");
   for (const line of printed) console.log(line);
 } else {
   console.log("ok: " + views.size + " runs");

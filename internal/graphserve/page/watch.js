@@ -11,6 +11,8 @@
 //   YggWatch.markWord(state)          ->  the word of a node's state, as the map writes it beside its glyph
 //   YggWatch.markParts(mark)          ->  the parts of a mark's words: { head, time, wait, words }
 //   YggWatch.markText(mark, drop)     ->  the words of a mark as the map writes them, such as "done · 6m".
+//   YggWatch.rows(view, what, now, id, task)  ->  the rows of a table of the run, as below
+//   YggWatch.ledgerWords(view)        ->  the notice of the lines of the ledger that do not parse, or nothing
 //
 // now is the page's clock, in milliseconds (Date.now()). layout is what YggLayout.layout gives for the map of the
 // pack the run pinned, or null when the pack gives no map: for top, with nothing closed; for marks, as the map is
@@ -95,6 +97,33 @@
 // ""; and its words. markText joins them with " · " in that order: state, sent back, time, wait, words. drop says
 // what is left out where the room is short, in that order: 0 nothing, 1 the wait, 2 the time too, 3 the words too.
 // The state and the rejections are never left out.
+//
+// The tables (spec §3.10)
+//
+// rows gives the rows of a table of the run at now: a list of rows, each a list of { key, value } with the same keys
+// in the same order, each value a text. A value from the run (a name, a title, a note, a reason, a role) is the text of
+// the view as it is: rows never escapes, cuts or changes it, and the page writes it as text (spec §3.11). what is:
+//
+//   tasks     each task of the view, in its order: Task, its slug (the first value, which the page's button of the row
+//             picks); Title; Status (to do, running, done, blocked); Step, the body node of the step at position when
+//             it is the task's, or ""; Attempt, of the task's loop, "1 of 2": the loop at its step, else its last loop
+//             with an attempt, else ""; Time, once it started; Note, why it is blocked
+//   items     the items of the fanout id: Item; State, the word of its state; Attempt; Time, once it ran; Note, the
+//             note of its last run
+//   runs      the runs of the node id, a node of the view, else a body node of a foreach in the task shown: task, the
+//             slug the page picked, else the task that is doing. Attempt ("" for none); Start, the clock time in the
+//             page's time zone, "12:04:31", with the date before it when that is not now's; Time; Result (gave up and
+//             sent back in two words); Note
+//   sessions  what runs now: Task or item; Node, its box; Role; Attempt, "a of l" of its loop's attempt under a loop,
+//             else its own; Attempt's time, from the start of the loop's attempt, else of the session, to now; Task's
+//             time, the time of its task, or "" with no task
+//   unplaced  the names with no place: Name; Lines, how many; The lines, one line of text for each of the first ones,
+//             "#12 node_started at 12:04:31", and "…and N more" for the rest
+//
+// Another what, an id of no node and a node with no items give no row.
+//
+// ledgerWords says, while lines of the ledger do not parse (ledger.unreadable), how many and where the first is, and
+// that the view leaves them out and that ygg metrics verifies the ledger (spec §3.7); "" while every line parses.
 (function () {
   "use strict";
 
@@ -315,6 +344,79 @@
     return got;
   }
 
+  // ---- The tables: see the top of this file.
+
+  const TASK_WORDS = { todo: "to do", doing: "running", done: "done", blocked: "blocked" };
+  const RESULT_WORDS = { "gave-up": "gave up", "sent-back": "sent back" }; // the other results are their own words
+
+  function two(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  // clock is the time of a date of the view (ms) in the page's time zone, HH:MM:SS, with its date before it when that
+  // is not the date of now.
+  function clock(ms, now) {
+    const d = new Date(ms), n = new Date(Number(now));
+    const time = two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+    if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return time;
+    return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + time;
+  }
+
+  // row makes a row of pairs [key, value]: a list of { key, value }, each value a text, as the view holds it.
+  function row(pairs) {
+    return pairs.map((p) => ({ key: p[0], value: String(p[1]) }));
+  }
+
+  function taskRow(t, now) {
+    const loops = t.nodes.filter((n) => n.loop && n.loop.attempt > 0);
+    const loop = loops.find((n) => n.id === t.step) || loops[loops.length - 1];
+    const ran = t.time.ms > 0 || !!t.time.since;
+    return row([["Task", t.slug], ["Title", t.title], ["Status", TASK_WORDS[t.status] || t.status], ["Step", t.step || ""],
+      ["Attempt", loop ? loop.loop.attempt + " of " + loop.loop.limit : ""], ["Time", ran ? span(total(t.time, now)) : ""], ["Note", t.why || ""]]);
+  }
+
+  function itemRow(it, now) {
+    return row([["Item", it.id], ["State", markWord(it.state)], ["Attempt", it.attempt], ["Time", it.runs.length > 0 ? span(total(it.time, now)) : ""],
+      ["Note", it.note || ""]]);
+  }
+
+  function runRow(r, now) {
+    return row([["Attempt", r.attempt > 0 ? r.attempt : ""], ["Start", clock(at(r.start), now)], ["Time", span(total(r.time, now))],
+      ["Result", RESULT_WORDS[r.result] || r.result], ["Note", r.note || ""]]);
+  }
+
+  function sessionRow(s, view, now) {
+    const t = s.task ? view.tasks.find((x) => x.slug === s.task) : null;
+    return row([["Task or item", s.task || s.item || ""], ["Node", s.box], ["Role", s.role], ["Attempt", s.loop ? s.loop.attempt + " of " + s.loop.limit : s.attempt],
+      ["Attempt's time", span(Number(now) - at(s.loop ? s.loop.since : s.since))], ["Task's time", t ? span(total(t.time, now)) : ""]]);
+  }
+
+  function unplacedRow(u, now) {
+    const lines = u.lines.map((l) => "#" + l.seq + " " + l.event + " at " + clock(at(l.time), now));
+    if (u.count > u.lines.length) lines.push("…and " + (u.count - u.lines.length) + " more");
+    return row([["Name", u.name], ["Lines", u.count], ["The lines", lines.join("\n")]]);
+  }
+
+  function rows(view, what, now, id, task) {
+    const tasks = view.tasks || [];
+    if (what === "tasks") return tasks.map((t) => taskRow(t, now));
+    if (what === "sessions") return (view.sessions || []).map((s) => sessionRow(s, view, now));
+    if (what === "unplaced") return (view.unplaced || []).map((u) => unplacedRow(u, now));
+    const node = view.nodes.find((n) => n.id === id);
+    if (what === "items") return node && node.items ? node.items.map((it) => itemRow(it, now)) : [];
+    if (what !== "runs") return [];
+    const shown = (task && tasks.find((t) => t.slug === task)) || tasks.find((t) => t.status === "doing") || null;
+    const n = node || (shown && shown.nodes.find((x) => x.id === id));
+    return n ? n.runs.map((r) => runRow(r, now)) : [];
+  }
+
+  function ledgerWords(view) {
+    const l = view.ledger;
+    if (!l || !(l.unreadable > 0)) return "";
+    return "Lines of the ledger that do not parse: " + l.unreadable + (l.first_unreadable ? ", the first at line " + l.first_unreadable : "") +
+      ". The view leaves them out, and does not verify the ledger: ygg metrics verifies it.";
+  }
+
   // why is the sentence of the run's state.
   function why(view, now) {
     const r = view.run;
@@ -370,5 +472,7 @@
     markWord: markWord,
     markParts: markParts,
     markText: markText,
+    rows: rows,
+    ledgerWords: ledgerWords,
   };
 })();

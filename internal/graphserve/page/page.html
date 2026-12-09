@@ -39,6 +39,7 @@
   </div>
   <p class="run-line" id="run-stage"></p>
   <p class="caption" id="run-why" hidden></p>
+  <p id="run-ledger" hidden></p>
   <p class="problem" id="run-problem" hidden></p>
 </section>
 <div id="run-notice" role="status" aria-label="The pack of the run"></div>
@@ -77,12 +78,14 @@
     </div>
     <template id="map-start"><svg class="map-svg" role="group"></svg></template>
     <section id="fields" aria-label="Fields of what is picked" hidden></section>
+    <section id="unplaced" aria-label="Names the map has no place for" hidden></section>
     <section id="verdict" aria-label="Verdict" aria-live="polite"></section>
   </main>
-  <aside id="file" aria-label="The graph file, or a prompt" hidden>
+  <aside id="file" aria-label="The graph file, a prompt, or the run" hidden>
     <div class="texts" id="texts" role="group" aria-label="Text to show">
       <button type="button" id="show-graph" aria-pressed="true">Graph file</button>
       <button type="button" id="show-prompt" aria-pressed="false" hidden></button>
+      <button type="button" id="show-run" aria-pressed="false" hidden>The run</button>
     </div>
     <div class="text" id="graph-text">
       <p class="path" id="file-dir"></p>
@@ -96,6 +99,22 @@
       <p class="hint" id="prompt-note" hidden></p>
       <div class="lines" tabindex="0" role="group" aria-label="Text of the prompt">
         <div class="code wrapped" id="prompt-lines"></div>
+      </div>
+    </div>
+    <div class="text" id="run-text" hidden>
+      <div class="run-panel">
+        <section id="waiting" aria-label="The gate that waits" hidden>
+          <h2 id="gate-where"></h2>
+          <p class="path" id="gate-file"></p>
+          <p class="hint" id="gate-note" hidden></p>
+          <div class="lines" tabindex="0" role="group" aria-label="Text of the gate's file">
+            <div class="code wrapped" id="gate-lines"></div>
+          </div>
+        </section>
+        <p class="hint" id="not-waiting" hidden></p>
+        <div class="run-table-place" id="run-sessions"></div>
+        <div class="run-table-place" id="run-tasks" hidden></div>
+        <div id="run-items"></div>
       </div>
     </div>
   </aside>
