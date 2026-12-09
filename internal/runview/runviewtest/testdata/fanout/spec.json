@@ -1,0 +1,30 @@
+{
+  "acceptance_criteria": "Galleries are listed.",
+  "architecture": "Two leaves.",
+  "data_model": "A gallery.",
+  "decisions": [],
+  "deviations": [],
+  "interfaces": "GET /api/galleries.",
+  "leaves": {
+    "leaves": {
+      "repos/api": {
+        "description": "The API.",
+        "realm": "helheim-go",
+        "realm_version": "0.2.0"
+      },
+      "repos/web": {
+        "consumes": [
+          "repos/api"
+        ],
+        "description": "The web app.",
+        "realm": "midgard-react",
+        "realm_version": "0.1.0"
+      }
+    }
+  },
+  "security": "The family only.",
+  "slug": "gallery",
+  "summary": "Galleries.",
+  "testing": "Unit tests.",
+  "title": "Gallery"
+}

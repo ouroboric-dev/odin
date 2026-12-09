@@ -1,0 +1,18 @@
+{
+  "id": "login",
+  "layout": "A form.",
+  "sections": [
+    {
+      "name": "Form",
+      "content": "Fields."
+    }
+  ],
+  "base_components": [
+    "link"
+  ],
+  "product_components": [],
+  "prototype": "<main class=\"ds-page\"><a class=\"ds-link\" data-variant=\"colour\" href=\"home.html\">Back</a></main>",
+  "notes": [
+    "the login note"
+  ]
+}
