@@ -7,8 +7,9 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 )
 
-// clock sets the run's times. The clock ends at the last run_finished, so grading a day later is not run time.
-func (r *Run) clock(events []gungnir.Event) {
+// Clock gives the run's times from its ledger's lines, of which it needs one or more. The clock ends at the last
+// run_finished, so grading a day later is not run time. ygg metrics and the graph editor's run view call it.
+func Clock(events []gungnir.Event) Time {
 	start, end := events[0].Time, events[len(events)-1].Time
 	for i := len(events) - 1; i >= 0; i-- {
 		if events[i].Name == gungnir.EventRunFinished {
@@ -20,7 +21,7 @@ func (r *Run) clock(events []gungnir.Event) {
 	approval, stopped := idle(events, end)
 	elapsed, wait := end.Sub(start), length(approval, start, end)
 	all := length(slices.Concat(approval, stopped), start, end)
-	r.Time = Time{Elapsed: Duration(elapsed), ApprovalWait: Duration(wait), Stopped: Duration(all - wait), Active: Duration(elapsed - all)}
+	return Time{Elapsed: Duration(elapsed), ApprovalWait: Duration(wait), Stopped: Duration(all - wait), Active: Duration(elapsed - all)}
 }
 
 type span struct{ from, to time.Time }
