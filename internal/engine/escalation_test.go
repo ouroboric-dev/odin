@@ -394,17 +394,18 @@ func TestARejectionOfAnUnreadableReviewerGoesToThatReviewer(t *testing.T) {
 	}
 }
 
-// Each escalation's Decide section says who gets a rejection's reason: the reviewer that could not answer, or the
-// implementer's next attempt.
+// Each escalation's Decide section says who gets a rejection's reason: the reviewer that could not answer, the
+// implementer's next attempt, or, for a check that could not run, nobody.
 func TestEachDecideTextSaysWhoGetsTheReason(t *testing.T) {
 	t.Parallel()
 	n := schema.Node{ID: "build", Attempts: 3}
 	for reason, want := range map[string]string{
-		jormungandr.ReasonExhausted:       "The reason goes to the implementer's next attempt",
-		jormungandr.ReasonDisputed:        "The reason goes to the implementer's next attempt",
-		jormungandr.ReasonBlocked:         "it goes to the implementer's next attempt",
-		jormungandr.ReasonReviewerBlocked: "The reason goes to the reviewer spec, as its rejection input",
-		jormungandr.ReasonUnreadable:      "The reason goes to the reviewer spec, as its rejection input",
+		jormungandr.ReasonExhausted:        "The reason goes to the implementer's next attempt",
+		jormungandr.ReasonDisputed:         "The reason goes to the implementer's next attempt",
+		jormungandr.ReasonBlocked:          "it goes to the implementer's next attempt",
+		jormungandr.ReasonReviewerBlocked:  "The reason goes to the reviewer spec, as its rejection input",
+		jormungandr.ReasonUnreadable:       "The reason goes to the reviewer spec, as its rejection input",
+		jormungandr.ReasonCheckUnavailable: "The reason is kept in the ledger, for the record: no session reads it",
 	} {
 		if got := decideText("r", n, reason, &run.Escalation{Reason: reason, Reviewer: "spec"}); !strings.Contains(got, want) {
 			t.Errorf("%s: the Decide text lacks %q:\n%s", reason, want, got)

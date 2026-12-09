@@ -183,11 +183,20 @@ type LoopRecord struct {
 	// Base is the leaf's commit when the loop started, before its first attempt: the task's diff starts there.
 	// A state written before this field has none, and the loop records the leaf's commit when it next runs.
 	Base string `json:"base,omitempty"`
+	// Commits is, for each attempt whose work was committed, the commit it left in the leaf. With the attempt each
+	// reviewer last looked at (State.Looked) it gives the commit each reviewer last looked at: a later look is shown
+	// what changed since (spec §4.6). A state written before this field has none, and so has a leaf the run does not
+	// track; a reviewer's look is then shown as a first look.
+	Commits map[int]string `json:"commits,omitempty"`
 	// Checks are how the checks of the ladder ended the last time they ran, in attempt ChecksAttempt, read from their
 	// typed results: the check_results of the sessions after them. They are kept here, so a resumed session is told
 	// what it was told before the stop.
 	Checks        []CheckView `json:"checks,omitempty"`
 	ChecksAttempt int         `json:"checks_attempt,omitempty"`
+	// CheckRan is, for each check of the ladder, the attempt it last ran in. The ladder stops at the first check that
+	// fails, so a check after it keeps its findings of an earlier attempt: the gate file of a loop that gave up says
+	// which attempt each finding's source last saw (spec §7.3). A state written before this field has none.
+	CheckRan map[string]int `json:"check_ran,omitempty"`
 }
 
 // CheckView is how one check of a loop's ladder ended, as its typed result (ygg.check/v1) says, for the sessions of
@@ -202,10 +211,14 @@ type CheckView struct {
 
 // Escalation is why a loop gave up (spec §7.3): see the Reason constants of Jormungandr. Reviewer is the reviewer
 // that could not answer, for reviewer-blocked and reviewer-unreadable: a person's rejection answers it (ruling R52).
+// Check and Service are the check that could not run and the service that did not answer, in the check's words,
+// for check-unavailable.
 type Escalation struct {
 	Reason   string `json:"reason"`
 	Detail   string `json:"detail"`
 	Reviewer string `json:"reviewer,omitempty"`
+	Check    string `json:"check,omitempty"`
+	Service  string `json:"service,omitempty"`
 }
 
 // Pause is why a run waits for the provider (spec §12).

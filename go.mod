@@ -4,10 +4,10 @@ go 1.26.0
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/ouroboric-dev/gleipnir v0.0.0-20261208004427-72e5d04a63e1
+	github.com/ouroboric-dev/gleipnir v0.0.0-20261208204715-293c0f776b34
 	github.com/ouroboric-dev/gungnir v0.0.0-20261208205432-0d22a580c288
 	github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2
-	github.com/ouroboric-dev/jormungandr v0.0.0-20261027202059-5b660a92390b
+	github.com/ouroboric-dev/jormungandr v0.0.0-20261208214822-b8e74bf5016a
 	github.com/yuin/goldmark v1.7.4
 	go.yaml.in/yaml/v3 v3.0.5
 )

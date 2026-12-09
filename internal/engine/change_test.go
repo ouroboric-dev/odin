@@ -187,7 +187,7 @@ func TestACappedChangeSkipsWhatDoesNotFitAndKeepsLaterFiles(t *testing.T) {
 		t.Errorf("the prompt does not name the change's file:\n%.600s", p)
 	}
 	i := slices.IndexFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == "build" })
-	got, err := changeBlock(bg, r, r.Nodes()[i], r.State.Loops["build"].Base)
+	got, err := changeBlock(bg, r, r.Nodes()[i], r.State.Loops["build"].Base, maxChangeBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

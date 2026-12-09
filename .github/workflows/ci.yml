@@ -2,9 +2,10 @@
 # go.work, so it builds this module exactly as its go.mod says. The pr-bot can't change this file (it
 # has no workflows permission); the founder pushes changes to it.
 name: ci
+# It runs for every pull request, also one stacked on another pull request's branch, so a stack is checked
+# before it reaches main.
 on:
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 permissions:

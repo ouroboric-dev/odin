@@ -396,6 +396,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (each check's pass, the tests that failed and the tests that passed) is kept in the loop's record in
   `run.json` (`LoopRecord.Checks`), and every session after them reads it as `check_results`, the same after a
   resume. Exec nodes, generators, host runs and the deps bump run their commands untyped.
+- Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
+  graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
+  all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in
+  `run.json` says which attempt each reviewer last looked at (`looked`), so a run that stops in the middle of a
+  round (a cap, a quota, a restart) runs the checks again and asks only the reviewers that have not answered in
+  that attempt. The same holds after a rejection of a `reviewer-blocked` or `reviewer-unreadable` escalation.
+- Says, in the gate file of a loop that gave up, what each source has seen (change review-loop, spec §7.3). Each open
+  finding has the attempt its source last looked at: for a reviewer its `looked`, for a check the last attempt it
+  ran in, which the loop's record keeps (`LoopRecord.CheckRan`), because the ladder stops at the first check that
+  fails. The findings whose source did not look at the last attempt stand under their own heading, since that
+  attempt may have repaired them. The file names each reviewer that has not looked at the last attempt, and where
+  an approval is offered it says that the work then goes on without their look. A loop whose last attempt passed
+  its checks has none of the three. For a state written before these fields, the file says that the record does
+  not hold the attempt.
 - Settles a disputed finding with a check (change disputed-findings, ruling R23). Jormungandr's loop settles
   each dispute on this attempt's check outcomes: it holds only when the named check ran in this attempt and its
   typed result lists the test among the tests that passed, and not among those that failed. `Record` writes
@@ -404,6 +418,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `finding-disputed` (exit 3, like `attempts-exhausted`); the gate file shows both sides and `ygg approve`
   accepts the implementer's side. `ygg status` lists every overruled finding with the reviewer's claim, the
   implementer's evidence and the check run.
+- Lets a person overrule a reviewer's finding with a rejection (change review-loop, spec §4.6,
+  `RejectOverruling` in `internal/engine/gates.go`). `ygg reject RUN GATE --reason TEXT --overrule ID[,ID]` names
+  open findings of the loop the rejection sends the work back to: the loop that gave up, whatever its reason, or
+  the loop a gate runs again. Every id is checked before anything is written. An id that is not an open finding
+  of that loop, a finding of a check (its id starts `check-`, or its source is a check of the loop), an id given
+  twice, and a gate that runs no loop again each refuse the rejection, with the run's state and ledger as they
+  were. The CLI refuses `--overrule` without `--reason` and with `--decisions`. Then Jormungandr's
+  `Book.OverruleByPerson` closes each finding as overruled, with the reason as its proof, and `Record` writes a
+  `finding_overruled` line whose note starts `overruled by a person:`. The implementer's `open_findings` does not
+  hold the finding, and the reviewer's repeat of it at the same location does not reopen it; another location
+  does. A gate's rejection starts its loop over with a new record: the findings a person overruled in the old one
+  go into the new one, at every rejection of that gate, so the ruling holds. `ygg status` lists them on lines that
+  start `overruled by a person:` and the run report under "Findings a person overruled", apart from what a check
+  overruled. The gate files name the flag where a rejection goes back to a loop.
 - Stops for a person when a loop's agent says it could not do its work. An implementer that answers `blocked`
   ends its attempt before any check or reviewer, and the loop escalates as `implementer-blocked` with the
   reason; a reviewer that answers `blocked` twice in a row escalates as `reviewer-blocked`. Each reason has its
@@ -412,6 +440,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that reviewer's `rejection`, and the checks and the reviewer run again on the same work. A loop and each of its
   reviewers must declare `rejection`. An approval accepts the work as it is; `reviewer-unreadable` takes a rejection
   only.
+- Does not judge the work on a check whose service did not answer (change review-loop, spec §9.5 and §7.3). A check
+  of the ladder that failed with a typed result whose failures are all of the kind `service` (gungnir's
+  `CheckResult.ServiceUnavailable`, read from the result gleipnir's `checks.Result.Typed` holds) is Jormungandr's
+  `Unavailable` outcome, with the service in the check's words (`unanswered`). It raises no finding, keeps nothing
+  for the sessions' `check_results` and uses no attempt; its `check_result` line says in its note that a service did
+  not answer. The loop asks for the check once more in the same attempt, and that run overwrites the first one's
+  log. A result with a failure of another kind beside it, and one that is missing or contradicts the exit code, are
+  failures of the work as before. When the service does not answer the second time, the loop escalates as
+  `check-unavailable` (exit 3): the record names the check and the service (`Escalation.Check`, `.Service`), and the
+  gate file says where the check's output is. `ygg approve` is refused, at the command line and in
+  `engine.Approve`: a check that did not run has passed nothing. A rejection runs the checks and the reviewers again
+  on the same work, in the same attempt, and not the implementer; its reason is kept in the ledger and goes to no
+  session, and the loop gets no attempt it did not have. An unattended run gives the task up as for the other
+  reasons, or stops with `gates: { escalation: stop }`. The checks of a merge gate and of a pointer move are not
+  the ladder's: they are untyped, and a service that is down there still reads as a failure of the work.
 - Gives a person's ruling on a loop's work to its reviewers as well as its implementer (change given-up-tasks, spec
   §7.2). In the `rejection` input of each reviewer, under the heading "The operator's ruling", is the reason that
   sent the work back to the implementer: a rejection at the task's gate, or at the loop that gave up. The answer to
@@ -437,6 +480,38 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that does not fit is left out whole and named, and later files that fit are shown. A binary file (a NUL byte) is
   named, not shown. A diff that cannot be computed gives one line and a `loop_attempt` line `change not computed:`;
   the review goes on. Scratch reviewers outside the loop do not get it.
+- Shows a reviewer's later look what changed since its last look (change review-loop, spec §4.6). The loop's
+  record keeps the commit that each attempt left in the leaf (`LoopRecord.Commits`, `commits` in `run.json`). With
+  the attempt each reviewer last looked at (`looked`), it gives the commit each reviewer last looked at (`lookOf`).
+  On a later look the `change` input holds, after the task's whole change and under the heading "Since your last
+  look", the diff from that commit to the leaf's commit, with the attempt and both commits named. A first look has
+  no such part, whichever attempt it is at. Where no file changed since, the part says so.
+  - The two parts share the one cap of 200 KB: the part since the last look is filled first, and the whole change
+    has what is left and says so where it leaves a file out.
+  - A diff since the last look that cannot be computed gives one line under the heading and a `loop_attempt` line
+    `change since the last look not computed:`; the review goes on.
+  - A rejection at a loop that gave up and a refusal that reopens a loop keep the record, so the next look is a
+    later look. After a rejection at `check-unavailable` the reviewers look at the same attempt: one that had not
+    looked at it reads what changed since the attempt it last looked at, as it would have before the stop.
+  - A rejection at a gate after the loop and `ygg retry` start the record again, so each reviewer's next look is
+    a first look. That holds too when the new record keeps the findings a person overruled. So is a look where the
+    record has no commit for the attempt: a state written before the commits were kept.
+- Bounds a reviewer's later look by the lines that changed since its last look (change review-loop, spec §4.6,
+  `internal/engine/laterlook.go`). The rule is Jormungandr's (`Book.ReviewLater`): a finding first raised on a
+  later look keeps its severity when it is a blocker, or lies in a changed line or within three lines of one, and
+  is kept as minor otherwise. Odin gives the lines (`loopSteps.Changed`):
+  - It reads the same look as the `change` input (`lookOf`) and asks host git for the diff from that commit to the
+    leaf's commit with no context (`--unified=0`, the options of `diffArgs`). `changedLines` reads the new side of
+    each hunk. Where a hunk only takes lines away, the lines beside the gap count. A file that was removed has no
+    line.
+  - Each file is given under the name git has for it and under that name with the leaf's folder before it, since
+    a reviewer writes either.
+  - Where the look has no commit, the change is not known and the look is not bounded. A diff that cannot be
+    computed is not known either, and a `loop_attempt` line says `lines changed since the last look of <reviewer>
+    not computed`.
+  - The `finding_raised` line of a finding kept as minor has the severity `minor` and a note that starts "given
+    major, kept as minor (a later look, outside what changed since the last): ". The loop's record keeps what the
+    reviewer gave (`given` in `run.json`).
 - Takes a person's gate decisions as data (spec §7.2, change typed-boundaries, `internal/engine/decisions.go`).
   `ygg approve RUN GATE --decisions FILE` and `ygg reject RUN GATE --decisions FILE` read a `ygg.decisions/v1` file
   (a regular file, never a symbolic link, at most 64 KiB, no key twice in one object): decisions under ids the operator chooses and keeps across
@@ -665,6 +740,9 @@ warning. The time between a `gate_pending` and its decision is an approval wait;
 killed process to the next `run_resumed` is stopped time; neither is the factory's. Grading after `run_finished` is
 grade time. A finding line says whether a check or a reviewer raised it (`ygg.finding.origin`), a dispute that could not
 be used is a `dispute_ignored` line, and every run records the build of ygg that wrote it (`ygg.factory.version`).
+An escalation whose note starts with `check-unavailable` counts as one escalation and is not the end of its loop
+(spec §7.3): nothing judged the work, so the loop ends where it ends after it, and a service that was down costs no
+first pass and no attempt.
 
 The operator's judgements (`ygg score`, `judgements.json`, `ygg.judgement/v1`) are a score from 0 to 10 with what went well and what went wrong, of the run or of one task. A new one replaces the last of the same run or task in the file, the ledger keeps each as a `judged` line, and the record carries the file's list.
 

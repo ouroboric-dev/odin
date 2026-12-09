@@ -19,7 +19,7 @@ go vet ./...
 ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>]
 ygg resume  <run-id> [--project <dir>] [--mode <mode>]
 ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
-ygg reject  <run-id> <gate> (--decisions <file> | --reason <text>) [--project <dir>] [--mode <mode>]
+ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
 ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]
 ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
 ygg graph   [--config <factory.yaml>] [--port <port>] [<name|dir>]
@@ -40,6 +40,15 @@ ygg models  preset <models.yaml> | server <models.yaml> | sources <models.yaml> 
 
 Exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused (the provider's quota is
 used up), 5 done with tasks given up (unattended).
+
+`ygg reject <run-id> <gate> --reason <text> --overrule <finding>[,<finding>]` sends the work back and overrules the
+named findings with the reason. Each is an open finding of a reviewer in the loop the work goes back to: the loop
+that gave up, or the loop that a gate inside a task runs again. The finding closes as `overruled`, with the reason as
+its proof; the implementer is not given it, and the reviewer's repeat of it at the same location does not open it
+again. The command is refused, and changes nothing, without `--reason`, with `--decisions`, when an id is not an open
+finding of that loop, and when it is a finding of a check: words do not overrule a check. The ledger records
+`finding_overruled` for each, with a note that a person did it. `ygg status` lists such a finding on a line that starts
+`overruled by a person:`, apart from those a check overruled, and `ygg report` has a list of its own for them.
 
 `ygg retry <run-id> <task>` takes up again a task that a run gave up. The run must not be running; it may have ended
 (exit code 5), stopped, failed or paused. `<task>` is the task's id as `ygg status` prints it on a `blocked:` line. The
@@ -133,7 +142,8 @@ hidden score held: a factory change counts only if it did (design doc §2.3, cri
 gets no verdict: it prints `verdict: not judged: the runs are not comparable` instead.
 
 `ygg report <run-id>` writes `report.md` into the run's folder: the tasks the run gave up first, the metrics, every
-intervention with its note, the loops that gave up, and each finding a dispute overruled with both sides. It names the
+intervention with its note, the loops that gave up, each finding a dispute overruled with both sides, and, apart
+from them, each finding a person overruled with the reason. It names the
 ledger line it was read from, and the same run always gives the same bytes. Text an agent wrote is quoted, so it cannot
 open a heading or end a block. `--commit` also commits a copy as `docs/runs/<run-id>.md`, because a project ignores `.factory/`.
 
