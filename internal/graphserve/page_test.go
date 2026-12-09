@@ -529,10 +529,14 @@ func TestPageHasItsAreas(t *testing.T) {
 	}
 	// The map's controls: zoom in, zoom out and fit, three buttons with a name each, in a group with a name, and the
 	// place the script writes the scale in.
-	for _, id := range []string{"zoom-out", "zoom-in", "zoom-fit"} {
+	for _, id := range []string{"zoom-out", "zoom-in"} {
 		if got := byID[id]; got.name != "button" || strings.TrimSpace(got.attrs["aria-label"]) == "" {
 			t.Errorf(`the map's control #%s is %v, want a <button> with an aria-label`, id, got)
 		}
+	}
+	// Fit is a toggle: its name comes from pick.js, and TestPageFitStaysOn holds the rest.
+	if got := byID["zoom-fit"]; got.name != "button" {
+		t.Errorf("the map's control #zoom-fit is %v, want a <button>", got)
 	}
 	if got := byID["map-tools"]; got.attrs["role"] != "group" || got.attrs["aria-label"] == "" {
 		t.Errorf("the map's controls are in %v, want a named group #map-tools", got)
@@ -713,7 +717,7 @@ func jsFunc(js, head string) (string, bool) {
 // startFaults says where the map does by itself what only a person does. A pick opens no panel: it marks and scrolls
 // the lines of a file that is open, and a file a person closed stays closed (design §5.2 draws the fields of a pick
 // beside a closed file). And a new view is not fitted by itself: it starts at its own size, where its words can be
-// read, and Fit is a control.
+// read, and Fit is a control. With Fit on, drawMap calls fitAgain(), the one function that fits when Fit is on.
 func startFaults(js string) []string {
 	var faults []string
 	for _, head := range []string{"pick(id)", "mark(id)", "reveal()"} {
@@ -1233,7 +1237,7 @@ func barFaults(page string, rules []cssRule) []string {
 			}
 		}
 	}
-	_, nameGives, nameRoom, okName := flexOf(rules, ".open")
+	_, nameGives, nameRoom, okName := flexOf(rules, ".bar .open")
 	_, titleGives, _, okTitle := flexOf(rules, ".title")
 	switch {
 	case !okName || !okTitle:
@@ -1269,7 +1273,7 @@ func TestPageBarKeepsThePackName(t *testing.T) {
 	}
 	const page = `<header class="bar"><h1 class="title">Graph editor</h1><p class="open"></p><select id="realm" aria-describedby="realm-help"></select></header>
 <p class="caption realm-help" id="realm-help"><span id="realm-line"></span> <span id="realm-empty"></span></p>`
-	const css = ".title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; }\n.open { flex: 1 1 auto; min-width: 0; overflow: hidden; }\n.realm-help { grid-row: 2; padding: 0 12px 8px; }\n"
+	const css = ".title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; }\n.bar .open { flex: 1 1 auto; min-width: 0; overflow: hidden; }\n.realm-help { grid-row: 2; padding: 0 12px 8px; }\n"
 	t.Run("accepts a line under the bar and a name with its own room", func(t *testing.T) {
 		expectFaults(t, barFaults(page, mustCSS(t, "the test", css)))
 	})
@@ -1287,7 +1291,7 @@ func TestPageBarKeepsThePackName(t *testing.T) {
 		"refuses a line cut to three lines": {"css", "grid-row: 2;", "max-height: 3em; overflow: hidden;",
 			[]string{"{ max-height: 3em } cuts the line", "{ overflow: hidden } cuts the line"}},
 		"refuses a line kept on one line": {"css", "grid-row: 2;", "white-space: nowrap;", []string{"{ white-space: nowrap } cuts the line"}},
-		"refuses a name given what is left": {"css", ".open { flex: 1 1 auto;", ".open { flex: 1;",
+		"refuses a name given what is left": {"css", ".bar .open { flex: 1 1 auto;", ".bar .open { flex: 1;",
 			[]string{"the room of .open starts from 0%, want auto"}},
 		"refuses a name that gives way with the title": {"css", ".title { flex: 0 1000000 auto;", ".title { flex: 0 1 auto;",
 			[]string{".title gives way by 1 and .open by 1"}},
@@ -1452,6 +1456,380 @@ func TestPageDrawsArrowsAsPickSays(t *testing.T) {
 				t.Fatalf("the script of the test does not hold %q", c.from)
 			}
 			got := arrowFaults(strings.Replace(good, c.from, c.to, 1))
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
+// fitFaults says where Fit does not stay on (spec §3.6, criterion 16). The state is state.fit. One function, fitAgain(),
+// fits the map when Fit is on and does nothing when it is off: drawMap (which every frame that opens or closes,
+// Overview, Details, another realm and another pack go through), setLegend, showPanel (the side panel opens or
+// closes), refit and the window's resize call it. The buttons of the zoom turn Fit off before they change the scale,
+// the button of Fit turns it on or off, and the page keeps the choice as it keeps the legend. A pick moves the map
+// to a box (bring) and never changes a scale, so it names neither.
+func fitFaults(js, html string) []string {
+	js = jsLineComment.ReplaceAllString(js, "") // a name in a comment is no call
+	var faults []string
+	if m := regexp.MustCompile(`<button[^>]*id="zoom-fit"[^>]*>`).FindString(html); !strings.Contains(m, `aria-pressed="false"`) {
+		faults = append(faults, `page.html: #zoom-fit has no aria-pressed="false": Fit says its state`)
+	}
+	need := func(head string, wants ...string) {
+		body, ok := jsFunc(js, head)
+		if !ok {
+			faults = append(faults, "no function "+head)
+			return
+		}
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				faults = append(faults, fmt.Sprintf("%s does not hold %s", head, want))
+			}
+		}
+	}
+	need("fitAgain()", "state.fit", "fitScale(state.map)", "setScale(")
+	need("setFit(on, keep)", "state.fit = on", "aria-pressed", "FIT_KEY")
+	need("savedFit()", "FIT_KEY")
+	for _, head := range []string{"drawMap(view, pack)", "setLegend(open, keep)", "showPanel(panel, toggle, open)", "refit()"} {
+		need(head, "fitAgain()")
+	}
+	need("redraw(frame)", "if (state.fit) return;")
+	need("start()", "byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords())", "setFit(savedFit(), false)")
+	// the room changes first, and the fit then reads it
+	for _, head := range []string{"setLegend(open, keep)", "showPanel(panel, toggle, open)"} {
+		if body, ok := jsFunc(js, head); ok && strings.Contains(body, "fitAgain()") && strings.Contains(body, "hidden =") &&
+			strings.Index(body, "fitAgain()") < strings.Index(body, "hidden =") {
+			faults = append(faults, head+" fits before the room changes: fitAgain() comes before hidden =")
+		}
+	}
+	need("drawMap(view, pack)", "state.map = map;")
+	if body, ok := jsFunc(js, "drawMap(view, pack)"); ok && strings.Index(body, "fitAgain()") < strings.Index(body, "state.map = map;") {
+		faults = append(faults, "drawMap(view, pack) fits before state.map is the new map")
+	}
+	need("zoomBy(factor)", "setFit(false, true)")
+	need("fitToArea()", "setFit(", "fitAgain()")
+	for _, head := range []string{"bring(el, room)", "seen(el)", "reveal()", "pick(id)", "mark(id)", "focusBox(id)"} {
+		if body, ok := jsFunc(js, head); ok {
+			for _, name := range []string{"fitAgain(", "setScale(", "fitToArea(", "setFit("} {
+				if strings.Contains(body, name) {
+					faults = append(faults, fmt.Sprintf("%s calls %s: a pick changes no scale", head, name))
+				}
+			}
+		}
+	}
+	if !strings.Contains(js, "addEventListener('resize', fitAgain)") {
+		faults = append(faults, "the window's resize does not call fitAgain")
+	}
+	return faults
+}
+
+func TestPageFitStaysOn(t *testing.T) {
+	for _, f := range fitFaults(string(read(t, "page.js")), pageHTML(t)) {
+		t.Error(f)
+	}
+	const html = `<button type="button" id="zoom-fit" aria-pressed="false">Fit</button>`
+	const js = `function fitAgain() {
+  if (!state.fit || !state.map) return;
+  setScale(state.map, fitScale(state.map));
+}
+function setFit(on, keep) {
+  state.fit = on;
+  byId('zoom-fit').setAttribute('aria-pressed', on);
+  localStorage.setItem(FIT_KEY, 'on');
+}
+function savedFit() { return localStorage.getItem(FIT_KEY) === 'on'; }
+function drawMap(view, pack) {
+  state.map = map;
+  fitAgain();
+}
+function setLegend(open, keep) {
+  byId('legend').hidden = !open;
+  fitAgain(); // the legend takes room
+}
+function showPanel(panel, toggle, open) {
+  panel.hidden = !open;
+  fitAgain();
+}
+function redraw(frame) {
+  showMap(state.view, state.map.pack);
+  if (state.fit) return; // fitted
+}
+function refit() {
+  fitAgain();
+}
+function zoomBy(factor) {
+  setFit(false, true);
+}
+function fitToArea() {
+  setFit(!state.fit, true);
+  fitAgain();
+}
+function bring(el, room) {
+  area.scrollLeft = 0;
+}
+async function start() {
+  listen(function () { window.addEventListener('resize', fitAgain); });
+  byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());
+  setFit(savedFit(), false);
+}
+`
+	t.Run("accepts a page whose Fit stays on", func(t *testing.T) { expectFaults(t, fitFaults(js, html)) })
+	for name, c := range map[string]struct{ in, from, to, want string }{
+		"refuses a Fit that says no state":     {"html", ` aria-pressed="false"`, "", "has no aria-pressed"},
+		"refuses a map drawn and not fitted":   {"js", "  state.map = map;\n  fitAgain();\n", "  state.map = map;\n", "drawMap(view, pack) does not hold fitAgain()"},
+		"refuses a fit before the new map":     {"js", "  state.map = map;\n  fitAgain();", "  fitAgain();\n  state.map = map;", "fits before state.map is the new map"},
+		"refuses a legend that leaves it":      {"js", "  fitAgain(); // the legend takes room\n", "", "setLegend(open, keep) does not hold fitAgain()"},
+		"refuses a panel that leaves it":       {"js", "  panel.hidden = !open;\n  fitAgain();\n", "  panel.hidden = !open;\n", "showPanel(panel, toggle, open) does not hold fitAgain()"},
+		"refuses a window that leaves it":      {"js", "window.addEventListener('resize', fitAgain);", "", "resize does not call fitAgain"},
+		"refuses a zoom that leaves Fit on":    {"js", "  setFit(false, true);\n", "", "zoomBy(factor) does not hold setFit(false, true)"},
+		"refuses a Fit that stays on always":   {"js", "setFit(!state.fit, true);\n  fitAgain();", "fitAgain();", "fitToArea() does not hold setFit("},
+		"refuses a fit that is not kept":       {"js", "  setFit(savedFit(), false);\n", "", "start() does not hold setFit(savedFit(), false)"},
+		"refuses a Fit that is not named":      {"js", "  byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());\n", "  // the name: YggPick.fitWords()\n", "start() does not hold byId('zoom-fit').setAttribute('aria-label'"},
+		"refuses a redraw that keeps an edge":  {"js", "  if (state.fit) return; // fitted\n", "", "redraw(frame) does not hold if (state.fit) return;"},
+		"refuses a fit that is only a comment": {"js", "  state.map = map;\n  fitAgain();\n", "  state.map = map;\n  // fitAgain();\n", "drawMap(view, pack) does not hold fitAgain()"},
+		"refuses a legend that fits first":     {"js", "  byId('legend').hidden = !open;\n  fitAgain(); // the legend takes room\n", "  fitAgain();\n  byId('legend').hidden = !open;\n", "setLegend(open, keep) fits before the room changes"},
+		"refuses a panel that fits first":      {"js", "  panel.hidden = !open;\n  fitAgain();\n", "  fitAgain();\n  panel.hidden = !open;\n", "showPanel(panel, toggle, open) fits before the room changes"},
+		"refuses a fit that ignores the flag":  {"js", "if (!state.fit || !state.map) return;\n", "", "fitAgain() does not hold state.fit"},
+		"refuses a pick that changes a scale":  {"js", "function bring(el, room) {\n  area.scrollLeft = 0;", "function bring(el, room) {\n  setScale(state.map, 1);", "bring(el, room) calls setScale("},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, j := html, js
+			if c.in == "html" {
+				h = strings.Replace(h, c.from, c.to, 1)
+			} else {
+				if !strings.Contains(j, c.from) {
+					t.Fatalf("the script of the test does not hold %q", c.from)
+				}
+				j = strings.Replace(j, c.from, c.to, 1)
+			}
+			got := fitFaults(j, h)
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
+// jsWrites are the ways a script changes which stages and frames are drawn closed.
+var jsWrites = regexp.MustCompile(`state\.closed(?:\s*=[^=]|\.(?:add|delete|clear)\()`)
+
+// functionAt gives the head of the function of a script that holds the byte at, written from the start of a line as
+// jsFunc reads them, or "" for a byte outside any.
+func functionAt(js string, at int) string {
+	head := ""
+	for _, line := range strings.SplitAfter(js, "\n") {
+		if at < 0 {
+			break
+		}
+		if h, ok := strings.CutPrefix(line, "function "); ok {
+			head, _, _ = strings.Cut(h, " {")
+		} else if h, ok := strings.CutPrefix(line, "async function "); ok {
+			head, _, _ = strings.Cut(h, " {")
+		} else if strings.HasPrefix(line, "}") {
+			head = ""
+		}
+		at -= len(line)
+	}
+	return head
+}
+
+// foldFaults says where the page could close a frame that is inside a stage (ruling D): inside an open stage a frame
+// is open, and nothing closes it alone. pick.js says what opens and closes (YggPick.folds: every stage and every
+// top-level frame in no stage, from the layout's stages) and gives a button that closes only to a fold
+// (testdata/pick/holds.js holds both). So the page writes state.closed in four places only: a view starts with
+// YggPick.closedIn given the stages, Overview takes YggPick.folds given the layout's stages, and the button that closes
+// a fold and a pick that opens one add or take its id. The button is the only caller of closeFold, and buildMap draws
+// one only where pick.js gave a name for it. The page never asks for the list of the frames alone.
+func foldFaults(js string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	if strings.Contains(code, "YggPick.frames(") {
+		faults = append(faults, "page.js asks for YggPick.frames(: what opens and closes is YggPick.folds, which leaves out a frame in a stage")
+	}
+	need := func(head, want string) {
+		body, ok := jsFunc(code, head)
+		if !ok {
+			faults = append(faults, "no function "+head)
+		} else if !strings.Contains(body, want) {
+			faults = append(faults, fmt.Sprintf("%s does not hold %s", head, want))
+		}
+	}
+	need("showLevel(overview)", "YggPick.folds(state.view, state.map.plan.stages)")
+	need("showView(view)", "YggPick.closedIn(view, before, Array.from(state.closed), stagesOf(view), before ? state.map.plan.stages : [])")
+	need("closeFold(id)", "state.closed.add(id)")
+	need("openFold(id)", "state.closed.delete(id)")
+	need("buildMap(view, plan, pack)", "if (!what.closes) return;")
+	need("buildMap(view, plan, pack)", "drawMark(")
+	need("buildMap(view, plan, pack)", "closers.set(stage.nodes[0], drawCloser(at, what))")
+	need("press(box)", "focusBox(stage.nodes[0])")
+	need("fitMap(map)", "map.marks")
+	// the room above the map for a stage's caption is there whenever the plan has a stage, or opening one moves the map
+	need("fitMap(map)", "if (map.plan.stages.length > 0) y0 = Math.min(y0, -STAGE_HEAD);")
+	need("pick(id)", "YggPick.foldOf(")
+	// first comes before second in the function: a pick opens its fold before it marks, a fold that closes moves the
+	// pick before it forgets the fold's inside, and Overview moves it before it closes everything.
+	order := func(head, first, second string) {
+		body, ok := jsFunc(code, head)
+		if !ok {
+			faults = append(faults, "no function "+head)
+			return
+		}
+		a, b := strings.Index(body, first), strings.Index(body, second)
+		if a >= 0 && b >= 0 && a > b {
+			faults = append(faults, fmt.Sprintf("%s holds %s after %s", head, first, second))
+		}
+	}
+	order("pick(id)", "openFold(fold)", "mark(id)")
+	order("closeFold(id)", "mark(id)", "state.closed.add(id)")
+	order("showLevel(overview)", "mark(fold)", "state.closed =")
+	need("pick(id)", "openFold(fold)")
+	need("closeFold(id)", "mark(id)")
+	need("showLevel(overview)", "mark(fold)")
+	allowed := map[string]bool{"showView(view)": true, "showLevel(overview)": true, "closeFold(id)": true, "openFold(id)": true}
+	for _, at := range jsWrites.FindAllStringIndex(code, -1) {
+		if head := functionAt(code, at[0]); !allowed[head] {
+			faults = append(faults, fmt.Sprintf("%q changes state.closed in %q: only showView, showLevel, closeFold and openFold may", code[at[0]:at[1]], head))
+		}
+	}
+	for _, call := range []struct{ name, in string }{{"closeFold(", "drawCloser(box, what)"}, {"drawCloser(", "buildMap(view, plan, pack)"}} {
+		for _, at := range regexp.MustCompile(regexp.QuoteMeta(call.name)).FindAllStringIndex(code, -1) {
+			if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.HasPrefix(line, "function ") {
+				continue
+			}
+			if head := functionAt(code, at[0]); head != call.in {
+				faults = append(faults, fmt.Sprintf("%s is called in %q: only %s may call it", strings.TrimSuffix(call.name, "("), head, call.in))
+			}
+		}
+	}
+	return faults
+}
+
+// The page never closes a frame that is in a stage (ruling D), and Overview closes what the layout's stages say.
+func TestPageClosesNoFrameOfAStage(t *testing.T) {
+	for _, f := range foldFaults(string(read(t, "page.js"))) {
+		t.Error("page.js: " + f)
+	}
+	const good = `function drawCloser(box, what) {
+  onPress(group, function () { closeFold(box.id); });
+}
+function buildMap(view, plan, pack) {
+  stages.append(drawMark(map, mark, what));
+  closers.set(stage.nodes[0], drawCloser(at, what));
+  if (!what.closes) return;
+  nodes.append(drawCloser(box, what));
+}
+function fitMap(map) {
+  if (map.plan.stages.length > 0) y0 = Math.min(y0, -STAGE_HEAD);
+  map.taken.concat(map.marks).forEach(function (r) {});
+}
+function pick(id) {
+  var fold = YggPick.foldOf(found, state.map.plan.stages);
+  if (fold) openFold(fold);
+  if (mark(id)) reveal();
+}
+function press(box) {
+  openFold(box.id);
+  focusBox(stage.nodes[0]);
+}
+function openFold(id) {
+  if (state.closed.delete(id)) redraw(id);
+}
+function closeFold(id) {
+  if (picked) mark(id);
+  state.closed.add(id);
+}
+function showLevel(overview) {
+  if (overview && fold) mark(fold);
+  state.closed = new Set(overview ? YggPick.folds(state.view, state.map.plan.stages) : []);
+}
+function showView(view) {
+  state.closed = new Set(YggPick.closedIn(view, before, Array.from(state.closed), stagesOf(view), before ? state.map.plan.stages : []));
+}
+`
+	t.Run("accepts a page that closes folds only", func(t *testing.T) { expectFaults(t, foldFaults(good)) })
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses an overview of every frame": {"YggPick.folds(state.view, state.map.plan.stages)", "YggPick.frames(state.view)",
+			"page.js asks for YggPick.frames("},
+		"refuses an overview with no stages": {"YggPick.folds(state.view, state.map.plan.stages)", "YggPick.folds(state.view)",
+			"showLevel(overview) does not hold YggPick.folds(state.view, state.map.plan.stages)"},
+		"refuses a start with no stages": {", stagesOf(view), before ? state.map.plan.stages : []", "",
+			"showView(view) does not hold YggPick.closedIn("},
+		"refuses another place that closes": {"function openFold(id) {", "function press(box) {\n  state.closed.add(box.id);\n}\nfunction openFold(id) {",
+			`"state.closed.add(" changes state.closed in "press(box)"`},
+		"refuses another caller of the close": {"function openFold(id) {", "function press(box) {\n  closeFold(box.id);\n}\nfunction openFold(id) {",
+			`closeFold is called in "press(box)"`},
+		"refuses a button that pick.js did not name": {"  if (!what.closes) return;\n", "",
+			"buildMap(view, plan, pack) does not hold if (!what.closes) return;"},
+		"refuses a stage with no mark":                          {"  stages.append(drawMark(map, mark, what));\n", "", "buildMap(view, plan, pack) does not hold drawMark("},
+		"refuses a stage with no closer":                        {"  closers.set(stage.nodes[0], drawCloser(at, what));\n", "", "does not hold closers.set(stage.nodes[0], drawCloser(at, what))"},
+		"refuses a press that focuses none":                     {"  focusBox(stage.nodes[0]);\n", "", "press(box) does not hold focusBox(stage.nodes[0])"},
+		"refuses marks left out of the view":                    {"map.taken.concat(map.marks)", "map.taken", "fitMap(map) does not hold map.marks"},
+		"refuses room for a caption only while a stage is open": {"  if (map.plan.stages.length > 0) y0 = Math.min(y0, -STAGE_HEAD);\n", "", "fitMap(map) does not hold if (map.plan.stages.length > 0)"},
+		"refuses a pick that opens no fold":                     {"  if (fold) openFold(fold);\n", "", "pick(id) does not hold openFold(fold)"},
+		"refuses a pick that opens late":                        {"  if (fold) openFold(fold);\n  if (mark(id)) reveal();", "  if (mark(id)) reveal();\n  if (fold) openFold(fold);", "pick(id) holds openFold(fold) after mark(id)"},
+		"refuses a close that keeps a pick":                     {"  if (picked) mark(id);\n", "", "closeFold(id) does not hold mark(id)"},
+		"refuses a close that marks late":                       {"  if (picked) mark(id);\n  state.closed.add(id);", "  state.closed.add(id);\n  if (picked) mark(id);", "closeFold(id) holds mark(id) after state.closed.add(id)"},
+		"refuses an overview that keeps a pick":                 {"  if (overview && fold) mark(fold);\n", "", "showLevel(overview) does not hold mark(fold)"},
+		"refuses a mark only in a comment":                      {"  if (overview && fold) mark(fold);\n", "  // mark(fold);\n", "showLevel(overview) does not hold mark(fold)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(good, c.from) {
+				t.Fatalf("the script of the test does not hold %q", c.from)
+			}
+			got := foldFaults(strings.Replace(good, c.from, c.to, 1))
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
+// stageRuleFaults says where a script other than layout.js could work a stage out (spec criterion 17): the rule reads
+// the reruns refs of the gates, names a stage by its gate's id and "#stage", and its name by "-gate". The page and
+// pick.js read none of that: they take the stages from the layout's result, and pick.js reads no ref of the view.
+func stageRuleFaults(page, pick string) []string {
+	var faults []string
+	for name, js := range map[string]string{"page.js": page, "pick.js": pick} {
+		code := jsLineComment.ReplaceAllString(js, "")
+		for _, word := range []string{"#stage", "-gate", ".refs"} {
+			if strings.Contains(code, word) {
+				faults = append(faults, fmt.Sprintf("%s holds %q: the stages are the layout's to work out", name, word))
+			}
+		}
+	}
+	code := jsLineComment.ReplaceAllString(page, "")
+	if strings.Contains(code, "reruns") {
+		faults = append(faults, `page.js holds "reruns": the stages are the layout's to work out`)
+	}
+	for _, want := range []string{"YggLayout.layout(view).stages", "plan.stages"} {
+		if !strings.Contains(code, want) {
+			faults = append(faults, "page.js does not read "+want+": the page takes the stages from the layout's result")
+		}
+	}
+	return faults
+}
+
+// The rule of a stage is in layout.js once (spec criterion 17): the page and pick.js take the stages from the result.
+func TestPageTakesStagesFromTheLayout(t *testing.T) {
+	page, pick := string(read(t, "page.js")), string(read(t, "pick.js"))
+	for _, f := range stageRuleFaults(page, pick) {
+		t.Error(f)
+	}
+	if layout := string(read(t, "layout.js")); !strings.Contains(layout, `"#stage"`) || !strings.Contains(layout, `"-gate"`) {
+		t.Error(`layout.js does not hold "#stage" and "-gate": the check had nothing to hold`)
+	}
+	const goodPage = "var plan = YggLayout.layout(view, Array.from(state.closed));\nplan.stages.forEach(drawStage);\nvar first = YggLayout.layout(view).stages;\n"
+	const goodPick = "function foldOf(found, stages) {\n  return stages.find(function (s) { return s.nodes.includes(found.key); });\n}\n"
+	t.Run("accepts stages taken from the layout", func(t *testing.T) { expectFaults(t, stageRuleFaults(goodPage, goodPick)) })
+	for name, c := range map[string]struct{ page, pick, want string }{
+		"refuses a page that names a stage":     {goodPage + "var id = gate.id + '#stage';\n", goodPick, `page.js holds "#stage"`},
+		"refuses a page that reads the reruns":  {goodPage + "if (ref.kind === 'reruns') stage = ref.to;\n", goodPick, `page.js holds "reruns"`},
+		"refuses a pick that names a stage":     {goodPage, goodPick + "var name = id.replace(/-gate$/, '');\n", `pick.js holds "-gate"`},
+		"refuses a pick that reads the refs":    {goodPage, goodPick + "var refs = view.refs;\n", `pick.js holds ".refs"`},
+		"refuses a page with stages of its own": {strings.Replace(goodPage, "plan.stages", "own.stages", 1), goodPick, "page.js does not read plan.stages"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := stageRuleFaults(c.page, c.pick)
 			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
 				t.Errorf("want a fault that holds %q, got %q", c.want, got)
 			}

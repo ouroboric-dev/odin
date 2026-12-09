@@ -1,13 +1,14 @@
 // The layout of the graph editor's map: from a view document (ygg.graph-view/v1) to the place of every box and
 // the path of every arrow. It draws nothing and knows nothing of the browser; the page draws from its result.
 //
-//   YggLayout.layout(view, closed)  ->  { width, height, boxes, arrows }
+//   YggLayout.layout(view, closed)  ->  { width, height, boxes, arrows, stages }
 //   a box:    { id, kind, x, y, w, h, parent }      x and y are its top left corner on the map
 //   an arrow: { from, to, kind, implied, points }   points are { x, y }, from the from box to the to box
+//   a stage:  { id, name, gate, nodes, x, y, w, h, closed }   see "Stages" below
 //   YggLayout.sessionKey(loop id, reviewer id)  ->  the id of that reviewer's box, which the page finds it by
 //
-// closed is a list of the ids of the top-level frames to draw closed, in any order: see "Two levels" below. It may
-// be left out, and layout(view) is then the map with every frame open.
+// closed is a list of the ids of the top-level frames and of the stages to draw closed, in any order: see "Two
+// levels" and "Stages" below. It may be left out, and layout(view) is then the map with everything open.
 //
 // Every number is whole, and one view always gives one result. The map starts at 0, 0, and width and height are
 // the far corner of its boxes and arrows, with no margin: the page adds its own. A view with no nodes gives no
@@ -76,6 +77,33 @@
 //   two ends and its kind is one arrow with it, at the place of the first of them in the view's order, and that
 //   arrow is implied only when each of those refs is. Refs that are the same with every frame open, none of which
 //   has an end in a closed frame, stay as many arrows as they are.
+//
+// Stages
+//
+// A stage is the work of one point where a person decides, which the page folds into one box. It is the page's
+// drawing, not a part of the graph contract: the file does not write it, and no verdict reads it. This is the one
+// place that works the stages out; the page and pick.js take them from the result.
+//
+// - The top level is a row of columns, as above. Each top-level gate, in the view's order, looks back to the node its
+//   first reruns ref names, written or implied. When that node is no top-level node before the gate, or its column
+//   comes after the gate's own, the gate makes no stage and joins none. Else it looks back to that node's column,
+//   which starts at the node it hangs under when it reviews one.
+// - With no stage yet, or with that column after the last column of the latest stage, a new stage starts at that
+//   column, and the gate is its gate. Else the gate joins the latest stage, which then ends at the gate's column if
+//   that is further on.
+// - A stage holds its columns up to the first column of the next stage: so a step that follows a gate, such as the
+//   publish of what was approved, is in the gate's stage. The last stage ends at its last column. The nodes of a stage
+//   are the nodes of its columns, in the view's order: a node that reviews another is in that one's stage, or in none.
+// - id is the gate's id and "#stage", name the gate's id without a "-gate" at its end (or the whole id), gate the
+//   gate's id, nodes the ids of its top-level nodes. x, y, w and h are the rectangle that holds their boxes; closed
+//   says whether its id is in closed.
+// - A stage whose id is in closed is one box { id, kind: "stage", x, y, w: 176, h: 64, parent: "", closed: true },
+//   one column in the place of its columns, with the baseline through its middle. Nothing it holds has a box, a
+//   frame among its nodes either, whether that frame's id is in closed or not. Its arrows end at its box as a closed
+//   frame's do (see "Two levels"), and a ref that names a stage's id has no arrow: a stage is no node.
+// - An open stage changes nothing: with nothing closed, width, height, boxes and arrows are what they are without
+//   stages. Its rectangle is the hull of its columns, and the columns of two stages never meet, so the page can mark
+//   an open stage around its boxes without moving one.
 //
 // What is skipped, without an error: a node of a kind that is not named here, with what it holds; reviewers of a
 // node that is no loop and a body of a node that is no foreach or fanout; a ref of another kind (from and input
@@ -159,10 +187,15 @@
     return { id: id, kind: "reviewers", w: inner.w, h: inner.h, base: inner.base, row: inner, inset: { x: 0, y: 0 } };
   }
 
-  // row puts cells in columns, left to right. A cell that reviews a cell before it in the row joins that cell's
+  // row puts cells in columns, left to right, and measures them.
+  function row(inRow, reviews) {
+    return measure(columnsOf(inRow, reviews));
+  }
+
+  // columnsOf puts cells in columns, left to right. A cell that reviews a cell before it in the row joins that cell's
   // column, under what the column holds; every other cell starts a column. reviews gives, for an id, the ids it
   // reviews.
-  function row(inRow, reviews) {
+  function columnsOf(inRow, reviews) {
     const columns = [];
     const columnOf = new Map(); // the id of a cell of this row: its column
     for (const c of inRow) {
@@ -175,7 +208,71 @@
       column.cells.push(c);
       columnOf.set(c.id, column);
     }
-    return measure(columns);
+    return columns;
+  }
+
+  // ---- Stages: see "Stages" at the top of this file.
+
+  // stageName is the name of a stage: its gate's id without a "-gate" at its end.
+  function stageName(gate) {
+    return gate.endsWith("-gate") && gate.length > "-gate".length ? gate.slice(0, -"-gate".length) : gate;
+  }
+
+  // stagesOf works the stages out of the top level, every frame open: inRow are its cells in the view's order, and
+  // columns are the columns columnsOf puts them in. A stage is { id, name, gate, first, end, cells }: first and end
+  // are the indexes of its first and its last column, and cells are the cells of its columns in the view's order.
+  function stagesOf(inRow, columns, refs) {
+    const column = new Map(); // a cell: the index of its column
+    columns.forEach((c, i) => c.cells.forEach((cell) => column.set(cell, i)));
+    const at = new Map(); // an id: the place of its first cell in the row
+    inRow.forEach((cell, i) => {
+      if (!at.has(cell.id)) at.set(cell.id, i);
+    });
+    const made = []; // { gate, first, last }
+    inRow.forEach((gate, i) => {
+      if (gate.kind !== "gate" || at.get(gate.id) !== i) return;
+      const ref = refs.find((r) => r.kind === "reruns" && r.from === gate.id);
+      const back = ref ? at.get(ref.to) : undefined;
+      if (back === undefined || back >= i) return;
+      const from = column.get(inRow[back]);
+      const to = column.get(gate);
+      if (from > to) return;
+      const latest = made[made.length - 1];
+      if (latest && from <= latest.last) latest.last = Math.max(latest.last, to);
+      else made.push({ gate: gate.id, first: from, last: to });
+    });
+    return made.map((s, k) => {
+      const end = k + 1 < made.length ? made[k + 1].first - 1 : s.last;
+      const cells = inRow.filter((cell) => column.get(cell) >= s.first && column.get(cell) <= end);
+      return { id: s.gate + "#stage", name: stageName(s.gate), gate: s.gate, first: s.first, end: end, cells: cells };
+    });
+  }
+
+  // stageCell is a closed stage: one box, with nothing of its inside.
+  function stageCell(stage) {
+    return { id: stage.id, kind: "stage", w: BOX_W, h: CLOSED_H, base: CLOSED_H / 2, closed: true };
+  }
+
+  // shutColumns gives the columns of the top level with each closed stage as one column of its one box, in the
+  // place of its columns. A closed stage keeps its box in its cell.
+  function shutColumns(columns, shut) {
+    const kept = [];
+    columns.forEach((column, i) => {
+      const stage = shut.find((s) => i >= s.first && i <= s.end);
+      if (!stage) kept.push(column);
+      else if (i === stage.first) {
+        stage.cell = stageCell(stage);
+        kept.push({ cells: [stage.cell] });
+      }
+    });
+    return kept;
+  }
+
+  // hull is the rectangle that holds boxes.
+  function hull(boxes) {
+    const x = Math.min(...boxes.map((b) => b.x));
+    const y = Math.min(...boxes.map((b) => b.y));
+    return { x: x, y: y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y };
   }
 
   // measure sizes a row from its columns, and gives each column its width. The first cell of a column is on the
@@ -214,9 +311,11 @@
     }
   }
 
+  // placeCell gives a cell its box, and notes the box on the cell, where a stage finds the boxes of its cells.
   function placeCell(c, x, y, parent, boxes) {
     const box = { id: c.id, kind: c.kind, x: x, y: y, w: c.w, h: c.h, parent: parent };
     if (c.closed) box.closed = true;
+    c.box = box;
     boxes.push(box);
     if (c.row) placeRow(c.row, x + c.inset.x, y + c.inset.y, c.id, boxes);
   }
@@ -333,11 +432,12 @@
     return reviews;
   }
 
-  // heldBy gives, for the id of everything the closed frames hold that has a box when they are open, the id of
-  // its frame: a node of a body at any depth, and a reviewer of a loop by its session key, which is how a ref
-  // names them. What is skipped when the frame is open is skipped here: a node of a kind that is not known has
-  // no box, open or closed, and so no arrow. An id that is there twice has its first frame.
-  function heldBy(frames) {
+  // heldBy gives, for the id of everything the closed stages and frames hold that has a box when they are open, the
+  // id of the stage or the frame: a node of a stage, a node of a body at any depth, and a reviewer of a loop by its
+  // session key, which is how a ref names them. What is skipped when the frame is open is skipped here: a node of a
+  // kind that is not known has no box, open or closed, and so no arrow. An id that is there twice has its first
+  // holder, and the stages come first: a frame in a closed stage is the stage's.
+  function heldBy(stages, frames) {
     const held = new Map();
     const known = (kind) => kind === "gate" || PLAIN.includes(kind) || FRAMES.includes(kind);
     const hold = (id, frame) => {
@@ -354,6 +454,12 @@
         walk(inner, frame);
       }
     }
+    for (const stage of stages) {
+      for (const node of stage.nodes) {
+        hold(node.id, stage.id);
+        walk(node, stage.id);
+      }
+    }
     for (const frame of frames) walk(frame, frame.id);
     return held;
   }
@@ -363,8 +469,18 @@
     const reviews = reviewsOf(refs);
     const named = new Set(Array.isArray(closed) ? closed : []);
     const shut = (view.nodes || []).filter((node) => FRAMES.includes(node.kind) && named.has(node.id));
-    const cellOf = (node) => (shut.includes(node) ? closedCell(node) : cell(node, reviews));
-    const top = row((view.nodes || []).map(cellOf).filter(Boolean), reviews);
+    const nodeOf = new Map(); // a cell of the top level: its node
+    const inRow = [];
+    for (const node of view.nodes || []) {
+      const c = shut.includes(node) ? closedCell(node) : cell(node, reviews);
+      if (!c) continue;
+      nodeOf.set(c, node);
+      inRow.push(c);
+    }
+    const columns = columnsOf(inRow, reviews);
+    const stages = stagesOf(inRow, columns, refs);
+    const shutStages = stages.filter((s) => named.has(s.id));
+    const top = measure(shutColumns(columns, shutStages));
 
     const boxes = [];
     placeRow(top, 0, 0, "", boxes);
@@ -373,10 +489,15 @@
       if (!byId.has(box.id)) byId.set(box.id, box);
     }
 
-    // An end with no box of its own that a closed frame holds is that frame's box. `one` holds the two ends and the
-    // kind of every ref an end of which moved so: the refs of such a key are one arrow, drawn at the first of them.
-    const held = heldBy(shut);
-    const boxOf = (id) => byId.get(id) || byId.get(held.get(id));
+    // An end with no box of its own that a closed stage or frame holds is that one's box. `one` holds the two ends and
+    // the kind of every ref an end of which moved so: the refs of such a key are one arrow, drawn at the first of them.
+    const inShut = shutStages.map((s) => ({ id: s.id, nodes: s.cells.map((c) => nodeOf.get(c)) }));
+    const hidden = new Set(inShut.flatMap((s) => s.nodes));
+    const held = heldBy(inShut, shut.filter((node) => !hidden.has(node)));
+    const boxOf = (id) => {
+      const own = byId.get(id);
+      return own && own.kind !== "stage" ? own : byId.get(held.get(id));
+    };
     const ended = [];
     const one = new Map();
     for (const ref of refs) {
@@ -406,7 +527,23 @@
 
     const room = LANE * used.lanes.length;
     lower(boxes, arrows, room);
-    return { width: farRight(arrows, top.w), height: top.h + room, boxes: boxes, arrows: arrows };
+    return { width: farRight(arrows, top.w), height: top.h + room, boxes: boxes, arrows: arrows, stages: stages.map(stageOut) };
+  }
+
+  // stageOut is a stage as the result gives it, once its boxes have their places.
+  function stageOut(stage) {
+    const r = stage.cell ? stage.cell.box : hull(stage.cells.map((c) => c.box));
+    return {
+      id: stage.id,
+      name: stage.name,
+      gate: stage.gate,
+      nodes: stage.cells.map((c) => c.id),
+      x: r.x,
+      y: r.y,
+      w: r.w,
+      h: r.h,
+      closed: !!stage.cell,
+    };
   }
 
   // farRight gives the map's width: its boxes', or more when an arrow goes around the last of them.

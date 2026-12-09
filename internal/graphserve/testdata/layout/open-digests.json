@@ -1,0 +1,34 @@
+[
+  {
+    "view": "all-kinds.json",
+    "sha256": "43330b1d16cbc60fb99255a2542e8722e2ec72ea23a82e8b17f297a69a79f566"
+  },
+  {
+    "view": "gate-after-reviewer.json",
+    "sha256": "8e1fa7b9f41cb4e44fc748bb2bb04e3e4ee5a5c9e33d777b98dff9c230a3c352"
+  },
+  {
+    "view": "keys.json",
+    "sha256": "24ba7d60e1e16666ab525f1a32b91f119e0a42f7631b10b40265c42d2d1dbb9a"
+  },
+  {
+    "view": "large.json",
+    "sha256": "2e0af6e3d3eca0b25a927e89909d08df8a6db9c620b086ccefc220faabed4afc"
+  },
+  {
+    "view": "odd.json",
+    "sha256": "0ee7a89c306fa085a1817dd6cde896ec8ebb037a66a085974fd5ca3ff2305cbf"
+  },
+  {
+    "view": "refused.json",
+    "sha256": "f6f10143d051bd02903634d4edbe586df186ba0a95c58802432fb353a9dabb27"
+  },
+  {
+    "view": "software-helheim-go.json",
+    "sha256": "13d68bd7dfe49ebd9a1a20fbd2b324e065260404cecf18bfd64480c5a41adf51"
+  },
+  {
+    "view": "software.json",
+    "sha256": "13d68bd7dfe49ebd9a1a20fbd2b324e065260404cecf18bfd64480c5a41adf51"
+  }
+]
