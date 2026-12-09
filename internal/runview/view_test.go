@@ -237,6 +237,10 @@ func TestTheViewOfEachFixtureRun(t *testing.T) {
 		if s := nodeOf(t, v.Nodes, "tasks").State; s != "waiting" {
 			t.Errorf("the foreach is %s; want waiting, as its copy of the gate", s)
 		}
+		// A foreach whose task waits at a gate is still under way: its last run runs while the run counts on.
+		if r := nodeOf(t, v.Nodes, "tasks").Runs; len(r) != 1 || r[0].Result != "running" || r[0].Time.Since == nil {
+			t.Errorf("the foreach's runs = %+v; want one, running, its time still running", r)
+		}
 		for _, id := range []string{"design-docs", "spec-docs", "plan-docs", "ready", "leaves"} {
 			if s := nodeOf(t, v.Nodes, id).State; s != "done" {
 				t.Errorf("%s is %s; want done", id, s)

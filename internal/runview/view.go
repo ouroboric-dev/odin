@@ -110,7 +110,7 @@ func view(in input) *schema.RunView {
 		}
 	}
 	b.runs = count(in.events, b.fanoutOf, b.loopOfName)
-	b.runs.close(b.live(), b.last)
+	b.runs.close(b.live(), b.on, b.last)
 
 	v := &schema.RunView{Pack: in.pack, Ledger: in.ledger, Nodes: []schema.RunViewNode{}, Tasks: []schema.RunViewTask{}, Sessions: []schema.RunViewSession{},
 		Unplaced: []schema.RunViewUnplaced{}}
@@ -326,7 +326,7 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 		if s := foreachRun(b.events, b.st.Features, b.last); s != nil {
 			if s.open {
 				s.result = resInterrupted
-				if b.live() {
+				if b.on { // a foreach whose task waits at a gate is still under way
 					s.result = resRunning
 				}
 			}

@@ -110,7 +110,8 @@ func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(str
 			continue
 		}
 		// Ruling 6: a loop with no open run starts one at a line of the loop or of its sessions. A resume in the
-		// ladder writes no loop_attempt line, so the rest of the attempt is a run with the attempt of run.json.
+		// ladder writes no loop_attempt line, so the rest of the attempt is a run with the attempt of run.json. A known
+		// limit: a line of the loop's name that the engine wrote after its passed line would open a run with no end.
 		if l, attempt := loopOf(name); l != "" && loop[l] == nil && !slices.Contains(notLoopLines, e.Name) &&
 			!(e.Name == gungnir.EventLoopAttempt && e.Result != "passed") {
 			if attempt == 0 {
@@ -179,13 +180,17 @@ func count(events []gungnir.Event, fanoutOf func(string) string, loopOf func(str
 	return r
 }
 
-// close ends the runs no line ended at the run's last line: a wait is waiting; any other run is running when the run's
-// state is running or unknown (live), and interrupted when it is not (ruling 7): no process runs a session while the
-// run waits for a person or is paused. Whether its time still runs is the rule of "counts on", in span.time.
-func (r *runs) close(live bool, last time.Time) {
-	open := resInterrupted
-	if live {
-		open = resRunning
+// close ends the runs no line ended at the run's last line: a wait is waiting. A session's run, or a run of a node Odin
+// runs, is running when the run's state is running or unknown (live), and interrupted when it is not (ruling 7): no
+// process runs a session while the run waits for a person or is paused. A loop's or a fanout's run is running while
+// the run counts on (on), and interrupted when it does not: a loop or a fanout is still under way while the run waits.
+// Whether a time still runs is the rule of "counts on", in span.time.
+func (r *runs) close(live, on bool, last time.Time) {
+	result := func(running bool) string {
+		if running {
+			return resRunning
+		}
+		return resInterrupted
 	}
 	shut := func(all map[string][]*span, result string) {
 		for _, spans := range all {
@@ -196,9 +201,9 @@ func (r *runs) close(live bool, last time.Time) {
 			}
 		}
 	}
-	shut(r.session, open)
-	shut(r.loop, open)
-	shut(r.fanout, open)
+	shut(r.session, result(live))
+	shut(r.loop, result(on))
+	shut(r.fanout, result(on))
 	shut(r.wait, resWaiting)
 }
 
