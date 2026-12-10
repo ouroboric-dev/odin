@@ -369,21 +369,36 @@ func TestGitRunsWithNoTransportEvenIfTheConfigAllowsOne(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "up.sh")
 	put(t, filepath.Dir(script), filepath.Base(script), "#!/bin/sh\ntouch "+marker+"\nexit 1\n", 0o755)
 	g(t, clone, "config", "remote.origin.url", "ext::"+script)
-	repo, err := locate(clone)
-	if err != nil {
-		t.Fatal(err)
+	for name, env := range map[string][]string{
+		"allow-list only": {"GIT_ALLOW_PROTOCOL=" + noTransport},
+		"both":            gitEnv,
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, err := locate(clone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo.Env = env
+			within(t, 20*time.Second, func() {
+				_, _ = repo.Output(context.Background(), gitArgs("ls-tree", "-r", "-l", "-z", c)...)
+				_, _ = repo.Output(context.Background(), gitArgs("cat-file", "-p", c+":library.yaml")...)
+			})
+			if _, err := os.Stat(marker); err == nil {
+				t.Fatal("a transport ran")
+			}
+		})
 	}
-	within(t, 20*time.Second, func() {
-		_, _ = repo.Output(context.Background(), gitArgs("ls-tree", "-r", "-l", "-z", c)...)
-		_, _ = repo.Output(context.Background(), gitArgs("cat-file", "-p", c+":library.yaml")...)
-	})
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("a transport ran")
+}
+
+// A helper named none is a real transport name; the allow-list value must be one no URL scheme can have.
+func TestTheAllowListNamesNoSchemeAURLCanHave(t *testing.T) {
+	if strings.Trim(noTransport, "_") != "" {
+		t.Fatalf("noTransport = %q; want only underscores", noTransport)
 	}
 }
 
 func TestAPartialCloneIsRefusedNamingTheKey(t *testing.T) {
-	for key, val := range map[string]string{"extensions.partialclone": "origin", "remote.origin.promisor": "true"} {
+	for key, val := range map[string]string{"extensions.partialclone": "origin", "remote.origin.promisor": "true", "remote.origin.partialclonefilter": "blob:none"} {
 		t.Run(key, func(t *testing.T) {
 			dir := newRepo(t)
 			put(t, dir, "library.yaml", "x\n", 0o644)

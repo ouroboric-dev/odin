@@ -42,9 +42,9 @@ var defaultLimits = limits{files: MaxFiles, bytes: MaxBytes}
 // gitArgs puts in front of a git command what a library read needs on top of internal/git's settings. A library's
 // own .git/config may make its repo a partial clone, and git then fetches an object it lacks by running the
 // config's remote command (uploadpack, sshCommand, an ext:: or fd:: URL). A reading never fetches. Three layers
-// enforce it: (1) open refuses a repo whose config sets extensions.partialClone or a promisor remote; (2) every
-// call runs with GIT_ALLOW_PROTOCOL=none, an allow-list that overrides every protocol.<name>.allow of the config
-// (so no helper the repo names can be re-enabled), and GIT_NO_LAZY_FETCH=1 (honoured from git 2.45); (3) these
+// enforce it: (1) open refuses a repo whose config sets extensions.partialClone, a promisor remote or a remote with a partialclonefilter (which makes it one); (2) every
+// call runs with GIT_ALLOW_PROTOCOL=_, an allow-list that overrides every protocol.<name>.allow of the config
+// (so no helper the repo names can be re-enabled), and GIT_NO_LAZY_FETCH=1 (upstream from git 2.45; some distributions backport it); (3) these
 // -c flags, which cover a git that ignores the variable and name the common transports; the last -c wins over
 // internal/git's. A missing object is then an error, or "missing" from cat-file --batch-check.
 func gitArgs(args ...string) []string {
@@ -60,7 +60,11 @@ func gitArgs(args ...string) []string {
 }
 
 // gitEnv is the environment of every library git call, after internal/git's own.
-var gitEnv = []string{"GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1"}
+var gitEnv = []string{"GIT_ALLOW_PROTOCOL=" + noTransport, "GIT_NO_LAZY_FETCH=1"}
+
+// noTransport is an allow-list that names no transport: a URL scheme cannot be made of it, whereas a value such
+// as none would allow a helper named none (git-remote-none).
+const noTransport = "_"
 
 var commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -219,13 +223,13 @@ func openLimited(dir, commit string, lim limits) (fs.FS, error) {
 }
 
 // open is locate for a repo that is not a partial clone: it asks git for the config, so includes count, and
-// refuses extensions.partialClone and any remote.<name>.promisor that is true, before anything is read.
+// refuses extensions.partialClone, any remote.<name>.promisor that is true and any remote.<name>.partialclonefilter, before anything is read.
 func open(dir string) (git.Repo, error) {
 	repo, err := locate(dir)
 	if err != nil {
 		return repo, err
 	}
-	out, err := repo.Output(context.Background(), gitArgs("config", "--null", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`)...)
+	out, err := repo.Output(context.Background(), gitArgs("config", "--null", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor|remote\..*\.partialclonefilter)$`)...)
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() == 1 {
 		return repo, nil // no such key
