@@ -72,7 +72,8 @@ func TestTheSessionsOfAUILeafGetTheApprovedUIDesignInTheirLeaf(t *testing.T) {
 		" && test -f " + delivered + "/ui/recipes.css && test -f " + delivered + "/ui/components.css" +
 		" && cp " + delivered + "/ui.md seen-ui.md && cp " + delivered + "/ui/home.html seen-home.html" +
 		" && git status --porcelain > seen-status.txt && echo spoiled > " + delivered + "/ui/home.html"
-	reviewer := "grep -q photo-grid " + delivered + "/ui/home.html && test -f " + delivered + "/ui.md"
+	// A reviewer's inputs are in a folder of its own (change reviewers-side-by-side).
+	reviewer := "grep -q photo-grid .ygg-inputs/spec/ui-design/ui/home.html && test -f .ygg-inputs/spec/ui-design/ui.md"
 	api := "test ! -e " + delivered
 	r := uiBuildRun(t, act("web", web, implemented)+act("web-spec", reviewer, noFindings)+act("api", api, implemented)+act("api-spec", api, noFindings))
 	ctx := context.Background()
@@ -88,7 +89,7 @@ func TestTheSessionsOfAUILeafGetTheApprovedUIDesignInTheirLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, session := range []string{"web-1", "web-spec-1"} {
+	for session, delivered := range map[string]string{"web-1": delivered, "web-spec-1": ".ygg-inputs/spec/ui-design"} {
 		prompt := promptOf(t, r, session)
 		for _, want := range []string{"## Input: ui-design", delivered + "/ui.md", delivered + "/ui/home.html", delivered + "/ui/viewer.html", delivered + "/ui/viewer.expired.html",
 			"/photo/1", filepath.ToSlash(published) + "/ui/", "design/reference/components.css", "design/reference/screenshots/", "photo-grid", "do not change"} {

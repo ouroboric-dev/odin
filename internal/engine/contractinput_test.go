@@ -47,7 +47,7 @@ func TestTheWebLoopGetsTheRecordedAPIContractAndItsCheckComparesWithIt(t *testin
 	web := "test -f .ygg-inputs/api_contract/openapi.yaml && cp .ygg-inputs/api_contract/openapi.yaml seen.yaml && git status --porcelain --ignored > seen-status.txt"
 	api := "test ! -e .ygg-inputs && echo changed > openapi.yaml && echo ok > api.txt"
 	script := "steps:\n" + act("api", api, implemented) + act("web", web, implemented) +
-		act("web-spec", "cmp .ygg-inputs/api_contract/openapi.yaml seen.yaml", noFindings)
+		act("web-spec", "cmp .ygg-inputs/spec/api_contract/openapi.yaml seen.yaml", noFindings)
 	r := startRealms(t, realmsSetup{nodes: apiContractNodes, realms: contractRealms("cmp .ygg-inputs/api_contract/openapi.yaml seen.yaml"), script: script, sandbox: &sandboxfake.Sandbox{},
 		leaves:    map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
 		consumes:  map[string][]string{"repos/web": {"repos/api"}},
@@ -63,9 +63,9 @@ func TestTheWebLoopGetsTheRecordedAPIContractAndItsCheckComparesWithIt(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, session := range []string{"web-1", "web-spec-1"} {
+	for session, folder := range map[string]string{"web-1": ".ygg-inputs", "web-spec-1": ".ygg-inputs/spec"} {
 		prompt := promptOf(t, r, session)
-		for _, want := range []string{"## Input: api_contract", ".ygg-inputs/api_contract/openapi.yaml", "repos/api", "openapi.yaml",
+		for _, want := range []string{"## Input: api_contract", folder + "/api_contract/openapi.yaml", "repos/api", "openapi.yaml",
 			recorded[:12], "contracts/api.openapi.yaml", "never retype it", "removed after the session"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("the prompt of %s lacks %q:\n%s", session, want, prompt)

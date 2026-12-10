@@ -199,7 +199,7 @@ func TestReviewRunnerStartsAReadOnlySandboxForEachReviewer(t *testing.T) {
 	defer r.Close()
 	r.Setup.Sandbox.Hosts = []string{"api.anthropic.com"}
 	for _, rv := range []string{"spec", "quality", "spec"} {
-		if run, err := r.ReviewRunner(ctx, "repos/app", rv); err != nil || run == nil {
+		if run, err := r.ReviewRunner(ctx, "repos/app", rv, nil); err != nil || run == nil {
 			t.Fatalf("ReviewRunner(%s) = %v, %v", rv, run, err)
 		}
 	}
@@ -226,7 +226,7 @@ func TestReviewRunnerStartsAReadOnlySandboxForEachReviewer(t *testing.T) {
 	if err := r.DownSandboxes(ctx); err != nil || len(fake.Downs) != 2 || len(r.State.Sandboxes) != 0 {
 		t.Errorf("DownSandboxes() = %v: downs %d, recorded %v", err, len(fake.Downs), r.State.Sandboxes)
 	}
-	if umb, err := r.ReviewRunner(ctx, ".", "spec"); err != nil || umb != nil {
+	if umb, err := r.ReviewRunner(ctx, ".", "spec", nil); err != nil || umb != nil {
 		t.Errorf("ReviewRunner(umbrella) = %v, %v; a reviewer of an umbrella's loop reads on the host", umb, err)
 	}
 }

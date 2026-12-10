@@ -95,6 +95,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   stack and no service, and the model APIs as its only egress. It starts the first time the reviewer is asked, is
   recorded in `run.json` like a leaf's, serves the reviewer's later rounds, and stops when Advance returns. A
   command in a sandbox empties its HOME and kills what is left after it, so no two sessions share one.
+  The reviewers of an attempt run side by side while every cap is under 80% used (`loopSteps.SideBySide`);
+  past it they run one after another. They share the loop's lock (`reviewPool`), which they let go of only
+  while an agent works, a retry waits or a sandbox starts. Each takes its part of the turns the others do not
+  hold (`turnShare`), so together they never pass a turn cap. Each reviewer's input files go in a folder of
+  its own (`.ygg-inputs/<reviewer id>/`), and its read-only check leaves out only the files Odin wrote for the
+  others. Jormungandr takes the reports in the graph's order, so the findings and the ledger are those of the
+  reviewers asked one after another.
 - Runs the UI design stage (change product-ui-from-design-system, spec §4.2). A scratch agent with `when: ui-realm`
   runs only when the spec among its inputs names a leaf whose realm declares `leaf.ui`; otherwise it is recorded as
   skipped, a publish of it is skipped too, and a session that reads it is told there is none. A UI leaf in a run with

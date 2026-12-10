@@ -33,9 +33,9 @@ func TestEachReviewerWorksInASandboxOfItsOwn(t *testing.T) {
 			t.Errorf("sandbox %s: read-only %v", up.Name, up.ReadOnly)
 		}
 	}
-	want := []string{"repos/app", "review/repos/app/spec", "review/repos/app/simple", "review/repos/app/quality"}
-	if !slices.Equal(names, want) {
-		t.Errorf("the sandboxes that came up: %v, want %v, each once over two attempts", names, want)
+	slices.Sort(names[1:]) // the reviewers' sandboxes start side by side
+	if !slices.Equal(names, []string{"repos/app", "review/repos/app/quality", "review/repos/app/simple", "review/repos/app/spec"}) {
+		t.Errorf("the sandboxes that came up: %v; want the leaf's and each reviewer's, each once over two attempts", names)
 	}
 	var reviewed []string
 	for i, c := range fake.Execs {
@@ -43,7 +43,9 @@ func TestEachReviewerWorksInASandboxOfItsOwn(t *testing.T) {
 			reviewed = append(reviewed, fake.ExecEnvs[i])
 		}
 	}
-	if !slices.Equal(reviewed, append(want[1:], want[1:]...)) {
+	slices.Sort(reviewed)
+	if !slices.Equal(reviewed, []string{"review/repos/app/quality", "review/repos/app/quality", "review/repos/app/simple", "review/repos/app/simple",
+		"review/repos/app/spec", "review/repos/app/spec"}) {
 		t.Errorf("the reviewers' commands ran in %v; want each in its own sandbox", reviewed)
 	}
 	if len(fake.Downs) != 4 || len(r.State.Sandboxes) != 0 {
