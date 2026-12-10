@@ -61,6 +61,8 @@ type limits struct{ files, bytes int64 }
 
 // A realm is a few hundred small files. One with more is not a realm but a folder that holds build
 // output, and hashing it would be slow and its hash would change with every build.
+// The same limits are copied in internal/library (MaxFiles, MaxBytes) and in gungnir's process package
+// (process.MaxLibraryFiles, process.MaxLibraryBytes); change the three together.
 var defaultLimits = limits{files: 5000, bytes: 64 << 20}
 
 // Hash returns a SHA-256 over every file of the realm but the contents of .git: each file's path, its

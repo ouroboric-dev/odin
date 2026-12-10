@@ -1,0 +1,240 @@
+package library
+
+import (
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+// g runs git in dir with its own identity and no global config, and returns its trimmed output.
+func g(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func put(t *testing.T, dir, name, body string, mode os.FileMode) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	g(t, dir, "init", "-q")
+	return dir
+}
+
+func commit(t *testing.T, dir, msg string) string {
+	t.Helper()
+	g(t, dir, "add", "-A")
+	g(t, dir, "commit", "-q", "-m", msg)
+	return g(t, dir, "rev-parse", "HEAD")
+}
+
+func TestALibraryIsReadAtItsCommitNotItsWorkingTree(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "library.yaml", "name: x\n", 0o644)
+	put(t, dir, "steps/a/prompt.md", "old prompt\n", 0o644)
+	put(t, dir, "bin/run.sh", "#!/bin/sh\n", 0o755)
+	first := commit(t, dir, "one")
+	put(t, dir, "steps/a/prompt.md", "new prompt\n", 0o644)
+	second := commit(t, dir, "two")
+	// The working tree moves on: an edit, a deletion and an untracked file.
+	put(t, dir, "steps/a/prompt.md", "dirty prompt\n", 0o644)
+	if err := os.Remove(filepath.Join(dir, "library.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "untracked.md", "u\n", 0o644)
+
+	head, err := Head(dir)
+	if err != nil || head != second {
+		t.Fatalf("Head = %q, %v; want %q", head, err, second)
+	}
+	f, err := Open(dir, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fstest.TestFS(f, "library.yaml", "steps/a/prompt.md", "bin/run.sh"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := fs.ReadFile(f, "steps/a/prompt.md"); err != nil || string(b) != "old prompt\n" {
+		t.Fatalf("read at first = %q, %v", b, err)
+	}
+	if b, err := fs.ReadFile(f, "library.yaml"); err != nil || string(b) != "name: x\n" {
+		t.Fatalf("a file deleted from the working tree must still read: %q, %v", b, err)
+	}
+	if _, err := fs.Stat(f, "untracked.md"); err == nil {
+		t.Fatal("an untracked file is not in the library")
+	}
+	f2, err := Open(dir, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := fs.ReadFile(f2, "steps/a/prompt.md"); string(b) != "new prompt\n" {
+		t.Fatalf("read at second = %q", b)
+	}
+	for name, want := range map[string]fs.FileMode{"library.yaml": 0o644, "bin/run.sh": 0o755} {
+		st, err := fs.Stat(f, name)
+		if err != nil || st.Mode() != want {
+			t.Fatalf("Stat(%s) = %v, %v; want mode %v", name, st, err, want)
+		}
+	}
+	if st, err := fs.Stat(f, "steps"); err != nil || !st.IsDir() {
+		t.Fatalf("steps must be a directory: %v, %v", st, err)
+	}
+	var seen []string
+	if err := fs.WalkDir(f, ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			seen = append(seen, p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(seen, ",") != "bin/run.sh,library.yaml,steps/a/prompt.md" {
+		t.Fatalf("walk saw %v", seen)
+	}
+	// The working tree is as the test left it: nothing was checked out.
+	if b, _ := os.ReadFile(filepath.Join(dir, "steps/a/prompt.md")); string(b) != "dirty prompt\n" {
+		t.Fatalf("the working tree changed: %q", b)
+	}
+	if ok, err := Has(dir, first); err != nil || !ok {
+		t.Fatalf("Has(first) = %v, %v", ok, err)
+	}
+	if ok, err := Has(dir, strings.Repeat("a", 40)); err != nil || ok {
+		t.Fatalf("Has(missing) = %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestALibraryRefusesLinksAndSubmodules(t *testing.T) {
+	t.Run("symlink", func(t *testing.T) {
+		dir := newRepo(t)
+		put(t, dir, "library.yaml", "x\n", 0o644)
+		if err := os.Symlink("/etc/passwd", filepath.Join(dir, "evil-link")); err != nil {
+			t.Fatal(err)
+		}
+		c := commit(t, dir, "link")
+		_, err := Open(dir, c)
+		if err == nil || !strings.Contains(err.Error(), "evil-link") {
+			t.Fatalf("err = %v; want a refusal naming evil-link", err)
+		}
+	})
+	t.Run("submodule", func(t *testing.T) {
+		dir := newRepo(t)
+		put(t, dir, "library.yaml", "x\n", 0o644)
+		commit(t, dir, "base")
+		sha := g(t, dir, "rev-parse", "HEAD")
+		g(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+sha+",vendor/sub")
+		g(t, dir, "commit", "-q", "-m", "sub")
+		c := g(t, dir, "rev-parse", "HEAD")
+		_, err := Open(dir, c)
+		if err == nil || !strings.Contains(err.Error(), "vendor/sub") {
+			t.Fatalf("err = %v; want a refusal naming vendor/sub", err)
+		}
+	})
+}
+
+func TestReadingALibraryRunsNoHook(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "library.yaml", "x\n", 0o644)
+	c := commit(t, dir, "one")
+	marker := filepath.Join(t.TempDir(), "ran")
+	hooks := filepath.Join(dir, ".git", "hooks")
+	for _, h := range []string{"post-checkout", "post-commit", "post-merge", "post-index-change", "reference-transaction", "pre-commit", "fsmonitor-watchman", "pre-auto-gc", "post-rewrite"} {
+		put(t, hooks, h, "#!/bin/sh\ntouch "+marker+"\n", 0o755)
+	}
+	// A repo config that names a hook directory and a filesystem monitor of its own must not matter either.
+	hookDir := filepath.Join(dir, "evil-hooks")
+	put(t, hookDir, "reference-transaction", "#!/bin/sh\ntouch "+marker+"\n", 0o755)
+	put(t, dir, "fsmon.sh", "#!/bin/sh\ntouch "+marker+"\n", 0o755)
+	g(t, dir, "config", "core.hooksPath", hookDir)
+	g(t, dir, "config", "core.fsmonitor", filepath.Join(dir, "fsmon.sh"))
+
+	if _, err := Head(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Has(dir, c); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Open(dir, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := fs.ReadFile(f, "library.yaml"); err != nil || string(b) != "x\n" {
+		t.Fatalf("read = %q, %v", b, err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a hook ran")
+	}
+}
+
+func TestAFolderThatIsNotAGitWorkTreeIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "library.yaml", "x\n", 0o644)
+	for name, f := range map[string]func() error{
+		"Head": func() error { _, err := Head(dir); return err },
+		"Open": func() error { _, err := Open(dir, strings.Repeat("a", 40)); return err },
+		"Has":  func() error { _, err := Has(dir, strings.Repeat("a", 40)); return err },
+	} {
+		if err := f(); err == nil || !strings.Contains(err.Error(), dir) {
+			t.Errorf("%s: err = %v; want a refusal naming the folder", name, err)
+		}
+	}
+}
+
+func TestAMissingOrMalformedCommitIsRefusedByOpen(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "library.yaml", "x\n", 0o644)
+	commit(t, dir, "one")
+	for _, c := range []string{strings.Repeat("a", 40), "HEAD", "--help", ""} {
+		if _, err := Open(dir, c); err == nil || !strings.Contains(err.Error(), dir) {
+			t.Errorf("Open(%q): err = %v; want a refusal naming the folder", c, err)
+		}
+	}
+}
+
+func TestALibraryOverTheLimitsIsRefused(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "a", "12345", 0o644)
+	put(t, dir, "b", "12345", 0o644)
+	c := commit(t, dir, "one")
+	if _, err := openLimited(dir, c, limits{files: 1, bytes: 100}); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Errorf("files: err = %v", err)
+	}
+	if _, err := openLimited(dir, c, limits{files: 10, bytes: 9}); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Errorf("bytes: err = %v", err)
+	}
+	if _, err := openLimited(dir, c, limits{files: 2, bytes: 10}); err != nil {
+		t.Errorf("at the limits: %v", err)
+	}
+}
+
+func TestAFolderBelowTheTopOfItsRepoIsRefused(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "sub/library.yaml", "x\n", 0o644)
+	c := commit(t, dir, "one")
+	sub := filepath.Join(dir, "sub")
+	if _, err := Open(sub, c); err == nil || !strings.Contains(err.Error(), sub) {
+		t.Fatalf("err = %v", err)
+	}
+}
