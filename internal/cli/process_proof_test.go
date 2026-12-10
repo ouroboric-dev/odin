@@ -647,3 +647,77 @@ func TestAGraphParameterSetsAReviewersTurnCap(t *testing.T) {
 		})
 	}
 }
+
+// reviewerTimeouts lists the Timeout of the reviewers of the loop with the id, by reviewer id, anywhere in the graph.
+func reviewerTimeouts(nodes []schema.Node, loop string) (map[string]time.Duration, bool) {
+	for _, n := range nodes {
+		if n.ID == loop && len(n.Reviewers) > 0 {
+			limits := map[string]time.Duration{}
+			for _, rv := range n.Reviewers {
+				limits[rv.ID] = time.Duration(rv.Timeout)
+			}
+			return limits, true
+		}
+		if limits, ok := reviewerTimeouts(n.Body, loop); ok {
+			return limits, true
+		}
+	}
+	return nil, false
+}
+
+// A step's time limit is a parameter (task TL): the graph voluspa/software exposes quality-timeout, which `--set` or
+// factory.yaml's params give to the reviewer quality of the task loop, and the process record lists the limit with the
+// layer that gave it.
+func TestAGraphParameterSetsAReviewersTimeLimit(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	voluspa, jorm := copyBesideOdin(t, base, "voluspa"), copyBesideOdin(t, base, "jormungandr")
+	resolve := func(run map[string]string, factory map[string]any) *process.Resolved {
+		t.Helper()
+		res, err := process.Resolve(process.Request{Graph: "voluspa/software", Switches: jormungandr.Switches(), Run: run, Factory: factory,
+			Libraries: map[string]process.Library{
+				"voluspa":     {Name: "voluspa", FS: os.DirFS(voluspa), Local: true},
+				"jormungandr": {Name: "jormungandr", FS: os.DirFS(jorm), Local: true},
+			}})
+		if err != nil {
+			t.Fatalf("Resolve(voluspa/software, run %v, factory %v) = %v", run, factory, err)
+		}
+		return res
+	}
+	const path = "tasks.implement.quality.timeout"
+	for _, c := range []struct {
+		name    string
+		run     map[string]string
+		factory map[string]any
+		quality time.Duration
+		layer   string
+	}{
+		{"defaults", nil, nil, 15 * time.Minute, "graph"},
+		{"--set", map[string]string{"quality-timeout": "20m"}, nil, 20 * time.Minute, "run"},
+		{"factory.yaml params", nil, map[string]any{"quality-timeout": "20m"}, 20 * time.Minute, "factory"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := resolve(c.run, c.factory)
+			limits, ok := reviewerTimeouts(res.Flat.Nodes, "implement")
+			if !ok {
+				t.Fatal("the flat graph has no loop implement with reviewers")
+			}
+			want := map[string]time.Duration{"spec-compliance": 15 * time.Minute, "simplicity": 15 * time.Minute, "quality": c.quality}
+			if !reflect.DeepEqual(limits, want) {
+				t.Errorf("the reviewers' timeouts = %v, want %v", limits, want)
+			}
+			var found *schema.ProcessParam
+			for i := range res.Record.Params {
+				if res.Record.Params[i].Path == path {
+					found = &res.Record.Params[i]
+				}
+			}
+			if found == nil {
+				t.Fatalf("the process record lists no %s: %v", path, res.Record.Params)
+			}
+			if got := fmt.Sprint(found.Value); got != strings.TrimSuffix(c.quality.String(), "0s") || found.Layer != c.layer {
+				t.Errorf("%s = %v from layer %s, want %v from %s", path, found.Value, found.Layer, c.quality, c.layer)
+			}
+		})
+	}
+}
