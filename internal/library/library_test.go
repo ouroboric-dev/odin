@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 // g runs git in dir with its own identity and no global config, and returns its trimmed output.
@@ -256,9 +258,10 @@ func TestReadingALibraryNeverFetchesFromAPromisorRemote(t *testing.T) {
 	put(t, filepath.Dir(script), filepath.Base(script), "#!/bin/sh\ntouch "+marker+"\nexit 1\n", 0o755)
 	g(t, clone, "config", "remote.origin.uploadpack", script)
 
+	// The partial-clone check refuses before git is asked for an object.
 	missing := strings.Repeat("b", 40)
-	if ok, err := Has(clone, missing); err != nil || ok {
-		t.Fatalf("Has(missing) = %v, %v; want false, nil", ok, err)
+	if _, err := Has(clone, missing); err == nil || !strings.Contains(err.Error(), "remote.origin.promisor") {
+		t.Fatalf("Has: err = %v; want a refusal naming remote.origin.promisor", err)
 	}
 	if _, err := Open(clone, c); err == nil || !strings.Contains(err.Error(), clone) {
 		t.Fatalf("Open of a tree whose blobs are missing: err = %v; want a refusal naming the folder", err)
@@ -277,8 +280,8 @@ func TestATreeWithAFileThatIsAlsoAFolderIsRefused(t *testing.T) {
 	root := mktree(t, dir, "100644 blob "+blob+"\ta\n"+"040000 tree "+inner+"\ta\n")
 	c := g(t, dir, "commit-tree", "-m", "clash", root)
 	_, err := Open(dir, c)
-	if err == nil || !strings.Contains(err.Error(), "a/b") || !strings.Contains(err.Error(), "a") {
-		t.Fatalf("err = %v; want a refusal naming a and a/b", err)
+	if err == nil || !strings.Contains(err.Error(), "a is a file and also the folder of a/b") {
+		t.Fatalf("err = %v; want a refusal saying a is a file and also the folder of a/b", err)
 	}
 }
 
@@ -306,4 +309,98 @@ func mktree(t *testing.T, dir, entries string) string {
 		t.Fatalf("mktree: %v: %s", err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// partialClone makes a blob:none clone of a one-commit library, so its blobs are missing locally.
+func partialClone(t *testing.T) (clone, commitID string) {
+	t.Helper()
+	src := newRepo(t)
+	g(t, src, "config", "uploadpack.allowFilter", "true")
+	g(t, src, "config", "uploadpack.allowAnySHA1InWant", "true")
+	put(t, src, "library.yaml", "x\n", 0o644)
+	commitID = commit(t, src, "one")
+	clone = filepath.Join(t.TempDir(), "clone")
+	g(t, t.TempDir(), "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src, clone)
+	return clone, commitID
+}
+
+// within runs f and fails the test if it takes longer than d: a transport that waits for input must be refused, not entered.
+func within(t *testing.T, d time.Duration, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatal("a git call did not return: a transport was entered")
+	}
+}
+
+// The repo's own config can name any transport helper and allow it; no such setting may run.
+func TestAHelperTransportInTheReposConfigNeverRuns(t *testing.T) {
+	for name, url := range map[string]string{"ext": "ext::%s", "fd": "fd::0"} {
+		t.Run(name, func(t *testing.T) {
+			clone, c := partialClone(t)
+			marker := filepath.Join(t.TempDir(), "ran")
+			g(t, clone, "config", "protocol."+name+".allow", "always")
+			script := filepath.Join(t.TempDir(), "up.sh")
+			put(t, filepath.Dir(script), filepath.Base(script), "#!/bin/sh\ntouch "+marker+"\nexit 1\n", 0o755)
+			g(t, clone, "config", "remote.origin.url", strings.Replace(url, "%s", script, 1))
+			within(t, 20*time.Second, func() {
+				if _, err := Has(clone, strings.Repeat("b", 40)); err == nil || !strings.Contains(err.Error(), clone) {
+					t.Errorf("Has: err = %v; want a refusal naming the folder", err)
+				}
+				if _, err := Open(clone, c); err == nil || !strings.Contains(err.Error(), clone) {
+					t.Errorf("Open: err = %v; want a refusal naming the folder", err)
+				}
+			})
+			if _, err := os.Stat(marker); err == nil {
+				t.Fatal("a command from the repo's config ran")
+			}
+		})
+	}
+}
+
+// The environment layer alone: with the partial-clone check bypassed, git must still not enter a transport.
+func TestGitRunsWithNoTransportEvenIfTheConfigAllowsOne(t *testing.T) {
+	clone, c := partialClone(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	g(t, clone, "config", "protocol.ext.allow", "always")
+	script := filepath.Join(t.TempDir(), "up.sh")
+	put(t, filepath.Dir(script), filepath.Base(script), "#!/bin/sh\ntouch "+marker+"\nexit 1\n", 0o755)
+	g(t, clone, "config", "remote.origin.url", "ext::"+script)
+	repo, err := locate(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	within(t, 20*time.Second, func() {
+		_, _ = repo.Output(context.Background(), gitArgs("ls-tree", "-r", "-l", "-z", c)...)
+		_, _ = repo.Output(context.Background(), gitArgs("cat-file", "-p", c+":library.yaml")...)
+	})
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a transport ran")
+	}
+}
+
+func TestAPartialCloneIsRefusedNamingTheKey(t *testing.T) {
+	for key, val := range map[string]string{"extensions.partialclone": "origin", "remote.origin.promisor": "true"} {
+		t.Run(key, func(t *testing.T) {
+			dir := newRepo(t)
+			put(t, dir, "library.yaml", "x\n", 0o644)
+			c := commit(t, dir, "one")
+			g(t, dir, "config", "--add", key, val)
+			if key == "extensions.partialclone" {
+				g(t, dir, "config", "core.repositoryformatversion", "1")
+			}
+			for name, f := range map[string]func() error{
+				"Head": func() error { _, err := Head(dir); return err },
+				"Has":  func() error { _, err := Has(dir, c); return err },
+				"Open": func() error { _, err := Open(dir, c); return err },
+			} {
+				if err := f(); err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), key) {
+					t.Errorf("%s: err = %v; want a refusal naming the folder and %s", name, err, key)
+				}
+			}
+		})
+	}
 }

@@ -71,9 +71,15 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 // Output is Run with git's standard output as it is, for output a trim would change, such as a
 // -z list whose first name starts with a space.
 func Output(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return OutputEnv(ctx, dir, nil, args...)
+}
+
+// OutputEnv is Output with extra added to git's environment after Odin's own, so a later value wins. A caller
+// that must tighten git, such as a reader of a repo it does not trust, uses it; the defaults of Output do not change.
+func OutputEnv(ctx context.Context, dir string, extra []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append(append([]string{}, safe...), args...)...)
 	cmd.Dir = dir
-	cmd.Env = env()
+	cmd.Env = append(env(), extra...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
@@ -84,18 +90,20 @@ func Output(ctx context.Context, dir string, args ...string) ([]byte, error) {
 
 // Repo is a repo whose git dir Odin chose itself.
 type Repo struct {
-	GitDir   string // the repo's git dir, such as <parent>/.git/modules/<name>
-	WorkTree string // its working copy
+	GitDir   string   // the repo's git dir, such as <parent>/.git/modules/<name>
+	WorkTree string   // its working copy
+	Env      []string // extra KEY=VALUE for every call, after Odin's own (see OutputEnv); nil for none
 }
 
 // Run runs git with args against r, with the git dir and work tree given explicitly.
 func (r Repo) Run(ctx context.Context, args ...string) (string, error) {
-	return Run(ctx, r.WorkTree, append([]string{"--git-dir=" + r.GitDir, "--work-tree=" + r.WorkTree}, args...)...)
+	out, err := r.Output(ctx, args...)
+	return strings.TrimSpace(string(out)), err
 }
 
 // Output is Run with git's standard output untrimmed.
 func (r Repo) Output(ctx context.Context, args ...string) ([]byte, error) {
-	return Output(ctx, r.WorkTree, append([]string{"--git-dir=" + r.GitDir, "--work-tree=" + r.WorkTree}, args...)...)
+	return OutputEnv(ctx, r.WorkTree, r.Env, append([]string{"--git-dir=" + r.GitDir, "--work-tree=" + r.WorkTree}, args...)...)
 }
 
 // maxExclude bounds what Odin reads of a repo's info/exclude: a few rules of its own.
@@ -149,7 +157,7 @@ func (r Repo) PipeIn(ctx context.Context, stdin io.Reader, read func(io.Reader) 
 	full := append(append([]string{}, safe...), "--git-dir="+r.GitDir, "--work-tree="+r.WorkTree)
 	cmd := exec.CommandContext(ctx, "git", append(full, args...)...)
 	cmd.Dir = r.WorkTree
-	cmd.Env = env()
+	cmd.Env = append(env(), r.Env...)
 	cmd.Stdin = stdin
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut

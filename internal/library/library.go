@@ -12,9 +12,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -39,8 +41,12 @@ var defaultLimits = limits{files: MaxFiles, bytes: MaxBytes}
 
 // gitArgs puts in front of a git command what a library read needs on top of internal/git's settings. A library's
 // own .git/config may make its repo a partial clone, and git then fetches an object it lacks by running the
-// config's remote command (uploadpack, sshCommand) or reaching a host. A reading never fetches, so every
-// transport is off here, after internal/git's (the last -c wins); a missing object is an error or "missing".
+// config's remote command (uploadpack, sshCommand, an ext:: or fd:: URL). A reading never fetches. Three layers
+// enforce it: (1) open refuses a repo whose config sets extensions.partialClone or a promisor remote; (2) every
+// call runs with GIT_ALLOW_PROTOCOL=none, an allow-list that overrides every protocol.<name>.allow of the config
+// (so no helper the repo names can be re-enabled), and GIT_NO_LAZY_FETCH=1 (honoured from git 2.45); (3) these
+// -c flags, which cover a git that ignores the variable and name the common transports; the last -c wins over
+// internal/git's. A missing object is then an error, or "missing" from cat-file --batch-check.
 func gitArgs(args ...string) []string {
 	return append([]string{
 		"--no-optional-locks",
@@ -52,6 +58,9 @@ func gitArgs(args ...string) []string {
 		"-c", "protocol.git.allow=never",
 	}, args...)
 }
+
+// gitEnv is the environment of every library git call, after internal/git's own.
+var gitEnv = []string{"GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1"}
 
 var commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -209,14 +218,48 @@ func openLimited(dir, commit string, lim limits) (fs.FS, error) {
 	return files, nil
 }
 
-// open finds dir's repo and checks that dir is the top of its work tree: a folder inside a larger repo is
-// not a library of its own, and reading the repo's whole tree for it would be wrong.
+// open is locate for a repo that is not a partial clone: it asks git for the config, so includes count, and
+// refuses extensions.partialClone and any remote.<name>.promisor that is true, before anything is read.
 func open(dir string) (git.Repo, error) {
+	repo, err := locate(dir)
+	if err != nil {
+		return repo, err
+	}
+	out, err := repo.Output(context.Background(), gitArgs("config", "--null", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`)...)
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return repo, nil // no such key
+	}
+	if err != nil {
+		return git.Repo{}, fmt.Errorf("library %s: %w", dir, err)
+	}
+	for _, rec := range bytes.Split(out, []byte{0}) {
+		key, val, _ := strings.Cut(string(rec), "\n")
+		if key == "" {
+			continue
+		}
+		on := true
+		if strings.HasSuffix(key, ".promisor") {
+			switch strings.ToLower(val) {
+			case "false", "no", "off", "0":
+				on = false
+			}
+		}
+		if on {
+			return git.Repo{}, fmt.Errorf("library %s is a partial clone (its config sets %s); a library is read at a commit it holds in full, and git would fetch what it lacks by running the repo's own transport", dir, key)
+		}
+	}
+	return repo, nil
+}
+
+// locate finds dir's repo and checks that dir is the top of its work tree: a folder inside a larger repo is
+// not a library of its own, and reading the repo's whole tree for it would be wrong.
+func locate(dir string) (git.Repo, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return git.Repo{}, err
 	}
-	out, err := git.Output(context.Background(), abs, gitArgs("rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir")...)
+	out, err := git.OutputEnv(context.Background(), abs, gitEnv, gitArgs("rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir")...)
 	if err != nil {
 		return git.Repo{}, fmt.Errorf("library %s is not a git work tree: %w", dir, err)
 	}
@@ -229,5 +272,5 @@ func open(dir string) (git.Repo, error) {
 	if err1 != nil || err2 != nil || want != top {
 		return git.Repo{}, fmt.Errorf("library %s is not the top of a git work tree (the repo's top is %s); a library is a repo's own folder", dir, lines[1])
 	}
-	return git.Repo{GitDir: lines[2], WorkTree: lines[1]}, nil
+	return git.Repo{GitDir: lines[2], WorkTree: lines[1], Env: gitEnv}, nil
 }
