@@ -140,3 +140,29 @@ func TestARunWithPartialHashesNamesWhatHasNone(t *testing.T) {
 		t.Errorf("warnings %q; want the skill named and no prompt of a graph that changed", warned)
 	}
 }
+
+// A library run's process comes from its process pack: one that is gone, or that no longer hashes as run.json
+// recorded, is a warning and no process.
+func TestAProcessPackThatChangedIsLeftOutWithAWarning(t *testing.T) {
+	f := setupFake(t)
+	pack := t.TempDir()
+	doc := []byte(`{"schema":"ygg.process/v1","graph":"flow/short","version":"1.0.0","local":false,"parts":[],"params":[],"fingerprint":"` + strings.Repeat("a", 64) + `"}`)
+	if err := os.WriteFile(filepath.Join(pack, "process.json"), doc, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.State.GraphDir, f.State.ProcessSHA256 = pack, sum(doc)
+	if r := mustCollect(t, f.done()); r.Process == nil || r.Process.Graph != "flow/short" {
+		t.Fatalf("process = %+v, want the pack's", r.Process)
+	}
+	check := func(name string) {
+		t.Helper()
+		r := mustCollect(t, f.done())
+		if r.Process != nil || !strings.Contains(strings.Join(r.Warnings, "\n"), "the process is left out") {
+			t.Errorf("%s: process = %+v, warnings = %v; want none, and the warning", name, r.Process, r.Warnings)
+		}
+	}
+	f.State.ProcessSHA256 = strings.Repeat("0", 64)
+	check("a changed pack")
+	f.State.GraphDir = filepath.Join(t.TempDir(), "gone")
+	check("a missing pack")
+}

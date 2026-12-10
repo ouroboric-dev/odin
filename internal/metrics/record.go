@@ -38,6 +38,7 @@ type record struct {
 	GraphDir        string            `json:"graph_dir"`
 	GraphPackSHA256 string            `json:"graph_pack_sha256"`
 	GraphSHA256     string            `json:"graph_sha256"`
+	ProcessSHA256   string            `json:"process_sha256"` // a library run's: the hash of process.json in its graph_dir
 	ConfigPath      string            `json:"config_path"`
 	PromptSHA256    map[string]string `json:"prompt_sha256"`
 	SkillSHA256     map[string]string `json:"skill_sha256"`

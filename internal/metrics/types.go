@@ -99,4 +99,16 @@ type Run struct {
 	Harness    Harness            `json:"harness"`
 	Retro      json.RawMessage    `json:"retro,omitempty"`      // the retrospective's output, as Odin kept and validated it
 	Judgements []schema.Judgement `json:"judgements,omitempty"` // the operator's, of the run and of its tasks
+	Process    *Process           `json:"process,omitempty"`    // a library run's process (spec §3.9); a legacy run has none
+}
+
+// Process is what the record keeps of a library run's process: the document of its process pack
+// (ygg.process/v1) without the sources, the flat graph's and the skills' hashes.
+type Process struct {
+	Graph       string                `json:"graph"`
+	Version     string                `json:"version"`
+	Fingerprint string                `json:"fingerprint"`
+	Local       bool                  `json:"local"`
+	Parts       []schema.ProcessPart  `json:"parts"`
+	Params      []schema.ProcessParam `json:"params"`
 }

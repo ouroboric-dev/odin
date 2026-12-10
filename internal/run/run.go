@@ -1195,10 +1195,15 @@ func (r *Run) pinGraph(ctx context.Context) error {
 // of what: the graph pack (pinGraph) or the libraries (pinLibraries). An umbrella.yaml with changes that are not
 // committed is refused before anything is written: the operator's own edit is not Odin's to commit.
 func (r *Run) commitUmbrella(ctx context.Context, what, msg string, change func(u *schema.Umbrella)) error {
-	p := r.Setup.Project
+	return commitUmbrella(ctx, r.Setup.Project, "the run", what, msg, change)
+}
+
+// commitUmbrella is the commit of a pin, for the project p: who (the run, ygg pin) can't pin what while umbrella.yaml
+// has changes that are not committed.
+func commitUmbrella(ctx context.Context, p tree.Node, who, what, msg string, change func(u *schema.Umbrella)) error {
 	if st, err := git.Run(ctx, p.Dir, "status", "--porcelain", "--", schema.UmbrellaFile); err != nil || st != "" {
-		return fmt.Errorf("%s has changes that are not committed, so the run can't pin %s in it: commit or discard them first (%v)",
-			filepath.Join(p.Dir, schema.UmbrellaFile), what, err)
+		return fmt.Errorf("%s has changes that are not committed, so %s can't pin %s in it: commit or discard them first (%v)",
+			filepath.Join(p.Dir, schema.UmbrellaFile), who, what, err)
 	}
 	change(p.Umbrella)
 	if err := p.Umbrella.Save(p.Dir); err != nil {

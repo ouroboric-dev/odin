@@ -437,6 +437,72 @@ func (r *Run) pinLibraries(ctx context.Context) error {
 	})
 }
 
+// PinResult is what PinLibrary did: the commit the project pinned the library at before ("" for none) and the one it
+// pins now. Moved is false when the pin was already there, and nothing was committed.
+type PinResult struct {
+	Old, New string
+	Moved    bool
+}
+
+// PinLibrary is ygg pin: it sets the pin of the library name in the umbrella.yaml of project to commit (empty: the
+// library folder's HEAD), in a commit of umbrella.yaml alone ("Pin the library NAME at COMMIT12"). It refuses a library
+// that factory.yaml (config) does not list, a commit the folder does not hold, and an umbrella.yaml with changes that
+// are not committed. The folder is read through internal/library: no fetch, no transport. A run in flight does not
+// read the pin again (it resumes on its process pack), so a move touches no run.
+func PinLibrary(ctx context.Context, project, config, name, commit string) (*PinResult, error) {
+	cfg, _, err := readFactory(config)
+	if err != nil {
+		return nil, err
+	}
+	lib, ok := cfg.Libraries[name]
+	if !ok {
+		return nil, fmt.Errorf("factory.yaml has no library %s (its libraries: %s); ygg pin moves the pin of one of them",
+			name, strings.Join(slices.Sorted(maps.Keys(cfg.Libraries)), ", "))
+	}
+	if commit == "" {
+		if commit, err = library.Head(lib.Dir); err != nil {
+			return nil, err
+		}
+	} else {
+		held, err := library.Has(lib.Dir, commit)
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			return nil, fmt.Errorf("the library %s (%s) holds no commit %s; ygg pin moves a pin to a commit the folder has", name, lib.Dir, commit)
+		}
+	}
+	root, rel, err := tree.FindRoot(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := tree.Resolve(ctx, root, rel)
+	if err != nil {
+		return nil, err
+	}
+	p := nodes[len(nodes)-1]
+	if p.Kind != schema.ChildUmbrella || p.Umbrella == nil {
+		return nil, fmt.Errorf("%s has no %s to pin the library %s in; --project names a project umbrella", project, schema.UmbrellaFile, name)
+	}
+	if u := p.Umbrella; u.Graph != "" {
+		return nil, fmt.Errorf("the project pins the graph %s %s (%s): it is built with that graph pack, so it pins no library; run --graph %s",
+			u.Graph, u.GraphVersion, filepath.Join(p.Dir, schema.UmbrellaFile), u.Graph)
+	}
+	res := &PinResult{Old: p.Umbrella.Libraries[name], New: commit}
+	if res.Old == commit {
+		return res, nil
+	}
+	what := fmt.Sprintf("the library %s at %s", name, commit[:12])
+	err = commitUmbrella(ctx, p, "ygg pin", what, "Pin "+what, func(u *schema.Umbrella) {
+		if u.Libraries == nil {
+			u.Libraries = map[string]string{}
+		}
+		u.Libraries[name] = commit
+	})
+	res.Moved = err == nil
+	return res, err
+}
+
 // checkProcessPack refuses to resume a library run whose process pack is gone, or whose process.json does not hash
 // as run.json recorded: a resume reads the pack the run started with, never the libraries (spec §3.9).
 func (s *State) checkProcessPack() error {

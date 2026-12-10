@@ -46,6 +46,7 @@ const usage = `usage:
   ygg metrics <run-id|first..last> [--json] [--project <dir>]
   ygg metrics --compare <run-id> <run-id> [--json] [--project <dir>]
   ygg record  <run-id> [--project <dir>]
+  ygg pin     <library> [<commit>] [--project <dir>] [--config <factory.yaml>]   (moves the project's pin of a library; default the folder's HEAD)
   ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
   ygg report  <run-id> [--commit] [--project <dir>]
   ygg board   [--project <dir>] | --all [--projects <file>]
@@ -72,7 +73,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
 		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
-		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
+		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
@@ -124,7 +125,7 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 		}
 		pos, args = append(pos, args[0]), args[1:]
 	}
-	if len(pos) != want {
+	if want >= 0 && len(pos) != want { // a negative want leaves the count to the command
 		fmt.Fprintf(c.err, "ygg %s: want %d argument(s), got %d\n%s", name, want, len(pos), usage)
 		return nil, nil, false
 	}
