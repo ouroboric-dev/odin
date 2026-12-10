@@ -81,7 +81,7 @@ func (c *command) doctor(args []string) int {
 			c.checkRunBeforeGraphs(dir, exec, report)
 			continue
 		}
-		s, err := run.LoadState(dir)
+		s, err := run.LoadStateToRead(dir)
 		if err != nil {
 			report("ERROR", "run "+e.Name(), err.Error())
 			continue
@@ -96,6 +96,10 @@ func (c *command) doctor(args []string) int {
 			} else {
 				report("WARN", "run "+s.ID, fmt.Sprintf("node %s left process group %d running; stopped it", s.Exec.Node, s.Exec.PGID))
 			}
+		}
+		if err := s.Newer(dir); err != nil {
+			report("WARN", "run "+s.ID, err.Error())
+			continue
 		}
 		if s.Outputs == nil {
 			report("WARN", "run "+s.ID, "started before typed boundaries ("+string(s.Status)+"), so it can't be resumed; status, report and metrics still read it")

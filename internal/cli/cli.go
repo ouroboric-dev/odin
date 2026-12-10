@@ -472,7 +472,7 @@ func (c *command) status(args []string) int {
 // printStatus prints the status of one run, and returns its state so a watch can tell whether it still runs.
 func (c *command) printStatus(project, id string) (*run.State, int) {
 	dir := run.Dir(project, id)
-	s, err := run.LoadState(dir)
+	s, err := run.LoadStateToRead(dir)
 	if err != nil {
 		return nil, c.refuse(err)
 	}

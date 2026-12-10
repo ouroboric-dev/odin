@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,5 +88,85 @@ func TestLockAllowsOneProcess(t *testing.T) {
 	}
 	if !strings.Contains(ErrInUse.Error(), "another ygg process") {
 		t.Error("ErrInUse doesn't say what holds the run")
+	}
+}
+
+// newerRunJSON is the run.json of a saved state, with fields this build does not know, as a newer ygg would write
+// them: one in a loop's state and one at the top.
+func newerRunJSON(t *testing.T, dir string) {
+	t.Helper()
+	s := &State{ID: "20261210-010203-a1b2c3", Status: StatusStopped, Outputs: map[string]OutputRef{},
+		Loops: map[string]*LoopRecord{"build": {}}}
+	if err := s.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(string(b), `"state": {`, `"state": {"next_look": 3,`, 1)
+	body = strings.Replace(body, `{`, `{"newer_note": "x",`, 1)
+	if body == string(b) || !strings.Contains(body, "next_look") {
+		t.Fatalf("the run.json has no loop state to add a field to:\n%s", b)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAReaderReadsARunOfANewerYgg(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	newerRunJSON(t, dir)
+	s, err := LoadStateToRead(dir)
+	if err != nil {
+		t.Fatalf("LoadStateToRead() = %v; a reader ignores the fields it does not know", err)
+	}
+	if s.ID != "20261210-010203-a1b2c3" || s.Loops["build"] == nil || s.Reasons == nil {
+		t.Errorf("LoadStateToRead() = %+v", s)
+	}
+	if want := []string{"newer_note", "next_look"}; !slices.Equal(s.Unknown, want) {
+		t.Errorf("Unknown = %q, want %q", s.Unknown, want)
+	}
+	for name, body := range map[string]string{
+		"another schema": `{"schema":"ygg.run/v9","id":"x","pwned":true}`,
+		"not JSON":       `{`,
+	} {
+		os.WriteFile(filepath.Join(dir, "run.json"), []byte(body), 0o644)
+		if _, err := LoadStateToRead(dir); err == nil {
+			t.Errorf("%s: LoadStateToRead() = nil error", name)
+		}
+	}
+}
+
+func TestAWriterRefusesARunOfANewerYggAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	newerRunJSON(t, dir)
+	_, err := LoadState(dir)
+	want := dir + "/run.json was written by a newer ygg (it has fields this ygg does not know: newer_note, next_look); update ygg to go on with this run"
+	if err == nil || err.Error() != want {
+		t.Errorf("LoadState() = %v\nwant %s", err, want)
+	}
+	if !errors.Is(err, ErrNewerRun) {
+		t.Errorf("LoadState() = %v, want ErrNewerRun", err)
+	}
+}
+
+// A state a reader read keeps the fields it did not know only in run.json: saving it would drop them, so Save refuses.
+func TestAStateReadWithUnknownFieldsIsNotSaved(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	newerRunJSON(t, dir)
+	before, _ := os.ReadFile(filepath.Join(dir, "run.json"))
+	s, err := LoadStateToRead(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(dir); !errors.Is(err, ErrNewerRun) {
+		t.Errorf("Save() = %v, want ErrNewerRun", err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "run.json")); !bytes.Equal(after, before) {
+		t.Error("the refused Save() changed run.json")
 	}
 }

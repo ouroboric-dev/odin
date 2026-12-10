@@ -39,7 +39,7 @@ func (c *command) report(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	st, err := run.LoadState(dir)
+	st, err := run.LoadStateToRead(dir)
 	if err != nil {
 		return c.refuse(err)
 	}

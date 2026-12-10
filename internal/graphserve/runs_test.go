@@ -2,6 +2,7 @@ package graphserve
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -211,20 +212,19 @@ func TestRunRefusals(t *testing.T) {
 		}
 		refused(t, openRun(filepath.Base(dir)), http.StatusNotFound, "run.json")
 	})
-	t.Run("a run.json that run.LoadState refuses is 422, with its words", func(t *testing.T) {
+	t.Run("a run.json that run.LoadStateToRead refuses is 422, with its words", func(t *testing.T) {
 		for name, text := range map[string]string{
 			"does not parse":    "{not json",
 			"another schema":    `{"schema": "ygg.run/v9", "id": "x"}`,
 			"of ygg.run/v2":     `{"schema": "ygg.run/v2", "id": "x"}`,
 			"not a ygg run":     `{"schema": "ygg.other/v1"}`,
-			"an unknown key":    `{"schema": "ygg.run/v3", "nope": 1}`,
 			"a list, no object": `[]`,
 		} {
 			dir := copyRun(t, gate, project, next(), nil)
 			writeTo(t, filepath.Join(dir, "run.json"), text)
-			_, want := run.LoadState(dir)
+			_, want := run.LoadStateToRead(dir)
 			if want == nil {
-				t.Fatalf("%s: run.LoadState takes %s", name, text)
+				t.Fatalf("%s: run.LoadStateToRead takes %s", name, text)
 			}
 			w := ask(s, http.MethodGet, base(s)+"api/run?id="+filepath.Base(dir), nil)
 			if w.Code != http.StatusUnprocessableEntity {
@@ -232,8 +232,22 @@ func TestRunRefusals(t *testing.T) {
 				continue
 			}
 			if e := errorOf(t, w); e != want.Error() {
-				t.Errorf("%s: the error is %q; want the words of run.LoadState, %q", name, e, want)
+				t.Errorf("%s: the error is %q; want the words of run.LoadStateToRead, %q", name, e, want)
 			}
+		}
+	})
+	t.Run("a run of a newer ygg, with a key this build does not know, is read", func(t *testing.T) {
+		dir := copyRun(t, gate, project, next(), nil)
+		b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTo(t, filepath.Join(dir, "run.json"), strings.Replace(string(b), "{", `{"nope": 1,`, 1))
+		if _, err := run.LoadState(dir); !errors.Is(err, run.ErrNewerRun) {
+			t.Fatalf("run.LoadState = %v; want the run.json of a newer ygg", err)
+		}
+		if w := ask(s, http.MethodGet, base(s)+"api/run?id="+filepath.Base(dir), nil); w.Code != http.StatusOK {
+			t.Errorf("the run = %d: %s; want 200", w.Code, w.Body)
 		}
 	})
 	t.Run("a run.json over 16 MiB is 422", func(t *testing.T) {

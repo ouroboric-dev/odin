@@ -149,7 +149,8 @@ func locate(dir string) (runAt, error) {
 	return runAt{project: filepath.Dir(factory), id: id, dir: abs}, nil
 }
 
-// readState reads the run's run.json, at most 16 MiB, and refuses what run.LoadState refuses.
+// readState reads the run's run.json, at most 16 MiB, as a reader: it refuses what run.LoadStateToRead refuses, and
+// reads a run of a newer ygg.
 func readState(at runAt) (*run.State, error) {
 	f, err := openAgain(at.project, at.rel("run.json"), maxState)
 	if err != nil {
@@ -160,7 +161,7 @@ func readState(at runAt) (*run.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	return run.ParseState(at.dir, b)
+	return run.ParseStateToRead(at.dir, b)
 }
 
 // readLedger reads the ledger's lines that are new since the last read: from the offset after the last whole line
