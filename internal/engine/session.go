@@ -34,6 +34,9 @@ type sessionSpec struct {
 	timeout   time.Duration
 	// images are the PNG files, relative to the leaf, that the session's first message carries, in order.
 	images []string
+	// reviewer, when set, is the loop's reviewer the session is: it runs in that reviewer's own sandbox on the leaf,
+	// read-only (run.ReviewRunner), not in the leaf's.
+	reviewer string
 	// scratch, when set, is the workspace a scratch agent works in, in place of a leaf: the session runs
 	// there, in the scratch sandbox of key, and a try that failed starts again from reseed's fresh copy.
 	scratch string
@@ -114,10 +117,13 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		}
 		var runner gungnir.Runner
 		workdir := r.RepoDir(sp.repo)
-		if sp.scratch != "" {
+		switch {
+		case sp.scratch != "":
 			runner, err = r.ScratchRunner(ctx, sp.key)
 			workdir = sp.scratch
-		} else {
+		case sp.reviewer != "":
+			runner, err = r.ReviewRunner(ctx, sp.repo, sp.reviewer)
+		default:
 			runner, err = r.Runner(ctx, sp.repo)
 		}
 		if err != nil {

@@ -83,8 +83,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   their realms' templates and records the pins. Scratch sessions (the nodes marked `scratch: true`: the design, spec,
   plan and reuse-review stages and the conformance check) run in a Gleipnir sandbox on the factory layer,
   the stack every session shares, never on a realm's stack; the model APIs of their adapters are their
-  only egress. A loop's implementers and reviewers are no scratch sessions: they run in the leaf's
-  sandbox, on the realm's stack.
+  only egress. A loop's implementers and reviewers are no scratch sessions. An implementer runs in the leaf's
+  sandbox, on the realm's stack. Each reviewer runs in a sandbox of its own on the leaf (`run.ReviewRunner`, change
+  reviewers-side-by-side): `review/<leaf>/<reviewer id>`, the leaf mounted read-only, the factory layer with no
+  stack and no service, and the model APIs as its only egress. It starts the first time the reviewer is asked, is
+  recorded in `run.json` like a leaf's, serves the reviewer's later rounds, and stops when Advance returns. A
+  command in a sandbox empties its HOME and kills what is left after it, so no two sessions share one.
 - Runs the UI design stage (change product-ui-from-design-system, spec §4.2). A scratch agent with `when: ui-realm`
   runs only when the spec among its inputs names a leaf whose realm declares `leaf.ui`; otherwise it is recorded as
   skipped, a publish of it is skipped too, and a session that reads it is told there is none. A UI leaf in a run with

@@ -27,7 +27,9 @@ type Sandbox struct {
 	Ups   []gungnir.SandboxSpec
 	Downs []gungnir.Env
 	Execs []gungnir.Cmd // every command but the secret scan
-	Scans int           // how many secret scans ran
+	// ExecEnvs names the sandbox (Env.Name) each of Execs ran in, in the same order.
+	ExecEnvs []string
+	Scans    int // how many secret scans ran
 	// ScanFiles is the files each secret scan was given, in order.
 	ScanFiles [][]string
 	// UpErr, if set, is what Up returns.
@@ -100,6 +102,7 @@ func (s *Sandbox) Exec(ctx context.Context, env gungnir.Env, c gungnir.Cmd) (gun
 		s.ScanFiles = append(s.ScanFiles, files)
 	} else {
 		s.Execs = append(s.Execs, c)
+		s.ExecEnvs = append(s.ExecEnvs, env.Name)
 	}
 	s.mu.Unlock()
 	if isScan {

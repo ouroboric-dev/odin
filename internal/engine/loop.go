@@ -65,7 +65,7 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
 	// unattended run waits for a person as the other modes do, and the ledger says "stopped" (spec §7.2).
 	rec.Escalation = &run.Escalation{Reason: out.Reason, Detail: out.Detail, Check: out.Check, Service: out.Service}
 	if out.Reason == jormungandr.ReasonReviewerBlocked || out.Reason == jormungandr.ReasonUnreadable {
-		rec.Escalation.Reviewer = steps.asked // the loop asks one reviewer until it answers or the loop escalates
+		rec.Escalation.Reviewer = out.Reviewer // the reviewer whose answers ended the round
 	}
 	result := "stopped"
 	if s.Mode == gungnir.ModeUnattended && !escalationStops(r) {
@@ -90,10 +90,9 @@ func loopConfig(n schema.Node) jormungandr.Config {
 // record in run.json: its state, the leaf's commit when it started (the task's diff, which the reviewers read,
 // starts there), and how its checks last ended (the sessions' check_results).
 type loopSteps struct {
-	r     *run.Run
-	n     schema.Node
-	rec   *run.LoopRecord
-	asked string // the reviewer asked last: a reviewer-blocked or reviewer-unreadable escalation names it
+	r   *run.Run
+	n   schema.Node
+	rec *run.LoopRecord
 }
 
 var _ jormungandr.Steps = (*loopSteps)(nil)
@@ -337,7 +336,6 @@ func unanswered(res checks.Result) string {
 // Whatever it changed in the leaf, an ignored file too, is a hard stop at policy-violation.
 func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, open []gungnir.Finding, _ []string) (schema.Review, error) {
 	r, n := l.r, l.n
-	l.asked = reviewer
 	var rv schema.Reviewer
 	for _, c := range n.Reviewers {
 		if c.ID == reviewer {
@@ -380,7 +378,7 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 	if err != nil {
 		return schema.Review{}, err
 	}
-	sp := sessionSpec{key: n.SessionKey(rv), role: rv.Role, repo: n.Repo, text: text, output: schema.ContractReview, readOnly: true, before: before,
+	sp := sessionSpec{key: n.SessionKey(rv), role: rv.Role, repo: n.Repo, reviewer: rv.ID, text: text, output: schema.ContractReview, readOnly: true, before: before,
 		maxTurns: rv.MaxTurns, maxTokens: rv.MaxTokens, timeout: time.Duration(rv.Timeout), images: images}
 	report, res, ev, err := sessionWithOutput[schema.Review](ctx, r, sp)
 	err = checkReadOnly(ctx, r, sp, ev, err)
