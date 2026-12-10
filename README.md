@@ -28,6 +28,7 @@ ygg grade   <run-id> [--task <id>] [--project <dir>]
 ygg metrics <run-id|first..last> [--json] [--project <dir>]
 ygg metrics --compare <run-id> <run-id> [--json] [--project <dir>]
 ygg record  <run-id> [--project <dir>]
+ygg pin     <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
 ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
 ygg report  <run-id> [--commit] [--project <dir>]
 ygg board   [--project <dir>] | --all [--projects <file>]
@@ -141,6 +142,13 @@ A run that another ygg process is advancing has its record printed instead, and 
 `record.json` when it stops.
 Odin writes it too whenever a run ends (done, failed or stopped) and before a retrospective runs, and it holds the
 retrospective's answer (`ygg.retro/v1`) once that node has given one.
+
+The record of a library run (`--graph <library>/<graph>`) holds `process`: the graph, its version, the process's fingerprint, whether any
+library was read from its folder as it is (`local`), and the parts and parameters, read from the run's process pack. A legacy run's record has none.
+
+`ygg pin <library> [<commit>]` moves the project's pin of a library, one of factory.yaml's `libraries`, to a commit its folder holds
+(40 hex digits; default its `HEAD`), in a commit of `umbrella.yaml` alone, and prints the old commit and the new one (the old one is `none` for a
+library never pinned). It refuses an `umbrella.yaml` with changes that are not committed. A run in flight does not read the pin again: it resumes on its process pack.
 
 `ygg score <run-id> --score N --well TEXT --wrong TEXT [--task ID]` records your judgement of the run, or with `--task`
 of one task of its plan (`ygg.judgement/v1`): a score from 0 to 10, and 1 to 16384 characters each on what went well and

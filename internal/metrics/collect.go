@@ -98,6 +98,7 @@ func Collect(dir string) (*Run, error) {
 // task's size. What it can't read is a warning, never an error: the metrics stand without it.
 func (r *Run) experiment(dir string, state *record, events []gungnir.Event) {
 	r.setup(state, events)
+	r.process(state)
 	r.harness(dir, state, events)
 	r.sizes(state, events)
 	r.judgements(dir)

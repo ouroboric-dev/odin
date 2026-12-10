@@ -50,7 +50,8 @@ func TestEveryFieldOfTheRecordIsInOrOutOfTheRetrosView(t *testing.T) {
 		"Loops", "Review", "Findings", "Interventions",
 		"Grade",        // the score's totals only
 		"GradeSkipped", // in no record: it says why the text shows no grade
-		"Routing", "Setup", "Harness"}
+		"Routing", "Setup", "Harness",
+		"Process"} // the library run's process: objective, like the setup
 	out := []string{"Retro", "Judgements"}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[Run]()) {
 		switch {

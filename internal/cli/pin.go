@@ -1,0 +1,46 @@
+package cli
+
+import (
+	"flag"
+	"fmt"
+	"path/filepath"
+
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// pin runs ygg pin: it moves the project's pin of a library to a commit of the library's folder (default its HEAD), in
+// a commit of umbrella.yaml alone, and prints the old and the new commit. The commit is the full 40 hex digits.
+func (c *command) pin(args []string) int {
+	f, pos, ok := c.parse("pin", args, -1, func(fs *flag.FlagSet, f *flags) {
+		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+	})
+	if !ok {
+		return ExitRefused
+	}
+	if len(pos) != 1 && len(pos) != 2 {
+		fmt.Fprintf(c.err, "ygg pin: want a library and, optionally, a commit; got %d argument(s)\n%s", len(pos), usage)
+		return ExitRefused
+	}
+	commit := ""
+	if len(pos) == 2 {
+		commit = pos[1]
+	}
+	project, err := filepath.Abs(f.project)
+	if err != nil {
+		return c.refuse(err)
+	}
+	res, err := run.PinLibrary(c.ctx, project, f.config, pos[0], commit)
+	if err != nil {
+		return c.refuse(err)
+	}
+	old := res.Old
+	if old == "" {
+		old = "none (not pinned before)"
+	}
+	if !res.Moved {
+		fmt.Fprintf(c.out, "The library %s is already pinned at %s; nothing to commit.\n", pos[0], res.New)
+		return ExitDone
+	}
+	fmt.Fprintf(c.out, "Pinned the library %s.\n  old: %s\n  new: %s\n", pos[0], old, res.New)
+	return ExitDone
+}

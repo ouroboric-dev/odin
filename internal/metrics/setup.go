@@ -3,6 +3,7 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -153,4 +154,36 @@ func packPrompts(state *record) []string {
 		return nil
 	}
 	return run.PackPrompts(g)
+}
+
+// process reads a library run's process from the process pack in its graph_dir (spec §3.9), never from the libraries,
+// which a pin move may have left behind. A legacy run has no process_sha256 and gets none. A pack that is gone, or
+// whose process.json no longer hashes as run.json recorded, is a warning and no process: the record says nothing it
+// cannot stand behind.
+func (r *Run) process(state *record) {
+	if state.ProcessSHA256 == "" {
+		return
+	}
+	file := filepath.Join(state.GraphDir, "process.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("the process is left out: %v", err))
+		return
+	}
+	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != state.ProcessSHA256 {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("the process is left out: %s changed since the run started", file))
+		return
+	}
+	var p schema.Process
+	if err := json.Unmarshal(data, &p); err != nil {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("the process is left out: %s: %v", file, err))
+		return
+	}
+	r.Process = &Process{Graph: p.Graph, Version: p.Version, Fingerprint: p.Fingerprint, Local: p.Local, Parts: p.Parts, Params: p.Params}
+	if r.Process.Parts == nil {
+		r.Process.Parts = []schema.ProcessPart{}
+	}
+	if r.Process.Params == nil {
+		r.Process.Params = []schema.ProcessParam{}
+	}
 }
