@@ -437,3 +437,17 @@ func TestChangesListsTheTrackedFilesThatDifferFromHead(t *testing.T) {
 		t.Errorf("Changes() of a plain folder = %v", err)
 	}
 }
+
+// git status -z writes a staged rename or copy as two records, "R  new" then "old": the second is a path, not a
+// record of its own, and Changes names both files whole.
+func TestChangesNamesARenamedFileWhole(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "library.yaml", "name: lib\nlevels: [steps]\n", 0o644)
+	put(t, dir, "steps/a/steps.yaml", "a\n", 0o644)
+	commit(t, dir, "one")
+	g(t, dir, "mv", "steps/a/steps.yaml", "steps/a/graph.yaml")
+	got, err := Changes(dir)
+	if err != nil || strings.Join(got, ",") != "steps/a/graph.yaml,steps/a/steps.yaml" {
+		t.Errorf("Changes() after a staged rename = %q, %v; want the new and the old path, each whole", got, err)
+	}
+}

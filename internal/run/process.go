@@ -16,7 +16,6 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/process"
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/library"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/tree"
@@ -47,33 +46,38 @@ func LibraryGraph(ref string, cfg *schema.Factory) bool {
 	return ok
 }
 
-// libraryRun reports whether o runs a library graph: the graph is one by LibraryGraph against o.Config. A config
-// that cannot be read or parsed is no library run here, and Prepare refuses it with the words it always used. A
-// graph pack refuses --set and --library, which only a library graph reads.
-func libraryRun(o Options) (*schema.Factory, bool, error) {
-	cfg, err := readFactory(o.Config)
-	if err == nil && LibraryGraph(o.Graph, cfg) {
-		return cfg, true, nil
-	}
+// libraryRun reports whether o runs a library graph: the graph is one by LibraryGraph against o.Config. It returns
+// factory.yaml as it read and parsed it, for the resolver and for Prepare, so both use the same bytes. A config that
+// cannot be read or parsed is refused here when --set or --library is given, with the config's own error; otherwise
+// it is no library run here, and Prepare refuses it with the words it always used. A graph pack refuses --set and
+// --library, which only a library graph reads.
+func libraryRun(o Options) (*schema.Factory, []byte, bool, error) {
+	cfg, data, err := readFactory(o.Config)
 	switch {
+	case err == nil && LibraryGraph(o.Graph, cfg):
+		return cfg, data, true, nil
+	case err != nil && (len(o.Set) > 0 || len(o.Libraries) > 0):
+		return nil, nil, false, err
 	case len(o.Set) > 0:
-		return nil, false, fmt.Errorf("--set applies to a library graph (<library>/<graph>, a library of factory.yaml), and --graph %s is not one", o.Graph)
+		return nil, nil, false, fmt.Errorf("--set applies to a library graph (<library>/<graph>, a library of factory.yaml), and --graph %s is not one", o.Graph)
 	case len(o.Libraries) > 0:
-		return nil, false, fmt.Errorf("--library applies to a library graph (<library>/<graph>, a library of factory.yaml), and --graph %s is not one", o.Graph)
+		return nil, nil, false, fmt.Errorf("--library applies to a library graph (<library>/<graph>, a library of factory.yaml), and --graph %s is not one", o.Graph)
 	}
-	return nil, false, nil
+	return nil, nil, false, nil
 }
 
-func readFactory(config string) (*schema.Factory, error) {
+// readFactory reads and parses factory.yaml as Prepare does, with the same errors.
+func readFactory(config string) (*schema.Factory, []byte, error) {
 	p, err := filepath.Abs(config)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return schema.ParseFactory(p, data)
+	cfg, err := schema.ParseFactory(p, data)
+	return cfg, data, err
 }
 
 // parseSet reads the --set values: <name>=<value>, the name and the value trimmed, each name once. The value stays
@@ -342,7 +346,7 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 
 // startProcess starts a run of a library graph (spec §3.9): it resolves the graph, writes the process pack in the
 // new run's folder, and prepares the run on that pack. A refusal removes the run's folder.
-func startProcess(ctx context.Context, o Options, cfg *schema.Factory) (*Setup, string, error) {
+func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData []byte) (*Setup, string, error) {
 	where := &Setup{Repos: map[string]tree.Node{}}
 	if err := where.findProject(ctx, o.Project); err != nil {
 		return nil, "", err
@@ -363,6 +367,7 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory) (*Setup, 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, "", err
 	}
+	o.configData = cfgData
 	setup, err := prepareProcess(ctx, o, dir, rv)
 	if err != nil {
 		os.RemoveAll(dir) // the run's own new folder: nothing ran
@@ -423,26 +428,13 @@ func (r *Run) pinLibraries(ctx context.Context) error {
 	if p.Umbrella == nil {
 		return fmt.Errorf("%s has no %s to pin the libraries %s in", p.Dir, schema.UmbrellaFile, pinList(pins))
 	}
-	file := filepath.Join(p.Dir, schema.UmbrellaFile)
-	if st, err := git.Run(ctx, p.Dir, "status", "--porcelain", "--", schema.UmbrellaFile); err != nil || st != "" {
-		why := ""
-		if err != nil {
-			why = fmt.Sprintf(" (%v)", err)
+	what := "the libraries " + pinList(pins)
+	return r.commitUmbrella(ctx, what, "Pin "+what, func(u *schema.Umbrella) {
+		if u.Libraries == nil {
+			u.Libraries = map[string]string{}
 		}
-		return fmt.Errorf("%s has changes that are not committed, so the run can't pin the libraries %s in it: commit or discard them first%s", file, pinList(pins), why)
-	}
-	if p.Umbrella.Libraries == nil {
-		p.Umbrella.Libraries = map[string]string{}
-	}
-	maps.Copy(p.Umbrella.Libraries, pins)
-	if err := p.Umbrella.Save(p.Dir); err != nil {
-		return err
-	}
-	if _, err := git.Run(ctx, p.Dir, "add", "--", schema.UmbrellaFile); err != nil {
-		return err
-	}
-	_, err := git.Run(ctx, p.Dir, "commit", "-q", "-m", "Pin the libraries "+pinList(pins), "--", schema.UmbrellaFile)
-	return err
+		maps.Copy(u.Libraries, pins)
+	})
 }
 
 // checkProcessPack refuses to resume a library run whose process pack is gone, or whose process.json does not hash

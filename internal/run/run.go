@@ -48,9 +48,10 @@ type Options struct {
 	Mode    gungnir.Mode      // "" means the config's mode
 	Hooks   Hooks             // tests only
 
-	Set       []string          // a library graph: --set <name>=<value>, as given
-	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
-	process   bool              // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
+	Set        []string          // a library graph: --set <name>=<value>, as given
+	Libraries  map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
+	process    bool              // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
+	configData []byte            // a new library run: factory.yaml's bytes, as the resolver read them; nil reads Config
 }
 
 // Hooks replace parts of a run in tests: the skill libraries, the sandbox driver, the clock that
@@ -122,9 +123,11 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 	if s.ConfigPath, err = filepath.Abs(o.Config); err != nil {
 		return nil, err
 	}
-	cfgData, err := os.ReadFile(s.ConfigPath)
-	if err != nil {
-		return nil, err
+	cfgData := o.configData
+	if cfgData == nil {
+		if cfgData, err = os.ReadFile(s.ConfigPath); err != nil {
+			return nil, err
+		}
 	}
 	if s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData); err != nil {
 		return nil, err
@@ -1101,14 +1104,14 @@ func (s *Setup) readyModel(ctx context.Context) error {
 // A library graph (spec §3.9) is resolved first, and its process pack written in the new run's folder before Prepare
 // reads it; a refusal up to the pins removes that folder too.
 func Start(ctx context.Context, o Options) (*Run, error) {
-	cfg, lib, err := libraryRun(o)
+	cfg, cfgData, lib, err := libraryRun(o)
 	if err != nil {
 		return nil, err
 	}
 	var setup *Setup
 	var id string
 	if lib {
-		if setup, id, err = startProcess(ctx, o, cfg); err != nil {
+		if setup, id, err = startProcess(ctx, o, cfg, cfgData); err != nil {
 			return nil, err
 		}
 	} else if setup, err = Prepare(ctx, o); err != nil {
@@ -1183,20 +1186,28 @@ func (r *Run) pinGraph(ctx context.Context) error {
 	if !s.PinGraph {
 		return nil
 	}
-	p := s.Project
 	name, version := s.GraphPack.Name, s.GraphPack.Version
+	what := fmt.Sprintf("the graph %s %s", name, version)
+	return r.commitUmbrella(ctx, what, "Pin "+what, func(u *schema.Umbrella) { u.Graph, u.GraphVersion = name, version })
+}
+
+// commitUmbrella changes the project's umbrella.yaml with change and commits it alone with the message msg, for a pin
+// of what: the graph pack (pinGraph) or the libraries (pinLibraries). An umbrella.yaml with changes that are not
+// committed is refused before anything is written: the operator's own edit is not Odin's to commit.
+func (r *Run) commitUmbrella(ctx context.Context, what, msg string, change func(u *schema.Umbrella)) error {
+	p := r.Setup.Project
 	if st, err := git.Run(ctx, p.Dir, "status", "--porcelain", "--", schema.UmbrellaFile); err != nil || st != "" {
-		return fmt.Errorf("%s has changes that are not committed, so the run can't pin the graph %s %s in it: commit or discard them first (%v)",
-			filepath.Join(p.Dir, schema.UmbrellaFile), name, version, err)
+		return fmt.Errorf("%s has changes that are not committed, so the run can't pin %s in it: commit or discard them first (%v)",
+			filepath.Join(p.Dir, schema.UmbrellaFile), what, err)
 	}
-	p.Umbrella.Graph, p.Umbrella.GraphVersion = name, version
+	change(p.Umbrella)
 	if err := p.Umbrella.Save(p.Dir); err != nil {
 		return err
 	}
 	if _, err := git.Run(ctx, p.Dir, "add", "--", schema.UmbrellaFile); err != nil {
 		return err
 	}
-	_, err := git.Run(ctx, p.Dir, "commit", "-q", "-m", fmt.Sprintf("Pin the graph %s %s", name, version), "--", schema.UmbrellaFile)
+	_, err := git.Run(ctx, p.Dir, "commit", "-q", "-m", msg, "--", schema.UmbrellaFile)
 	return err
 }
 

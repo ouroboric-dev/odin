@@ -615,3 +615,52 @@ func TestSetValuesAreParsedByKind(t *testing.T) {
 		}
 	}
 }
+
+// A factory.yaml that cannot be read is refused for what it is, with --set or --library given or not: the words of
+// the config error, never a word about library graphs.
+func TestAnUnreadableConfigIsRefusedForWhatItIs(t *testing.T) {
+	t.Parallel()
+	missing := filepath.Join(t.TempDir(), "factory.yaml")
+	project := treetest.Project(t, "repos/app")
+	_, want := Start(ctx, Options{Project: project, Config: missing, Graph: "flow/toy"})
+	if want == nil || !strings.Contains(want.Error(), "no such file") {
+		t.Fatalf("Start() with no factory.yaml = %v", want)
+	}
+	for name, o := range map[string]Options{
+		"--set":     {Set: []string{"turns=3"}},
+		"--library": {Libraries: map[string]string{"flow": t.TempDir()}},
+	} {
+		o.Project, o.Config, o.Graph = project, missing, "flow/toy"
+		if _, err := Start(ctx, o); err == nil || err.Error() != want.Error() {
+			t.Errorf("%s with no factory.yaml: Start() = %v, want %v", name, err, want)
+		}
+	}
+}
+
+// A library of factory.yaml is the top of a git work tree (spec §3.9, ruling P18): a plain folder, or a folder inside
+// a larger repo, is refused when the graph reaches it, and no run is left.
+func TestALibraryFolderIsTheTopOfAGitWorkTree(t *testing.T) {
+	t.Parallel()
+	_, parts := libraryPair(t)
+	plain := filepath.Join(t.TempDir(), "flow")
+	flowFiles(t, plain, "5")
+	repo := filepath.Join(t.TempDir(), "repo")
+	lgit(t, filepath.Dir(repo), "init", "-q", repo)
+	sub := filepath.Join(repo, "libs", "flow")
+	flowFiles(t, sub, "5")
+	lgit(t, repo, "add", "-A")
+	lgit(t, repo, "commit", "-q", "-m", "a repo that holds a library in a folder")
+	for dir, want := range map[string]string{
+		plain: "library " + plain + " is not a git work tree",
+		sub:   "library " + sub + " is not the top of a git work tree",
+	} {
+		project := libraryProject(t)
+		_, err := Start(ctx, Options{Project: project, Config: libraryConfig(t, dir, parts), Graph: "flow/toy"})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("flow at %s: Start() = %v, want %q", dir, err, want)
+		}
+		if got := runFolders(t, project); len(got) != 0 {
+			t.Errorf("flow at %s: the refused run left %v", dir, got)
+		}
+	}
+}
