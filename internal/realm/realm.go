@@ -34,12 +34,26 @@ type Realm struct {
 
 // Load hashes the realm in dir and reads its pack. The hash comes first: it refuses a symlink anywhere in
 // the realm before anything in it is read.
-func Load(dir string) (*Realm, error) {
+func Load(dir string) (*Realm, error) { return load(dir, Hash) }
+
+// LoadPlain is Load of a folder read as it is on disk, whether or not it is in a git work tree: a run's process pack,
+// which Odin writes inside the project's .factory/, a folder git ignores (spec §3.9). Its hash is the folder walk's,
+// with Load's refusals and limits: a symlink anywhere in it, a file that is not regular, more than 5000 files or 64 MiB.
+func LoadPlain(dir string) (*Realm, error) {
+	return load(dir, func(abs string) (string, error) {
+		if err := refuseLinkRoot(abs); err != nil {
+			return "", err
+		}
+		return hashFolder(abs, defaultLimits)
+	})
+}
+
+func load(dir string, hash func(abs string) (string, error)) (*Realm, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	h, err := Hash(abs)
+	h, err := hash(abs)
 	if err != nil {
 		return nil, err
 	}
@@ -76,11 +90,8 @@ var defaultLimits = limits{files: 5000, bytes: 64 << 20}
 func Hash(dir string) (string, error) { return hashLimited(dir, defaultLimits) }
 
 func hashLimited(dir string, lim limits) (string, error) {
-	// The walk does not enter a root that is a link, so its hash would be that of an empty folder.
-	if st, err := os.Lstat(dir); err != nil {
+	if err := refuseLinkRoot(dir); err != nil {
 		return "", err
-	} else if st.Mode()&fs.ModeSymlink != 0 {
-		return "", fmt.Errorf("%s is a symlink; a realm holds its own files and folders, and a link could lead out of it", dir)
 	}
 	// A folder inside a git work tree, whether it holds the repo's .git or is one folder of the repo (a graph
 	// pack in the voluspa leaf), is its committed files. A folder with a .git that git refuses (an invalid
@@ -101,6 +112,22 @@ func hashLimited(dir string, lim limits) (string, error) {
 		return "", fmt.Errorf("%s is inside a git repository that git does not accept, so its files can't be hashed from the commit: %w",
 			dir, gitErr)
 	}
+	return hashFolder(dir, lim)
+}
+
+// refuseLinkRoot refuses a folder that is a link: the walk does not enter a root that is a link, so its hash would be
+// that of an empty folder.
+func refuseLinkRoot(dir string) error {
+	if st, err := os.Lstat(dir); err != nil {
+		return err
+	} else if st.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; a realm holds its own files and folders, and a link could lead out of it", dir)
+	}
+	return nil
+}
+
+// hashFolder hashes the folder dir as it is on disk, its .git aside, within lim.
+func hashFolder(dir string, lim limits) (string, error) {
 	h := sha256.New()
 	var files, size int64
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {

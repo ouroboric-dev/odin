@@ -4,8 +4,14 @@
 //
 // The reading runs host git through internal/git's committed-tree reader (git.Foreign, shared with realm), so
 // hooks, fsmonitor and the operator's git config are off, no transport may run, a partial clone is refused, and
-// --no-optional-locks is on; it uses ls-tree and cat-file only, so nothing is checked out and nothing is written. Only regular files (modes 100644 and 100755) are accepted: a link or a submodule could
-// lead out of the tree, and is refused with its path.
+// --no-optional-locks is on. A library is read with ls-tree and cat-file only, so nothing is checked out and nothing
+// is written. Only regular files (modes 100644 and 100755) are accepted: a link or a submodule could lead out of the
+// tree, and is refused with its path.
+//
+// One call looks at the work tree: Changes runs git status, through the same reader and its environment, so it too
+// runs no transport and fetches nothing, and takes no index lock. Like the dirty check of a realm (realm's
+// hashCommitted), git status may run the repo's own clean filters on a file whose stat changed; it reads the tracked
+// files' contents and writes nothing.
 package library
 
 import (
@@ -202,4 +208,34 @@ func locate(dir string) (git.Repo, error) {
 		return git.Repo{}, fmt.Errorf("library %s is not the top of a git work tree (the repo's top is %s); a library is a repo's own folder", dir, lines[1])
 	}
 	return git.Repo{GitDir: lines[2], WorkTree: lines[1], Env: gitEnv}, nil
+}
+
+// Changes lists the tracked files of dir's work tree that differ from its HEAD, in git's order, a renamed or copied
+// file under its new and its old path; untracked files are not listed. It is the one call of this package that reads
+// the work tree: git status, through the same committed-tree reader, so no transport runs and nothing is fetched. A run reads an unpinned library at HEAD all the same, and says it had changes (spec §3.9).
+func Changes(dir string) ([]string, error) {
+	repo, err := open(dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := repo.Output(context.Background(), "status", "--porcelain", "-z", "--untracked-files=no")
+	if err != nil {
+		return nil, fmt.Errorf("library %s: %w", dir, err)
+	}
+	// Each record is "XY path"; a rename or a copy (R or C in either column) is followed by a record that is the
+	// source's path alone, with no status.
+	var names []string
+	recs := strings.Split(string(out), "\x00")
+	for i := 0; i < len(recs); i++ {
+		rec := recs[i]
+		if len(rec) <= 3 {
+			continue
+		}
+		names = append(names, rec[3:])
+		if strings.ContainsAny(rec[:2], "RC") && i+1 < len(recs) && recs[i+1] != "" {
+			i++
+			names = append(names, recs[i])
+		}
+	}
+	return names, nil
 }

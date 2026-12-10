@@ -123,6 +123,10 @@ type State struct {
 	Exec           *ExecProcess            `json:"exec,omitempty"` // the exec node running now, if any
 	Created        time.Time               `json:"created"`
 	Updated        time.Time               `json:"updated"`
+	// ProcessSHA256 and Fingerprint belong to a library run (spec §3.9): the sha256 of its process pack's process.json,
+	// which a resume refuses to differ, and its process's fingerprint (spec §3.8). A run of a graph pack has neither.
+	ProcessSHA256 string `json:"process_sha256,omitempty"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
 	// Unknown is, when a reader read run.json (LoadStateToRead), the names of the fields in it that this build does
 	// not know, sorted: a newer ygg wrote them. It is never written.
 	Unknown []string `json:"-"`

@@ -39,7 +39,7 @@ import (
 type Options struct {
 	Project string            // the project umbrella (L1), inside an instance tree
 	Config  string            // factory.yaml
-	Graph   string            // the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
+	Graph   string            // a library graph, <library>/<graph> (spec §3.9); else the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
 	Realms  map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
 	Leaves  []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
 	Brief   string            // optional
@@ -47,6 +47,11 @@ type Options struct {
 	Resume  *State            // a resume: the run's state, which says whether an init node is still ahead
 	Mode    gungnir.Mode      // "" means the config's mode
 	Hooks   Hooks             // tests only
+
+	Set        []string          // a library graph: --set <name>=<value>, as given
+	Libraries  map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
+	process    bool              // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
+	configData []byte            // a new library run: factory.yaml's bytes, as the resolver read them; nil reads Config
 }
 
 // Hooks replace parts of a run in tests: the skill libraries, the sandbox driver, the clock that
@@ -95,6 +100,11 @@ type Setup struct {
 	PinGraph     bool                                             // the graph pack was named, and the project doesn't pin a graph yet: Start pins it
 	store        *realm.Store                                     // where a realm is found by name; nil without factory.yaml's realms section
 	recorded     map[string]string                                // a resume: the folder of each realm the run recorded
+	process      bool                                             // the graph pack is a library run's process pack
+	procSHA256   string                                           // a new library run: the hash of its process.json
+	fingerprint  string                                           // a new library run: the fingerprint of its process
+	pinLibs      map[string]string                                // a new library run: the libraries Start pins, at their commits
+	notes        []string                                         // a new library run: what Start says on one line each
 
 	Root        string               // the tree's root: the project, or an umbrella above it
 	ProjectPath string               // the project's path from the root
@@ -113,9 +123,11 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 	if s.ConfigPath, err = filepath.Abs(o.Config); err != nil {
 		return nil, err
 	}
-	cfgData, err := os.ReadFile(s.ConfigPath)
-	if err != nil {
-		return nil, err
+	cfgData := o.configData
+	if cfgData == nil {
+		if cfgData, err = os.ReadFile(s.ConfigPath); err != nil {
+			return nil, err
+		}
 	}
 	if s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData); err != nil {
 		return nil, err
@@ -134,12 +146,21 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 	if s.Config.Graphs != nil {
 		graphs = &realm.Store{Dir: s.Config.Graphs.Dir, Kind: "graph"}
 	}
-	graphDir, byName, err := realm.Resolve(o.Graph, graphs, "graph")
-	if err != nil {
-		return nil, err
-	}
-	if s.GraphPack, err = realm.Load(graphDir); err != nil {
-		return nil, err
+	var byName bool
+	if o.process {
+		// A library run's process pack is inside the project's .factory/, which git ignores: it is read as it is.
+		if s.GraphPack, err = realm.LoadPlain(o.Graph); err != nil {
+			return nil, err
+		}
+		s.process = true
+	} else {
+		var graphDir string
+		if graphDir, byName, err = realm.Resolve(o.Graph, graphs, "graph"); err != nil {
+			return nil, err
+		}
+		if s.GraphPack, err = realm.Load(graphDir); err != nil {
+			return nil, err
+		}
 	}
 	if s.GraphPack.Pack.Graph == "" {
 		return nil, fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", s.GraphPack.Name)
@@ -519,6 +540,13 @@ func (s *Setup) checkGraphPin(byName bool) error {
 	if u == nil {
 		return nil
 	}
+	if s.process {
+		return refuseGraphPin(u, s.Project.Dir, s.GraphPack.Name)
+	}
+	if len(u.Libraries) > 0 {
+		return fmt.Errorf("the project pins the libraries %s (%s): it is built with libraries, so the graph pack %s is refused; run --graph <library>/<graph>",
+			pinList(u.Libraries), filepath.Join(s.Project.Dir, schema.UmbrellaFile), s.GraphPack.Name)
+	}
 	if u.Graph == "" {
 		s.PinGraph = byName
 		return nil
@@ -764,6 +792,7 @@ type Run struct {
 	Grader   Grader          // runs the hidden suite; nil unless the config has a grader and a sandbox section
 	Releaser Releaser        // builds the releases of the export; nil adds none
 	nodes    []schema.Node   // the nodes of the run, with foreach nodes expanded; see Nodes
+	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder
 }
 
 // Nodes returns the nodes the run walks, in order: the graph's, with each foreach node that has been
@@ -1071,18 +1100,34 @@ func (s *Setup) readyModel(ctx context.Context) error {
 // the leaves the project lacks, and starts the run's branch in every leaf. If Prepare refuses, the
 // model server can't ready the run's local model, or the run can't be recorded, nothing is left behind.
 // A failure after that is a *Failed.
+//
+// A library graph (spec §3.9) is resolved first, and its process pack written in the new run's folder before Prepare
+// reads it; a refusal up to the pins removes that folder too.
 func Start(ctx context.Context, o Options) (*Run, error) {
-	setup, err := Prepare(ctx, o)
+	cfg, cfgData, lib, err := libraryRun(o)
 	if err != nil {
 		return nil, err
 	}
-	if err := setup.readyModel(ctx); err != nil {
+	var setup *Setup
+	var id string
+	if lib {
+		if setup, id, err = startProcess(ctx, o, cfg, cfgData); err != nil {
+			return nil, err
+		}
+	} else if setup, err = Prepare(ctx, o); err != nil {
 		return nil, err
 	}
 	project := setup.Project.Dir
-	id, err := NewIDNow()
-	if err != nil {
+	if err := setup.readyModel(ctx); err != nil {
+		if lib {
+			os.RemoveAll(Dir(project, id))
+		}
 		return nil, err
+	}
+	if !lib {
+		if id, err = NewIDNow(); err != nil {
+			return nil, err
+		}
 	}
 	dir := Dir(project, id)
 	if err := os.MkdirAll(filepath.Join(dir, "home"), 0o755); err != nil {
@@ -1093,7 +1138,13 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		os.RemoveAll(dir) // the run's own new directory: nothing ran
 		return nil, err
 	}
+	r.Notes = setup.notes
 	if err := r.pinGraph(ctx); err != nil {
+		r.Close()
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	if err := r.pinLibraries(ctx); err != nil {
 		r.Close()
 		os.RemoveAll(dir)
 		return nil, err
@@ -1135,20 +1186,28 @@ func (r *Run) pinGraph(ctx context.Context) error {
 	if !s.PinGraph {
 		return nil
 	}
-	p := s.Project
 	name, version := s.GraphPack.Name, s.GraphPack.Version
+	what := fmt.Sprintf("the graph %s %s", name, version)
+	return r.commitUmbrella(ctx, what, "Pin "+what, func(u *schema.Umbrella) { u.Graph, u.GraphVersion = name, version })
+}
+
+// commitUmbrella changes the project's umbrella.yaml with change and commits it alone with the message msg, for a pin
+// of what: the graph pack (pinGraph) or the libraries (pinLibraries). An umbrella.yaml with changes that are not
+// committed is refused before anything is written: the operator's own edit is not Odin's to commit.
+func (r *Run) commitUmbrella(ctx context.Context, what, msg string, change func(u *schema.Umbrella)) error {
+	p := r.Setup.Project
 	if st, err := git.Run(ctx, p.Dir, "status", "--porcelain", "--", schema.UmbrellaFile); err != nil || st != "" {
-		return fmt.Errorf("%s has changes that are not committed, so the run can't pin the graph %s %s in it: commit or discard them first (%v)",
-			filepath.Join(p.Dir, schema.UmbrellaFile), name, version, err)
+		return fmt.Errorf("%s has changes that are not committed, so the run can't pin %s in it: commit or discard them first (%v)",
+			filepath.Join(p.Dir, schema.UmbrellaFile), what, err)
 	}
-	p.Umbrella.Graph, p.Umbrella.GraphVersion = name, version
+	change(p.Umbrella)
 	if err := p.Umbrella.Save(p.Dir); err != nil {
 		return err
 	}
 	if _, err := git.Run(ctx, p.Dir, "add", "--", schema.UmbrellaFile); err != nil {
 		return err
 	}
-	_, err := git.Run(ctx, p.Dir, "commit", "-q", "-m", fmt.Sprintf("Pin the graph %s %s", name, version), "--", schema.UmbrellaFile)
+	_, err := git.Run(ctx, p.Dir, "commit", "-q", "-m", msg, "--", schema.UmbrellaFile)
 	return err
 }
 
@@ -1189,7 +1248,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 	r := &Run{Project: project, Dir: dir, Setup: setup, Ledger: l, unlock: unlock, State: &State{
 		ID: id, Status: StatusRunning, Mode: setup.Mode,
 		Graph: setup.GraphPack.Name, GraphVersion: setup.GraphPack.Version, GraphDir: setup.GraphPack.Dir, GraphPackSHA256: setup.GraphPack.Hash,
-		Realms: realmRecords(setup), GraphSHA256: setup.GraphSHA256,
+		Realms: realmRecords(setup), GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
 		Factory:    version.Factory(),
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
 		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: roles(setup), Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
@@ -1369,8 +1428,15 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	for name, r := range s.Realms {
 		dirs[name] = r.Dir
 	}
+	// A library run resumes from its process pack, as it started: the libraries are not read again (spec §3.9).
+	process := s.ProcessSHA256 != ""
+	if process {
+		if err := s.checkProcessPack(); err != nil {
+			return nil, err
+		}
+	}
 	setup, err := Prepare(ctx, Options{Project: project, Config: s.ConfigPath, Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
-		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h})
+		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process})
 	if err != nil {
 		return nil, err
 	}

@@ -419,3 +419,35 @@ func TestAPartialCloneIsRefusedNamingTheKey(t *testing.T) {
 		})
 	}
 }
+
+func TestChangesListsTheTrackedFilesThatDifferFromHead(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "library.yaml", "name: lib\nlevels: [steps]\n", 0o644)
+	put(t, dir, "steps/a/step.yaml", "a\n", 0o644)
+	commit(t, dir, "one")
+	if got, err := Changes(dir); err != nil || len(got) != 0 {
+		t.Fatalf("Changes() of a clean library = %v, %v", got, err)
+	}
+	put(t, dir, "steps/a/step.yaml", "b\n", 0o644)
+	put(t, dir, "untracked.md", "not the library's\n", 0o644)
+	if got, err := Changes(dir); err != nil || strings.Join(got, ",") != "steps/a/step.yaml" {
+		t.Errorf("Changes() = %v, %v; want the tracked change alone", got, err)
+	}
+	if _, err := Changes(t.TempDir()); err == nil || !strings.Contains(err.Error(), "is not a git work tree") {
+		t.Errorf("Changes() of a plain folder = %v", err)
+	}
+}
+
+// git status -z writes a staged rename or copy as two records, "R  new" then "old": the second is a path, not a
+// record of its own, and Changes names both files whole.
+func TestChangesNamesARenamedFileWhole(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "library.yaml", "name: lib\nlevels: [steps]\n", 0o644)
+	put(t, dir, "steps/a/steps.yaml", "a\n", 0o644)
+	commit(t, dir, "one")
+	g(t, dir, "mv", "steps/a/steps.yaml", "steps/a/graph.yaml")
+	got, err := Changes(dir)
+	if err != nil || strings.Join(got, ",") != "steps/a/graph.yaml,steps/a/steps.yaml" {
+		t.Errorf("Changes() after a staged rename = %q, %v; want the new and the old path, each whole", got, err)
+	}
+}

@@ -34,7 +34,7 @@ const (
 )
 
 const usage = `usage:
-  ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>]
+  ygg run     --graph <library/graph|name|dir> [--set <name>=<value>]... [--library <name>=<dir>]... [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>]
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
@@ -97,6 +97,9 @@ type flags struct {
 	score                                                                                           int             // score: --score
 	well, wrong                                                                                     string          // score: --well, --wrong
 	set                                                                                             map[string]bool // the flags given
+
+	sets      []string          // run: every --set given, as written
+	libraries map[string]string // run: every --library given, by name
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -150,10 +153,29 @@ func (c *command) refuse(err error) int {
 func (c *command) run(args []string) int {
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
-		fs.StringVar(&f.graph, "graph", "", "the graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml")
+		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
 		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
+		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
+			f.sets = append(f.sets, v)
+			return nil
+		})
+		fs.Func("library", "a library graph: `name=dir`, a library of factory.yaml read from this folder as it is, which the run pins nothing for; repeat it for more", func(v string) error {
+			name, dir, ok := strings.Cut(v, "=")
+			name, dir = strings.TrimSpace(name), strings.TrimSpace(dir)
+			if !ok || name == "" || dir == "" {
+				return fmt.Errorf("%q is not <name>=<dir>", v)
+			}
+			if _, dup := f.libraries[name]; dup {
+				return fmt.Errorf("the library %s is given twice", name)
+			}
+			if f.libraries == nil {
+				f.libraries = map[string]string{}
+			}
+			f.libraries[name] = dir
+			return nil
+		})
 	})
 	if !ok {
 		return ExitRefused
@@ -168,7 +190,8 @@ func (c *command) run(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Mode: mode})
+	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Mode: mode,
+		Set: f.sets, Libraries: f.libraries})
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(failed.ID))
@@ -179,6 +202,9 @@ func (c *command) run(args []string) int {
 	}
 	defer r.Close()
 	fmt.Fprintf(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
+	for _, n := range r.Notes {
+		fmt.Fprintln(c.out, n)
+	}
 	return c.advance(r)
 }
 
