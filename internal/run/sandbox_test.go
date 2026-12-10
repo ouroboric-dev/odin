@@ -189,3 +189,44 @@ func TestAScriptedOnlyRunHasNoRunner(t *testing.T) {
 		t.Errorf("Runner() = %v, %v; want nil: the host runs it", run, err)
 	}
 }
+
+// Each reviewer of a loop gets a sandbox of its own on the leaf (change reviewers-side-by-side): the leaf mounted
+// read-only, the factory layer with no stack and no service, and the run's model APIs as its only egress. It is
+// started once, recorded as a leaf's is, and stopped with the others.
+func TestReviewRunnerStartsAReadOnlySandboxForEachReviewer(t *testing.T) {
+	t.Parallel()
+	r, fake, project, _ := startSandboxed(t)
+	defer r.Close()
+	r.Setup.Sandbox.Hosts = []string{"api.anthropic.com"}
+	for _, rv := range []string{"spec", "quality", "spec"} {
+		if run, err := r.ReviewRunner(ctx, "repos/app", rv); err != nil || run == nil {
+			t.Fatalf("ReviewRunner(%s) = %v, %v", rv, run, err)
+		}
+	}
+	if len(fake.Ups) != 2 {
+		t.Fatalf("%d sandboxes came up, want one for each reviewer", len(fake.Ups))
+	}
+	up := fake.Ups[0]
+	if up.Name != "review/repos/app/spec" || !up.ReadOnly || up.Run != r.State.ID || up.Parent != project || up.Leaf != r.RepoDir("repos/app") ||
+		up.GitDir != filepath.Join(project, ".git", "modules", "repos", "app") || up.Stack != "" || len(up.Services) != 0 ||
+		strings.Join(up.Egress, ",") != "api.anthropic.com" {
+		t.Errorf("spec = %+v", up)
+	}
+	if err := up.Validate(); err != nil {
+		t.Errorf("the spec Odin built is one the driver would refuse: %v", err)
+	}
+	for _, name := range []string{"review/repos/app/spec", "review/repos/app/quality"} {
+		if env := r.State.Sandboxes[name]; env.Container == "" {
+			t.Errorf("run.json doesn't record %s: %+v", name, r.State.Sandboxes)
+		}
+	}
+	if got := events(t, r); got[len(got)-1] != "sandbox_up" {
+		t.Errorf("events = %v, want sandbox_up last", got)
+	}
+	if err := r.DownSandboxes(ctx); err != nil || len(fake.Downs) != 2 || len(r.State.Sandboxes) != 0 {
+		t.Errorf("DownSandboxes() = %v: downs %d, recorded %v", err, len(fake.Downs), r.State.Sandboxes)
+	}
+	if umb, err := r.ReviewRunner(ctx, ".", "spec"); err != nil || umb != nil {
+		t.Errorf("ReviewRunner(umbrella) = %v, %v; a reviewer of an umbrella's loop reads on the host", umb, err)
+	}
+}
