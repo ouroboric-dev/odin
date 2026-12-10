@@ -138,3 +138,38 @@ func TestASubfolderOfARepoThatGitRefusesIsRefusedNotHashedFromDisk(t *testing.T)
 		t.Errorf("Hash() of a plain folder = %v", err)
 	}
 }
+
+// A run's process pack is a folder of the project's .factory/, which git ignores: LoadPlain hashes it as it is on
+// disk, as Hash hashes a plain folder, where Load would refuse it for holding no committed file. Its refusals hold.
+func TestLoadPlainReadsAFolderInAWorkTreeAsItIs(t *testing.T) {
+	base := t.TempDir()
+	plain := filepath.Join(base, "plain")
+	fixture(t, plain, "software", "0.1.0")
+	want, err := Hash(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(base, "repo")
+	write(t, repo, ".gitignore", ".factory/\n", 0o644)
+	gitIn(t, repo, "init", "-q")
+	gitIn(t, repo, "add", "--", ".gitignore")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "ignore")
+	pack := filepath.Join(repo, ".factory", "runs", "x", "process")
+	fixture(t, pack, "software", "0.1.0")
+	if _, err := Load(pack); err == nil {
+		t.Fatal("Load() of an ignored folder succeeded; the test does not show what LoadPlain adds")
+	}
+	r, err := LoadPlain(pack)
+	if err != nil {
+		t.Fatalf("LoadPlain() = %v", err)
+	}
+	if r.Hash != want || r.Name != "software" || r.Dir != pack {
+		t.Errorf("LoadPlain() = %s %s at %s, want the plain folder's hash %s", r.Name, r.Hash, r.Dir, want)
+	}
+	if err := os.Symlink(filepath.Join(pack, "pack.yaml"), filepath.Join(pack, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadPlain(pack); err == nil || !strings.Contains(err.Error(), "is a symlink") {
+		t.Errorf("LoadPlain() of a pack with a link = %v", err)
+	}
+}

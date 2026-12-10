@@ -203,3 +203,23 @@ func locate(dir string) (git.Repo, error) {
 	}
 	return git.Repo{GitDir: lines[2], WorkTree: lines[1], Env: gitEnv}, nil
 }
+
+// Changes lists the tracked files of dir's work tree that differ from its HEAD, sorted as git gives them; untracked
+// files are not listed. A run reads an unpinned library at HEAD all the same, and says it had changes (spec §3.9).
+func Changes(dir string) ([]string, error) {
+	repo, err := open(dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := repo.Output(context.Background(), "status", "--porcelain", "-z", "--untracked-files=no")
+	if err != nil {
+		return nil, fmt.Errorf("library %s: %w", dir, err)
+	}
+	var names []string
+	for _, rec := range strings.Split(string(out), "\x00") {
+		if len(rec) > 3 {
+			names = append(names, rec[3:])
+		}
+	}
+	return names, nil
+}
