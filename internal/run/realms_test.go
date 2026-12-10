@@ -253,6 +253,25 @@ func TestTheFirstRunPinsTheGraphItWasGivenByName(t *testing.T) {
 	}
 }
 
+func TestTheGraphPinRefusalOfAnUmbrellaWithChangesHasNoNilTail(t *testing.T) {
+	t.Parallel()
+	_, cfg := realmStore(t, map[string]string{"midgard-react": "0.1.0"})
+	project := treetest.Project(t, "repos/app")
+	f, err := os.OpenFile(filepath.Join(project, "umbrella.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("# the operator's own edit\n")
+	f.Close()
+	_, err = Start(ctx, Options{Project: project, Config: cfg, Graph: "midgard-react"})
+	if err == nil || !strings.Contains(err.Error(), "has changes that are not committed, so the run can't pin the graph midgard-react 0.1.0") {
+		t.Fatalf("Start() = %v; want the refusal to pin the graph", err)
+	}
+	if strings.Contains(err.Error(), "<nil>") {
+		t.Errorf("the refusal ends in a nil error: %v", err)
+	}
+}
+
 // sandboxedPack makes a pack with a sandbox section, as name at version, in a new folder of the store dir.
 func sandboxedPack(t *testing.T, store, name, version string) string {
 	t.Helper()

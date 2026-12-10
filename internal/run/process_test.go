@@ -350,6 +350,8 @@ func TestTheFirstLibraryRunPinsInOneCommitOrNotAtAll(t *testing.T) {
 	_, err = Start(ctx, Options{Project: dirty, Config: cfg, Graph: "flow/toy"})
 	if err == nil || !strings.Contains(err.Error(), "has changes that are not committed, so the run can't pin the libraries flow "+flowHead[:12]+", parts "+partsHead[:12]) {
 		t.Errorf("Start() with umbrella.yaml changed = %v", err)
+	} else if strings.Contains(err.Error(), "<nil>") {
+		t.Errorf("the refusal ends in a nil error: %v", err)
 	}
 	if got := runFolders(t, dirty); len(got) != 0 {
 		t.Errorf("the refused run left %v", got)

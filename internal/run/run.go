@@ -1202,8 +1202,12 @@ func (r *Run) commitUmbrella(ctx context.Context, what, msg string, change func(
 // has changes that are not committed.
 func commitUmbrella(ctx context.Context, p tree.Node, who, what, msg string, change func(u *schema.Umbrella)) error {
 	if st, err := git.Run(ctx, p.Dir, "status", "--porcelain", "--", schema.UmbrellaFile); err != nil || st != "" {
-		return fmt.Errorf("%s has changes that are not committed, so %s can't pin %s in it: commit or discard them first (%v)",
-			filepath.Join(p.Dir, schema.UmbrellaFile), who, what, err)
+		msg := fmt.Sprintf("%s has changes that are not committed, so %s can't pin %s in it: commit or discard them first",
+			filepath.Join(p.Dir, schema.UmbrellaFile), who, what)
+		if err != nil {
+			msg += fmt.Sprintf(" (%v)", err)
+		}
+		return errors.New(msg)
 	}
 	change(p.Umbrella)
 	if err := p.Umbrella.Save(p.Dir); err != nil {
