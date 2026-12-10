@@ -578,3 +578,22 @@ func TestATaskReviewersPromptIsTheSameEveryTime(t *testing.T) {
 		t.Errorf("the prompt is not %s:\n%s", golden, first)
 	}
 }
+
+// An input renamed by an included graph is headed, and its large file is named, by the name its prompt uses.
+func TestAnInputIsHeadedByTheNameItsPromptUses(t *testing.T) {
+	t.Parallel()
+	nodes := strings.Replace(designThenSpec("design"), "input: [design]", "input: [design], input_names: { design: plan }", 1)
+	big := strings.Repeat("A long summary line.\n", 3000)
+	r, _ := startSandboxedWith(t, nodes, designScriptWith(t, big, big, `{ run: { argv: [cp, inputs/plan.md, out/seen.md] } }`), run.Hooks{})
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	got := promptOf(t, r, "spec-1")
+	if !strings.Contains(got, "## Input: plan\n\nYour input plan is in inputs/plan.md: read it whole.\n") || strings.Contains(got, "## Input: design") {
+		t.Errorf("the input is not headed and filed by its name plan:\n%.2000s", got)
+	}
+	seen, err := os.ReadFile(filepath.Join(r.ScratchDir("spec"), "out", "seen.md"))
+	if err != nil || !strings.Contains(string(seen), "A long summary line.") {
+		t.Errorf("the session could not read inputs/plan.md (%d bytes): %v", len(seen), err)
+	}
+}

@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -167,5 +168,33 @@ func TestAnInputOfAnEarlierBodyNodeNamesTheTasksOwnCopy(t *testing.T) {
 	}
 	if g.Nodes[2].Body[1].Input[1] != "implement" {
 		t.Error("Expand changed the graph's own node")
+	}
+}
+
+func TestATaskCopyKeepsItsInputsNames(t *testing.T) {
+	g := graph(t)
+	fe := g.Nodes[1]
+	fe.Body = slices.Clone(fe.Body)
+	fe.Body[0].Input = []string{"rejection", "feature-gate"}
+	fe.Body[0].InputNames = map[string]string{"feature-gate": "gate"}
+	fe.Body[0].Reviewers = slices.Clone(fe.Body[0].Reviewers)
+	fe.Body[0].Reviewers[0].Input = []string{"land"}
+	fe.Body[0].Reviewers[0].InputNames = map[string]string{"land": "landed"}
+	nodes, err := Expand(fe, tasks[:1], g, recipes)
+	if err != nil {
+		t.Fatalf("Expand() = %v", err)
+	}
+	n := nodes[0]
+	if want := map[string]string{"gallery-t001-feature-gate": "gate"}; !maps.Equal(n.InputNames, want) {
+		t.Errorf("the copy's InputNames = %v, want %v", n.InputNames, want)
+	}
+	if got := n.InputName("gallery-t001-feature-gate"); got != "gate" {
+		t.Errorf("InputName() = %q, want gate", got)
+	}
+	if want := map[string]string{"gallery-t001-land": "landed"}; !maps.Equal(n.Reviewers[0].InputNames, want) {
+		t.Errorf("the copy's reviewer InputNames = %v, want %v", n.Reviewers[0].InputNames, want)
+	}
+	if !maps.Equal(fe.Body[0].InputNames, map[string]string{"feature-gate": "gate"}) {
+		t.Errorf("Expand changed the body's InputNames: %v", fe.Body[0].InputNames)
 	}
 }
