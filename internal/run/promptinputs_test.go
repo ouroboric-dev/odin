@@ -62,3 +62,35 @@ func TestARealmImplementerPromptMayNameOnlyWhatTheLoopDeclares(t *testing.T) {
 		t.Errorf("CheckRealmPrompts() = %v, want none: task and rejection are declared", err)
 	}
 }
+
+// An included graph's loop reads an input under the name its prompt uses (input_names): the realm's implementer
+// prompt may name that name, and not the id the resolver prefixed.
+func TestARealmPromptReadsInputNames(t *testing.T) {
+	t.Parallel()
+	r := midgardToy(t, "Build the `task`, from the `plan`.\n")
+	src, err := os.ReadFile(filepath.Join(r.Dir, "graph.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(src), "input: [task, rejection, refusal, open_findings, check_results], output: ygg.implement/v1 }",
+		"input: [task, design, rejection, refusal], input_names: { design: plan }, output: ygg.implement/v1 }", 1)
+	if text == string(src) {
+		t.Fatal("the toy graph's implement loop changed: fix this test")
+	}
+	g, err := schema.ParseGraph("graph.yaml", []byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRealmPrompts(g, []*realm.Realm{r}); err != nil {
+		t.Errorf("CheckRealmPrompts() = %v, want none: plan is the name of the declared input design", err)
+	}
+	r = midgardToy(t, "Build the `task`, from the `design`.\n")
+	err = CheckRealmPrompts(g, []*realm.Realm{r})
+	if err == nil || !strings.Contains(err.Error(), "design") {
+		t.Errorf("CheckRealmPrompts() = %v, want a refusal: the loop's prompt names its input plan, not design", err)
+	}
+	r = midgardToy(t, "Build the `task`, from the `brief`.\n")
+	if err := CheckRealmPrompts(g, []*realm.Realm{r}); err == nil || !strings.Contains(err.Error(), "brief") {
+		t.Errorf("CheckRealmPrompts() = %v, want a refusal naming brief, which the loop does not declare", err)
+	}
+}

@@ -83,14 +83,18 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 		if err != nil {
 			return "", err
 		}
-		if len(body) > maxInlineInput {
-			rel, err := files.write(name, body)
-			if err != nil {
-				return "", &nodeFailure{fmt.Errorf("the input %s of %s: %w", name, who, err)}
-			}
-			body = fmt.Sprintf("Your input %s is in %s: read it whole.\n", name, rel)
+		shown := n.InputName(name) // the name the prompt uses, which differs from the id in an included graph
+		if rv != nil {
+			shown = rv.InputName(name)
 		}
-		text = strings.TrimRight(text+"\n\n## Input: "+name+"\n\n"+body, "\n")
+		if len(body) > maxInlineInput {
+			rel, err := files.write(shown, body)
+			if err != nil {
+				return "", &nodeFailure{fmt.Errorf("the input %s of %s: %w", shown, who, err)}
+			}
+			body = fmt.Sprintf("Your input %s is in %s: read it whole.\n", shown, rel)
+		}
+		text = strings.TrimRight(text+"\n\n## Input: "+shown+"\n\n"+body, "\n")
 	}
 	if rv == nil && schema.Contract(output) == schema.ContractUIScreen {
 		body, err := yourScreen(r, n, who, extra)

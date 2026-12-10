@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,11 @@ func CheckRealmPrompts(g *schema.Graph, realms []*realm.Realm) error {
 			if n.Output != "" {
 				outputs = append(outputs, n.ID)
 			}
+			// An input_names value is a name a prompt may use: the id the resolver prefixed is not what it says.
+			outputs = append(outputs, slices.Collect(maps.Values(n.InputNames))...)
+			for _, rv := range n.Reviewers {
+				outputs = append(outputs, slices.Collect(maps.Values(rv.InputNames))...)
+			}
 			if n.Kind == schema.KindLoop && n.Prompt == "" {
 				loops = append(loops, n)
 			}
@@ -45,7 +51,7 @@ func CheckRealmPrompts(g *schema.Graph, realms []*realm.Realm) error {
 		}
 		for _, n := range loops {
 			for _, in := range schema.PromptInputs(string(b), outputs) {
-				if !slices.Contains(n.Input, in) {
+				if !slices.ContainsFunc(n.Input, func(id string) bool { return n.InputName(id) == in }) {
 					return fmt.Errorf("realm %s: the implementer prompt %s (%s) names the input %s, which loop %s does not declare; a session sees only the inputs its node declares",
 						r.Name, r.Pack.Leaf.Implementer, path, in, n.ID)
 				}

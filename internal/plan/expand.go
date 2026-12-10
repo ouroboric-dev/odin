@@ -65,6 +65,20 @@ func Expand(fe schema.Node, tasks []schema.Feature, g *schema.Graph, recipeOf fu
 			}
 			return renamed
 		}
+		// The names the prompt uses stay; the keys follow the ids they name.
+		inputNames := func(names map[string]string) map[string]string {
+			if len(names) == 0 {
+				return names
+			}
+			renamed := make(map[string]string, len(names))
+			for id, nm := range names {
+				if inBody[id] {
+					id = name(id)
+				}
+				renamed[id] = nm
+			}
+			return renamed
+		}
 		for _, b := range fe.Body {
 			n := b
 			n.ID, n.Task, n.Repo = name(b.ID), slug, f.Layer
@@ -76,9 +90,10 @@ func Expand(fe schema.Node, tasks []schema.Feature, g *schema.Graph, recipeOf fu
 			}
 			n.Skills, n.Acceptance, n.Generated = slices.Clone(b.Skills), slices.Clone(b.Acceptance), slices.Clone(b.Generated)
 			n.Reviewers = slices.Clone(b.Reviewers)
-			n.Input = inputs(b.Input)
+			n.Input, n.InputNames = inputs(b.Input), inputNames(b.InputNames)
 			for i := range n.Reviewers {
 				n.Reviewers[i].Input = inputs(b.Reviewers[i].Input)
+				n.Reviewers[i].InputNames = inputNames(b.Reviewers[i].InputNames)
 			}
 			if inBody[b.Reviews] {
 				n.Reviews = name(b.Reviews)
