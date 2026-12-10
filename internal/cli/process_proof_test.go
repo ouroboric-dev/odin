@@ -1,0 +1,521 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/gungnir/process"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/jormungandr"
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// The proofs of the process library's first slice (spec §4 criteria 1, 2 and 9): the graph voluspa/software, built
+// from the parts of the libraries voluspa and jormungandr, is the legacy graph pack software. Each test reads the
+// repos beside odin, as they are in the yggdrasil umbrella, from copies, and skips without them.
+
+// fieldDiffs lists the fields of a and b, two values of one struct type, that differ, but the fields in skip. It
+// refuses a field it cannot read: a field the schema adds is compared, or the test is told.
+func fieldDiffs(t *testing.T, a, b any, skip ...string) []string {
+	t.Helper()
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	var out []string
+	for i := range va.NumField() {
+		f := va.Type().Field(i)
+		if !f.IsExported() {
+			t.Fatalf("%s.%s is not exported: the proof cannot compare it", va.Type(), f.Name)
+		}
+		if slices.Contains(skip, f.Name) {
+			continue
+		}
+		if x, y := va.Field(i).Interface(), vb.Field(i).Interface(); !reflect.DeepEqual(x, y) {
+			out = append(out, fmt.Sprintf("%s: legacy %#v, parts %#v", f.Name, x, y))
+		}
+	}
+	return out
+}
+
+// samePrompt reports a difference between the legacy prompt file legacy (relative to the legacy graph's folder dir)
+// and the resolved prompt file flat (a path of files).
+func samePrompt(t *testing.T, where, dir, legacy, flat string, files map[string][]byte) {
+	t.Helper()
+	if legacy == "" || flat == "" {
+		if legacy != flat {
+			t.Errorf("%s: prompt: legacy %q, parts %q", where, legacy, flat)
+		}
+		return
+	}
+	want, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(legacy)))
+	if err != nil {
+		t.Fatalf("%s: the legacy prompt: %v", where, err)
+	}
+	got, ok := files[flat]
+	if !ok {
+		t.Errorf("%s: the resolved graph names the prompt %s, which the resolution does not hold", where, flat)
+	} else if !bytes.Equal(got, want) {
+		t.Errorf("%s: the prompt %s is not the bytes of the legacy %s", where, flat, legacy)
+	}
+}
+
+// sameNodes compares the legacy nodes with the resolved ones, in order, field by field: every field but prompt is
+// equal, each prompt has the bytes of the legacy one, and so for the reviewers and the bodies.
+func sameNodes(t *testing.T, scope, dir string, legacy, flat []schema.Node, files map[string][]byte) {
+	t.Helper()
+	ids := func(nodes []schema.Node) []string {
+		var out []string
+		for _, n := range nodes {
+			out = append(out, n.ID)
+		}
+		return out
+	}
+	if !slices.Equal(ids(legacy), ids(flat)) {
+		t.Errorf("%s: the nodes are %v, want the legacy %v in that order", scope, ids(flat), ids(legacy))
+		return
+	}
+	for i, l := range legacy {
+		f, where := flat[i], scope+"/"+l.ID
+		for _, d := range fieldDiffs(t, l, f, "Prompt", "Reviewers", "Body") {
+			t.Errorf("%s: %s", where, d)
+		}
+		samePrompt(t, where, dir, l.Prompt, f.Prompt, files)
+		if len(l.Reviewers) != len(f.Reviewers) {
+			t.Errorf("%s: %d reviewers, want the legacy %d", where, len(f.Reviewers), len(l.Reviewers))
+		} else {
+			for j, lr := range l.Reviewers {
+				fr, rw := f.Reviewers[j], where+" reviewer "+lr.ID
+				for _, d := range fieldDiffs(t, lr, fr, "Prompt") {
+					t.Errorf("%s: %s", rw, d)
+				}
+				samePrompt(t, rw, dir, lr.Prompt, fr.Prompt, files)
+			}
+		}
+		if (l.Body == nil) != (f.Body == nil) {
+			t.Errorf("%s: body: legacy %v, parts %v", where, l.Body != nil, f.Body != nil)
+		}
+		sameNodes(t, where, dir, l.Body, f.Body, files)
+	}
+}
+
+// Criterion 1: process.Resolve of voluspa/software, with voluspa and jormungandr read as folders, gives the legacy
+// graph software, node by node in its order and field by field; each prompt names a file with the legacy bytes.
+func TestTheSoftwareGraphFromPartsResolvesToTheLegacyGraph(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	voluspa, jorm := copyBesideOdin(t, base, "voluspa"), copyBesideOdin(t, base, "jormungandr")
+	legacyDir := filepath.Join(voluspa, "software")
+	legacy, err := schema.LoadGraph(filepath.Join(legacyDir, "graph.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := process.Resolve(process.Request{Graph: "voluspa/software", Switches: jormungandr.Switches(), Libraries: map[string]process.Library{
+		"voluspa":     {Name: "voluspa", FS: os.DirFS(voluspa), Local: true},
+		"jormungandr": {Name: "jormungandr", FS: os.DirFS(jorm), Local: true},
+	}})
+	if err != nil {
+		t.Fatalf("Resolve(voluspa/software) = %v", err)
+	}
+	pack, err := schema.LoadPack(legacyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Name != pack.Name || res.Version != pack.Version || res.DesignInput != pack.DesignInput {
+		t.Errorf("the resolved graph is %s %s (design input %v), want the pack's %s %s (%v)", res.Name, res.Version, res.DesignInput,
+			pack.Name, pack.Version, pack.DesignInput)
+	}
+	if res.Flat.Name != legacy.Name || res.Flat.Version != legacy.Version || res.Flat.Schema != legacy.Schema {
+		t.Errorf("the flat graph is %s %s schema %d, want the legacy %s %s schema %d", res.Flat.Name, res.Flat.Version, res.Flat.Schema,
+			legacy.Name, legacy.Version, legacy.Schema)
+	}
+	sameNodes(t, "software", legacyDir, legacy.Nodes, res.Flat.Nodes, res.Files)
+	// The flat graph's bytes parse to the same graph: what Odin writes as the process pack is what was compared.
+	again, err := schema.ParseGraph("graph.yaml", res.FlatYAML)
+	if err != nil || !reflect.DeepEqual(again.Nodes, res.Flat.Nodes) {
+		t.Errorf("the flat graph's bytes do not parse to the flat graph: %v", err)
+	}
+}
+
+// libraryCopy copies the repo beside odin into dir/name and makes the copy a git repo of one commit, so a run reads
+// it at a commit and pins it, as it reads a library of the umbrella. It returns the copy.
+func libraryCopy(t *testing.T, dir, name string) string {
+	t.Helper()
+	lib := copyBesideOdin(t, dir, name)
+	libGit(t, lib, "init", "-q")
+	libGit(t, lib, "add", "-A")
+	libGit(t, lib, "commit", "-q", "-m", "the library "+name)
+	return lib
+}
+
+// libraryConfig writes the real realms' factory.yaml with the libraries voluspa and jormungandr, each a git repo
+// copied from beside odin, and returns it with the libraries' folders.
+func libraryConfig(t *testing.T, r *realRealms) (config string, libs map[string]string) {
+	t.Helper()
+	base := t.TempDir()
+	libs = map[string]string{"voluspa": libraryCopy(t, base, "voluspa"), "jormungandr": libraryCopy(t, base, "jormungandr")}
+	extra := "libraries:\n"
+	for _, name := range slices.Sorted(maps.Keys(libs)) {
+		extra += "  " + name + ": { dir: " + libs[name] + " }\n"
+	}
+	return r.config(t, extra), libs
+}
+
+// ledgerOf reads the run's ledger.
+func ledgerOf(t *testing.T, dir, id string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(run.Dir(dir, id), "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+		var e map[string]any
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("the ledger of %s: %v", id, err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// promptsOf reads the assembled prompt of each session of the run, by its transcript's name.
+func promptsOf(t *testing.T, dir, id string) map[string]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(run.Dir(dir, id), "transcripts", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("the transcripts of %s: %q, %v", id, files, err)
+	}
+	out := map[string]string{}
+	for _, f := range files {
+		var tr struct{ Prompt string }
+		if b, err := os.ReadFile(f); err != nil || json.Unmarshal(b, &tr) != nil || tr.Prompt == "" {
+			t.Fatalf("transcript %s holds no prompt: %v", f, err)
+		}
+		out[filepath.Base(f)] = tr.Prompt
+	}
+	return out
+}
+
+// Criterion 2: the scripted run of the real realms, on the legacy pack and on voluspa/software from its libraries,
+// writes the same ledger names in the same order, stops at the same gates with the same outcomes, and gives every
+// session the same prompt, byte for byte. What is a run's own and not its graph's is set aside: the run's id and the
+// commits of its project in a prompt (ownValues), the order in which reviewers that run side by side finish
+// (ledgerNames), and the sections of the retrospective's record that differ by the run's clock and config or that the
+// spec adds to a library run's record (sameRecordInput). The libraries are git repos, so the run reads them at a
+// commit and pins them.
+//
+// serial: the stub engine is first on PATH, which is the process's.
+func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
+	r := newRealRealms(t)
+	legacyDir, legacyID, legacyUI := r.build(t, r.config(t, ""), "software")
+	config, libs := libraryConfig(t, r)
+	partsDir, partsID, partsUI := r.build(t, config, "voluspa/software")
+	if legacyUI != partsUI {
+		t.Errorf("the legacy run stopped at the UI gate: %v; the run from parts: %v", legacyUI, partsUI)
+	}
+
+	// The run from parts ran the process pack and pinned the libraries at the commits it read.
+	st, err := run.LoadState(run.Dir(partsDir, partsID))
+	if err != nil || st.Status != run.StatusDone || st.GraphDir != filepath.Join(run.Dir(partsDir, partsID), "process") || st.Fingerprint == "" {
+		t.Fatalf("run.json of the run from parts: %+v, %v", st, err)
+	}
+	u, err := schema.LoadUmbrella(partsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range libs {
+		if head := gitOut(t, dir, "rev-parse", "HEAD"); u.Libraries[name] != head {
+			t.Errorf("umbrella.yaml pins %s at %q, want its HEAD %q", name, u.Libraries[name], head)
+		}
+	}
+
+	legacy, parts := ledgerOf(t, legacyDir, legacyID), ledgerOf(t, partsDir, partsID)
+	isReviewer := reviewerSessions(r.graph)
+	if l, p := ledgerNames(legacy, isReviewer), ledgerNames(parts, isReviewer); !slices.Equal(l, p) {
+		t.Errorf("the ledger names differ:\n legacy %q\n parts  %q", l, p)
+	}
+	if l, p := linesByName(legacy), linesByName(parts); !reflect.DeepEqual(l, p) {
+		t.Errorf("the lines of each name differ:\n legacy %q\n parts  %q", l, p)
+	}
+	gates := func(ledger []map[string]any) []string {
+		var out []string
+		for _, e := range ledger {
+			if ev, _ := e["event"].(string); strings.HasPrefix(ev, "gate_") {
+				out = append(out, fmt.Sprintf("%v %s %v %v %v", e["ygg.node.id"], ev, e["ygg.gate.name"], e["ygg.result"], e["ygg.note"]))
+			}
+		}
+		return out
+	}
+	lg, pg := gates(legacy), gates(parts)
+	if len(lg) == 0 || !slices.Equal(lg, pg) {
+		t.Errorf("the gates differ:\n legacy %q\n parts  %q", lg, pg)
+	}
+
+	lp, pp := promptsOf(t, legacyDir, legacyID), promptsOf(t, partsDir, partsID)
+	if l, p := slices.Sorted(maps.Keys(lp)), slices.Sorted(maps.Keys(pp)); !slices.Equal(l, p) {
+		t.Errorf("the sessions differ:\n legacy %q\n parts  %q", l, p)
+	}
+	for name, want := range lp {
+		got, ok := pp[name]
+		if !ok {
+			continue
+		}
+		l, p := withoutRecord(ownValues(want, legacyID)), withoutRecord(ownValues(got, partsID))
+		if l.record != nil || p.record != nil {
+			sameRecordInput(t, name, l.record, p.record)
+		}
+		if p.rest != l.rest {
+			t.Errorf("the prompt of %s differs from the legacy run's:\n%s", name, firstDiff(l.rest, p.rest))
+		}
+	}
+}
+
+// recordInput heads the run's record in the prompt of the retrospective.
+const recordInput = "\n## Input: record\n"
+
+// promptParts is a prompt cut at its record input: the record's sections by name, and the rest of the prompt.
+type promptParts struct {
+	rest   string
+	record map[string]string
+}
+
+// withoutRecord cuts the record input out of a prompt, up to the next section of the prompt, and splits it at its
+// sections.
+func withoutRecord(prompt string) promptParts {
+	before, after, ok := strings.Cut(prompt, recordInput)
+	if !ok {
+		return promptParts{rest: prompt}
+	}
+	record, rest := after, ""
+	if i := strings.Index(after, "\n## "); i >= 0 {
+		record, rest = after[:i], after[i:]
+	}
+	out := promptParts{rest: before + recordInput + "<record>" + rest, record: map[string]string{}}
+	for _, sec := range strings.Split(record, "\n### ")[1:] {
+		name, body, _ := strings.Cut(sec, "\n")
+		out.record[name] = body
+	}
+	return out
+}
+
+// sameRecordInput compares the record each run gave its retrospective (spec §3.9). Each section is the same, but
+// what is the run's own or what the spec adds to a library run's record: the hash of factory.yaml, which names the
+// libraries; the times, which are the clock's; in setup, the hash of the graph pack, which is the process pack, and the
+// names of the graph's prompts, which are their paths in it, while their hashes, and so their bytes, are the same;
+// and the process the run of parts ran.
+func sameRecordInput(t *testing.T, session string, legacy, parts map[string]string) {
+	t.Helper()
+	if _, ok := legacy["process"]; ok {
+		t.Errorf("%s: the legacy run's record names a process", session)
+	}
+	var process schema.Process
+	if err := json.Unmarshal([]byte(fenced(parts["process"])), &process); err != nil || process.Graph != "voluspa/software" || process.Local || len(process.Parts) == 0 {
+		t.Errorf("%s: the record of the run from parts names the process %+v (%v), want voluspa/software read at commits", session, process, err)
+	}
+	for name, body := range legacy {
+		switch name {
+		case "config_sha256", "time":
+			continue
+		case "setup":
+			var l, p map[string]any
+			if json.Unmarshal([]byte(fenced(body)), &l) != nil || json.Unmarshal([]byte(fenced(parts[name])), &p) != nil {
+				t.Errorf("%s: the setup is no JSON:\n%s\n%s", session, body, parts[name])
+				continue
+			}
+			for _, key := range []string{"graph", "prompts"} {
+				lv, _ := l[key].(map[string]any)
+				pv, _ := p[key].(map[string]any)
+				if key == "graph" && !slices.Equal(slices.Sorted(maps.Keys(lv)), slices.Sorted(maps.Keys(pv))) {
+					t.Errorf("%s: setup.graph names %v, want the legacy %v", session, slices.Sorted(maps.Keys(pv)), slices.Sorted(maps.Keys(lv)))
+				}
+				if key == "prompts" && !slices.Equal(hashes(lv), hashes(pv)) {
+					t.Errorf("%s: setup.prompts hold the hashes %v, want the legacy %v", session, hashes(pv), hashes(lv))
+				}
+				delete(l, key)
+				delete(p, key)
+			}
+			if !reflect.DeepEqual(l, p) {
+				t.Errorf("%s: the setup differs:\n legacy %v\n parts  %v", session, l, p)
+			}
+		default:
+			if parts[name] != body {
+				t.Errorf("%s: the record's %s differs from the legacy run's:\n%s", session, name, firstDiff(body, parts[name]))
+			}
+		}
+	}
+	for name := range parts {
+		if _, ok := legacy[name]; !ok && name != "process" {
+			t.Errorf("%s: the record of the run from parts has a section %s that the legacy run's lacks", session, name)
+		}
+	}
+}
+
+// fenced is the text of a section's fenced block.
+func fenced(section string) string {
+	_, after, _ := strings.Cut(section, "```json\n")
+	body, _, _ := strings.Cut(after, "\n```")
+	return body
+}
+
+// hashes lists a map's values, sorted.
+func hashes(m map[string]any) []string {
+	var out []string
+	for _, v := range m {
+		out = append(out, fmt.Sprint(v))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// reviewerSessions reports whether a ledger name is the session of a reviewer of one of the graph's loops:
+// <loop's session>-<reviewer id>.
+func reviewerSessions(g *schema.Graph) func(string) bool {
+	var ids []string
+	var walk func([]schema.Node)
+	walk = func(nodes []schema.Node) {
+		for _, n := range nodes {
+			for _, rv := range n.Reviewers {
+				ids = append(ids, "-"+rv.ID)
+			}
+			walk(n.Body)
+		}
+	}
+	walk(g.Nodes)
+	return func(name string) bool {
+		return slices.ContainsFunc(ids, func(id string) bool { return strings.HasSuffix(name, id) })
+	}
+}
+
+// ledgerNames lists the ledger's lines as "<name> <event>", in order. The reviewers of a loop's attempt run side by
+// side (SB-T05), and their lines interleave as they happen to finish: the lines of one round, from a reviewer's line
+// to the last reviewer's line after it, the lines with no name among them (their sandboxes) included, are sorted.
+// Each name's own lines keep their order, which linesByName compares.
+func ledgerNames(ledger []map[string]any, reviewer func(string) bool) []string {
+	var out []string
+	for _, e := range ledger {
+		node, _ := e["ygg.node.id"].(string)
+		out = append(out, fmt.Sprintf("%s %v", node, e["event"]))
+	}
+	name := func(i int) string { node, _ := ledger[i]["ygg.node.id"].(string); return node }
+	for i := 0; i < len(out); i++ {
+		if !reviewer(name(i)) {
+			continue
+		}
+		end := i
+		for j := i + 1; j < len(out) && (reviewer(name(j)) || name(j) == ""); j++ {
+			if reviewer(name(j)) {
+				end = j
+			}
+		}
+		slices.Sort(out[i : end+1])
+		i = end
+	}
+	return out
+}
+
+// linesByName lists, for each name of the ledger, its events in order.
+func linesByName(ledger []map[string]any) map[string][]string {
+	out := map[string][]string{}
+	for _, e := range ledger {
+		node, _ := e["ygg.node.id"].(string)
+		out[node] = append(out[node], fmt.Sprint(e["event"]))
+	}
+	return out
+}
+
+// commitID is a commit as a prompt names it, whole or by its first 12 digits.
+var commitID = regexp.MustCompile(`\b(?:[0-9a-f]{40}|[0-9a-f]{12})\b`)
+
+// ownValues replaces in a prompt what is the run's own and not its graph's: the run's id, and each commit of the
+// project, which git names by its time and author, by its rank among the prompt's commits.
+func ownValues(prompt, id string) string {
+	prompt = strings.ReplaceAll(prompt, id, "<run>")
+	rank := map[string]string{}
+	return commitID.ReplaceAllStringFunc(prompt, func(c string) string {
+		if rank[c] == "" {
+			rank[c] = fmt.Sprintf("<commit %d>", len(rank)+1)
+		}
+		return rank[c]
+	})
+}
+
+// firstDiff shows where two texts first differ.
+func firstDiff(a, b string) string {
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	from := max(0, i-80)
+	return fmt.Sprintf("at byte %d:\n legacy …%q\n parts  …%q", i, a[from:min(len(a), i+80)], b[from:min(len(b), i+80)])
+}
+
+// Criterion 9: ygg graph --run serves the view of a run of voluspa/software from its libraries, as it serves a run
+// of a pack: the run's pack is its process pack, unchanged, every name of its ledger has a place in the view, and the
+// watch page's map of the run is drawn from the process pack.
+//
+// serial: the stub engine is first on PATH, which is the process's.
+func TestTheWatchPageShowsALibraryRun(t *testing.T) {
+	r := newRealRealms(t)
+	config, _ := libraryConfig(t, r)
+	dir, id, _ := r.build(t, config, "voluspa/software")
+
+	address, stop := graphServing(t, "graph", "--config", config, "--project", dir, "--run", id)
+	get := func(path string) []byte {
+		t.Helper()
+		res, err := http.Get(address + path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("%s = %d, %v: %s", path, res.StatusCode, err, body)
+		}
+		return body
+	}
+	v, err := schema.Decode[schema.RunView](schema.ContractRunView, get("api/run?id="+id))
+	if err != nil {
+		t.Fatalf("the run view: %v", err)
+	}
+	pack := filepath.Join(run.Dir(dir, id), "process")
+	if v.Run.ID != id || v.Run.Status != string(run.StatusDone) || v.Pack.State != "same" || v.Pack.Dir != pack || v.Pack.Name != r.pack.Name {
+		t.Errorf("the run view's head %+v and pack %+v; want run %s done, on its process pack %s, unchanged", v.Run, v.Pack, id, pack)
+	}
+	if len(v.Unplaced) != 0 {
+		t.Errorf("the run view places no node for %+v; want every name of the ledger placed", v.Unplaced)
+	}
+	var shown []string
+	for _, n := range v.Nodes {
+		shown = append(shown, n.ID)
+		if n.State != "done" {
+			t.Errorf("the run view shows the node %s %s, want done", n.ID, n.State)
+		}
+	}
+	for _, n := range r.graph.Nodes {
+		if !slices.Contains(shown, n.ID) {
+			t.Errorf("the run view has no node %s of the graph: %q", n.ID, shown)
+		}
+	}
+	if v.TaskCounts.Total != 3 || v.TaskCounts.Done != 3 {
+		t.Errorf("the run view counts the tasks %+v; want the 3 tasks done", v.TaskCounts)
+	}
+	m, err := schema.Decode[schema.GraphView](schema.ContractGraphView, get("api/view?run="+id))
+	if err != nil || len(m.Nodes) == 0 {
+		t.Errorf("the map of the run: %d nodes, %v", len(m.Nodes), err)
+	}
+	if page := get(""); !bytes.Contains(page, []byte("<html")) {
+		t.Errorf("the watch page is no page: %.200s", page)
+	}
+	if code, printed := stop(); code != ExitDone || !strings.Contains(printed, address+"#run="+id) {
+		t.Errorf("ygg graph: exit %d, want the address %s#run=%s; printed:\n%s", code, address, id, printed)
+	}
+}
