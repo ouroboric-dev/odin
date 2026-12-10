@@ -203,10 +203,12 @@ func Resolve(ref string, store *Store, kind string) (dir string, byName bool, er
 // path from the top with a trailing slash ("" at the top). The error is git's, for a folder outside any work
 // tree or in one git refuses.
 func workTreeOf(dir string) (gitDir, top, prefix string, err error) {
-	out, err := git.Run(context.Background(), dir, "rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix")
+	// Odin does not write the repo's config: the call runs with no transport allowed, as every read of it does.
+	b, err := git.ForeignOutput(context.Background(), dir, "rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix")
 	if err != nil {
 		return "", "", "", err
 	}
+	out := strings.TrimSpace(string(b))
 	lines := strings.Split(out, "\n")
 	if len(lines) < 2 || lines[0] == "" || lines[1] == "" {
 		return "", "", "", fmt.Errorf("git rev-parse gave %q, not a git dir and a work tree", out)
