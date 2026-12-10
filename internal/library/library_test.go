@@ -238,3 +238,72 @@ func TestAFolderBelowTheTopOfItsRepoIsRefused(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A library repo's own config can make it a partial clone whose promisor remote runs a command of the repo's
+// choosing when git needs an object it lacks. Reading must never fetch.
+func TestReadingALibraryNeverFetchesFromAPromisorRemote(t *testing.T) {
+	src := newRepo(t)
+	g(t, src, "config", "uploadpack.allowFilter", "true")
+	g(t, src, "config", "uploadpack.allowAnySHA1InWant", "true")
+	put(t, src, "library.yaml", "x\n", 0o644)
+	put(t, src, "steps/a/prompt.md", "p\n", 0o644)
+	c := commit(t, src, "one")
+
+	clone := filepath.Join(t.TempDir(), "clone")
+	g(t, t.TempDir(), "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+src, clone)
+	marker := filepath.Join(t.TempDir(), "ran")
+	script := filepath.Join(t.TempDir(), "up.sh")
+	put(t, filepath.Dir(script), filepath.Base(script), "#!/bin/sh\ntouch "+marker+"\nexit 1\n", 0o755)
+	g(t, clone, "config", "remote.origin.uploadpack", script)
+
+	missing := strings.Repeat("b", 40)
+	if ok, err := Has(clone, missing); err != nil || ok {
+		t.Fatalf("Has(missing) = %v, %v; want false, nil", ok, err)
+	}
+	if _, err := Open(clone, c); err == nil || !strings.Contains(err.Error(), clone) {
+		t.Fatalf("Open of a tree whose blobs are missing: err = %v; want a refusal naming the folder", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a command from the repo's config ran")
+	}
+}
+
+func TestATreeWithAFileThatIsAlsoAFolderIsRefused(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "x", "x\n", 0o644)
+	commit(t, dir, "base")
+	blob := g(t, dir, "rev-parse", "HEAD:x")
+	inner := mktree(t, dir, "100644 blob "+blob+"\tb\n")
+	root := mktree(t, dir, "100644 blob "+blob+"\ta\n"+"040000 tree "+inner+"\ta\n")
+	c := g(t, dir, "commit-tree", "-m", "clash", root)
+	_, err := Open(dir, c)
+	if err == nil || !strings.Contains(err.Error(), "a/b") || !strings.Contains(err.Error(), "a") {
+		t.Fatalf("err = %v; want a refusal naming a and a/b", err)
+	}
+}
+
+func TestAPathThatIsNotValidIsRefused(t *testing.T) {
+	dir := newRepo(t)
+	put(t, dir, "x", "x\n", 0o644)
+	commit(t, dir, "base")
+	blob := g(t, dir, "rev-parse", "HEAD:x")
+	inner := mktree(t, dir, "100644 blob "+blob+"\tf\n")
+	root := mktree(t, dir, "040000 tree "+inner+"\t..\n")
+	c := g(t, dir, "commit-tree", "-m", "dotdot", root)
+	if _, err := Open(dir, c); err == nil || !strings.Contains(err.Error(), "../f") {
+		t.Fatalf("err = %v; want a refusal naming ../f", err)
+	}
+}
+
+func mktree(t *testing.T, dir, entries string) string {
+	t.Helper()
+	cmd := exec.Command("git", "-c", "fsck.badTree=ignore", "mktree", "--missing")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Stdin = strings.NewReader(entries)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("mktree: %v: %s", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}

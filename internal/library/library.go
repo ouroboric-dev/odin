@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -36,6 +37,22 @@ type limits struct{ files, bytes int64 }
 
 var defaultLimits = limits{files: MaxFiles, bytes: MaxBytes}
 
+// gitArgs puts in front of a git command what a library read needs on top of internal/git's settings. A library's
+// own .git/config may make its repo a partial clone, and git then fetches an object it lacks by running the
+// config's remote command (uploadpack, sshCommand) or reaching a host. A reading never fetches, so every
+// transport is off here, after internal/git's (the last -c wins); a missing object is an error or "missing".
+func gitArgs(args ...string) []string {
+	return append([]string{
+		"--no-optional-locks",
+		"-c", "protocol.allow=never",
+		"-c", "protocol.file.allow=never",
+		"-c", "protocol.ssh.allow=never",
+		"-c", "protocol.https.allow=never",
+		"-c", "protocol.http.allow=never",
+		"-c", "protocol.git.allow=never",
+	}, args...)
+}
+
 var commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Head returns the commit of dir's HEAD, 40 hex digits. Tracked or untracked changes in the folder do not matter.
@@ -44,7 +61,7 @@ func Head(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := repo.Run(context.Background(), "--no-optional-locks", "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	out, err := repo.Run(context.Background(), gitArgs("rev-parse", "--verify", "-q", "HEAD^{commit}")...)
 	if err != nil {
 		return "", fmt.Errorf("library %s: it has no HEAD commit: %w", dir, err)
 	}
@@ -73,7 +90,7 @@ func Has(dir, commit string) (bool, error) {
 		f := strings.Fields(line)
 		has = len(f) == 3 && f[0] == commit && f[1] == "commit"
 		return nil
-	}, "--no-optional-locks", "cat-file", "--batch-check")
+	}, gitArgs("cat-file", "--batch-check")...)
 	if err != nil {
 		return false, fmt.Errorf("library %s: %w", dir, err)
 	}
@@ -104,7 +121,7 @@ func openLimited(dir, commit string, lim limits) (fs.FS, error) {
 		return nil, err
 	}
 	ctx := context.Background()
-	out, err := repo.Output(ctx, "--no-optional-locks", "ls-tree", "-r", "-l", "-z", commit)
+	out, err := repo.Output(ctx, gitArgs("ls-tree", "-r", "-l", "-z", commit)...)
 	if err != nil {
 		return nil, fmt.Errorf("library %s: %w", dir, err)
 	}
@@ -143,6 +160,18 @@ func openLimited(dir, commit string, lim limits) (fs.FS, error) {
 		}
 		entries = append(entries, e)
 	}
+	// A name that is a file and also the folder of another name cannot be read as a tree (git mktree can make one).
+	isFile := map[string]bool{}
+	for _, e := range entries {
+		isFile[e.name] = true
+	}
+	for _, e := range entries {
+		for p := path.Dir(e.name); p != "."; p = path.Dir(p) {
+			if isFile[p] {
+				return nil, fmt.Errorf("library %s: %s is a file and also the folder of %s", dir, p, e.name)
+			}
+		}
+	}
 	files := fstest.MapFS{}
 	var want strings.Builder
 	for _, e := range entries {
@@ -173,7 +202,7 @@ func openLimited(dir, commit string, lim limits) (fs.FS, error) {
 			files[e.name] = &fstest.MapFile{Data: data, Mode: mode}
 		}
 		return nil
-	}, "--no-optional-locks", "cat-file", "--batch")
+	}, gitArgs("cat-file", "--batch")...)
 	if err != nil {
 		return nil, fmt.Errorf("library %s: %w", dir, err)
 	}
@@ -187,7 +216,7 @@ func open(dir string) (git.Repo, error) {
 	if err != nil {
 		return git.Repo{}, err
 	}
-	out, err := git.Output(context.Background(), abs, "--no-optional-locks", "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir")
+	out, err := git.Output(context.Background(), abs, gitArgs("rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir")...)
 	if err != nil {
 		return git.Repo{}, fmt.Errorf("library %s is not a git work tree: %w", dir, err)
 	}
