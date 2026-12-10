@@ -484,6 +484,10 @@ func PinLibrary(ctx context.Context, project, config, name, commit string) (*Pin
 	if p.Kind != schema.ChildUmbrella || p.Umbrella == nil {
 		return nil, fmt.Errorf("%s has no %s to pin the library %s in; --project names a project umbrella", project, schema.UmbrellaFile, name)
 	}
+	if u := p.Umbrella; u.Graph != "" {
+		return nil, fmt.Errorf("the project pins the graph %s %s (%s): it is built with that graph pack, so it pins no library; run --graph %s",
+			u.Graph, u.GraphVersion, filepath.Join(p.Dir, schema.UmbrellaFile), u.Graph)
+	}
 	res := &PinResult{Old: p.Umbrella.Libraries[name], New: commit}
 	if res.Old == commit {
 		return res, nil

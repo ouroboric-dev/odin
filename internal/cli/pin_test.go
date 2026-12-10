@@ -168,6 +168,25 @@ func mustRead(t *testing.T, path string) []byte {
 	return b
 }
 
+func TestPinRefusesAProjectThatPinsAGraphPack(t *testing.T) {
+	t.Parallel()
+	p := newLibProject(t)
+	file := filepath.Join(p.dir, schema.UmbrellaFile)
+	if err := os.WriteFile(file, append(mustRead(t, file), "graph: software\ngraph_version: 1.0.0\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	libGit(t, p.dir, "add", schema.UmbrellaFile)
+	libGit(t, p.dir, "commit", "-q", "-m", "pin a graph pack")
+	head := gitOut(t, p.dir, "rev-parse", "HEAD")
+	code, out, errOut := ygg(t, "pin", "--project", p.dir, "--config", p.config, "flow")
+	if code != ExitRefused || out != "" || !strings.Contains(errOut, "pins the graph software 1.0.0") {
+		t.Errorf("pin in a project that pins a graph: exit %d, %q, %q; want refused naming the graph pin", code, out, errOut)
+	}
+	if got := gitOut(t, p.dir, "rev-parse", "HEAD"); got != head || string(mustRead(t, file)) == "" || gitOut(t, p.dir, "status", "--porcelain") != "" {
+		t.Error("a refused pin changed the project")
+	}
+}
+
 func TestPinOfALibraryNeverPinnedSaysNone(t *testing.T) {
 	t.Parallel()
 	p := newLibProject(t)
@@ -228,12 +247,15 @@ func TestARunInFlightIgnoresAPinMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldPrompt := false
-	filepath.WalkDir(filepath.Join(runDir, "process"), func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(filepath.Join(runDir, "process"), func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.Contains(string(mustRead(t, path)), "Write build.") {
 			oldPrompt = true
 		}
-		return nil
+		return err
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !oldPrompt {
 		t.Error("the process pack no longer holds the step's old prompt")
 	}
