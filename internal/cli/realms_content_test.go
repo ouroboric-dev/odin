@@ -290,8 +290,21 @@ done
 	}
 }
 
-// serial: the stub engine is first on PATH, which is the process's.
-func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
+// realRealms is the setup of the scripted run of the real realms (TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents):
+// the copies of the realms in store, the realms' versions, the software graph pack and its graph, of a copy of the
+// graph pack's repo that graphs.dir names, and the body of factory.yaml, whose roles answer from the script. Making it
+// puts the stub engine first on PATH, so a test that makes it is serial. It skips the test when a repo is not beside
+// odin.
+type realRealms struct {
+	store    string
+	versions map[string]string
+	pack     *schema.Pack
+	graph    *schema.Graph
+	body     string // factory.yaml with no spend journal
+}
+
+func newRealRealms(t *testing.T) *realRealms {
+	t.Helper()
 	engine := stubEngine(t)
 	store := t.TempDir()
 	realRealm(t, store, "midgard-react")
@@ -315,6 +328,10 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	if err != nil || gp.Graph == "" {
 		t.Fatalf("the software graph pack does not load: %+v, %v", gp, err)
 	}
+	g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph))
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The spec prompt offers each realm at the version it has: a spec that names another fails the leaves check.
 	specPrompt, _ := os.ReadFile(filepath.Join(graphs, "software", "prompts", "spec.md"))
 	for name, v := range versions {
@@ -326,9 +343,7 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	// being ready. So the plan names the two screens when the graph has the stage. With no stage there is no design,
 	// and a view of none is refused.
 	homeView, galleryView := "", ""
-	if g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph)); err != nil {
-		t.Fatal(err)
-	} else if g.Index("ui-design") >= 0 {
+	if g.Index("ui-design") >= 0 {
 		homeView, galleryView = `, "screens": [{"screen": "home"}]`, `, "screens": [{"screen": "gallery"}]`
 	}
 	script := strings.NewReplacer("HELHEIM_VERSION", versions["helheim-go"], "NIFLHEIM_VERSION", versions["niflheim-local"], "MIDGARD_VERSION", versions["midgard-react"],
@@ -341,36 +356,47 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	roles := "{ agent: scripted, model: none, script: " + path + " }"
-	cfg := filepath.Join(t.TempDir(), "factory.yaml")
 	// No grader section: the graph's grade is skipped, and the retrospective reads a record with no grade (ruling R63).
 	// The sandbox section names no real engine: the stub engine plays the sandboxes, so the run draws the screens'
 	// prototype pages and photographs a task's screens as the graph and the web realm ask.
 	body := "mode: key-points\nroles:\n  planner: " + roles + "\n  designer: " + roles + "\n  implementer: " + roles + "\n  reviewer: " + roles + "\n  retrospective: " + roles + "\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + store + "\ngraphs:\n  dir: " + graphs + "\n" + sandboxExtra
-	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {
+	return &realRealms{store: store, versions: versions, pack: gp, graph: g, body: body}
+}
+
+// config writes the setup's factory.yaml, with a spend journal of the test's own and extra added, and returns it.
+func (r *realRealms) config(t *testing.T, extra string) string {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "factory.yaml")
+	if err := os.WriteFile(cfg, []byte(withJournal(t, r.body+extra)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dir := treetest.Project(t)
+	return cfg
+}
+
+// build runs the brief through the graph with config, in a new project, until the run is done: the owner decides at
+// the design gate and answers the design's question, and, when the graph has the UI gate, chooses on the review page
+// and approves it. It returns the project, the run's id, and whether the run stopped at the UI gate.
+func (r *realRealms) build(t *testing.T, config, graph string) (dir, id string, uiGate bool) {
+	t.Helper()
+	dir = treetest.Project(t)
 	brief := writeFile(t, "brief.md", "Build a photo gallery for a family: an API that stores galleries and a web app that lists and shows them.\n")
 	input, err := filepath.Abs("../../testdata/design-input")
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "software", "--brief", brief, "--design", input)
+	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", graph, "--brief", brief, "--design", input)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
-	id := runID(t, dir)
+	id = runID(t, dir)
 	// The owner decides at the design gate and answers the design's question: the spec must cite the decision.
 	decisions := writeFile(t, "decisions.json", `{"decisions": [{"id": "guest-download", "text": "Guests may download photos."}], `+
 		`"answers": [{"question": "q1", "text": "Yes, guests may."}]}`)
 	code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir, "--decisions", decisions)
 	// When the graph has the UI gate, the run waits there: the owner chooses on the review page, and ygg approve reads
 	// what she saved (change product UI, UI-T07).
-	uiGate := false
-	if g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph)); err != nil {
-		t.Fatal(err)
-	} else if g.Index("ui-gate") >= 0 {
+	if r.graph.Index("ui-gate") >= 0 {
 		uiGate = true
 		if code != ExitStopped || !strings.Contains(out, "stopped at approval point ui-gate") {
 			t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
@@ -381,6 +407,14 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	if code != ExitDone || !strings.Contains(out, "is done.") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
+	return dir, id, uiGate
+}
+
+// serial: the stub engine is first on PATH, which is the process's.
+func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
+	r := newRealRealms(t)
+	store, versions, gp, g := r.store, r.versions, r.pack, r.graph
+	dir, id, uiGate := r.build(t, r.config(t, ""), "software")
 
 	// Each stage's document is published as its JSON and its view, named by the run's date and the slug.
 	for _, f := range []string{"docs/1-product/design/*-gallery.json", "docs/1-product/design/*-gallery.md", "docs/2-engineering/specs/*-gallery.json",
@@ -392,9 +426,7 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	}
 	// The UI design of the gallery's web app, when the graph has the stage: ui.md and one prototype for each screen,
 	// which the planner was told of (change product UI, UI-T06).
-	if g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph)); err != nil {
-		t.Fatal(err)
-	} else if g.Index("ui-design") >= 0 {
+	if g.Index("ui-design") >= 0 {
 		for pattern, n := range map[string]int{"ui.md": 1, "ui/*.html": 2, "ui/recipes.css": 1} {
 			if m, _ := filepath.Glob(filepath.Join(dir, "docs/2-engineering/ui/*-gallery", pattern)); len(m) != n {
 				t.Errorf("docs/2-engineering/ui/*-gallery/%s: %q, want %d", pattern, m, n)
@@ -411,10 +443,11 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 			t.Errorf("the plan was not told of the prototypes: %v", err)
 		}
 		// The sessions of a task in the web leaf that declare the design are given it there (UI-T08): the realm's own
-		// implementer prompt and the graph's spec-compliance and quality reviewers name it. The API's get none.
+		// implementer prompt and the graph's spec-compliance and quality reviewers name it, each reviewer in its own
+		// folder (SB-T05). The API's get none.
 		for stem, want := range map[string]string{
-			"gallery-t002-implement-1": ".ygg-inputs/ui-design/ui/gallery.html", "gallery-t002-implement-spec-compliance-1": ".ygg-inputs/ui-design/ui/gallery.html",
-			"gallery-t002-implement-quality-1": ".ygg-inputs/ui-design/ui/gallery.html", "gallery-t001-implement-1": "None: this leaf's realm has no user interface",
+			"gallery-t002-implement-1": ".ygg-inputs/ui-design/ui/gallery.html", "gallery-t002-implement-spec-compliance-1": ".ygg-inputs/spec-compliance/ui-design/ui/gallery.html",
+			"gallery-t002-implement-quality-1": ".ygg-inputs/quality/ui-design/ui/gallery.html", "gallery-t001-implement-1": "None: this leaf's realm has no user interface",
 		} {
 			tr, err := os.ReadFile(filepath.Join(run.Dir(dir, id), "transcripts", stem+".json"))
 			if err != nil || !strings.Contains(string(tr), "## Input: ui-design") || !strings.Contains(string(tr), want) {
@@ -429,10 +462,6 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	// and the realm ask for it: the drawing of each screen passed the measured check with its three pictures, and the
 	// twelve pictures of each web task's one view reached the two reviewers that declare screens, and not the third.
 	web, err := schema.LoadPack(filepath.Join(store, "midgard-react"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, err := schema.LoadGraph(filepath.Join(graphs, "software", gp.Graph))
 	if err != nil {
 		t.Fatal(err)
 	}

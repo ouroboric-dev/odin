@@ -16,6 +16,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/process"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/library"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/tree"
@@ -244,8 +245,8 @@ func resolveProcess(o Options, cfg *schema.Factory, u *schema.Umbrella) (*resolv
 		return nil, err
 	}
 	defer closeAll()
-	// Ruling P1: the engine switches a loop may name are wired later (PL-T16).
-	res, err := process.Resolve(process.Request{Graph: o.Graph, Libraries: libs, Run: set, Factory: cfg.Params[o.Graph], Switches: nil})
+	// The engine switches a loop may name are jormungandr's (spec §3.3).
+	res, err := process.Resolve(process.Request{Graph: o.Graph, Libraries: libs, Run: set, Factory: cfg.Params[o.Graph], Switches: jormungandr.Switches()})
 	if err != nil {
 		return nil, err
 	}
