@@ -80,6 +80,55 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 	return gungnir.Bind(r.Sandbox, env), nil
 }
 
+// ReviewRunner returns what runs commands in the sandbox of reviewer, a loop's reviewer, on repo's leaf, starting the
+// sandbox the first time (change reviewers-side-by-side). Each reviewer has its own, so the reviewers of an attempt
+// can run side by side: a command in a sandbox empties its HOME first and kills what is left after it, which would
+// end another session in the same one. The sandbox mounts the leaf read-only, starts on the factory layer with no
+// stack and no service, and opens only the model APIs of the run's roles, as a scratch sandbox does. It returns nil
+// when the run has no sandbox, or repo is an umbrella, as Runner does. It is recorded under review/<repo>/<reviewer>,
+// so that Advance, a resume and doctor stop it like a leaf's. wait, when set, runs the sandbox's start: the engine lets
+// go of the lock of the reviewers that run side by side there, so their sandboxes start together.
+func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func(func())) (gungnir.Runner, error) {
+	if r.Sandbox == nil || !r.Setup.isLeaf(repo) {
+		return nil, nil
+	}
+	key := ReviewSandbox(repo, reviewer)
+	if env, ok := r.State.Sandboxes[key]; ok {
+		return gungnir.Bind(r.Sandbox, env), nil
+	}
+	nodes, err := tree.Resolve(ctx, r.Setup.Root, filepath.Join(r.Setup.ProjectPath, repo))
+	if err != nil {
+		return nil, err
+	}
+	parent, leaf := nodes[len(nodes)-2], nodes[len(nodes)-1]
+	spec := gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
+		ReadOnly: true, Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models}
+	var env gungnir.Env
+	up := func() { env, err = r.Sandbox.Up(ctx, spec) }
+	if wait == nil {
+		up()
+	} else {
+		wait(up)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if r.State.Sandboxes == nil {
+		r.State.Sandboxes = map[string]gungnir.Env{}
+	}
+	r.State.Sandboxes[key] = env
+	if err := r.Log(gungnir.Event{Name: gungnir.EventSandboxUp, Note: fmt.Sprintf("%s: container %.12s", key, env.Container)}); err != nil {
+		return nil, err
+	}
+	if err := r.Save(); err != nil {
+		return nil, err
+	}
+	return gungnir.Bind(r.Sandbox, env), nil
+}
+
+// ReviewSandbox is the name a reviewer's sandbox on repo's leaf is recorded under (ReviewRunner).
+func ReviewSandbox(repo, reviewer string) string { return "review/" + repo + "/" + reviewer }
+
 // ScratchDir is the workspace of a scratch agent node: a folder of the run, beside the leaves and apart
 // from them (spec §3.3 rule 1).
 func (r *Run) ScratchDir(node string) string { return filepath.Join(r.Dir, "scratch", node) }

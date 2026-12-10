@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -69,13 +70,18 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 		}
 		text = strings.TrimRight(text+"\n\n"+note, "\n")
 	}
-	files, err := inputFiles(r, n)
+	var files *inputFolder
+	if rv != nil {
+		files, err = reviewerInputs(r, n, rv) // its own folder: the others' may be in use beside it
+	} else {
+		files, err = inputFiles(r, n)
+	}
 	if err != nil {
 		return "", err
 	}
 	defer func() {
 		if err != nil { // a prompt that could not be built leaves no input file behind
-			err = errors.Join(err, dropInputs(r, n))
+			err = errors.Join(err, dropPromptInputs(r, n, rv))
 		}
 	}()
 	for _, name := range inputs {
@@ -157,6 +163,7 @@ func workspaceNote() string {
 type inputFolder struct {
 	base, folder string
 	exclude      func() error // makes the folder one git ignores, before the first file; nil for a workspace
+	parent       string       // the folder that holds folder, made first: a reviewer's is in the repo's (reviewerInputs)
 }
 
 // inputFiles is the input folder of node n's sessions, emptied: in a scratch node's workspace, or in the repo it
@@ -175,6 +182,53 @@ func inputFiles(r *run.Run, n schema.Node) (*inputFolder, error) {
 	return f, dropInputs(r, n)
 }
 
+// reviewerInputs is the input folder of reviewer rv of loop n, emptied: <repoInputs>/<reviewer id>, so that the
+// reviewers of an attempt, which run side by side, never share or remove each other's files (change
+// reviewers-side-by-side).
+func reviewerInputs(r *run.Run, n schema.Node, rv *schema.Reviewer) (*inputFolder, error) {
+	if n.Scratch || !inputName.MatchString(rv.ID) {
+		return nil, fmt.Errorf("the reviewer %q of %s has no input folder of its own", rv.ID, n.ID)
+	}
+	repo := r.Setup.Repos[n.Repo]
+	f := &inputFolder{base: repo.Dir, folder: path.Join(repoInputs, rv.ID), parent: repoInputs}
+	if repo.GitDir != "" {
+		f.exclude = func() error { return git.Repo{GitDir: repo.GitDir, WorkTree: repo.Dir}.Exclude("/" + repoInputs + "/") }
+	}
+	return f, dropReviewerInputs(r, n, rv)
+}
+
+// dropReviewerInputs removes the input folder of reviewer rv of loop n, and nothing of the other reviewers', then the
+// repo's folder if it is empty. It removes within the repo, never through a link: a link in place of the repo's folder
+// is removed whole (dropInputs).
+func dropReviewerInputs(r *run.Run, n schema.Node, rv *schema.Reviewer) error {
+	root, err := os.OpenRoot(r.RepoDir(n.Repo))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if st, err := root.Lstat(repoInputs); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil || !st.IsDir() {
+		return dropInputs(r, n)
+	}
+	if err := root.RemoveAll(path.Join(repoInputs, rv.ID)); err != nil {
+		return err
+	}
+	// The repo's folder goes with the last reviewer's: one that still holds another's stays.
+	if err := root.Remove(repoInputs); err != nil && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
+		return err
+	}
+	return nil
+}
+
+// dropPromptInputs removes what promptFor wrote for a session of node n, or of its reviewer rv when rv is set.
+func dropPromptInputs(r *run.Run, n schema.Node, rv *schema.Reviewer) error {
+	if rv != nil {
+		return dropReviewerInputs(r, n, rv)
+	}
+	return dropInputs(r, n)
+}
+
 // dropInputs removes the input files of node n's sessions from the repo it works in, after a session and before
 // its checkpoint: nothing of them is ever committed (ruling R36). A link in their place is removed, not followed.
 func dropInputs(r *run.Run, n schema.Node) error {
@@ -191,15 +245,27 @@ func (f *inputFolder) write(name, body string) (string, error) {
 	return writeInputFile(f.base, f.folder, name, body)
 }
 
-// prepare makes the folder one git ignores, before the first thing written in it.
+// prepare makes the folder one git ignores, before the first thing written in it, and the folder that holds it, a
+// folder of the workspace's own and no link.
 func (f *inputFolder) prepare() error {
-	if f.exclude == nil {
+	if f.exclude != nil {
+		if err := f.exclude(); err != nil {
+			return err
+		}
+		f.exclude = nil
+	}
+	if f.parent == "" {
 		return nil
 	}
-	if err := f.exclude(); err != nil {
+	dir := filepath.Join(f.base, f.parent)
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	f.exclude = nil
+	if st, err := os.Lstat(dir); err != nil {
+		return err
+	} else if !st.IsDir() {
+		return fmt.Errorf("%s is %s, not a folder of the workspace's own", dir, st.Mode().Type())
+	}
 	return nil
 }
 

@@ -61,6 +61,8 @@ type limits struct{ files, bytes int64 }
 
 // A realm is a few hundred small files. One with more is not a realm but a folder that holds build
 // output, and hashing it would be slow and its hash would change with every build.
+// The same limits are copied in internal/library (MaxFiles, MaxBytes) and in gungnir's process package
+// (process.MaxLibraryFiles, process.MaxLibraryBytes); change the three together.
 var defaultLimits = limits{files: 5000, bytes: 64 << 20}
 
 // Hash returns a SHA-256 over every file of the realm but the contents of .git: each file's path, its
@@ -201,10 +203,12 @@ func Resolve(ref string, store *Store, kind string) (dir string, byName bool, er
 // path from the top with a trailing slash ("" at the top). The error is git's, for a folder outside any work
 // tree or in one git refuses.
 func workTreeOf(dir string) (gitDir, top, prefix string, err error) {
-	out, err := git.Run(context.Background(), dir, "rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix")
+	// Odin does not write the repo's config: the call runs with no transport allowed, as every read of it does.
+	b, err := git.ForeignOutput(context.Background(), dir, "rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix")
 	if err != nil {
 		return "", "", "", err
 	}
+	out := strings.TrimSpace(string(b))
 	lines := strings.Split(out, "\n")
 	if len(lines) < 2 || lines[0] == "" || lines[1] == "" {
 		return "", "", "", fmt.Errorf("git rev-parse gave %q, not a git dir and a work tree", out)

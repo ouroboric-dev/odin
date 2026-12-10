@@ -85,8 +85,9 @@ func checkScreenReaders(r *run.Run) error {
 // screensFor is what Review asks before it builds a prompt that declares screens: for a task with screens, the pictures
 // of the attempt's commit, checked whole, and the request that promptFor writes them from. A task with no screen has
 // none to give: its request is empty. A session whose adapter reads no images does not start, and neither does one
-// with a picture missing or changed.
-func screensFor(ctx context.Context, r *run.Run, n schema.Node, role string, attempt int) (request string, images []string, err error) {
+// with a picture missing or changed. folder is the session's input folder, where promptFor writes them: a reviewer's own
+// (reviewerInputs).
+func screensFor(ctx context.Context, r *run.Run, n schema.Node, role, folder string, attempt int) (request string, images []string, err error) {
 	plan, err := planCapture(r, n)
 	if plan == nil || err != nil {
 		return "", nil, err
@@ -110,7 +111,7 @@ func screensFor(ctx context.Context, r *run.Run, n schema.Node, role string, att
 		return "", nil, err
 	}
 	for _, name := range plan.names {
-		images = append(images, path.Join(repoInputs, schema.SourceScreens, name))
+		images = append(images, path.Join(folder, schema.SourceScreens, name))
 	}
 	return string(raw), images, nil
 }

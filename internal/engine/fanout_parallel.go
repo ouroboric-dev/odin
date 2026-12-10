@@ -15,8 +15,63 @@ import (
 // go, so the agents run together and Odin's own writes never do (released). A cap, a block or a failure found by one
 // session stops the next launch; the sessions that run finish, and their answers stand.
 
-// fanPool is the lock of the sessions of one fanout node that run together.
-type fanPool struct{ mu sync.Mutex }
+// fanPool is the lock of the sessions of one fanout node that run together, or of the reviewers of one loop
+// (reviewPool).
+type fanPool struct {
+	mu sync.Mutex
+	// turns, when set, shares among the sessions that run together the turns the caps still allow (reviewPool); a
+	// fanout's sessions take the turns as one session alone does.
+	turns *turnShare
+	// inputs are the input files Odin wrote for each reviewer of the round, by path relative to the leaf, with its
+	// reviewer: another reviewer's read-only check leaves them out (reviewPool).
+	inputs map[string]string
+}
+
+// turnShare is the turns that the sessions running together hold: each holds its turn bound until it ends, and a
+// session is given at most what the caps allow less what the others hold, so together they never pass a turn cap
+// (change reviewers-side-by-side). freed wakes a session that waits for turns when one ends.
+type turnShare struct {
+	held int64
+	// holders is the number of sessions that hold turns; round, that of the reviewers of the round that have not ended
+	// (loopSteps.SideBySide sets it, and each Review counts itself out when it returns).
+	holders, round int
+	freed          *sync.Cond
+}
+
+// part is the turns a session that starts now may take of left, the turns the caps allow: what the others do not hold,
+// shared evenly with the reviewers of the round that hold none yet, and at least one.
+func (s *turnShare) part(left int64) int64 {
+	free := left - s.held
+	return max(free/int64(max(s.round-s.holders, 1)), 1)
+}
+
+func (s *turnShare) hold(turns int) { s.held += int64(turns); s.holders++ }
+
+func (s *turnShare) free(turns int) {
+	s.held -= int64(turns)
+	s.holders--
+	s.freed.Broadcast()
+}
+
+// ended counts a reviewer of the round out.
+func (s *turnShare) ended() { s.round = max(s.round-1, 0) }
+
+// reviewPool is the lock of a loop's reviewers, which may run side by side (loopSteps.SideBySide): it shares the turns
+// and keeps the input files of each.
+func reviewPool() *fanPool {
+	p := &fanPool{inputs: map[string]string{}}
+	p.turns = &turnShare{freed: sync.NewCond(&p.mu)}
+	return p
+}
+
+// sharedTurns is the turn share of the sessions ctx runs among, or nil.
+func sharedTurns(ctx context.Context) *turnShare {
+	p, _ := ctx.Value(fanPoolKey{}).(*fanPool)
+	if p == nil {
+		return nil
+	}
+	return p.turns
+}
 
 type fanPoolKey struct{}
 

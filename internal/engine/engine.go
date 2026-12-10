@@ -575,11 +575,15 @@ func snapshot(ctx context.Context, r *run.Run, repo string) (string, error) {
 // readOnly refuses a read-only agent that changed the leaf: the tool flags and the adapter's settings
 // keep such a role to read and search tools, and this is the check that doesn't trust them. before is
 // what snapshot said before the session, since an ignored file an earlier check left is not the
-// reader's doing. A file that appeared, or went, is a hard stop at policy-violation.
-func readOnly(ctx context.Context, r *run.Run, repo, role, before string) error {
+// reader's doing. A file that appeared, or went, is a hard stop at policy-violation. others, when set, names the files
+// Odin wrote for the sessions that ran beside it (another reviewer's inputs): their lines are left out, and no other.
+func readOnly(ctx context.Context, r *run.Run, repo, role, before string, others func(path string) bool) error {
 	after, err := snapshot(ctx, r, repo)
 	if err != nil {
 		return err
+	}
+	if others != nil {
+		before, after = withoutPaths(before, others), withoutPaths(after, others)
 	}
 	if after == before {
 		return nil
@@ -595,6 +599,18 @@ func readOnly(ctx context.Context, r *run.Run, repo, role, before string) error 
 	return &hardStop{gate: gungnir.GatePolicyViolation, err: &leaf.PolicyError{Reason: "the read-only role " + role + " changed the leaf:\n" + strings.Join(changed, "\n")}}
 }
 
+// withoutPaths is a git status --porcelain listing without the lines whose path drop names.
+func withoutPaths(status string, drop func(path string) bool) string {
+	var keep []string
+	for _, line := range strings.Split(status, "\n") {
+		if len(line) > 3 && drop(line[3:]) {
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.Join(keep, "\n")
+}
+
 // checkReadOnly is what follows a session: for a read-only one, readOnly runs whatever the session
 // returned, since a session that failed may have changed the leaf too (review I1). A change, or an
 // error of the check, takes precedence over the session's error, which is returned otherwise.
@@ -602,7 +618,7 @@ func checkReadOnly(ctx context.Context, r *run.Run, sp sessionSpec, ev gungnir.E
 	if !sp.readOnly {
 		return sessionErr
 	}
-	if err := readOnly(context.WithoutCancel(ctx), r, sp.repo, sp.role, sp.before); err != nil {
+	if err := readOnly(context.WithoutCancel(ctx), r, sp.repo, sp.role, sp.before, sp.others); err != nil {
 		if sessionErr != nil { // the session's event is not returned for a failure: name the session that failed
 			ev = gungnir.Event{Node: sp.key, Attempt: r.State.Attempts[sp.key], Role: sp.role}
 		}

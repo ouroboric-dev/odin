@@ -7,7 +7,7 @@ require (
 	github.com/ouroboric-dev/gleipnir v0.0.0-20261210010044-378d13759627
 	github.com/ouroboric-dev/gungnir v0.0.0-20261210002457-94acc2a13174
 	github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2
-	github.com/ouroboric-dev/jormungandr v0.0.0-20261209220057-6d81fb6550e1
+	github.com/ouroboric-dev/jormungandr v0.0.0-20261210000309-87a076132c95
 	github.com/yuin/goldmark v1.7.4
 	go.yaml.in/yaml/v3 v3.0.5
 )

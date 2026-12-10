@@ -46,7 +46,9 @@ func (a *pictureAgent) Run(ctx context.Context, t gungnir.Task) (gungnir.Result,
 			s.images[img] = b
 		}
 	}
-	if es, err := os.ReadDir(filepath.Join(t.Workdir, ".ygg-inputs", "screens")); err == nil {
+	if len(t.Images) == 0 {
+		// no screens folder to list
+	} else if es, err := os.ReadDir(filepath.Join(t.Workdir, filepath.Dir(t.Images[0]))); err == nil { // the session's screens folder
 		for _, e := range es {
 			s.folder = append(s.folder, e.Name())
 		}
@@ -88,16 +90,25 @@ func screensRun(t *testing.T, review string) (*captureRun, *pictureAgent, []byte
 // reviewer starts; a link in its place is never followed.
 func TestPlantedCapturesNeverReachAReviewer(t *testing.T) {
 	t.Parallel()
-	seeing := "test -f .ygg-inputs/screens/home._.light.390.built.png && test -f .ygg-inputs/screens/viewer.expired.dark.1280.prototype.png"
+	// A reviewer's inputs are in a folder of its own (change reviewers-side-by-side); nothing left in the repo's
+	// input folder reaches it.
+	seeing := "test -f .ygg-inputs/spec/screens/home._.light.390.built.png && test -f .ygg-inputs/spec/screens/viewer.expired.dark.1280.prototype.png" +
+		" && test ! -e .ygg-inputs/screens"
 	c, agent, good := screensRun(t, act("web-spec", seeing, noFindings))
 	ctx := context.Background()
 	leaf := c.r.RepoDir("repos/web")
 	// What the implementer left: a picture, and a link that leads out of the leaf.
-	planted := filepath.Join(leaf, ".ygg-inputs", "screens")
+	planted := filepath.Join(leaf, ".ygg-inputs", "spec", "screens")
 	if err := os.MkdirAll(planted, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(planted, "stale.png"), good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(leaf, ".ygg-inputs", "screens"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leaf, ".ygg-inputs", "screens", "stale.png"), good, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "secret.png")
@@ -119,7 +130,7 @@ func TestPlantedCapturesNeverReachAReviewer(t *testing.T) {
 	names := captureNames()
 	var want []string
 	for _, n := range names {
-		want = append(want, ".ygg-inputs/screens/"+n)
+		want = append(want, ".ygg-inputs/spec/screens/"+n)
 	}
 	if !slices.Equal(s.task.Images, want) {
 		t.Errorf("the session attaches %v, want the 36 pictures in the order of the section", s.task.Images)
@@ -134,7 +145,7 @@ func TestPlantedCapturesNeverReachAReviewer(t *testing.T) {
 	if !slices.Equal(s.folder, wantFolder) {
 		t.Errorf("the session found %v in the screens folder, want exactly the 36 kept pictures", s.folder)
 	}
-	if !strings.Contains(s.task.Prompt, "## Input: screens") || !strings.Contains(s.task.Prompt, `"picture": ".ygg-inputs/screens/home._.light.390.built.png"`) ||
+	if !strings.Contains(s.task.Prompt, "## Input: screens") || !strings.Contains(s.task.Prompt, `"picture": ".ygg-inputs/spec/screens/home._.light.390.built.png"`) ||
 		!strings.Contains(s.task.Prompt, `"address": "/photo/1"`) || !strings.Contains(s.task.Prompt, `"state": "expired"`) {
 		t.Errorf("the prompt does not list the pictures with screen, state, address, mode, width and side:\n%s", s.task.Prompt)
 	}

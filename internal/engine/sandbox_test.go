@@ -51,7 +51,7 @@ func startSandboxedPack(t *testing.T, pack, nodes, script string, h run.Hooks) (
 		filepath.Join(realm, "p.md"):       "Do the work.\n",
 		filepath.Join(cfg, "script.yaml"):  script,
 		filepath.Join(cfg, "factory.yaml"): "mode: unattended\ngates: { design: auto }\nroles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n" +
-			"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n" +
+			"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n  journal: " + filepath.Join(cfg, "spend") + "\n" +
 			"sandbox:\n  engine: unix:///run/ygg-test.sock\n",
 	}
 	for p, body := range files {

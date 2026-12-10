@@ -34,6 +34,12 @@ type sessionSpec struct {
 	timeout   time.Duration
 	// images are the PNG files, relative to the leaf, that the session's first message carries, in order.
 	images []string
+	// reviewer, when set, is the loop's reviewer the session is: it runs in that reviewer's own sandbox on the leaf,
+	// read-only (run.ReviewRunner), not in the leaf's.
+	reviewer string
+	// others, when set, says whether a path of the leaf is a file Odin wrote for another session that runs beside this
+	// one (another reviewer's input): a read-only session's check leaves it out, and nothing else.
+	others func(path string) bool
 	// scratch, when set, is the workspace a scratch agent works in, in place of a leaf: the session runs
 	// there, in the scratch sandbox of key, and a try that failed starts again from reseed's fresh copy.
 	scratch string
@@ -99,8 +105,22 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		// day's last turns in between. The session then does not start, rather than run with no bound
 		// (review M3); the cap reaches the caller as it is, as a cap the meter found would.
 		left, hit := meter.RemainingTurns()
+		share := sharedTurns(ctx)
+		for hit == nil && share != nil && left-share.held < 1 {
+			// The sessions beside it hold every turn the caps allow: it waits, with the lock let go, until one ends.
+			share.freed.Wait()
+			left, hit = meter.RemainingTurns()
+		}
 		if hit != nil {
 			return stop(hit)
+		}
+		// The prompt names the turns this try is given, which only the try knows (withTurnBudget). Beside other
+		// sessions, it is its part of what they do not hold, and it holds it from here, before the lock is let go.
+		turns := turnsFor(sp.maxTurns, left)
+		if share != nil {
+			turns = turnsFor(sp.maxTurns, share.part(left))
+			share.hold(turns)
+			defer share.free(turns) // the lock is held again on every way out of the try
 		}
 		attempt, err := startSession(r, sp.key)
 		if err != nil {
@@ -114,18 +134,19 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		}
 		var runner gungnir.Runner
 		workdir := r.RepoDir(sp.repo)
-		if sp.scratch != "" {
+		switch {
+		case sp.scratch != "":
 			runner, err = r.ScratchRunner(ctx, sp.key)
 			workdir = sp.scratch
-		} else {
+		case sp.reviewer != "":
+			runner, err = r.ReviewRunner(ctx, sp.repo, sp.reviewer, func(up func()) { released(ctx, up) })
+		default:
 			runner, err = r.Runner(ctx, sp.repo)
 		}
 		if err != nil {
 			// A sandbox that won't start is not a failure of the agent, and is not retried here (spec §12).
 			return stop(sandboxStart(err))
 		}
-		// The prompt names the turns this try is given, which only the try knows (withTurnBudget).
-		turns := turnsFor(sp.maxTurns, left)
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
 			Model: role.Model, ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
 			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
@@ -232,7 +253,7 @@ func setAside(ctx context.Context, r *run.Run, sp sessionSpec) error {
 		return sp.reseed() // a workspace holds nothing worth keeping: a try starts from a fresh one
 	}
 	if sp.readOnly {
-		if err := readOnly(context.WithoutCancel(ctx), r, sp.repo, sp.role, sp.before); err != nil {
+		if err := readOnly(context.WithoutCancel(ctx), r, sp.repo, sp.role, sp.before, sp.others); err != nil {
 			return err
 		}
 	}
