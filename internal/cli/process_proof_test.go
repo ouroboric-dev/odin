@@ -573,3 +573,77 @@ func TestTheWatchPageShowsALibraryRun(t *testing.T) {
 		t.Errorf("ygg graph: exit %d, want the address %s#run=%s; printed:\n%s", code, address, id, printed)
 	}
 }
+
+// reviewerCaps lists the max_turns of the reviewers of the loop with the id, by reviewer id, anywhere in the graph.
+func reviewerCaps(nodes []schema.Node, loop string) (map[string]int, bool) {
+	for _, n := range nodes {
+		if n.ID == loop && len(n.Reviewers) > 0 {
+			caps := map[string]int{}
+			for _, rv := range n.Reviewers {
+				caps[rv.ID] = rv.MaxTurns
+			}
+			return caps, true
+		}
+		if caps, ok := reviewerCaps(n.Body, loop); ok {
+			return caps, true
+		}
+	}
+	return nil, false
+}
+
+// A step's turn cap is a parameter (change 2026-12-10-configurable-turns): the graph voluspa/software exposes
+// quality-turns, which `--set` or factory.yaml's params give to the reviewer quality of the task loop, and the
+// process record lists the cap with the layer that gave it.
+func TestAGraphParameterSetsAReviewersTurnCap(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	voluspa, jorm := copyBesideOdin(t, base, "voluspa"), copyBesideOdin(t, base, "jormungandr")
+	resolve := func(run map[string]string, factory map[string]any) *process.Resolved {
+		t.Helper()
+		res, err := process.Resolve(process.Request{Graph: "voluspa/software", Switches: jormungandr.Switches(), Run: run, Factory: factory,
+			Libraries: map[string]process.Library{
+				"voluspa":     {Name: "voluspa", FS: os.DirFS(voluspa), Local: true},
+				"jormungandr": {Name: "jormungandr", FS: os.DirFS(jorm), Local: true},
+			}})
+		if err != nil {
+			t.Fatalf("Resolve(voluspa/software, run %v, factory %v) = %v", run, factory, err)
+		}
+		return res
+	}
+	const path = "tasks.implement.quality.turns"
+	for _, c := range []struct {
+		name    string
+		run     map[string]string
+		factory map[string]any
+		quality int
+		layer   string
+	}{
+		{"defaults", nil, nil, 30, "graph"},
+		{"--set", map[string]string{"quality-turns": "50"}, nil, 50, "run"},
+		{"factory.yaml params", nil, map[string]any{"quality-turns": 50}, 50, "factory"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := resolve(c.run, c.factory)
+			caps, ok := reviewerCaps(res.Flat.Nodes, "implement")
+			if !ok {
+				t.Fatal("the flat graph has no loop implement with reviewers")
+			}
+			want := map[string]int{"spec-compliance": 30, "simplicity": 30, "quality": c.quality}
+			if !reflect.DeepEqual(caps, want) {
+				t.Errorf("the reviewers' max_turns = %v, want %v", caps, want)
+			}
+			var found *schema.ProcessParam
+			for i := range res.Record.Params {
+				if res.Record.Params[i].Path == path {
+					found = &res.Record.Params[i]
+				}
+			}
+			if found == nil {
+				t.Fatalf("the process record lists no %s: %v", path, res.Record.Params)
+			}
+			if fmt.Sprint(found.Value) != fmt.Sprint(c.quality) || found.Layer != c.layer {
+				t.Errorf("%s = %v from layer %s, want %d from %s", path, found.Value, found.Layer, c.quality, c.layer)
+			}
+		})
+	}
+}
