@@ -77,7 +77,12 @@ func Output(ctx context.Context, dir string, args ...string) ([]byte, error) {
 // OutputEnv is Output with extra added to git's environment after Odin's own, so a later value wins. A caller
 // that must tighten git, such as a reader of a repo it does not trust, uses it; the defaults of Output do not change.
 func OutputEnv(ctx context.Context, dir string, extra []string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append(append([]string{}, safe...), args...)...)
+	return output(ctx, dir, nil, extra, args...)
+}
+
+// output runs git with safe, then pre, then args. An error names args only: pre is Odin's own settings.
+func output(ctx context.Context, dir string, pre, extra []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", slices.Concat(safe, pre, args)...)
 	cmd.Dir = dir
 	cmd.Env = append(env(), extra...)
 	var out, errOut bytes.Buffer
@@ -152,10 +157,15 @@ func (r Repo) Pipe(ctx context.Context, read func(io.Reader) error, args ...stri
 
 // PipeIn is Pipe with stdin given to git as its standard input, for commands such as cat-file --batch.
 func (r Repo) PipeIn(ctx context.Context, stdin io.Reader, read func(io.Reader) error, args ...string) error {
+	return r.pipe(ctx, nil, stdin, read, args...)
+}
+
+// pipe is PipeIn with pre after safe, before the git dir and args.
+func (r Repo) pipe(ctx context.Context, pre []string, stdin io.Reader, read func(io.Reader) error, args ...string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	full := append(append([]string{}, safe...), "--git-dir="+r.GitDir, "--work-tree="+r.WorkTree)
-	cmd := exec.CommandContext(ctx, "git", append(full, args...)...)
+	full := slices.Concat(safe, pre, []string{"--git-dir=" + r.GitDir, "--work-tree=" + r.WorkTree}, args)
+	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = r.WorkTree
 	cmd.Env = append(env(), r.Env...)
 	cmd.Stdin = stdin
