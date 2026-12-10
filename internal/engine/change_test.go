@@ -183,7 +183,7 @@ func TestACappedChangeSkipsWhatDoesNotFitAndKeepsLaterFiles(t *testing.T) {
 	r := oneReview(t, strings.Join([]string{write("build.txt", "done"), bigFile("a.big", 90), bigFile("b.big", 90), bigFile("c.big", 90), bigFile("d.big", 250), write("z.txt", "small")}, ", "))
 	finish(t, r)
 	// A change this large is over the bound of an input in a prompt: the reviewer reads it from its file.
-	if p := changeSection(t, promptOf(t, r, "build-spec-1")); !strings.Contains(p, "Your input change is in .ygg-inputs/change.md: read it whole.") {
+	if p := changeSection(t, promptOf(t, r, "build-spec-1")); !strings.Contains(p, "Your input change is in .ygg-inputs/spec/change.md: read it whole.") {
 		t.Errorf("the prompt does not name the change's file:\n%.600s", p)
 	}
 	i := slices.IndexFunc(r.Nodes(), func(n schema.Node) bool { return n.ID == "build" })

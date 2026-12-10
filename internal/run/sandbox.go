@@ -86,8 +86,9 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 // end another session in the same one. The sandbox mounts the leaf read-only, starts on the factory layer with no
 // stack and no service, and opens only the model APIs of the run's roles, as a scratch sandbox does. It returns nil
 // when the run has no sandbox, or repo is an umbrella, as Runner does. It is recorded under review/<repo>/<reviewer>,
-// so that Advance, a resume and doctor stop it like a leaf's.
-func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string) (gungnir.Runner, error) {
+// so that Advance, a resume and doctor stop it like a leaf's. wait, when set, runs the sandbox's start: the engine lets
+// go of the lock of the reviewers that run side by side there, so their sandboxes start together.
+func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func(func())) (gungnir.Runner, error) {
 	if r.Sandbox == nil || !r.Setup.isLeaf(repo) {
 		return nil, nil
 	}
@@ -100,8 +101,15 @@ func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string) (gungnir.
 		return nil, err
 	}
 	parent, leaf := nodes[len(nodes)-2], nodes[len(nodes)-1]
-	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
-		ReadOnly: true, Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models})
+	spec := gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
+		ReadOnly: true, Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models}
+	var env gungnir.Env
+	up := func() { env, err = r.Sandbox.Up(ctx, spec) }
+	if wait == nil {
+		up()
+	} else {
+		wait(up)
+	}
 	if err != nil {
 		return nil, err
 	}

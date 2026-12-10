@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -93,9 +95,48 @@ type loopSteps struct {
 	r   *run.Run
 	n   schema.Node
 	rec *run.LoopRecord
+	// pool is the lock of the reviewers, which may run side by side (SideBySide): it guards what their sessions share,
+	// run.json, the ledger, the usage, the attempts and the input files, and is let go only while an agent works, a
+	// retry waits or a sandbox starts. It shares the turns among them and keeps the input files of each.
+	pool *fanPool
 }
 
-var _ jormungandr.Steps = (*loopSteps)(nil)
+var (
+	_ jormungandr.Steps      = (*loopSteps)(nil)
+	_ jormungandr.SideBySide = (*loopSteps)(nil)
+)
+
+// SideBySide says whether the reviewers of a round may run at the same time (change reviewers-side-by-side): only
+// while every cap that is set is under nearCap used, the line of the budget warning. Past it they run one after
+// another, and a cap is passed by one session at most, as before; below it the round's sessions together may pass a
+// dollar or token cap by what they spend beyond what was left. A round starts with the repo's input folder emptied,
+// and so does a reviewer asked on its own (Review).
+func (l *loopSteps) SideBySide(_ int, reviewers []string) bool {
+	p := l.reviewers()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.inputs)
+	m := l.r.Meter()
+	if m.Check() != nil || len(m.Near(nearCap)) > 0 {
+		return false
+	}
+	// Nothing left in the repo's input folder reaches a reviewer: it is emptied before any of them starts. A folder
+	// that can't be is left to each reviewer asked on its own, whose Review fails on it.
+	if dropInputs(l.r, l.n) != nil {
+		return false
+	}
+	p.turns.round = len(reviewers)
+	return true
+}
+
+// reviewers is the reviewers' lock, made the first time it is needed. Jormungandr asks SideBySide before it starts
+// any reviewer beside another, so it is never made by two at once.
+func (l *loopSteps) reviewers() *fanPool {
+	if l.pool == nil {
+		l.pool = reviewPool()
+	}
+	return l.pool
+}
 
 // Implement runs one implementer session with the findings that are open, and commits what it did. It
 // returns the implementer's answer, a ygg.implement/v1 document that came through the output channel
@@ -334,8 +375,22 @@ func unanswered(res checks.Result) string {
 // The reviewer is told what it reported before and how the checks of this attempt ended, all of which passed:
 // reviewers run only then, and then every one of them does, whatever a reviewer before it found (spec §9.5).
 // Whatever it changed in the leaf, an ignored file too, is a hard stop at policy-violation.
+//
+// Reviewers of one attempt may run side by side: each holds the loop's lock (pool) for all it does but the wait for
+// its agent, its inputs are in a folder of its own, and its read-only check leaves out the files Odin wrote for the
+// others.
 func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, open []gungnir.Finding, _ []string) (schema.Review, error) {
-	r, n := l.r, l.n
+	r, n, p := l.r, l.n, l.reviewers()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.turns.round == 0 { // asked on its own: no other reviewer's files are in the leaf, and nothing left reaches it
+		clear(p.inputs)
+		if err := dropInputs(r, n); err != nil {
+			return schema.Review{}, err
+		}
+	}
+	defer p.turns.ended()
+	ctx = context.WithValue(ctx, fanPoolKey{}, p)
 	var rv schema.Reviewer
 	for _, c := range n.Reviewers {
 		if c.ID == reviewer {
@@ -361,7 +416,7 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 	var images []string
 	if slices.Contains(sessionInputs(n, &rv), schema.SourceScreens) {
 		// The pictures of this attempt's commit, whole, or no review: the section writes them and the session attaches them.
-		if extra[schema.SourceScreens], images, err = screensFor(ctx, r, n, rv.Role, attempt); err != nil {
+		if extra[schema.SourceScreens], images, err = screensFor(ctx, r, n, rv.Role, path.Join(repoInputs, rv.ID), attempt); err != nil {
 			return schema.Review{}, err
 		}
 	}
@@ -373,16 +428,20 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 	if err != nil {
 		return schema.Review{}, err
 	}
-	defer dropInputs(r, n) // on every way out, a snapshot that fails too
+	defer dropReviewerInputs(r, n, &rv) // on every way out, a snapshot that fails too
+	if err := keepInputs(r, n, rv.ID, p.inputs); err != nil {
+		return schema.Review{}, err
+	}
 	before, err := snapshot(ctx, r, n.Repo)
 	if err != nil {
 		return schema.Review{}, err
 	}
-	sp := sessionSpec{key: n.SessionKey(rv), role: rv.Role, repo: n.Repo, reviewer: rv.ID, text: text, output: schema.ContractReview, readOnly: true, before: before,
-		maxTurns: rv.MaxTurns, maxTokens: rv.MaxTokens, timeout: time.Duration(rv.Timeout), images: images}
+	others := func(file string) bool { who, ok := p.inputs[file]; return ok && who != rv.ID }
+	sp := sessionSpec{key: n.SessionKey(rv), role: rv.Role, repo: n.Repo, reviewer: rv.ID, others: others, text: text, output: schema.ContractReview,
+		readOnly: true, before: before, maxTurns: rv.MaxTurns, maxTokens: rv.MaxTokens, timeout: time.Duration(rv.Timeout), images: images}
 	report, res, ev, err := sessionWithOutput[schema.Review](ctx, r, sp)
 	err = checkReadOnly(ctx, r, sp, ev, err)
-	if derr := dropInputs(r, n); derr != nil && err == nil {
+	if derr := dropReviewerInputs(r, n, &rv); derr != nil && err == nil {
 		err = derr
 	}
 	if err != nil {
@@ -393,6 +452,25 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 		return schema.Review{}, err
 	}
 	return report, nil
+}
+
+// keepInputs records in inputs, as written for reviewer id, each file in its input folder, by its path relative to the
+// leaf: what promptFor just wrote, before its session starts. Links are listed, never followed.
+func keepInputs(r *run.Run, n schema.Node, id string, inputs map[string]string) error {
+	root := r.RepoDir(n.Repo)
+	dir := filepath.Join(root, repoInputs, id)
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		inputs[filepath.ToSlash(rel)] = id
+		return err
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // a reviewer given nothing in files
+	}
+	return err
 }
 
 // dropLoopReasons drops what a person gave loop n: its implementer's rejection and each reviewer's, and the ruling
