@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir/process"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -261,6 +262,12 @@ func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
 	}
 
 	lp, pp := promptsOf(t, legacyDir, legacyID), promptsOf(t, partsDir, partsID)
+	flat, err := schema.LoadGraph(filepath.Join(st.GraphDir, "graph.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairs := map[string]string{}
+	promptPairs(t, r.graph.Nodes, flat.Nodes, pairs)
 	if l, p := slices.Sorted(maps.Keys(lp)), slices.Sorted(maps.Keys(pp)); !slices.Equal(l, p) {
 		t.Errorf("the sessions differ:\n legacy %q\n parts  %q", l, p)
 	}
@@ -271,7 +278,7 @@ func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
 		}
 		l, p := withoutRecord(ownValues(want, legacyID)), withoutRecord(ownValues(got, partsID))
 		if l.record != nil || p.record != nil {
-			sameRecordInput(t, name, l.record, p.record)
+			sameRecordInput(t, name, l.record, p.record, pairs)
 		}
 		if p.rest != l.rest {
 			t.Errorf("the prompt of %s differs from the legacy run's:\n%s", name, firstDiff(l.rest, p.rest))
@@ -307,12 +314,42 @@ func withoutRecord(prompt string) promptParts {
 	return out
 }
 
+// promptPairs pairs, node by node and reviewer by reviewer, each prompt of the legacy graph with the prompt of the
+// same node in the process pack's graph, into pairs: legacy prompts/X.md with parts/<library>/<level>/<part>/<file>.
+// A legacy prompt that two nodes use must pair with one prompt of the process pack.
+func promptPairs(t *testing.T, legacy, flat []schema.Node, pairs map[string]string) {
+	t.Helper()
+	pair := func(where, l, f string) {
+		if (l == "") != (f == "") || (pairs[l] != "" && pairs[l] != f) {
+			t.Errorf("%s: the legacy prompt %q pairs with %q and %q", where, l, pairs[l], f)
+		}
+		if l != "" {
+			pairs[l] = f
+		}
+	}
+	if len(legacy) != len(flat) {
+		t.Fatalf("the process pack's graph has %d nodes in a scope, the legacy %d", len(flat), len(legacy))
+	}
+	for i, l := range legacy {
+		f := flat[i]
+		if l.ID != f.ID || len(l.Reviewers) != len(f.Reviewers) {
+			t.Fatalf("the process pack's graph has %s with %d reviewers where the legacy has %s with %d", f.ID, len(f.Reviewers), l.ID, len(l.Reviewers))
+		}
+		pair(l.ID, l.Prompt, f.Prompt)
+		for j, rv := range l.Reviewers {
+			pair(l.ID+" reviewer "+rv.ID, rv.Prompt, f.Reviewers[j].Prompt)
+		}
+		promptPairs(t, l.Body, f.Body, pairs)
+	}
+}
+
 // sameRecordInput compares the record each run gave its retrospective (spec §3.9). Each section is the same, but
 // what is the run's own or what the spec adds to a library run's record: the hash of factory.yaml, which names the
 // libraries; the times, which are the clock's; in setup, the hash of the graph pack, which is the process pack, and the
-// names of the graph's prompts, which are their paths in it, while their hashes, and so their bytes, are the same;
-// and the process the run of parts ran.
-func sameRecordInput(t *testing.T, session string, legacy, parts map[string]string) {
+// name of each of the graph's prompts, which is its path in that pack: each legacy prompts/X.md is paired through
+// pairs with the prompt of the same node in the process pack, and the two have the same hash (a realm's prompt,
+// <realm>:<path>, keeps its name and its hash); and the process the run of parts ran.
+func sameRecordInput(t *testing.T, session string, legacy, parts map[string]string, pairs map[string]string) {
 	t.Helper()
 	if _, ok := legacy["process"]; ok {
 		t.Errorf("%s: the legacy run's record names a process", session)
@@ -337,8 +374,8 @@ func sameRecordInput(t *testing.T, session string, legacy, parts map[string]stri
 				if key == "graph" && !slices.Equal(slices.Sorted(maps.Keys(lv)), slices.Sorted(maps.Keys(pv))) {
 					t.Errorf("%s: setup.graph names %v, want the legacy %v", session, slices.Sorted(maps.Keys(pv)), slices.Sorted(maps.Keys(lv)))
 				}
-				if key == "prompts" && !slices.Equal(hashes(lv), hashes(pv)) {
-					t.Errorf("%s: setup.prompts hold the hashes %v, want the legacy %v", session, hashes(pv), hashes(lv))
+				if key == "prompts" {
+					samePromptHashes(t, session, lv, pv, pairs)
 				}
 				delete(l, key)
 				delete(p, key)
@@ -366,14 +403,30 @@ func fenced(section string) string {
 	return body
 }
 
-// hashes lists a map's values, sorted.
-func hashes(m map[string]any) []string {
-	var out []string
-	for _, v := range m {
-		out = append(out, fmt.Sprint(v))
+// samePromptHashes compares setup.prompts of the two records: a realm's prompt (<realm>:<path>) by its name and hash,
+// and each prompt of the legacy graph with the one pairs gives it in the process pack, by hash. The run from parts
+// holds no other prompt.
+func samePromptHashes(t *testing.T, session string, legacy, parts map[string]any, pairs map[string]string) {
+	t.Helper()
+	seen := map[string]bool{}
+	for key, hash := range legacy {
+		want := key
+		if !strings.Contains(key, ":") {
+			if want = pairs[key]; want == "" {
+				t.Errorf("%s: setup.prompts names %s, which no node of the legacy graph names", session, key)
+				continue
+			}
+		}
+		seen[want] = true
+		if got, ok := parts[want]; !ok || got != hash {
+			t.Errorf("%s: setup.prompts: %s is %v in the run from parts, want the hash %v of the legacy %s", session, want, got, hash, key)
+		}
 	}
-	slices.Sort(out)
-	return out
+	for key := range parts {
+		if !seen[key] {
+			t.Errorf("%s: setup.prompts of the run from parts names %s, which pairs with no legacy prompt", session, key)
+		}
+	}
 }
 
 // reviewerSessions reports whether a ledger name is the session of a reviewer of one of the graph's loops:
@@ -469,9 +522,10 @@ func TestTheWatchPageShowsALibraryRun(t *testing.T) {
 	dir, id, _ := r.build(t, config, "voluspa/software")
 
 	address, stop := graphServing(t, "graph", "--config", config, "--project", dir, "--run", id)
+	client := &http.Client{Timeout: 30 * time.Second}
 	get := func(path string) []byte {
 		t.Helper()
-		res, err := http.Get(address + path)
+		res, err := client.Get(address + path)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
