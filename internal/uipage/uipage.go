@@ -52,7 +52,7 @@ var cssProperty = regexp.MustCompile(`(--[a-z0-9-]+)\s*:`)
 // schema.CheckShell): the classes its stylesheet styles, the steps data-gap takes, which are the stylesheet's too, and
 // the button variant the company chose. screens are the ids a link may go to.
 func contextOf(in *design.Input, screens []string) schema.PrototypeContext {
-	return schema.PrototypeContext{Classes: in.Classes(), Screens: screens, GapSteps: in.GapSteps(), PrimaryButton: in.PrimaryButton()}
+	return schema.PrototypeContext{Classes: in.Classes(), Screens: screens, GapSteps: in.GapSteps(), PrimaryButton: in.PrimaryButton(), Icons: in.Icons()}
 }
 
 // Check refuses a UI design that leaves the design system of in: a recipe that names a token in's tokens.css does not
@@ -222,9 +222,10 @@ func Pictures(in *design.Input) []string {
 }
 
 // page is the static page of a screen: Odin's head, and body, the main as read wrote it with its shell around it
-// (frame.around), with the logo of each mode. Odin puts no element of its own around the main.
-func page(title, body string) []byte {
-	body = modeLogos(body)
+// (frame.around), with the logo of each mode and the company's icons (drawIcons). Odin puts no element of its own
+// around the main.
+func page(title, body string, in *design.Input) []byte {
+	body = drawIcons(modeLogos(body), in)
 	return []byte(`<!doctype html>
 <html lang="en">
 <head>

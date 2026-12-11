@@ -99,9 +99,9 @@ func (rd reader) screen(s schema.Screen) ([]File, []string) {
 	if len(problems) > 0 {
 		return nil, problems
 	}
-	pages := []File{{s.ID + ".html", page(s.Name, f.around(s.ID, r.Body))}}
+	pages := []File{{s.ID + ".html", page(s.Name, f.around(s.ID, r.Body), rd.in)}}
 	for j, st := range s.States {
-		pages = append(pages, File{StatePage(s.ID, st.ID), page(s.Name, f.around(s.ID, states[j]))})
+		pages = append(pages, File{StatePage(s.ID, st.ID), page(s.Name, f.around(s.ID, states[j]), rd.in)})
 	}
 	return pages, nil
 }
