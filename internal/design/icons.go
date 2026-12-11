@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -87,6 +88,49 @@ func iconProblems(files map[string][]byte) []string {
 		}
 	}
 	return problems
+}
+
+// referenceIcon is how the reference page shows an icon of the company's set by name, as Asgard writes its Icons
+// section (brand tools spec §5.8) and the web realm's fidelity check reads it. Before the set, the page shows a drawn
+// star in each variant instead.
+var referenceIcon = regexp.MustCompile(`class="ds-icon" data-icon="([a-z0-9-]+)"`)
+
+// referenceIconProblems says where the reference page and tokens.json disagree on the icon set (B-399): a set the page
+// shows no icon of, or icons the page names with no set. Either way the reference is not the one Asgard writes for
+// this tokens.json, and every icon a product draws would differ from it.
+func referenceIconProblems(files map[string][]byte) []string {
+	raw, ok := files["tokens.json"]
+	page, hasPage := files["reference/playground.html"]
+	if !ok || !hasPage {
+		return nil
+	}
+	_, set, err := iconFolder(raw)
+	if err != nil {
+		return nil
+	}
+	var shown []string
+	for _, m := range referenceIcon.FindAllStringSubmatch(string(page), -1) {
+		if !slices.Contains(shown, m[1]) {
+			shown = append(shown, m[1])
+		}
+	}
+	switch {
+	case set && len(shown) == 0:
+		var tokens struct {
+			Icons struct {
+				Set string `json:"set"`
+			} `json:"icons"`
+		}
+		_ = json.Unmarshal(raw, &tokens)
+		return []string{fmt.Sprintf("reference/playground.html shows no icon by name, and tokens.json names an icon set (%s): "+
+			"the reference was written before the set was chosen at Asgard's step 6f; write it again (brand.sh reference), "+
+			"so that it shows the company's icons", tokens.Icons.Set)}
+	case !set && len(shown) > 0:
+		return []string{fmt.Sprintf("reference/playground.html shows icons by name (%s), and tokens.json names no icon set: "+
+			"a set is chosen at Asgard's step 6f, which writes tokens.json's icons and the icons/ folder; choose it, or "+
+			"write the reference again (brand.sh reference)", strings.Join(shown, ", "))}
+	}
+	return nil
 }
 
 // parseIcon reads an icon file: an svg with a viewBox, holding shapes only.

@@ -72,9 +72,9 @@ steps:
         output: |
           {"id": "home",
            "layout": "One column: the heading, the health line, the version line below it, and the button that asks again.",
-           "sections": [{"name": "Status", "content": "The health line, API: ok; below it the line API version: 0.1.0; a button that asks the API again."}],
+           "sections": [{"name": "Status", "content": "The health line, API: ok, after the check icon; below it the line API version: 0.1.0; a button that asks the API again."}],
            "base_components": ["button"], "product_components": [],
-           "prototype": "<main class=\"ds-page\"><section class=\"ds-stack\"><h1>Gallery</h1><p>API: ok</p><p>API version: 0.1.0</p><button class=\"ds-btn\" data-variant=\"outlined\" type=\"button\">Reload</button></section></main>"}
+           "prototype": "<main class=\"ds-page\"><section class=\"ds-stack\"><h1>Gallery</h1><p><svg data-icon=\"check\"></svg>API: ok</p><p>API version: 0.1.0</p><button class=\"ds-btn\" data-variant=\"outlined\" type=\"button\">Reload</button></section></main>"}
   plan:
     - result:
         status: ok
@@ -176,7 +176,8 @@ steps:
   version-t002-implement:
     # The home screen of the web template, in the screen model's three parts: the screen type gains the version, the
     # hook reads it from /api/version, and the view shows it below the health line, as the UI design's prototype of
-    # home does. Each file is written whole; the tests come first.
+    # home does; the health line starts with the company's check icon, drawn by the template's Icon. Each file is
+    # written whole; the tests come first.
     - actions:
         - write:
             path: src/screens/home/hook.test.tsx
@@ -338,6 +339,7 @@ steps:
             path: src/screens/home/view.tsx
             content: |
               import { Button } from "@/components/ui/button";
+              import { Icon } from "@/components/ui/icon";
               import type { HomeScreen } from "./screen";
 
               /** The words for each state a person can see. */
@@ -357,7 +359,9 @@ steps:
                   <main className="ds-page">
                     <section className="ds-stack">
                       <h1>Gallery</h1>
-                      <p className="text-small text-muted-foreground">API: {health(screen)}</p>
+                      <p className="text-small text-muted-foreground">
+                        <Icon name="check" /> API: {health(screen)}
+                      </p>
                       {screen.state === "ready" && screen.version !== null ? (
                         <p className="text-small text-muted-foreground">API version: {screen.version}</p>
                       ) : null}

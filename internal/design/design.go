@@ -129,6 +129,7 @@ func check(files map[string][]byte) []string {
 		}
 	}
 	problems = append(problems, iconProblems(files)...)
+	problems = append(problems, referenceIconProblems(files)...)
 	raw, ok := files["tokens.json"]
 	if !ok {
 		return problems
