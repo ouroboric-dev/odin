@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/scripted"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"go.yaml.in/yaml/v3"
 )
@@ -115,6 +117,60 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 		if want := "/home/OPERATOR/yggdrasil/" + name; cfg.Libraries[name].Dir != want {
 			t.Errorf("factory.example.yaml: the library %s is in %q, want %s", name, cfg.Libraries[name].Dir, want)
 		}
+	}
+}
+
+// The content smoke proves an icon end to end (B-399): its home screen's prototype names one icon of the company's
+// set, and the web task draws it with the template's Icon, in the line the prototype puts it in. The kit's default
+// design input (midgard-react's testdata/design-input, ygg-smoke-content.sh --design) holds that icon, and the
+// prototype passes the check Odin holds it to with that input; that part skips without midgard-react beside odin.
+func TestTheContentSmokeDrawsAnIconOfItsDesignInput(t *testing.T) {
+	t.Parallel()
+	sc := smokeContentScript(t)
+	var screen struct {
+		Prototype string `json:"prototype"`
+	}
+	if err := json.Unmarshal([]byte(mustSmokeContentOutput(t, sc, "ui-screen-home")), &screen); err != nil {
+		t.Fatal(err)
+	}
+	var named []string
+	for _, m := range regexp.MustCompile(`<svg data-icon="([a-z0-9-]+)"></svg>`).FindAllStringSubmatch(screen.Prototype, -1) {
+		named = append(named, m[1])
+	}
+	if !slices.Equal(named, []string{"check"}) {
+		t.Fatalf("the home screen's prototype names the icons %v, want check on the health line", named)
+	}
+	if !strings.Contains(screen.Prototype, `<p><svg data-icon="check"></svg>API: ok</p>`) {
+		t.Errorf("the prototype does not put the check icon before API: ok: %s", screen.Prototype)
+	}
+	var view string
+	for _, st := range sc.Steps["version-t002-implement"] {
+		for _, a := range st.Actions {
+			if a.Write != nil && a.Write.Path == "src/screens/home/view.tsx" {
+				view = a.Write.Content
+			}
+		}
+	}
+	for _, want := range []string{`import { Icon } from "@/components/ui/icon";`, `<Icon name="check" /> API: {health(screen)}`} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the web task's src/screens/home/view.tsx does not hold %s", want)
+		}
+	}
+
+	dir := filepath.Join("..", "..", "..", "midgard-react", "testdata", "design-input")
+	if _, err := os.Stat(dir); err != nil {
+		t.Skipf("midgard-react is not beside odin: %v", err)
+	}
+	in, err := design.Load(dir)
+	if err != nil {
+		t.Fatalf("the kit's default design input: %v", err)
+	}
+	if !slices.Contains(in.Icons(), "check") {
+		t.Errorf("the kit's default design input has the icons %v, and no check", in.Icons())
+	}
+	ctx := schema.PrototypeContext{Classes: in.Classes(), Screens: []string{"home"}, GapSteps: in.GapSteps(), PrimaryButton: in.PrimaryButton(), Icons: in.Icons()}
+	if r := schema.CheckPrototype(screen.Prototype, ctx); len(r.Problems) != 0 {
+		t.Errorf("the home screen's prototype, with the kit's default design input: %v", r.Problems)
 	}
 }
 

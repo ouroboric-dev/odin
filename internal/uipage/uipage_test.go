@@ -671,6 +671,8 @@ func TestThePageDrawsTheCompanysIconWhereThePrototypeNamesIt(t *testing.T) {
 	for _, name := range schema.IconNames() {
 		os.WriteFile(filepath.Join(dir, "icons", name+".svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path d="M382-240 154-468"/></svg>`), 0o644)
 	}
+	// The reference page shows the set's icons by name, as Asgard writes it once the set is chosen (B-399).
+	os.WriteFile(filepath.Join(dir, "reference", "playground.html"), []byte(`<span class="ds-icon" data-icon="check" aria-hidden="true"></span>`+"\n"), 0o644)
 	in, err := design.Load(dir)
 	if err != nil {
 		t.Fatal(err)
