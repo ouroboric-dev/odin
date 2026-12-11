@@ -2,7 +2,8 @@
 // building after its base moves underneath it, so a run's branch lands on a leaf's main only
 // through these steps: lock the target, merge the current base into the branch, re-run the
 // checks on the result, and move main to the checked commit only if the branch head is still that
-// commit and main is still the base that was merged.
+// commit and main is still the base that was merged. A gate may skip the checks on a head whose checks
+// already passed on that base (change checks-run-once); the rest of the gate stays.
 package merge
 
 import (
@@ -20,6 +21,10 @@ type Spec struct {
 	Base   string                          // the branch it lands on, such as main
 	Lock   string                          // the target's lock file, in <L1>/.factory/locks/
 	Check  func(ctx context.Context) error // runs the checks on the commit the leaf has checked out
+	// Kept, when set, is asked after the merge and before the checks, and only when the merge made no new commit: may
+	// the checks be skipped on head, the branch's head, merged with base? True means they passed on that commit
+	// with that base, and the gate runs none (change checks-run-once). The gate still lands only head, on base.
+	Kept func(ctx context.Context, head, base string) bool
 }
 
 // Result is what landed.
@@ -27,6 +32,7 @@ type Result struct {
 	Base    string // the base that was merged into the branch
 	Checked string // the commit the checks passed on
 	Merged  string // the commit Base now points at: Checked
+	Kept    bool   // the checks did not run again: Spec.Kept said they passed on Checked
 }
 
 // Why the gate refused.
@@ -61,6 +67,10 @@ func Land(ctx context.Context, s Spec) (Result, error) {
 	if _, err := l.Git(ctx, "switch", "-q", s.Branch); err != nil {
 		return res, err
 	}
+	before, err := l.Head(ctx)
+	if err != nil {
+		return res, err
+	}
 	msg := fmt.Sprintf("Merge %s into %s", s.Base, s.Branch)
 	if _, err := l.Git(ctx, "merge", "-q", "--no-edit", "-m", msg, res.Base); err != nil {
 		if _, abortErr := l.Git(ctx, "merge", "--abort"); abortErr != nil {
@@ -71,8 +81,12 @@ func Land(ctx context.Context, s Spec) (Result, error) {
 	if res.Checked, err = l.Head(ctx); err != nil {
 		return res, err
 	}
-	if err := s.Check(ctx); err != nil {
-		return res, &Refused{Why: WhyChecks, Err: err}
+	// A merge that made a new commit lands a commit no check has judged yet: only an unchanged head can be kept.
+	res.Kept = s.Kept != nil && res.Checked == before && s.Kept(ctx, res.Checked, res.Base)
+	if !res.Kept {
+		if err := s.Check(ctx); err != nil {
+			return res, &Refused{Why: WhyChecks, Err: err}
+		}
 	}
 	head, err := l.Rev(ctx, s.Branch)
 	if err != nil {

@@ -424,7 +424,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `LeafRecord.Checked` in `run.json`: the check, the commit, the leaf's `main`, the realm's hash, the run's design
   hash, the commit the project records for the consumed contract, the loop node, its attempt and the end time. Only
   the records of the leaf's last checked commit stay; a check that fails, or whose service did not answer, loses its
-  record. `LeafRecord.Landed` is for the commit land checked and landed. Nothing reads them yet.
+  record. A land whose `merge` node says `recheck: changed` (CO-T02) reads them: when the merge made no new commit
+  and a record of every check of its list matches the head, the leaf's `main`, the realm's hash, the design hash and
+  the consumed contract's commit, less than 24 hours old, it runs no check (`merge.Spec.Kept`). Any doubt runs every
+  check, and the pin on the checked commit and the `update-ref` on the old `main` stay. Its `node_finished` note
+  names the commit, the loop and the attempt. Every land sets `LeafRecord.Landed` to the commit it landed.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in
