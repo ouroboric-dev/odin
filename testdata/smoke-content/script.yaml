@@ -49,8 +49,6 @@ steps:
                                  "repos/web": {"realm": "midgard-react", "realm_version": "0.1.0", "description": "The gallery's web app.", "consumes": ["repos/api"]}}}}
   conformance:
     - result: { status: ok, summary: the spec stays inside the design, usage: { in: 500, out: 50, turns: 1 }, output: '{"deviation": false}' }
-  # The outline's one flow, from home to home, is there because Odin refuses its own join of an outline with no flow:
-  # the joined ygg.ui/v1 lacks the field flows, which the contract requires.
   ui-outline:
     - result:
         status: ok
@@ -63,7 +61,7 @@ steps:
            "screens": [{"id": "home", "name": "Home", "address": "/", "purpose": "Shows whether the API is up and which version it is.",
                         "first_read": "Whether the API is up.", "primary_action": "Ask the API again", "density": "balanced",
                         "shell": "", "components": []}],
-           "flows": [{"from": "home", "to": "home", "action": "Press Reload."}], "components": []}
+           "flows": [], "components": []}
   ui-recipes:
     - result: { status: ok, summary: no component of its own, usage: { in: 500, out: 50, turns: 1 }, output: '{"components": []}' }
   ui-screen-home:

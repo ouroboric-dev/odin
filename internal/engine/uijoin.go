@@ -51,7 +51,8 @@ func (e *joinError) screens() []string {
 // outline, then runs the checks of a one-session design on the whole.
 //
 // A flow of the outline that starts or ends at #existing-<id> is a screen the project already has; ygg.ui/v1 holds
-// flows between its own screens only, so the join leaves such a flow out and says so in notes.
+// flows between its own screens only, so the join leaves such a flow out and says so in notes. The design always
+// holds its flows, an empty list when none is left.
 func joinUI(o schema.UIOutline, rc schema.UIRecipes, parts []schema.UIScreen, in *design.Input) (schema.UI, error) {
 	var problems []joinProblem
 	whole := func(format string, args ...any) {
@@ -127,6 +128,7 @@ func joinUI(o schema.UIOutline, rc schema.UIRecipes, parts []schema.UIScreen, in
 		u.Screens = append(u.Screens, screens[i])
 		u.Notes = append(u.Notes, byID[s.ID].Notes...)
 	}
+	u.Flows = []schema.Flow{} // ygg.ui/v1 requires the field: a design with no flow of its own holds an empty list
 	for _, f := range o.Flows {
 		if strings.HasPrefix(f.From, schema.ExistingPrefix) || strings.HasPrefix(f.To, schema.ExistingPrefix) {
 			u.Notes = append(u.Notes, fmt.Sprintf("The flow from %s to %s (%s) is left out: it reaches a screen the project already has.", f.From, f.To, f.Action))

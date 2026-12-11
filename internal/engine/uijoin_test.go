@@ -337,3 +337,33 @@ func TestTheStructureCheckOfAScreenSaysWhatTheJoinSays(t *testing.T) {
 		t.Errorf("the viewer is refused for the recipes: %v", refused)
 	}
 }
+
+// A joined design always holds its flows, which ygg.ui/v1 requires: an empty list when the outline has none, or only
+// flows to screens the project already has, as a one-screen product's outline does.
+func TestADesignWithNoFlowOfItsOwnJoinsToAValidDocument(t *testing.T) {
+	t.Parallel()
+	for name, flows := range map[string][]schema.Flow{
+		"no flow":                     {},
+		"only flows to existing ones": {{From: "home", To: "#existing-account", Action: "Open the account."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			outline, recipes, parts := joinParts()
+			outline.Flows = flows
+			u, err := joinUI(outline, recipes, parts, joinInput(t))
+			if err != nil {
+				t.Fatalf("joinUI() = %v", err)
+			}
+			raw, err := json.Marshal(u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := schema.Decode[schema.UI](schema.ContractUI, raw); err != nil {
+				t.Errorf("the joined design is not a valid ygg.ui/v1: %v", err)
+			}
+			if !strings.Contains(string(raw), `"flows":[]`) {
+				t.Errorf("the joined design holds no empty list of flows: %s", raw)
+			}
+		})
+	}
+}

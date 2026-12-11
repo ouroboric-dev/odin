@@ -30,18 +30,18 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 	sc := smokeContentScript(t)
 	// The sessions the software graph runs for the script's plan and UI outline, each with its contract: every one
 	// has a scripted answer, and the script answers for no other.
-	plan, err := schema.Decode[schema.Plan](schema.ContractPlan, []byte(smokeContentOutput(t, sc, "plan")))
+	plan, err := schema.Decode[schema.Plan](schema.ContractPlan, []byte(mustSmokeContentOutput(t, sc, "plan")))
 	if err != nil {
 		t.Fatalf("the plan: %v", err)
 	}
-	outline, err := schema.Decode[schema.UIOutline](schema.ContractUIOutline, []byte(smokeContentOutput(t, sc, "ui-outline")))
+	outline, err := schema.Decode[schema.UIOutline](schema.ContractUIOutline, []byte(mustSmokeContentOutput(t, sc, "ui-outline")))
 	if err != nil {
 		t.Fatalf("the UI outline: %v", err)
 	}
 	checkSmokeContentAnswers(t, sc, smokeContentSessions(plan, outline))
 	// The spec's leaves pin the runtime realm the real helheim-go needs, and the realms at the versions their packs
 	// have; the plan is ready for those leaves, and each task has its text and its contract.
-	spec, err := schema.Decode[schema.Spec](schema.ContractSpec, []byte(smokeContentOutput(t, sc, "spec")))
+	spec, err := schema.Decode[schema.Spec](schema.ContractSpec, []byte(mustSmokeContentOutput(t, sc, "spec")))
 	if err != nil {
 		t.Fatalf("the spec: %v", err)
 	}
@@ -119,11 +119,13 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 }
 
 // The content smoke answers every session the software graph of Voluspa runs for it, and no other, so that a graph
-// that gains a stage, a role or a reviewer fails here and not in the founder's smoke run. The sessions are derived
-// from the graph beside odin: every agent node outside the task loop by its id, a node with when: ui-realm only when
-// the script's spec names a leaf of a UI realm; the fanout's node once for each screen of the script's outline
-// (<node>-<screen>); and for each task of the script's plan its loop (<task>-<loop>) and each reviewer of the loop
-// (<task>-<loop>-<reviewer>). A role that declares the input screens needs a script that reads images. The hand list
+// that gains an agent node, a stage or a reviewer fails here and not in the founder's smoke run; a graph that gains a
+// role fails TestTheExampleConfigsGiveEveryRoleTheirGraphNames, which reads the same graph and example. The sessions
+// are derived from the graph beside odin: every agent node outside the task loop by its id, a node with when:
+// ui-realm only when the script's spec names a leaf of a UI realm; the fanout's node once for each screen of the
+// script's outline (<node>-<screen>); and for each task of the script's plan, by its slug as the engine keys it, its
+// loop (<task>-<loop>) and each reviewer of the loop (<task>-<loop>-<reviewer>). A role that declares the input
+// screens needs a script that reads images. The hand list
 // of TestTheContentSmokeFilesLoad, which runs without voluspa, must equal the derived set. The test skips without the
 // graph beside odin.
 func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
@@ -141,8 +143,8 @@ func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
 	checkSmokeContentAnswers(t, sc, sessions)
 
 	// The hand list cannot drift from the graph silently.
-	plan, perr := schema.Decode[schema.Plan](schema.ContractPlan, []byte(firstOutput(sc, "plan")))
-	outline, oerr := schema.Decode[schema.UIOutline](schema.ContractUIOutline, []byte(firstOutput(sc, "ui-outline")))
+	plan, perr := schema.Decode[schema.Plan](schema.ContractPlan, []byte(smokeContentOutput(sc, "plan")))
+	outline, oerr := schema.Decode[schema.UIOutline](schema.ContractUIOutline, []byte(smokeContentOutput(sc, "ui-outline")))
 	if perr == nil && oerr == nil {
 		if hand := smokeContentSessions(plan, outline); !maps.Equal(hand, sessions) {
 			t.Errorf("smokeContentSessions lists %v; the software graph runs %v", slices.Sorted(maps.Keys(hand)), slices.Sorted(maps.Keys(sessions)))
@@ -213,7 +215,7 @@ func smokeContentGraphSessions(t *testing.T, g *schema.Graph, sc scripted.Script
 				t.Errorf("script.yaml has no answer for %s, so the sessions of %s (%s-<screen>) are not known", n.Over, body.ID, body.ID)
 				continue
 			}
-			outline, err := schema.Decode[schema.UIOutline](schema.ContractUIOutline, []byte(firstOutput(sc, n.Over)))
+			outline, err := schema.Decode[schema.UIOutline](schema.ContractUIOutline, []byte(smokeContentOutput(sc, n.Over)))
 			if err != nil {
 				t.Errorf("the answer of %s, whose screens %s designs: %v", n.Over, body.ID, err)
 				continue
@@ -222,8 +224,9 @@ func smokeContentGraphSessions(t *testing.T, g *schema.Graph, sc scripted.Script
 				sessions[body.ID+"-"+s.ID] = schema.Contract(body.Output)
 			}
 		case schema.KindForeach:
-			for _, task := range smokeContentPlan(t, g, sc, n).Tasks {
-				prefix := strings.ToLower(task.ID) + "-"
+			// A task's nodes are keyed by its slug, as the engine expands them (plan.Expand).
+			for _, task := range schema.FeaturesFromPlan(smokeContentPlan(t, g, sc, n)) {
+				prefix := task.Slug() + "-"
 				for _, m := range n.Body {
 					switch m.Kind {
 					case schema.KindLoop:
@@ -255,7 +258,7 @@ func smokeContentNamesUIRealm(t *testing.T, sc scripted.Script, n schema.Node, o
 		t.Errorf("the node %s runs for a UI realm only, and none of its inputs is the spec", n.ID)
 		return false
 	}
-	spec, err := schema.Decode[schema.Spec](schema.ContractSpec, []byte(firstOutput(sc, n.Input[i])))
+	spec, err := schema.Decode[schema.Spec](schema.ContractSpec, []byte(smokeContentOutput(sc, n.Input[i])))
 	if err != nil {
 		t.Errorf("the answer of %s, which says whether %s runs: %v", n.Input[i], n.ID, err)
 		return false
@@ -282,7 +285,7 @@ func smokeContentPlan(t *testing.T, g *schema.Graph, sc scripted.Script, n schem
 		t.Fatalf("the foreach %s runs over %q, and the graph's tasks node is at %d: this test does not know its tasks", n.ID, n.Over, i)
 	}
 	from := g.Nodes[i].From
-	plan, err := schema.Decode[schema.Plan](schema.ContractPlan, []byte(firstOutput(sc, from)))
+	plan, err := schema.Decode[schema.Plan](schema.ContractPlan, []byte(smokeContentOutput(sc, from)))
 	if err != nil {
 		t.Fatalf("the answer of %s, whose tasks %s runs: %v", from, n.ID, err)
 	}
@@ -331,8 +334,8 @@ func smokeContentSessions(plan schema.Plan, outline schema.UIOutline) map[string
 	for _, s := range outline.Screens {
 		sessions["ui-screen-"+s.ID] = schema.ContractUIScreen
 	}
-	for _, task := range plan.Tasks {
-		key := strings.ToLower(task.ID) + "-implement"
+	for _, task := range schema.FeaturesFromPlan(plan) {
+		key := task.Slug() + "-implement"
 		sessions[key] = schema.ContractImplement
 		for _, rv := range []string{"spec-compliance", "simplicity", "quality"} {
 			sessions[key+"-"+rv] = schema.ContractReview
@@ -355,19 +358,20 @@ func smokeContentScript(t *testing.T) scripted.Script {
 	return sc
 }
 
-// smokeContentOutput is the output of the first attempt of the session key; the test stops without it.
-func smokeContentOutput(t *testing.T, sc scripted.Script, key string) string {
-	t.Helper()
-	if len(sc.Steps[key]) == 0 || sc.Steps[key][0].Result == nil {
-		t.Fatalf("script.yaml has no answer for %s", key)
-	}
-	return sc.Steps[key][0].Result.Output
-}
-
-// firstOutput is the output of the first attempt of the session key, or "" without one.
-func firstOutput(sc scripted.Script, key string) string {
+// smokeContentOutput is the output of the first attempt of the session key, or "" without one.
+func smokeContentOutput(sc scripted.Script, key string) string {
 	if len(sc.Steps[key]) == 0 || sc.Steps[key][0].Result == nil {
 		return ""
 	}
 	return sc.Steps[key][0].Result.Output
+}
+
+// mustSmokeContentOutput is smokeContentOutput, and the test stops without an answer.
+func mustSmokeContentOutput(t *testing.T, sc scripted.Script, key string) string {
+	t.Helper()
+	out := smokeContentOutput(sc, key)
+	if out == "" {
+		t.Fatalf("script.yaml has no answer for %s", key)
+	}
+	return out
 }
