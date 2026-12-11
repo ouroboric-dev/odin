@@ -87,7 +87,7 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 // stack and no service, and opens only the model APIs of the run's roles, as a scratch sandbox does. It returns nil
 // when the run has no sandbox, or repo is an umbrella, as Runner does. It is recorded under review/<repo>/<reviewer>,
 // so that Advance, a resume and doctor stop it like a leaf's. wait, when set, runs the sandbox's start: the engine lets
-// go of the lock of the reviewers that run side by side there, so their sandboxes start together.
+// go of the lock of the reviewers that run side by side there, and starts their sandboxes one after another (B-369).
 func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func(func())) (gungnir.Runner, error) {
 	if r.Sandbox == nil || !r.Setup.isLeaf(repo) {
 		return nil, nil

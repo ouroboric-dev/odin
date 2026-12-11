@@ -139,7 +139,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			runner, err = r.ScratchRunner(ctx, sp.key)
 			workdir = sp.scratch
 		case sp.reviewer != "":
-			runner, err = r.ReviewRunner(ctx, sp.repo, sp.reviewer, func(up func()) { released(ctx, up) })
+			runner, err = r.ReviewRunner(ctx, sp.repo, sp.reviewer, func(up func()) { startAlone(ctx, up) })
 		default:
 			runner, err = r.Runner(ctx, sp.repo)
 		}
