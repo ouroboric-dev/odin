@@ -19,6 +19,8 @@ import (
 // (reviewPool).
 type fanPool struct {
 	mu sync.Mutex
+	// starts lets one sandbox start at a time among the sessions that run together, with mu let go (startAlone).
+	starts sync.Mutex
 	// turns, when set, shares among the sessions that run together the turns the caps still allow (reviewPool); a
 	// fanout's sessions take the turns as one session alone does.
 	turns *turnShare
@@ -86,6 +88,23 @@ func released(ctx context.Context, wait func()) {
 	p.mu.Unlock()
 	defer p.mu.Lock()
 	wait()
+}
+
+// startAlone runs up, the start of a session's sandbox, with the lock of the sessions that run together let go, and
+// with no other start of theirs at the same time: their agents run side by side, but their sandboxes start one after
+// another, each waited for until it is up (B-369: three starts in the same instant made rootless podman fail one,
+// "crun: mount devpts"). Outside a pool it only runs up.
+func startAlone(ctx context.Context, up func()) {
+	p, _ := ctx.Value(fanPoolKey{}).(*fanPool)
+	if p == nil {
+		up()
+		return
+	}
+	released(ctx, func() {
+		p.starts.Lock()
+		defer p.starts.Unlock()
+		up()
+	})
 }
 
 // backoffSleep is the sleep a session's retries use: the run's own, or a real wait, with the lock let go when the
