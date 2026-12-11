@@ -125,5 +125,5 @@ func ShellFiles(in *design.Input, sh schema.Shell, screens []string) ([]File, er
 	if err != nil {
 		return nil, err
 	}
-	return append([]File{{ShellPage(sh.Name), page(sh.Name, f.around("", emptyFrame))}}, beside...), nil
+	return append([]File{{ShellPage(sh.Name), page(sh.Name, f.around("", emptyFrame), in)}}, beside...), nil
 }
