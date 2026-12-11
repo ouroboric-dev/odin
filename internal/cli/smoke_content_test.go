@@ -102,6 +102,9 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 	if !strings.Contains(string(example), "graphs:\n  dir: /home/OPERATOR/yggdrasil/libraries/voluspa") {
 		t.Errorf("factory.example.yaml has no graphs: dir for the graph pack of Voluspa")
 	}
+	if !strings.Contains(string(example), "realms:\n  dir: /home/OPERATOR/yggdrasil/realms") {
+		t.Errorf("factory.example.yaml has no realms: dir under realms/")
+	}
 	// The run is unattended: the design and the UI gates pass by themselves. The libraries let the same config run
 	// the library graph voluspa/software, whose steps and loops are jormungandr's.
 	cfg, err := schema.LoadFactory(filepath.Join(smokeContentDir, "factory.example.yaml"))

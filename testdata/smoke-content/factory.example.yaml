@@ -28,7 +28,7 @@ sandbox:
   mounts:
     - { host: /home/OPERATOR/ygg, engine: /mnt/wsl/ygg-bind }
 realms:
-  dir: /home/OPERATOR/yggdrasil
+  dir: /home/OPERATOR/yggdrasil/realms
 graphs:
   dir: /home/OPERATOR/yggdrasil/libraries/voluspa
 libraries:
