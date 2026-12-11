@@ -1,0 +1,214 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+)
+
+// The change checks-run-once (CO-T01): Odin keeps a record of each check of a loop's ladder that passed, in the
+// leaf's run record, with what the check read. Nothing reads the records yet.
+
+// checkedNames is the names of the checks the leaf repo has records of, in the order they were written.
+func checkedNames(r *run.Run, repo string) []string {
+	var names []string
+	for _, c := range r.State.Leaves[repo].Checked {
+		names = append(names, c.Check)
+	}
+	return names
+}
+
+// wantRecords checks that each record of leaf repo is of the loop's attempt, on its commit, with the leaf's main, the
+// realm's hash and the run's design hash as they are now, the contract given, and an end between began and now.
+func wantRecords(t *testing.T, r *run.Run, repo, loop string, attempt int, contract string, began time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	l, err := r.Leaf(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := l.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := l.Rev(ctx, "refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl, err := r.Setup.NodeRealm(schema.Node{ID: loop, Repo: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.State.Loops[loop].Commits[attempt]; c != head {
+		t.Fatalf("the leaf is at %.12s, and attempt %d committed %.12s", head, attempt, c)
+	}
+	for _, c := range r.State.Leaves[repo].Checked {
+		if c.Commit != head || c.Main != main || c.RealmSHA256 != rl.Hash || rl.Hash == "" || c.DesignSHA256 != r.State.DesignSHA256 ||
+			c.Contract != contract || c.Loop != loop || c.Attempt != attempt || c.Ended.Before(began) || c.Ended.After(time.Now()) {
+			t.Errorf("record %+v; want commit %.12s, main %.12s, realm %.12s, design %q, contract %q, loop %s, attempt %d, ended since %s",
+				c, head, main, rl.Hash, r.State.DesignSHA256, contract, loop, attempt, began)
+		}
+	}
+	saved, err := run.LoadState(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := saved.Leaves[repo].Checked, r.State.Leaves[repo].Checked; len(got) != len(want) || !slices.EqualFunc(got, want, func(a, b run.CheckRecord) bool {
+		return a.Check == b.Check && a.Commit == b.Commit && a.Ended.Equal(b.Ended)
+	}) {
+		t.Errorf("run.json holds the records %+v; want %+v", got, want)
+	}
+}
+
+// After a loop passes, each check of its last attempt has a record on that attempt's commit. lint passed in the first
+// attempt too, on another commit: that record is gone.
+func TestAfterALoopPassesEachCheckOfItsLastAttemptHasARecordOnItsCommit(t *testing.T) {
+	t.Parallel()
+	script := "steps:\n  build:\n" +
+		"    - actions: [ " + write("build.txt", "tidy todo") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
+		"    - actions: [ " + write("build.txt", "tidy done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
+		"  build-spec:\n    - result: { status: ok, report: [] }\n  build-quality:\n    - result: { status: ok, report: [] }\n"
+	r := startWith(t, setup{mode: "key-points", pack: lintAndUnit, nodes: twoChecksTwoReviewers, script: script})
+	began := time.Now()
+	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone || r.State.Loops["build"].State.Attempt != 2 {
+		t.Fatalf("Advance() = %+v, %v; want a pass in attempt 2", out, err)
+	}
+	if got := checkedNames(r, "repos/app"); !slices.Equal(got, []string{"lint", "unit"}) {
+		t.Fatalf("the leaf has records of %q; want lint and unit", got)
+	}
+	wantRecords(t, r, "repos/app", "build", 2, "", began)
+}
+
+// A check that failed has no record: the loop gave up with unit failing in every attempt, and only lint passed in the
+// last one.
+func TestACheckThatFailedHasNoRecord(t *testing.T) {
+	t.Parallel()
+	began := time.Now()
+	r, _ := gaveUp(t, [3]string{"tidy todo one", "tidy todo two", "tidy todo three"})
+	if got := checkedNames(r, "repos/app"); !slices.Equal(got, []string{"lint"}) {
+		t.Fatalf("the leaf has records of %q; want lint alone", got)
+	}
+	wantRecords(t, r, "repos/app", "build", 3, "", began)
+}
+
+// modeCheck is the typed realm check unit that passes, fails or finds its service down, as the file mode (outside the
+// leaf) says: pass, fail or service.
+func modeCheck(t *testing.T) (line, mode string) {
+	t.Helper()
+	doc := func(r schema.CheckResult) string {
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	pass := doc(schema.CheckResult{Check: "unit", Passed: true, DurationMS: 1, PassedTests: []string{"TestBuild"}})
+	fail := doc(schema.CheckResult{Check: "unit", ExitCode: 1, DurationMS: 1, Failures: []schema.CheckFailure{{Kind: "test", Test: "TestBuild", Message: "the work is not done"}}})
+	down := doc(schema.CheckResult{Check: "unit", ExitCode: 1, DurationMS: 1, Failures: []schema.CheckFailure{{Kind: schema.FailureService, Message: serviceDown}}})
+	mode = filepath.Join(t.TempDir(), "mode")
+	setMode(t, mode, "pass")
+	script := `case "$(cat ` + mode + `)" in pass) printf '%s' '` + pass + `' > "$YGG_CHECK_RESULT";; ` +
+		`service) printf '%s' '` + down + `' > "$YGG_CHECK_RESULT"; exit 1;; ` +
+		`*) printf '%s' '` + fail + `' > "$YGG_CHECK_RESULT"; exit 1;; esac`
+	return "  unit: [sh, -c, '" + strings.ReplaceAll(script, "'", "''") + "']\n", mode
+}
+
+func setMode(t *testing.T, file, mode string) {
+	t.Helper()
+	if err := os.WriteFile(file, []byte(mode), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A check run again on the same commit keeps only its last result: a pass replaces the record, and a failure, or a
+// service that did not answer, drops it.
+func TestACheckRunAgainInTheSameAttemptKeepsOnlyItsLastResult(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	check, mode := modeCheck(t)
+	r, _ := startTyped(t, check, reviewLoop, builtOnce)
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	if got := checkedNames(r, "repos/app"); !slices.Equal(got, []string{"unit"}) {
+		t.Fatalf("the leaf has records of %q; want unit", got)
+	}
+	first := r.State.Leaves["repos/app"].Checked[0]
+	steps := &loopSteps{r: r, n: schema.Node{ID: "build", Kind: schema.KindLoop, Repo: "repos/app", Checks: []string{"unit"}}, rec: r.State.Loops["build"]}
+
+	setMode(t, mode, "fail")
+	if out, err := steps.Check(ctx, 1, "unit"); err != nil || out.Passed {
+		t.Fatalf("Check() = %+v, %v; want a failure", out, err)
+	}
+	if got := r.State.Leaves["repos/app"].Checked; len(got) != 0 {
+		t.Errorf("after unit failed on the same commit, the leaf has the records %+v; want none", got)
+	}
+
+	setMode(t, mode, "pass")
+	began := time.Now()
+	if out, err := steps.Check(ctx, 1, "unit"); err != nil || !out.Passed {
+		t.Fatalf("Check() = %+v, %v; want a pass", out, err)
+	}
+	got := r.State.Leaves["repos/app"].Checked
+	if len(got) != 1 || got[0].Commit != first.Commit || got[0].Ended.Before(began) {
+		t.Errorf("after unit passed again, the leaf has the records %+v; want one, on %.12s, ended since %s", got, first.Commit, began)
+	}
+
+	setMode(t, mode, "service")
+	if out, err := steps.Check(ctx, 1, "unit"); err != nil || out.Unavailable == "" {
+		t.Fatalf("Check() = %+v, %v; want its service unavailable", out, err)
+	}
+	if got := r.State.Leaves["repos/app"].Checked; len(got) != 0 {
+		t.Errorf("after unit's service did not answer, the leaf has the records %+v; want none", got)
+	}
+}
+
+// A record names the commit the project records for the consumed API leaf, whose contract the web leaf's contract
+// check compares with; a leaf that consumes no contract has none.
+func TestARecordNamesTheConsumedContractsCommit(t *testing.T) {
+	t.Parallel()
+	web := "test -f .ygg-inputs/api_contract/openapi.yaml && echo ok > web.txt"
+	script := "steps:\n" + act("api", "echo ok > api.txt", implemented) + act("web", web, implemented) + act("web-spec", "true", noFindings)
+	r := startRealms(t, realmsSetup{nodes: apiContractNodes, realms: contractRealms("test -f .ygg-inputs/api_contract/openapi.yaml"), script: script, sandbox: &sandboxfake.Sandbox{},
+		leaves:    map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
+		consumes:  map[string][]string{"repos/web": {"repos/api"}},
+		leafFiles: map[string]map[string]string{"repos/api": {"openapi.yaml": recordedContract}}})
+	began := time.Now()
+	ctx := context.Background()
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	recorded, err := git.Run(ctx, r.Project, "rev-parse", "HEAD:repos/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := checkedNames(r, "repos/web"); !slices.Equal(got, []string{"contract"}) {
+		t.Fatalf("the web leaf has records of %q; want contract", got)
+	}
+	wantRecords(t, r, "repos/web", "web", 1, recorded, began)
+	if got := checkedNames(r, "repos/api"); !slices.Equal(got, []string{"unit"}) {
+		t.Fatalf("the API leaf has records of %q; want unit", got)
+	}
+	wantRecords(t, r, "repos/api", "api", 1, "", began)
+}
+
+// A record holds the run's design hash, which every check in a leaf's sandbox is given.
+func TestARecordHoldsTheRunsDesignHash(t *testing.T) {
+	t.Parallel()
+	dir, in := designFixture(t)
+	r, _ := designChecked(t, dir)
+	got := r.State.Leaves["repos/web"].Checked
+	if len(got) != 1 || got[0].Check != "unit" || got[0].DesignSHA256 != in.SHA256 {
+		t.Errorf("the leaf has the records %+v; want unit's, with the design hash %s", got, in.SHA256)
+	}
+}
