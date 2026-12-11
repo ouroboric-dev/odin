@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/umbrellatest"
 )
 
 // referenceFunction is the SHA-256 of the reference's function text, from its line "(cfg) => {" to its end, at the
@@ -46,7 +48,8 @@ func TestTheRulesAreTheReferenceFunction(t *testing.T) {
 	if path == "" {
 		// The reference's repo is a sibling of the umbrella: <root>/ouroboric, with this repo at <root>/yggdrasil/odin
 		// or in a worktree at <root>/.worktrees/<name>.
-		path = filepath.Join("..", "..", "..", "..", "ouroboric", "scripts", "ygg-ui-measure.js")
+		ouroboric, _ := umbrellatest.Beside("ouroboric") // "" without it: the stat below fails and the test skips
+		path = filepath.Join(ouroboric, "scripts", "ygg-ui-measure.js")
 		if _, err := os.Stat(path); err != nil {
 			t.Skipf("the reference %s is not on this machine, so only the pinned hash was checked; YGG_UI_MEASURE_REFERENCE names another path", path)
 		}

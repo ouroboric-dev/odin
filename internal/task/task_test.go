@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/umbrellatest"
 )
 
 const brief = "# Tiny\n\nBuild a tiny product.\n"
@@ -224,7 +225,7 @@ func TestAManifestThatCannotBeReadExactlyIsRefused(t *testing.T) {
 func TestTheSmokeTaskOfMimirLoadsWithItsSampleSuite(t *testing.T) {
 	mimir := os.Getenv("YGG_MIMIR")
 	if mimir == "" {
-		mimir = filepath.Join("..", "..", "..", "mimir")
+		mimir, _ = umbrellatest.Beside("mimir") // "" without it: the stat below fails and the test skips
 	}
 	tests := filepath.Join(mimir, "smoke-notes", "sample-suite", "tests")
 	if _, err := os.Stat(tests); err != nil {
