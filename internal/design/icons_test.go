@@ -26,6 +26,65 @@ func withIcons(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 	}
+	showIcons(t, dir, "check", "star")
+}
+
+// showIcons writes the reference page of the fixture as Asgard writes its Icons section once the company has its set:
+// each icon named, in a span of the class ds-icon (brand tools spec §5.8).
+func showIcons(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	var spans strings.Builder
+	for _, name := range names {
+		spans.WriteString(`<span class="ds-icon" data-icon="` + name + `" aria-hidden="true">` + iconSVG + `</span>`)
+	}
+	page := `<!doctype html><html lang="en"><body><main class="ds-page"><section class="ds-stack"><h2>Icons</h2><div class="ds-row">` +
+		spans.String() + "</div></section></main></body></html>\n"
+	if err := os.WriteFile(filepath.Join(dir, "reference", "playground.html"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The reference page shows what tokens.json says (B-399): the company's icons by name once it has a set, a drawn star
+// before. A design input where the two disagree is refused when the run starts, with a reason that names Asgard's
+// step 6f, and not at the first task's whole-product check, where every icon of the page is a fidelity finding.
+func TestADesignInputWhoseReferenceShowsOtherIconsThanItsSetIsRefused(t *testing.T) {
+	star := `<svg class="ds-icon" data-variant="outline" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 1 L14 8 Z"/></svg>`
+	for name, c := range map[string]struct {
+		make func(t *testing.T, dir string)
+		want []string
+	}{
+		"a set, and the page of a company with none": {func(t *testing.T, dir string) {
+			withIcons(t, dir)
+			if err := os.WriteFile(filepath.Join(dir, "reference", "playground.html"), []byte("<main class=\"ds-page\">"+star+"</main>\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"reference/playground.html shows no icon by name, and tokens.json names an icon set (example)", "step 6f"}},
+		"no set, and a page that names icons": {func(t *testing.T, dir string) {
+			showIcons(t, dir, "check", "heart")
+		}, []string{"reference/playground.html shows icons by name (check, heart), and tokens.json names no icon set", "step 6f"}},
+	} {
+		dir := fixture(t)
+		c.make(t, dir)
+		_, err := Load(dir)
+		for _, want := range c.want {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: Load() = %v; want an error holding %q", name, err, want)
+			}
+		}
+	}
+	// A page with a drawn star, or with no Icons section, and no set loads; so does a set its page shows.
+	dir := fixture(t)
+	if err := os.WriteFile(filepath.Join(dir, "reference", "playground.html"), []byte("<main class=\"ds-page\">"+star+"</main>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err != nil {
+		t.Errorf("no set, and the drawn star: Load() = %v", err)
+	}
+	dir = fixture(t)
+	withIcons(t, dir)
+	if _, err := Load(dir); err != nil {
+		t.Errorf("a set its page shows: Load() = %v", err)
+	}
 }
 
 func TestADesignInputWithAnIconSetGivesItsIcons(t *testing.T) {
