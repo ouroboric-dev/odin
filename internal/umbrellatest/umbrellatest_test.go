@@ -119,3 +119,16 @@ func TestLeafOdinNotListed(t *testing.T) {
 		t.Errorf("Leaf(voluspa) = %q, true, want false: odin is not a submodule of that folder", got)
 	}
 }
+
+// The parser skips comment lines and accepts spaces around the equals sign.
+func TestParseGitmodulesCommentsAndSpaces(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".gitmodules")
+	write(t, file, "# a comment\n; another comment\n[submodule \"a\"]\n\t# path = wrong\n\t; path = wrong\n\tpath   =   x/a  \n[submodule \"b\"]\n\tpath=y\n")
+	got, err := parseGitmodules(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["a"] != "x/a" || got["b"] != "y" {
+		t.Errorf("parseGitmodules = %v, want a=x/a b=y", got)
+	}
+}

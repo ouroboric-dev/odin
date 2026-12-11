@@ -95,7 +95,8 @@ func odinRoot(dir string) (string, bool) {
 	}
 }
 
-// parseGitmodules reads the sections [submodule "<name>"] and their path keys, and nothing else.
+// parseGitmodules reads the sections [submodule "<name>"] and their path keys, and nothing else. It is deliberately
+// minimal: no inline comments, and keys are case-sensitive.
 func parseGitmodules(file string) (map[string]string, error) {
 	f, err := os.Open(file)
 	if err != nil {

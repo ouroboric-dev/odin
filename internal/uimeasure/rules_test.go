@@ -46,8 +46,9 @@ func TestTheRulesAreTheReferenceFunction(t *testing.T) {
 
 	path := os.Getenv("YGG_UI_MEASURE_REFERENCE")
 	if path == "" {
-		// The reference's repo is a sibling of the umbrella: <root>/ouroboric, with this repo at <root>/yggdrasil/odin
-		// or in a worktree at <root>/.worktrees/<name>.
+		// The reference's repo is a sibling of the umbrella: <root>/ouroboric, with this repo in the umbrella at
+		// <root>/yggdrasil. The check runs only when odin sits in an umbrella whose parent holds ouroboric; outside
+		// an umbrella (a lone clone, a worktree of odin alone) it skips, and YGG_UI_MEASURE_REFERENCE names the file.
 		ouroboric, _ := umbrellatest.Beside("ouroboric") // "" without it: the stat below fails and the test skips
 		path = filepath.Join(ouroboric, "scripts", "ygg-ui-measure.js")
 		if _, err := os.Stat(path); err != nil {
