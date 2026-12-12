@@ -344,6 +344,14 @@
       "css": ".ds-verdict { padding: 12px 16px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-part { display: flex; gap: 8px; align-items: baseline; margin: 0; } .ds-part b { font-weight: 600; } .ds-sign { width: 16px; text-align: center; } .ds-ok { color: var(--ok, #3FB950); } .ds-crit { color: var(--crit, #F85149); } .ds-refusal { margin: 0 0 4px 24px; white-space: pre-wrap; }"
     },
     {
+      "name": "Edge cue",
+      "kind": "button",
+      "refersTo": "edge-cue",
+      "description": "At an edge of the map past which boxes lie: how many, beside an arrow that points past the edge. A press moves the map that way.",
+      "html": "<button class=\"ds-edge\" type=\"button\" aria-label=\"3 more boxes to the right\"><span>3 more</span><svg viewBox=\"0 0 12 12\" width=\"12\" height=\"12\" aria-hidden=\"true\"><path d=\"M2,6 H10 M6.5,2.5 L10,6 L6.5,9.5\"/></svg></button>",
+      "css": ".ds-edge { display: inline-flex; gap: 4px; align-items: center; min-height: 24px; padding: 0 8px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; cursor: pointer; } .ds-edge:hover { border-color: var(--text, #EDEFF3); } .ds-edge:focus-visible { outline: 2px solid var(--text, #EDEFF3); outline-offset: 2px; } .ds-edge svg { fill: none; stroke: var(--text, #EDEFF3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }"
+    },
+    {
       "name": "Waiting band",
       "kind": "banner",
       "refersTo": "waiting-band",
@@ -421,7 +429,7 @@
       },
       {
         "name": "The Overview First Rule",
-        "body": "A pack opens as its stages and top-level frames, closed. The operator opens what they need. When a pack is open, the legend, the packs panel and the file panel start closed. The page remembers the mode, Fit and the legend in `localStorage`.",
+        "body": "A pack opens as its stages and top-level frames, closed. The operator opens what they need. When a pack is open, the legend, the packs panel and the file panel start closed. The page remembers the mode, Fit and the legend in `localStorage`. A run's map keeps this rule: it moves to show where the run is, and opens nothing for it (Components, The map: the run's place).",
         "section": "layout"
       },
       {
@@ -446,6 +454,7 @@
       "**Do** use Mono for what a file holds and Inter for what the page says.",
       "**Do** keep spacing on the 4 px grid, and controls 32 px high (24 px for value buttons).",
       "**Do** keep a live region in the DOM when it is empty: no height, no rule, never `display: none`.",
+      "**Do** say at each edge of the map what lies past it, since the map shows no scrollbar.",
       "**Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline."
     ],
     "donts": [
