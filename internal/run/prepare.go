@@ -196,6 +196,30 @@ func (s *Setup) AcceptanceRealms(check string) ([]*realm.Realm, error) {
 	return s.acceptanceRealms(check, nil)
 }
 
+// ScenariosRealm is the realm of the project's leaves that runs the scenarios (pack.yaml scenarios, change
+// binding-contract-and-scenarios): the scenarios of every task run on its acceptance stack, whatever the task's leaf.
+// None, or more than one, is an error: a run's scenarios run in one place.
+func (s *Setup) ScenariosRealm() (*realm.Realm, error) {
+	all, err := s.leafRealms(nil)
+	if err != nil {
+		return nil, err
+	}
+	var runs []*realm.Realm
+	var names []string
+	for _, r := range all {
+		if r.Pack.Scenarios != nil {
+			runs, names = append(runs, r), append(names, r.Name)
+		}
+	}
+	switch len(runs) {
+	case 0:
+		return nil, errors.New("no realm of the project's leaves runs scenarios (scenarios in its pack.yaml)")
+	case 1:
+		return runs[0], nil
+	}
+	return nil, fmt.Errorf("the realms %s each run scenarios, and a run's scenarios run in one", strings.Join(names, ", "))
+}
+
 func (s *Setup) acceptanceRealms(check string, extra []*realm.Realm) ([]*realm.Realm, error) {
 	all, err := s.leafRealms(extra)
 	if err != nil {
