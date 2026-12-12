@@ -69,7 +69,7 @@ func writeWatched(t *testing.T, dir, name string, v *schema.RunView) {
 // topLine is what YggWatch.top gives, as the test reads it.
 type topLine struct {
 	Run, Graph, State, Why, Time, Spend, Last, Stage, Tasks, Outcome string
-	MS                                                            struct {
+	MS                                                               struct {
 		Stage     *int64 `json:"stage"`
 		StageWait int64  `json:"stageWait"`
 	} `json:"ms"`
@@ -485,12 +485,12 @@ async function refresh() {
 			`askRun( is in "poll()"`},
 		"refuses an asking at a pace of its own": {"function endRun() {", "function watchRun() {\n  setInterval(refresh, 3000);\n}\nfunction endRun() {",
 			"setInterval(refresh asks at a pace of its own"},
-		"refuses a pace not taken from the view":     {"run.pace = YggWatch.every(got.doc, run.moved, Date.now());", "run.pace = 3000;", "does not hold run.pace = YggWatch.every(got.doc, run.moved, Date.now());"},
+		"refuses a pace not taken from the view": {"run.pace = YggWatch.every(got.doc, run.moved, Date.now());", "run.pace = 3000;", "does not hold run.pace = YggWatch.every(got.doc, run.moved, Date.now());"},
 		"refuses an asking at once over an answer on its way": {"  if (!run || run.asking || run.pace === 0) return;\n", "  if (!run) return;\n",
 			"askNow() does not hold if (!run || run.asking || run.pace === 0) return;"},
 		"refuses an asking at once that keeps the timer": {"  clearTimeout(run.timer);\n  refresh();", "  refresh();", "askNow() does not hold clearTimeout(run.timer);"},
-		"refuses a first answer that fails for good": {"pace: FIRST_PACE", "pace: 0", "openRun(id) does not hold pace: FIRST_PACE"},
-		"refuses a run left with its timer":          {"  clearTimeout(state.run.timer);\n", "", "endRun() does not hold clearTimeout(state.run.timer);"},
+		"refuses a first answer that fails for good":     {"pace: FIRST_PACE", "pace: 0", "openRun(id) does not hold pace: FIRST_PACE"},
+		"refuses a run left with its timer":              {"  clearTimeout(state.run.timer);\n", "", "endRun() does not hold clearTimeout(state.run.timer);"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.Contains(good, c.from) {

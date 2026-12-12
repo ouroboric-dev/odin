@@ -395,6 +395,8 @@ the time since the last line still says whether the run works. Over a long run t
 words a person reads: WCAG 2.2.2 (Pause, Stop, Hide) counts that as moving content, so Motion in the bar stops it (Mode
 switch, realm picker and Motion). As built, a turn is one whole turn clockwise about the centre of the ring, the way the
 head chases the tail, from rest to rest, so it ends where it began; a new turn never starts over one under way.
+The three drawings are kept as SVG files in `docs/serpent`, and `docs/serpent/README.md` says how to draw them
+again and put them in the page.
 
 ## Components
 
