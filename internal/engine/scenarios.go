@@ -33,10 +33,6 @@ const (
 	// ScenarioTagsEnv names to the scenarios check the tag expression that chooses the scenarios that run: the ids
 	// of those that are due, such as "@S01 or @S02".
 	ScenarioTagsEnv = "YGG_SCENARIO_TAGS"
-	// DefaultScenariosTimeout bounds one run of the scenarios check: the build and start of the whole product and
-	// every scenario that is due, which may not fit the ladder's ExecTimeout. It is the default of the graph's
-	// parameter scenarios-timeout (spec §9.5).
-	DefaultScenariosTimeout = 15 * time.Minute
 	// scenariosDocs is where Odin publishes the scenarios in the project (spec §4.2): a folder of every snapshot of it.
 	scenariosDocs = "docs/scenarios"
 )
@@ -84,9 +80,16 @@ func scenarioTags(ids []string) string {
 	return "@" + strings.Join(ids, " or @")
 }
 
-// scenariosTimeout is how long one run of loop n's scenarios check may take: the graph's scenarios-timeout. Gungnir has
-// no field a graph parameter could set it through yet, so it is DefaultScenariosTimeout for every loop.
-func scenariosTimeout(schema.Node) time.Duration { return DefaultScenariosTimeout }
+// scenariosTimeout is how long one run of loop n's scenarios check may take: the build and start of the whole product
+// and every scenario that is due, which may not fit the ladder's ExecTimeout (spec §9.5). It is the loop's
+// scenarios_timeout, which the graph's parameter scenarios-timeout sets; Gungnir gives a loop that sets none its
+// DefaultScenariosTimeout when it parses the graph, and a node built otherwise takes the same default here.
+func scenariosTimeout(n schema.Node) time.Duration {
+	if n.ScenariosTimeout > 0 {
+		return time.Duration(n.ScenariosTimeout)
+	}
+	return time.Duration(schema.DefaultScenariosTimeout)
+}
 
 // scenariosSpec is the scenarios check of loop n, argv being the realm's command: typed, within scenariosTimeout.
 func scenariosSpec(argv []string, n schema.Node) checks.Spec {

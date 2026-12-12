@@ -439,8 +439,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   With none due the rung is skipped: it passes, starts no sandbox, and its `check_result` line says
   `scenarios: skipped`. Otherwise it runs the check of the one realm whose `pack.yaml` has `scenarios`
   (`Setup.ScenariosRealm`), typed, in a snapshot sandbox of that realm (`snapshot/<loop>/<realm>`), the task's leaf
-  at the attempt's commit and every other leaf at the commit the project records, within `DefaultScenariosTimeout`
-  (15m). The check is given `YGG_SCENARIOS` (`docs/scenarios`, where Odin publishes the scenarios), the due ids as
+  at the attempt's commit and every other leaf at the commit the project records, within the loop's
+  `scenarios_timeout`, which the graph's `scenarios-timeout` sets (Gungnir's `DefaultScenariosTimeout`, 15m, when it
+  is unset; the graph map shows that default as implied). The check is given `YGG_SCENARIOS` (`docs/scenarios`, where Odin publishes the scenarios), the due ids as
   `YGG_SCENARIO_TAGS` (`@S01 or @S02`) and the binding contract's variables. Each failing scenario is one finding;
   a service that did not answer uses no attempt, as for any rung. The rung keeps no record for the land
   (`LeafRecord.Checked`). Each attempt gets a new snapshot in the same sandbox, which stops when the loop ends,

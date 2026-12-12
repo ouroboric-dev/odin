@@ -310,6 +310,42 @@ nodes:
 	}
 }
 
+// A loop that runs the scenarios and sets no scenarios_timeout shows the time limit Gungnir gives it, as it shows the
+// attempts; one that sets it shows nothing implied of it (change binding-contract-and-scenarios, CS-T11c).
+func TestBuildShowsTheImpliedScenariosTimeout(t *testing.T) {
+	graph := `name: small
+version: 0.1.0
+schema: 2
+nodes:
+  - { id: plan, kind: agent, role: planner, prompt: prompts/plan.md, scratch: true, input: [rejection], output: ygg.plan/v1 }
+  - { id: ready, kind: tasks, from: plan }
+  - id: tasks
+    kind: foreach
+    over: tasks
+    nodes:
+      - { id: build, kind: loop, realm: leaf, role: implementer, scenarios: true, input: [task, scenarios, rejection], output: ygg.implement/v1 }
+      - { id: timed, kind: loop, realm: leaf, role: implementer, scenarios: true, scenarios_timeout: 40m, input: [task, scenarios, rejection], output: ygg.implement/v1 }
+      - { id: plain, kind: loop, realm: leaf, role: implementer, input: [task, rejection], output: ygg.implement/v1 }
+`
+	v := build(t, writePack(t, map[string]string{"pack.yaml": smallPack, "graph.yaml": graph, "prompts/plan.md": "Plan it.\n"}))
+	if !v.Verdict.Contract.OK {
+		t.Fatalf("contract = %+v, want the graph accepted", v.Verdict.Contract)
+	}
+	want := map[string]string{"build": `attempts=3; scenarios_timeout="15m"`, "timed": `attempts=3`, "plain": `attempts=3`}
+	seen := 0
+	each(v.Nodes, func(n schema.GraphViewNode) {
+		if w, ok := want[n.ID]; ok {
+			seen++
+			if got := fieldLine(n.Implied); got != w {
+				t.Errorf("node %s: implied is %q, want %q", n.ID, got, w)
+			}
+		}
+	})
+	if seen != len(want) {
+		t.Errorf("the view holds %d of the loops, want %d", seen, len(want))
+	}
+}
+
 // fieldLine writes fields as "key=value; key=value", the value as its JSON.
 func fieldLine(fields []schema.GraphViewField) string {
 	parts := make([]string, len(fields))

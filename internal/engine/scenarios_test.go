@@ -351,11 +351,17 @@ func TestWithNoScenarioDueTheRungIsSkippedWithANote(t *testing.T) {
 	}
 }
 
-// The scenarios check runs within the graph's scenarios-timeout, not the ladder's fixed limit, and typed.
+// The scenarios check runs within the loop's scenarios_timeout, which the graph's scenarios-timeout sets, not the
+// ladder's fixed limit, and typed. A node that sets none (a written zero is refused) takes Gungnir's default.
 func TestTheScenariosCheckRunsTypedWithinItsOwnTimeout(t *testing.T) {
 	t.Parallel()
-	spec := scenariosSpec([]string{"/opt/ygg/checks/accept-scenarios.sh"}, schema.Node{ID: "p-t001-implement"})
-	if spec.Name != ScenariosRung || !spec.Typed || spec.Timeout != 15*time.Minute || spec.Timeout == ExecTimeout {
-		t.Errorf("spec = %+v; want the typed check scenarios within 15m", spec)
+	for _, c := range []struct {
+		set, want time.Duration
+	}{{0, 15 * time.Minute}, {40 * time.Minute, 40 * time.Minute}, {2 * time.Minute, 2 * time.Minute}} {
+		n := schema.Node{ID: "p-t001-implement", Kind: schema.KindLoop, Scenarios: true, ScenariosTimeout: schema.Duration(c.set)}
+		spec := scenariosSpec([]string{"/opt/ygg/checks/accept-scenarios.sh"}, n)
+		if spec.Name != ScenariosRung || !spec.Typed || spec.Timeout != c.want || spec.Timeout == ExecTimeout {
+			t.Errorf("scenarios_timeout %s: spec = %+v; want the typed check scenarios within %s", c.set, spec, c.want)
+		}
 	}
 }
