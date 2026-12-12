@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
+	"github.com/ouroboric-dev/odin/internal/umbrellatest"
 )
 
 // The exit criterion of Phase 5b, with scripted agents: the real graph pack software (Voluspa) and the real
@@ -64,19 +65,17 @@ func realRealm(t *testing.T, store, name string) {
 	}
 }
 
-// copyBesideOdin copies the repo ../../../name into store/name, leaving out git, packages and build output, and
+// copyBesideOdin copies the umbrella's leaf name into store/name, leaving out git, packages and build output, and
 // returns the copy. It skips the test when the repo is not beside odin.
 func copyBesideOdin(t *testing.T, store, name string) string {
 	t.Helper()
-	src, err := filepath.Abs(filepath.Join("..", "..", "..", name))
-	if err == nil {
-		src, err = filepath.EvalSymlinks(src) // beside odin, the repo may be a link (a plan's reference workspace)
+	src, ok := umbrellatest.Leaf(name)
+	if !ok {
+		t.Skipf("%s is not beside odin; run this test in the yggdrasil umbrella", name)
 	}
+	src, err := filepath.EvalSymlinks(src) // beside odin, the repo may be a link (a plan's reference workspace)
 	if err != nil {
 		t.Skipf("%s is not beside odin: %v", name, err)
-	}
-	if st, err := os.Stat(src); err != nil || !st.IsDir() {
-		t.Skipf("%s is not beside odin (%s); run this test in the yggdrasil umbrella", name, src)
 	}
 	dst := filepath.Join(store, name)
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {

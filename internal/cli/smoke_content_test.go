@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/engine"
+	"github.com/ouroboric-dev/odin/internal/umbrellatest"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -163,7 +164,11 @@ func TestTheContentSmokeDrawsAnIconOfItsDesignInput(t *testing.T) {
 		}
 	}
 
-	dir := filepath.Join("..", "..", "..", "midgard-react", "testdata", "design-input")
+	realm, ok := umbrellatest.Leaf("midgard-react")
+	if !ok {
+		t.Skip("midgard-react is not beside odin: run this test in the yggdrasil umbrella")
+	}
+	dir := filepath.Join(realm, "testdata", "design-input")
 	if _, err := os.Stat(dir); err != nil {
 		t.Skipf("midgard-react is not beside odin: %v", err)
 	}
@@ -192,7 +197,11 @@ func TestTheContentSmokeDrawsAnIconOfItsDesignInput(t *testing.T) {
 // graph beside odin.
 func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join("..", "..", "..", "voluspa", "software", "graph.yaml")
+	voluspa, ok := umbrellatest.Leaf("voluspa")
+	if !ok {
+		t.Skip("the software graph is not beside odin: run this test in the yggdrasil umbrella")
+	}
+	path := filepath.Join(voluspa, "software", "graph.yaml")
 	if _, err := os.Stat(path); err != nil {
 		t.Skipf("the software graph is not beside odin: %v", err)
 	}
@@ -327,7 +336,11 @@ func smokeContentNamesUIRealm(t *testing.T, sc scripted.Script, n schema.Node, o
 	}
 	for _, p := range spec.Leaves.Paths() {
 		realm := spec.Leaves.Leaves[p].Realm
-		pack, err := schema.LoadPack(filepath.Join("..", "..", "..", realm))
+		dir, ok := umbrellatest.Leaf(realm)
+		if !ok {
+			t.Skipf("the realm %s of the spec's leaf %s is not beside odin, so whether %s runs is not known", realm, p, n.ID)
+		}
+		pack, err := schema.LoadPack(dir)
 		if err != nil {
 			t.Skipf("the realm %s of the spec's leaf %s is not beside odin, so whether %s runs is not known: %v", realm, p, n.ID, err)
 		}

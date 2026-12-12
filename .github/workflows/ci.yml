@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [engine, cli, others]
+        shard: [engine-1, engine-2, cli, others]
     container:
       image: >-
         docker.io/library/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
@@ -39,8 +39,16 @@ jobs:
           useradd -m ci
           chown -R ci:ci "$GITHUB_WORKSPACE"
           run() { su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOCACHE=/tmp/gocache $1"; }
+          # internal/engine is split in two: its tests, sorted, go to engine-1 and engine-2 by turns, so each half stays
+          # well under go test's 10-minute limit. A test added later falls in one half by its name.
           case "$SHARD" in
-            engine) pkgs=./internal/engine ;;
+            engine-1 | engine-2)
+              half=${SHARD#engine-}
+              tests=$(run "go test -list '.*' ./internal/engine" | grep '^Test' | sort |
+                awk -v h="$half" 'NR % 2 == h % 2' | paste -sd '|')
+              [ -n "$tests" ] || { echo "no tests in shard $SHARD"; exit 1; }
+              run "go test -race -run '^($tests)\$' ./internal/engine"
+              exit 0 ;;
             cli) pkgs=./internal/cli ;;
             *) pkgs=$(run "go list ./..." | grep -v -e /internal/engine$ -e /internal/cli$ | tr '\n' ' ') ;;
           esac
