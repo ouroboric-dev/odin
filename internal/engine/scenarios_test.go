@@ -12,6 +12,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
+	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
@@ -283,6 +284,52 @@ func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNe
 	}
 	if got := scenarioLines(t, r, "p-t003"); len(got) != 1 || got[1] != "tags=@S01 or @S03 dir=docs/scenarios work=repos/api/api.txt repos/web/web.txt" {
 		t.Errorf("task 3's loop ran %v; want S01 and S03, never S02, whose task was given up", got)
+	}
+	// The record lists S02, which never ran, and why (CS-T16); the retrospective's record input says so in words.
+	m, err := metrics.Collect(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []schema.ScenarioNotRun{{ID: "S02", Reason: schema.ScenarioGivenUp, Task: "p-T002"}}; m.ScenariosNotRun == nil || !slices.Equal(*m.ScenariosNotRun, want) {
+		t.Errorf("the record's scenarios_not_run = %+v; want S02 given up with p-T002", m.ScenariosNotRun)
+	}
+	body, err := recordBody(r, "retro")
+	if want := "### scenarios_not_run\n\n- S02, given-up: task p-T002, which names it, was given up, so it must not run.\n"; err != nil || !strings.Contains(body, want) {
+		t.Errorf("recordBody() = %v; want the scenarios not run in words, %q:\n%s", err, want, body)
+	}
+	if strings.Contains(body, "not final") {
+		t.Errorf("the record of a done run says its list is not final:\n%s", body)
+	}
+}
+
+// The retrospective reads the scenarios that never ran as a list in the schema's words, each with its task; an empty list
+// says that none is waiting or given up, and the list of a run that is not done says it is not final.
+func TestTheRetroReadsTheScenariosThatNeverRanInWords(t *testing.T) {
+	t.Parallel()
+	list := []schema.ScenarioNotRun{{ID: "S02", Reason: schema.ScenarioGivenUp, Task: "p-T002"}, {ID: "S03", Reason: schema.ScenarioNotReached, Task: "p-T003"}}
+	for _, c := range []struct {
+		status string
+		list   []schema.ScenarioNotRun
+		want   string
+	}{
+		{"done", list, "- S02, given-up: task p-T002, which names it, was given up, so it must not run.\n" +
+			"- S03, not-reached: the loop of task p-T003, its last naming task, had not run when the record was built.\n"},
+		{"done", nil, "No scenario is waiting or given up.\n"},
+		{"running", list[1:], "- S03, not-reached: the loop of task p-T003, its last naming task, had not run when the record was built.\n\n" +
+			"The run is running, so this list is not final: a run that is not done can resume, and a scenario it has not reached may still run.\n"},
+		{"stopped", nil, "No scenario is waiting or given up.\n\n" +
+			"The run is stopped, so this list is not final: a run that is not done can resume, and a scenario it has not reached may still run.\n"},
+	} {
+		raw, err := json.Marshal(c.list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.list == nil {
+			raw = []byte("[]")
+		}
+		if got, err := scenariosNotRunBody(c.status)(raw); err != nil || got != c.want {
+			t.Errorf("status %s, %s: got %q, %v; want %q", c.status, raw, got, err, c.want)
+		}
 	}
 }
 
