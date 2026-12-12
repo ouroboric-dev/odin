@@ -486,7 +486,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   up; a graph with none has no field. Each scenario the plan names gets one item, in the order the plan first names
   it: `given-up` with the first naming task in plan order that was given up, or else `not-reached` with its last
   naming task when that task is not done. The retrospective's `record` input says each in words, with its task, and
-  says that the list is not final while the run is not done (`scenariosNotRunBody`).
+  says that the list is not final when it holds a `not-reached` item and the run is not done (`scenariosNotRunBody`).
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in

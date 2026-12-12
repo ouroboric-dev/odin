@@ -303,22 +303,30 @@ func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNe
 }
 
 // The retrospective reads the scenarios that never ran as a list in the schema's words, each with its task; an empty list
-// says that none is waiting or given up, and the list of a run that is not done says it is not final.
+// says that none is waiting or given up. The retro runs while the run is running, so the list says it is not final
+// only when it holds a not-reached scenario, which a run that is not done may still reach; given-up ones never run.
 func TestTheRetroReadsTheScenariosThatNeverRanInWords(t *testing.T) {
 	t.Parallel()
 	list := []schema.ScenarioNotRun{{ID: "S02", Reason: schema.ScenarioGivenUp, Task: "p-T002"}, {ID: "S03", Reason: schema.ScenarioNotReached, Task: "p-T003"}}
+	const givenUp = "- S02, given-up: task p-T002, which names it, was given up, so it must not run.\n"
+	const notReached = "- S03, not-reached: the loop of task p-T003, its last naming task, had not run when the record was built.\n"
+	const empty = "No scenario is waiting or given up.\n"
+	note := func(status string) string {
+		return "\nThe run is " + status + ", so this list is not final: a run that is not done can resume, and a scenario it has not reached may still run.\n"
+	}
 	for _, c := range []struct {
 		status string
 		list   []schema.ScenarioNotRun
 		want   string
 	}{
-		{"done", list, "- S02, given-up: task p-T002, which names it, was given up, so it must not run.\n" +
-			"- S03, not-reached: the loop of task p-T003, its last naming task, had not run when the record was built.\n"},
-		{"done", nil, "No scenario is waiting or given up.\n"},
-		{"running", list[1:], "- S03, not-reached: the loop of task p-T003, its last naming task, had not run when the record was built.\n\n" +
-			"The run is running, so this list is not final: a run that is not done can resume, and a scenario it has not reached may still run.\n"},
-		{"stopped", nil, "No scenario is waiting or given up.\n\n" +
-			"The run is stopped, so this list is not final: a run that is not done can resume, and a scenario it has not reached may still run.\n"},
+		{"done", list, givenUp + notReached},
+		{"done", list[1:], notReached},
+		{"done", nil, empty},
+		{"running", list[:1], givenUp},
+		{"running", nil, empty},
+		{"running", list[1:], notReached + note("running")},
+		{"stopped", list, givenUp + notReached + note("stopped")},
+		{"stopped", nil, empty},
 	} {
 		raw, err := json.Marshal(c.list)
 		if err != nil {

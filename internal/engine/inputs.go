@@ -135,7 +135,9 @@ func recordBody(r *run.Run, who string) (string, error) {
 
 // scenariosNotRunBody renders the record's scenarios that never ran (change binding-contract-and-scenarios, CS-T16) for
 // the retrospective of a run whose status is status: one item for each, with its reason in the schema's words and its
-// task, in the record's order. The list is final only once the run is done, and a run that is not says so.
+// task, in the record's order. A given-up scenario never runs, but a not-reached one may still run while the run is not
+// done: a list that holds one says so then. The retrospective runs while the run is running, so the note is keyed on
+// the not-reached items, and an empty list or one of given-up items alone reads as final.
 func scenariosNotRunBody(status string) fieldRenderer {
 	return func(raw json.RawMessage) (string, error) {
 		var list []schema.ScenarioNotRun
@@ -156,7 +158,8 @@ func scenariosNotRunBody(status string) fieldRenderer {
 			}
 			body = mdsafe.Bullets(items)
 		}
-		if status != string(run.StatusDone) {
+		waiting := slices.ContainsFunc(list, func(s schema.ScenarioNotRun) bool { return s.Reason == schema.ScenarioNotReached })
+		if waiting && status != string(run.StatusDone) {
 			body += fmt.Sprintf("\nThe run is %s, so this list is not final: a run that is not done can resume, and a scenario it has not reached may still run.\n", mdsafe.Line(status))
 		}
 		return body, nil
