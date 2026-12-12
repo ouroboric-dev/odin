@@ -382,7 +382,8 @@ func orDefault(timeout time.Duration) time.Duration {
 }
 
 // runCheck runs one command through the check runner: in repo's sandbox when it has one, on the host
-// otherwise. In a sandbox, a run with a design input names its hash to the command (DesignEnv). A typed check
+// otherwise. In a sandbox, a run with a design input names its hash to the command (DesignEnv), and a run with a
+// binding contract its hash and the operations built (withBound). A typed check
 // (spec.Typed) is typed in a sandbox only: the host runner takes no environment, and its /tmp is shared, so a
 // command on the host runs as it is and writes no typed result. A failure of the sandbox, or of the log, fails
 // the node; a context that ended is the context's error.
@@ -409,7 +410,23 @@ func runCheckEnv(ctx context.Context, r *run.Run, node, repo, dir string, spec c
 	case r.State.DesignSHA256 != "":
 		runner = designRunner{runner, r.State.DesignSHA256}
 	}
+	if runner, err = withBound(r, node, runner); err != nil {
+		return checks.Result{}, err
+	}
 	return runOn(ctx, runner, spec, logPath)
+}
+
+// withBound is runner, a sandbox's, giving every command the variables of the run's binding contract for node
+// (boundEnv); runner itself in a run with none, and on the host, whose runner takes no environment.
+func withBound(r *run.Run, node string, runner gungnir.Runner) (gungnir.Runner, error) {
+	if _, host := runner.(hostRunner); host || runner == nil {
+		return runner, nil
+	}
+	env, err := boundEnv(r, node)
+	if err != nil || env == nil {
+		return runner, err
+	}
+	return envRunner{runner, env}, nil
 }
 
 // runOn runs one command through the check runner in runner, and reads how it went.

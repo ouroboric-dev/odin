@@ -161,6 +161,16 @@ func publication(r *run.Run, n schema.Node) ([]document, string, error) {
 	if c == schema.ContractUI {
 		return publishUI(r, n, date)
 	}
+	if c == schema.ContractAPI {
+		// The binding contract is one OpenAPI document, published as its bytes: it is its own view, and every leaf's
+		// copy holds the same bytes (change binding-contract-and-scenarios).
+		ac, err := loadOutput[schema.APIContract](r, n.From)
+		if err != nil {
+			return nil, "", err
+		}
+		file := path.Join(n.To, contractDocs)
+		return []document{{file, []byte(ac.OpenAPI)}}, file, nil
+	}
 	// The graph check refuses a publish node whose source has no view, when the run starts.
 	return nil, "", fmt.Errorf("its output, a %s, has no view", c)
 }

@@ -16,8 +16,10 @@ import (
 // states of kind failure are read (change ui-design-quality): a state of the design only is in no task.
 
 // viewProblems applies the Definition of Ready to the views of fs. ui is the run's UI design, nil when the run has
-// none; hasUI says whether the leaf at a path has a user interface. Every problem is listed.
-func viewProblems(fs []schema.Feature, ui *schema.UI, hasUI func(layer string) bool) []schema.Problem {
+// none; hasUI says whether the leaf at a path has a user interface. bound is the run's binding contract, "" when it has
+// none: a task then carries no contract text, and the example of a state's answer is the binding contract's (change
+// binding-contract-and-scenarios). Every problem is listed.
+func viewProblems(fs []schema.Feature, ui *schema.UI, hasUI func(layer string) bool, bound string) []schema.Problem {
 	var ps []schema.Problem
 	add := func(f schema.Feature, format string, a ...any) {
 		ps = append(ps, schema.Problem{Task: f.ID, Text: fmt.Sprintf(format, a...)})
@@ -57,7 +59,9 @@ func viewProblems(fs []schema.Feature, ui *schema.UI, hasUI func(layer string) b
 			switch {
 			case v.Answer == nil:
 				add(f, "the view %s/%s names no answer of its contract that brings the state about", v.Screen, v.State)
-			case !hasExample(f.Contract, *v.Answer):
+			case bound != "" && !hasExample(bound, *v.Answer):
+				add(f, "the answer %s %s %d has no example in the binding contract: name an answer of the contract that has one, so the state can be shown", v.Answer.Method, v.Answer.Path, v.Answer.Status)
+			case bound == "" && !hasExample(f.Contract, *v.Answer):
 				add(f, "the answer %s %s %d has no example in the contract: give one, so the state can be shown", v.Answer.Method, v.Answer.Path, v.Answer.Status)
 			}
 		}

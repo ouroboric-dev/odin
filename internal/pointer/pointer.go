@@ -25,7 +25,7 @@ type Spec struct {
 	Leaf       *leaf.Leaf                      // the leaf, checked out at To
 	To         string                          // the commit the pointer moves to
 	Lock       string                          // the parent's lock file
-	Check      func(ctx context.Context) error // the leaf's checks, at To
+	Check      func(ctx context.Context) error // the leaf's checks, at To; nil when they do not run again (land checked To)
 	Acceptance func(ctx context.Context) error // the parent's acceptance tests, with the leaf at To
 	Generated  []string                        // generated files of the parent, committed with the move
 	SkipShrink bool                            // the operator approved shrink-guard for this move
@@ -71,8 +71,10 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 	} else if staged != "" {
 		return res, fmt.Errorf("the umbrella %s has staged changes Odin didn't make (%s); commit or unstage them first", p, strings.ReplaceAll(staged, "\n", ", "))
 	}
-	if err := s.Check(ctx); err != nil {
-		return res, &Refused{Why: "checks", Err: err}
+	if s.Check != nil {
+		if err := s.Check(ctx); err != nil {
+			return res, &Refused{Why: "checks", Err: err}
+		}
 	}
 	if err := s.Acceptance(ctx); err != nil {
 		return res, &Refused{Why: "acceptance", Err: err}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -57,34 +58,37 @@ func copyDesign(ctx context.Context, r *run.Run, n schema.Node) error {
 		if err := in.Write(lf.Dir(), designCopy); err != nil {
 			return &nodeFailure{fmt.Errorf("copying the design input into %s: %w", p, err)}
 		}
-		// Added by name first: a .gitignore of the leaf's must not leave a file of the input out.
-		if _, err := lf.Git(ctx, "add", "-f", "--", designCopy); err != nil {
-			return err
-		}
 		message := fmt.Sprintf("ygg: run %s, node %s: the design input %.12s", r.State.ID, n.ID, in.SHA256)
-		head, committed, err := lf.Checkpoint(ctx, message)
-		if err != nil {
-			return err
-		}
-		if !committed {
-			// A stop between the checkpoint and the move of main is finished here; a leaf that has the copy
-			// from before this run is left as it is.
-			if subject, err := lf.Git(ctx, "log", "-1", "--format=%s"); err != nil || subject != message {
-				if err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		rec := r.State.Leaves[p]
-		rec.Checkpoint = head
-		r.State.Leaves[p] = rec
-		if err := r.Save(); err != nil {
-			return err
-		}
-		if err := recordOnMain(ctx, r, lf, p, head, "design input"); err != nil {
+		if err := commitCopy(ctx, r, lf, p, []string{designCopy}, message, "design input"); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// commitCopy commits the files init copied into leaf p, its paths in the leaf, in a commit of its own with message,
+// and moves main to it and records it in the project, as what. A leaf that holds the copy already gets no commit.
+func commitCopy(ctx context.Context, r *run.Run, lf *leaf.Leaf, p string, paths []string, message, what string) error {
+	// Added by name first: a .gitignore of the leaf's must not leave a file of the copy out.
+	if _, err := lf.Git(ctx, append([]string{"add", "-f", "--"}, paths...)...); err != nil {
+		return err
+	}
+	head, committed, err := lf.Checkpoint(ctx, message)
+	if err != nil {
+		return err
+	}
+	if !committed {
+		// A stop between the checkpoint and the move of main is finished here; a leaf that has the copy
+		// from before this run is left as it is.
+		if subject, err := lf.Git(ctx, "log", "-1", "--format=%s"); err != nil || subject != message {
+			return err
+		}
+	}
+	rec := r.State.Leaves[p]
+	rec.Checkpoint = head
+	r.State.Leaves[p] = rec
+	if err := r.Save(); err != nil {
+		return err
+	}
+	return recordOnMain(ctx, r, lf, p, head, what)
 }

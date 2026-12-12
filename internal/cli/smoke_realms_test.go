@@ -96,7 +96,7 @@ func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
-	body := strings.ReplaceAll(string(b), "/home/OPERATOR/yggdrasil/odin/testdata/smoke-realms", smokeRealms(t))
+	body := strings.ReplaceAll(string(b), "/home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-realms", smokeRealms(t))
 	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -21,8 +23,10 @@ import (
 
 // runMerge lands the run's branch of n's leaf on the leaf's main through the merge gate (spec
 // §4.5). The gate's checks are n's pack checks, run in the leaf on the branch with main merged in.
-// The merged commit becomes the leaf's checkpoint. A refusal fails the node: the work goes back to
-// the loop (Phase 4), and a resume starts the gate again from the last checkpoint.
+// The merged commit becomes the leaf's checkpoint, and the commit Landed names. With n's recheck: changed, the gate
+// runs no check on a head whose loop's checks passed with what they would read now (keptChecks; change
+// checks-run-once). A refusal fails the node: the work goes back to the loop (Phase 4), and a resume starts the gate
+// again from the last checkpoint.
 func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	attempt, err := startAttempt(r, n)
 	if err != nil {
@@ -37,10 +41,19 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 	rec := r.State.Leaves[n.Repo]
 	began := time.Now()
-	res, landErr := merge.Land(ctx, merge.Spec{Leaf: l, Branch: rec.Branch, Base: "main", Lock: r.LockFile(n.Repo),
+	spec := merge.Spec{Leaf: l, Branch: rec.Branch, Base: "main", Lock: r.LockFile(n.Repo),
 		Check: func(ctx context.Context) error {
 			return tidied(ctx, l, runChecks(ctx, r, n, attempt, n.Checks, n.Repo, l.Dir()))
-		}})
+		}}
+	var kept []run.CheckRecord // the records the gate kept, when it ran no check
+	if n.Rechecks() == schema.RecheckChanged {
+		spec.Kept = func(ctx context.Context, head, base string) bool {
+			var ok bool
+			kept, ok = keptChecks(ctx, r, n, rec.Checked, head, base, time.Now())
+			return ok
+		}
+	}
+	res, landErr := merge.Land(ctx, spec)
 	var hs *hardStop
 	if errors.As(landErr, &hs) { // the sandbox broke a hardening rule
 		return hs
@@ -58,20 +71,79 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 		}
 		return failLanding(r, n, ev, landErr)
 	}
-	rec.Checkpoint = res.Merged
+	rec.Checkpoint, rec.Landed = res.Merged, res.Merged
 	r.State.Leaves[n.Repo] = rec
 	ev.Result, ev.Commit = "merged into main", res.Merged
+	summary := fmt.Sprintf("merged %s into main at %s", rec.Branch, res.Merged)
+	if res.Kept {
+		ev.Note = keptNote(res.Merged, kept)
+		summary += "; checks passed in the loop"
+	}
 	if err := r.Log(ev); err != nil {
 		return err
 	}
-	r.State.Summaries[n.ID] = fmt.Sprintf("merged %s into main at %s", rec.Branch, res.Merged)
+	r.State.Summaries[n.ID] = summary
 	return nil
+}
+
+// recheckBound is how old the oldest record a land keeps may be (change checks-run-once, Q2): the advisory services
+// that some checks ask answer differently over time.
+const recheckBound = 24 * time.Hour
+
+// keptChecks says whether the records cover every check of the merge node n's list on head, the branch's head with
+// base merged in, and returns them (change checks-run-once). Each record must be of head, ended on base, with the
+// realm pin, the design hash, the consumed contract's commit and the binding contract's variables that the gate would
+// give the check now, less than recheckBound before now. Anything missing, different or unreadable is a no: the gate then runs every check.
+func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.CheckRecord, head, base string, now time.Time) ([]run.CheckRecord, bool) {
+	if len(n.Checks) == 0 {
+		return nil, false
+	}
+	rl, err := r.Setup.NodeRealm(n)
+	if err != nil || rl.Hash == "" {
+		return nil, false
+	}
+	contract, err := apiContractOf(ctx, r, n)
+	if err != nil {
+		return nil, false
+	}
+	bound, err := boundEnv(r, n.ID)
+	if err != nil {
+		return nil, false
+	}
+	var kept []run.CheckRecord
+	for _, name := range n.Checks {
+		i := slices.IndexFunc(records, func(c run.CheckRecord) bool { return c.Check == name })
+		if i < 0 {
+			return nil, false
+		}
+		c := records[i]
+		if c.Commit != head || c.Main != base || c.RealmSHA256 != rl.Hash || c.DesignSHA256 != r.State.DesignSHA256 ||
+			c.Contract != contract.Commit || c.Bound != boundKey(bound) || c.Ended.IsZero() || c.Ended.After(now) || now.Sub(c.Ended) >= recheckBound {
+			return nil, false
+		}
+		kept = append(kept, c)
+	}
+	return kept, true
+}
+
+// keptNote is the note of a land that ran no check: on what commit the checks passed, in which loop and attempt.
+func keptNote(commit string, kept []run.CheckRecord) string {
+	var names, where []string
+	for _, c := range kept {
+		names = append(names, c.Check)
+		if w := fmt.Sprintf("loop %s, attempt %d", c.Loop, c.Attempt); !slices.Contains(where, w) {
+			where = append(where, w)
+		}
+	}
+	return fmt.Sprintf("checks not run again: %s passed on %s in %s", strings.Join(names, ", "), commit, strings.Join(where, "; "))
 }
 
 // runPointer moves n's leaf pointer in the leaf's parent umbrella to the leaf's main, one level
 // (spec §3.4), under the parent's lock: n's pack checks run in the leaf at that commit, its
-// acceptance checks in the parent, and the shrink guard reads the parent's generated files. A
-// shrunk file stops the run at the hard approval point shrink-guard; failed checks fail the node.
+// acceptance checks in the parent, and the shrink guard reads the parent's generated files. With n's
+// recheck: changed, the leaf's checks do not run when that commit is the one the leaf's last land
+// checked and landed (change checks-run-once); the acceptance checks always run. A shrunk file stops
+// the run at the hard approval point shrink-guard; failed checks fail the node.
 func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	attempt, err := startAttempt(r, n)
 	if err != nil {
@@ -109,12 +181,17 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 		return err
 	}
 	s := r.State
+	check := func(ctx context.Context) error {
+		return tidied(ctx, l, runChecks(ctx, r, n, attempt, n.Checks, n.Repo, l.Dir()))
+	}
+	var kept string // the note of a move that does not run the leaf's checks again
+	if rec := s.Leaves[n.Repo]; n.Rechecks() == schema.RecheckChanged && rec.Landed != "" && rec.Landed == to {
+		check, kept = nil, landedNote(rec)
+	}
 	began := time.Now()
 	res, moveErr := pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: l, To: to,
-		Lock: r.LockFile(parentRepo),
-		Check: func(ctx context.Context) error {
-			return tidied(ctx, l, runChecks(ctx, r, n, attempt, n.Checks, n.Repo, l.Dir()))
-		},
+		Lock:  r.LockFile(parentRepo),
+		Check: check,
 		Acceptance: func(ctx context.Context) error {
 			return runAcceptance(ctx, r, n, attempt, parentRepo, parent.Dir, n.Repo, to)
 		},
@@ -167,12 +244,28 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 			}
 		}
 	}
-	ev.Result, ev.Commit = "moved "+child, res.Commit
+	ev.Result, ev.Commit, ev.Note = "moved "+child, res.Commit, kept
 	if err := r.Log(ev); err != nil {
 		return err
 	}
 	s.Summaries[n.ID] = fmt.Sprintf("moved %s to %s", child, to)
 	return nil
+}
+
+// landedNote is the note of a move to the commit the leaf's last land checked and landed, which runs no leaf check:
+// that commit, and the loop and attempt the checks passed in when the land kept the loop's records of it.
+func landedNote(rec run.LeafRecord) string {
+	note := "leaf checks not run again: land checked and landed " + rec.Landed
+	var on []run.CheckRecord
+	for _, c := range rec.Checked {
+		if c.Commit == rec.Landed {
+			on = append(on, c)
+		}
+	}
+	if len(on) > 0 {
+		note = keptNote(rec.Landed, on)
+	}
+	return note
 }
 
 // runAcceptance runs a pointer node's acceptance checks (change voluspa): for each check the node names, the
@@ -205,6 +298,9 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 					return &nodeFailure{err}
 				} else if err != nil {
 					return sandboxStart(err)
+				}
+				if runner, err = withBound(r, n.ID, runner); err != nil {
+					return err
 				}
 				exec = func(argv []string, logPath string) (error, error) {
 					return commandOn(ctx, runner, n.ID, argv, time.Duration(n.Timeout), logPath)

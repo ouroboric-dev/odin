@@ -4,8 +4,11 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -50,5 +53,41 @@ func TestEachReviewerWorksInASandboxOfItsOwn(t *testing.T) {
 	}
 	if len(fake.Downs) != 4 || len(r.State.Sandboxes) != 0 {
 		t.Errorf("%d sandboxes stopped, %v still recorded; want all four stopped when Advance returns", len(fake.Downs), r.State.Sandboxes)
+	}
+}
+
+// The reviewers' sandboxes start one after another, each waited for until it is up, and the reviewers then run side by
+// side (B-369): three starts in the same instant made rootless podman fail one of them ("crun: mount devpts").
+func TestTheReviewersSandboxesStartOneAfterAnother(t *testing.T) {
+	t.Parallel()
+	script, seen := roundScript(t, "{ in: 10, out: 10, turns: 1 }")
+	r, fake := startSandboxed(t, threeReviewers, script)
+	var mu sync.Mutex
+	starting, most := 0, 0
+	fake.BeforeUp = func(spec gungnir.SandboxSpec) error {
+		if !strings.HasPrefix(spec.Name, "review/") {
+			return nil
+		}
+		mu.Lock()
+		starting++
+		most = max(most, starting)
+		mu.Unlock()
+		time.Sleep(100 * time.Millisecond) // a start takes time; another that begins meanwhile overlaps it
+		mu.Lock()
+		starting--
+		mu.Unlock()
+		return nil
+	}
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v; want a run that is done", out, err)
+	}
+	if most != 1 {
+		t.Errorf("%d reviewers' sandboxes were starting at once; want one at a time", most)
+	}
+	for rv, n := range seenBy(t, seen) {
+		if n != 3 {
+			t.Errorf("reviewer %s saw %d reviewer(s) started; want all 3, side by side once their sandboxes are up", rv, n)
+		}
 	}
 }

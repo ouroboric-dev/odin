@@ -656,3 +656,44 @@ func TestAPageHoldsOneMainBetweenItsShell(t *testing.T) {
 		t.Errorf("Check() of a shell that holds a main refuses\n%s", got)
 	}
 }
+
+// A prototype names an icon of the company's set, and Odin draws it on the page (change product-icons): the icon's
+// viewBox and shapes in currentColor, with the size and colour of the reference's icon, the label kept.
+func TestThePageDrawsTheCompanysIconWhereThePrototypeNamesIt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../testdata/design-input")); err != nil {
+		t.Fatal(err)
+	}
+	tokens := filepath.Join(dir, "tokens.json")
+	b, _ := os.ReadFile(tokens)
+	os.WriteFile(tokens, []byte(strings.Replace(string(b), `"components": {`, `"icons": {"set": "example", "files": "icons"}, "components": {`, 1)), 0o644)
+	os.MkdirAll(filepath.Join(dir, "icons"), 0o755)
+	for _, name := range schema.IconNames() {
+		os.WriteFile(filepath.Join(dir, "icons", name+".svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path d="M382-240 154-468"/></svg>`), 0o644)
+	}
+	// The reference page shows the set's icons by name, as Asgard writes it once the set is chosen (B-399).
+	os.WriteFile(filepath.Join(dir, "reference", "playground.html"), []byte(`<span class="ds-icon" data-icon="check" aria-hidden="true"></span>`+"\n"), 0o644)
+	in, err := design.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := gallery()
+	u.Screens[1].Prototype = framed(`<p>Uploaded <svg data-icon="check" aria-label="Done"/></p>`)
+	files, err := Files(u, in)
+	if err != nil {
+		t.Fatalf("Files() = %v", err)
+	}
+	var viewer string
+	for _, f := range files {
+		if f.Path == "viewer.html" {
+			viewer = string(f.Data)
+		}
+	}
+	want := `<svg data-icon="check" aria-label="Done" class="ds-icon" viewBox="0 -960 960 960" fill="currentColor" role="img"><path d="M382-240 154-468"></path></svg>`
+	if !strings.Contains(viewer, want) {
+		t.Errorf("the page does not draw the icon as %s:\n%s", want, viewer)
+	}
+	if _, err := Files(u, fixture(t)); err == nil || !strings.Contains(err.Error(), "step 6f") {
+		t.Errorf("a design input with no icon set: Files() = %v; want the icon refused, naming step 6f", err)
+	}
+}

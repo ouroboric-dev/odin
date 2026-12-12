@@ -90,10 +90,27 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 	if err != nil || refusal != "" {
 		return nil, "", "", nil, refusal, err
 	}
+	var opts []schema.ReadyOption
+	b, err := bindingOf(r)
+	if err != nil {
+		return nil, "", "", nil, "", err
+	}
+	if b != nil {
+		// A run with a binding contract: the plan must build each of its operations once, in the leaf that owns it.
+		owner, err := contractLeaf(r, spec)
+		if err != nil {
+			return nil, "", "", nil, "", err
+		}
+		opts = append(opts, schema.WithContract(owner, b.ops))
+	}
 	var problems []schema.Problem
-	if err := schema.CheckReady(fs, leaves); err != nil {
+	if err := schema.CheckReady(fs, leaves, opts...); err != nil {
 		var re *schema.ReadinessError
-		if !errors.As(err, &re) {
+		switch {
+		case errors.Is(err, schema.ErrContractLeaf):
+			// The leaf that owns the contract is Odin's to find, never the planner's to fix.
+			return nil, "", "", nil, "", &nodeFailure{fmt.Errorf("the run binds the contract that %s wrote, and no single leaf of the project owns the API's contract (a realm's leaf.contract): %w", b.node, err)}
+		case !errors.As(err, &re):
 			return nil, "", "", nil, err.Error(), nil
 		}
 		problems = re.Problems
@@ -108,7 +125,11 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 			return nil, "", "", nil, err.Error(), nil
 		}
 	}
-	if problems = append(problems, viewProblems(fs, ui, hasUI)...); len(problems) > 0 {
+	bound := ""
+	if b != nil {
+		bound = string(b.text)
+	}
+	if problems = append(problems, viewProblems(fs, ui, hasUI, bound)...); len(problems) > 0 {
 		return nil, "", "", nil, (&schema.ReadinessError{Problems: problems}).Error(), nil
 	}
 	if fs, err = schema.ReadyOrder(fs); err != nil {
@@ -176,7 +197,8 @@ func writeFeatures(r *run.Run) error {
 // session reads its task from features.json, and Odin, the only reader of that file, puts the task in the prompt).
 // It is empty for a node that works for no task. In order: the title, the layer, the criteria, the named test and
 // the dependencies, then the planner's text under "What the plan says" and, when the task has one, its OpenAPI text
-// under "The contract", in a yaml fence no run of backticks in it can close. Every field is whole: the plan's schema
+// under "The contract", in a yaml fence no run of backticks in it can close; in a run with a binding contract, that it
+// binds and the operations the task builds (boundTask). Every field is whole: the plan's schema
 // and the readiness check bound them, and Odin never cuts one (B-176). Every line is data to the session, written so
 // that none starts a heading.
 func taskInput(r *run.Run, n schema.Node) string {
@@ -198,6 +220,7 @@ func taskInput(r *run.Run, n schema.Node) string {
 	if strings.TrimSpace(f.Contract) != "" {
 		b.WriteString("\n### The contract\n\n" + mdsafe.Fenced("yaml", f.Contract))
 	}
+	b.WriteString(boundTask(r, f.Feature))
 	return b.String()
 }
 
