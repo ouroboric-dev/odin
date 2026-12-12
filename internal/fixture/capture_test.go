@@ -353,3 +353,66 @@ func TestLoadRefusesHashOfRunJSON(t *testing.T) {
 	}
 	t.Log(err)
 }
+
+// TestCaptureSpanHoldsRunJSON moves run.json's created 1 s before the first event and updated 1 s after the last, as
+// Odin writes them: the span runs from the earliest of the two starts to the latest of the two ends, so capture writes
+// both as placeholders, with no warning, and the generator puts them back at the same distances from the events.
+func TestCaptureSpanHoldsRunJSON(t *testing.T) {
+	out := generated(t)
+	dir := run.Dir(filepath.Join(out, "proj"), tinyRun)
+	events := readLedger(t, out)
+	s, err := run.LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Created, s.Updated = events[0].Time.Add(-time.Second), events[1].Time.Add(time.Second)
+	if err := s.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(t.TempDir(), "1")
+	var warnings bytes.Buffer
+	o := tinyOptions(t)
+	o.Warn = &warnings
+	if err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), fixture, o); err != nil {
+		t.Fatal(err)
+	}
+	if warnings.Len() > 0 {
+		t.Errorf("capture warned:\n%s", warnings.String())
+	}
+	runJSON, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledgerText, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"created": "@@T+0@@"`, `"updated": "@@T+3500@@"`} {
+		if !strings.Contains(string(runJSON), want) {
+			t.Errorf("run.json holds no %s:\n%s", want, runJSON)
+		}
+	}
+	for _, want := range []string{`"time":"@@T+1000@@"`, `"time":"@@T+2500@@"`} {
+		if !strings.Contains(string(ledgerText), want) {
+			t.Errorf("the ledger holds no %s:\n%s", want, ledgerText)
+		}
+	}
+	tpl, err := Load(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(t.TempDir(), "gen")
+	if err := Generate(tpl, tinyState, -1, clock, gen); err != nil {
+		t.Fatal(err)
+	}
+	got := readLedger(t, gen)
+	st, err := run.LoadState(run.Dir(filepath.Join(gen, "proj"), tinyRun))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// since still counts from the last event; created and updated keep their distances from the events.
+	if !got[1].Time.Equal(clock.Add(-2*time.Hour)) || !st.Created.Equal(got[0].Time.Add(-time.Second)) || !st.Updated.Equal(got[1].Time.Add(time.Second)) {
+		t.Errorf("events at %v and %v, created %v, updated %v; want the last event 2 h before now, created 1 s before the first, updated 1 s after the last",
+			got[0].Time, got[1].Time, st.Created, st.Updated)
+	}
+}

@@ -80,8 +80,9 @@ const scratchpad = "/tmp/" + "claude-"
 //
 //   - @@ROOT@@ for the output folder: a path under the project is @@ROOT@@/proj/..., under the store
 //     @@ROOT@@/store/..., the config @@ROOT@@/factory.yaml, and a pack outside the store @@ROOT@@/store/graphs/<name>;
-//   - @@T+<ms>@@ for every RFC 3339 time inside the run's span, from its first ledger event to its last: the time from
-//     the first. A time outside the span stays as it is, and is warned of, with its file and line: it will age;
+//   - @@T+<ms>@@ for every RFC 3339 time inside the run's span, from the earliest of its first ledger event and
+//     run.json's created to the latest of its last ledger event and run.json's updated: the time from the span's
+//     start. A time outside the span stays as it is, and is warned of, with its file and line: it will age;
 //   - @@SHA256:<path>@@ for a SHA-256 of a file the rewrite changed, as it was before: config_sha256 of factory.yaml.
 //
 // The ledger loses schema, seq and prev, and run.json the ledger's anchor: the generator writes them again.
@@ -226,10 +227,13 @@ type capturer struct {
 	project, store, runID string
 	state                 *run.State
 	ledger                []byte // the run's ledger as it is
-	start, last           time.Time
-	maps                  []pathMap
-	files                 map[string]*capFile
-	warn                  io.Writer
+	// The run's span is start to end: from the earliest of its first event and run.json's created to the latest of
+	// its last event and run.json's updated. Odin writes created just before the first event and updated just after
+	// the last. start is the template's @@T+0@@; last is the last event, which since counts from.
+	start, last, end time.Time
+	maps             []pathMap
+	files            map[string]*capFile
+	warn             io.Writer
 }
 
 // capFile is a file of the template.
@@ -243,7 +247,8 @@ type capFile struct {
 // pathMap is a folder or file of the run, old, and what the template writes for it, new.
 type pathMap struct{ old, new string }
 
-// readRun reads run.json and the ledger: the run's span is from its first event to its last.
+// readRun reads run.json and the ledger, and the run's span: from the earliest of its first event and run.json's
+// created to the latest of its last event and run.json's updated.
 func (c *capturer) readRun() error {
 	dir := run.Dir(c.project, c.runID)
 	s, err := run.LoadState(dir)
@@ -272,6 +277,13 @@ func (c *capturer) readRun() error {
 	}
 	if c.start.IsZero() {
 		return fmt.Errorf("%s: no events; a run has at least one", p)
+	}
+	c.end = c.last
+	if !s.Created.IsZero() && s.Created.Before(c.start) {
+		c.start = s.Created
+	}
+	if s.Updated.After(c.end) {
+		c.end = s.Updated
 	}
 	return nil
 }
@@ -762,13 +774,13 @@ func (c *capturer) writeTimes(rel, text string) string {
 		at = m[1]
 		s := text[m[0]:m[1]]
 		tm, err := time.Parse(time.RFC3339Nano, s)
-		if err == nil && !tm.Before(c.start) && !tm.After(c.last) {
+		if err == nil && !tm.Before(c.start) && !tm.After(c.end) {
 			b.WriteString(timeMarkOf(c.offset(tm)))
 			continue
 		}
 		b.WriteString(s)
 		fmt.Fprintf(c.warn, "warning: %s:%d: %s is outside the run's span, %s to %s; it stays as it is, so it will age\n",
-			rel, lineAt(text, m[0]), s, c.start.Format(time.RFC3339Nano), c.last.Format(time.RFC3339Nano))
+			rel, lineAt(text, m[0]), s, c.start.Format(time.RFC3339Nano), c.end.Format(time.RFC3339Nano))
 	}
 	b.WriteString(text[at:])
 	return b.String()
