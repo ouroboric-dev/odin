@@ -92,6 +92,11 @@ components:
     rounded: "{rounded.control}"
     padding: "12px"
     width: "320px"
+  waiting-band:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    typography: "{typography.ui-strong}"
+    padding: "8px 16px"
   map-box:
     backgroundColor: "{colors.bg}"
     textColor: "{colors.text}"
@@ -169,14 +174,14 @@ Midnight neutrals with a single accent: the identity palette, used with care, at
 
 | Token | Dark | Light | Role on this page |
 | --- | --- | --- | --- |
-| `bg` | `#0B0D12` | `#FFFFFF` | The page, the map, the legend, the verdict. The ground of each control. |
+| `bg` | `#0B0D12` | `#FFFFFF` | The page, the map, the legend, the verdict. The ground of each control, and of the commands on the waiting band. |
 | `surface` | `#14171F` | `#F4F5F7` | The two side panels: packs and runs, and the file. |
 | `border` | `#2A303C` | `#D8DCE3` | Dividers between regions and table rules. Decoration only. |
 | `text` | `#EDEFF3` | `#0B0D12` | Words, an agent's edge, the focus outline, the edge of a picked box, a toggle that is on. |
 | `muted` | `#9AA3B2` | `#4F5868` | Captions, versions, paths, line numbers, a control's edge, a step's edge, frames, arrows. |
-| `accent` | `#FF4F00` | `#FF4F00` | The gate diamond and the badge of a run that waits at a gate. |
+| `accent` | `#FF4F00` | `#FF4F00` | The gate diamond, the badge of a run mark that waits at a gate, and the waiting band of a run that waits at one. |
 | `accent-text` | `#FF4F00` | `#B83A00` | The words of a run mark that waits. |
-| `on-accent` | `#0B0D12` | `#0B0D12` | The glyph on the waiting badge. |
+| `on-accent` | `#0B0D12` | `#0B0D12` | The glyph on the waiting badge, and the words of the waiting band. |
 | `ok` | `#3FB950` | `#1A7F37` | "accepted" in the verdict. |
 | `warn` | `#D29922` | `#9A6700` | Not used today. Allowed on `bg` only. |
 | `crit` | `#F85149` | `#CF222E` | "refused", a pack's error, a failed or interrupted run mark, a problem notice. |
@@ -184,7 +189,9 @@ Midnight neutrals with a single accent: the identity palette, used with care, at
 ### Primary
 
 - **International Orange** (`#FF4F00`): approval points. The gate is a 28 px diamond filled with orange, and a waiting
-  run mark is an orange badge with a Midnight glyph. The logo's tail is the only other orange on the page.
+  run mark is an orange badge with a Midnight glyph. While a run waits at a gate, the run's top lines end in an orange
+  band with Midnight words, which says where the run waits and how to answer it. The logo's tail is the only other
+  orange on the page.
 
 ### Neutral
 
@@ -195,7 +202,8 @@ Midnight neutrals with a single accent: the identity palette, used with care, at
 ### Named Rules
 
 **The One Lever Rule.** Orange means one thing: a person decides here. On this page that is a gate, and a run that
-waits at one. It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned
+waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the waiting band of the run's top
+lines (Components, The run's top lines). It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned
 over, not orange. Text on orange is Midnight, never white.
 
 **The Named Ground Rule.** Each rule in `page.css` that sets a colour also names the ground under it with
@@ -420,6 +428,27 @@ The verdict is `aria-live` and is never `display: none`.
 A caption in UI Strong, heads in caption `muted`, a 1 px `border` rule under each row. Values keep their line breaks
 and wrap at any letter, so a long path never makes the panel scroll sideways.
 
+### The run's top lines
+
+In run mode the run's top lines are under the bar, in place of the realm help line. The first line leads with the
+run's state: its word in UI Strong ("Waiting for you", "Running", "Done": the words of the tab's title), then the
+run's id, the graph, the times, the spend and the time since the last line, with Leave the run at the right. The word
+has a place of its own (`.run-now`), apart from the rest of the line, which the page writes again each second. The
+run's serpent is to stand in that place before the word (The Serpent Rule): the line is 20 px high, so a serpent of
+20 px keeps its height, and a turn of it is not cut short by the next second's line. The second line gives the stage,
+the tasks and what the asking does; under it come the sentence of the state and the error of an answer that failed.
+
+**The waiting band.** While the run waits at a gate, and never else, the top lines end in a band of `accent` from
+edge to edge, with `on-accent` words: `Waiting for you at <gate>.` in UI Strong, then "Answer in a terminal:" and the
+commands of README.md with the run's id and the gate filled in, `ygg approve <run-id> <gate>` and
+`ygg reject <run-id> <gate> --reason "..."`. Each command is in Mono, `text` on a patch of `bg` with 4 px corners, and
+one click selects all of it. The band is the last of the top lines, so the state word above it does not move when the
+band comes or goes. While the band shows, the sentence of the state leaves out the gate, which the band says.
+
+**What a screen reader hears.** A status (`role="status"`), in the page but out of sight, says the state when it
+changes, and only then: `Run <id>: waiting for you at <gate>.`, `Run <id>: done.`. It holds no time, so a second that
+passes says nothing.
+
 ### Legend
 
 A panel of 320 px over the map, with one entry per kind. Each entry has a sample drawn with the map's own classes, a
@@ -427,14 +456,14 @@ name in UI Strong, and a sentence. The legend draws no shape of its own.
 
 ### The tab
 
-Planned, agreed with the founder on 2026-12-12, not built yet. A run goes on for hours, and the operator follows it
-from another tab. The tab is where they see it without looking at the page, so in run mode the tab says the run's
+Agreed with the founder on 2026-12-12. The title is built; the icon is planned, not built yet. A run goes on for
+hours, and the operator follows it from another tab. The tab is where they see it without looking at the page, so in run mode the tab says the run's
 state twice: in its title and in its icon.
 
 **The title** starts with the state, because a browser cuts a tab's title from the end: `Running · Run <id> ·
 Graph editor`, `Waiting for you · Run <id> · Graph editor`, "Failed", "Interrupted", "Paused", "Unknown", "Done". The
-page sets it each time the state changes. Out of run mode the title stays "Graph editor". The words always tell the
-state, also where the icon cannot.
+page sets it each time the state changes. Before the run's first view comes, the title is `Run <id> · Graph editor`.
+Out of run mode the title stays "Graph editor". The words always tell the state, also where the icon cannot.
 
 **The icon** is the favicon with a dot in the centre of the ring, the gap in the middle of the serpent. The ring keeps
 its whole shape, so the logo still reads, and the dot has the colour of the state:

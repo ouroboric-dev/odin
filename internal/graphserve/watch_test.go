@@ -849,3 +849,76 @@ func TestRowsKeepTextAsText(t *testing.T) {
 		}
 	}
 }
+
+// tabWords are the words YggWatch.top gives the run's state where the page leads with it, as the test reads them.
+type tabWords struct {
+	Now, Title, Said, Waits, Besides string
+	Answers                          []string
+}
+
+// The words of the run's state where the page leads with it (DESIGN.md, The tab and The One Lever Rule): the state
+// word that leads the top line, the tab's title, what a screen reader says when the state changes, and the band of a
+// run that waits at a gate with the commands that answer it. testdata/watch/tab.js runs top on the view of the run
+// stopped at design-gate, put in each of the seven states of a run, and checks the rules it states; then this test
+// holds the words: the title starts with the state, as a browser cuts a title from its end; a run stopped at a gate
+// waits for the one who reads the page; the commands are README.md's ygg approve and ygg reject, with the run's id and
+// the gate's node filled in and only the words each requires; and a run id or a node a shell would split is quoted.
+func TestWatchTellsTheState(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, watch := pageScript(t, "layout.js"), pageScript(t, "watch.js")
+	dir := t.TempDir()
+	v, err := runview.Build(fixture(t, "Gate").Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWatched(t, dir, "Gate", v)
+	said := checked(t, node, "testdata/watch/tab.js", layout, watch, filepath.Join(dir, "Gate.run.json"))
+	got := map[string]tabWords{}
+	for _, line := range strings.Split(said, "\n") {
+		rest, ok := strings.CutPrefix(line, "tab ")
+		if !ok {
+			continue
+		}
+		i := strings.Index(rest, " {")
+		var w tabWords
+		if i < 0 || json.Unmarshal([]byte(rest[i+1:]), &w) != nil {
+			t.Fatalf("the checker's line %q", line)
+		}
+		got[rest[:i]] = w
+	}
+	id := v.Run.ID
+	run := "Run " + id
+	for name, want := range map[string]tabWords{
+		"running": {Now: "Running", Title: "Running · " + run + " · Graph editor", Said: run + ": running."},
+		"stopped": {Now: "Waiting for you", Title: "Waiting for you · " + run + " · Graph editor", Said: run + ": waiting for you at design-gate.",
+			Waits: "Waiting for you at design-gate.", Answers: []string{"ygg approve " + id + " design-gate", `ygg reject ` + id + ` design-gate --reason "..."`}},
+		"paused":      {Now: "Paused", Title: "Paused · " + run + " · Graph editor", Said: run + ": paused."},
+		"interrupted": {Now: "Interrupted", Title: "Interrupted · " + run + " · Graph editor", Said: run + ": interrupted.", Besides: "No process holds the run, and it did not end."},
+		"unknown":     {Now: "Unknown", Title: "Unknown · " + run + " · Graph editor", Said: run + ": unknown.", Besides: "The page cannot tell whether a process holds the run."},
+		"failed":      {Now: "Failed", Title: "Failed · " + run + " · Graph editor", Said: run + ": failed."},
+		"done":        {Now: "Done", Title: "Done · " + run + " · Graph editor", Said: run + ": done."},
+		"a gate in a task": {Now: "Waiting for you", Title: "Waiting for you · " + run + " · Graph editor", Said: run + ": waiting for you at design-gate.",
+			Waits: "Waiting for you at design-gate, in the task t1.", Answers: []string{"ygg approve " + id + " design-gate", `ygg reject ` + id + ` design-gate --reason "..."`}},
+		"an id and a node a shell splits": {Now: "Waiting for you", Title: "Waiting for you · Run run 1; it's · Graph editor", Said: "Run run 1; it's: waiting for you at $(gate).",
+			Waits: "Waiting for you at $(gate).", Answers: []string{`ygg approve 'run 1; it'\''s' '$(gate)'`, `ygg reject 'run 1; it'\''s' '$(gate)' --reason "..."`}},
+		"stopped, with an error": {Now: "Waiting for you", Title: "Waiting for you · " + run + " · Graph editor", Said: run + ": waiting for you at design-gate.",
+			Waits: "Waiting for you at design-gate.", Answers: []string{"ygg approve " + id + " design-gate", `ygg reject ` + id + ` design-gate --reason "..."`},
+			Besides: "Error: the disk is full"},
+	} {
+		w, ok := got[name]
+		if !ok {
+			t.Errorf("the checker gave no words for %s", name)
+			continue
+		}
+		if want.Answers == nil {
+			want.Answers = []string{}
+		}
+		if fmt.Sprintf("%q", w) != fmt.Sprintf("%q", want) {
+			t.Errorf("%s: top gives %+v\nwant %+v", name, w, want)
+		}
+	}
+	// The title out of the run mode is page.html's own, which ends the title of a run.
+	if !strings.Contains(pageHTML(t), "<title>Graph editor</title>") {
+		t.Error(`page.html's title is not "Graph editor", which ends the tab's title of a run`)
+	}
+}

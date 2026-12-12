@@ -2609,3 +2609,143 @@ func TestPageNoNameTaken(t *testing.T) {
 		}
 	}
 }
+
+// ---- The run's state where the page leads with it (DESIGN.md, The tab and The One Lever Rule)
+
+// tabFaults says where the page could bury the run's state, say it again when nothing changed, leave it behind when
+// the run is left, or show the band of a gate when the run waits at none. The state word leads the top line: in
+// page.html #run-state stands in .run-now before #run-line, and the run's serpent is to stand before it there (The
+// Serpent Rule, planned), so the line that is written again each second is not its place. showTop writes the state
+// word, the tab's title and #run-said only when their words change (writeOnce), and the title is the text of the
+// head's <title>. #run-said is a status that stays in the page, out of sight: never hidden. While the run waits at a
+// gate, the band #run-waits shows where and the commands, and #run-why gives only what besides says. The state is no
+// part of the line written each second. openRun starts
+// with no band and a title of the run with no state, and quitRun gives the page its own title back and says nothing.
+func tabFaults(js, html string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "showTop(now)", "writeOnce(byId('run-state'), top.now);", "showWaits(top);", "writeTitle(top.title);",
+		"writeOnce(byId('run-said'), top.said);", "note(byId('run-why'), top.waits ? top.besides : top.why);")...)
+	faults = append(faults, needIn(code, "writeOnce(place, text)", "if (place.textContent !== text) place.textContent = text;")...)
+	faults = append(faults, needIn(code, "writeTitle(text)", "writeOnce(document.head.querySelector('title'), text);")...)
+	faults = append(faults, needIn(code, "showWaits(top)", "byId('run-waits').hidden = !top.waits;", "writeOnce(byId('waits-words'), top.waits);",
+		"writeOnce(byId('answer-approve'), top.answers[0] || '');", "writeOnce(byId('answer-reject'), top.answers[1] || '');")...)
+	faults = append(faults, needIn(code, "openRun(id)", "byId('run-waits').hidden = true;", "writeTitle('Run ' + id + ' · ' + PAGE_TITLE);")...)
+	faults = append(faults, needIn(code, "quitRun()", "writeTitle(PAGE_TITLE);", "byId('run-said').textContent = '';")...)
+	if !strings.Contains(code, "var PAGE_TITLE = document.head.querySelector('title').textContent;") {
+		faults = append(faults, "page.js has no var PAGE_TITLE = document.head.querySelector('title').textContent;")
+	}
+	if strings.Contains(code, "topPart('run-state'") {
+		faults = append(faults, "the state is a part of the line written each second (topPart('run-state'): its place is #run-state, before the line")
+	}
+	now, state, line := strings.Index(html, `<span class="run-now">`), strings.Index(html, `<span class="run-state" id="run-state"></span>`), strings.Index(html, `<span id="run-line"></span>`)
+	if now < 0 || state < 0 || line < 0 || !(now < state && state < line) {
+		faults = append(faults, `page.html has no <span class="run-now"> that holds #run-state before #run-line: the state leads the top line`)
+	}
+	if !strings.Contains(html, `<p class="unseen" id="run-said" role="status"></p>`) {
+		faults = append(faults, `page.html has no <p class="unseen" id="run-said" role="status"></p>: a change of the run's state is said`)
+	}
+	if !regexp.MustCompile(`<div class="run-waits" id="run-waits" hidden>`).MatchString(html) {
+		faults = append(faults, `page.html has no <div class="run-waits" id="run-waits" hidden>`)
+	}
+	if waits, end := strings.Index(html, `id="run-waits"`), strings.Index(html, `</section>`); waits < 0 || end < waits ||
+		strings.Count(html[waits:end], `id="run-`) != 2 || !strings.Contains(html[waits:end], `id="run-said"`) {
+		faults = append(faults, "#run-waits is not the last of the top lines, with only #run-said after it: the band is at their foot, so the state word does not move")
+	}
+	return faults
+}
+
+// bandFaults says where page.css could take the band of a gate or the status out of the rules: the band is --accent
+// with --on-accent words, and the commands on it sit on --bg (The One Lever Rule: orange where a person decides, and
+// its words never white); the status is out of sight but never display: none, so its live region stays.
+func bandFaults(rules []cssRule) []string {
+	value := func(sel, prop string) string {
+		for _, r := range rules {
+			if strings.Join(strings.Fields(r.sel), " ") != sel {
+				continue
+			}
+			for _, d := range r.decls {
+				if d.prop == prop {
+					return d.value
+				}
+			}
+		}
+		return ""
+	}
+	var faults []string
+	for _, c := range []struct{ sel, prop, want string }{
+		{".run-waits", "background", "var(--accent)"}, {".run-waits", "color", "var(--on-accent)"},
+		{".answer", "background", "var(--bg)"}, {".answer", "color", "var(--text)"},
+		{".unseen", "position", "absolute"}, {".unseen", "clip-path", "inset(50%)"},
+	} {
+		if got := value(c.sel, c.prop); got != c.want {
+			faults = append(faults, fmt.Sprintf("%s sets %s to %q, want %s", c.sel, c.prop, got, c.want))
+		}
+	}
+	for _, r := range rules {
+		if strings.Contains(r.sel, ".unseen") || strings.Contains(r.sel, "#run-said") {
+			for _, d := range r.decls {
+				if (d.prop == "display" && d.value == "none") || d.prop == "visibility" {
+					faults = append(faults, fmt.Sprintf("%s sets %s: %s, which takes the status out of what a screen reader hears", r.sel, d.prop, d.value))
+				}
+			}
+		}
+	}
+	return faults
+}
+
+// The run's state leads where the page says it (DESIGN.md, The tab and The One Lever Rule): what the page source holds
+// and no test of Node can drive, with a breaking edit each case refuses. testdata/watch/tab.js holds the words
+// themselves (TestWatchTellsTheState).
+func TestPageLeadsWithTheState(t *testing.T) {
+	js, html := string(read(t, "page.js")), pageHTML(t)
+	css := string(read(t, "page.css"))
+	for _, f := range tabFaults(js, html) {
+		t.Error(f)
+	}
+	for _, f := range bandFaults(mustCSS(t, "page.css", cssText(t, "page.css"))) {
+		t.Error("page.css: " + f)
+	}
+	for name, c := range map[string]struct{ in, from, to, want string }{
+		"refuses a status said every second": {"js", "  if (place.textContent !== text) place.textContent = text;", "  place.textContent = text;",
+			"writeOnce(place, text) does not hold if (place.textContent"},
+		"refuses a title left with the run's state": {"js", "  writeTitle(PAGE_TITLE);\n", "", "quitRun() does not hold writeTitle(PAGE_TITLE);"},
+		"refuses a title that never says the state": {"js", "  writeTitle(top.title);\n", "", "showTop(now) does not hold writeTitle(top.title);"},
+		"refuses a band shown at no gate":           {"js", "  byId('run-waits').hidden = !top.waits;\n", "  byId('run-waits').hidden = false;\n", "showWaits(top) does not hold byId('run-waits').hidden = !top.waits;"},
+		"refuses the gate said twice":               {"js", "note(byId('run-why'), top.waits ? top.besides : top.why);", "note(byId('run-why'), top.why);", "showTop(now) does not hold note(byId('run-why'), top.waits"},
+		"refuses the state written in the line of each second": {"js", "showLine(byId('run-line'), [topPart('run-id', top.run),", "showLine(byId('run-line'), [topPart('run-state', top.now), topPart('run-id', top.run),",
+			"its place is #run-state"},
+		"refuses the state after the run": {"html", `<span class="run-now"><span class="run-state" id="run-state"></span></span><span id="run-line"></span>`,
+			`<span id="run-line"></span><span class="run-now"><span class="run-state" id="run-state"></span></span>`, "the state leads the top line"},
+		"refuses a status hidden from all": {"html", `<p class="unseen" id="run-said" role="status"></p>`, `<p class="unseen" id="run-said" role="status" hidden></p>`,
+			"a change of the run's state is said"},
+		"refuses the band above the state's lines": {"html", `  <div class="run-waits" id="run-waits" hidden>`, `  <div class="run-waits" id="run-waits" hidden></div>
+  <p class="run-line" id="run-stage-before">`, "the last of the top lines"},
+		"refuses white words on the band":    {"css", "  color: var(--on-accent);\n  --on: var(--accent);", "  color: var(--bg);\n  --on: var(--accent);", ".run-waits sets color"},
+		"refuses a status that is not there": {"css", "  clip-path: inset(50%);\n", "  clip-path: inset(50%);\n  display: none;\n", "takes the status out"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := map[string]string{"js": js, "html": html, "css": css}[c.in]
+			if !strings.Contains(src, c.from) {
+				t.Fatalf("the %s does not hold %q", c.in, c.from)
+			}
+			broken := strings.Replace(src, c.from, c.to, 1)
+			var got []string
+			switch c.in {
+			case "js":
+				got = tabFaults(broken, html)
+			case "html":
+				got = tabFaults(js, broken)
+			case "css":
+				stripped, err := stripCSSComments(broken)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = bandFaults(mustCSS(t, name, stripped))
+			}
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}

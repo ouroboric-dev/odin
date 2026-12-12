@@ -32,13 +32,18 @@
 <div id="realm-notice" role="status" aria-label="Realm preview"></div>
 <section id="run-top" aria-label="The run" hidden>
   <div class="run-head">
-    <p class="run-line" id="run-line"></p>
+    <p class="run-line"><span class="run-now"><span class="run-state" id="run-state"></span></span><span id="run-line"></span></p>
     <button type="button" id="run-leave">Leave the run</button>
   </div>
   <p class="run-line" id="run-stage"></p>
   <p class="caption" id="run-why" hidden></p>
   <p id="run-ledger" hidden></p>
   <p class="problem" id="run-problem" hidden></p>
+  <div class="run-waits" id="run-waits" hidden>
+    <p class="waits-words" id="waits-words"></p>
+    <p class="answers">Answer in a terminal: <code class="answer" id="answer-approve"></code> <code class="answer" id="answer-reject"></code></p>
+  </div>
+  <p class="unseen" id="run-said" role="status"></p>
 </section>
 <div id="run-notice" role="status" aria-label="The pack of the run"></div>
 <div class="work">

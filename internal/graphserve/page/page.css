@@ -158,18 +158,66 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 #realm-notice button:hover { border-color: var(--text); --on: var(--bg); }
 
 /* The run mode (watch spec §3.10): the run's top line under the top bar, in place of the realm preview, which is
-   hidden then. Its first line is the run, its state and its times, with the button that leaves the run mode at the
-   right; the second the stage, the tasks and what the asking does. A line that is too long wraps: nothing cuts it.
-   The state is a word, in the strong weight, never a colour alone. Under them, the sentence of the state and the error
-   of an answer that failed. The notice of the run's pack is under the top line, as the realm notice is. */
+   hidden then. Its first line leads with the run's state, then the run and its times, with the button that leaves the
+   run mode at the right; the second the stage, the tasks and what the asking does. A line that is too long wraps:
+   nothing cuts it. The state is a word, in the strong weight, never a colour alone. Under them, the sentence of the
+   state and the error of an answer that failed. The notice of the run's pack is under the top line, as the realm
+   notice is.
+
+   .run-now holds the state word, which is written when the state changes: the rest of the line is written each second.
+   The run's serpent (DESIGN.md, The Serpent Rule, planned) is to stand in it before the word, 8 px from it, and
+   centred on the line, which is 20 px high: a serpent of 20 px keeps the line's height, and a turn of it is not cut
+   short by the next second's line. */
 #run-top { grid-row: 4; padding: 8px 16px; border-top: 1px solid var(--border); }
 .run-head { display: flex; align-items: baseline; gap: 12px; }
 .run-head .run-line { flex: 1 1 auto; min-width: 0; }
 .run-head button { flex: none; }
 .run-line { overflow-wrap: anywhere; }
+.run-now { display: inline-flex; align-items: center; gap: 8px; }
 .run-line .run-id, .run-line .run-state { font-weight: var(--weight-ui-strong); }
 #run-top .problem { margin-top: 4px; overflow-wrap: anywhere; color: var(--crit); --on: var(--bg); }
 #run-ledger { margin-top: 4px; overflow-wrap: anywhere; }
+
+/* The run that waits at a gate (DESIGN.md, The One Lever Rule): a band of --accent across the foot of the top lines,
+   from edge to edge, while a person must decide, and never else. Its words are --on-accent, never white. The commands
+   that answer the gate sit on --bg, in the file's face, and one click selects a whole command. The band is the last of
+   the top lines, so the state word above it does not move when it comes or goes. */
+.run-waits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin: 8px -16px -8px;
+  padding: 8px 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  --on: var(--accent);
+}
+.waits-words { font-weight: var(--weight-ui-strong); }
+.answers { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.answer {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+  line-height: var(--leading-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* What a screen reader says when the run's state changes (#run-said, role="status"): in the page, and out of sight. It
+   keeps no height, and is never display: none, so its live region stays. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 #run-notice { grid-row: 5; padding: 8px 16px; border-top: 1px solid var(--border); max-height: 25vh; overflow: auto; }
 #run-notice:empty { padding: 0; border: 0; }
 #run-notice .problem { color: var(--crit); --on: var(--bg); }
