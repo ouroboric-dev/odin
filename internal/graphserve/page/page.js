@@ -12,8 +12,8 @@
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
 //   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
-//   #run-top      the top line of the open run, in the run mode only: the word of its state in #run-state, which
-//                 leads the line, then #run-line and #run-stage, the outcome of a run that is done in #run-outcome, the
+//   #run-top      the top line of the open run, in the run mode only: the run's serpent (runSerpent) and the
+//                 word of its state in #run-state, which lead the line, then #run-line and #run-stage, the outcome of a run that is done in #run-outcome, the
 //                 sentence of its state in #run-why, what changed since the person last looked in #run-since, the notice of
 //                 the lines of its ledger that do not parse in #run-ledger, the error of an answer that failed in
 //                 #run-problem, the band of a run that waits at a gate in #run-waits (#waits-words, #gate-read,
@@ -527,7 +527,8 @@ function showVerdict(verdict) {
 //   <svg class="map-svg" role="group">  a copy of the one page.html holds in #map-start. The viewBox is the layout's
 //                                       size with the labels and the marks of the open stages around it; the width
 //                                       and the height are that size times the scale, so a zoom changes two attributes
-//     <defs>                            the head of an arrow, which each arrow names with marker-end
+//     <defs>                            the heads of the arrows, which each arrow names with marker-end: the
+//                                       triangle, and the serpent's head of a loop's return
 //     <g class="stages">                the mark of each open stage, under everything: see drawMark
 //     <g class="arrows">                a <polyline> for each arrow, under the boxes
 //     <g>                               a <g class="node …"> for each box, in the view's order, which is so the order
@@ -789,22 +790,41 @@ function drawMark(map, mark, what, button) {
 
 // ---- The arrows
 
-// arrowHead is the head every arrow ends in. An arrow names it with marker-end: the page's checks refuse a <use>
+// arrowHead gives the heads the arrows end in: the triangle of every arrow, and the serpent's head of a loop's return
+// (DESIGN.md, The Serpent Rule). An arrow names its head with marker-end (headOf): the page's checks refuse a <use>
 // with an address.
 function arrowHead() {
-  var defs = draw('defs'), marker = draw('marker'), head = draw('path', 'head');
-  marker.setAttribute('id', 'arrow-head');
-  marker.setAttribute('viewBox', '0 0 8 8');
-  marker.setAttribute('refX', '8');
+  var defs = draw('defs'), triangle = headMarker(HEAD, TRIANGLE), serpent = headMarker(SERPENT_HEAD, SERPENT.head);
+  triangle.setAttribute('id', 'arrow-head');
+  serpent.setAttribute('id', 'serpent-head');
+  defs.append(triangle, serpent);
+  return defs;
+}
+
+// The heads of the arrows, pointing right, their tip at the right edge of a box w wide and 8 high. The triangle is
+// HEAD square. The serpent's head is drawn new for the page, in the manner of the logo's serpent: a neck as thick as
+// the line, a jaw wider than the triangle, and a snout that narrows to the tip, so that it still reads as an arrow.
+var TRIANGLE = 'M0,0.5 L8,4 L0,7.5 Z';
+var SERPENT_HEAD = 10; // its length: the triangle's 8 and the neck
+
+// headMarker makes the <marker> of a head, its length w and its path d. Its id is the caller's to give.
+function headMarker(w, d) {
+  var marker = draw('marker'), head = draw('path', 'head');
+  marker.setAttribute('viewBox', '0 0 ' + w + ' 8');
+  marker.setAttribute('refX', String(w));
   marker.setAttribute('refY', '4');
-  marker.setAttribute('markerWidth', String(HEAD));
+  marker.setAttribute('markerWidth', String(w));
   marker.setAttribute('markerHeight', String(HEAD));
   marker.setAttribute('markerUnits', 'userSpaceOnUse');
   marker.setAttribute('orient', 'auto');
-  head.setAttribute('d', 'M0,0.5 L8,4 L0,7.5 Z');
+  head.setAttribute('d', d);
   marker.append(head);
-  defs.append(marker);
-  return defs;
+  return marker;
+}
+
+// headOf is the address of the head an arrow of a look ends in: a loop's return ends in the serpent's head.
+function headOf(look) {
+  return look === 'line return' ? 'url(#serpent-head)' : 'url(#arrow-head)';
 }
 
 // lineOf draws the line of a look of an arrow, "line", "line back" or "line implied": a <polyline> with the classes
@@ -815,14 +835,15 @@ function lineOf(look) {
 }
 
 // drawArrow draws an arrow through its points, with the look and the words pick.js gives it: a way back is dashed,
-// an implied one dotted. The page decides neither, so the test of the legend holds what the map draws. The words go
+// an implied one dotted, and a loop's return ends in a serpent's head. The page decides none of it, so the test of
+// the legend holds what the map draws. The words go
 // on a ground of their own, in the layer over the boxes, where placeLabels puts them.
 function drawArrow(map, arrow, arrows, labels) {
-  var path = lineOf(YggPick.arrowLook(arrow));
+  var look = YggPick.arrowLook(arrow), path = lineOf(look);
   var label = draw('g'), ground = draw('rect', 'ground');
   var words = line(map, 'text', 'note', YggPick.arrowWords(arrow, state.index), Infinity);
   path.setAttribute('points', arrow.points.map(function (p) { return p.x + ',' + p.y; }).join(' '));
-  path.setAttribute('marker-end', 'url(#arrow-head)');
+  path.setAttribute('marker-end', headOf(look));
   arrows.append(path);
   label.append(ground, words.el);
   labels.append(label);
@@ -872,6 +893,33 @@ var GLYPHS = {
   interrupted: 'M7.5,1.5 L4,6 H8 L4.5,10.5'
 };
 
+// The serpent (DESIGN.md, The Serpent Rule): Jormungandr, who bites his own tail, is the loop. He is drawn new for the
+// page, in the manner of the logo's serpent and never cut from it: a thick ring, filled and never stroked, with a
+// blunt head at the top that chases a tail thinning to a point, clockwise. He is open, with a gap of about a sixth of
+// the ring from head to tail, until the run or the loop is done, and closed, the head biting the tail, when it is:
+// the shape tells done from every other state without colour. Both are in a square of 20 (SERPENT_BOX). The run's
+// top line leads with one of 20 (runSerpent); a loop's mark on the map is one of SERPENT_MARK in place of
+// the glyph of its state, in that state's colour. head is the serpent's head a loop's return ends in (headMarker).
+var SERPENT = {
+  open: 'M17.3,8.7 L17.6,9.7 L17.7,10.8 L17.6,11.8 L17.4,12.9 L17.1,13.9 L16.6,14.9 L15.9,15.8 L15.1,16.7 L14.2,17.4 L13.2,18 L12.1,18.4 L10.9,18.7 L9.7,18.9 L8.5,18.8 L7.3,18.6 L6.1,18.3 L5,17.7 L4,17 L3.1,16.1 L2.3,15.1 L1.7,14 L1.3,12.8 L0.9,11.6 L0.8,10.4 L0.8,9.1 L1,7.9 L1.4,6.7 L1.9,5.6 L2.6,4.5 L3.4,3.5 L4.4,2.7 L5.4,2 L6.6,1.5 L7.9,4.8 L7.2,5.1 L6.6,5.6 L6,6.1 L5.5,6.7 L5.1,7.3 L4.8,8 L4.5,8.7 L4.4,9.5 L4.4,10.2 L4.5,11 L4.7,11.7 L5,12.4 L5.3,13.1 L5.8,13.7 L6.3,14.2 L7,14.7 L7.6,15.1 L8.3,15.5 L9,15.8 L9.8,15.9 L10.6,16 L11.5,15.9 L12.3,15.8 L13.1,15.5 L13.9,15.1 L14.6,14.6 L15.3,14 L15.9,13.3 L16.4,12.5 L16.8,11.6 L17,10.7 L17.2,9.7 L17.3,8.7 Z M6.6,1.5 L8.4,0.2 L11.3,0.1 L12.8,2.2 L12.2,3.9 L10.7,4.8 L9.1,4.8 L7.9,4.8 Z',
+  closed: 'M11.8,2.8 L12.8,3 L13.8,3.3 L14.8,3.8 L15.7,4.4 L16.5,5.2 L17.2,6.1 L17.8,7.1 L18.2,8.1 L18.5,9.3 L18.6,10.5 L18.5,11.6 L18.3,12.8 L17.9,14 L17.4,15.1 L16.7,16.1 L15.8,17.1 L14.8,17.8 L13.7,18.4 L12.5,18.9 L11.3,19.1 L10,19.2 L8.7,19.1 L7.5,18.9 L6.3,18.4 L5.2,17.8 L4.2,17.1 L3.2,16.2 L2.4,15.2 L1.8,14.2 L1.3,13 L1,11.8 L0.8,10.5 L0.8,9.2 L1,8 L1.4,6.8 L1.9,5.6 L2.6,4.5 L3.4,3.6 L4.4,2.7 L5.4,2 L6.6,1.5 L7.9,4.8 L7.2,5.1 L6.6,5.6 L6,6.1 L5.5,6.7 L5.1,7.3 L4.8,8 L4.5,8.8 L4.4,9.5 L4.4,10.3 L4.5,11.1 L4.7,11.8 L5,12.5 L5.4,13.2 L5.9,13.8 L6.4,14.3 L7.1,14.8 L7.8,15.1 L8.5,15.4 L9.2,15.5 L10,15.6 L10.8,15.5 L11.5,15.4 L12.3,15.1 L12.9,14.8 L13.6,14.3 L14.2,13.9 L14.8,13.3 L15.3,12.7 L15.7,11.9 L16,11.2 L16.2,10.3 L16.3,9.5 L16.2,8.6 L16.1,7.7 L15.8,6.8 L15.4,6 L14.9,5.2 L14.2,4.5 L13.5,3.9 L12.7,3.3 L11.8,2.8 Z M6.6,1.5 L8.4,0.2 L11.3,0.1 L12.8,2.2 L12.2,3.9 L10.7,4.8 L9.1,4.8 L7.9,4.8 Z',
+  head: 'M0,3.1 L2,0.3 L5,0.9 L10,3.7 L10,4.3 L5,7.1 L2,7.7 L0,4.9 Z'
+};
+var SERPENT_BOX = 20;
+var SERPENT_MARK = 14; // the room of a mark: an open frame's is the 16 of its padding, and its edge is the last of it
+
+// serpentOf is the shape of the serpent of a state: closed when it is done, else open. A run that failed stays open,
+// since ygg resume can still go on with it.
+function serpentOf(s) {
+  return s === 'done' ? SERPENT.closed : SERPENT.open;
+}
+
+// isLoop says whether the id of a mark is a loop's, whose mark is the serpent: not one of the boxes inside it.
+function isLoop(id) {
+  var found = state.index.get(id);
+  return !!found && found.node.id === id && found.node.kind === 'loop';
+}
+
 // runMarks are the marks of a layout of the open run's map at now, or null with no view of the run.
 function runMarks(plan, now) {
   if (!state.run || !state.run.view) return null;
@@ -892,14 +940,16 @@ function glyphOf(group, x, y, scale) {
 
 // markSlot makes the place of the mark of the box or stage id in parent: the glyph at x, its words after it, on the
 // baseline y, in room with the glyph. button is the box's button, whose name then says the mark, or null. The words
-// are written, and measured with the map's other words by fitMap.
+// are written, and measured with the map's other words by fitMap. A loop's glyph is the serpent, of SERPENT_MARK
+// (serpent, size): the words after it start that much further on.
 function markSlot(map, parent, id, x, y, room, button) {
+  var serpent = isLoop(id), size = serpent ? SERPENT_MARK : GLYPH;
   var group = draw('g', 'run-mark'), shapes = glyphOf(group, 0, 0, 1);
-  var words = line(map, 'text', 'mark-words', '', room - GLYPH - GLYPH_GAP);
+  var words = line(map, 'text', 'mark-words', '', room - size - GLYPH_GAP);
   group.append(words.el);
   parent.append(group);
   var slot = { id: id, group: group, badge: shapes.badge, glyph: shapes.glyph, line: words, x: x, y: y, room: null, button: button,
-    says: button ? button.getAttribute('aria-label') : '' };
+    says: button ? button.getAttribute('aria-label') : '', serpent: serpent, size: size };
   map.states.push(slot);
   writeMark(slot, map.run.get(id), false);
   return slot;
@@ -996,10 +1046,10 @@ function fitMark(slot, mark) {
 // which more room would show.
 function writeMark(slot, mark, measured) {
   var s = mark && mark.state ? mark.state : 'none', text = YggWatch.markText(mark, 0);
-  slot.group.setAttribute('class', 'run-mark state-' + s);
+  slot.group.setAttribute('class', 'run-mark state-' + s + (slot.serpent ? ' serpent' : ''));
   // A gate a person decided, or that the run skipped, is drawn as an outline: orange is where a person decides now.
   if (slot.button && slot.button.classList.contains('gate')) slot.button.classList.toggle('decided', s === 'done' || s === 'skipped');
-  slot.glyph.setAttribute('d', GLYPHS[s] || '');
+  slot.glyph.setAttribute('d', slot.serpent ? serpentOf(s) : GLYPHS[s] || '');
   slot.line.text = text;
   if (slot.button) {
     var says = text ? slot.says + ', ' + text : slot.says;
@@ -1012,12 +1062,15 @@ function writeMark(slot, mark, measured) {
   return !!slot.label && level > slot.level;
 }
 
-// placeMark puts the glyph of a mark and its words in their place, after the lines before them in a caption.
+// placeMark puts the glyph of a mark and its words in their place, after the lines before them in a caption. A glyph
+// of 12 has its bottom 2 under the baseline; a serpent of SERPENT_MARK is centred on the words' capitals, 4.5 over
+// the baseline, so that under an open frame's mark it keeps clear of the frame's edge.
 function placeMark(slot) {
-  var x = slot.x + before(slot.line), top = slot.y - GLYPH + 2, place = 'translate(' + x + ',' + top + ') scale(1)';
+  var x = slot.x + before(slot.line), top = slot.y - (slot.serpent ? 4.5 : 4) - slot.size / 2;
+  var place = 'translate(' + x + ',' + top + ') scale(' + (slot.serpent ? slot.size / SERPENT_BOX : 1) + ')';
   slot.badge.setAttribute('transform', place);
   slot.glyph.setAttribute('transform', place);
-  at(slot.line, x + GLYPH + GLYPH_GAP, slot.y);
+  at(slot.line, x + slot.size + GLYPH_GAP, slot.y);
   if (slot.second) at(slot.second, slot.secondAt.x + before(slot.second), slot.secondAt.y);
 }
 
@@ -1067,8 +1120,10 @@ var SAMPLE_W = 56; // the room of a sample
 var SAMPLE_H = 28;
 
 // sampleOf draws the sample of a look: a look YggPick.about gives a box, "closed" for a closed frame, "stage" for a
-// closed stage, "stage open" for the mark of an open one, "line", "line back" or "line implied" for an arrow,
-// "picked", or "run-mark state-" and a state for the mark of a run's state, whose glyph it draws half as large again.
+// closed stage, "stage open" for the mark of an open one, "line", "line back", "line implied" or "line return" for an
+// arrow, "picked", "run-mark state-" and a state for the mark of a run's state, whose glyph it draws half as large
+// again, or "serpent open" and "serpent closed" for the serpent, drawn at the size of the run's (SERPENT_BOX), as a
+// running loop's and a done loop's are coloured.
 function sampleOf(look) {
   var svg = draw('svg', 'sample'), shape;
   svg.setAttribute('width', SAMPLE_W);
@@ -1077,9 +1132,10 @@ function sampleOf(look) {
   svg.setAttribute('aria-hidden', 'true');
   if (look.indexOf('line') === 0) {
     var path = lineOf(look), head = draw('path', 'head');
-    var end = SAMPLE_W - 2, mid = SAMPLE_H / 2;
-    path.setAttribute('points', [2, mid, end - HEAD, mid].join(','));
-    head.setAttribute('d', 'M' + (end - HEAD) + ',' + (mid - 3.5) + ' L' + end + ',' + mid + ' L' + (end - HEAD) + ',' + (mid + 3.5) + ' Z');
+    var end = SAMPLE_W - 2, mid = SAMPLE_H / 2, serpent = look === 'line return', w = serpent ? SERPENT_HEAD : HEAD;
+    path.setAttribute('points', [2, mid, end - w, mid].join(','));
+    head.setAttribute('d', serpent ? SERPENT.head : TRIANGLE);
+    head.setAttribute('transform', 'translate(' + (end - w) + ',' + (mid - 4) + ')');
     svg.append(path, head);
     return svg;
   }
@@ -1088,6 +1144,13 @@ function sampleOf(look) {
   if (look.indexOf('run-mark state-') === 0) {
     var big = 1.5, shapes = glyphOf(group, (SAMPLE_W - big * GLYPH) / 2, (SAMPLE_H - big * GLYPH) / 2, big);
     shapes.glyph.setAttribute('d', GLYPHS[look.slice('run-mark state-'.length)] || '');
+    return svg;
+  }
+  if (look.indexOf('serpent') === 0) {
+    var done = look === 'serpent closed', mark = draw('g', 'run-mark serpent state-' + (done ? 'done' : 'running'));
+    var ring = glyphOf(mark, (SAMPLE_W - SERPENT_BOX) / 2, (SAMPLE_H - SERPENT_BOX) / 2, 1);
+    ring.glyph.setAttribute('d', done ? SERPENT.closed : SERPENT.open);
+    group.append(mark);
     return svg;
   }
   if (look === 'closed' || look === 'stage') {
@@ -1262,7 +1325,7 @@ function fitMap(map) {
   });
   map.states.forEach(function (slot) {
     if (!slot.label) fitMark(slot, map.run.get(slot.id)); // a gate's mark is fitted as placeLabels places it
-    if (slot.taken) slot.taken.w = GLYPH + GLYPH_GAP + slot.line.width + MARK_SLACK; // an open frame's mark, as wide as its words
+    if (slot.taken) slot.taken.w = slot.size + GLYPH_GAP + slot.line.width + MARK_SLACK; // an open frame's mark, as wide as its words
   });
   placeLabels(map);
   map.states.forEach(placeMark); // a run's marks, now that the words before them and the labels have their places
@@ -2426,6 +2489,7 @@ function showTop(now) {
   if (!run || !run.view) return;
   var top = YggWatch.top(run.view, run.plan, now);
   writeOnce(byId('run-state'), top.now);
+  showSerpent(run.view.run.state);
   showLine(byId('run-line'), [topPart('run-id', top.run), topPart('', top.graph), topPart('', top.time), topPart('', top.spend),
     topPart(top.stale ? 'stale' : '', top.last)]);
   byId('run-line').prepend(' · ');
@@ -2438,6 +2502,34 @@ function showTop(now) {
   showWaits(top);
   writeTitle(top.title);
   writeOnce(byId('run-said'), top.said);
+}
+
+// showSerpent shows the run's serpent before its state word (DESIGN.md, The Serpent Rule): open, or closed when the
+// run is done (serpentOf), and the run's state in its data-state, which page.css colours it by. The word beside it
+// says the state too, so neither the colour nor the shape tells it alone. It writes only when the state changes.
+function showSerpent(s) {
+  var serpent = runSerpent();
+  if (serpent.dataset.state === s) return;
+  serpent.dataset.state = s;
+  serpent.firstElementChild.setAttribute('d', serpentOf(s));
+}
+
+// runSerpent is the <svg> of the run's serpent, of SERPENT_BOX, in .run-now right before #run-state: made the first
+// time it is asked for as the waiting badge is, from the map's start, since page.html holds one <svg> only. It is for
+// the eye: the state word carries the meaning, so a screen reader skips it.
+function runSerpent() {
+  var word = byId('run-state'), serpent = word.previousElementSibling;
+  if (serpent) return serpent;
+  serpent = mapStart().cloneNode(false);
+  serpent.setAttribute('class', 'run-serpent');
+  serpent.setAttribute('viewBox', '0 0 ' + SERPENT_BOX + ' ' + SERPENT_BOX);
+  serpent.setAttribute('width', SERPENT_BOX);
+  serpent.setAttribute('height', SERPENT_BOX);
+  serpent.setAttribute('aria-hidden', 'true');
+  serpent.removeAttribute('role');
+  serpent.append(draw('path'));
+  word.before(serpent);
+  return serpent;
 }
 
 // writeOnce writes text into place unless place holds it already: a status written again is said again.

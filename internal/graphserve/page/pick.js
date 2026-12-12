@@ -8,7 +8,7 @@
 //   YggPick.aboutStage(stage, view)       ->  the same, for a stage of the layout, open or closed
 //   YggPick.checksOf(loop, view, realms)  ->  { names, realm }
 //   YggPick.checksWords(checks), YggPick.attemptsWords(loop), YggPick.given(node, key)
-//   YggPick.arrowLook(arrow)              ->  "line", "line back" or "line implied": the look of an arrow of the layout
+//   YggPick.arrowLook(arrow)              ->  "line", "line back", "line implied" or "line return": the look of an arrow of the layout
 //   YggPick.arrowWords(arrow, index)      ->  the words on an arrow of the layout
 //   YggPick.head(found, store)            ->  { id, kind, lines, about }
 //   YggPick.rows(found, view, store)      ->  the rows of the fields, each a row as below
@@ -103,8 +103,8 @@
 //
 // legend is the list of the legend's entries, in order, each { look, name, about }: look is what the page draws the
 // sample with, name is the word a person reads, about is one sentence. look is a look about gives a box ("box agent",
-// "box step", "gate", "frame", "frame dashed"), "closed" for the box of a closed frame, "line", "line back" or "line
-// implied" for an arrow, and "picked" for the mark of what is picked. A kind that has a sentence in the store has an entry named by it, with the store's
+// "box step", "gate", "frame", "frame dashed"), "closed" for the box of a closed frame, "line", "line back", "line
+// implied" or "line return" for an arrow, and "picked" for the mark of what is picked. A kind that has a sentence in the store has an entry named by it, with the store's
 // sentence whole; a look that several kinds share (the two dashed frames, the agent's box of an agent and a
 // reviewer) has an entry for each. The kinds of the step's look share one entry, "step", whose kinds lists them, worked
 // out with about, and whose sentence is the page's, about the map only. The sentence of a node kind is the store's,
@@ -114,12 +114,16 @@
 // page's, since a stage is the page's drawing and no kind of the contract. Last come the marks of a run (watch spec
 // §3.10): an entry for each of the eight states of a node, whose look is "run-mark state-" and the state, named with
 // the word the map writes beside the glyph (YggWatch.markWord, which a test holds equal), with a sentence of the
-// page's that says the glyph and what the state means.
+// page's that says the glyph and what the state means. Then the serpent (DESIGN.md, The Serpent Rule), open and
+// closed: the looks "serpent open" and "serpent closed", which stand for the run's serpent on its top line and a
+// loop's in place of the glyph of its state, with sentences of the page's.
 //
 // The arrows
 //
 // arrowLook is the look the page draws an arrow of the layout with: "line implied" for one the contract implies and
-// no line of the file writes, "line back" for a way back (back_to, reruns), "line" for every other. arrowWords is
+// no line of the file writes, "line back" for a way back (back_to, reruns), "line return" for a loop's return, the
+// arrow of the findings from its reviewers back to its implementer, which ends in a serpent's head (DESIGN.md, The
+// Serpent Rule), and "line" for every other. arrowWords is
 // what the arrow says: its kind in words, with " (implied)" after it for an implied one, and on the arrow from a
 // loop's reviewers back to its implementer the attempts of the loop, which the index gives (index is what
 // YggPick.index gave for the view). The page decides neither: it draws what these give, and the legend has an entry
@@ -372,9 +376,11 @@
   const WAYS_BACK = ["back_to", "reruns"];
   const ARROW_WORDS = { back_to: "back to", reruns: "reruns", reviews: "reviews", over: "over", deviation_from: "deviation from" };
 
-  // arrowLook is the look of an arrow of the layout: a way back is dashed, an implied arrow dotted.
+  // arrowLook is the look of an arrow of the layout: a way back is dashed, an implied arrow dotted, and a loop's
+  // return ends in a serpent's head.
   function arrowLook(arrow) {
     if (arrow.implied) return "line implied";
+    if (arrow.kind === "findings") return "line return";
     return WAYS_BACK.includes(arrow.kind) ? "line back" : "line";
   }
 
@@ -630,7 +636,8 @@
   // The page's own words in the legend: the sentences of the step's box, of a closed frame, of the three lines and
   // of the mark. They are the page's, since they say how the page draws; the sentence of a node kind is the store's.
   const STEP = "Boxes of this look are of one of the kinds named here. Pick a box to see what its kind does. The checks of a loop are drawn the same way.";
-  const LINE = "An arrow from one node to another. Its words say what it is: reviews, over, deviation from, or the findings that go back to a loop's implementer.";
+  const LINE = "An arrow from one node to another. Its words say what it is: reviews, over or deviation from.";
+  const RETURN = "An arrow that ends in a serpent's head: a loop's return, the findings of its reviewers going back to its implementer. Its words say how often the loop tries.";
   const BACK = "A dashed arrow: a way back. The work goes back to an earlier node (back to, reruns).";
   const IMPLIED = "A dotted arrow: the contract gives it, and no line of the file writes it. Its words say \"(implied)\".";
   const PICKED = "The edge of what is picked: a thick edge in the page's text colour. Its fields are under the map, and its lines are marked in the file.";
@@ -646,6 +653,9 @@
   const WAITING = "In a run, an hourglass on the colour of an approval point: the run waits here for a person to decide.";
   const SKIPPED = "In a run, two arrows: the run passed over this, for its when or for a task that was given up.";
   const INTERRUPTED = "In a run, a broken line, in the colour of a notice: the process that ran this stopped before it ended.";
+  // The serpent: the run's on its top line, and a loop's in place of the glyph of its state. The words beside it say the state.
+  const OPEN = "In a run, a serpent whose head chases its tail: before the run's state on its top line, and on a loop in place of the glyph of its state, in that state's colour. The words beside it say which state it is.";
+  const SHUT = "In a run, a serpent that bites its tail: the run, or the loop, is done. A run that failed stays open, since ygg resume can go on with it.";
 
   // lookOf is the look about gives a box of a kind: the same decision, run over a stand-in for the node.
   function lookOf(kind) {
@@ -687,6 +697,7 @@
       entry("line", "arrow", LINE),
       entry("line back", "way back", BACK),
       entry("line implied", "implied arrow", IMPLIED),
+      entry("line return", "loop's return", RETURN),
       entry("picked", "picked", PICKED),
       entry("run-mark state-todo", "to do", TODO),
       entry("run-mark state-running", "running", RUNNING),
@@ -696,6 +707,8 @@
       entry("run-mark state-waiting", "waiting", WAITING),
       entry("run-mark state-skipped", "skipped", SKIPPED),
       entry("run-mark state-interrupted", "interrupted", INTERRUPTED),
+      entry("serpent open", "serpent", OPEN),
+      entry("serpent closed", "serpent, closed", SHUT),
     ];
   }
 

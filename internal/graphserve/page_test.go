@@ -2617,8 +2617,9 @@ func TestPageNoNameTaken(t *testing.T) {
 
 // tabFaults says where the page could bury the run's state, say it again when nothing changed, leave it behind when
 // the run is left, or show the band of a gate when the run waits at none. The state word leads the top line: in
-// page.html #run-state stands in .run-now before #run-line, and the run's serpent is to stand before it there (The
-// Serpent Rule, planned), so the line that is written again each second is not its place. showTop writes the state
+// page.html #run-state stands in .run-now before #run-line, and showTop puts the run's serpent before it there (The
+// Serpent Rule), hidden from a screen reader, which the word tells; so the line that is written again each second is
+// not its place. showTop writes the state
 // word, the tab's title and #run-said only when their words change (writeOnce), and the title is the text of the
 // head's <title>. #run-said is a status that stays in the page, out of sight: never hidden. While the run waits at a
 // gate, the band #run-waits shows where and the commands, and #run-why gives only what besides says. The state is no
@@ -2628,7 +2629,8 @@ func tabFaults(js, html string) []string {
 	code := jsLineComment.ReplaceAllString(js, "")
 	var faults []string
 	faults = append(faults, needIn(code, "showTop(now)", "writeOnce(byId('run-state'), top.now);", "showWaits(top);", "writeTitle(top.title);",
-		"writeOnce(byId('run-said'), top.said);", "note(byId('run-why'), top.waits ? top.besides : top.why);")...)
+		"writeOnce(byId('run-said'), top.said);", "note(byId('run-why'), top.waits ? top.besides : top.why);", "showSerpent(run.view.run.state);")...)
+	faults = append(faults, needIn(code, "runSerpent()", "var word = byId('run-state')", "word.before(serpent);", "serpent.setAttribute('aria-hidden', 'true');")...)
 	faults = append(faults, needIn(code, "writeOnce(place, text)", "if (place.textContent !== text) place.textContent = text;")...)
 	faults = append(faults, needIn(code, "writeTitle(text)", "writeOnce(document.head.querySelector('title'), text);")...)
 	faults = append(faults, needIn(code, "showWaits(top)", "byId('run-waits').hidden = !top.waits;", "writeOnce(byId('waits-words'), top.waits);",
@@ -2714,6 +2716,8 @@ func TestPageLeadsWithTheState(t *testing.T) {
 			"writeOnce(place, text) does not hold if (place.textContent"},
 		"refuses a title left with the run's state": {"js", "  writeTitle(PAGE_TITLE);\n", "", "quitRun() does not hold writeTitle(PAGE_TITLE);"},
 		"refuses a title that never says the state": {"js", "  writeTitle(top.title);\n", "", "showTop(now) does not hold writeTitle(top.title);"},
+		"refuses a run with no serpent":             {"js", "  showSerpent(run.view.run.state);\n", "", "showTop(now) does not hold showSerpent"},
+		"refuses a serpent a screen reader reads":   {"js", "  serpent.setAttribute('aria-hidden', 'true');\n", "", "runSerpent() does not hold serpent.setAttribute('aria-hidden'"},
 		"refuses a band shown at no gate":           {"js", "  byId('run-waits').hidden = !top.waits;\n", "  byId('run-waits').hidden = false;\n", "showWaits(top) does not hold byId('run-waits').hidden = !top.waits;"},
 		"refuses the gate said twice":               {"js", "note(byId('run-why'), top.waits ? top.besides : top.why);", "note(byId('run-why'), top.why);", "showTop(now) does not hold note(byId('run-why'), top.waits"},
 		"refuses the state written in the line of each second": {"js", "showLine(byId('run-line'), [topPart('run-id', top.run),", "showLine(byId('run-line'), [topPart('run-state', top.now), topPart('run-id', top.run),",
