@@ -330,30 +330,14 @@ func escalationStops(r *run.Run) bool {
 // operator, and Position moves past the task's nodes. A merge of the task that landed is taken off main
 // too, so no later task builds on work a gate refused. The tasks that depend on it are blocked when the
 // walk reaches them (skipBlocked). A task given up again after a retry keeps the work of each time on a ref of
-// its own (blockedRef).
+// its own (taskRef).
 func blockTask(ctx context.Context, r *run.Run, nodes []schema.Node, n schema.Node, why string) error {
 	s := r.State
-	if rec, ok := s.Leaves[n.Repo]; ok && n.Repo != "" {
-		l, err := r.Leaf(n.Repo)
-		if err != nil {
-			return err
-		}
-		ref, err := blockedRef(ctx, l, s.ID, n.Task)
-		if err != nil {
-			return err
-		}
-		if _, err := l.Git(ctx, "update-ref", ref, rec.Checkpoint); err != nil {
-			return err
-		}
-		base, err := mainBack(ctx, r, l, n.Repo, rec.TaskBase)
-		if err != nil {
-			return err
-		}
-		if err := l.Reset(ctx, rec.Branch, base); err != nil {
-			return err
-		}
-		rec.Checkpoint, rec.TaskBase = base, ""
-		s.Leaves[n.Repo] = rec
+	ref, err := putTaskBack(ctx, r, n, "blocked")
+	if err != nil {
+		return err
+	}
+	if ref != "" {
 		why += fmt.Sprintf(" What the task did is kept on %s (git -C %s log %s).", ref, r.RepoDir(n.Repo), ref)
 	}
 	if err := markBlocked(r, n.Task, why); err != nil {
@@ -364,6 +348,38 @@ func blockTask(ctx context.Context, r *run.Run, nodes []schema.Node, n schema.No
 	}
 	s.Pending, s.PendingGate = "", ""
 	return r.Save()
+}
+
+// putTaskBack puts the leaf of the task node n works for back to its main as it was when the task started, with what
+// the task did kept on a ref of its own (taskRef, with why), which it returns. A merge of the task that landed is
+// taken off main too. It returns "" for a node that works in no leaf the run tracks.
+func putTaskBack(ctx context.Context, r *run.Run, n schema.Node, why string) (string, error) {
+	s := r.State
+	rec, ok := s.Leaves[n.Repo]
+	if !ok || n.Repo == "" {
+		return "", nil
+	}
+	l, err := r.Leaf(n.Repo)
+	if err != nil {
+		return "", err
+	}
+	ref, err := taskRef(ctx, l, s.ID, why, n.Task)
+	if err != nil {
+		return "", err
+	}
+	if _, err := l.Git(ctx, "update-ref", ref, rec.Checkpoint); err != nil {
+		return "", err
+	}
+	base, err := mainBack(ctx, r, l, n.Repo, rec.TaskBase)
+	if err != nil {
+		return "", err
+	}
+	if err := l.Reset(ctx, rec.Branch, base); err != nil {
+		return "", err
+	}
+	rec.Checkpoint, rec.TaskBase = base, ""
+	s.Leaves[n.Repo] = rec
+	return ref, nil
 }
 
 // mainBack moves the leaf's main back to taskBase, under the leaf's lock, and returns where main is. A
