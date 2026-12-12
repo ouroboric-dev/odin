@@ -103,6 +103,7 @@ type State struct {
 	Paused          *Pause                   `json:"paused,omitempty"`        // why the run is paused
 	Warned          map[string]bool          `json:"warned,omitempty"`        // the budget warnings already given, so each comes once
 	Loops           map[string]*LoopRecord   `json:"loops,omitempty"`         // loop node id: where its loop stands
+	Dispute         *Dispute                 `json:"dispute,omitempty"`       // a ruling on a disputed contract, while it runs the contract and scenarios steps again
 	Features        []schema.FeatureRecord   `json:"features,omitempty"`      // the plan's tasks in the order they are built, once the tasks node has run
 	PlanSource      string                   `json:"plan_source,omitempty"`   // the plan's kept output they came from (outputs/<node>.json), relative to the project
 	PlanSHA256      string                   `json:"plan_sha256,omitempty"`   // that output's SHA-256, as Odin kept it
@@ -227,6 +228,19 @@ type Escalation struct {
 	Reviewer string `json:"reviewer,omitempty"`
 	Check    string `json:"check,omitempty"`
 	Service  string `json:"service,omitempty"`
+}
+
+// Dispute is a person's ruling on a contract that a task's implementer disputed (escalation contract-disputed, spec
+// §7.1), from the rejection that gave it until the task starts again: the walk runs the contract and scenarios steps
+// again, and stops at the scenarios gate. Loop and Task are the loop that escalated and its task's slug. Before holds
+// what the two steps had written before the ruling, by node id, copied into the run folder, for the gate to show the
+// change.
+type Dispute struct {
+	Loop   string               `json:"loop"`
+	Task   string               `json:"task"`
+	Detail string               `json:"detail"` // what the implementer said is wrong
+	Ruling string               `json:"ruling"` // the person's ruling, rendered as a rejection
+	Before map[string]OutputRef `json:"before,omitempty"`
 }
 
 // Pause is why a run waits for the provider (spec §12).

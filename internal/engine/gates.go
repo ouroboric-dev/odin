@@ -197,6 +197,11 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 	}
 	if n.Gate == gungnir.GateScenarios {
 		section, err := scenariosGateSection(r)
+		if err == nil && s.Dispute != nil {
+			var ruled string
+			ruled, err = rulingSection(r)
+			section += ruled
+		}
 		if err != nil {
 			return "", &nodeFailure{err}
 		}
@@ -325,6 +330,10 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	n := r.Nodes()[s.Position]
 	if n.Kind == schema.KindLoop && s.PendingGate == gungnir.GateEscalation {
 		rec := s.Loops[n.ID]
+		if disputed(rec) {
+			return fmt.Errorf("loop %s stopped because its implementer disputed the binding contract, and only a ruling settles that: "+
+				"reject the stop with your ruling (--reason), which writes the contract and the scenarios again and stops at the scenarios gate with the change", n.ID)
+		}
 		if rec != nil && rec.Escalation != nil && rec.Escalation.Reason == jormungandr.ReasonCheckUnavailable {
 			return fmt.Errorf("loop %s stopped because its check %s could not run, and a check that did not run has passed nothing; "+
 				"when the service answers again, reject the stop to run the checks again", n.ID, rec.Escalation.Check)
@@ -499,6 +508,9 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 		return err
 	}
 	n := nodes[s.Position]
+	if n.Kind == schema.KindLoop && disputed(s.Loops[n.ID]) && len(overrule) > 0 {
+		return fmt.Errorf("loop %s stopped because its implementer disputed the binding contract: a ruling starts the task again with no finding open, so it overrules none", n.ID)
+	}
 	reason, err := rejectionText(r, d, "", n.Kind == schema.KindGate) // a loop's stop is not a gate: its decisions are not kept
 	if err != nil {
 		return err
@@ -517,7 +529,12 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 	}
 	if n.Kind == schema.KindLoop {
 		rec := s.Loops[n.ID]
-		if rec.Escalation == nil || rec.Escalation.Reason != jormungandr.ReasonCheckUnavailable {
+		if disputed(rec) {
+			// The reason is the person's ruling on the contract (spec §7.1): the contract and scenarios steps run again.
+			if err := startRuling(r, n, rec, reason); err != nil {
+				return err
+			}
+		} else if rec.Escalation == nil || rec.Escalation.Reason != jormungandr.ReasonCheckUnavailable {
 			key := loopRejectionKey(n, rec.Escalation)
 			s.Reasons[key] = reason
 			// The first session that reads the reason is of the attempt the loop stands at: the implementer's next
@@ -533,6 +550,10 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 		rec.Escalation = nil
 	} else {
 		target, kept := personRulings(r, n.Reruns)
+		if s.Dispute != nil {
+			// The scenarios gate of a ruling on a disputed contract: the step written again by the ruling keeps it.
+			reason = rulingRejection(s) + "\n\n" + mdsafe.Text("Then a person sent the scenarios back at the scenarios gate:") + "\n\n" + reason
+		}
 		s.Reasons[n.Reruns] = reason
 		if err := runAgainFrom(r, n.Reruns, true); err != nil {
 			return err

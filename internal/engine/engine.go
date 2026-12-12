@@ -103,6 +103,12 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 	}
 	for {
 		nodes := r.Nodes()
+		// A ruling on a disputed contract runs a few nodes before the tasks again, then the task (contractdispute.go).
+		if moved, err := ruleStep(ctx, r, nodes); err != nil {
+			return Outcome{}, err
+		} else if moved {
+			continue
+		}
 		if err := finishTask(r, nodes); err != nil {
 			return Outcome{}, err
 		}

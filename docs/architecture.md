@@ -481,6 +481,22 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   contract beside the scenarios, each feature file whole, and the closing summary of the scenarios step's last
   session, `State.Summaries`, which the adapters keep from the session's final answer (its first 1000 characters):
   a file answer carries no notes, so a rule of the spec the step left out reaches the approver there.
+- Settles a disputed contract (CS-T17, spec §7.1, §7.3, `internal/engine/contractdispute.go`). An implementer's
+  `blocked` answer with `contract: true` (`loopSteps.disputes`), in a run whose graph writes a binding contract, makes
+  its loop's escalation `contract-disputed` in place of `implementer-blocked`; its record and its `escalation` line
+  carry what the implementer said. An unattended run gives the task up with that reason, as for any loop that gave
+  up. Every other stop waits for a ruling: the stop takes no approval and no `--overrule`, and `ygg reject` at the
+  loop, whose reason is the ruling, copies what the contract and scenarios steps wrote into `disputes/<n>/` of the run
+  folder, gives both steps the ruling and the implementer's words as their `rejection`, records the ruling in
+  `State.Dispute` and moves the walk back. While it is set, the walk (`ruleStep`) runs only the node that writes
+  `ygg.contract/v1`, the node that writes `ygg.scenarios/v1`, their `publish` nodes and the `scenarios` gate, all
+  found by output and kind, never by id, and passes the others. The gate's page adds what the ruling changed
+  (`rulingSection`): the dispute, the ruling, and the contract and each feature file as they were before it. Once the
+  gate passes, `finishRuling` puts the task's leaf back to where the task started (its work kept on
+  `refs/ygg/<run>/disputed/<task>`), writes the new contract into the API leaf's contract and the web leaf's copy on
+  their mains, which the project records (`copyContract`, as `init` does), and starts the task again: it is to do,
+  its loops get a new set of attempts (`startOver`, which `ygg retry` uses too) with the ruling as their rejection,
+  and the walk goes back to its first node. Nothing else runs again: the plan and the tasks that are done stay.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in
