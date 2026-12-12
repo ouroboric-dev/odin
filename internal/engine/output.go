@@ -208,6 +208,10 @@ func sessionForOutput(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.
 		_, res, ev, err = sessionWithOutput[schema.APIContract](ctx, r, sp)
 	case schema.ContractScenarios:
 		_, res, ev, err = sessionWithOutput[schema.Scenarios](ctx, r, sp)
+	case schema.ContractProposal:
+		_, res, ev, err = sessionWithOutput[schema.Proposal](ctx, r, sp)
+	case schema.ContractDelta:
+		_, res, ev, err = sessionWithOutput[schema.Delta](ctx, r, sp)
 	default:
 		// A contract with no Go type of its own (the run record): its schema is the whole rule.
 		_, res, ev, err = sessionWithOutput[json.RawMessage](ctx, r, sp)

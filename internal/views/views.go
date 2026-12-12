@@ -1,5 +1,6 @@
 // Package views renders the documents people read from the typed outputs of the stages (change typed-boundaries,
-// design §2: Markdown is a view): the design, the spec, the plan and its tasks, the reuse review and the UI design. Nothing reads
+// design §2: Markdown is a view): the design, the spec, the plan and its tasks, the reuse review, the UI design, and a
+// change's proposal and delta (change graph spec §3.5). Nothing reads
 // a view back. Every field goes through the one escaping rule of prompts and views (mdsafe), so a field reads as
 // its text and never as a heading, front matter or a fence of its own.
 package views
@@ -39,6 +40,8 @@ var pages = map[schema.Contract]struct {
 	schema.ContractPlan:        {"plan.md.tmpl", reflect.TypeFor[schema.Plan]()},
 	schema.ContractReuseReview: {"reuse-review.md.tmpl", reflect.TypeFor[schema.ReuseReview]()},
 	schema.ContractUI:          {"ui.md.tmpl", reflect.TypeFor[schema.UI]()},
+	schema.ContractProposal:    {"proposal.md.tmpl", reflect.TypeFor[schema.Proposal]()},
+	schema.ContractDelta:       {"delta.md.tmpl", reflect.TypeFor[schema.Delta]()},
 }
 
 // Has reports whether contract c has a view: a publish node publishes only an output that has one.

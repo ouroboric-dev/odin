@@ -1,0 +1,42 @@
+---
+title: "Show the opening hours proposal"
+status: draft
+date: 2026-10-24
+related: []
+---
+
+## Why
+
+Visitors of Example Studio cannot see when it is open.
+
+## What changes
+
+- The home page shows the opening hours.
+
+## What does not change
+
+- The booking form stays as it is.
+
+## Leaves
+
+The leaves the change expects to touch:
+
+- site
+
+## Success criteria
+
+- A visitor sees the hours on the home page.
+
+## Risks
+
+- The hours may be out of date.
+
+## Decisions
+
+- **Decided 2026-12-12:** Show the hours in the footer.
+  Every page has one.
+
+## Open questions
+
+- **q1:** Are holidays listed?
+  (Who can answer: The studio owner)
