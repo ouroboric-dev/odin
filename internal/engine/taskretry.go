@@ -113,12 +113,26 @@ func Retry(ctx context.Context, r *run.Run, id, reason string) (todo []string, k
 		}
 	}
 	todo = retake(s, i)
+	startOver(s, nodes, slug, rejection)
+	if err := writeFeatures(r); err != nil {
+		return nil, "", err
+	}
+	if err := r.Log(gungnir.Event{Name: gungnir.EventTaskRetried, Task: slug, Note: reason, Result: strings.Join(todo, " ")}); err != nil {
+		return nil, "", err
+	}
+	return todo, kept, r.Save()
+}
+
+// startOver readies the nodes of task slug to be built again (a retry, or a ruling on a contract its implementer
+// disputed). What earlier attempts left with them goes: a refusal sent back, how often one went back, and a waiver or
+// a verdict a person gave for a move of that work. Each loop gets a full set of attempts with no finding open,
+// numbered on from the ones it had, so no log of an earlier attempt is written over; rejection, when given, is its
+// rejection input.
+func startOver(s *run.State, nodes []schema.Node, slug, rejection string) {
 	for _, n := range nodes {
 		if n.Task != slug {
 			continue
 		}
-		// What the given-up attempts left with the task's nodes goes: a refusal sent back, how often one went back,
-		// and a waiver or a verdict a person gave for a move of that work.
 		delete(s.Refusals, n.ID)
 		delete(s.Returns, n.ID)
 		delete(s.Waived, n.ID)
@@ -141,13 +155,6 @@ func Retry(ctx context.Context, r *run.Run, id, reason string) (todo []string, k
 			givenBefore(&s.ReasonsGiven, n.ID, first)
 		}
 	}
-	if err := writeFeatures(r); err != nil {
-		return nil, "", err
-	}
-	if err := r.Log(gungnir.Event{Name: gungnir.EventTaskRetried, Task: slug, Note: reason, Result: strings.Join(todo, " ")}); err != nil {
-		return nil, "", err
-	}
-	return todo, kept, r.Save()
 }
 
 // retake sets task i of s to "to do", and each blocked task that depended on a task set so and depends on no task
@@ -291,11 +298,13 @@ func keepEarlier(r *run.Run, nodes []schema.Node) (string, error) {
 	return dir, nil
 }
 
-// blockedRef is the ref that keeps what a given-up task did: refs/ygg/<run>/blocked/<task>, and for a task given up
-// again after a retry the same with -2, then -3: the work of an earlier time is never moved off its ref.
-func blockedRef(ctx context.Context, l *leaf.Leaf, runID, task string) (string, error) {
-	base := "refs/ygg/" + runID + "/blocked/" + task
-	have, err := l.Git(ctx, "for-each-ref", "--format=%(refname)", "refs/ygg/"+runID+"/blocked/")
+// taskRef is the ref that keeps what a task did when it was put back to where it started: given up (why "blocked",
+// refs/ygg/<run>/blocked/<task>), or started again after a ruling on the contract it disputed (why "disputed"). A
+// task put back again the same way gets the same with -2, then -3: the work of an earlier time is never moved off
+// its ref.
+func taskRef(ctx context.Context, l *leaf.Leaf, runID, why, task string) (string, error) {
+	base := "refs/ygg/" + runID + "/" + why + "/" + task
+	have, err := l.Git(ctx, "for-each-ref", "--format=%(refname)", "refs/ygg/"+runID+"/"+why+"/")
 	if err != nil {
 		return "", err
 	}

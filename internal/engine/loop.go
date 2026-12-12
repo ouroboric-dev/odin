@@ -66,6 +66,9 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) (err error) {
 	case jormungandr.Paused:
 		return &pause{out.Quota}
 	}
+	if out.Reason == jormungandr.ReasonBlocked && steps.disputes && binds(r) {
+		out.Reason = ReasonContractDisputed // the implementer finds the binding contract wrong (spec §7.3)
+	}
 	// Escalated: a person decides (spec §7.3). In unattended mode the task would be marked blocked and
 	// the rest would go on; a linear graph has no rest, so the run stops here in every mode, and the
 	// ledger says "blocked" for unattended runs (Phase 4, decision 7). With the override escalation: stop an
@@ -109,6 +112,9 @@ type loopSteps struct {
 	// run.json, the ledger, the usage, the attempts and the input files, and is let go only while an agent works, a
 	// retry waits or a sandbox starts. It shares the turns among them and keeps the input files of each.
 	pool *fanPool
+	// disputes says that the implementer's last answer was blocked with contract: true: it finds the binding contract
+	// wrong, and the loop's escalation is contract-disputed (spec §7.3).
+	disputes bool
 }
 
 var (
@@ -207,6 +213,7 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 	if err := r.Log(ev); err != nil {
 		return schema.Implement{}, err
 	}
+	l.disputes = ans.Blocked != nil && ans.Blocked.Contract
 	return ans, nil
 }
 

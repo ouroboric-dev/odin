@@ -81,7 +81,11 @@ func stopEscalation(r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
 	}
 	u := s.Usage
 	fmt.Fprintf(&b, "\n## Cost so far\n\n- Tokens: %d in, %d out, %d from cache\n- Turns: %d\n- Cost: $%.4f\n", u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD)
-	b.WriteString("\n## Decide\n\n" + decideText(s.ID, n, e.out.Reason, rec.Escalation))
+	if e.out.Reason == ReasonContractDisputed {
+		b.WriteString("\n## Decide\n\n" + disputeDecideText(r, n))
+	} else {
+		b.WriteString("\n## Decide\n\n" + decideText(s.ID, n, e.out.Reason, rec.Escalation))
+	}
 	if len(behind) > 0 && approvableReason(e.out.Reason) {
 		fmt.Fprintf(&b, "\nAfter an approval, the work goes on without a look at attempt %d by %s.\n", last, mdsafe.Line(listed(behind)))
 	}
