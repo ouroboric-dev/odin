@@ -186,12 +186,12 @@ Midnight neutrals with a single accent: the identity palette, used with care, at
 | `border` | `#2A303C` | `#D8DCE3` | Dividers between regions and table rules. Decoration only. |
 | `text` | `#EDEFF3` | `#0B0D12` | Words, an agent's edge, the focus outline, the edge of a picked box, a toggle that is on. |
 | `muted` | `#9AA3B2` | `#4F5868` | Captions, versions, paths, line numbers, a control's edge, a step's edge, frames, arrows. |
-| `accent` | `#FF4F00` | `#FF4F00` | The gate diamond, the badge of a run mark that waits at a gate, and the waiting band of a run that waits at one. |
-| `accent-text` | `#FF4F00` | `#B83A00` | The words of a run mark that waits. |
+| `accent` | `#FF4F00` | `#FF4F00` | The gate diamond where a person decides or will, the badge of a run mark that waits at a gate (on the map and in the tasks table), and the waiting band of a run that waits at one. |
+| `accent-text` | `#FF4F00` | `#B83A00` | The words of a run mark that waits, and the status of the task that waits in the tasks table. |
 | `on-accent` | `#0B0D12` | `#0B0D12` | The glyph on the waiting badge, and the words of the waiting band. |
-| `ok` | `#3FB950` | `#1A7F37` | "accepted" in the verdict. |
-| `warn` | `#D29922` | `#9A6700` | Not used today. Allowed on `bg` only. |
-| `crit` | `#F85149` | `#CF222E` | "refused", a pack's error, a failed or interrupted run mark, a problem notice. |
+| `ok` | `#3FB950` | `#1A7F37` | "accepted" in the verdict and its chip, and the sign of a run that is done. |
+| `warn` | `#D29922` | `#9A6700` | A running run with no new event for 10 minutes or more, in its top line. Allowed on `bg` only. |
+| `crit` | `#F85149` | `#CF222E` | "refused" in the verdict and its chip, a pack's error, a failed or interrupted run mark, a problem notice. |
 
 ### Primary
 
@@ -210,7 +210,10 @@ Midnight neutrals with a single accent: the identity palette, used with care, at
 
 **The One Lever Rule.** Orange means one thing: a person decides here. On this page that is a gate, and a run that
 waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the waiting band of the run's top
-lines (Components, The run's top lines). It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned
+lines (Components, The run's top lines). In a run, a gate that a person has decided is no longer such a place: it is
+an outline diamond in `text`, and one the run skipped an outline in `muted`. Only the gate that waits and the gates
+still to come keep the orange fill (agreed with the founder on 2026-12-12). It is never an error, a selection, a
+hover or a link. A toggle that is on uses `text` and `bg` turned
 over, not orange. Text on orange is Midnight, never white.
 
 **The Named Ground Rule.** Each rule in `page.css` that sets a colour also names the ground under it with
@@ -222,7 +225,8 @@ carries meaning. A pair that does not pass does not ship.
 on the element or on a parent of it. To make something quieter, use the quieter token, `muted`. Never dim a token.
 
 **The Status-on-bg Rule.** `ok`, `warn` and `crit` reach 4.5:1 on `bg` in both modes. On `surface`, `crit` passes
-but `warn` does not (4.46:1 in light mode). Put status words on `bg`. Never put `warn` on `surface`.
+but `warn` does not (4.46:1 in light mode). Put status words on `bg`. Never put `warn` on `surface`. The one `warn` on
+the page is in the run's top line, which is on `bg`.
 
 ## Typography
 
@@ -263,12 +267,13 @@ notice, the run's top lines, the run's notice, then the work area, which fills w
 notice with no words takes no height and has no rule. It stays in the DOM, so its live region still speaks.
 
 The work area is one row of three: the packs panel (288 px), `main` (the map's controls, the map, then the fields, the
-run's unplaced names and the verdict under it), and the file panel (40vw, closed at the start). The packs panel is
+run's unplaced names and the verdict under it), and the file panel (40vw, closed at the start, also in a run). The packs panel is
 open at the start only when no pack is open, or when the packs could not be listed. A closed panel takes no room. The
 map takes the height that is left, and never less than 16 lines of the UI size (224 px). If the window is too short,
 `main` scrolls. The fields and the verdict each stop at 40vh. The notices stop at 25vh.
 
-The top bar is one row that never wraps. The name of the open pack has room first. When the window is narrow, the
+The top bar is one row that never wraps. The name of the open pack has room first, and the verdict's chip follows it
+(Components, Verdict). When the window is narrow, the
 title gives way before the name (flex-shrink 1 000 000 against 1). A sentence never goes in the bar. It goes on a
 line under the bar instead, as the realm help line does.
 
@@ -281,9 +286,12 @@ There are no breakpoints. The page is made for a desktop browser next to a termi
 ### Named Rules
 
 **The Overview First Rule.** A pack opens as its stages and top-level frames, closed. The operator opens what they
-need. When a pack is open, the legend, the packs panel and the file panel start closed. The page remembers the mode,
-Fit and the legend in `localStorage`. A run's map keeps this rule: it moves to show where the run is, and opens nothing
-for it (Components, The map: the run's place).
+need. When a pack is open, the legend, the packs panel and the file panel start closed. A run opens with the file
+panel closed too, on the run's text: the waiting band says why the run stopped and what each answer does, and its
+"Read the gate's file" opens the panel at the gate's file (agreed with the founder on 2026-12-12). The page remembers
+the mode, Fit and the legend in `localStorage`, and when the operator last looked at each run (The run's top lines). A
+run's map keeps this rule: it moves to show where the run is, and opens nothing for it (Components, The map: the
+run's place).
 
 ## Elevation & Depth
 
@@ -325,7 +333,7 @@ shows its boxes.
 | Loop's return (`findings`, reviewers to implementer) | solid, 1.5 px `muted`; its words give the attempts; planned: a serpent's head (The Serpent Rule) |
 | Way back (`back_to`, reruns) | dashed, `6 4` |
 | Implied by the contract | dotted, `2 4`; its words say "(implied)" |
-| Gate | a diamond filled with `accent`, its id under it |
+| Gate | a diamond filled with `accent`, its id under it; in a run, decided: an outline in `text`, skipped: in `muted` |
 | Picked | the box's edge at 4 px solid `text` |
 
 **The Serpent Rule.** Agreed with the founder on 2026-12-12, not built yet. Jormungandr, the serpent that bites its
@@ -429,29 +437,70 @@ caption under the value (max 80ch). Rows under a key are indented behind a 1 px 
 ### Verdict
 
 Two lines, Contract and This machine. Each has a sign (✓ or ×), the part name in UI Strong, and a state word in `ok`
-or `crit`. A refusal follows in the words of the check that made it, indented 24 px, and keeps its line breaks.
-The verdict is `aria-live` and is never `display: none`.
+or `crit`. A refusal follows in the words of the check that made it, indented 24 px, and keeps its line breaks. The
+page changes only two things in those words: a path inside the pack's folder is written from it (`graph.yaml`, not
+its whole path), and `node <id>` of a node of the pack is a value button that picks the node. Under the refusal, "To
+fix it:" and a sentence, for the refusals of odin's own checks that the page knows (a role or a check that is not
+defined, a node with no repo, a grader with no sandbox, a key the pack's schema does not know or misses); for any other
+refusal the page adds nothing. The verdict is `aria-live` and is never `display: none`.
+
+**The chip.** Out of run mode, the verdict also stands in the bar, after the pack's name: a button with the button's
+edge, a sign and two or three words, "✓ Accepted", "× Refused by the contract" or "× Refused on this machine", in `ok`
+or `crit` on `bg`. A press gives the verdict the focus and brings it into view. A run's pack has no chip: the run
+checked it when it started.
 
 ### Run tables
 
 A caption in UI Strong, heads in caption `muted`, a 1 px `border` rule under each row. Values keep their line breaks
 and wrap at any letter, so a long path never makes the panel scroll sideways.
 
+The run's text has, in this order: the gate that waits, Running now, Tasks, Gates and the items of each fanout. In
+Tasks, the task whose gate the run waits at says "waiting for you", not "running", in `accent-text` and UI Strong,
+after the waiting badge of the map (12 px), and does not wrap. Picking a task shows it on the map: the page picks the
+node of its body that its step is at, which opens the stage or the frame that holds it, and the focus stays on the
+table. Gates lists each answer a person gave or owes at a gate, the gates of the tasks too, in the order they came:
+the gate, its task, the answer (approved, sent back, waiting for you), when, and the note.
+
 ### The run's top lines
 
 In run mode the run's top lines are under the bar, in place of the realm help line. The first line leads with the
 run's state: its word in UI Strong ("Waiting for you", "Running", "Done": the words of the tab's title), then the
-run's id, the graph, the times, the spend and the time since the last line, with Leave the run at the right. The word
+run's id, the graph, the times, the spend and the time since the last line, with Leave the run at the right. While the
+run runs and its last line is 10 minutes old or more, that time reads "no new event for 2h 10m" in `warn` and UI
+Strong: the process may be stuck. This is the stand-in for the serpent's stillness until the serpent is built. The word
 has a place of its own (`.run-now`), apart from the rest of the line, which the page writes again each second. The
 run's serpent is to stand in that place before the word (The Serpent Rule): the line is 20 px high, so a serpent of
 20 px keeps its height, and a turn of it is not cut short by the next second's line. The second line gives the stage,
-the tasks and what the asking does; under it come the sentence of the state and the error of an answer that failed.
+the tasks ("1 waiting for you" apart from those running) and, in caption, "Updated 12:04:31": when the view on screen
+came. Under it come, each when it has words: the outcome of a run that is done, "✓ Finished at 12:04:31. 6 gates
+approved, 1 sent back. 2 of 2 tasks done." with the sign in `ok` and the words in UI Strong; the sentence of the state;
+what changed since the operator last looked; and the error of an answer that failed.
+
+**Since you last looked.** The page keeps, for each run, when the operator last looked at it and its state then: the
+moment the page was hidden or left (`localStorage`). When they come back, a line says what changed since: "Since you
+last looked at 12:04:31: spec-gate and plan-gate approved; plan, dor, build and 1 more done. It was waiting for a
+person, and is now done." With no such time, it counts from when the run was opened, "Since you opened the run at
+…", so an answer given in the terminal shows as taken. The line is absent while nothing changed.
+
+**Asking again.** The page asks for the run every 3 s while it runs and every 15 s while it stops, as before, and at
+once when the page is shown again or its window takes the focus, so it never shows a gate already answered. After the
+run moves (a new line or a new state), and after a press on a command of the band, it asks every 3 s for a minute.
 
 **The waiting band.** While the run waits at a gate, and never else, the top lines end in a band of `accent` from
-edge to edge, with `on-accent` words: `Waiting for you at <gate>.` in UI Strong, then "Answer in a terminal:" and the
-commands of README.md with the run's id and the gate filled in, `ygg approve <run-id> <gate>` and
-`ygg reject <run-id> <gate> --reason "..."`. Each command is in Mono, `text` on a patch of `bg` with 4 px corners, and
-one click selects all of it. The band is the last of the top lines, so the state word above it does not move when the
+edge to edge, with `on-accent` words. Its lines, each when the gate's file says it:
+
+1. `Waiting for you at <gate>.` in UI Strong, and "Read the gate's file", a 24 px button (`text` on `bg`) that opens
+   the file panel at the gate's file and gives it the focus.
+2. "Why:" and the file's own reasons (its "Why:" and "Reason:" lines); with none, from its mode and the gate's kind:
+   "the run is in step-by-step mode, which stops at the design gate for a person".
+3. "It decides on:" and the first three items of the file's "What happened", with "and N more".
+4. "Answer in a terminal:", and beside it, one under the other, the commands of README.md with the run's id and the
+   gate filled in, each followed by what it does: `ygg approve <run-id> <gate>` "lets the run go on.", and
+   `ygg reject <run-id> <gate> --reason "..."` "runs `<node>` again, with your reason." (the node the file names).
+
+The page reads these from the gate's file, which odin's engine writes (`internal/engine/gates.go`), and cuts each line
+at 200 letters. Each command is in Mono, `text` on a patch of `bg` with 4 px corners, and one click selects all of
+it. The band is the last of the top lines, so the state word above it does not move when the
 band comes or goes. While the band shows, the sentence of the state leaves out the gate, which the band says.
 
 **What a screen reader hears.** A status (`role="status"`), in the page but out of sight, says the state when it

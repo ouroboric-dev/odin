@@ -339,9 +339,17 @@
       "name": "Verdict",
       "kind": "card",
       "refersTo": "verdict",
-      "description": "Two parts, each with a sign, a strong name and a state word; a refusal in the words of its check.",
-      "html": "<div class=\"ds-verdict\"><p class=\"ds-part\"><span class=\"ds-sign ds-ok\">✓</span><b>Contract</b> <span class=\"ds-ok\">accepted</span></p><p class=\"ds-part\"><span class=\"ds-sign ds-crit\">×</span><b>This machine</b> <span class=\"ds-crit\">refused</span></p><p class=\"ds-refusal\">node ui-screen uses role designer, which factory.yaml doesn't define</p></div>",
-      "css": ".ds-verdict { padding: 12px 16px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-part { display: flex; gap: 8px; align-items: baseline; margin: 0; } .ds-part b { font-weight: 600; } .ds-sign { width: 16px; text-align: center; } .ds-ok { color: var(--ok, #3FB950); } .ds-crit { color: var(--crit, #F85149); } .ds-refusal { margin: 0 0 4px 24px; white-space: pre-wrap; }"
+      "description": "Two parts, each with a sign, a strong name and a state word; a refusal in the words of its check, with the pack's paths short, its node as a value button, and how to fix it when the page knows.",
+      "html": "<div class=\"ds-verdict\"><p class=\"ds-part\"><span class=\"ds-sign ds-ok\">✓</span><b>Contract</b> <span class=\"ds-ok\">accepted</span></p><p class=\"ds-part\"><span class=\"ds-sign ds-crit\">×</span><b>This machine</b> <span class=\"ds-crit\">refused</span></p><p class=\"ds-refusal\">graph.yaml: node <button class=\"ds-node\" type=\"button\">ui-screen</button> uses role designer, which factory.yaml doesn't define</p><p class=\"ds-refusal\">To fix it: Add the role designer under roles: in factory.yaml, with its agent and its model, or give the node a role the file defines.</p></div>",
+      "css": ".ds-verdict { padding: 12px 16px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-part { display: flex; gap: 8px; align-items: baseline; margin: 0; } .ds-part b { font-weight: 600; } .ds-sign { width: 16px; text-align: center; } .ds-ok { color: var(--ok, #3FB950); } .ds-crit { color: var(--crit, #F85149); } .ds-refusal { margin: 0 0 4px 24px; white-space: pre-wrap; } .ds-node { min-height: 24px; padding: 0 8px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875em/1.5 'JetBrains Mono', ui-monospace, monospace; }"
+    },
+    {
+      "name": "Verdict chip",
+      "kind": "button",
+      "refersTo": "verdict-chip",
+      "description": "In the bar, after the pack's name, out of run mode: the verdict in a sign and a few words, in ok or crit on bg. A press goes to the verdict.",
+      "html": "<button class=\"ds-chip ds-crit\" type=\"button\" aria-label=\"Verdict: refused on this machine. Go to the verdict\"><span aria-hidden=\"true\">×</span> Refused on this machine</button>",
+      "css": ".ds-chip { display: inline-flex; gap: 4px; align-items: baseline; min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; cursor: pointer; } .ds-chip:hover { border-color: var(--text, #EDEFF3); } .ds-ok { color: var(--ok, #3FB950); } .ds-crit { color: var(--crit, #F85149); }"
     },
     {
       "name": "Edge cue",
@@ -355,9 +363,9 @@
       "name": "Waiting band",
       "kind": "banner",
       "refersTo": "waiting-band",
-      "description": "While a run waits at a gate: where it waits, in on-accent on accent, and the commands that answer it on bg.",
-      "html": "<div class=\"ds-waits\"><p class=\"ds-waits-words\">Waiting for you at design-gate.</p><p class=\"ds-answers\">Answer in a terminal: <code class=\"ds-answer\">ygg approve 2 design-gate</code> <code class=\"ds-answer\">ygg reject 2 design-gate --reason \"...\"</code></p></div>",
-      "css": ".ds-waits { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 8px 16px; background: var(--accent, #FF4F00); color: var(--on-accent, #0B0D12); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-waits p { margin: 0; } .ds-waits-words { font-weight: 600; } .ds-answers { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; } .ds-answer { padding: 2px 8px; border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875em/1.5 'JetBrains Mono', ui-monospace, monospace; user-select: all; }"
+      "description": "While a run waits at a gate: where it waits, why, what it decides on, and the commands that answer it with what each does, in on-accent on accent; the commands on bg.",
+      "html": "<div class=\"ds-waits\"><p class=\"ds-waits-words\">Waiting for you at design-gate. <button class=\"ds-read\" type=\"button\">Read the gate's file</button></p><p>Why: the run is in step-by-step mode, which stops at the design gate for a person.</p><p>It decides on: design (agent, attempt 1): wrote design.md.</p><div class=\"ds-answers\"><span>Answer in a terminal:</span><p><code class=\"ds-answer\">ygg approve 2 design-gate</code> lets the run go on.</p><p><code class=\"ds-answer\">ygg reject 2 design-gate --reason \"...\"</code> runs design again, with your reason.</p></div></div>",
+      "css": ".ds-waits { display: grid; gap: 4px; padding: 8px 16px 12px; background: var(--accent, #FF4F00); color: var(--on-accent, #0B0D12); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-waits p { margin: 0; } .ds-waits-words { font-weight: 600; display: flex; gap: 16px; align-items: baseline; } .ds-read { min-height: 24px; padding: 0 8px; border: 1px solid var(--bg, #0B0D12); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-answers { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 8px; align-items: baseline; margin-top: 4px; } .ds-answers p { grid-column: 2; } .ds-answer { padding: 2px 8px; border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875em/1.5 'JetBrains Mono', ui-monospace, monospace; user-select: all; }"
     },
     {
       "name": "File lines",
@@ -399,7 +407,7 @@
     "rules": [
       {
         "name": "The One Lever Rule",
-        "body": "Orange means one thing: a person decides here. On this page that is a gate, and a run that waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the waiting band of the run's top lines (Components, The run's top lines). It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned over, not orange. Text on orange is Midnight, never white.",
+        "body": "Orange means one thing: a person decides here. On this page that is a gate, and a run that waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the waiting band of the run's top lines (Components, The run's top lines). In a run, a gate that a person has decided is an outline diamond in `text`, and one the run skipped an outline in `muted`: only the gate that waits and the gates still to come keep the orange fill. It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned over, not orange. Text on orange is Midnight, never white.",
         "section": "colors"
       },
       {
@@ -414,7 +422,7 @@
       },
       {
         "name": "The Status-on-bg Rule",
-        "body": "`ok`, `warn` and `crit` reach 4.5:1 on `bg` in both modes. On `surface`, `crit` passes but `warn` does not (4.46:1 in light mode). Put status words on `bg`. Never put `warn` on `surface`.",
+        "body": "`ok`, `warn` and `crit` reach 4.5:1 on `bg` in both modes. On `surface`, `crit` passes but `warn` does not (4.46:1 in light mode). Put status words on `bg`. Never put `warn` on `surface`. The one `warn` on the page is in the run's top line, which is on `bg`.",
         "section": "colors"
       },
       {
@@ -429,7 +437,7 @@
       },
       {
         "name": "The Overview First Rule",
-        "body": "A pack opens as its stages and top-level frames, closed. The operator opens what they need. When a pack is open, the legend, the packs panel and the file panel start closed. The page remembers the mode, Fit and the legend in `localStorage`. A run's map keeps this rule: it moves to show where the run is, and opens nothing for it (Components, The map: the run's place).",
+        "body": "A pack opens as its stages and top-level frames, closed. The operator opens what they need. When a pack is open, the legend, the packs panel and the file panel start closed. A run opens with the file panel closed too: the waiting band says why the run stopped and what each answer does, and its \"Read the gate's file\" opens the panel. The page remembers the mode, Fit and the legend in `localStorage`, and when the operator last looked at each run. A run's map keeps this rule: it moves to show where the run is, and opens nothing for it (Components, The map: the run's place).",
         "section": "layout"
       },
       {

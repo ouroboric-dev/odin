@@ -121,7 +121,9 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 }
 .bar .mark { flex: none; width: 48px; height: 48px; }
 .title { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.bar .open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bar .open { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
+/* The verdict's chip follows the name, and the rest of the bar keeps to the right. */
+.bar .open:has(+ .verdict-chip:not([hidden])) { margin-right: 0; }
 .bar .version { color: var(--muted); --on: var(--bg); }
 .caption {
   color: var(--muted);
@@ -159,7 +161,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 
 /* The run mode (watch spec §3.10): the run's top line under the top bar, in place of the realm preview, which is
    hidden then. Its first line leads with the run's state, then the run and its times, with the button that leaves the
-   run mode at the right; the second the stage, the tasks and what the asking does. A line that is too long wraps:
+   run mode at the right; the second the stage, the tasks and when the view on screen came. A line that is too long wraps:
    nothing cuts it. The state is a word, in the strong weight, never a colour alone. Under them, the sentence of the
    state and the error of an answer that failed. The notice of the run's pack is under the top line, as the realm
    notice is.
@@ -178,23 +180,37 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 #run-top .problem { margin-top: 4px; overflow-wrap: anywhere; color: var(--crit); --on: var(--bg); }
 #run-ledger { margin-top: 4px; overflow-wrap: anywhere; }
 
+/* A running run whose last line is old says so in --warn, on --bg, and in the strong weight: its words say it, so the
+   colour is not alone (DESIGN.md, The Status-on-bg Rule). */
+.run-line .stale { color: var(--warn); --on: var(--bg); font-weight: var(--weight-ui-strong); }
+
+/* The outcome of a run that is done: a sign and a sentence, the sign in --ok as "accepted" is in the verdict. What
+   changed since the person last looked is a line of the page's words under the state, in --text. */
+.run-outcome { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; font-weight: var(--weight-ui-strong); }
+.run-outcome .sign { width: auto; color: var(--ok); --on: var(--bg); }
+.run-since { margin-top: 4px; max-width: 120ch; overflow-wrap: anywhere; }
+
 /* The run that waits at a gate (DESIGN.md, The One Lever Rule): a band of --accent across the foot of the top lines,
    from edge to edge, while a person must decide, and never else. Its words are --on-accent, never white. The commands
    that answer the gate sit on --bg, in the file's face, and one click selects a whole command. The band is the last of
    the top lines, so the state word above it does not move when it comes or goes. */
 .run-waits {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
+  display: grid;
+  gap: 4px;
   margin: 8px -16px -8px;
-  padding: 8px 16px;
+  padding: 8px 16px 12px;
   background: var(--accent);
   color: var(--on-accent);
   --on: var(--accent);
 }
+.waits-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 .waits-words { font-weight: var(--weight-ui-strong); }
-.answers { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+#run-top .waits-head button { min-height: 24px; padding: 0 8px; border-color: var(--bg); --on: var(--accent); }
+#run-top .waits-head button:hover { border-color: var(--text); --on: var(--bg); }
+.waits-why, .waits-decides { max-width: 120ch; overflow-wrap: anywhere; }
+.answers { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 4px 8px; min-width: 0; margin-top: 4px; }
+.answers-lead { grid-row: 1; grid-column: 1; }
+.answer-line { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
 .answer {
   padding: 2px 8px;
   border-radius: 4px;
@@ -391,6 +407,29 @@ main[data-map="none"] #verdict { flex: 1 1 0; min-height: 0; max-height: none; }
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.refusal button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  --on: var(--bg);
+  font-family: var(--font-mono);
+  font-size: var(--size-mono);
+  line-height: var(--leading-mono);
+  cursor: pointer;
+}
+.refusal button:hover { border-color: var(--text); --on: var(--bg); }
+.fix { max-width: 80ch; margin: 0 0 8px 24px; }
+
+/* The verdict in the bar, next to the pack's name: a control that goes to the verdict, with its sign and its words in
+   the colour of the verdict's state word, on --bg. */
+.bar .verdict-chip { flex: none; display: flex; gap: 4px; align-items: baseline; margin-right: auto; }
+.bar .verdict-chip[hidden] { display: none; }
+.verdict-chip .sign { width: auto; }
+.verdict-chip[data-state="ok"] { color: var(--ok); --on: var(--bg); }
+.verdict-chip[data-state="refused"] { color: var(--crit); --on: var(--bg); }
 .skipped { margin-left: 24px; color: var(--muted); --on: var(--bg); }
 .aside {
   margin-top: 8px;
@@ -512,6 +551,10 @@ main .run-table th { color: var(--muted); --on: var(--bg); }
 }
 .run-table button:hover { border-color: var(--text); --on: var(--bg); }
 .run-table button[aria-pressed="true"] { background: var(--text); color: var(--bg); --on: var(--text); }
+/* The task whose gate the run waits at: the waiting badge of the map before its status, whose words take
+   --accent-text, as a waiting mark's do. */
+.run-table td.waits { color: var(--accent-text); --on: var(--surface); font-weight: var(--weight-ui-strong); white-space: nowrap; }
+.cell-badge { margin-right: 4px; vertical-align: -1px; }
 
 /* The lines of what is picked on the map: the page's ground in place of the panel's, and an edge at the left, so the
    colour is not the only teller. Every line has the edge's room, so no line moves when it is marked. */
@@ -646,6 +689,11 @@ main .run-table th { color: var(--muted); --on: var(--bg); }
 .agent .shape { stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; }
 .step .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; }
 .gate .shape { fill: var(--accent); --as: shape; --on: var(--bg); }
+/* In a run, a gate a person decided is an outline in --text, as a done mark is, and one the run skipped in --muted:
+   the orange fill stays where a person decides now, or will (The One Lever Rule). */
+.gate.decided .shape { fill: var(--bg); --as: shape; --on: var(--muted); } /* a ground, as .ground is, under the arrows */
+.gate.decided .shape { stroke: var(--text); --on: var(--bg); stroke-width: 1.5px; }
+.gate.decided:has(.state-skipped) .shape { stroke: var(--muted); --on: var(--bg); }
 .frame .shape, .closed .shape, .stage .shape { stroke: var(--muted); --on: var(--bg); stroke-width: 1px; pointer-events: all; }
 .dashed .shape { stroke-dasharray: 6 4; }
 .stage .shape { stroke-dasharray: 12 3 2 3; }

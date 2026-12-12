@@ -27,6 +27,17 @@
 //   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
 //   YggPick.beyond(boxes, seen)           ->  { left, right, up, down }: how many boxes lie, all or in part, past each edge
 //   YggPick.edgeWords(side, n)            ->  { text, name }: the words of the cue at an edge of the map, as below
+//   YggPick.refusal(text, dir, ids)       ->  { parts, fix }: a refusal of the verdict as the page shows it, as below
+//
+// A refusal (DESIGN.md, Verdict)
+//
+// refusal reads the words of a check that refused a pack, as the server gives them, for a person who must fix it.
+// dir is the pack's folder and ids the ids of its nodes. parts are the words in order, each { text } or { node }: a
+// path in dir is written from dir (graph.yaml, not its whole path), and "node <id>" of a node of the pack is a part
+// of its own, which the page draws as a button that picks the node. fix is a sentence that says how to fix it, for the
+// refusals of the checks odin makes that it knows (internal/run/graphchecks.go and run.go, and the pack's schema),
+// and "" for any other: the page then says only what the check said. The words are kept: only paths are made
+// shorter, and nothing is added inside them.
 //
 // The index
 //
@@ -688,6 +699,44 @@
     ];
   }
 
+  // ---- A refusal: see the top of this file.
+
+  const FIXES = [
+    [/uses role (\S+), which (.+?) doesn't define/, (m) => "Add the role " + m[1] + " under roles: in " + m[2] + ", with its agent and its model, or give the node a role the file defines."],
+    [/runs check (\S+), which the realm (\S+) doesn't define/, (m) => "Add the check " + m[1] + " to the realm " + m[2] + ", or take it out of the node's checks."],
+    [/names no repo; every node that does work runs in a repo/, () => "Give the node a repo: a path from the project, or a dot for the umbrella."],
+    [/needs the sandbox section/, () => "Add a sandbox: section to factory.yaml that names the engine the grader runs on."],
+    [/additional properties? (.+?) not allowed/, (m, file) => "Take the key " + m[1].split("'").join("") + " out of " + file + ", or correct its spelling: the contract has no such key."],
+    [/missing propert(?:y|ies) (.+)$/m, (m, file) => "Add the key " + m[1].split("'").join("") + " to " + file + ": the contract needs it."],
+  ];
+
+  function refusal(text, dir, ids) {
+    let words = String(text);
+    if (dir) words = words.split(String(dir).replace(/\/+$/, "") + "/").join("");
+    const known = new Set(ids || []);
+    const parts = [];
+    const node = /\bnode (\S+?)(?=[:,; ]|$)/g;
+    let from = 0, m;
+    while ((m = node.exec(words)) !== null) {
+      if (!known.has(m[1])) continue;
+      const start = m.index + "node ".length;
+      if (start > from) parts.push({ text: words.slice(from, start) });
+      parts.push({ node: m[1] });
+      from = start + m[1].length;
+    }
+    if (from < words.length) parts.push({ text: words.slice(from) });
+    let fix = "";
+    const file = /^(\S+?\.ya?ml):/.exec(words);
+    for (const [re, say] of FIXES) {
+      const found = re.exec(words);
+      if (found) {
+        fix = say(found, file ? file[1] : "the file");
+        break;
+      }
+    }
+    return { parts: parts, fix: fix };
+  }
+
   globalThis.YggPick = {
     legend: legend,
     index: index,
@@ -718,5 +767,6 @@
     fitWords: fitWords,
     beyond: beyond,
     edgeWords: edgeWords,
+    refusal: refusal,
   };
 })();

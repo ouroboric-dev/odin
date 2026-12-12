@@ -1947,16 +1947,16 @@ func needIn(code, head string, wants ...string) []string {
 	return faults
 }
 
-// callsOnlyIn gives a fault for each call of name in a script that is not in the function in: name is the start of a
-// call, such as "askRun(". The function that defines it is no call.
-func callsOnlyIn(code, name, in string) []string {
+// callsOnlyIn gives a fault for each call of name in a script that is not in one of the functions in: name is the
+// start of a call, such as "askRun(". The function that defines it is no call.
+func callsOnlyIn(code, name string, in ...string) []string {
 	var faults []string
 	for _, at := range regexp.MustCompile(regexp.QuoteMeta(name)).FindAllStringIndex(code, -1) {
 		if line := code[strings.LastIndex(code[:at[0]], "\n")+1 : at[0]]; strings.Contains(line, "function ") {
 			continue
 		}
-		if head := functionAt(code, at[0]); head != in {
-			faults = append(faults, fmt.Sprintf("%s is in %q: only %s may hold it", name, head, in))
+		if head := functionAt(code, at[0]); !slices.Contains(in, head) {
+			faults = append(faults, fmt.Sprintf("%s is in %q: only %s may hold it", name, head, strings.Join(in, " and ")))
 		}
 	}
 	return faults
@@ -1996,7 +1996,7 @@ func refreshFaults(js string) []string {
 	if !found {
 		faults = append(faults, "refresh() does not read the answer in "+ok200)
 	}
-	for _, set := range []string{"run.view = got.doc;", "run.pace = YggWatch.every(got.doc);"} {
+	for _, set := range []string{"run.view = got.doc;", "run.pace = YggWatch.every(got.doc, run.moved, Date.now());"} {
 		if found && !strings.Contains(block, set) {
 			faults = append(faults, fmt.Sprintf("refresh() does not hold %s in %s", set, ok200))
 		}
@@ -2012,7 +2012,10 @@ func refreshFaults(js string) []string {
 	faults = append(faults, needIn(code, "refresh()", "run.error = got.status === 200 ? '' : got.error;", "showRun(run);",
 		"if (run.pace > 0) run.timer = setTimeout(refresh, run.pace);")...)
 	faults = append(faults, needIn(code, "openRun(id)", "pace: FIRST_PACE", "refresh();", "endRun();")...)
-	faults = append(faults, callsOnlyIn(code, "refresh()", "openRun(id)")...)
+	// askNow asks at once when the person comes back, and only when no answer is on its way: it stops the timer first.
+	faults = append(faults, callsOnlyIn(code, "refresh()", "openRun(id)", "askNow()")...)
+	faults = append(faults, needIn(code, "askNow()", "if (!run || run.asking || run.pace === 0) return;", "clearTimeout(run.timer);")...)
+	faults = append(faults, needIn(code, "refresh()", "run.asking = true;", "run.asking = false;")...)
 	if body, ok := jsFunc(code, "openRun(id)"); ok {
 		if ends, opens := strings.Index(body, "endRun();"), strings.Index(body, "state.run = {"); ends >= 0 && (opens < 0 || ends > opens) {
 			faults = append(faults, "openRun(id) opens the run before it stops the one before (endRun();): two chains of requests would run")
