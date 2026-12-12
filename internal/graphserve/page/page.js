@@ -11,10 +11,12 @@
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
 //   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
-//   #run-top      the top line of the open run, in the run mode only: #run-line and #run-stage, the sentence of its
-//                 state in #run-why, the notice of the lines of its ledger that do not parse in #run-ledger, the error
-//                 of an answer that failed in #run-problem, and #run-leave, which leaves the run mode (see "The run
-//                 mode" below)
+//   #run-top      the top line of the open run, in the run mode only: the word of its state in #run-state, which
+//                 leads the line, then #run-line and #run-stage, the sentence of its state in #run-why, the notice of
+//                 the lines of its ledger that do not parse in #run-ledger, the error of an answer that failed in
+//                 #run-problem, the band of a run that waits at a gate in #run-waits (#waits-words, #answer-approve,
+//                 #answer-reject), what a screen reader says when the state changes in #run-said, and #run-leave,
+//                 which leaves the run mode (see "The run mode" below)
 //   #run-notice   what the page says of the pack the run pinned: changed, or gone or refused, which has no map
 //   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
 //                 project's runs, one button for each in #run-list
@@ -1911,6 +1913,10 @@ async function runsTick() {
 
 var FIRST_PACE = 15000; // the pace before a first view came: a first answer that fails is asked again
 var TICK = 1000;
+// The tab's title (DESIGN.md, The tab) is the text of the page's <title>, written as the page writes all its text, with
+// textContent: the one <title> of the head, not one of the map's. PAGE_TITLE is what page.html holds, "Graph editor",
+// the title out of the run mode.
+var PAGE_TITLE = document.head.querySelector('title').textContent;
 
 // showRunMode shows the run's top line and the button of the run's text in the side panel, and hides the realm
 // preview, or the other way round; out of the run mode the side panel goes back to the graph file.
@@ -1961,8 +1967,12 @@ function openRun(id) {
   chooseText('run-text');
   showPanel(byId('file'), byId('file-toggle'), true); // the gate that waits for a person, and what runs now
   if (hashRun() !== id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
+  byId('run-state').textContent = '';
   byId('run-line').replaceChildren(make('span', 'run-id', 'Run ' + id));
   byId('run-stage').replaceChildren();
+  byId('run-waits').hidden = true;
+  byId('run-said').textContent = '';
+  writeTitle('Run ' + id + ' · ' + PAGE_TITLE); // no state yet: the first view gives it (showTop)
   note(byId('run-why'), '');
   note(byId('run-problem'), '');
   byId('run-notice').replaceChildren();
@@ -1988,6 +1998,8 @@ function quitRun() {
   endRun();
   showRunMode(false);
   markRun();
+  byId('run-said').textContent = '';
+  writeTitle(PAGE_TITLE);
   history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -2126,16 +2138,44 @@ function showLine(place, parts) {
   place.replaceChildren.apply(place, all);
 }
 
-// showTop writes the top line of the open run at now, from YggWatch.top: the run, its graph, the word of its state,
-// its times, the spend and the time since its last line; under them the stage, the tasks and what the asking does.
+// showTop writes the top line of the open run at now, from YggWatch.top: the run's state first, then the run, its
+// graph, its times, the spend and the time since its last line; under them the stage, the tasks and what the asking
+// does; and while the run waits at a gate, the band that says so with the commands that answer it, in place of the
+// sentence of the gate (showWaits). The state word, the tab's title and what a screen reader says (#run-said, a
+// status) are written only when their words change: they hold no time, so a second that passes writes none of them,
+// and the status is said once for each change of the state.
 function showTop(now) {
   var run = state.run;
   if (!run || !run.view) return;
   var top = YggWatch.top(run.view, run.plan, now);
-  showLine(byId('run-line'), [topPart('run-id', top.run), topPart('', top.graph), topPart('run-state', top.state), topPart('', top.time),
-    topPart('', top.spend), topPart('', top.last)]);
+  writeOnce(byId('run-state'), top.now);
+  showLine(byId('run-line'), [topPart('run-id', top.run), topPart('', top.graph), topPart('', top.time), topPart('', top.spend), topPart('', top.last)]);
+  byId('run-line').prepend(' · ');
   showLine(byId('run-stage'), [topPart('', top.stage), topPart('', top.tasks), topPart('caption', top.asks)]);
-  note(byId('run-why'), top.why);
+  note(byId('run-why'), top.waits ? top.besides : top.why);
+  showWaits(top);
+  writeTitle(top.title);
+  writeOnce(byId('run-said'), top.said);
+}
+
+// writeOnce writes text into place unless place holds it already: a status written again is said again.
+function writeOnce(place, text) {
+  if (place.textContent !== text) place.textContent = text;
+}
+
+// writeTitle writes the tab's title: the text of the page's <title>.
+function writeTitle(text) {
+  writeOnce(document.head.querySelector('title'), text);
+}
+
+// showWaits shows the band of a run that waits at a gate (#run-waits): where it waits for the person who reads the
+// page, and the commands that answer it, ygg approve and ygg reject, as YggWatch.top gives them. The band is hidden
+// when the run waits at no gate.
+function showWaits(top) {
+  byId('run-waits').hidden = !top.waits;
+  writeOnce(byId('waits-words'), top.waits);
+  writeOnce(byId('answer-approve'), top.answers[0] || '');
+  writeOnce(byId('answer-reject'), top.answers[1] || '');
 }
 
 // tick shows the top line, the marks on the map and the tables again, once a second, from the page's clock: a time
