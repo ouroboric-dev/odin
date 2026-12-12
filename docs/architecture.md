@@ -466,6 +466,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   with those patterns and the binding contract's operation ids, refuses a step line no pattern matches and a call of
   an operation the contract lacks, and the session is asked once more with the problems, as for an answer that breaks
   its contract.
+- Reads the plan against the run's scenarios (`scenariosReadiness`, CS-T16): when a node of the graph writes
+  `ygg.scenarios/v1` and the run kept its answer, readiness gets Gungnir's `WithScenarios`, beside `WithContract`,
+  with the scenarios as `Scenarios.Read` gives them and the web leaf, the one leaf of the project or of the leaves file
+  whose realm runs the scenarios. A scenario no task names, an id that is no scenario, a `@browser` scenario no task of
+  the web leaf names, a scenario whose last naming task comes before the builder of an operation it calls, and a call
+  of an operation the contract lacks reach the planner as readiness problems. The web leaf is Odin's to find: none
+  (`schema.ErrWebLeaf`), two realms that run scenarios, or two leaves of that realm fail the tasks node.
 - Publishes the scenarios as their own view: a `publish` node whose source writes `ygg.scenarios/v1` writes each
   feature file, as its bytes, to `<to>/scenarios/` (`docs/scenarios/` for `to: docs`), and commits them as it
   commits every published document. A new set replaces the folder whole: a file git tracks there that the new answer

@@ -88,8 +88,18 @@ func scenarioTask(id, layer string, scenarios []string, deps ...string) schema.P
 // two leaves. The scenarios step writes S01 and S02 in one file, and S03 in another.
 func scenarioRun(t *testing.T, check, plan, script string) (*run.Run, *sandboxfake.Sandbox) {
 	t.Helper()
+	return scenarioRunOf(t, check, plan, script, versionFeature, galleryFeature)
+}
+
+// s01Feature is versionFeature with S01 alone, for a plan that names no other scenario: readiness holds a plan to name
+// every scenario the run has.
+var s01Feature = feature("version.feature", versionFeature.Text[:strings.Index(versionFeature.Text, "\n  @browser")+1])
+
+// scenarioRunOf is scenarioRun whose scenarios step writes files.
+func scenarioRunOf(t *testing.T, check, plan, script string, files ...schema.FeatureFile) (*run.Run, *sandboxfake.Sandbox) {
+	t.Helper()
 	fake := &sandboxfake.Sandbox{}
-	script = frontSteps(versionFeature, galleryFeature) + script
+	script = frontSteps(files...) + script
 	r := startRealms(t, realmsSetup{mode: "unattended", nodes: scenarioFront + scenarioNodes, script: withPlan(plan, "steps:\n"+script), realms: scenarioRealms(check),
 		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: fake})
 	return r, fake
@@ -287,7 +297,7 @@ func TestEachAttemptRunsTheScenariosAtItsOwnCommit(t *testing.T) {
 		"    - actions: [ { write: { path: api.txt, content: \"done\\n\" } }, { write: { path: broken.txt, content: \"broken\\n\" } } ]\n" + result +
 		"    - actions: [ { write: { path: broken.txt, content: \"fixed\\n\" } } ]\n" + result +
 		writeStep("p-t002-implement", "web.txt")
-	r, fake := scenarioRun(t, check, plan, script)
+	r, fake := scenarioRunOf(t, check, plan, script, s01Feature)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
 	}
@@ -318,7 +328,7 @@ func TestAScenariosCheckWhoseServiceDidNotAnswerUsesNoAttempt(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "", 1)
 	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
-	r, _ := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
+	r, _ := scenarioRunOf(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"), s01Feature)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
 	}
@@ -337,7 +347,7 @@ func TestWithNoScenarioDueTheRungIsSkippedWithANote(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "", 0)
 	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
-	r, fake := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
+	r, fake := scenarioRunOf(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"), s01Feature)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
 	}

@@ -557,6 +557,123 @@ func TestTheMovesAcceptanceRunsTheScenariosThatAreDue(t *testing.T) {
 	}
 }
 
+// planCheckNodes is scenarioFront, a planner and the tasks node that applies readiness to its plan, which sends a plan
+// that is not ready back to it.
+const planCheckNodes = scenarioFront + `  - { id: plan, kind: agent, role: planner, prompt: p.md, scratch: true, input: [contract, rejection, refusal], output: ygg.plan/v1 }
+  - { id: ready, kind: tasks, from: plan, back_to: plan }
+`
+
+// goodScenarioPlan names every scenario of versionFeature and galleryFeature: the API task builds getVersion and
+// names S01 and S03, and the web task after it names the @browser scenario S02.
+func goodScenarioPlan() string {
+	return scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01", "S03"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001"))
+}
+
+// planCheckRun runs nodes in unattended mode on the gallery's leaves (leaves, when given, in their place): the
+// scenarios step writes files, and the planner answers with each plan in turn.
+func planCheckRun(t *testing.T, nodes string, leaves map[string]string, files []schema.FeatureFile, plans ...string) *run.Run {
+	t.Helper()
+	steps := contractStep()
+	if strings.Contains(nodes, "id: write-scenarios") {
+		steps += "  write-scenarios:\n    - result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(files...) + " }\n"
+	}
+	steps += "  plan:\n"
+	for _, p := range plans {
+		steps += "    - result: { status: ok, summary: planned, output: " + p + " }\n"
+	}
+	if leaves == nil {
+		leaves = map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}
+	}
+	return startRealms(t, realmsSetup{mode: "unattended", nodes: nodes, script: "steps:\n" + steps, realms: scenarioRealms("[\"true\"]"),
+		leaves: leaves, sandbox: &sandboxfake.Sandbox{}})
+}
+
+// The named test (CS-T16): readiness reads the plan against the run's scenarios (Gungnir's WithScenarios, CS-T10),
+// with the web leaf, the leaf whose realm runs them, beside the binding contract. Each rule a plan breaks reaches the
+// planner as a readiness problem, and the plan it writes again is read the same way. A plan that keeps them passes at
+// once.
+func TestThePlanIsCheckedAgainstTheScenarios(t *testing.T) {
+	t.Parallel()
+	// The node of the scenarios is no scratch session here, so Odin's own check of its answer (verifyScenarios) does
+	// not hold it to the contract first: readiness alone refuses the call of deleteGallery.
+	unchecked := strings.Replace(planCheckNodes, "{ id: write-scenarios, kind: agent, role: planner, prompt: p.md, scratch: true, input: [contract, scenario_steps, rejection], output: ygg.scenarios/v1 }\n  - { id: scenarios-docs, kind: publish, from: write-scenarios, to: docs }",
+		"{ id: write-scenarios, kind: agent, role: planner, prompt: p.md, repo: repos/web, input: [contract, rejection], output: ygg.scenarios/v1 }", 1)
+	deleting := feature("gallery.feature", strings.Replace(galleryFeature.Text, `When I call "healthCheck"`, `When I call "deleteGallery"`, 1))
+	cases := []struct {
+		name, nodes, plan, says string
+		files                   []schema.FeatureFile
+	}{
+		{"a scenario no task names", planCheckNodes,
+			scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001")),
+			"no task names the scenario S03", []schema.FeatureFile{versionFeature, galleryFeature}},
+		{"an id that is no scenario", planCheckNodes,
+			scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01", "S03", "S09"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001")),
+			"the scenario S09 is not one of the scenarios", []schema.FeatureFile{versionFeature, galleryFeature}},
+		{"a @browser scenario no web task names", planCheckNodes,
+			scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01", "S02", "S03"}), scenarioTask("p-T002", "repos/web", nil, "p-T001")),
+			"no task of repos/web names the @browser scenario S02", []schema.FeatureFile{versionFeature, galleryFeature}},
+		{"a scenario named before the operation it calls is built", planCheckNodes,
+			scenarioPlan(scenarioTask("p-T001", "repos/web", []string{"S01", "S02"}), scenarioTask("p-T002", "repos/api", []string{"S03"}, "p-T001")),
+			"is the last task to name the scenario S01, which calls getVersion, but p-T002 builds getVersion after it", []schema.FeatureFile{versionFeature, galleryFeature}},
+		{"a call of an operation the contract lacks", unchecked, goodScenarioPlan(),
+			"the scenario S03 calls the operation deleteGallery, which is not in the binding contract", []schema.FeatureFile{versionFeature, deleting}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := planCheckRun(t, c.nodes, nil, c.files, c.plan, goodScenarioPlan())
+			out, err := Advance(bg, r)
+			if c.name == "a call of an operation the contract lacks" {
+				// The plan it writes again calls deleteGallery too: the scenarios, not the plan, call it.
+				if err != nil || out.Status != run.StatusFailed {
+					t.Fatalf("Advance() = %+v, %v; want the tasks node failed after the planner's second plan\n%s", out, err, ledgerText(t, r))
+				}
+			} else if err != nil || out.Status != run.StatusDone {
+				t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+			}
+			if p := promptOf(t, r, "plan-2"); !strings.Contains(p, c.says) {
+				t.Errorf("the planner was not told %q:\n%s", c.says, p)
+			}
+		})
+	}
+	t.Run("a plan that keeps the rules passes", func(t *testing.T) {
+		t.Parallel()
+		r := planCheckRun(t, planCheckNodes, nil, []schema.FeatureFile{versionFeature, galleryFeature}, goodScenarioPlan())
+		if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+			t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+		}
+		if _, err := os.Stat(filepath.Join(r.Dir, "transcripts", "plan-2.json")); !os.IsNotExist(err) {
+			t.Errorf("the plan went back to the planner (%v)\n%s", err, ledgerText(t, r))
+		}
+	})
+	t.Run("a graph with no scenarios node reads no scenarios", func(t *testing.T) {
+		t.Parallel()
+		nodes := strings.Replace(planCheckNodes, "  - { id: write-scenarios, kind: agent, role: planner, prompt: p.md, scratch: true, input: [contract, scenario_steps, rejection], output: ygg.scenarios/v1 }\n  - { id: scenarios-docs, kind: publish, from: write-scenarios, to: docs }\n", "", 1)
+		r := planCheckRun(t, nodes, nil, nil, scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", nil, "p-T001")))
+		if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+			t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+		}
+		if _, err := os.Stat(filepath.Join(r.Dir, "transcripts", "plan-2.json")); !os.IsNotExist(err) {
+			t.Errorf("the plan went back to the planner (%v)\n%s", err, ledgerText(t, r))
+		}
+	})
+}
+
+// The web leaf of the scenarios is Odin's to find, never the planner's (CheckReady's ErrWebLeaf): with two leaves of
+// the realm that runs the scenarios, the tasks node fails, and the plan does not go back to the planner.
+func TestTwoLeavesOfTheRealmThatRunsTheScenariosFailTheTasksNode(t *testing.T) {
+	t.Parallel()
+	r := planCheckRun(t, planCheckNodes, map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react", "repos/site": "midgard-react"},
+		[]schema.FeatureFile{versionFeature, galleryFeature}, goodScenarioPlan(), goodScenarioPlan())
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusFailed || out.Err == nil || !strings.Contains(out.Err.Error(), "repos/site, repos/web") {
+		t.Fatalf("Advance() = %+v, %v; want the tasks node failed on the web leaf\n%s", out, err, ledgerText(t, r))
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, "transcripts", "plan-2.json")); !os.IsNotExist(err) {
+		t.Errorf("the plan went back to the planner (%v)", err)
+	}
+}
+
 // readFile is the text of the file at path.
 func readFile(t *testing.T, path string) string {
 	t.Helper()

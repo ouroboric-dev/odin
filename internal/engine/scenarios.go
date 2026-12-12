@@ -277,6 +277,28 @@ func scenariosRealmFor(r *run.Run, n schema.Node) (*realm.Realm, error) {
 	if err != nil {
 		return nil, &nodeFailure{err}
 	}
+	runs, err := scenariosLeaves(r, spec)
+	if err != nil {
+		return nil, err
+	}
+	switch len(runs) {
+	case 0:
+		return nil, &nodeFailure{fmt.Errorf("node %s needs the step patterns of the scenarios, and no leaf of the project or of its spec is of a realm that runs scenarios (scenarios in its pack.yaml)", n.ID)}
+	case 1:
+		return runs[0].realm, nil
+	}
+	return nil, &nodeFailure{fmt.Errorf("node %s needs the step patterns of the scenarios, and the realms %s of the leaves each run scenarios, and a run's scenarios run in one", n.ID, realmNames(runs))}
+}
+
+// scenariosRealm is a realm that runs the scenarios (scenarios in its pack.yaml), with the paths of the leaves of it.
+type scenariosRealm struct {
+	realm  *realm.Realm
+	leaves []string
+}
+
+// scenariosLeaves are the realms that run the scenarios, by name, of the project's leaves and of those of the leaves
+// file spec (nil for none), each with its leaves, sorted.
+func scenariosLeaves(r *run.Run, spec *schema.Leaves) ([]scenariosRealm, error) {
 	realmOf := map[string]string{}
 	if u := r.Setup.Project.Umbrella; u != nil {
 		for _, p := range u.Paths() {
@@ -296,24 +318,69 @@ func scenariosRealmFor(r *run.Run, n schema.Node) (*realm.Realm, error) {
 	if err != nil {
 		return nil, &nodeFailure{err}
 	}
-	var runs []*realm.Realm
-	var names []string
-	for _, name := range slices.Sorted(maps.Values(realmOf)) {
-		rl := rs.Realms[name]
-		if name == "" && r.Setup.GraphPack.Pack.HoldsRecipe() { // a leaf that pins no realm is the graph pack's (Setup.RealmOf)
+	var runs []scenariosRealm
+	for _, p := range slices.Sorted(maps.Keys(realmOf)) {
+		rl := rs.Realms[realmOf[p]]
+		if realmOf[p] == "" && r.Setup.GraphPack.Pack.HoldsRecipe() { // a leaf that pins no realm is the graph pack's (Setup.RealmOf)
 			rl = r.Setup.GraphPack
 		}
-		if rl != nil && rl.Pack.Scenarios != nil && !slices.Contains(names, rl.Name) {
-			runs, names = append(runs, rl), append(names, rl.Name)
+		if rl == nil || rl.Pack.Scenarios == nil {
+			continue
+		}
+		if i := slices.IndexFunc(runs, func(s scenariosRealm) bool { return s.realm.Name == rl.Name }); i >= 0 {
+			runs[i].leaves = append(runs[i].leaves, p)
+		} else {
+			runs = append(runs, scenariosRealm{rl, []string{p}})
 		}
 	}
-	switch len(runs) {
-	case 0:
-		return nil, &nodeFailure{fmt.Errorf("node %s needs the step patterns of the scenarios, and no leaf of the project or of its spec is of a realm that runs scenarios (scenarios in its pack.yaml)", n.ID)}
-	case 1:
-		return runs[0], nil
+	slices.SortFunc(runs, func(a, b scenariosRealm) int { return strings.Compare(a.realm.Name, b.realm.Name) })
+	return runs, nil
+}
+
+// realmNames are the names of runs, joined.
+func realmNames(runs []scenariosRealm) string {
+	names := make([]string, len(runs))
+	for i, s := range runs {
+		names[i] = s.realm.Name
 	}
-	return nil, &nodeFailure{fmt.Errorf("node %s needs the step patterns of the scenarios, and the realms %s of the leaves each run scenarios, and a run's scenarios run in one", n.ID, strings.Join(names, ", "))}
+	return strings.Join(names, ", ")
+}
+
+// scenariosReadiness is readiness's option for the run's scenarios (Gungnir's WithScenarios, CS-T10): the scenarios
+// the run kept, as Scenarios.Read returns them, and the web leaf, the one leaf of the project or of the leaves file
+// spec whose realm runs them. A run whose graph writes no scenarios, or has not kept them, gives nil, and readiness
+// reads no task's scenarios. The web leaf is Odin's to find, never the planner's: no leaf (the empty web leaf, which
+// CheckReady refuses with ErrWebLeaf), two realms, or two leaves of the realm fail the node.
+func scenariosReadiness(r *run.Run, spec *schema.Leaves) (schema.ReadyOption, error) {
+	node := scenariosNode(r)
+	if _, kept := r.State.Outputs[node]; node == "" || !kept {
+		return nil, nil
+	}
+	sc, err := loadOutput[schema.Scenarios](r, node)
+	if err != nil {
+		return nil, &nodeFailure{fmt.Errorf("the scenarios %s wrote can't be read: %w", node, err)}
+	}
+	if sc.Blocked != nil {
+		return nil, nil
+	}
+	scenarios, err := sc.Read(nil) // the scenarios step's answer was held to the step patterns and the contract already
+	if err != nil {
+		return nil, &nodeFailure{fmt.Errorf("the scenarios %s wrote can't be read: %w", node, err)}
+	}
+	runs, err := scenariosLeaves(r, spec)
+	if err != nil {
+		return nil, err
+	}
+	web := ""
+	switch {
+	case len(runs) > 1:
+		return nil, &nodeFailure{fmt.Errorf("the run's scenarios need one web leaf, and the realms %s of the leaves each run scenarios", realmNames(runs))}
+	case len(runs) == 1 && len(runs[0].leaves) > 1:
+		return nil, &nodeFailure{fmt.Errorf("the run's scenarios need one web leaf, and the leaves %s are each of the realm %s, which runs them", strings.Join(runs[0].leaves, ", "), runs[0].realm.Name)}
+	case len(runs) == 1:
+		web = runs[0].leaves[0]
+	}
+	return schema.WithScenarios(web, scenarios), nil
 }
 
 // stepPatterns is the step patterns file of realm rl (pack.yaml scenarios.steps), as it is: every step of a scenario
