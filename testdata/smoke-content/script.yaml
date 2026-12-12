@@ -13,6 +13,14 @@
 # three parts. The API's routes and the web app's calls follow the /api rule: every contract path starts with /api/.
 # The reviewers that declare screens are given the pictures of the web task's view, so the script says that it reads
 # images.
+#
+# The same answers run a graph with the contract step (change binding-contract-and-scenarios: a copy of software with
+# the steps contract and plan-bound; ygg-smoke-content.sh --graph, --library). That graph runs one session more, the
+# contract, whose answer is the API template's openapi.yaml with getVersion; its plan step is the node plan, whose
+# answer serves both graphs: each task keeps its contract for software, and the API task lists the operation it builds
+# for plan-bound. Odin writes the binding contract into both leaves before any task, so the web task's copy is left as
+# it is, and the API task's first attempt, which edits openapi.yaml as it does in software, is refused by a check; its
+# second attempt, which only that graph runs, puts the contract back.
 images: true
 steps:
   design:
@@ -49,6 +57,16 @@ steps:
                                  "repos/web": {"realm": "midgard-react", "realm_version": "0.1.0", "description": "The gallery's web app.", "consumes": ["repos/api"]}}}}
   conformance:
     - result: { status: ok, summary: the spec stays inside the design, usage: { in: 500, out: 50, turns: 1 }, output: '{"deviation": false}' }
+  # The contract step's answer, for a graph with the contract step (change binding-contract-and-scenarios): the API
+  # template's openapi.yaml with the brief's one operation, getVersion, exactly as the API task appends it in
+  # software. Odin binds it: it publishes it, writes it into both leaves at init, and every check holds them to it.
+  contract:
+    - result:
+        status: ok
+        summary: wrote the API's contract
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"openapi": "openapi: 3.1.0\ninfo:\n  title: API\n  version: 0.1.0\n  description: The contract of this API. It is the source of truth for every consumer (spec §9.2).\nservers:\n  - url: http://localhost:8080\npaths:\n  /api/healthz:\n    get:\n      operationId: getHealth\n      summary: Is the server up\n      responses:\n        \"200\":\n          description: The server is up.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [status]\n                properties:\n                  status:\n                    type: string\n                    enum: [ok]\n        \"503\":\n          description: The server is up but its database does not answer.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [status]\n                properties:\n                  status:\n                    type: string\n                    enum: [database unavailable]\n  /api/version:\n    get:\n      operationId: getVersion\n      summary: Which version the server is\n      responses:\n        \"200\":\n          description: The server's version.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [version]\n                properties:\n                  version:\n                    type: string\n                    example: \"0.1.0\"\n"}
   ui-outline:
     - result:
         status: ok
@@ -87,6 +105,7 @@ steps:
             {"id": "version-T001", "title": "The API says its version",
              "criteria": ["GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}.", "Any other method on /api/version answers 405.", "openapi.yaml describes /api/version."],
              "named_test": "internal/httpapi/version_test.go TestVersionIsServed", "layer": "repos/api", "size": "S", "depends_on": [],
+             "operations": ["getVersion"],
              "text": "Add the route GET /api/version to the API, at that path. It answers 200 with the JSON {\"version\": \"0.1.0\"}; any other method answers 405. Describe it in openapi.yaml.",
              "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n"},
             {"id": "version-T002", "title": "The home screen shows the version",
@@ -173,6 +192,65 @@ steps:
                                     example: "0.1.0"
                 EOF
       result: { status: ok, summary: the API serves its version, usage: { in: 2000, out: 200, turns: 4 }, output: '{"summary": "done"}' }
+    # Only a graph with the contract step runs this attempt: there the first one changed the binding contract, which
+    # Odin wrote into openapi.yaml before the task, and the static check refused it. This one puts the contract back,
+    # byte for byte, as the check's finding says to.
+    - actions:
+        - write:
+            path: openapi.yaml
+            content: |
+              openapi: 3.1.0
+              info:
+                title: API
+                version: 0.1.0
+                description: The contract of this API. It is the source of truth for every consumer (spec §9.2).
+              servers:
+                - url: http://localhost:8080
+              paths:
+                /api/healthz:
+                  get:
+                    operationId: getHealth
+                    summary: Is the server up
+                    responses:
+                      "200":
+                        description: The server is up.
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [status]
+                              properties:
+                                status:
+                                  type: string
+                                  enum: [ok]
+                      "503":
+                        description: The server is up but its database does not answer.
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [status]
+                              properties:
+                                status:
+                                  type: string
+                                  enum: [database unavailable]
+                /api/version:
+                  get:
+                    operationId: getVersion
+                    summary: Which version the server is
+                    responses:
+                      "200":
+                        description: The server's version.
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [version]
+                              properties:
+                                version:
+                                  type: string
+                                  example: "0.1.0"
+      result: { status: ok, summary: put the binding contract back, usage: { in: 2000, out: 100, turns: 2 }, output: '{"summary": "done"}' }
   version-t002-implement:
     # The home screen of the web template, in the screen model's three parts: the screen type gains the version, the
     # hook reads it from /api/version, and the view shows it below the health line, as the UI design's prototype of
@@ -372,12 +450,14 @@ steps:
                   </main>
                 );
               }
+        # The copy gains /api/version only when it lacks it: in a graph with the contract step, Odin wrote the binding
+        # contract into the copy before the task, and a change to it fails the web realm's contract check.
         - run:
             argv:
               - sh
               - -c
               - |
-                cat >> contracts/api.openapi.yaml <<'EOF'
+                grep -q -x '  /api/version:' contracts/api.openapi.yaml || cat >> contracts/api.openapi.yaml <<'EOF'
                   /api/version:
                     get:
                       operationId: getVersion
