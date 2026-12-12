@@ -245,7 +245,7 @@ func (t *Template) ledgerRel() string { return "proj/.factory/runs/" + t.Run + "
 func (t *Template) runRel() string { return "proj/.factory/runs/" + t.Run + "/run.json" }
 
 // readTemplate reads every file and folder of template/ into t.files, all but git.yaml and the ledger. It refuses a
-// symlink, anything that is not a file or a folder, and a .git in proj/.
+// symlink, anything that is not a file or a folder, a name with @@ in it, and a .git in proj/.
 func (t *Template) readTemplate() error {
 	root := filepath.Join(t.Dir, "template")
 	for _, need := range []string{"factory.yaml", "store", "proj", gitFile, t.ledgerRel(), t.runRel()} {
@@ -265,6 +265,9 @@ func (t *Template) readTemplate() error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if strings.Contains(d.Name(), "@@") {
+			return fmt.Errorf("template/%s has @@ in its name; a placeholder is written in a file's text, never in a name", rel)
+		}
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -299,7 +302,7 @@ func (t *Template) fileOf(rel string) *file {
 }
 
 // checkPlaceholders checks every placeholder of every text file: each is one of the three, and a hash names a file of
-// the output that has no hash placeholder itself.
+// the output that has no hash placeholder itself and is not run.json.
 func (t *Template) checkPlaceholders() error {
 	for _, f := range t.files {
 		if f.text {
@@ -326,6 +329,9 @@ func (t *Template) checkText(rel, text string) error {
 			f := t.fileOf(target)
 			if f == nil || path.Clean(target) != target {
 				return fmt.Errorf("template/%s: %s names no file of the template", rel, m[0])
+			}
+			if target == t.runRel() {
+				return fmt.Errorf("template/%s: %s names run.json, which Save rewrites after the hashes are written", rel, m[0])
 			}
 			if f.text && strings.Contains(string(f.data), "@@SHA256:") {
 				return fmt.Errorf("template/%s: %s names a file that holds a hash placeholder itself", rel, m[0])

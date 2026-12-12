@@ -1,0 +1,355 @@
+package fixture
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// tinyOptions is what tiny's fixture.yaml says that its run cannot: its name, its description and comment, its state
+// and the operator's last look.
+func tinyOptions(t *testing.T) Options {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(tiny, "fixture.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var comment []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "#") {
+			break
+		}
+		comment = append(comment, strings.TrimPrefix(strings.TrimPrefix(line, "#"), " "))
+	}
+	tpl := loadTiny(t)
+	return Options{ID: tpl.ID, Version: tpl.Version, Description: tpl.Description, Comment: strings.Join(comment, "\n"),
+		State: tinyState, Since: tpl.States[tinyState].Since, LastVisit: tpl.States[tinyState].LastVisit,
+		LastVisitAt: tpl.LastVisits[tpl.States[tinyState].LastVisit]}
+}
+
+// generated generates tiny into a folder of the test's own and returns it.
+func generated(t *testing.T) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "out")
+	generate(t, out, -1, clock)
+	return out
+}
+
+// capture captures tiny's run from out, a generation of it, into a new folder, and returns the folder.
+func capture(t *testing.T, out, store string, o Options) string {
+	t.Helper()
+	fixture := filepath.Join(t.TempDir(), "tiny", "1")
+	var warnings bytes.Buffer
+	o.Warn = &warnings
+	if err := Capture(filepath.Join(out, "proj"), tinyRun, store, fixture, o); err != nil {
+		t.Fatalf("Capture = %v", err)
+	}
+	if warnings.Len() > 0 {
+		t.Logf("warnings:\n%s", warnings.String())
+	}
+	return fixture
+}
+
+// fixtureFiles reads every file and folder of a fixture by its path from the fixture: a file's entry is whether it
+// is executable and its bytes.
+func fixtureFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		if d.IsDir() {
+			files[filepath.ToSlash(rel)+"/"] = "folder"
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		exec := "file"
+		if info.Mode()&0o111 != 0 {
+			exec = "executable"
+		}
+		files[filepath.ToSlash(rel)] = exec + "\n" + string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// TestCaptureRoundTrip captures a generation of tiny and wants tiny's fixture back, byte for byte, and the generation
+// as it was.
+func TestCaptureRoundTrip(t *testing.T) {
+	out := generated(t)
+	before := snapshot(t, out)
+	fixture := capture(t, out, filepath.Join(out, "store"), tinyOptions(t))
+	sameFiles(t, fixtureFiles(t, tiny), fixtureFiles(t, fixture))
+	after := snapshot(t, out)
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("capture wrote %s into the run it captured", p)
+		}
+	}
+	for p, x := range before {
+		if after[p] != x {
+			t.Errorf("capture changed %s in the run it captured", p)
+		}
+	}
+	if _, err := Load(fixture); err != nil {
+		t.Errorf("Load of the captured fixture = %v", err)
+	}
+}
+
+// TestCaptureRefusesHome adds a transcript that names a home folder outside the given folders to the run: capture
+// refuses it, names the file and the line, and writes nothing.
+func TestCaptureRefusesHome(t *testing.T) {
+	for name, text := range map[string]string{
+		"a home folder":          "read /home/alice/x\n",
+		"a home folder on macOS": "read /Users/alice/x\n",
+		"the user's home":        "read " + os.Getenv("HOME") + "/x\n",
+		"a session id":           "session " + strings.Repeat("a", 8) + "-" + strings.Repeat("b", 4) + "-" + strings.Repeat("c", 4) + "-" + strings.Repeat("d", 4) + "-" + strings.Repeat("e", 12) + "\n",
+		"a scratchpad path":      "wrote " + "/tmp/" + "claude-1000/x\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "the user's home" && (os.Getenv("HOME") == "" || os.Getenv("HOME") == "/") {
+				t.Skip("no HOME")
+			}
+			out := generated(t)
+			transcript := filepath.Join(run.Dir(filepath.Join(out, "proj"), tinyRun), "transcript.jsonl")
+			if err := os.WriteFile(transcript, []byte("first line\n"+text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			parent := t.TempDir()
+			fixture := filepath.Join(parent, "1")
+			err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), fixture, tinyOptions(t))
+			if err == nil {
+				t.Fatal("Capture: no error")
+			}
+			t.Log(err)
+			if want := "proj/.factory/runs/" + tinyRun + "/transcript.jsonl:2"; !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal does not name %s", want)
+			}
+			if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+				t.Errorf("the folder of the fixture holds %v, %v; want nothing written", entries, err)
+			}
+		})
+	}
+}
+
+// TestCaptureRefusesCommittedHome commits a file that names a home folder: committed files are taken as they are, so
+// capture refuses.
+func TestCaptureRefusesCommittedHome(t *testing.T) {
+	out := generated(t)
+	proj := filepath.Join(out, "proj")
+	if err := os.WriteFile(filepath.Join(proj, "notes.md"), []byte("see /home/alice/notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := git(proj, "add", "--", "notes.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := git(proj, "commit", "-q", "--no-verify", "-m", "Add notes"); err != nil {
+		t.Fatal(err)
+	}
+	err := Capture(proj, tinyRun, filepath.Join(out, "store"), filepath.Join(t.TempDir(), "1"), tinyOptions(t))
+	if err == nil || !strings.Contains(err.Error(), "proj/notes.md:1") {
+		t.Fatalf("Capture = %v; want a refusal that names proj/notes.md:1", err)
+	}
+}
+
+// TestCapturePackSame captures the run with a store that does not hold its pack: capture copies the pack it pinned
+// into the fixture's own store, byte for byte, and points graph_dir and the realm at it.
+func TestCapturePackSame(t *testing.T) {
+	out := generated(t)
+	store := filepath.Join(t.TempDir(), "store")
+	if err := os.Mkdir(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixture := capture(t, out, store, tinyOptions(t))
+	data, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		GraphDir    string                     `json:"graph_dir"`
+		GraphSHA256 string                     `json:"graph_sha256"`
+		Realms      map[string]run.RealmRecord `json:"realms"`
+	}
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := os.ReadFile(filepath.Join(fixture, "template", "store", "graphs", "tiny", "graph.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(graph)
+	if got := hex.EncodeToString(sum[:]); got != st.GraphSHA256 {
+		t.Errorf("the captured pack's graph.yaml has sha256 %s; the run pinned %s", got, st.GraphSHA256)
+	}
+	if want := "@@ROOT@@/store/graphs/tiny"; st.GraphDir != want || st.Realms["tiny"].Dir != want {
+		t.Errorf("graph_dir %s, the realm's dir %s; want both %s", st.GraphDir, st.Realms["tiny"].Dir, want)
+	}
+	// The pack, generated from the fixture, is the one the run pinned: the viewer reads it as the same.
+	tpl, err := Load(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(t.TempDir(), "gen")
+	if err := Generate(tpl, tinyState, -1, clock, gen); err != nil {
+		t.Fatal(err)
+	}
+	s, err := run.LoadState(run.Dir(filepath.Join(gen, "proj"), tinyRun))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := realm.Hash(s.GraphDir); err != nil || h != s.GraphPackSHA256 {
+		t.Errorf("the generated pack's hash is %s, %v; the run pinned %s", h, err, s.GraphPackSHA256)
+	}
+}
+
+// TestCaptureTimes captures a run whose files hold times inside and outside the run's span: those inside become
+// offsets from the run's start, and those outside stay and are warned of, with their file and line.
+func TestCaptureTimes(t *testing.T) {
+	out := generated(t)
+	start := clock.Add(-2*time.Hour - 1500*time.Millisecond) // tiny's stalled state, generated at clock
+	gate := filepath.Join(run.Dir(filepath.Join(out, "proj"), tinyRun), "gate.yaml")
+	text := "asked: " + start.Add(time.Second).Format(time.RFC3339Nano) + "\nolder: " + start.Add(-time.Hour).Format(time.RFC3339Nano) + "\n"
+	if err := os.WriteFile(gate, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(t.TempDir(), "1")
+	var warnings bytes.Buffer
+	o := tinyOptions(t)
+	o.Warn = &warnings
+	if err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), fixture, o); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "gate.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "asked: @@T+1000@@\nolder: " + start.Add(-time.Hour).Format(time.RFC3339Nano) + "\n"; string(data) != want {
+		t.Errorf("gate.yaml is captured as\n%s\nwant\n%s", data, want)
+	}
+	if want := "proj/.factory/runs/" + tinyRun + "/gate.yaml:2"; !strings.Contains(warnings.String(), want) {
+		t.Errorf("the warnings do not name %s:\n%s", want, warnings.String())
+	}
+}
+
+// TestCaptureRefusesUncommitted adds a file outside .factory/ that is not committed: the template cannot hold it, so
+// capture refuses.
+func TestCaptureRefusesUncommitted(t *testing.T) {
+	out := generated(t)
+	if err := os.WriteFile(filepath.Join(out, "proj", "draft.md"), []byte("draft\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), filepath.Join(t.TempDir(), "1"), tinyOptions(t))
+	if err == nil || !strings.Contains(err.Error(), "draft.md") {
+		t.Fatalf("Capture = %v; want a refusal that names draft.md", err)
+	}
+}
+
+// TestCaptureDefaults captures with no since and no last visit: since is the time from the last event to now, and the
+// last visit is at the last event.
+func TestCaptureDefaults(t *testing.T) {
+	out := generated(t)
+	o := tinyOptions(t)
+	o.Since, o.Now, o.LastVisit, o.LastVisitAt = -1, clock.Add(39*time.Hour+250*time.Millisecond), "", -1
+	tpl, err := Load(capture(t, out, filepath.Join(out, "store"), o))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last event is at clock - 2 h, so now is 41 h and 250 ms after it: to the second, 41 h.
+	if st := tpl.States[tinyState]; st.Since != 39*time.Hour+2*time.Hour || st.LastVisit != "last-event" || tpl.LastVisits["last-event"] != 1500*time.Millisecond {
+		t.Errorf("state %+v, last visits %v; want since 41h and the last visit at the last event, 1.5 s", st, tpl.LastVisits)
+	}
+}
+
+// TestCaptureOutMustBeNew refuses an out that holds a file, and leaves the file.
+func TestCaptureOutMustBeNew(t *testing.T) {
+	out := generated(t)
+	fixture := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fixture, "kept.txt"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), fixture, tinyOptions(t)); err == nil {
+		t.Fatal("Capture into a folder that holds a file: no error")
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture, "kept.txt")); err != nil || string(data) != "mine\n" {
+		t.Errorf("the file in the folder is now %q, %v; want it as it was", data, err)
+	}
+}
+
+// TestLoadRefusesPlaceholderNames refuses @@ in the name of a file or a folder of the template.
+func TestLoadRefusesPlaceholderNames(t *testing.T) {
+	for name, rel := range map[string]string{
+		"a file":   "template/store/@@ROOT@@.txt",
+		"a folder": "template/store/@@T+0@@/note.txt",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := copyTiny(t)
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), "@@ in its name") {
+				t.Fatalf("Load = %v; want a refusal of @@ in a name", err)
+			}
+			t.Log(err)
+		})
+	}
+}
+
+// TestLoadRefusesHashOfRunJSON refuses a hash placeholder of run.json: Save rewrites run.json after the hashes are
+// written, so the hash would not be its own.
+func TestLoadRefusesHashOfRunJSON(t *testing.T) {
+	dir := copyTiny(t)
+	runJSON := "proj/.factory/runs/" + tinyRun + "/run.json"
+	edit := func(rel, old, new string) {
+		t.Helper()
+		p := filepath.Join(dir, "template", filepath.FromSlash(rel))
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(data, []byte(old)) {
+			t.Fatalf("%s holds no %q", rel, old)
+		}
+		if err := os.WriteFile(p, bytes.ReplaceAll(data, []byte(old), []byte(new)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Neither run.json nor factory.yaml is hashed by another placeholder, so only the new rule refuses it.
+	edit(runJSON, "@@SHA256:factory.yaml@@", strings.Repeat("0", 64))
+	edit("proj/.factory/runs/"+tinyRun+"/ledger.jsonl", "@@SHA256:factory.yaml@@", strings.Repeat("0", 64))
+	edit("factory.yaml", "mode: step-by-step", "mode: step-by-step\n# @@SHA256:"+runJSON+"@@")
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "rewrites") {
+		t.Fatalf("Load = %v; want a refusal of a hash of run.json", err)
+	}
+	t.Log(err)
+}

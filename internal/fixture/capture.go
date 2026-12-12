@@ -1,0 +1,920 @@
+package fixture
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ouroboric-dev/odin/internal/ledger"
+	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"go.yaml.in/yaml/v3"
+)
+
+// Options is what a fixture says that its run cannot: its name, what it is, and the state the captured run is in.
+type Options struct {
+	ID          string // the fixture's id
+	Version     int    // its version, from 1
+	Description string // what the run is, in a line
+	Comment     string // lines written above fixture.yaml as comments, or ""
+	State       string // the name of the state the captured run is in
+	// Since is the state's default time from the run's last event to now. Below 0, it is Now minus the last event, to
+	// the second: the run as it stands when it is captured.
+	Since time.Duration
+	Now   time.Time // the clock of a Since below 0
+	// LastVisit names the operator's last look at the run, and LastVisitAt is its time from the run's start. With no
+	// name, the last look is "last-event", at the run's last event: the page is not part of the run, so the caller
+	// says when the operator looked, or edits fixture.yaml.
+	LastVisit   string
+	LastVisitAt time.Duration
+	Warn        io.Writer // where the warnings go, or nil
+}
+
+// defaultVisit is the last visit's name when the caller names none.
+const defaultVisit = "last-event"
+
+// gitHeader is the comment above the commits in git.yaml.
+const gitHeader = `# The project's commits, oldest first. The generator commits each one's files, as they are in proj/, with a fixed
+# author and date.
+`
+
+var (
+	// rfc3339Time finds every RFC 3339 time in a text.
+	rfc3339Time = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
+	// sha256Hex finds every SHA-256 written in hex, alone: no hex digit just before or after it.
+	sha256Hex = regexp.MustCompile(`[0-9a-f]{64}`)
+	// homeFolder is a home folder on Linux or macOS: /home/<name>/ or /Users/<name>/.
+	homeFolder = regexp.MustCompile(`/(home|Users)/[^/\s]+/`)
+	// sessionID is a session's id, which no fixture holds.
+	sessionID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	// nameWord is the name of a state or a last visit.
+	nameWord = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+)
+
+// scratchpad is the start of a session's scratchpad path, which no fixture holds. It is written in two parts so this
+// file does not hold it.
+const scratchpad = "/tmp/" + "claude-"
+
+// Capture turns a run into a fixture, the reverse of Generate: the run runID of the project, with the store its
+// factory.yaml and packs are in, becomes the fixture folder out (<fixtures dir>/<id>/<version>), which must not exist
+// or be empty.
+//
+// It copies the run's factory.yaml (its config_path), the store, the packs and realms the run pinned (byte for byte,
+// into the fixture's own store when they are outside it), the project's committed files (from its HEAD, as they are)
+// with its commits as git.yaml, and the project's .factory/ (the run's folder, and none of another run's). In every
+// file but the committed ones and the packs, it writes:
+//
+//   - @@ROOT@@ for the output folder: a path under the project is @@ROOT@@/proj/..., under the store
+//     @@ROOT@@/store/..., the config @@ROOT@@/factory.yaml, and a pack outside the store @@ROOT@@/store/graphs/<name>;
+//   - @@T+<ms>@@ for every RFC 3339 time inside the run's span, from its first ledger event to its last: the time from
+//     the first. A time outside the span stays as it is, and is warned of, with its file and line: it will age;
+//   - @@SHA256:<path>@@ for a SHA-256 of a file the rewrite changed, as it was before: config_sha256 of factory.yaml.
+//
+// The ledger loses schema, seq and prev, and run.json the ledger's anchor: the generator writes them again.
+//
+// Capture refuses, and writes nothing, when a file of the fixture still names a home folder (/home/<name>/,
+// /Users/<name>/ or $HOME), a session id or a scratchpad path: the error names each file and line. It also refuses a
+// project whose committed files differ from its HEAD, that holds files outside .factory/ that are not committed, or
+// whose commits the format cannot hold, and a fixture that Load refuses. It builds the fixture in a new folder beside
+// out (or the nearest folder above it that exists) and renames it to out at the end. It runs git to read the
+// project, and writes nothing into the run.
+func Capture(project, runID, store, out string, o Options) error {
+	if err := o.check(); err != nil {
+		return err
+	}
+	if !run.ValidID(runID) {
+		return fmt.Errorf("--run %q is not a run id", runID)
+	}
+	c := &capturer{runID: runID, warn: o.Warn, files: map[string]*capFile{}}
+	if c.warn == nil {
+		c.warn = io.Discard
+	}
+	var err error
+	if c.project, err = folder("--project", project); err != nil {
+		return err
+	}
+	if c.store, err = folder("--store", store); err != nil {
+		return err
+	}
+	if _, in := under(c.store, c.project); in {
+		return fmt.Errorf("the project %s is in the store %s; a fixture keeps them apart", c.project, c.store)
+	}
+	if _, in := under(c.project, c.store); in {
+		return fmt.Errorf("the store %s is in the project %s; a fixture keeps them apart", c.store, c.project)
+	}
+	if err := c.readRun(); err != nil {
+		return err
+	}
+	o.settle(c)
+	root, err := filepath.Abs(out)
+	if err != nil {
+		return err
+	}
+	if entries, err := os.ReadDir(root); err == nil && len(entries) > 0 {
+		return fmt.Errorf("%s is not empty; capture writes a new fixture, and deletes nothing", root)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// The fixture is built beside out, or beside the nearest folder above it that exists, so a refusal leaves no
+	// folder behind.
+	near := filepath.Dir(root)
+	for {
+		if _, err := os.Stat(near); err == nil || near == filepath.Dir(near) {
+			break
+		}
+		near = filepath.Dir(near)
+	}
+	tmp, err := os.MkdirTemp(near, "."+filepath.Base(root)+".capture-")
+	if err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			os.RemoveAll(tmp) // the folder Capture made, and only it
+		}
+	}()
+	if err := c.build(tmp, o); err != nil {
+		return err
+	}
+	if _, err := Load(tmp); err != nil {
+		return fmt.Errorf("the captured fixture is not one the generator loads: %w", err)
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil { // MkdirTemp makes it 0700
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, root); err != nil {
+		return err
+	}
+	done = true
+	return nil
+}
+
+// check checks the options that do not depend on the run.
+func (o *Options) check() error {
+	switch {
+	case !idPattern.MatchString(o.ID):
+		return fmt.Errorf("--id %q: want lower-case letters, digits and dashes", o.ID)
+	case o.Version < 1:
+		return fmt.Errorf("--version %d: want a whole number from 1", o.Version)
+	case o.Description == "" || strings.ContainsAny(o.Description, "\r\n"):
+		return errors.New("--description: want what the run is, in one line")
+	case !nameWord.MatchString(o.State):
+		return fmt.Errorf("--state %q: want lower-case letters, digits and dashes", o.State)
+	case o.LastVisit != "" && !nameWord.MatchString(o.LastVisit):
+		return fmt.Errorf("--last-visit %q: want a name of lower-case letters, digits and dashes", o.LastVisit)
+	case o.LastVisit != "" && (o.LastVisitAt < 0 || o.LastVisitAt%time.Millisecond != 0):
+		return fmt.Errorf("--last-visit %s: want a time from the run's start in whole milliseconds", o.LastVisit)
+	case o.Since >= 0 && o.Since%time.Millisecond != 0:
+		return fmt.Errorf("--since %s: want whole milliseconds", o.Since)
+	case o.Since < 0 && o.Now.IsZero():
+		return errors.New("no since and no clock: want one")
+	}
+	return nil
+}
+
+// settle fills in the since and the last visit the caller left to the run.
+func (o *Options) settle(c *capturer) {
+	last := c.offset(c.last)
+	if o.Since < 0 {
+		o.Since = max(o.Now.Sub(c.last).Truncate(time.Second), 0)
+	}
+	if o.LastVisit == "" {
+		o.LastVisit, o.LastVisitAt = defaultVisit, last
+		fmt.Fprintf(c.warn, "warning: the operator's last look is %s, at the run's last event (%s from its start); edit fixture.yaml if it was another\n",
+			defaultVisit, formatDuration(last))
+	}
+}
+
+// folder is the absolute path of an existing folder, named by its flag.
+func folder(flag, p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s: %w", flag, err)
+	case !info.IsDir():
+		return "", fmt.Errorf("%s %s is not a folder", flag, abs)
+	case abs == "/":
+		return "", fmt.Errorf("%s is /; want the folder itself", flag)
+	}
+	return abs, nil
+}
+
+// capturer is a capture under way: the run, and the fixture's files by their path from template/.
+type capturer struct {
+	project, store, runID string
+	state                 *run.State
+	ledger                []byte // the run's ledger as it is
+	start, last           time.Time
+	maps                  []pathMap
+	files                 map[string]*capFile
+	warn                  io.Writer
+}
+
+// capFile is a file of the template.
+type capFile struct {
+	data    []byte // as the fixture holds it
+	orig    []byte // as the run had it
+	exec    bool
+	rewrite bool // the paths, times and hashes in it are written as placeholders
+}
+
+// pathMap is a folder or file of the run, old, and what the template writes for it, new.
+type pathMap struct{ old, new string }
+
+// readRun reads run.json and the ledger: the run's span is from its first event to its last.
+func (c *capturer) readRun() error {
+	dir := run.Dir(c.project, c.runID)
+	s, err := run.LoadState(dir)
+	if err != nil {
+		return err
+	}
+	c.state = s
+	p := filepath.Join(dir, "ledger.jsonl")
+	if c.ledger, err = os.ReadFile(p); err != nil {
+		return err
+	}
+	if _, err := ledger.Verify(p, s.Ledger); err != nil {
+		fmt.Fprintf(c.warn, "warning: %s does not verify against run.json (%v); the generator writes its chain again\n", p, err)
+	}
+	for i, line := range ledgerLines(c.ledger) {
+		var e struct {
+			Time time.Time `json:"time"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil || e.Time.IsZero() {
+			return fmt.Errorf("%s:%d: want an event with a time: %v", p, i+1, err)
+		}
+		if i == 0 {
+			c.start = e.Time
+		}
+		c.last = e.Time
+	}
+	if c.start.IsZero() {
+		return fmt.Errorf("%s: no events; a run has at least one", p)
+	}
+	return nil
+}
+
+// ledgerLines is the lines of a ledger.
+func ledgerLines(data []byte) []string {
+	text := strings.TrimSuffix(string(data), "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+// offset is the time of tm from the run's start, in whole milliseconds.
+func (c *capturer) offset(tm time.Time) time.Duration {
+	return tm.Sub(c.start).Truncate(time.Millisecond)
+}
+
+// build writes the fixture into dir: template/, git.yaml and fixture.yaml.
+func (c *capturer) build(dir string, o Options) error {
+	if err := c.readConfig(); err != nil {
+		return err
+	}
+	packs, err := c.readPacks()
+	if err != nil {
+		return err
+	}
+	if err := c.readStore(packs); err != nil {
+		return err
+	}
+	commits, err := c.readProject()
+	if err != nil {
+		return err
+	}
+	if err := c.readFactory(); err != nil {
+		return err
+	}
+	tmpl := filepath.Join(dir, "template")
+	if err := c.readRunState(tmpl); err != nil {
+		return err
+	}
+	c.addLedger()
+	slices.SortFunc(c.maps, func(a, b pathMap) int { return len(b.old) - len(a.old) })
+	c.rewrite()
+	for _, rel := range c.paths() {
+		f := c.files[rel]
+		p := filepath.Join(tmpl, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := writeFile(p, f.data, f.exec); err != nil {
+			return err
+		}
+	}
+	if err := writeGit(filepath.Join(tmpl, gitFile), commits); err != nil {
+		return err
+	}
+	if err := writeFixtureYAML(filepath.Join(dir, "fixture.yaml"), c.runID, o); err != nil {
+		return err
+	}
+	return c.refuse(dir)
+}
+
+// paths is the template's paths, sorted.
+func (c *capturer) paths() []string {
+	ps := make([]string, 0, len(c.files))
+	for p := range c.files {
+		ps = append(ps, p)
+	}
+	slices.Sort(ps)
+	return ps
+}
+
+// readConfig takes the run's factory.yaml as the template's.
+func (c *capturer) readConfig() error {
+	data, err := os.ReadFile(c.state.ConfigPath)
+	if err != nil {
+		return fmt.Errorf("the run's config: %w", err)
+	}
+	c.files["factory.yaml"] = &capFile{data: data, orig: data, rewrite: true}
+	c.addMap(c.state.ConfigPath, "@@ROOT@@/factory.yaml")
+	return nil
+}
+
+// addMap writes new for the path old, and for old with its links resolved.
+func (c *capturer) addMap(old, new string) {
+	c.maps = append(c.maps, pathMap{old, new})
+	if real, err := filepath.EvalSymlinks(old); err == nil && real != old {
+		c.maps = append(c.maps, pathMap{real, new})
+	}
+}
+
+// readPacks reads the packs the run pinned that are outside the store into store/graphs/<name>, and returns the
+// pinned packs' folders in the template, which are copied byte for byte.
+func (c *capturer) readPacks() (map[string]bool, error) {
+	pinned := map[string]string{c.state.GraphDir: c.state.Graph} // folder: name
+	hashes := map[string]string{c.state.GraphDir: c.state.GraphPackSHA256}
+	for _, name := range names(c.state.Realms) {
+		r := c.state.Realms[name]
+		if _, ok := pinned[r.Dir]; !ok {
+			pinned[r.Dir], hashes[r.Dir] = name, r.SHA256
+		}
+	}
+	packs := map[string]bool{}
+	taken := map[string]string{}
+	for _, dir := range names(pinned) {
+		if dir == "" {
+			continue
+		}
+		if h, err := realm.Hash(dir); err != nil || h != hashes[dir] {
+			fmt.Fprintf(c.warn, "warning: the pack in %s hashes to %s (%v); the run pinned %s, so the viewer will not read it as the same\n",
+				dir, h, err, hashes[dir])
+		}
+		if rel, ok := under(c.store, dir); ok {
+			packs["store/"+rel] = true
+			continue
+		}
+		if !idPattern.MatchString(pinned[dir]) {
+			return nil, fmt.Errorf("the pack in %s, outside the store, is named %q; capture names its folder in the store after it, so want lower-case letters, digits and dashes", dir, pinned[dir])
+		}
+		rel := "store/graphs/" + pinned[dir]
+		if other, ok := taken[rel]; ok {
+			return nil, fmt.Errorf("the packs in %s and %s would both be %s", other, dir, rel)
+		}
+		taken[rel] = dir
+		packs[rel] = true
+		c.addMap(dir, "@@ROOT@@/"+rel)
+		if err := c.readTree(dir, rel, false, nil); err != nil {
+			return nil, err
+		}
+	}
+	return packs, nil
+}
+
+// under is the slash path of p from dir, when p is dir or under it.
+func under(dir, p string) (string, bool) {
+	rel, err := filepath.Rel(dir, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// readStore reads the store into store/: the pinned packs in it byte for byte, the rest rewritten. A pack outside
+// the store must not land on a folder of it.
+func (c *capturer) readStore(packs map[string]bool) error {
+	c.addMap(c.store, "@@ROOT@@/store")
+	return c.readTree(c.store, "store", true, func(rel string) (skip, rewrite bool, err error) {
+		for p := range packs {
+			if rel == p || strings.HasPrefix(rel, p+"/") {
+				if _, copied := c.files[rel]; copied {
+					return false, false, fmt.Errorf("the store holds %s, where capture puts a pack the run pinned outside it", rel)
+				}
+				return false, false, nil
+			}
+		}
+		return path.Base(rel) == ".git", true, nil
+	})
+}
+
+// readTree reads every file under dir into the template under rel. With pick, each file and folder is first given
+// to it: it may skip it (a folder with all it holds), and says whether it is rewritten; without, every file is taken
+// with rewrite.
+func (c *capturer) readTree(dir, rel string, rewrite bool, pick func(rel string) (skip, rewrite bool, err error)) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		r, err := filepath.Rel(dir, p)
+		if err != nil || r == "." {
+			return err
+		}
+		r = rel + "/" + filepath.ToSlash(r)
+		re := rewrite
+		if pick != nil {
+			skip, w, err := pick(r)
+			switch {
+			case err != nil:
+				return err
+			case skip && d.IsDir():
+				return filepath.SkipDir
+			case skip:
+				return nil
+			}
+			re = w
+		}
+		info, err := d.Info()
+		switch {
+		case err != nil:
+			return err
+		case info.IsDir():
+			return nil
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%s is not a file or a folder; a fixture holds only those", p)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		c.files[r] = &capFile{data: data, orig: data, exec: info.Mode()&0o111 != 0, rewrite: re}
+		return nil
+	})
+}
+
+// readProject reads the project's committed files from its HEAD, as they are, and its commits as git.yaml holds
+// them. It refuses a committed file that differs from HEAD, a file outside .factory/ that is not committed, a
+// submodule, a link, and a committed .factory/.
+func (c *capturer) readProject() ([]commit, error) {
+	// git diff would refresh the project's index, and write it: the files are compared with HEAD's here instead.
+	out, err := c.gitOut("ls-files", "-z", "--others", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, err
+	}
+	var loose []string
+	for _, p := range nulList(out) {
+		if p != ".factory/" && !strings.HasPrefix(p, ".factory/") {
+			loose = append(loose, p)
+		}
+	}
+	if len(loose) > 0 {
+		return nil, fmt.Errorf("the project holds %s, not committed and outside .factory/; a fixture holds only the project's commits and .factory/",
+			strings.Join(loose, ", "))
+	}
+	if out, err = c.gitOut("ls-tree", "-r", "-z", "--full-tree", "HEAD"); err != nil {
+		return nil, err
+	}
+	committed := map[string]bool{}
+	var changed []string
+	for _, entry := range nulList(out) {
+		meta, name, _ := strings.Cut(entry, "\t")
+		fields := strings.Fields(meta) // mode, type, object
+		switch {
+		case len(fields) != 3:
+			return nil, fmt.Errorf("git ls-tree: %q", entry)
+		case fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755"):
+			return nil, fmt.Errorf("the project commits %s as a %s %s; a fixture's project holds files only", name, fields[0], fields[1])
+		case name == ".factory" || strings.HasPrefix(name, ".factory/"):
+			return nil, fmt.Errorf("the project commits %s; a fixture keeps .factory/ out of the project's commits", name)
+		}
+		data, err := c.gitOut("cat-file", "blob", fields[2])
+		if err != nil {
+			return nil, err
+		}
+		if now, err := os.ReadFile(filepath.Join(c.project, filepath.FromSlash(name))); err != nil || !bytes.Equal(now, data) {
+			changed = append(changed, name)
+		}
+		c.files["proj/"+name] = &capFile{data: data, orig: data, exec: fields[0] == "100755"}
+		committed[name] = true
+	}
+	if len(changed) > 0 {
+		return nil, fmt.Errorf("the project's %s differ from its HEAD; commit them, or put them back, before capture",
+			strings.Join(changed, ", "))
+	}
+	return c.readCommits(committed)
+}
+
+// readCommits reads the commits that lead to HEAD, oldest first, each with the files it changed that HEAD holds. A
+// file is committed in the last commit that changed it, since the generator commits each file as HEAD has it; a commit
+// left with no file is dropped, with a warning.
+func (c *capturer) readCommits(committed map[string]bool) ([]commit, error) {
+	out, err := c.gitOut("rev-list", "--reverse", "--first-parent", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	var commits []commit
+	lastOf := map[string]int{}
+	for _, id := range strings.Fields(string(out)) {
+		msg, err := c.gitOut("log", "-1", "--format=%B", id)
+		if err != nil {
+			return nil, err
+		}
+		files, err := c.gitOut("log", "-1", "--format=", "--name-only", "-z", "--diff-merges=first-parent", id)
+		if err != nil {
+			return nil, err
+		}
+		commits = append(commits, commit{Message: strings.TrimRight(string(msg), "\n")})
+		for _, f := range nulList(files) {
+			if committed[f] {
+				lastOf[f] = len(commits) - 1
+			}
+		}
+	}
+	for _, f := range names(lastOf) {
+		commits[lastOf[f]].Files = append(commits[lastOf[f]].Files, f)
+	}
+	var kept []commit
+	for _, cm := range commits {
+		if len(cm.Files) == 0 {
+			fmt.Fprintf(c.warn, "warning: the commit %q changes no file that HEAD holds as it is; the fixture leaves it out\n", firstLine(cm.Message))
+			continue
+		}
+		kept = append(kept, cm)
+	}
+	return kept, nil
+}
+
+func firstLine(s string) string { line, _, _ := strings.Cut(s, "\n"); return line }
+
+// gitOut runs git in the project and returns what it wrote.
+func (c *capturer) gitOut(args ...string) ([]byte, error) {
+	cmd := gitCommand(c.project, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s in %s: %w\n%s", strings.Join(args, " "), c.project, err, stderr.Bytes())
+	}
+	return out, nil
+}
+
+// nulList is the entries of git's -z output.
+func nulList(out []byte) []string {
+	var list []string
+	for _, s := range strings.Split(string(out), "\x00") {
+		if s != "" {
+			list = append(list, s)
+		}
+	}
+	return list
+}
+
+// readFactory reads the project's .factory/, rewritten, but for another run's folder; the run's own ledger and
+// run.json are read on their own.
+func (c *capturer) readFactory() error {
+	c.addMap(c.project, "@@ROOT@@/proj")
+	runRel := "proj/.factory/runs/" + c.runID
+	return c.readTree(filepath.Join(c.project, ".factory"), "proj/.factory", true, func(rel string) (bool, bool, error) {
+		if dir, name := path.Split(rel); dir == "proj/.factory/runs/" && name != c.runID {
+			return true, false, nil
+		}
+		return rel == runRel+"/ledger.jsonl" || rel == runRel+"/run.json", true, nil
+	})
+}
+
+// readRunState writes run.json through internal/run with no ledger anchor, which the generator sets, into the
+// template folder tmpl, and reads it back to rewrite.
+func (c *capturer) readRunState(tmpl string) error {
+	rel := "proj/.factory/runs/" + c.runID + "/run.json"
+	dir := filepath.Join(tmpl, filepath.FromSlash(path.Dir(rel)))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	s := *c.state
+	s.Ledger = ledger.Anchor{}
+	if err := s.Save(dir); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return err
+	}
+	c.files[rel] = &capFile{data: data, orig: data, rewrite: true}
+	return nil
+}
+
+// addLedger adds the ledger, each line without schema, seq and prev, and with its time a placeholder.
+func (c *capturer) addLedger() {
+	var b strings.Builder
+	for _, line := range ledgerLines(c.ledger) {
+		b.WriteString(c.ledgerLine(line))
+		b.WriteByte('\n')
+	}
+	c.files["proj/.factory/runs/"+c.runID+"/ledger.jsonl"] = &capFile{data: []byte(b.String()), orig: c.ledger, rewrite: true}
+}
+
+// ledgerLine is a line of the ledger as the template holds it: its fields in their order, but schema, seq and prev,
+// and its time from the run's start. readRun read every line.
+func (c *capturer) ledgerLine(line string) string {
+	dec := json.NewDecoder(strings.NewReader(line))
+	var b strings.Builder
+	b.WriteByte('{')
+	if _, err := dec.Token(); err != nil {
+		return line
+	}
+	n := 0
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		var raw json.RawMessage
+		if err != nil || !ok || dec.Decode(&raw) != nil {
+			return line
+		}
+		switch key {
+		case "schema", "seq", "prev":
+			continue
+		case "time":
+			var tm time.Time
+			if json.Unmarshal(raw, &tm) == nil {
+				raw = json.RawMessage(`"` + timeMarkOf(c.offset(tm)) + `"`)
+			}
+		}
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		k, _ := json.Marshal(key)
+		b.Write(k)
+		b.WriteByte(':')
+		b.Write(raw)
+		n++
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// timeMarkOf is the time placeholder of an offset from the run's start.
+func timeMarkOf(d time.Duration) string {
+	return "@@T+" + strconv.FormatInt(d.Milliseconds(), 10) + "@@"
+}
+
+// rewrite writes the placeholders in every text file that is rewritten: first the paths and the times, then the hash
+// of each file those changed, as it was before.
+func (c *capturer) rewrite() {
+	for _, rel := range c.paths() {
+		f := c.files[rel]
+		if f.rewrite && isText(f.data) {
+			f.data = []byte(c.writeTimes(rel, c.writePaths(string(f.data))))
+		}
+	}
+	hashes := map[string]string{} // sha256 of a changed file as it was: its path
+	runRel := "proj/.factory/runs/" + c.runID + "/"
+	for _, rel := range c.paths() {
+		f := c.files[rel]
+		// The generator writes the ledger and run.json after the hashes, so neither is a hash's file (Load).
+		if !f.rewrite || bytes.Equal(f.data, f.orig) || rel == runRel+"ledger.jsonl" || rel == runRel+"run.json" {
+			continue
+		}
+		sum := sha256.Sum256(f.orig)
+		if h := hex.EncodeToString(sum[:]); hashes[h] == "" {
+			hashes[h] = rel
+		}
+	}
+	for _, rel := range c.paths() {
+		f := c.files[rel]
+		if f.rewrite && isText(f.data) {
+			f.data = []byte(sha256Hex.ReplaceAllStringFunc(string(f.data), func(h string) string {
+				if target := hashes[h]; target != "" && target != rel {
+					return "@@SHA256:" + target + "@@"
+				}
+				return h
+			}))
+		}
+	}
+}
+
+// isText is whether data is text the placeholders are written in: valid UTF-8 with no NUL.
+func isText(data []byte) bool { return utf8.Valid(data) && !bytes.Contains(data, []byte{0}) }
+
+// writePaths writes @@ROOT@@/... for every path of the run's folders in text: a path starts where no path character
+// comes before it, and ends where a slash or no path character follows.
+func (c *capturer) writePaths(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if text[i] == '/' && (i == 0 || !pathChar(text[i-1]) && text[i-1] != '/') {
+			if m, ok := c.pathAt(text[i:]); ok {
+				b.WriteString(m.new)
+				i += len(m.old)
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// pathAt is the longest map whose old path text starts with.
+func (c *capturer) pathAt(text string) (pathMap, bool) {
+	for _, m := range c.maps {
+		if strings.HasPrefix(text, m.old) && (len(text) == len(m.old) || !pathChar(text[len(m.old)]) || text[len(m.old)] == '/') {
+			return m, true
+		}
+	}
+	return pathMap{}, false
+}
+
+// pathChar is a character of a file's name.
+func pathChar(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '_' || b == '-' || b == '+'
+}
+
+// writeTimes writes @@T+<ms>@@ for every RFC 3339 time in text inside the run's span, and warns of every other time,
+// with the file, rel, and its line.
+func (c *capturer) writeTimes(rel, text string) string {
+	var b strings.Builder
+	at := 0
+	for _, m := range rfc3339Time.FindAllStringIndex(text, -1) {
+		b.WriteString(text[at:m[0]])
+		at = m[1]
+		s := text[m[0]:m[1]]
+		tm, err := time.Parse(time.RFC3339Nano, s)
+		if err == nil && !tm.Before(c.start) && !tm.After(c.last) {
+			b.WriteString(timeMarkOf(c.offset(tm)))
+			continue
+		}
+		b.WriteString(s)
+		fmt.Fprintf(c.warn, "warning: %s:%d: %s is outside the run's span, %s to %s; it stays as it is, so it will age\n",
+			rel, lineAt(text, m[0]), s, c.start.Format(time.RFC3339Nano), c.last.Format(time.RFC3339Nano))
+	}
+	b.WriteString(text[at:])
+	return b.String()
+}
+
+// lineAt is the line, from 1, of the byte at i in text.
+func lineAt(text string, i int) int { return strings.Count(text[:i], "\n") + 1 }
+
+// refuse refuses the fixture in dir when a file of it, or its path, names a home folder, a session id or a scratchpad
+// path: the error names each file and line, line 0 for its path.
+func (c *capturer) refuse(dir string) error {
+	var found []string
+	home := os.Getenv("HOME")
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(filepath.Join(dir, "template"), p)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			rel, _ = filepath.Rel(dir, p)
+		}
+		rel = filepath.ToSlash(rel)
+		// The file's path is scanned as its line 0, then its text.
+		text := rel + "\n" + string(data)
+		report := func(i int, what string) {
+			found = append(found, fmt.Sprintf("%s:%d: %s", rel, lineAt(text, i)-1, what))
+		}
+		for _, m := range homeFolder.FindAllStringIndex(text, -1) {
+			report(m[0], "a home folder, "+text[m[0]:m[1]])
+		}
+		if home != "" && home != "/" && !homeFolder.MatchString(home+"/") {
+			for i := 0; ; {
+				j := strings.Index(text[i:], home)
+				if j < 0 {
+					break
+				}
+				i += j + len(home)
+				if i == len(text) || !pathChar(text[i]) {
+					report(i-len(home), "the home folder, "+home)
+				}
+			}
+		}
+		for _, m := range sessionID.FindAllStringIndex(text, -1) {
+			report(m[0], "a session id")
+		}
+		for i := 0; ; {
+			j := strings.Index(text[i:], scratchpad)
+			if j < 0 {
+				break
+			}
+			report(i+j, "a scratchpad path")
+			i += j + len(scratchpad)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("the fixture would hold what no fixture may, so nothing is written:\n  %s", strings.Join(found, "\n  "))
+	}
+	return nil
+}
+
+// writeGit writes git.yaml: the comment, then the commits.
+func writeGit(p string, commits []commit) error {
+	type flowCommit struct {
+		Message string   `yaml:"message"`
+		Files   []string `yaml:"files,flow"`
+	}
+	var g struct {
+		Commits []flowCommit `yaml:"commits"`
+	}
+	for _, cm := range commits {
+		g.Commits = append(g.Commits, flowCommit(cm))
+	}
+	body, err := encodeYAML(g)
+	if err != nil {
+		return err
+	}
+	return writeFile(p, append([]byte(gitHeader), body...), false)
+}
+
+// writeFixtureYAML writes fixture.yaml: the comment, then the fixture with the one state captured and no golden digest.
+func writeFixtureYAML(p, runID string, o Options) error {
+	type state struct {
+		Since     string `yaml:"since"`
+		LastVisit string `yaml:"last_visit"`
+		Adds      string `yaml:"adds"`
+	}
+	f := struct {
+		ID          string            `yaml:"id"`
+		Version     int               `yaml:"version"`
+		Run         string            `yaml:"run"`
+		Description string            `yaml:"description"`
+		States      map[string]state  `yaml:"states"`
+		LastVisits  map[string]string `yaml:"last_visits"`
+		Golden      string            `yaml:"golden"`
+	}{o.ID, o.Version, runID, o.Description,
+		map[string]state{o.State: {Since: formatDuration(o.Since), LastVisit: o.LastVisit}},
+		map[string]string{o.LastVisit: formatDuration(o.LastVisitAt)}, ""}
+	body, err := encodeYAML(f)
+	if err != nil {
+		return err
+	}
+	var head strings.Builder
+	if o.Comment != "" {
+		for _, line := range strings.Split(strings.TrimRight(o.Comment, "\n"), "\n") {
+			head.WriteString(strings.TrimRight("# "+line, " ") + "\n")
+		}
+	}
+	return writeFile(p, append([]byte(head.String()), body...), false)
+}
+
+// encodeYAML writes v as YAML, indented by two spaces.
+func encodeYAML(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// formatDuration writes a duration as ParseDuration reads it, with days: 1d15h, 2h, 1s500ms, 0.
+func formatDuration(d time.Duration) string {
+	if d == 0 {
+		return "0"
+	}
+	var b strings.Builder
+	for _, u := range []struct {
+		name string
+		unit time.Duration
+	}{{"d", 24 * time.Hour}, {"h", time.Hour}, {"m", time.Minute}, {"s", time.Second}, {"ms", time.Millisecond}} {
+		if n := d / u.unit; n > 0 {
+			b.WriteString(strconv.FormatInt(int64(n), 10) + u.name)
+			d -= n * u.unit
+		}
+	}
+	return b.String()
+}

@@ -1,12 +1,23 @@
 // Command impeccable-fixture generates the runs that Impeccable's judges of the graph viewer are served (impeccable
 // records with their context, design §9.2). A fixture is named <id>/<version> and kept as a template; generate turns
 // it into a real project, store and factory.yaml from the clock, and prints the ygg graph command that serves it.
+// capture turns a real run into a fixture.
 //
 //	impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR
+//	impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT
+//	    --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT]
 //
-// --since is the time from the run's last event to now, a Go duration with d for days (1d15h, 2h, 0); without it,
-// the state's own. --port is the port the printed command serves on, 0 for a free one. --out is a folder that does
-// not exist or is empty. Besides the run, DIR/visit.json holds the page's record of the operator's last look.
+// generate: --since is the time from the run's last event to now, a Go duration with d for days (1d15h, 2h, 0);
+// without it, the state's own. --port is the port the printed command serves on, 0 for a free one. --out is a folder
+// that does not exist or is empty. Besides the run, DIR/visit.json holds the page's record of the operator's last
+// look.
+//
+// capture: the run --run of the project --project, whose factory.yaml and packs are in --store, becomes the fixture
+// folder --out (<fixtures dir>/<id>/<version>), new or empty. --state names the state the run is in, with --since its
+// default since (without it, the time from the run's last event to now, to the second). --last-visit is when the
+// operator last looked, from the run's start (without it, last-event, at the run's last event). --comment is written
+// above fixture.yaml, a line a line. Warnings go to stderr; capture refuses, and writes nothing, when the fixture
+// would name a home folder, a session id or a scratchpad path.
 package main
 
 import (
@@ -22,17 +33,77 @@ import (
 	"github.com/ouroboric-dev/odin/internal/fixture"
 )
 
-const usage = "usage: impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR\n"
+const usage = "usage: impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR\n" +
+	"       impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT\n" +
+	"           --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT]\n"
 
 func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr, time.Now)) }
 
 // cli runs the command with args and returns its exit code: 0 done, 1 failed, 2 refused for its arguments.
 func cli(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
-	if len(args) == 0 || args[0] != "generate" {
-		fmt.Fprint(stderr, usage)
+	switch {
+	case len(args) > 0 && args[0] == "generate":
+		return generate(args[1:], stdout, stderr, clock)
+	case len(args) > 0 && args[0] == "capture":
+		return capture(args[1:], stdout, stderr, clock)
+	}
+	fmt.Fprint(stderr, usage)
+	return 2
+}
+
+func capture(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
+	var project, runID, store, out, sinceText, lastVisit string
+	o := fixture.Options{Warn: stderr}
+	fs := flag.NewFlagSet("impeccable-fixture capture", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&project, "project", "", "the run's project")
+	fs.StringVar(&runID, "run", "", "the run's id")
+	fs.StringVar(&store, "store", "", "the folder of the run's factory.yaml and packs")
+	fs.StringVar(&out, "out", "", "the fixture's folder, <fixtures dir>/<id>/<version>, new or empty")
+	fs.StringVar(&o.ID, "id", "", "the fixture's id")
+	fs.IntVar(&o.Version, "version", 1, "the fixture's version")
+	fs.StringVar(&o.Description, "description", "", "what the run is, in a line")
+	fs.StringVar(&o.Comment, "comment", "", "lines written above fixture.yaml as comments")
+	fs.StringVar(&o.State, "state", "", "the name of the state the run is in")
+	fs.StringVar(&sinceText, "since", "", "the state's default since (default: the time from the run's last event to now)")
+	fs.StringVar(&lastVisit, "last-visit", "", "NAME=DURATION: when the operator last looked, from the run's start (default: at the last event)")
+	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	return generate(args[1:], stdout, stderr, clock)
+	refuse := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "impeccable-fixture: "+format+"\n%s", append(a, usage)...)
+		return 2
+	}
+	switch {
+	case fs.NArg() > 0:
+		return refuse("capture takes no arguments, only flags; got %q", fs.Args())
+	case project == "" || runID == "" || store == "" || out == "":
+		return refuse("--project, --run, --store and --out are required")
+	case o.ID == "" || o.Description == "" || o.State == "":
+		return refuse("--id, --description and --state are required")
+	}
+	o.Since = -1
+	if sinceText != "" {
+		var err error
+		if o.Since, err = fixture.ParseDuration(sinceText); err != nil {
+			return refuse("--since: %v", err)
+		}
+	}
+	if lastVisit != "" {
+		name, at, ok := strings.Cut(lastVisit, "=")
+		d, err := fixture.ParseDuration(at)
+		if !ok || err != nil {
+			return refuse("--last-visit %q: want NAME=DURATION, such as at-plan-gate=1h30m", lastVisit)
+		}
+		o.LastVisit, o.LastVisitAt = name, d
+	}
+	o.Now = clock().UTC()
+	if err := fixture.Capture(project, runID, store, out, o); err != nil {
+		fmt.Fprintf(stderr, "impeccable-fixture: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "captured %s\n", out)
+	return 0
 }
 
 func generate(args []string, stdout, stderr io.Writer, clock func() time.Time) int {

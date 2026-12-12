@@ -362,6 +362,14 @@ func TestTinyIsARun(t *testing.T) {
 	if h != st.GraphPackSHA256 {
 		t.Errorf("the pack's hash is %s, the run pinned %s", h, st.GraphPackSHA256)
 	}
+	// The viewer reads the pack as the same when its graph.yaml is the one the run pinned.
+	graph, err := os.ReadFile(filepath.Join(st.GraphDir, "graph.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(graph); hex.EncodeToString(sum[:]) != st.GraphSHA256 {
+		t.Errorf("the pack's graph.yaml has sha256 %x, the run pinned %s", sum, st.GraphSHA256)
+	}
 }
 
 func TestOutMustBeEmpty(t *testing.T) {

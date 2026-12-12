@@ -271,9 +271,17 @@ func buildRepo(proj string, commits []commit) error {
 	return git(proj, "read-tree", "HEAD")
 }
 
-// git runs git in dir with a fixed environment: none of the caller's GIT_ variables, no global or system config, and
-// the fixture's author, committer and date.
+// git runs git in dir with gitCommand's environment.
 func git(dir string, args ...string) error {
+	if output, err := gitCommand(dir, args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s in %s: %w\n%s", strings.Join(args, " "), dir, err, output)
+	}
+	return nil
+}
+
+// gitCommand is git with args in dir, with a fixed environment: none of the caller's GIT_ variables, no global or
+// system config, no write git would make only to keep its index fresh, and the fixture's author, committer and date.
+func gitCommand(dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(context.Background(), "git", args...)
 	cmd.Dir = dir
 	for _, kv := range os.Environ() {
@@ -281,11 +289,8 @@ func git(dir string, args ...string) error {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "TZ=UTC",
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0", "TZ=UTC",
 		"GIT_AUTHOR_NAME="+gitName, "GIT_AUTHOR_EMAIL="+gitEmail, "GIT_AUTHOR_DATE="+gitDate,
 		"GIT_COMMITTER_NAME="+gitName, "GIT_COMMITTER_EMAIL="+gitEmail, "GIT_COMMITTER_DATE="+gitDate)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s in %s: %w\n%s", strings.Join(args, " "), dir, err, output)
-	}
-	return nil
+	return cmd
 }
