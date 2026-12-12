@@ -184,6 +184,23 @@ func rerunsOf(r *run.Run, n schema.Node) string {
 	return n.Reruns
 }
 
+// rulingWrites names, for a person, what a ruling writes again: "the contract and the scenarios", or "the contract" in
+// a graph with no scenarios node.
+func rulingWrites(r *run.Run) string {
+	if scenariosNode(r) != "" {
+		return "the contract and the scenarios"
+	}
+	return "the contract"
+}
+
+// capital is text with its first letter in upper case.
+func capital(text string) string {
+	if text == "" {
+		return text
+	}
+	return strings.ToUpper(text[:1]) + text[1:]
+}
+
 // rulingRejection is the rejection input the ruling in hand gives the contract and scenarios steps: what the
 // implementer said, and the person's ruling.
 func rulingRejection(s *run.State) string {
@@ -414,7 +431,7 @@ func finishRuling(ctx context.Context, r *run.Run, nodes []schema.Node) error {
 		}
 	}
 	again := mdsafe.Text("An earlier attempt of this task answered that the binding contract is wrong, and said:") + "\n\n" + mdsafe.Text(d.Detail) + "\n\n" +
-		mdsafe.Text("A person ruled on it. The contract and the scenarios were written again by the ruling, both leaves hold the contract as it is now, "+
+		mdsafe.Text("A person ruled on it. "+capital(rulingWrites(r))+" were written again by the ruling, both leaves hold the contract as it is now, "+
 			"and the task starts again from its start. Build it by the contract as it is now. The ruling:") + "\n\n" + d.Ruling
 	startOver(s, nodes, d.Task, again)
 	s.Position = slices.IndexFunc(nodes, func(m schema.Node) bool { return m.Task == d.Task })
@@ -450,16 +467,20 @@ func disputeDecideText(r *run.Run, n schema.Node) string {
 // the ruling, beside the section above that shows them as they are now.
 func rulingSection(r *run.Run) (string, error) {
 	s, d := r.State, r.State.Dispute
+	wrote, names, them, were := rulingWrites(r), "operations", "it", "was"
+	if scenariosNode(r) != "" {
+		names, them, were = "operations and scenarios", "them", "were"
+	}
 	var b strings.Builder
 	b.WriteString("\n## What the ruling changed\n\n")
 	b.WriteString(mdsafe.Text(fmt.Sprintf("The implementer of task %s (loop %s) answered that the binding contract is wrong, and said:", taskID(s, d.Task), d.Loop)) +
 		"\n\n" + mdsafe.Text(d.Detail) + "\n\n" + mdsafe.Text("A person ruled:") + "\n\n" + d.Ruling + "\n\n" +
-		mdsafe.Text("The contract and the scenarios above are as the steps wrote them again by the ruling; below, they are as they were before it. "+
+		mdsafe.Text("This page shows "+wrote+" above as the ruling wrote "+them+" again, and below as "+them+" "+were+" before it. "+
 			"Approving writes the contract above into both leaves and starts the task again from its start. While the ruling is in hand, a rejection runs "+
 			rulingSteps(r)+" again, with the ruling and your reason.") + "\n")
 	if d.Unready != "" {
-		b.WriteString("\n## The plan does not fit the contract and the scenarios\n\n" + mdsafe.Text("The ruling wrote the contract and the scenarios again, "+
-			"and not the plan, whose tasks name their operations and scenarios. Readiness reads the plan against them and finds:") + "\n\n" +
+		b.WriteString("\n## The plan does not fit " + wrote + "\n\n" + mdsafe.Text("The ruling wrote "+wrote+" again, "+
+			"and not the plan, whose tasks name their "+names+". Readiness reads the plan against what the ruling wrote and finds:") + "\n\n" +
 			mdsafe.Text(d.Unready) + "\n\n" + mdsafe.Text("Approving is refused while the plan does not fit, in every mode. Reject this stop with a reason, "+
 			"which runs "+rulingSteps(r)+" again to fit the plan:") + "\n\n" +
 			fmt.Sprintf("    ygg reject %s %s --reason \"...\" | --decisions <file>\n", s.ID, r.Nodes()[s.Position].ID))

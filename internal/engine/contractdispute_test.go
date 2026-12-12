@@ -599,6 +599,9 @@ func TestARulingWithNoScenariosGateStopsAtTheLoopAgain(t *testing.T) {
 					t.Errorf("the ruling's page lacks %q:\n%s", want, page)
 				}
 			}
+			if strings.Contains(strings.ToLower(page), "the scenarios") {
+				t.Errorf("the ruling's page names scenarios in a graph that has none:\n%s", page)
+			}
 			if !Approvable(r) || !Rejectable(r) {
 				t.Errorf("approvable %v, rejectable %v; want both", Approvable(r), Rejectable(r))
 			}
@@ -641,6 +644,9 @@ func TestARulingWithNoScenariosGateThatDoesNotFitThePlan(t *testing.T) {
 	}
 	if strings.Contains(page, "ygg approve") || !strings.Contains(page, "ygg reject "+r.State.ID+" p-t001-implement") {
 		t.Errorf("the page of a ruling that does not fit the plan offers an approval, or no rejection:\n%s", page)
+	}
+	if strings.Contains(strings.ToLower(page), "the scenarios") {
+		t.Errorf("the ruling's page names scenarios in a graph that has none:\n%s", page)
 	}
 	if Approvable(r) || !Rejectable(r) {
 		t.Errorf("approvable %v, rejectable %v; want only a rejection", Approvable(r), Rejectable(r))
