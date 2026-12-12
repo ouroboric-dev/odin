@@ -130,7 +130,40 @@ func recordBody(r *run.Run, who string) (string, error) {
 	if err != nil {
 		return "", &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, schema.SourceRecord, err)}
 	}
-	return renderContract(schema.ContractRecord, json.RawMessage(b))
+	return renderContractWith(schema.ContractRecord, json.RawMessage(b), map[string]fieldRenderer{"scenarios_not_run": scenariosNotRunBody(rec.Status)})
+}
+
+// scenariosNotRunBody renders the record's scenarios that never ran (change binding-contract-and-scenarios, CS-T16) for
+// the retrospective of a run whose status is status: one item for each, with its reason in the schema's words and its
+// task, in the record's order. A given-up scenario never runs, but a not-reached one may still run while the run is not
+// done: a list that holds one says so then. The retrospective runs while the run is running, so the note is keyed on
+// the not-reached items, and an empty list or one of given-up items alone reads as final.
+func scenariosNotRunBody(status string) fieldRenderer {
+	return func(raw json.RawMessage) (string, error) {
+		var list []schema.ScenarioNotRun
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return "", err
+		}
+		body := "No scenario is waiting or given up.\n"
+		if len(list) > 0 {
+			items := make([]string, 0, len(list))
+			for _, s := range list {
+				task := mdsafe.Line(s.Task)
+				switch s.Reason {
+				case schema.ScenarioGivenUp:
+					items = append(items, fmt.Sprintf("%s, %s: task %s, which names it, was given up, so it must not run.", s.ID, s.Reason, task))
+				default:
+					items = append(items, fmt.Sprintf("%s, %s: the loop of task %s, its last naming task, had not run when the record was built.", s.ID, s.Reason, task))
+				}
+			}
+			body = mdsafe.Bullets(items)
+		}
+		waiting := slices.ContainsFunc(list, func(s schema.ScenarioNotRun) bool { return s.Reason == schema.ScenarioNotReached })
+		if waiting && status != string(run.StatusDone) {
+			body += fmt.Sprintf("\nThe run is %s, so this list is not final: a run that is not done can resume, and a scenario it has not reached may still run.\n", mdsafe.Line(status))
+		}
+		return body, nil
+	}
 }
 
 // dateOf is the date of the date input: Odin's clock, in UTC.
@@ -290,6 +323,14 @@ func keptInput(r *run.Run, node string) (schema.Contract, any, error) {
 // holds one, is a JSON block, which keeps the structure exactly and holds no line that could start a heading. A
 // document with no field is None.
 func renderContract(c schema.Contract, v any) (string, error) {
+	return renderContractWith(c, v, nil)
+}
+
+// fieldRenderer renders one field's value as renderField does, in words of its own.
+type fieldRenderer func(json.RawMessage) (string, error)
+
+// renderContractWith is renderContract with the fields that own names rendered by their own renderer.
+func renderContractWith(c schema.Contract, v any, own map[string]fieldRenderer) (string, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return "", err
@@ -316,7 +357,11 @@ func renderContract(c schema.Contract, v any) (string, error) {
 		if !ok || string(f) == "null" {
 			continue
 		}
-		body, err := renderField(f)
+		render := renderField
+		if o, ok := own[name]; ok {
+			render = o
+		}
+		body, err := render(f)
 		if err != nil {
 			return "", fmt.Errorf("%s: %s: %w", c, name, err)
 		}

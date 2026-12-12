@@ -94,13 +94,14 @@ func Collect(dir string) (*Run, error) {
 	return r, nil
 }
 
-// experiment fills what the experiment record adds to the metrics: the setup, the harness's health and each
-// task's size. What it can't read is a warning, never an error: the metrics stand without it.
+// experiment fills what the experiment record adds to the metrics: the setup, the harness's health, each task's
+// size and the scenarios that never ran. What it can't read is a warning, never an error: the metrics stand without it.
 func (r *Run) experiment(dir string, state *record, events []gungnir.Event) {
 	r.setup(state, events)
 	r.process(state)
 	r.harness(dir, state, events)
 	r.sizes(state, events)
+	r.scenariosNotRun(state)
 	r.judgements(dir)
 	r.retro(dir, state)
 }
