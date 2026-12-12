@@ -1,0 +1,10 @@
+version: 1
+guarded:
+  - path: internal/engine/gates.go
+    why: the approval points and their modes
+  - path: internal/engine/land.go
+    why: what may land, and the hard stops
+  - path: internal/{gate,ledger,lock,shrink,testguard}/**
+    why: the gate store, the ledger, locks, the shrink guard, the test guard
+  - path: .github/workflows/**
+    why: the required checks
