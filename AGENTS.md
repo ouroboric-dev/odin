@@ -13,7 +13,11 @@ This file only adds rules for this repo.
 - Architecture: `docs/architecture.md`.
 - `PRODUCT.md` and `DESIGN.md` are the graph editor's (`ygg graph`, `internal/graphserve/page`), not all of
   Odin's. They are Impeccable's context files, in its formats, so they carry no docs front matter: DESIGN.md's
-  front matter is its design tokens, and `.impeccable/design.json` follows it.
+  front matter is its design tokens, and `.impeccable/design.json` follows it (exception `EX-2026-002`, in
+  Ouroboric's `standards/urd/exceptions.yaml`).
+- Impeccable's critiques and audits of the graph editor are records in `.impeccable/records/`, made with
+  Ouroboric's `scripts/impeccable-record.py` in the pull request of the work they measured. The rest of
+  `.impeccable/` is Impeccable's local state, and `.gitignore` keeps it out.
 
 ## Standards
 
