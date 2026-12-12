@@ -428,7 +428,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and a record of every check of its list matches the head, the leaf's `main`, the realm's hash, the design hash and
   the consumed contract's commit, less than 24 hours old, it runs no check (`merge.Spec.Kept`). Any doubt runs every
   check, and the pin on the checked commit and the `update-ref` on the old `main` stay. Its `node_finished` note
-  names the commit, the loop and the attempt. Every land sets `LeafRecord.Landed` to the commit it landed.
+  names the commit, the loop and the attempt. Every land sets `LeafRecord.Landed` to the commit it landed. A move
+  whose `pointer` node says `recheck: changed` (CO-T03) runs no leaf check when it moves to `Landed`
+  (`pointer.Spec.Check` nil), and says so in its `node_finished` note; it still runs the acceptance checks, the
+  routing indexes, the judged-commit check, `Leaf.Guard` and the shrink guard.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in

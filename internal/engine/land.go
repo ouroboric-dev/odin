@@ -136,8 +136,10 @@ func keptNote(commit string, kept []run.CheckRecord) string {
 
 // runPointer moves n's leaf pointer in the leaf's parent umbrella to the leaf's main, one level
 // (spec §3.4), under the parent's lock: n's pack checks run in the leaf at that commit, its
-// acceptance checks in the parent, and the shrink guard reads the parent's generated files. A
-// shrunk file stops the run at the hard approval point shrink-guard; failed checks fail the node.
+// acceptance checks in the parent, and the shrink guard reads the parent's generated files. With n's
+// recheck: changed, the leaf's checks do not run when that commit is the one the leaf's last land
+// checked and landed (change checks-run-once); the acceptance checks always run. A shrunk file stops
+// the run at the hard approval point shrink-guard; failed checks fail the node.
 func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	attempt, err := startAttempt(r, n)
 	if err != nil {
@@ -175,12 +177,17 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 		return err
 	}
 	s := r.State
+	check := func(ctx context.Context) error {
+		return tidied(ctx, l, runChecks(ctx, r, n, attempt, n.Checks, n.Repo, l.Dir()))
+	}
+	var kept string // the note of a move that does not run the leaf's checks again
+	if rec := s.Leaves[n.Repo]; n.Rechecks() == schema.RecheckChanged && rec.Landed != "" && rec.Landed == to {
+		check, kept = nil, landedNote(rec)
+	}
 	began := time.Now()
 	res, moveErr := pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: l, To: to,
-		Lock: r.LockFile(parentRepo),
-		Check: func(ctx context.Context) error {
-			return tidied(ctx, l, runChecks(ctx, r, n, attempt, n.Checks, n.Repo, l.Dir()))
-		},
+		Lock:  r.LockFile(parentRepo),
+		Check: check,
 		Acceptance: func(ctx context.Context) error {
 			return runAcceptance(ctx, r, n, attempt, parentRepo, parent.Dir, n.Repo, to)
 		},
@@ -233,12 +240,28 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 			}
 		}
 	}
-	ev.Result, ev.Commit = "moved "+child, res.Commit
+	ev.Result, ev.Commit, ev.Note = "moved "+child, res.Commit, kept
 	if err := r.Log(ev); err != nil {
 		return err
 	}
 	s.Summaries[n.ID] = fmt.Sprintf("moved %s to %s", child, to)
 	return nil
+}
+
+// landedNote is the note of a move to the commit the leaf's last land checked and landed, which runs no leaf check:
+// that commit, and the loop and attempt the checks passed in when the land kept the loop's records of it.
+func landedNote(rec run.LeafRecord) string {
+	note := "leaf checks not run again: land checked and landed " + rec.Landed
+	var on []run.CheckRecord
+	for _, c := range rec.Checked {
+		if c.Commit == rec.Landed {
+			on = append(on, c)
+		}
+	}
+	if len(on) > 0 {
+		note = keptNote(rec.Landed, on)
+	}
+	return note
 }
 
 // runAcceptance runs a pointer node's acceptance checks (change voluspa): for each check the node names, the
