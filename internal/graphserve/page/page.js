@@ -7,7 +7,8 @@
 //
 //   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack, and
 //                 #verdict-chip says its verdict in two words, out of the run mode (showChip); #realm is the realm
-//                 preview; #mode sets light, dark or system
+//                 preview; #mode sets light, dark or system; #motion-toggle lets the serpent turn, or keeps it
+//                 still (see "The serpent's turn")
 //   #realm-help   what the realm preview is for, in a row of its own under the top bar, so that the bar keeps its
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
@@ -76,6 +77,7 @@ var state = {
   map: null,        // the map on screen, or null when #map holds words: see buildMap
   picked: '',       // the id of the node or reviewer that is picked on the map, or ''
   fit: false,      // Fit is on: the map stays fitted to its area, see "The scale"
+  motion: true,    // Motion is on: the serpent turns when the run writes, see "The serpent's turn"
   closed: new Set(), // the ids of the stages and top-level frames of the view that are drawn closed: see "Two levels"
   turn: 0,          // counts the views asked for, so that an answer that comes late is dropped
   asked: 0,         // counts the prompts asked for, and the packs opened, for the same reason
@@ -89,6 +91,7 @@ var RUN = 'run/';               // state.pack in the run mode is this and the ru
 var MODE_KEY = 'ygg-graph-mode'; // where the mode a person chose is kept
 var LEGEND_KEY = 'ygg-graph-legend'; // where the page keeps that the legend is open (absent when it is closed)
 var FIT_KEY = 'ygg-graph-fit'; // where the page keeps that Fit is on (absent when it is off)
+var MOTION_KEY = 'ygg-graph-motion'; // where the page keeps that Motion is off (absent when it is on)
 var SEEN_KEY = 'ygg-graph-seen:'; // and the run's id: when the person last looked at that run, and its state then
 var NO_STORE = { cache: 'no-store' };
 
@@ -1068,6 +1071,7 @@ function writeMark(slot, mark, measured) {
 function placeMark(slot) {
   var x = slot.x + before(slot.line), top = slot.y - (slot.serpent ? 4.5 : 4) - slot.size / 2;
   var place = 'translate(' + x + ',' + top + ') scale(' + (slot.serpent ? slot.size / SERPENT_BOX : 1) + ')';
+  slot.at = { x: x, y: top }; // where a serpent's turn keeps it (turnSerpents)
   slot.badge.setAttribute('transform', place);
   slot.glyph.setAttribute('transform', place);
   at(slot.line, x + slot.size + GLYPH_GAP, slot.y);
@@ -2244,7 +2248,9 @@ async function refresh() {
   var got = await askRun(run.id);
   if (state.run !== run) return; // the run was left, or another opened, meanwhile
   run.asking = false;
+  var turns = false;
   if (got.status === 200) {
+    turns = YggWatch.turns(run.view, got.doc);
     if (YggWatch.changed(run.view, got.doc)) run.moved = Date.now();
     run.view = got.doc;
     run.pace = YggWatch.every(got.doc, run.moved, Date.now());
@@ -2259,7 +2265,76 @@ async function refresh() {
   } catch (e) {
     note(byId('run-problem'), NOT_EXPECTED + e);
   }
+  if (turns) turnSerpents(); // after the answer is drawn, so the loops that turn are those the run works in now
   if (roomOfTop() !== room) fitAgain(); // the top line or the notice changed height, and so did the map's area
+}
+
+// ---- The serpent's turn (DESIGN.md, The Serpent Rule)
+//
+// The serpent is the only thing on the page that moves, and it moves only when the run does: for an answer that
+// brought a new line of a running run (YggWatch.turns), refresh calls turnSerpents, and nothing else does. A serpent
+// that is still while the state says running tells that nothing has happened for a while, and the time since the last
+// line says how long, so the serpent never turns on a timer: a spinner keeps turning when the process has died.
+//
+// Each turn is one whole turn clockwise, the way the head chases the tail, of SERPENT_TURN, that starts and ends at
+// rest: the serpent ends where it began, so a turn that runs out shows no jump. It is made with the Web Animations
+// API, which needs no style of the page's own (its CSP allows none in the markup): the path's transform for the turn
+// is the one that places it, then a rotate about the centre of its ring. A transform-origin would not do: it moves
+// the transform that places a mark's glyph too, and the glyph would swing about the map.
+//
+// Motion (#motion-toggle) stops it, for a person who wants the page still (WCAG 2.2.2: over a long run the turns come
+// again and again); the page keeps that choice as it keeps the mode. A system that asks for less motion stops it too,
+// whatever the button says. Without the turn the serpent says all it said: its shape, its colour and the words beside it.
+
+var SERPENT_TURN = 700; // ms: one turn
+var SERPENT_EASE = 'cubic-bezier(0.65, 0, 0.35, 1)'; // from rest to rest: a coil, not a spin
+var LESS_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// turnSerpents turns the run's serpent, and the serpent of each loop the run works in now (whose mark is running), once.
+function turnSerpents() {
+  if (!state.motion || LESS_MOTION.matches) return;
+  turnOnce(runSerpent().firstElementChild, 0, 0, 1);
+  if (!state.map || !state.map.run) return;
+  state.map.states.forEach(function (slot) {
+    if (slot.serpent && slot.at && slot.group.classList.contains('state-running')) turnOnce(slot.glyph, slot.at.x, slot.at.y, slot.size / SERPENT_BOX);
+  });
+}
+
+// turnOnce gives a serpent's path one turn about the centre of its ring, unless it is turning already: a second turn
+// on top of the first would jump. x, y and scale place the path as its transform does (placeMark): none for the run's.
+function turnOnce(path, x, y, scale) {
+  if (path.getAnimations().length > 0) return;
+  var place = 'translate(' + x + 'px, ' + y + 'px) scale(' + scale + ') translate(' + SERPENT_BOX / 2 + 'px, ' + SERPENT_BOX / 2 + 'px) ';
+  var back = ' translate(' + -SERPENT_BOX / 2 + 'px, ' + -SERPENT_BOX / 2 + 'px)';
+  path.animate([{ transform: place + 'rotate(0deg)' + back }, { transform: place + 'rotate(360deg)' + back }],
+    { duration: SERPENT_TURN, easing: SERPENT_EASE });
+}
+
+// savedMotion says whether the page kept Motion on. It starts on.
+function savedMotion() {
+  try {
+    return localStorage.getItem(MOTION_KEY) !== 'off';
+  } catch (e) {
+    return true; // the browser keeps nothing: Motion starts on
+  }
+}
+
+// setMotion turns Motion on or off, and the button says which (aria-pressed). With keep, the page keeps the choice.
+// Off, a turn under way is cancelled: the serpent is back at rest at once, a jump of what it had turned, since a person
+// who asked for a still page gets it now and not 700 ms later.
+function setMotion(on, keep) {
+  state.motion = on;
+  byId('motion-toggle').setAttribute('aria-pressed', on ? 'true' : 'false');
+  if (!on) document.querySelectorAll('.run-serpent path, .run-mark.serpent .glyph').forEach(function (path) {
+    path.getAnimations().forEach(function (a) { a.cancel(); });
+  });
+  if (!keep) return;
+  try {
+    if (on) localStorage.removeItem(MOTION_KEY);
+    else localStorage.setItem(MOTION_KEY, 'off');
+  } catch (e) {
+    // the browser keeps nothing: the choice lasts until the page is loaded again
+  }
 }
 
 // ---- Coming back (DESIGN.md, The run's top lines)
@@ -2819,6 +2894,7 @@ function listen() {
     if (state.pack) load();
   });
   byId('mode').addEventListener('change', function (event) { chooseMode(event.target.value); });
+  byId('motion-toggle').addEventListener('click', function () { setMotion(!state.motion, true); });
   byId('zoom-out').addEventListener('click', function () { zoomBy(1 / YggPick.ZOOM_STEP); });
   byId('zoom-in').addEventListener('click', function () { zoomBy(YggPick.ZOOM_STEP); });
   byId('zoom-fit').addEventListener('click', fitToArea);
@@ -2898,6 +2974,7 @@ async function start() {
   showLevelWord();
   byId('zoom-fit').setAttribute('aria-label', YggPick.fitWords());
   setFit(savedFit(), false); // before the first map is drawn, so that it is drawn fitted
+  setMotion(savedMotion(), false);
   var asked = [askStore(), askView(NAMED, ''), askRuns()];
   var store = await asked[0];
   var first = await asked[1];
