@@ -446,7 +446,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a service that did not answer uses no attempt, as for any rung. The rung keeps no record for the land
   (`LeafRecord.Checked`). Each attempt gets a new snapshot in the same sandbox, which stops when the loop ends,
   however it ends (`downScenarios`, `Run.DownSandbox`), so one loop's runs at a time. The due ids are in the order
-  the plan first names them. The input `scenarios` names the task's scenarios and those that will run.
+  the plan first names them. The input `scenarios` (`scenariosInput`, CS-T16) writes the feature files that hold
+  a scenario the task names, as the scenarios step wrote them, into the session's input folder of the leaf
+  (`.ygg-inputs/scenarios/` for the implementer, the reviewer's own folder for a reviewer), and no other file; it
+  names them, the task's ids and those that will run. Nothing of it is committed: the folder is one git ignores, and
+  Odin removes it after the session.
 - Finds the scenarios by the node that writes `ygg.scenarios/v1`, never by a node id, as it finds the binding
   contract (CS-T16, `internal/run/scenarios.go`). When the graph loads, `checkScenarios` refuses a graph with two such
   nodes, and one with none in which a loop has `scenarios: true` or a session declares the input `scenarios`.

@@ -440,6 +440,61 @@ func TestTheScenariosCheckReadsTheFolderTheScenariosArePublishedTo(t *testing.T)
 	}
 }
 
+// seesScenarios is the script entry of an implementer that copies what its leaf's .ygg-inputs/scenarios holds, the
+// names and then the texts, into the file at to, and writes file.
+func seesScenarios(node, to, file string) string {
+	sh := "ls .ygg-inputs/scenarios > " + to + " && cat .ygg-inputs/scenarios/* >> " + to
+	return "  " + node + ":\n    - actions: [ { run: { argv: [sh, -c, " + quote(sh) + "] } }, { write: { path: " + file + ", content: \"done\\n\" } } ]\n" +
+		"      result: { status: ok, summary: wrote " + file + ", output: '{\"summary\": \"wrote " + file + "\"}' }\n"
+}
+
+// The named test (CS-T16): the implementer's input scenarios holds the feature files its task names, in its leaf's
+// .ygg-inputs/scenarios/, and no other, with the ids that will run. Nothing of it is committed: the folder is one git
+// ignores, and Odin removes it after the session.
+func TestTheImplementerReadsTheFeatureFilesItsTaskNamesAndNothingIsCommitted(t *testing.T) {
+	t.Parallel()
+	check, _ := scenariosCheck(t, "", 0)
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/web", []string{"S03"}, "p-T001"),
+		scenarioTask("p-T003", "repos/web", []string{"S02"}, "p-T001"))
+	seen := t.TempDir()
+	script := seesScenarios("p-t001-implement", filepath.Join(seen, "t001"), "api.txt") + seesScenarios("p-t002-implement", filepath.Join(seen, "t002"), "web.txt") +
+		seesScenarios("p-t003-implement", filepath.Join(seen, "t003"), "web3.txt")
+	r, _ := scenarioRun(t, check, plan, script)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	for task, want := range map[string]string{
+		"t001": "version.feature\n" + versionFeature.Text,
+		"t002": "gallery.feature\n" + galleryFeature.Text,
+		"t003": "version.feature\n" + versionFeature.Text,
+	} {
+		if got := readFile(t, filepath.Join(seen, task)); got != want {
+			t.Errorf("task %s's implementer found in .ygg-inputs/scenarios:\n%s\nwant only the file of the scenario its task names:\n%s", task, got, want)
+		}
+	}
+	p := promptOf(t, r, "p-t002-implement-1")
+	for _, want := range []string{"## Input: scenarios\n", ".ygg-inputs/scenarios/gallery.feature", "- S03\n", "- S01\n- S03\n"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("task 2's implementer's prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "version.feature") {
+		t.Errorf("task 2's implementer's prompt names a file its task does not name:\n%s", p)
+	}
+	for _, leaf := range []string{"repos/api", "repos/web"} {
+		l, err := r.Leaf(leaf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, _ := git.Run(bg, l.Dir(), "log", "--all", "--format=", "--name-only"); strings.Contains(out, ".ygg-inputs") || strings.Contains(out, ".feature") {
+			t.Errorf("a commit of %s holds the scenarios' input:\n%s", leaf, out)
+		}
+		if _, err := os.Stat(filepath.Join(l.Dir(), ".ygg-inputs")); err == nil {
+			t.Errorf("%s still holds .ygg-inputs after the run", leaf)
+		}
+	}
+}
+
 // readFile is the text of the file at path.
 func readFile(t *testing.T, path string) string {
 	t.Helper()

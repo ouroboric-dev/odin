@@ -178,9 +178,12 @@ func downScenarios(ctx context.Context, r *run.Run, n schema.Node) error {
 	return errors.Join(errs...)
 }
 
-// scenariosInput is the section of the input scenarios of loop n's sessions: the scenarios its task names, and those
-// that its scenarios rung runs on the work, by id.
-func scenariosInput(r *run.Run, n schema.Node) string {
+// scenariosInput is the section of the input scenarios of loop n's sessions: the feature files of the scenarios its
+// task names, which it writes into files, the session's input folder in its leaf (.ygg-inputs/scenarios/ for the
+// implementer), and the ids of those scenarios and of the ones its scenarios rung runs on the work. The files are the
+// ones the scenarios step wrote, as Odin kept them, and only those that hold a scenario the task names. They are not
+// part of the leaf: the folder is one git ignores, and Odin removes it after the session, so nothing of it is committed.
+func scenariosInput(r *run.Run, n schema.Node, who string, files *inputFolder) (string, error) {
 	var named []string
 	if i := slices.IndexFunc(r.State.Features, func(f schema.FeatureRecord) bool { return f.Slug() == n.Task }); i >= 0 {
 		named = r.State.Features[i].Scenarios
@@ -189,13 +192,70 @@ func scenariosInput(r *run.Run, n schema.Node) string {
 	if len(named) == 0 {
 		b.WriteString(mdsafe.Text("This task names no scenario.") + "\n")
 	} else {
-		b.WriteString(mdsafe.Text("The scenarios this task unblocks, by id:") + "\n\n" + mdsafe.Bullets(named))
+		docs, missing, err := namedFeatures(r, named)
+		if err != nil {
+			return "", &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, schema.SourceScenarios, err)}
+		}
+		at, err := files.writeFolder(schema.SourceScenarios, docs)
+		if err != nil {
+			return "", &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, schema.SourceScenarios, err)}
+		}
+		paths := make([]string, len(docs))
+		for i, d := range docs {
+			paths[i] = path.Join(at, d.path)
+		}
+		b.WriteString(mdsafe.Text("The scenarios this task unblocks, by id:") + "\n\n" + mdsafe.Bullets(named) + "\n" +
+			mdsafe.Text("The feature files that hold them are in your leaf, as the scenarios step wrote them and a person approved them:") + "\n\n" +
+			mdsafe.Bullets(paths) + "\n" +
+			mdsafe.Text("Odin wrote them for this session. They are not part of the leaf: the product's scenarios live in the project, never in a leaf. "+
+				"Do not change them, copy them into the leaf or link to them. They are removed after the session.") + "\n")
+		if len(missing) > 0 {
+			b.WriteString("\n" + mdsafe.Text("The scenarios hold none of these ids that the task names: "+strings.Join(missing, ", ")+".") + "\n")
+		}
 	}
 	due := dueScenarios(r.State.Features, n.Task)
 	if len(due) == 0 {
-		return b.String() + "\n" + mdsafe.Text("No scenario runs on this task's work.") + "\n"
+		return b.String() + "\n" + mdsafe.Text("No scenario runs on this task's work.") + "\n", nil
 	}
-	return b.String() + "\n" + mdsafe.Text("The scenarios that run on this task's work, against the whole product, after the leaf's checks pass, by id:") + "\n\n" + mdsafe.Bullets(due)
+	return b.String() + "\n" + mdsafe.Text("The scenarios that run on this task's work, against the whole product, after the leaf's checks pass, by id:") + "\n\n" + mdsafe.Bullets(due), nil
+}
+
+// namedFeatures are the feature files of the run's scenarios that hold a scenario of ids, in the order the scenarios
+// step wrote them, each named by its file name; missing are the ids no file holds.
+func namedFeatures(r *run.Run, ids []string) (docs []document, missing []string, err error) {
+	node := scenariosNode(r)
+	if node == "" {
+		return nil, nil, fmt.Errorf("no node of the graph writes the scenarios (%s)", schema.ContractScenarios)
+	}
+	sc, err := loadOutput[schema.Scenarios](r, node)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sc.Blocked != nil {
+		return nil, nil, fmt.Errorf("the scenarios %s wrote are blocked: %s", node, sc.Blocked.Reason)
+	}
+	read, err := sc.Read(nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	fileOf := map[string]string{}
+	for _, s := range read {
+		fileOf[s.ID] = s.File
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		if f, ok := fileOf[id]; ok {
+			want[f] = true
+		} else {
+			missing = append(missing, id)
+		}
+	}
+	for _, f := range sc.Files {
+		if want[f.Name] {
+			docs = append(docs, document{f.Name, []byte(f.Text)})
+		}
+	}
+	return docs, missing, nil
 }
 
 // The files of the scenarios step's workspace that ygg-submit's rules of the scenarios read (CS-T09): the step

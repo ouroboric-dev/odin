@@ -69,8 +69,6 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 		return designInputBody(r)
 	case schema.SourceRealmRules:
 		return realmRulesBody(r, n, who)
-	case schema.SourceScenarios:
-		return scenariosInput(r, n), nil
 	case schema.SourceScenarioSteps:
 		return scenarioStepsInput(r, n)
 	case schema.SourceChange, schema.SourceOpenFindings, schema.SourceCheckResults:
