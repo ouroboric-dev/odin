@@ -443,7 +443,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (15m). The check is given `YGG_SCENARIOS` (`docs/scenarios`, where Odin publishes the scenarios), the due ids as
   `YGG_SCENARIO_TAGS` (`@S01 or @S02`) and the binding contract's variables. Each failing scenario is one finding;
   a service that did not answer uses no attempt, as for any rung. The rung keeps no record for the land
-  (`LeafRecord.Checked`). The input `scenarios` names the task's scenarios and those that will run.
+  (`LeafRecord.Checked`). Each attempt gets a new snapshot in the same sandbox, which stops when the loop ends,
+  however it ends (`downScenarios`, `Run.DownSandbox`), so one loop's runs at a time. The due ids are in the order
+  the plan first names them. The input `scenarios` names the task's scenarios and those that will run.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in

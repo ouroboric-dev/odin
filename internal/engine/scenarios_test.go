@@ -34,7 +34,8 @@ const scenarioNodes = `  - { id: plan, kind: agent, role: planner, prompt: p.md,
 // scenariosCheck is the web realm's scenarios check, as a pack line: it counts its runs in a file of the test's own,
 // which the second value names, and prints the tags and the folder it is given and the files of the implementers it
 // finds in the snapshot. Its first down runs say that a service did not answer. After them, it fails the scenario S01
-// (one failure, its test the id) when the snapshot holds the file broken, and passes otherwise.
+// (one failure, its test the id) when the snapshot's file broken says "broken", and passes otherwise; it prints what
+// that file says on a line of its own.
 func scenariosCheck(t *testing.T, broken string, down int) (check, count string) {
 	t.Helper()
 	doc := func(r schema.CheckResult) string {
@@ -54,7 +55,8 @@ func scenariosCheck(t *testing.T, broken string, down int) (check, count string)
 		`for f in repos/api/api.txt repos/web/web.txt repos/api/api3.txt; do if test -f $f; then printf '%s ' $f; fi; done; echo; ` +
 		`if [ "$n" -lt ` + string(rune('0'+down)) + ` ]; then printf '%s' '` + service + `' > "$YGG_CHECK_RESULT"; exit 1; fi; `
 	if broken != "" {
-		script += `if test -f ` + broken + `; then printf '%s' '` + failed + `' > "$YGG_CHECK_RESULT"; exit 1; fi; `
+		script += `echo "broken=$(cat ` + broken + ` 2>/dev/null)"; ` +
+			`if grep -qs broken ` + broken + `; then printf '%s' '` + failed + `' > "$YGG_CHECK_RESULT"; exit 1; fi; `
 	}
 	script += `printf '%s' '` + pass + `' > "$YGG_CHECK_RESULT"`
 	return "[sh, -c, '" + strings.ReplaceAll(script, "'", "''") + "']", count
@@ -130,6 +132,8 @@ func TestTheScenariosThatAreDue(t *testing.T) {
 			rec("p-T001", schema.TaskDone, "S01", "S02"), rec("p-T002", schema.TaskDone, "S02"), rec("p-T003", schema.TaskDoing, "S03")}, "p-t003", []string{"S01", "S02", "S03"}},
 		{"a scenario a given-up task names never runs", []schema.FeatureRecord{
 			rec("p-T001", schema.TaskDone, "S01"), rec("p-T002", schema.TaskBlocked, "S02"), rec("p-T003", schema.TaskDoing, "S02", "S03")}, "p-t003", []string{"S01", "S03"}},
+		{"in the plan's order, so S100 comes after S99", []schema.FeatureRecord{
+			rec("p-T001", schema.TaskDone, "S99"), rec("p-T002", schema.TaskDoing, "S100", "S98")}, "p-t002", []string{"S99", "S100", "S98"}},
 		{"nor when the given-up task came last", []schema.FeatureRecord{
 			rec("p-T001", schema.TaskDoing, "S01"), rec("p-T002", schema.TaskBlocked, "S01")}, "p-t001", nil},
 		{"a scenario a later task also names waits for it", []schema.FeatureRecord{
@@ -167,6 +171,24 @@ func TestEachLoopRunsTheScenariosThatAreDue(t *testing.T) {
 			t.Errorf("%s's loop: the scenarios check printed %v; want once, in attempt 1, %q", task, got, line)
 		}
 	}
+	t.Run("each loop's sandbox stops when the loop ends, before the next starts its own", func(t *testing.T) {
+		text := ledgerText(t, r)
+		for i, task := range []string{"p-t001", "p-t002", "p-t003"} {
+			name := "snapshot/" + task + "-implement/midgard-react"
+			up := lineWith(text, `"event":"sandbox_up","ygg.note":"`+name+`:`)
+			down := lineWith(text, `"event":"sandbox_down","ygg.note":"`+name+`"`)
+			land := lineWith(text, `"ygg.node.id":"`+task+`-land","event":"node_started"`)
+			if up < 0 || down < up || land < down {
+				t.Errorf("%s: up at line %d, down at %d, the land starts at %d; want it down when the loop ends, before the land", name, up, down, land)
+			}
+			if i < 2 {
+				next := "snapshot/p-t00" + string(rune('2'+i)) + "-implement/midgard-react"
+				if nextUp := lineWith(text, `"event":"sandbox_up","ygg.note":"`+next+`:`); nextUp < down {
+					t.Errorf("%s started at line %d, before %s stopped at %d", next, nextUp, name, down)
+				}
+			}
+		}
+	})
 	t.Run("in a snapshot sandbox of the web realm, on its acceptance stack", func(t *testing.T) {
 		for _, task := range []string{"p-t001", "p-t002", "p-t003"} {
 			name := "snapshot/" + task + "-implement/midgard-react"
@@ -240,8 +262,49 @@ func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNe
 	if r.State.Features[1].Status != schema.TaskBlocked {
 		t.Fatalf("task 2 is %s; want it given up", r.State.Features[1].Status)
 	}
+	text := ledgerText(t, r)
+	if down, next := lineWith(text, `"event":"sandbox_down","ygg.note":"snapshot/p-t002-implement/midgard-react"`),
+		lineWith(text, `"event":"sandbox_up","ygg.note":"snapshot/p-t003-implement/midgard-react:`); down < 0 || next < down {
+		t.Errorf("the sandbox of the loop that gave up stopped at line %d, and task 3's started at %d; want it stopped first", down, next)
+	}
 	if got := scenarioLines(t, r, "p-t003"); len(got) != 1 || got[1] != "tags=@S01 or @S03 dir=docs/scenarios work=repos/api/api.txt repos/web/web.txt" {
 		t.Errorf("task 3's loop ran %v; want S01 and S03, never S02, whose task was given up", got)
+	}
+}
+
+// Each attempt's scenarios run at that attempt's commit: the loop's sandbox holds a new snapshot each time. Attempt 1
+// breaks S01; attempt 2 repairs it and passes.
+func TestEachAttemptRunsTheScenariosAtItsOwnCommit(t *testing.T) {
+	t.Parallel()
+	check, count := scenariosCheck(t, "repos/api/broken.txt", 0)
+	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/web", nil, "p-T001"))
+	result := "      result: { status: ok, summary: wrote it, output: '{\"summary\": \"done\"}' }\n"
+	script := "  p-t001-implement:\n" +
+		"    - actions: [ { write: { path: api.txt, content: \"done\\n\" } }, { write: { path: broken.txt, content: \"broken\\n\" } } ]\n" + result +
+		"    - actions: [ { write: { path: broken.txt, content: \"fixed\\n\" } } ]\n" + result +
+		writeStep("p-t002-implement", "web.txt")
+	r, fake := scenarioRun(t, check, plan, script)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	rec := r.State.Loops["p-t001-implement"]
+	if !rec.State.Passed || rec.State.Attempt != 2 || checkRuns(t, count) != "3" {
+		t.Fatalf("task 1's loop = %+v, the check ran %s times; want a pass in attempt 2, and three runs with task 2's", rec.State, checkRuns(t, count))
+	}
+	for attempt, want := range map[int]string{1: "broken=broken", 2: "broken=fixed"} {
+		b, err := os.ReadFile(filepath.Join(r.Dir, "logs", "p-t001-implement-"+string(rune('0'+attempt))+"-scenarios.log"))
+		if err != nil || !strings.Contains(string(b), want+"\n") {
+			t.Errorf("attempt %d's scenarios check saw %q (%v); want %s, its own commit", attempt, b, err, want)
+		}
+	}
+	ups := 0
+	for _, s := range fake.Ups {
+		if s.Name == "snapshot/p-t001-implement/midgard-react" {
+			ups++
+		}
+	}
+	if ups != 1 {
+		t.Errorf("task 1's loop started its sandbox %d times; want once, for both attempts", ups)
 	}
 }
 

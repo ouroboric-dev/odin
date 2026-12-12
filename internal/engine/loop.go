@@ -25,7 +25,12 @@ import (
 // out. Jormungandr decides what comes next; this file is what its steps do. The loop's state is in
 // run.json, saved at every boundary, so a stop for a cap or a quota, or a crash, repeats no attempt and
 // loses no finding.
-func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
+func runLoop(ctx context.Context, r *run.Run, n schema.Node) (err error) {
+	defer func() { // the scenarios rung's sandbox goes when the loop ends, however it ends: one loop's runs at a time
+		if derr := downScenarios(ctx, r, n); derr != nil {
+			err = errors.Join(err, derr)
+		}
+	}()
 	s := r.State
 	cfg := loopConfig(n)
 	rec := s.Loops[n.ID]

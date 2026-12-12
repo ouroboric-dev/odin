@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,20 +41,26 @@ const (
 	scenariosDocs = "docs/scenarios"
 )
 
-// dueScenarios are the ids of the scenarios that are due in the loop of task (a task's slug), sorted (spec §4.2): those
+// dueScenarios are the ids of the scenarios that are due in the loop of task (a task's slug), in the order the plan
+// first names them, so S100 comes after S99 (spec §4.2): those
 // whose naming tasks are all done, and those for which task is the last naming task not done, in build order, the
 // order of fs. A scenario whose naming task was given up (blocked) is never due.
 func dueScenarios(fs []schema.FeatureRecord, task string) []string {
 	namers := map[string][]int{} // a scenario's naming tasks, by their place in fs
+	var ids []string             // in the order they first appear
 	for i, f := range fs {
 		for _, id := range f.Scenarios {
+			if namers[id] == nil {
+				ids = append(ids, id)
+			}
 			if !slices.Contains(namers[id], i) {
 				namers[id] = append(namers[id], i)
 			}
 		}
 	}
 	var due []string
-	for id, at := range namers {
+	for _, id := range ids {
+		at := namers[id]
 		last := -1 // the last naming task not done
 		givenUp := false
 		for _, i := range at {
@@ -69,7 +76,6 @@ func dueScenarios(fs []schema.FeatureRecord, task string) []string {
 			due = append(due, id)
 		}
 	}
-	slices.Sort(due)
 	return due
 }
 
@@ -135,6 +141,22 @@ func (l *loopSteps) scenarios(ctx context.Context, attempt int, rel string) (jor
 		return jormungandr.CheckOutcome{}, err
 	}
 	return l.judge(ctx, nil, attempt, ScenariosRung, rel, res, fmt.Sprintf("ran %s in the snapshot of %s", strings.Join(due, ", "), rl.Name))
+}
+
+// downScenarios stops the snapshot sandboxes of loop n's scenarios rung (snapshot/<loop>/<realm>), whatever the
+// loop's outcome: each loop's rung starts its own, with the services of the whole product, so only one runs at a time.
+// The context may have ended: the sandbox is stopped all the same.
+func downScenarios(ctx context.Context, r *run.Run, n schema.Node) error {
+	if !n.Scenarios {
+		return nil
+	}
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(r.State.Sandboxes)) {
+		if strings.HasPrefix(key, "snapshot/"+n.ID+"/") {
+			errs = append(errs, r.DownSandbox(context.WithoutCancel(ctx), key))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // scenariosInput is the section of the input scenarios of loop n's sessions: the scenarios its task names, and those

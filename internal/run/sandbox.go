@@ -349,20 +349,30 @@ func (r *Run) DownSandboxes(ctx context.Context) error {
 	}
 	var errs []error
 	for _, repo := range slices.Sorted(maps.Keys(r.State.Sandboxes)) {
-		env := r.State.Sandboxes[repo]
-		if err := r.Sandbox.Down(ctx, env); err != nil {
-			errs = append(errs, fmt.Errorf("stopping the sandbox of %s: %w", repo, err))
-			continue
-		}
-		delete(r.State.Sandboxes, repo)
-		if err := r.Log(gungnir.Event{Name: gungnir.EventSandboxDown, Note: repo}); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, r.downSandbox(ctx, repo))
 	}
 	if err := r.Save(); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// DownSandbox stops the sandbox recorded under key, such as a loop's snapshot (snapshot/<node>/<realm>), and clears
+// its record, as DownSandboxes does for each. A key with no sandbox recorded is nothing to do.
+func (r *Run) DownSandbox(ctx context.Context, key string) error {
+	if _, ok := r.State.Sandboxes[key]; r.Sandbox == nil || !ok {
+		return nil
+	}
+	return errors.Join(r.downSandbox(ctx, key), r.Save())
+}
+
+// downSandbox stops the sandbox recorded under key and logs it; one that won't stop stays recorded, for doctor.
+func (r *Run) downSandbox(ctx context.Context, key string) error {
+	if err := r.Sandbox.Down(ctx, r.State.Sandboxes[key]); err != nil {
+		return fmt.Errorf("stopping the sandbox of %s: %w", key, err)
+	}
+	delete(r.State.Sandboxes, key)
+	return r.Log(gungnir.Event{Name: gungnir.EventSandboxDown, Note: key})
 }
 
 // RenderDir is the folder the render sandbox of fanout node fanout holds: a folder of the run, which only Odin
