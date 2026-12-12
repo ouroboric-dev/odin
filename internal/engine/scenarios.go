@@ -545,8 +545,12 @@ func scenariosGateSection(r *run.Run) (string, error) {
 	case bnd == nil:
 		b.WriteString("None: no node of the graph writes a binding contract.\n")
 	default:
+		rejection := "a rejection runs the scenarios again, not the contract."
+		if r.State.Dispute != nil { // a ruling on a disputed contract is in hand: its own section says what a rejection runs
+			rejection = "while a ruling is in hand, a rejection runs the contract and the scenarios again."
+		}
 		b.WriteString(mdsafe.Text(fmt.Sprintf("The API's whole contract, which binds every task: %s wrote it%s. This is the first approval point after it was written, "+
-			"so approving the scenarios approves it too; a rejection runs the scenarios again, not the contract.", bnd.node, where(bnd.node))) + "\n\n" +
+			"so approving the scenarios approves it too; %s", bnd.node, where(bnd.node), rejection)) + "\n\n" +
 			mdsafe.Fenced("yaml", string(bnd.text)))
 	}
 	b.WriteString("\n## The scenarios\n\n")

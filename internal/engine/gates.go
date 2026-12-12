@@ -74,6 +74,16 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 	}
 	facts.Uncited = len(missing) > 0
 	action := gate.Decide(s.Mode, n.Gate, r.Setup.Config.Gates, facts)
+	if n.Gate == gungnir.GateScenarios && s.Dispute != nil {
+		// A ruling wrote the contract and the scenarios again, not the plan: a plan they no longer fit stops the gate
+		// for a person in every mode (contractdispute.go).
+		if s.Dispute.Unready, err = rulingReadiness(r); err != nil {
+			return false, err
+		}
+		if s.Dispute.Unready != "" {
+			action = gate.Stop
+		}
+	}
 	file, err := writeGateFile(r, n, attempt, action, verdict, evidence)
 	if err != nil {
 		return false, err
@@ -231,7 +241,7 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 		fmt.Fprintf(&b, "\n## Decide\n\n    ygg approve %s %s [--note \"...\" | --decisions <file>]\n    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n"+
 			"A rejection re-runs %s with the reason. Either takes a decisions file instead (--decisions FILE, ygg.decisions/v1): "+
 			"decisions under ids of your own, answers to the design's open questions by their ids, and for a rejection the reason. "+
-			"The decisions hold for every later stage%s\n", s.ID, n.ID, s.ID, n.ID, n.Reruns, cite)
+			"The decisions hold for every later stage%s\n", s.ID, n.ID, s.ID, n.ID, rerunsOf(r, n), cite)
 		if i := indexOf(r.Nodes(), n.Reruns); i >= 0 && r.Nodes()[i].Kind == schema.KindLoop {
 			b.WriteString("\n" + overruleText)
 		}
@@ -358,6 +368,9 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 		rejection, err = rejectionText(r, d, blockedRetry, false)
 	case n.Kind == schema.KindLoop && s.PendingGate == gungnir.GateEscalation:
 		rejection, err = rejectionText(r, d, "", false) // the note, which is the ruling the loop's sessions read if it runs again
+	case n.Kind == schema.KindGate && s.Dispute != nil && s.Dispute.Unready != "":
+		return fmt.Errorf("the plan does not fit the contract and the scenarios written again by the ruling (the gate's page lists why), "+
+			"and the plan is not written again: reject the gate with a reason (--reason), which runs %s again to fit the plan", rerunsOf(r, n))
 	}
 	if err != nil {
 		return err
@@ -549,19 +562,22 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 		}
 		rec.Escalation = nil
 	} else {
-		target, kept := personRulings(r, n.Reruns)
 		if s.Dispute != nil {
-			// The scenarios gate of a ruling on a disputed contract: the step written again by the ruling keeps it.
-			reason = rulingRejection(s) + "\n\n" + mdsafe.Text("Then a person sent the scenarios back at the scenarios gate:") + "\n\n" + reason
-		}
-		s.Reasons[n.Reruns] = reason
-		if err := runAgainFrom(r, n.Reruns, true); err != nil {
-			return err
-		}
-		if len(kept) > 0 {
-			rec := &run.LoopRecord{State: *jormungandr.NewState(loopConfig(target))}
-			rec.State.Book.Records = kept
-			s.Loops[target.ID] = rec
+			// The scenarios gate of a ruling on a disputed contract: both steps run again, and keep the ruling.
+			if err := rejectRuling(r, reason); err != nil {
+				return err
+			}
+		} else {
+			target, kept := personRulings(r, n.Reruns)
+			s.Reasons[n.Reruns] = reason
+			if err := runAgainFrom(r, n.Reruns, true); err != nil {
+				return err
+			}
+			if len(kept) > 0 {
+				rec := &run.LoopRecord{State: *jormungandr.NewState(loopConfig(target))}
+				rec.State.Book.Records = kept
+				s.Loops[target.ID] = rec
+			}
 		}
 		if err := keepDecisions(r, n.ID, d); err != nil {
 			return err

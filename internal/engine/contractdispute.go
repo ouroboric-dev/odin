@@ -81,14 +81,75 @@ func startRuling(r *run.Run, n schema.Node, rec *run.LoopRecord, ruling string) 
 		return err
 	}
 	s.Dispute = &run.Dispute{Loop: n.ID, Task: n.Task, Detail: rec.Escalation.Detail, Ruling: ruling, Before: before}
-	text := rulingRejection(s)
+	sendRuling(r, nodes, ruled, rulingRejection(s))
+	return nil
+}
+
+// sendRuling gives text to the steps a ruling runs again as their rejection, and moves the walk to the first of the
+// nodes it runs again.
+func sendRuling(r *run.Run, nodes []schema.Node, ruled map[string]bool, text string) {
+	s := r.State
 	for _, m := range nodes {
-		if ruled[m.ID] && (schema.Contract(m.Output) == schema.ContractAPI || schema.Contract(m.Output) == schema.ContractScenarios) {
+		if !ruled[m.ID] {
+			continue
+		}
+		delete(s.Returns, m.ID) // a rejection is a fresh start, as runAgainFrom makes it
+		if schema.Contract(m.Output) == schema.ContractAPI || schema.Contract(m.Output) == schema.ContractScenarios {
 			s.Reasons[m.ID] = text
 		}
 	}
 	s.Position = slices.IndexFunc(nodes, func(m schema.Node) bool { return ruled[m.ID] })
+}
+
+// rejectRuling sends the scenarios gate back while a ruling is in hand: the ruling is about the contract, so both steps
+// run again, with the ruling and then the gate's reason as their rejection, whether the person rejects the scenarios
+// or a plan the two no longer fit (Dispute.Unready). What they wrote before the ruling stays the change's base.
+func rejectRuling(r *run.Run, reason string) error {
+	s := r.State
+	ruled, err := ruledNodes(r)
+	if err != nil {
+		return err
+	}
+	text := rulingRejection(s) + "\n\n" + mdsafe.Text("Then a person sent the contract and the scenarios back at the scenarios gate:") + "\n\n" + reason
+	if s.Dispute.Unready != "" {
+		text += "\n\n" + mdsafe.Text("The plan is not written again, and it did not fit what you wrote. Readiness found:") + "\n\n" + mdsafe.Text(s.Dispute.Unready)
+	}
+	s.Dispute.Unready = ""
+	sendRuling(r, r.Nodes(), ruled, text)
 	return nil
+}
+
+// rulingReadiness is what readiness finds wrong with the kept plan against the contract and scenarios a ruling wrote
+// again: the tasks node's own reading of the plan (readPlan), with the same options; "" when the plan fits, or the
+// graph has no tasks node.
+func rulingReadiness(r *run.Run) (string, error) {
+	i := slices.IndexFunc(r.Nodes(), func(m schema.Node) bool { return m.Kind == schema.KindTasks })
+	if i < 0 {
+		return "", nil
+	}
+	_, _, _, _, refusal, err := readPlan(r, r.Nodes()[i])
+	return refusal, err
+}
+
+// rulingSteps names the steps a ruling runs again, for a person: the contract step, and the scenarios step.
+func rulingSteps(r *run.Run) string {
+	steps := "the contract step"
+	if b, err := bindingOf(r); err == nil && b != nil {
+		steps = b.node
+	}
+	if sc := scenariosNode(r); sc != "" {
+		steps += " and " + sc
+	}
+	return steps
+}
+
+// rerunsOf is what a rejection of gate n runs again, for its page: the node it names, or while a ruling is in hand at
+// the scenarios gate, both steps the ruling runs again.
+func rerunsOf(r *run.Run, n schema.Node) string {
+	if n.Gate == gungnir.GateScenarios && r.State.Dispute != nil {
+		return rulingSteps(r)
+	}
+	return n.Reruns
 }
 
 // rulingRejection is the rejection input the ruling in hand gives the contract and scenarios steps: what the
@@ -215,13 +276,7 @@ func taskID(s *run.State, slug string) string {
 
 // disputeDecideText is the Decide section of the stop of loop n, whose implementer disputed the binding contract.
 func disputeDecideText(r *run.Run, n schema.Node) string {
-	steps := "the contract step"
-	if b, err := bindingOf(r); err == nil && b != nil {
-		steps = b.node
-	}
-	if sc := scenariosNode(r); sc != "" {
-		steps += " and " + sc
-	}
+	steps := rulingSteps(r)
 	return "The implementer answered that the binding contract is wrong, for the reason above. It may not change the contract, and no check or reviewer judged the attempt.\n\n" +
 		fmt.Sprintf("    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n", r.State.ID, n.ID) +
 		mdsafe.Text("The reason is your ruling. It runs "+steps+" again, each with your ruling and the implementer's words above as its rejection, "+
@@ -240,7 +295,15 @@ func rulingSection(r *run.Run) (string, error) {
 	b.WriteString(mdsafe.Text(fmt.Sprintf("The implementer of task %s (loop %s) answered that the binding contract is wrong, and said:", taskID(s, d.Task), d.Loop)) +
 		"\n\n" + mdsafe.Text(d.Detail) + "\n\n" + mdsafe.Text("A person ruled:") + "\n\n" + d.Ruling + "\n\n" +
 		mdsafe.Text("The contract and the scenarios above are as the steps wrote them again by the ruling; here they are as they were before it. "+
-			"Approving writes the contract above into both leaves and starts the task again from its start. A rejection runs the scenarios again, not the contract.") + "\n")
+			"Approving writes the contract above into both leaves and starts the task again from its start. While the ruling is in hand, a rejection runs "+
+			rulingSteps(r)+" again, with the ruling and your reason.") + "\n")
+	if d.Unready != "" {
+		b.WriteString("\n## The plan does not fit the contract and the scenarios\n\n" + mdsafe.Text("The ruling wrote the contract and the scenarios again, "+
+			"and not the plan, whose tasks name their operations and scenarios. Readiness reads the plan against them and finds:") + "\n\n" +
+			mdsafe.Text(d.Unready) + "\n\n" + mdsafe.Text("Approving is refused while the plan does not fit, in every mode. Reject the gate with a reason, "+
+			"which runs "+rulingSteps(r)+" again to fit the plan:") + "\n\n" +
+			fmt.Sprintf("    ygg reject %s %s --reason \"...\" | --decisions <file>\n", s.ID, r.Nodes()[s.Position].ID))
+	}
 	bnd, err := bindingOf(r)
 	if err != nil {
 		return "", err

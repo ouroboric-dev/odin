@@ -491,8 +491,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `State.Dispute` and moves the walk back. While it is set, the walk (`ruleStep`) runs only the node that writes
   `ygg.contract/v1`, the node that writes `ygg.scenarios/v1`, their `publish` nodes and the `scenarios` gate, all
   found by output and kind, never by id, and passes the others. The gate's page adds what the ruling changed
-  (`rulingSection`): the dispute, the ruling, and the contract and each feature file as they were before it. Once the
-  gate passes, `finishRuling` puts the task's leaf back to where the task started (its work kept on
+  (`rulingSection`): the dispute, the ruling, and the contract and each feature file as they were before it. The plan
+  is not written again, so at that gate readiness reads the kept plan against the new contract and scenarios, as the
+  tasks node does (`rulingReadiness`, `readPlan`). Its problems go on the page in their own section
+  (`Dispute.Unready`); while there are any, the gate stops in every mode, unattended included, and takes no approval.
+  A rejection of the gate while the ruling is in hand runs both steps again, with the ruling, the reason and the
+  problems (`rejectRuling`). Once the gate passes, `finishRuling` puts the task's leaf back to where the task started (its work kept on
   `refs/ygg/<run>/disputed/<task>`), writes the new contract into the API leaf's contract and the web leaf's copy on
   their mains, which the project records (`copyContract`, as `init` does), and starts the task again: it is to do,
   its loops get a new set of attempts (`startOver`, which `ygg retry` uses too) with the ruling as their rejection,

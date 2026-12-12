@@ -241,6 +241,9 @@ type Dispute struct {
 	Detail string               `json:"detail"` // what the implementer said is wrong
 	Ruling string               `json:"ruling"` // the person's ruling, rendered as a rejection
 	Before map[string]OutputRef `json:"before,omitempty"`
+	// Unready is what readiness finds wrong with the kept plan against the contract and scenarios written again, at the
+	// scenarios gate: while it is not empty, the gate stops in every mode and takes no approval.
+	Unready string `json:"unready,omitempty"`
 }
 
 // Pause is why a run waits for the provider (spec §12).

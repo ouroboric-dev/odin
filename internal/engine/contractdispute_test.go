@@ -92,6 +92,7 @@ func disputeRunWith(t *testing.T, mode, config, blocked string) *run.Run {
 	t.Helper()
 	steps := "  api-contract:\n    - result: { status: ok, summary: wrote the contract, output: " + contractAnswer(scenarioContract) + " }\n" +
 		"    - result: { status: ok, summary: wrote the contract again, output: " + contractAnswer(ruledContract) + " }\n" +
+		"    - result: { status: ok, summary: wrote the contract a third time, output: " + contractAnswer(ruledContract) + " }\n" +
 		"  write-scenarios:\n    - result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(versionFeature, galleryFeature) + " }\n" +
 		"    - result: { status: ok, summary: wrote the scenarios again, output: " + scenariosAnswer(ruledVersion, galleryFeature) + " }\n" +
 		"    - result: { status: ok, summary: wrote the scenarios a third time, output: " + scenariosAnswer(ruledVersion, galleryFeature) + " }\n" +
@@ -212,19 +213,22 @@ func TestADisputedContractStopsForARulingThatWritesTheContractAgain(t *testing.T
 			}
 
 			if mode == "key-points" {
-				// The gate's own rejection runs the scenarios again, which keep the ruling; the page still shows the
-				// contract and scenarios from before the ruling.
+				// The gate's own rejection, while a ruling is in hand, runs both steps again, which keep the ruling; the
+				// page still shows the contract and scenarios from before the ruling.
 				if err := Reject(bg, r, "scenarios-gate", Reason("Keep S01 as it is.")); err != nil {
 					t.Fatal(err)
 				}
 				if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped || out.Gate != "scenarios-gate" {
 					t.Fatalf("Advance() = %+v, %v; want a stop at the scenarios gate again\n%s", out, err, ledgerText(t, r))
 				}
-				if r.State.Attempts["api-contract"] != 2 || r.State.Attempts["write-scenarios"] != 3 {
-					t.Errorf("the gate's rejection ran the contract %d times and the scenarios %d; want 2 and 3", r.State.Attempts["api-contract"], r.State.Attempts["write-scenarios"])
+				if r.State.Attempts["api-contract"] != 3 || r.State.Attempts["write-scenarios"] != 3 || r.State.Attempts["plan"] != 1 {
+					t.Errorf("the gate's rejection ran the contract %d times, the scenarios %d and the plan %d; want 3, 3 and 1",
+						r.State.Attempts["api-contract"], r.State.Attempts["write-scenarios"], r.State.Attempts["plan"])
 				}
-				if p := promptOf(t, r, "write-scenarios-3"); !strings.Contains(p, theRuling) || !strings.Contains(p, "Keep S01 as it is.") {
-					t.Errorf("the scenarios sent back at the gate lost the ruling or the gate's reason:\n%s", p)
+				for _, node := range []string{"api-contract-3", "write-scenarios-3"} {
+					if p := promptOf(t, r, node); !strings.Contains(p, theRuling) || !strings.Contains(p, "Keep S01 as it is.") {
+						t.Errorf("%s, sent back at the gate, lost the ruling or the gate's reason:\n%s", node, p)
+					}
 				}
 				if page := readFile(t, filepath.Join(r.Dir, "gates", "scenarios-gate-3.md")); !strings.Contains(page, "```yaml\n"+scenarioContract+"```\n") {
 					t.Errorf("the gate's page lacks the contract from before the ruling:\n%s", page)
@@ -320,6 +324,102 @@ func TestAnUnattendedRunThatStopsAtEscalationsTakesARuling(t *testing.T) {
 		if f.Status != schema.TaskDone {
 			t.Errorf("task %s is %s; want done", f.ID, f.Status)
 		}
+	}
+}
+
+// droppedContract is scenarioContract without getVersion, which task 1 builds: a contract written again by a ruling
+// that no longer fits the plan.
+const droppedContract = `openapi: 3.1.0
+info: { title: Example Studio, version: 1.0.0 }
+paths:
+  /api/healthz:
+    get:
+      operationId: healthCheck
+      responses: { "200": { description: up } }
+`
+
+// healthVersion is versionFeature whose S01 calls healthCheck: scenarios that fit droppedContract.
+var healthVersion = feature("version.feature", strings.Replace(versionFeature.Text, `I call "getVersion"`, `I call "healthCheck"`, 1))
+
+// misfitRun is disputeRun whose steps, written again by the ruling, first drop getVersion from the contract, and then,
+// sent back at the scenarios gate, write it again.
+func misfitRun(t *testing.T, mode, config string) *run.Run {
+	t.Helper()
+	steps := "  api-contract:\n    - result: { status: ok, summary: wrote the contract, output: " + contractAnswer(scenarioContract) + " }\n" +
+		"    - result: { status: ok, summary: dropped getVersion, output: " + contractAnswer(droppedContract) + " }\n" +
+		"    - result: { status: ok, summary: wrote getVersion again, output: " + contractAnswer(ruledContract) + " }\n" +
+		"  write-scenarios:\n    - result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(versionFeature, galleryFeature) + " }\n" +
+		"    - result: { status: ok, summary: S01 calls healthCheck, output: " + scenariosAnswer(healthVersion, galleryFeature) + " }\n" +
+		"    - result: { status: ok, summary: S01 calls getVersion again, output: " + scenariosAnswer(ruledVersion, galleryFeature) + " }\n" +
+		"  p-t001-implement:\n    - result: { status: ok, output: " + blockedAnswer(disputedReason, true) + " }\n" +
+		"    - actions: [ { write: { path: api.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: wrote api.txt, output: '{\"summary\": \"wrote api.txt\"}' }\n" +
+		writeStep("p-t002-implement", "web.txt")
+	return startRealms(t, realmsSetup{mode: mode, roles: config + defaultRoles, nodes: disputeNodes, script: withPlan(disputePlan(), "steps:\n"+steps), realms: disputeRealms(t),
+		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: &sandboxfake.Sandbox{}})
+}
+
+// The plan is not written again by a ruling, so readiness reads the kept plan against the contract and the scenarios
+// written again, at the scenarios gate. While it finds problems, the page shows them in their own section, approval
+// is refused, and the gate stops even where it would pass on its own (unattended with escalation: stop). A rejection
+// runs both steps again; once they fit the plan, the page is clean and the gate passes.
+func TestARulingWhoseContractDoesNotFitThePlanStopsAtTheGate(t *testing.T) {
+	t.Parallel()
+	for name, o := range map[string]struct{ mode, config string }{
+		"key-points":                   {"key-points", ""},
+		"unattended, escalation: stop": {"unattended", escalationStop},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := misfitRun(t, o.mode, o.config)
+			toTaskOne(t, r)
+			if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
+				t.Fatal(err)
+			}
+			out, err := Advance(bg, r)
+			if err != nil || out.Status != run.StatusStopped || out.Gate != "scenarios-gate" {
+				t.Fatalf("Advance() = %+v, %v; want a stop at the scenarios gate, whose plan does not fit\n%s", out, err, ledgerText(t, r))
+			}
+			if text := ledgerText(t, r); lineWith(text, `"ygg.node.id":"scenarios-gate","event":"gate_pending","ygg.attempt":2`) < 0 {
+				t.Errorf("the gate did not stop for a person:\n%s", text)
+			}
+			page := readFile(t, filepath.Join(r.Dir, "gates", "scenarios-gate-2.md"))
+			unfit := strings.Index(page, "## The plan does not fit")
+			if unfit < 0 || !strings.Contains(page[unfit:], "getVersion") || !strings.Contains(page[unfit:], "ygg reject") {
+				t.Fatalf("the gate's page lacks the plan's problems with getVersion, and what to do:\n%s", page)
+			}
+			if err := Approve(bg, r, "scenarios-gate", schema.Decisions{}); err == nil || !strings.Contains(err.Error(), "reject") {
+				t.Fatalf("Approve() = %v; want a refusal that says to reject the gate with a reason", err)
+			}
+			if err := Reject(bg, r, "scenarios-gate", Reason("Task p-T001 builds getVersion: keep it.")); err != nil {
+				t.Fatal(err)
+			}
+			out, err = Advance(bg, r)
+			if o.mode == "key-points" {
+				if err != nil || out.Status != run.StatusStopped || out.Gate != "scenarios-gate" {
+					t.Fatalf("Advance() = %+v, %v; want a stop at the scenarios gate again\n%s", out, err, ledgerText(t, r))
+				}
+				page := readFile(t, filepath.Join(r.Dir, "gates", "scenarios-gate-3.md"))
+				if strings.Contains(page, "## The plan does not fit") || !strings.Contains(page, "## What the ruling changed") {
+					t.Fatalf("the page after the fix still shows problems, or not the change:\n%s", page)
+				}
+				if err := Approve(bg, r, "scenarios-gate", schema.Decisions{}); err != nil {
+					t.Fatal(err)
+				}
+				out, err = Advance(bg, r)
+			}
+			if err != nil || out.Status != run.StatusDone {
+				t.Fatalf("Advance() = %+v, %v; want done\n%s", out, err, ledgerText(t, r))
+			}
+			if r.State.Attempts["api-contract"] != 3 || r.State.Attempts["write-scenarios"] != 3 {
+				t.Errorf("the contract ran %d sessions and the scenarios %d; want 3 each", r.State.Attempts["api-contract"], r.State.Attempts["write-scenarios"])
+			}
+			if p := promptOf(t, r, "api-contract-3"); !strings.Contains(p, theRuling) || !strings.Contains(p, "Task p-T001 builds getVersion: keep it.") {
+				t.Errorf("the contract sent back at the gate lost the ruling or the gate's reason:\n%s", p)
+			}
+			if got := contractAt(t, r, "repos/api", "openapi.yaml"); got != ruledContract {
+				t.Errorf("the API leaf's contract is %q; want the one that fits the plan", got)
+			}
+		})
 	}
 }
 
