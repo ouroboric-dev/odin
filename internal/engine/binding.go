@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
@@ -25,8 +26,8 @@ const (
 	// ContractEnv names to a check in a leaf's sandbox the SHA-256 of the binding contract's bytes, which the API
 	// leaf's contract and the web leaf's copy must have. It comes from the output Odin kept, never from a leaf.
 	ContractEnv = "YGG_CONTRACT_SHA256"
-	// OperationsEnv names to the same check the operationIds built so far, separated by commas: the health route's,
-	// the done tasks' and the current task's, in the contract's order.
+	// OperationsEnv names to the same check the operationIds built so far, separated by commas: every id built, in
+	// the contract's order, the health route's included wherever the contract lists it. The realms read it as a set.
 	OperationsEnv = "YGG_OPERATIONS"
 	// contractDocs is where a publish node puts the binding contract, under its folder.
 	contractDocs = "contract/openapi.yaml"
@@ -61,6 +62,10 @@ func bindingOf(r *run.Run) (*binding, error) {
 	default:
 		return nil, &nodeFailure{fmt.Errorf("the graph has %d nodes that write a binding contract (%s), and a run binds one", len(ids), strings.Join(ids, ", "))}
 	}
+	key := ids[0] + "\x00" + r.State.Outputs[ids[0]].SHA256
+	if b, ok := bindings.Load(key); ok {
+		return b.(*binding), nil
+	}
 	c, err := loadOutput[schema.APIContract](r, ids[0])
 	if err != nil {
 		return nil, &nodeFailure{fmt.Errorf("the run binds the contract that %s writes, and %w", ids[0], err)}
@@ -73,11 +78,19 @@ func bindingOf(r *run.Run) (*binding, error) {
 		return nil, &nodeFailure{fmt.Errorf("the run binds the contract that %s writes, and %w", ids[0], err)}
 	}
 	sum := sha256.Sum256([]byte(c.OpenAPI))
-	return &binding{node: ids[0], text: []byte(c.OpenAPI), sha256: hex.EncodeToString(sum[:]), ops: ops}, nil
+	b := &binding{node: ids[0], text: []byte(c.OpenAPI), sha256: hex.EncodeToString(sum[:]), ops: ops}
+	bindings.Store(key, b)
+	return b, nil
 }
 
+// bindings holds each binding contract bindingOf has read, by the node that wrote it and the SHA-256 of the output the
+// run kept, which loadOutput checks the file against: every check of a run reads the binding, and a contract of up to
+// MaxAPIContractBytes is parsed once, not once a check. A contract written again (a rejection) is another output, of
+// another hash, and read anew. Nothing in a binding changes once it is read.
+var bindings sync.Map
+
 // built is the operations built when task is: the health route's, which the API leaf has from its template, and those
-// of the done tasks and of task ("" for none), in the contract's order.
+// of the done tasks and of task ("" for none). Every id is in the contract's order, the health route's included.
 func (b *binding) built(r *run.Run, task string) ([]string, error) {
 	i := slices.IndexFunc(b.ops, func(o schema.APIOperation) bool { return o.Method == http.MethodGet && o.Path == schema.HealthPath })
 	if i < 0 {

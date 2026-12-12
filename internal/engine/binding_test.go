@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -177,15 +178,20 @@ func TestARunWithAContractStepBindsTheContract(t *testing.T) {
 	}
 
 	t.Run("Odin publishes the contract to docs/contract/openapi.yaml", func(t *testing.T) {
-		if got, err := git.Run(bg, r.Project, "show", "HEAD:docs/contract/openapi.yaml"); err != nil || got+"\n" != bindingContract {
-			t.Errorf("HEAD:docs/contract/openapi.yaml = %q, %v; want the contract", got, err)
+		// Byte for byte, in the working copy and in the commit: a trimmed read would let a changed space through.
+		if got, err := os.ReadFile(filepath.Join(r.Project, "docs", "contract", "openapi.yaml")); err != nil || string(got) != bindingContract {
+			t.Errorf("docs/contract/openapi.yaml = %q, %v; want the contract's bytes", got, err)
+		}
+		if got, err := git.Output(bg, r.Project, "show", "HEAD:docs/contract/openapi.yaml"); err != nil || string(got) != bindingContract {
+			t.Errorf("HEAD:docs/contract/openapi.yaml = %q, %v; want the contract's bytes", got, err)
 		}
 		if prompt := promptOf(t, r, "plan-1"); !strings.Contains(prompt, "## Input: contract") || !strings.Contains(prompt, "operationId: listGalleries") {
 			t.Errorf("the planner was not given the contract:\n%s", prompt)
 		}
 	})
 	t.Run("readiness gets the contract", func(t *testing.T) {
-		if prompt := promptOf(t, r, "plan-2"); !strings.Contains(prompt, "listGalleries") {
+		// The planner's input names listGalleries anyway: the refusal is what readiness alone says.
+		if prompt := promptOf(t, r, "plan-2"); !strings.Contains(prompt, "no task builds the operation listGalleries") {
 			t.Errorf("the plan that builds no listGalleries went back without saying so:\n%s", prompt)
 		}
 	})
@@ -268,5 +274,27 @@ func TestABindingContractWithNoLeafToOwnItFailsTheTasksNode(t *testing.T) {
 	}
 	if strings.Contains(ledgerText(t, r), `"event":"repo_created"`) {
 		t.Error("init ran")
+	}
+}
+
+// The binding is read once for each contract the run kept, not once for each check: the same output gives the same
+// binding, which every check after it reads.
+func TestTheBindingIsReadOnceForEachKeptContract(t *testing.T) {
+	t.Parallel()
+	script := "steps:\n  contract:\n    - result: { status: ok, summary: wrote the contract, output: " + contractAnswer(bindingContract) + " }\n" +
+		"  plan:\n    - result: { status: ok, summary: planned, output: " + boundPlan(false) + " }\n"
+	r, _ := boundRun(t, boundNodes, script, boundRealms(false))
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusFailed {
+		t.Fatalf("Advance() = %+v, %v; want the run past the contract step", out, err)
+	}
+	first, err := bindingOf(r)
+	if err != nil || first == nil {
+		t.Fatalf("bindingOf() = %v, %v", first, err)
+	}
+	if again, err := bindingOf(r); err != nil || again != first {
+		t.Errorf("bindingOf() read the same kept contract again: %p, %v; want %p", again, err, first)
+	}
+	if first.sha256 != fmt.Sprintf("%x", sha256.Sum256([]byte(bindingContract))) || len(first.ops) != 3 {
+		t.Errorf("binding = %+v; want the contract's hash and its three operations", first)
 	}
 }
