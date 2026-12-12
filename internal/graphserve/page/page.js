@@ -5,17 +5,20 @@
 //
 // The areas of the page, by id:
 //
-//   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack; #realm
-//                 is the realm preview; #mode sets light, dark or system
+//   the top bar   #packs-toggle opens and closes the list; #pack-name and #pack-version name the open pack, and
+//                 #verdict-chip says its verdict in two words, out of the run mode (showChip); #realm is the realm
+//                 preview; #mode sets light, dark or system
 //   #realm-help   what the realm preview is for, in a row of its own under the top bar, so that the bar keeps its
 //                 room for the name of the open pack: #realm-line, and #realm-empty when the picker holds no realm.
 //                 It is the picker's description (aria-describedby)
 //   #realm-notice what a picked realm changes, under that row: showNotice(view) fills it, and it is empty with no realm
 //   #run-top      the top line of the open run, in the run mode only: the word of its state in #run-state, which
-//                 leads the line, then #run-line and #run-stage, the sentence of its state in #run-why, the notice of
+//                 leads the line, then #run-line and #run-stage, the outcome of a run that is done in #run-outcome, the
+//                 sentence of its state in #run-why, what changed since the person last looked in #run-since, the notice of
 //                 the lines of its ledger that do not parse in #run-ledger, the error of an answer that failed in
-//                 #run-problem, the band of a run that waits at a gate in #run-waits (#waits-words, #answer-approve,
-//                 #answer-reject), what a screen reader says when the state changes in #run-said, and #run-leave,
+//                 #run-problem, the band of a run that waits at a gate in #run-waits (#waits-words, #gate-read,
+//                 #waits-why, #waits-decides, #answer-approve and #approve-does, #answer-reject and #reject-does), what a
+//                 screen reader says when the state changes in #run-said, and #run-leave,
 //                 which leaves the run mode (see "The run mode" below)
 //   #run-notice   what the page says of the pack the run pinned: changed, or gone or refused, which has no map
 //   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
@@ -86,6 +89,7 @@ var RUN = 'run/';               // state.pack in the run mode is this and the ru
 var MODE_KEY = 'ygg-graph-mode'; // where the mode a person chose is kept
 var LEGEND_KEY = 'ygg-graph-legend'; // where the page keeps that the legend is open (absent when it is closed)
 var FIT_KEY = 'ygg-graph-fit'; // where the page keeps that Fit is on (absent when it is off)
+var SEEN_KEY = 'ygg-graph-seen:'; // and the run's id: when the person last looked at that run, and its state then
 var NO_STORE = { cache: 'no-store' };
 
 // ---- Small tools
@@ -433,7 +437,9 @@ var PROJECT_MAY_REFUSE = 'A project may still refuse this graph. A run also chec
   'local model and the agent of each role.';
 
 // said is one thing the verdict says: a sign, a name and a word, and under one that is not ok the words that say
-// why, unchanged. The sign and the word say the same, so the sign is not read out.
+// why, as YggPick.refusal reads them: the paths of the pack written from its folder, a node of the pack as a button
+// that picks it, and under them how to fix it when the page knows. The sign and the word say the same, so the sign is
+// not read out.
 function said(name, ok, word, why) {
   var box = make('div', 'part');
   var head = make('p', 'part-line');
@@ -442,8 +448,45 @@ function said(name, ok, word, why) {
   box.dataset.state = ok ? 'ok' : 'refused';
   head.append(sign, make('span', 'part-name', name), make('span', 'state', word));
   box.append(head);
-  if (!ok) box.append(make('p', 'refusal', why));
+  if (ok) return box;
+  var view = state.view, read = YggPick.refusal(why, view ? view.pack.dir : '', Array.from(state.index.keys()));
+  var words = make('p', 'refusal');
+  read.parts.forEach(function (p) {
+    if (!p.node) {
+      words.append(p.text);
+      return;
+    }
+    var button = make('button', 'value', p.node);
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Pick the node ' + p.node + ' on the map');
+    button.addEventListener('click', function () { pickFrom(p.node); });
+    words.append(button);
+  });
+  box.append(words);
+  if (read.fix) box.append(make('p', 'fix', 'To fix it: ' + read.fix));
   return box;
+}
+
+// showChip writes the verdict of the open pack in the bar, next to its name, in two words and a sign: accepted, or
+// which part refused. It goes to the verdict. A run's pack has none: the run checked it when it started.
+function showChip(verdict) {
+  var chip = byId('verdict-chip');
+  chip.hidden = !verdict || !!state.run;
+  if (chip.hidden) return;
+  var ok = verdict.contract.ok && !!verdict.machine && verdict.machine.ok;
+  var words = ok ? 'Accepted' : !verdict.contract.ok ? 'Refused by the contract' : 'Refused on this machine';
+  chip.dataset.state = ok ? 'ok' : 'refused';
+  byId('chip-sign').textContent = ok ? '✓' : '✗';
+  byId('chip-words').textContent = words;
+  chip.setAttribute('aria-label', 'Verdict: ' + words.toLowerCase() + '. Go to the verdict');
+}
+
+// goToVerdict is #verdict-chip: the verdict takes the focus, and comes into view.
+function goToVerdict() {
+  var area = byId('verdict');
+  if (!area.firstChild) return;
+  area.focus({ preventScroll: true });
+  area.scrollIntoView({ block: 'nearest' });
 }
 
 // part is one part of the verdict: accepted, or refused with the text of the check that refused.
@@ -456,6 +499,7 @@ function part(name, result) {
 // scrolled with the keys; empty, it is no stop of the Tab key.
 function say(parts) {
   var area = byId('verdict');
+  if (parts.length === 0) showChip(null);
   area.replaceChildren.apply(area, parts);
   if (parts.length > 0) area.tabIndex = 0;
   else area.removeAttribute('tabindex');
@@ -473,6 +517,7 @@ function showVerdict(verdict) {
       : make('p', 'skipped', state.run ? RUN_MACHINE : 'This machine: not checked, because the contract refuses the graph.'),
     make('p', 'aside', PROJECT_MAY_REFUSE)
   ]);
+  showChip(verdict);
 }
 
 // ---- The map (spec §3.6, design §5.2). page.css says, at the top of the map's part, what each kind looks like.
@@ -952,6 +997,8 @@ function fitMark(slot, mark) {
 function writeMark(slot, mark, measured) {
   var s = mark && mark.state ? mark.state : 'none', text = YggWatch.markText(mark, 0);
   slot.group.setAttribute('class', 'run-mark state-' + s);
+  // A gate a person decided, or that the run skipped, is drawn as an outline: orange is where a person decides now.
+  if (slot.button && slot.button.classList.contains('gate')) slot.button.classList.toggle('decided', s === 'done' || s === 'skipped');
   slot.glyph.setAttribute('d', GLYPHS[s] || '');
   slot.line.text = text;
   if (slot.button) {
@@ -996,6 +1043,18 @@ function pickTask(slug) {
   state.run.task = slug;
   showMarks(Date.now(), true);
   showTables(Date.now());
+  if (slug) showTask(slug);
+}
+
+// showTask shows on the map the task a person picked in the tasks table: it picks the node of the body its step is
+// at, else the first node of its body, which opens the stage or the frame that holds the body (pick), so the states
+// of the task are seen. The focus stays on the table.
+function showTask(slug) {
+  var task = (state.run.view.tasks || []).find(function (t) { return t.slug === slug; });
+  if (!task) return;
+  var ids = [task.step].concat(task.nodes.map(function (n) { return n.id; })).filter(Boolean);
+  var id = ids.find(function (x) { return state.index.has(x); });
+  if (id) pick(id);
 }
 
 // ---- The legend's samples
@@ -2041,7 +2100,8 @@ function followHash() {
 function openRun(id) {
   var from = state.run ? state.run.from : state.pack;
   endRun();
-  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, packState: '', gate: null, picked: null, from: from, task: '' };
+  state.run = { id: id, view: null, plan: null, pace: FIRST_PACE, timer: 0, error: '', mapAsked: false, packState: '', gate: null, picked: null,
+    asking: false, moved: 0, updated: 0, since: lastSeen(id), from: from, task: '' };
   state.pack = RUN + id;
   state.turn++; // a view of a pack still asked for is dropped
   forgetPrompt();
@@ -2049,13 +2109,17 @@ function openRun(id) {
   markRun();
   showRunMode(true);
   forgetTables();
+  // File opens on the run's text, and the panel starts closed (The Overview First Rule): the band says why the run
+  // stopped, and #gate-read opens the gate's file.
   chooseText('run-text');
-  showPanel(byId('file'), byId('file-toggle'), true); // the gate that waits for a person, and what runs now
+  showPanel(byId('file'), byId('file-toggle'), false);
   if (hashRun() !== id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
   byId('run-state').textContent = '';
   byId('run-line').replaceChildren(make('span', 'run-id', 'Run ' + id));
   byId('run-stage').replaceChildren();
   byId('run-waits').hidden = true;
+  byId('run-outcome').hidden = true;
+  note(byId('run-since'), '');
   byId('run-said').textContent = '';
   writeTitle('Run ' + id + ' · ' + PAGE_TITLE); // no state yet: the first view gives it (showTop)
   note(byId('run-why'), '');
@@ -2073,6 +2137,7 @@ function openRun(id) {
 // endRun stops the asking of the open run, and forgets it.
 function endRun() {
   if (!state.run) return;
+  keepSeen();
   clearTimeout(state.run.timer);
   state.run = null;
 }
@@ -2105,19 +2170,24 @@ function leaveRun() {
 }
 
 // refresh asks for the view of the open run, shows it, and asks again after the pace the view gives. It is the one
-// function that asks for a run's view (askRun), and only openRun calls it: the timer calls it again. An answer that
+// function that asks for a run's view (askRun), and only openRun and askNow call it: the timer calls it again. An answer that
 // fails keeps the last view and the pace. The next request is set before the answer is drawn, and a fault in the
 // drawing is shown, as showAnswer shows one: the asking goes on. With Fit on, a top line or a notice that changed
 // height fits the map again (fitAgain), as a panel that opens does.
 async function refresh() {
   var run = state.run;
   if (!run) return;
+  run.asking = true;
   var got = await askRun(run.id);
   if (state.run !== run) return; // the run was left, or another opened, meanwhile
+  run.asking = false;
   if (got.status === 200) {
+    if (YggWatch.changed(run.view, got.doc)) run.moved = Date.now();
     run.view = got.doc;
-    run.pace = YggWatch.every(got.doc);
+    run.pace = YggWatch.every(got.doc, run.moved, Date.now());
+    run.updated = Date.now();
   }
+  if (!run.since && run.view) run.since = { ms: Date.now(), state: run.view.run.state, away: false }; // the run was opened now
   run.error = got.status === 200 ? '' : got.error;
   if (run.pace > 0) run.timer = setTimeout(refresh, run.pace); // first: a fault in the drawing stops no asking
   var room = roomOfTop();
@@ -2127,6 +2197,68 @@ async function refresh() {
     note(byId('run-problem'), NOT_EXPECTED + e);
   }
   if (roomOfTop() !== room) fitAgain(); // the top line or the notice changed height, and so did the map's area
+}
+
+// ---- Coming back (DESIGN.md, The run's top lines)
+//
+// A person who answers a gate does so in a terminal, and comes back to the page. The page asks for the run at once
+// when they do, so it never shows a gate they answered: when the page is shown again (visibilitychange), and when its
+// window takes the focus. askNow asks only when no answer is on its way and the run is not done, and it sets no pace
+// of its own: it stops the timer and calls refresh, which sets the next one. A press on a command of the band, which
+// is how a person copies it, counts as a move of the run (run.moved), so the page asks every 3 s for a minute while
+// the answer comes (YggWatch.every).
+//
+// When they last looked: keepSeen keeps, for the open run, the time the page was hidden or left and the run's state
+// then (SEEN_KEY), and lastSeen reads it back when they come back or open the run again. #run-since says what changed
+// since (YggWatch.since), or since the run was opened when the page keeps no time for it.
+
+function askNow() {
+  var run = state.run;
+  if (!run || run.asking || run.pace === 0) return;
+  clearTimeout(run.timer);
+  refresh();
+}
+
+// comeBack is the page shown again: the time it was hidden is when the person last looked.
+function comeBack() {
+  if (!state.run) return;
+  state.run.since = lastSeen(state.run.id) || state.run.since;
+  askNow();
+}
+
+// keepSeen keeps that the person looks away from the open run now, with its state.
+function keepSeen() {
+  var run = state.run;
+  if (!run || !run.view) return;
+  try {
+    localStorage.setItem(SEEN_KEY + run.id, JSON.stringify({ ms: Date.now(), state: run.view.run.state }));
+  } catch (e) { /* a browser that keeps nothing still shows what changed since the run was opened */ }
+}
+
+// lastSeen is when the person last looked at the run id, { ms, state, away: true }, or null.
+function lastSeen(id) {
+  try {
+    var kept = JSON.parse(localStorage.getItem(SEEN_KEY + id) || 'null');
+    return kept && kept.ms > 0 ? { ms: kept.ms, state: String(kept.state || ''), away: true } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// copied is a press on a command of the band: an answer is coming.
+function copied() {
+  if (!state.run) return;
+  state.run.moved = Date.now();
+  askNow();
+}
+
+// openGateFile is #gate-read: the side panel opens on the run's text, at the gate's file, which takes the focus.
+function openGateFile() {
+  chooseText('run-text');
+  showPanel(byId('file'), byId('file-toggle'), true);
+  var lines = byId('waiting').querySelector('.lines');
+  byId('waiting').scrollIntoView({ block: 'start' });
+  if (lines) lines.focus({ preventScroll: true });
 }
 
 // roomOfTop is the height of the run's top line and the notice of its pack. When it changes, the map's area does.
@@ -2294,10 +2426,15 @@ function showTop(now) {
   if (!run || !run.view) return;
   var top = YggWatch.top(run.view, run.plan, now);
   writeOnce(byId('run-state'), top.now);
-  showLine(byId('run-line'), [topPart('run-id', top.run), topPart('', top.graph), topPart('', top.time), topPart('', top.spend), topPart('', top.last)]);
+  showLine(byId('run-line'), [topPart('run-id', top.run), topPart('', top.graph), topPart('', top.time), topPart('', top.spend),
+    topPart(top.stale ? 'stale' : '', top.last)]);
   byId('run-line').prepend(' · ');
-  showLine(byId('run-stage'), [topPart('', top.stage), topPart('', top.tasks), topPart('caption', top.asks)]);
+  showLine(byId('run-stage'), [topPart('', top.stage), topPart('', top.tasks), topPart('caption', run.updated ? YggWatch.updated(run.updated, now) : '')]);
+  byId('run-outcome').hidden = !top.outcome;
+  writeOnce(byId('outcome-words'), top.outcome);
   note(byId('run-why'), top.waits ? top.besides : top.why);
+  var since = YggWatch.since(run.view, run.since, now);
+  if (byId('run-since').textContent !== since) note(byId('run-since'), since);
   showWaits(top);
   writeTitle(top.title);
   writeOnce(byId('run-said'), top.said);
@@ -2317,10 +2454,22 @@ function writeTitle(text) {
 // page, and the commands that answer it, ygg approve and ygg reject, as YggWatch.top gives them. The band is hidden
 // when the run waits at no gate.
 function showWaits(top) {
+  var gate = YggWatch.gate(state.run.view);
   byId('run-waits').hidden = !top.waits;
   writeOnce(byId('waits-words'), top.waits);
+  writeBand(byId('waits-why'), gate.why ? 'Why: ' + gate.why + '.' : '');
+  writeBand(byId('waits-decides'), gate.decides.length > 0 ? 'It decides on: ' + gate.decides.join('; ') + (gate.more > 0 ? '; and ' + gate.more + ' more' : '') + '.' : '');
   writeOnce(byId('answer-approve'), top.answers[0] || '');
+  writeOnce(byId('approve-does'), top.answers.length > 0 ? 'lets the run go on.' : '');
   writeOnce(byId('answer-reject'), top.answers[1] || '');
+  writeOnce(byId('reject-does'), gate.rejects ? 'runs ' + gate.rejects + ' again, with your reason.' : top.answers.length > 0 ? 'stops it here, with your reason.' : '');
+  byId('gate-read').hidden = !gate.file;
+}
+
+// writeBand writes a line of the band, and hides it with no words.
+function writeBand(place, text) {
+  writeOnce(place, text);
+  place.hidden = !text;
 }
 
 // tick shows the top line, the marks on the map and the tables again, once a second, from the page's clock: a time
@@ -2436,11 +2585,43 @@ function showTables(now) {
   var tasks = runRows('tasks', now, '');
   byId('run-tasks').hidden = tasks.length === 0;
   fillTable(byId('run-tasks'), 'Tasks', tasks, '', true);
+  markWaiting(byId('run-tasks'), YggWatch.waitingTask(run.view));
+  var gates = runRows('gates', now, '');
+  byId('run-answers').hidden = gates.length === 0;
+  fillTable(byId('run-answers'), 'Gates', gates, '', false);
   showItems(now);
   var unplaced = runRows('unplaced', now, '');
   byId('unplaced').hidden = unplaced.length === 0;
   fillTable(byId('unplaced'), 'Names the map has no place for, with their lines of the ledger', unplaced, '', false);
   showPicked(now);
+}
+
+// markWaiting gives the status of the task whose gate the run waits at (slug) the waiting badge of the map, the
+// One Lever's orange, and takes it from any other row. Its words, "waiting for you", come with the rows.
+function markWaiting(place, slug) {
+  var body = place.querySelector('tbody');
+  if (!body) return;
+  Array.from(body.rows).forEach(function (line) {
+    var button = line.cells[0] && line.cells[0].firstElementChild, cell = line.cells[2];
+    if (!button || !cell) return;
+    var waits = slug !== '' && button.dataset.task === slug, badge = cell.querySelector('svg');
+    cell.classList.toggle('waits', waits);
+    if (waits && !badge) cell.prepend(waitingBadge());
+    if (!waits && badge) badge.remove();
+  });
+}
+
+// waitingBadge is the glyph of a waiting mark, as the map draws it, for a line of text.
+function waitingBadge() {
+  var svg = mapStart().cloneNode(false);
+  svg.setAttribute('class', 'run-mark state-waiting cell-badge');
+  svg.setAttribute('viewBox', '0 0 ' + GLYPH + ' ' + GLYPH);
+  svg.setAttribute('width', GLYPH);
+  svg.setAttribute('height', GLYPH);
+  svg.setAttribute('aria-hidden', 'true');
+  var shapes = glyphOf(svg, 0, 0, 1);
+  shapes.glyph.setAttribute('d', GLYPHS.waiting);
+  return svg;
 }
 
 // showItems writes a table of the items of each fanout of the run into #run-items, in the order of the view's nodes.
@@ -2466,11 +2647,11 @@ function showPicked(now) {
 // only when the gate or its text changed, so a person who reads them keeps their place. With no gate that waits, the
 // run's text says so.
 function showGate(waiting) {
-  var run = state.run, said = waiting ? [waiting.node, waiting.task || '', waiting.file, waiting.text || '', waiting.error || ''].join('\n') : '';
+  var run = state.run, said = (run.view ? run.view.run.state : '') + '\n' + (waiting ? [waiting.node, waiting.task || '', waiting.file, waiting.text || '', waiting.error || ''].join('\n') : '');
   if (run.gate === said) return;
   run.gate = said;
   byId('waiting').hidden = !waiting;
-  note(byId('not-waiting'), waiting ? '' : 'The run waits at no gate.');
+  note(byId('not-waiting'), waiting ? '' : run.view && run.view.run.state === 'done' ? 'Done. Nothing waits for you.' : 'Nothing waits for you.');
   if (!waiting) return;
   byId('gate-where').textContent = 'It waits for a person at ' + waiting.node + (waiting.task ? ', in the task ' + waiting.task : '') + '.';
   byId('gate-file').textContent = waiting.file;
@@ -2484,6 +2665,8 @@ function showGate(waiting) {
 function forgetTables() {
   byId('run-sessions').replaceChildren();
   byId('run-tasks').replaceChildren();
+  byId('run-answers').replaceChildren();
+  byId('run-answers').hidden = true;
   byId('run-items').replaceChildren();
   byId('unplaced').replaceChildren();
   byId('unplaced').hidden = true;
@@ -2553,6 +2736,19 @@ function listen() {
     showLevel(word === 'overview');
   });
   byId('run-leave').addEventListener('click', leaveRun);
+  byId('gate-read').addEventListener('click', openGateFile);
+  byId('verdict-chip').addEventListener('click', goToVerdict);
+  byId('run-waits').querySelectorAll('.answer').forEach(function (code) {
+    code.addEventListener('click', copied);
+    code.addEventListener('copy', copied);
+  });
+  // The person comes back from the terminal: the page asks for the run at once (see "Coming back").
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') keepSeen();
+    else comeBack();
+  });
+  window.addEventListener('focus', askNow);
+  window.addEventListener('pagehide', keepSeen);
   byId('go-place').addEventListener('click', goToPlace);
   drawEdges();
   document.querySelectorAll('.edge').forEach(function (cue) {

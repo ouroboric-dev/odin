@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -67,7 +68,7 @@ func writeWatched(t *testing.T, dir, name string, v *schema.RunView) {
 
 // topLine is what YggWatch.top gives, as the test reads it.
 type topLine struct {
-	Run, Graph, State, Why, Time, Spend, Last, Stage, Tasks, Asks string
+	Run, Graph, State, Why, Time, Spend, Last, Stage, Tasks, Outcome string
 	MS                                                            struct {
 		Stage     *int64 `json:"stage"`
 		StageWait int64  `json:"stageWait"`
@@ -163,16 +164,17 @@ func TestWatchTopAndEvery(t *testing.T) {
 	type words struct{ exact, prefix map[string]string }
 	for name, w := range map[string]words{
 		"Gate": {map[string]string{"Graph": "toy 0.3.0", "State": "waiting for a person", "Why": "It waits at design-gate.", "Spend": "0.00 USD",
-			"Last": "last event 1m ago", "Tasks": "", "Asks": "Asks again every 15 s."},
+			"Last": "last event 1m ago", "Tasks": ""},
 			map[string]string{"Run": "Run 2", "Time": "1m (1m waiting for a person)"}},
-		"Done": {map[string]string{"State": "done", "Stage": "", "Tasks": "", "Asks": "The run has ended: the page asks no more."}, nil},
+		"Done": {map[string]string{"State": "done", "Stage": "", "Tasks": ""}, map[string]string{"Outcome": "Finished at "}},
 		"Loop": {map[string]string{"Graph": "toy-loop 0.1.0", "State": "waiting for a person", "Why": "It waits at feature-gate."},
 			nil},
-		"Tasks": {map[string]string{"State": "waiting for a person", "Tasks": "Tasks: 1 done · 1 running · 0 blocked · 2 to do (of 4)"},
+		// The task whose gate the run waits at waits for the person, and does not run (critique F3).
+		"Tasks": {map[string]string{"State": "waiting for a person", "Tasks": "Tasks: 1 done · 1 waiting for you · 0 running · 0 blocked · 2 to do (of 4)"},
 			nil},
 		"Fanout":  {map[string]string{"Why": "It waits at ui-gate."}, map[string]string{"Stage": "Stage: ui, for "}},
-		"Resumed": {map[string]string{"State": "done", "Asks": "The run has ended: the page asks no more."}, nil},
-		"Cut":     {map[string]string{"State": "interrupted", "Asks": "Asks again every 15 s."}, nil},
+		"Resumed": {map[string]string{"State": "done"}, map[string]string{"Outcome": "Finished at "}},
+		"Cut":     {map[string]string{"State": "interrupted", "Outcome": ""}, nil},
 	} {
 		top, ok := tops[name]
 		if !ok {
@@ -180,7 +182,7 @@ func TestWatchTopAndEvery(t *testing.T) {
 			continue
 		}
 		fields := map[string]string{"Run": top.Run, "Graph": top.Graph, "State": top.State, "Why": top.Why, "Time": top.Time, "Spend": top.Spend,
-			"Last": top.Last, "Stage": top.Stage, "Tasks": top.Tasks, "Asks": top.Asks}
+			"Last": top.Last, "Stage": top.Stage, "Tasks": top.Tasks, "Outcome": top.Outcome}
 		for field, text := range w.exact {
 			if fields[field] != text {
 				t.Errorf("%s: top's %s is %q, want %q", name, field, fields[field], text)
@@ -226,6 +228,54 @@ func TestWatchTopAndEvery(t *testing.T) {
 		if top.MS.Stage == nil || *top.MS.Stage != ms || top.MS.StageWait != wait {
 			t.Errorf("%s: top's stage is %v ms with a wait of %d ms, want %d ms and %d ms", name, top.MS.Stage, top.MS.StageWait, ms, wait)
 		}
+	}
+}
+
+// The band of a run that waits at a gate says why the run stopped, what the gate decides on and what a rejection runs
+// again, read from the gate's file (DESIGN.md, The waiting band); and the page says what changed since the person
+// last looked (critique F2, F5). testdata/watch/run.js reads each fixture run's gate file again and checks
+// YggWatch.gate and YggWatch.since against it; here the words of the toy's design gate are held, as odin's engine
+// writes them (internal/engine/gates.go): a change of the engine's words that the page no longer reads fails here.
+func TestWatchReadsTheGate(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, watch := pageScript(t, "layout.js"), pageScript(t, "watch.js")
+	checked(t, node, "testdata/watch/run.js", layout, watch, watchRuns(t), "gate")
+
+	dir := t.TempDir()
+	v, err := runview.Build(fixture(t, "Gate").Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Waiting == nil || v.Waiting.Text == "" {
+		t.Fatal("the run Gate waits at no gate whose file the view holds")
+	}
+	writeWatched(t, dir, "Gate", v)
+	script := `const fs = require("fs"), vm = require("vm");
+const [layout, watch, view] = process.argv.slice(1);
+vm.runInThisContext(fs.readFileSync(layout, "utf8"));
+vm.runInThisContext(fs.readFileSync(watch, "utf8"));
+console.log(JSON.stringify(YggWatch.gate(JSON.parse(fs.readFileSync(view, "utf8")))));`
+	out, err := exec.Command(node, "-e", script, layout, watch, filepath.Join(dir, "Gate.run.json")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	var got struct {
+		Why     string   `json:"why"`
+		Decides []string `json:"decides"`
+		Rejects string   `json:"rejects"`
+		File    string   `json:"file"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got.Why != "the run is in step-by-step mode, which stops at the design gate for a person" {
+		t.Errorf("why is %q", got.Why)
+	}
+	if len(got.Decides) != 1 || !strings.HasPrefix(got.Decides[0], "design (agent, attempt 1): ") {
+		t.Errorf("decides is %q, want what design did", got.Decides)
+	}
+	if got.Rejects != "design" || got.File != v.Waiting.File {
+		t.Errorf("rejects is %q and file %q, want design and %q", got.Rejects, got.File, v.Waiting.File)
 	}
 }
 
@@ -387,14 +437,23 @@ function openPack(name) {
   quitRun();
   state.pack = name;
 }
+function askNow() {
+  var run = state.run;
+  if (!run || run.asking || run.pace === 0) return;
+  clearTimeout(run.timer);
+  refresh();
+}
 async function refresh() {
   var run = state.run;
   if (!run) return;
+  run.asking = true;
   var got = await askRun(run.id);
   if (state.run !== run) return; // the run was left
+  run.asking = false;
   if (got.status === 200) {
+    if (YggWatch.changed(run.view, got.doc)) run.moved = Date.now();
     run.view = got.doc;
-    run.pace = YggWatch.every(got.doc);
+    run.pace = YggWatch.every(got.doc, run.moved, Date.now());
   }
   run.error = got.status === 200 ? '' : got.error;
   if (run.pace > 0) run.timer = setTimeout(refresh, run.pace);
@@ -426,7 +485,10 @@ async function refresh() {
 			`askRun( is in "poll()"`},
 		"refuses an asking at a pace of its own": {"function endRun() {", "function watchRun() {\n  setInterval(refresh, 3000);\n}\nfunction endRun() {",
 			"setInterval(refresh asks at a pace of its own"},
-		"refuses a pace not taken from the view":     {"run.pace = YggWatch.every(got.doc);", "run.pace = 3000;", "does not hold run.pace = YggWatch.every(got.doc);"},
+		"refuses a pace not taken from the view":     {"run.pace = YggWatch.every(got.doc, run.moved, Date.now());", "run.pace = 3000;", "does not hold run.pace = YggWatch.every(got.doc, run.moved, Date.now());"},
+		"refuses an asking at once over an answer on its way": {"  if (!run || run.asking || run.pace === 0) return;\n", "  if (!run) return;\n",
+			"askNow() does not hold if (!run || run.asking || run.pace === 0) return;"},
+		"refuses an asking at once that keeps the timer": {"  clearTimeout(run.timer);\n  refresh();", "  refresh();", "askNow() does not hold clearTimeout(run.timer);"},
 		"refuses a first answer that fails for good": {"pace: FIRST_PACE", "pace: 0", "openRun(id) does not hold pace: FIRST_PACE"},
 		"refuses a run left with its timer":          {"  clearTimeout(state.run.timer);\n", "", "endRun() does not hold clearTimeout(state.run.timer);"},
 	} {
@@ -660,7 +722,7 @@ func TestRowsOfEachFixtureRun(t *testing.T) {
 			t.Errorf("the row %d of the tasks is %v, want the task %s, %q", i, row, k.Slug, k.Title)
 		}
 		switch status {
-		case "running":
+		case "waiting for you": // the task that is doing waits at its gate (critique F3)
 			if value(t, row, "Step") != "feature-gate" || value(t, row, "Attempt") != "1 of 2" || value(t, row, "Time") != spanWords(k.Time.MS+now-k.Time.Since.UnixMilli()) {
 				t.Errorf("the task that is doing is %v, want at feature-gate, in attempt 1 of 2, with its time", row)
 			}
@@ -674,8 +736,8 @@ func TestRowsOfEachFixtureRun(t *testing.T) {
 			}
 		}
 	}
-	if statuses["done"] != 1 || statuses["running"] != 1 || statuses["to do"] != len(tv.Tasks)-2 {
-		t.Errorf("the tasks' statuses are %v, want 1 done, 1 running, the rest to do", statuses)
+	if statuses["done"] != 1 || statuses["waiting for you"] != 1 || statuses["to do"] != len(tv.Tasks)-2 {
+		t.Errorf("the tasks' statuses are %v, want 1 done, 1 waiting for you, the rest to do", statuses)
 	}
 
 	// Fanout: three items, each done in attempt 1, with its time and its note.

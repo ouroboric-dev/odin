@@ -3,7 +3,9 @@
 // from what it gives, and holds no rule of a run. It is loaded after layout.js, whose stages it reads.
 //
 //   YggWatch.total(time, now)         ->  the milliseconds of a time of the view at now
-//   YggWatch.every(view)              ->  the milliseconds to the next request, or 0 to stop asking
+//   YggWatch.every(view, moved, now)  ->  the milliseconds to the next request, or 0 to stop asking
+//   YggWatch.changed(before, after)   ->  whether the run moved between two views: a new line, or a new state
+//   YggWatch.updated(ms, now)         ->  "Updated 12:04:31": when the view on screen came
 //   YggWatch.top(view, layout, now)   ->  the top line, as below
 //   YggWatch.marks(view, layout, task, now, open)  ->  a Map from the id of each box and stage of layout to its mark
 //   YggWatch.span(ms)                 ->  a time in the page's words: 12 s, 9m, 1h 52m, 2d 3h
@@ -15,6 +17,9 @@
 //   YggWatch.noRuns(view, id, task)   ->  what the table of the runs of the node id says when it has no row
 //   YggWatch.ledgerWords(view)        ->  the notice of the lines of the ledger that do not parse, or nothing
 //   YggWatch.place(view)              ->  where the run is on the map: { ids, go }, as below
+//   YggWatch.waitingTask(view)        ->  the slug of the task whose gate the run waits at, or "" for none
+//   YggWatch.gate(view)               ->  what the band says of the gate the run waits at, read from its file, as below
+//   YggWatch.since(view, mark, now)   ->  what changed since the person last looked, as below
 //
 // now is the page's clock, in milliseconds (Date.now()). layout is what YggLayout.layout gives for the map of the
 // pack the run pinned, or null when the pack gives no map: for top, with nothing closed; for marks, as the map is
@@ -32,7 +37,10 @@
 //
 // The page asks again every 3 s while the run's state is running, every 15 s while it is stopped (at a gate, for a
 // person), paused, interrupted, unknown or failed, and stops asking when it is done. ygg resume restarts a failed run,
-// so the page asks on, as for a run that waits (ruling 14).
+// so the page asks on, as for a run that waits (ruling 14). For a minute after the run moved (moved, the page's clock
+// when an answer brought a new line or a new state, or when the person copied a command of the band), it asks every
+// 3 s in any state but done: an answer at a gate shows within seconds, not at the next 15. changed says whether the
+// run moved between the view before and the one after: never for a first view.
 //
 // The top line
 //
@@ -45,7 +53,7 @@
 //   time    the run's time, and in brackets the time waiting for a person and the time stopped, each when it is a
 //           second or more
 //   spend   the cost so far in USD, from run.json; "about" when it is estimated
-//   last    the time since the run's last line, or "no event yet" with none
+//   last    the time since the run's last line, "last event 2m ago", or "no event yet" with none; see stale
 //   stage   "Stage: <name>, for <time>" for the stage of the layout that holds current.top, with in brackets the
 //           part that was a wait for a person; when no stage holds it, current.top is named as its own stage,
 //           "Stage: <id>, for <time>"; "" with no current.
@@ -54,8 +62,13 @@
 //           results approved, rejected and waiting), and for a foreach among them, of the runs of every task's copies
 //           of its body: a wait at a gate in the body of tasks counts for "Stage: tasks", the one under way (ruling
 //           10) as the ones decided, so the wait never goes back when a person decides
-//   tasks   "Tasks: 5 done · 1 running · 0 blocked · 5 to do (of 11)", or "" for a run with no task
-//   asks    what the asking does: "Asks again every 3 s.", or that the run is done and the page asks no more
+//   tasks   "Tasks: 5 done · 1 running · 0 blocked · 5 to do (of 11)", or "" for a run with no task. The task whose
+//           gate the run waits at is counted as waiting for you, not as running, such as
+//           "Tasks: 1 done · 1 waiting for you · 0 running · 0 blocked · 2 to do (of 4)".
+//   stale   true while the run's state is running and its last line is 10 minutes old or more, when last says
+//           "no new event for 2h 10m" and the page says it louder: a running run whose process may be stuck
+//   outcome for a run that is done, as in "Finished at 12:04:31. 6 gates approved, 1 sent back. 2 of 2 tasks done." (else
+//           an empty text)
 //   now     the state as the tab and the top line lead with it (DESIGN.md, The tab): Running, Waiting for you
 //           (stopped at a gate), Paused, Interrupted, Unknown, Failed, Done
 //   title   the tab's title, which starts with now, as a browser cuts a title from its end, such as "Waiting for
@@ -131,7 +144,8 @@
 // the view as it is: rows never escapes, cuts or changes it, and the page writes it as text (spec §3.10). what is:
 //
 //   tasks     each task of the view, in its order: Task, its slug (the first value, which the page's button of the row
-//             picks); Title; Status (to do, running, done, blocked); Step, the body node of the step at position when
+//             picks); Title; Status (to do, running, done, blocked, and "waiting for you" for the task whose gate the
+//             run waits at: waitingTask); Step, the body node of the step at position when
 //             it is the task's, or ""; Attempt, of the task's loop, "1 of 2": the loop at its step, else its last loop
 //             with an attempt, else ""; Time, once it started; Note, why it is blocked
 //   items     the items of the fanout id: Item; State, the word of its state; Attempt; Time, once it ran; Note, the
@@ -143,6 +157,10 @@
 //   sessions  what runs now: Task or item; Node, its box; Role; Attempt, "a of l" of its loop's attempt under a loop,
 //             else its own; Attempt's time, from the start of the loop's attempt, else of the session, to now; Task's
 //             time, the time of its task, or "" with no task
+//   gates     each answer a person gave or owes at a gate, the gates of the tasks too, in the order they came: Gate,
+//             the node; Task, its slug or ""; Answer (approved, sent back, waiting for you); When, the clock time it
+//             was given, or for a gate that waits the time it began to; Note, the reason or the note given with it.
+//             A loop that gave up and waits for a person is such a gate. A gate that passed by itself is none
 //   unplaced  the names with no place: Name; Lines, how many; The lines, one line of text for each of the first ones,
 //             "#12 node_started at 12:04:31", and "…and N more" for the rest
 //
@@ -154,11 +172,42 @@
 //
 // ledgerWords says, while lines of the ledger do not parse (ledger.unreadable), how many and where the first is, and
 // that the view leaves them out and that ygg metrics verifies the ledger (spec §3.7); "" while every line parses.
+// The gate (DESIGN.md, The waiting band)
+//
+// gate reads the file of the gate the run waits at (waiting.text, which odin's engine writes: internal/engine/gates.go
+// and escalation.go) for the band, so the person reads why the run stopped and what each answer does without opening
+// it. It gives { why, decides, more, rejects, file }, with "" and [] where the file does not say, or for a run that
+// waits at no gate:
+//
+//   why      the file's own reasons, joined with "; ": its "- Why:" lines (a contract's evidence) and its "- Reason:" line
+//            (an escalation's); with none, from its "- Mode:" and the gate's kind in its title, "the run is in
+//            step-by-step mode, which stops at the design gate for a person".
+//   decides  what the gate decides on: the first 3 items of "## What happened" (design (agent, attempt 1): wrote
+//            design.md), or of an escalation its first line
+//   more     how many items of it are left out
+//   rejects  the node a rejection runs again ("A rejection re-runs <node> with the reason."), or "" for none
+//   file     the path of the gate's file, from the run's folder
+//
+// The words are the file's, cut at 200 letters each; the page writes them as text.
+//
+// Since you last looked
+//
+// since says, for a person who comes back to a run, what changed after mark: { ms, state, away }, the page's clock
+// when they last looked (away: they left the page and came back) or when they opened the run (away false), and the
+// run's state then. It gives "" when nothing changed. Else one sentence, such as this one, with no quotes: Since you
+// last looked at 12:04:31: design-gate approved; spec and plan done; 1 task done. It was running, and now waits for
+// you. Its parts, each when it has
+// something to say: the answers given at gates after mark (gates, approved or sent back), the nodes of the top level
+// that ended done or failed after mark (by their last line, three by name then a count), the tasks whose last line
+// after mark left them done, and the state, when it is not the one of mark.
 (function () {
   "use strict";
 
   const PACE_LIVE = 3000; // a run that runs
   const PACE_WAIT = 15000; // a run that waits, that failed (ygg resume restarts it), or that the page cannot tell
+  const QUICK_FOR = 60000; // after the run moved, the page asks at PACE_LIVE for this long
+  const STALE = 600000; // a running run whose last line is this old says so: its process may be stuck
+  const CUT = 200; // the letters of a line of the gate's file that the band shows
   const SECOND = 1000;
 
   const WORDS = {
@@ -196,11 +245,21 @@
     return time.ms + Math.max(0, Number(now) - at(time.since));
   }
 
-  function every(view) {
+  function every(view, moved, now) {
     const s = view && view.run ? view.run.state : "";
     if (s === "done") return 0;
     if (s === "running") return PACE_LIVE;
+    if (moved && Number(now) - moved < QUICK_FOR) return PACE_LIVE;
     return PACE_WAIT;
+  }
+
+  function changed(before, after) {
+    if (!before || !after) return false;
+    return before.run.state !== after.run.state || before.run.last_event !== after.run.last_event;
+  }
+
+  function updated(ms, now) {
+    return "Updated " + clock(ms, now);
   }
 
   function span(ms) {
@@ -420,11 +479,16 @@
     return pairs.map((p) => ({ key: p[0], value: String(p[1]) }));
   }
 
-  function taskRow(t, now) {
+  function waitingTask(view) {
+    return view.run.state === "stopped" && view.waiting && view.waiting.task ? view.waiting.task : "";
+  }
+
+  function taskRow(t, now, waits) {
     const loops = t.nodes.filter((n) => n.loop && n.loop.attempt > 0);
     const loop = loops.find((n) => n.id === t.step) || loops[loops.length - 1];
     const ran = t.time.ms > 0 || !!t.time.since;
-    return row([["Task", t.slug], ["Title", t.title], ["Status", TASK_WORDS[t.status] || t.status], ["Step", t.step || ""],
+    const status = t.slug === waits ? "waiting for you" : TASK_WORDS[t.status] || t.status;
+    return row([["Task", t.slug], ["Title", t.title], ["Status", status], ["Step", t.step || ""],
       ["Attempt", loop ? loop.loop.attempt + " of " + loop.loop.limit : ""], ["Time", ran ? span(total(t.time, now)) : ""], ["Note", t.why || ""]]);
   }
 
@@ -444,6 +508,28 @@
       ["Attempt's time", span(Number(now) - at(s.loop ? s.loop.since : s.since))], ["Task's time", t ? span(total(t.time, now)) : ""]]);
   }
 
+  const ANSWERS = { approved: "approved", rejected: "sent back", waiting: "waiting for you" };
+
+  // answers gives each answer a person gave or owes at a gate, the gates of the tasks too, in the order they came:
+  // { node, task, result, start, end, note }. end is the page's milliseconds of the answer, or null for one owed.
+  function answers(view) {
+    const out = [];
+    const add = (n, task) => {
+      for (const r of n.runs) {
+        if (!ANSWERS[r.result]) continue;
+        const start = at(r.start);
+        out.push({ node: n.id, task: task, result: r.result, start: start, end: r.result === "waiting" ? null : start + r.time.ms, note: r.note || "" });
+      }
+    };
+    for (const n of view.nodes) add(n, "");
+    for (const t of view.tasks || []) for (const n of t.nodes) add(n, t.slug);
+    return out.sort((a, b) => a.start - b.start);
+  }
+
+  function gateRow(a, now) {
+    return row([["Gate", a.node], ["Task", a.task], ["Answer", ANSWERS[a.result]], ["When", clock(a.end === null ? a.start : a.end, now)], ["Note", a.note]]);
+  }
+
   function unplacedRow(u, now) {
     const lines = u.lines.map((l) => "#" + l.seq + " " + l.event + " at " + clock(at(l.time), now));
     if (u.count > u.lines.length) lines.push("…and " + (u.count - u.lines.length) + " more");
@@ -452,7 +538,8 @@
 
   function rows(view, what, now, id, task) {
     const tasks = view.tasks || [];
-    if (what === "tasks") return tasks.map((t) => taskRow(t, now));
+    if (what === "tasks") return tasks.map((t) => taskRow(t, now, waitingTask(view)));
+    if (what === "gates") return answers(view).map((a) => gateRow(a, now));
     if (what === "sessions") return (view.sessions || []).map((s) => sessionRow(s, view, now));
     if (what === "unplaced") return (view.unplaced || []).map((u) => unplacedRow(u, now));
     const node = view.nodes.find((n) => n.id === id);
@@ -527,6 +614,7 @@
     if (wait >= SECOND) extra.push(span(wait) + " waiting for a person");
     if (stopped >= SECOND) extra.push(span(stopped) + " stopped");
     const last = r.last_event ? Math.max(0, Number(now) - at(r.last_event)) : null;
+    const stale = r.state === "running" && last !== null && last >= STALE;
     const stage = stageOf(view, layout, now);
     let stageWords = "";
     if (stage) {
@@ -535,7 +623,7 @@
       if (stage.wait >= SECOND) stageWords += " (" + span(stage.wait) + " waiting for a person)";
     }
     const c = view.task_counts;
-    const pace = every(view);
+    const waits = waitingTask(view) && (view.tasks || []).some((t) => t.slug === waitingTask(view) && t.status === "doing") ? 1 : 0;
     const lead = NOW[r.state] || String(r.state);
     const gate = gateWords(view);
     return {
@@ -545,10 +633,11 @@
       why: why(view, now),
       time: span(time) + (extra.length > 0 ? " (" + extra.join(", ") + ")" : ""),
       spend: (r.usage.cost_estimated ? "about " : "") + r.usage.cost_usd.toFixed(2) + " USD",
-      last: last === null ? "no event yet" : "last event " + span(last) + " ago",
+      last: last === null ? "no event yet" : stale ? "no new event for " + span(last) : "last event " + span(last) + " ago",
+      stale: stale,
       stage: stageWords,
-      tasks: c.total > 0 ? "Tasks: " + c.done + " done · " + c.doing + " running · " + c.blocked + " blocked · " + c.todo + " to do (of " + c.total + ")" : "",
-      asks: pace === 0 ? "The run has ended: the page asks no more." : "Asks again every " + pace / SECOND + " s.",
+      tasks: c.total > 0 ? "Tasks: " + c.done + " done · " + (waits ? waits + " waiting for you · " : "") + (c.doing - waits) + " running · " + c.blocked + " blocked · " + c.todo + " to do (of " + c.total + ")" : "",
+      outcome: r.state === "done" ? outcome(view, now) : "",
       now: lead,
       title: lead + " · Run " + r.id + " · " + PAGE,
       said: "Run " + r.id + ": " + lead.toLowerCase() + (r.state === "stopped" && view.waiting ? " at " + view.waiting.node : "") + ".",
@@ -557,6 +646,91 @@
       besides: besides(view, now),
       ms: { time: time, wait: wait, stopped: stopped, last: last, stage: stage ? stage.ms : null, stageWait: stage ? stage.wait : 0 },
     };
+  }
+
+  // outcome is the sentence of a run that is done: when it finished, the answers at its gates and its tasks.
+  function outcome(view, now) {
+    const said = [];
+    const got = answers(view);
+    const yes = got.filter((a) => a.result === "approved").length, no = got.filter((a) => a.result === "rejected").length;
+    if (yes + no > 0) said.push(counted(yes, "gate") + " approved" + (no > 0 ? ", " + no + " sent back" : "") + ".");
+    const c = view.task_counts;
+    if (c.total > 0) said.push(c.done + " of " + counted(c.total, "task") + " done" + (c.blocked > 0 ? ", " + c.blocked + " blocked" : "") + ".");
+    const end = view.run.last_event ? "Finished at " + clock(at(view.run.last_event), now) + "." : "Finished.";
+    return [end].concat(said).join(" ");
+  }
+
+  // ---- The gate: see the top of this file.
+
+  function cut(text) {
+    const t = String(text).trim();
+    return Array.from(t).length > CUT ? Array.from(t).slice(0, CUT - 1).join("") + "…" : t;
+  }
+
+  function gate(view) {
+    const w = view.run.state === "stopped" ? view.waiting : null;
+    const none = { why: "", decides: [], more: 0, rejects: "", file: "" };
+    if (!w) return none;
+    const lines = String(w.text || "").split("\n");
+    const why = [], happened = [];
+    let section = "", mode = "", kind = "", rejects = "", text = "";
+    const title = /^# Approval point \S+ \(([^)]+)\)/.exec(lines[0] || "");
+    if (title) kind = title[1];
+    for (const l of lines) {
+      if (/^## /.test(l)) {
+        section = l.slice(3).trim();
+        continue;
+      }
+      let m = /^- (?:Why|Reason): (.+)$/.exec(l);
+      if (m) why.push(cut(m[1]));
+      m = /^- Mode: (\S+)/.exec(l);
+      if (m && !section) mode = m[1];
+      m = /^A rejection re-runs (\S+) with the reason\./.exec(l);
+      if (m) rejects = m[1];
+      if (section === "What happened") {
+        if (/^- /.test(l)) happened.push(cut(l.slice(2)));
+        else if (/^\S/.test(l) && !text) text = cut(l);
+      }
+    }
+    if (happened.length === 0 && text) happened.push(text);
+    if (why.length === 0 && mode && kind) why.push("the run is in " + mode + " mode, which stops at the " + kind + " gate for a person");
+    return { why: why.join("; "), decides: happened.slice(0, 3), more: Math.max(0, happened.length - 3), rejects: rejects, file: w.file || "" };
+  }
+
+  // ---- Since you last looked: see the top of this file.
+
+  // names says a list of names in a sentence: "a", "a and b", "a, b and c", and past three "a, b, c and 2 more".
+  function names(list) {
+    if (list.length > 3) return list.slice(0, 3).join(", ") + " and " + (list.length - 3) + " more";
+    if (list.length < 2) return list.join("");
+    return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+  }
+
+  function since(view, mark, now) {
+    if (!mark || !(mark.ms > 0)) return "";
+    const after = (t) => t && at(t) > mark.ms;
+    const said = [];
+    const got = answers(view).filter((a) => a.end !== null && a.end > mark.ms);
+    for (const result of ["approved", "rejected"]) {
+      const gates = got.filter((a) => a.result === result).map((a) => (a.task ? a.task + " " : "") + a.node);
+      if (gates.length > 0) said.push(names(gates) + " " + ANSWERS[result]);
+    }
+    const answered = new Set(answers(view).map((a) => a.node));
+    for (const s of ["done", "failed"]) {
+      const ended = view.nodes.filter((n) => n.state === s && after(n.last) && !answered.has(n.id)).map((n) => n.id);
+      if (ended.length > 0) said.push(names(ended) + " " + s);
+    }
+    const tasks = (view.tasks || []).filter((t) => t.status === "done" && t.nodes.some((n) => after(n.last)));
+    if (tasks.length > 0) said.push(counted(tasks.length, "task") + " done");
+    const r = view.run;
+    let state = "";
+    if (mark.state && mark.state !== r.state) {
+      const then = r.state === "stopped" ? "now waits for you" : "is now " + stateWord(r.state);
+      state = " It was " + stateWord(mark.state) + ", and " + then + ".";
+    }
+    if (said.length === 0 && !state) return "";
+    const head = (mark.away ? "Since you last looked at " : "Since you opened the run at ") + clock(mark.ms, now);
+    return head + (said.length > 0 ? ": " + said.join("; ") + "." : ".") + state;
   }
 
   // ---- The place: see the top of this file.
@@ -586,5 +760,10 @@
     noRuns: noRuns,
     ledgerWords: ledgerWords,
     place: place,
+    changed: changed,
+    updated: updated,
+    waitingTask: waitingTask,
+    gate: gate,
+    since: since,
   };
 })();
