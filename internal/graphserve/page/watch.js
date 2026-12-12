@@ -183,13 +183,27 @@
 //   why      the file's own reasons, joined with "; ": its "- Why:" lines (a contract's evidence) and its "- Reason:" line
 //            (an escalation's); with none, from its "- Mode:" and the gate's kind in its title, "the run is in
 //            step-by-step mode, which stops at the design gate for a person".
-//   decides  what the gate decides on: the first 3 items of "## What happened" (design (agent, attempt 1): wrote
+//   decides  what ran before the gate: the first 3 items of "## What happened" (design (agent, attempt 1): wrote
 //            design.md), or of an escalation its first line
 //   more     how many items of it are left out
 //   rejects  the node a rejection runs again ("A rejection re-runs <node> with the reason."), or "" for none
 //   file     the path of the gate's file, from the run's folder
 //
 // The words are the file's, cut at 200 letters each; the page writes them as text.
+//
+// decision says, for the band's third line, what the person decides at the gate: { lead, items, more }, with "", []
+// and 0 for a run that waits at no gate or a file that says nothing of it.
+//
+//   lead     "It decides on" when the file has sections of its own after "## What happened" (a review's verdict, the
+//            design's open questions, the contract's evidence, the screens), "What happened" when it has none, as at
+//            a feature gate, where what ran is what the person decides on
+//   items    with "It decides on", one for each such section, its name and what it concludes: its "Verdict:" or "The
+//            verdict:" line, else its first line, with "(and N more)" when that is the first item of a list
+//            (Reuse review: Nothing to remove). The sections that say nothing of the work are left out: what happened,
+//            the cost, how to answer, a blocked task, the command that serves the screens. With "What happened", the
+//            items of gate, each made short: the node and, past attempt 1, its attempt, and of a summary that lists
+//            paths only what comes before the list (ui-docs: 15 file(s) under docs)
+//   more     how many items are left out past the first 3
 //
 // Since you last looked
 //
@@ -707,6 +721,57 @@
     return { why: why.join("; "), decides: happened.slice(0, 3), more: Math.max(0, happened.length - 3), rejects: rejects, file: w.file || "" };
   }
 
+  // ASIDE are the sections of a gate's file that say nothing of what the gate decides on (internal/engine/gates.go and
+  // escalation.go): what ran, which decision reads in its own way; the cost; how to answer; a task that is blocked;
+  // and the command that serves the screens.
+  const ASIDE = new Set(["What happened", "Cost so far", "Decide", "Blocked", "Review the screens"]);
+
+  function decision(view) {
+    const w = view.run.state === "stopped" ? view.waiting : null;
+    if (!w) return { lead: "", items: [], more: 0 };
+    const said = [];
+    let name = "", body = [];
+    const close = () => {
+      const words = name && !ASIDE.has(name) ? concludes(name, body) : "";
+      if (words) said.push(words);
+    };
+    for (const l of String(w.text || "").split("\n")) {
+      if (/^## /.test(l)) {
+        close();
+        name = l.slice(3).trim();
+        body = [];
+      } else body.push(l);
+    }
+    close();
+    if (said.length > 0) return { lead: "It decides on", items: said.slice(0, 3), more: Math.max(0, said.length - 3) };
+    const g = gate(view);
+    if (g.decides.length === 0) return { lead: "", items: [], more: 0 };
+    return { lead: "What happened", items: g.decides.map(briefly), more: g.more };
+  }
+
+  // concludes says what a section of a gate's file concludes, after its name: its verdict line, else its first line.
+  function concludes(name, body) {
+    const verdict = body.map((l) => /^(?:- )?(?:The verdict|Verdict): (.+)$/.exec(l)).find(Boolean);
+    let words = verdict ? verdict[1] : "";
+    if (!words) {
+      const first = body.find((l) => l.trim() !== "");
+      if (!first) return "";
+      words = first.replace(/^- /, "");
+      const items = body.filter((l) => /^- /.test(l)).length;
+      if (/^- /.test(first) && items > 1) words = words.trim().replace(/[.:]$/, "") + " (and " + (items - 1) + " more)";
+    }
+    return cut(name + ": " + words.trim().replace(/[.:]$/, ""));
+  }
+
+  // briefly makes an item of "What happened" short: "ui-docs (publish, attempt 1): 15 file(s) under docs: docs/a.json,
+  // docs/b.md" is "ui-docs: 15 file(s) under docs". An item the engine did not write so stays as it is.
+  function briefly(item) {
+    const m = /^(\S+) \([^,()]+, attempt (\d+)\): (.*)$/.exec(item);
+    if (!m) return item;
+    const at = m[3].indexOf(": "), summary = at >= 0 && m[3].slice(at + 2).includes("/") ? m[3].slice(0, at) : m[3];
+    return m[1] + (m[2] === "1" ? "" : " (attempt " + m[2] + ")") + ": " + summary;
+  }
+
   // ---- Since you last looked: see the top of this file.
 
   // names says a list of names in a sentence: "a", "a and b", "a, b and c", and past three "a, b, c and 2 more".
@@ -775,6 +840,7 @@
     updated: updated,
     waitingTask: waitingTask,
     gate: gate,
+    decision: decision,
     since: since,
   };
 })();

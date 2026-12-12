@@ -213,6 +213,9 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 }
 .waits-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 .waits-words { font-weight: var(--weight-ui-strong); }
+/* What has the focus on the band is outlined in --on-accent, as the band's words are: the page's --text outline lands
+   on the orange, where it is 2.86:1 in dark mode, and --on-accent is 5.9:1 in both. */
+.run-waits :focus-visible { outline-color: var(--on-accent); --on: var(--accent); }
 #run-top .waits-head button { min-height: 24px; padding: 0 8px; border-color: var(--bg); --on: var(--accent); }
 #run-top .waits-head button:hover { border-color: var(--text); --on: var(--bg); }
 .waits-why, .waits-decides { max-width: 120ch; overflow-wrap: anywhere; }
@@ -309,7 +312,8 @@ main {
 /* The edges (DESIGN.md, The map: the edges): at each edge of the map's area past which boxes lie, a cue says how many,
    with an arrow that points past the edge, and a press moves the map that way (page.js, showEdges). It is a control of
    the page, on --bg as the legend is, 8 px in from the edge it names, in the middle of that edge. It lies over the map,
-   so it is as small as a value button: 24 px high, the least a target may be. With the legend open, the left cue
+   so it is as small as a value button: 24 px high, the least a target may be. What it lies over it counts, and a box
+   brought into view stops clear of it (page.js, bring). With the legend open, the left cue
    stands at the legend's right, at the start of what is seen. The arrow is drawn as the map's glyphs are: 12 square,
    a 1.5 px line in --text. */
 .edge {
