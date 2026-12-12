@@ -387,6 +387,10 @@ func checkEarlierUI(graphPath string, nodes []schema.Node) error {
 	return fmt.Errorf("%s: node %s declares earlier_ui, and no publish node of the graph publishes a UI design (ygg.ui/v1), whose folder says where the earlier designs are", graphPath, nodes[i].ID)
 }
 
+// ownView reports whether a contract's documents are their own view, which Odin publishes as their bytes: the binding
+// contract's OpenAPI document and the scenarios' feature files.
+func ownView(c schema.Contract) bool { return c == schema.ContractAPI || c == schema.ContractScenarios }
+
 // checkPublish refuses a publish node that could only fail, before anything runs: one whose source declares no
 // output, or one with no view (Odin publishes an output's JSON and the view it renders from it, change
 // typed-boundaries); and one whose source takes no rejection, which it is given when a person approves its run again
@@ -403,7 +407,7 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 			switch {
 			case !ok || from.Output == "":
 				return fmt.Errorf("%s: node %s: publish names %s, which declares no output", graphPath, n.ID, n.From)
-			case !views.Has(schema.Contract(from.Output)) && schema.Contract(from.Output) != schema.ContractAPI: // a binding contract is its own view
+			case !views.Has(schema.Contract(from.Output)) && !ownView(schema.Contract(from.Output)):
 				return fmt.Errorf("%s: node %s: publish has no view for %s", graphPath, n.ID, from.Output)
 			case !takesRejection(from):
 				return fmt.Errorf("%s: node %s: when the secret scan stops it, publish runs %s again with the finding as its rejection, so %s must declare the input rejection",

@@ -2,12 +2,14 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
@@ -36,10 +38,11 @@ paths:
 `
 
 // scenarioFront are the nodes before the plan of a graph with scenarios: the contract step and its publication, then
-// the scenarios step, whose id is not the built-in source scenarios, and its publication.
+// the scenarios step, whose id is not the built-in source scenarios, and its publication to docs/scenarios.
 const scenarioFront = `  - { id: contract, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.contract/v1 }
   - { id: contract-docs, kind: publish, from: contract, to: docs }
   - { id: write-scenarios, kind: agent, role: planner, prompt: p.md, scratch: true, input: [contract, scenario_steps, rejection], output: ygg.scenarios/v1 }
+  - { id: scenarios-docs, kind: publish, from: write-scenarios, to: docs }
 `
 
 // feature is one feature file of a scenarios answer.
@@ -319,6 +322,121 @@ func TestTheScenariosStepsAnswerIsCheckedAgainstThePatternsAndTheContract(t *tes
 				t.Errorf("the session asked again found inputs/contract.yaml as %q", got)
 			}
 		})
+	}
+}
+
+// gateFront is scenarioFront with the scenarios approval point after it.
+const gateFront = scenarioFront + `  - { id: scenarios-gate, kind: gate, gate: scenarios }
+`
+
+// gateRun starts a run of gateFront in mode, whose scenarios step answers with each set of files in turn.
+func gateRun(t *testing.T, mode string, answers ...[]schema.FeatureFile) *run.Run {
+	t.Helper()
+	steps := contractStep() + "  write-scenarios:\n"
+	for i, files := range answers {
+		steps += "    - result: { status: ok, summary: " + quote(fmt.Sprintf("Answer %d. I left out the rule that a gallery closes after 30 days: the spec gives no date.", i+1)) +
+			", output: " + scenariosAnswer(files...) + " }\n"
+	}
+	return startRealms(t, realmsSetup{mode: mode, nodes: gateFront, script: "steps:\n" + steps, realms: scenarioRealms("[\"true\"]"),
+		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: &sandboxfake.Sandbox{}})
+}
+
+// The named test (CS-T16): Odin publishes the scenarios to the project's docs/scenarios/, one file a feature file, as
+// the step wrote it, and commits them as it commits every published document. A new set replaces the old one whole:
+// a feature file the new answer lacks is gone, so no scenario of an old answer runs.
+func TestOdinPublishesTheScenariosToDocsScenarios(t *testing.T) {
+	t.Parallel()
+	r := gateRun(t, "key-points", []schema.FeatureFile{versionFeature, galleryFeature}, []schema.FeatureFile{galleryFeature})
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped || out.Gate != "scenarios-gate" {
+		t.Fatalf("Advance() = %+v, %v; want stopped at scenarios-gate\n%s", out, err, ledgerText(t, r))
+	}
+	ctx := bg
+	for _, f := range []schema.FeatureFile{versionFeature, galleryFeature} {
+		if got := readFile(t, filepath.Join(r.Project, "docs", "scenarios", f.Name)); got != f.Text {
+			t.Errorf("docs/scenarios/%s = %q, want the step's file as it wrote it", f.Name, got)
+		}
+		if out, err := git.Run(ctx, r.Project, "log", "-1", "--format=%s", "--", "docs/scenarios/"+f.Name); err != nil || !strings.HasPrefix(out, "Publish write-scenarios's documents") {
+			t.Errorf("docs/scenarios/%s was committed by %q (%v); want Odin's publication", f.Name, out, err)
+		}
+	}
+	if text := ledgerText(t, r); lineWith(text, `"ygg.node.id":"scenarios-docs","event":"docs_published"`, "docs/scenarios/version.feature, docs/scenarios/gallery.feature") < 0 {
+		t.Errorf("the ledger does not say the scenarios were published:\n%s", text)
+	}
+	if err := Reject(ctx, r, "scenarios-gate", Reason("Write S01 and S02 again.")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusStopped || out.Gate != "scenarios-gate" {
+		t.Fatalf("Advance() = %+v, %v; want stopped at scenarios-gate again", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(r.Project, "docs", "scenarios", "version.feature")); err == nil {
+		t.Error("docs/scenarios/version.feature is still there; the new answer lacks it")
+	}
+	if out, _ := git.Run(ctx, r.Project, "ls-files", "docs/scenarios"); out != "docs/scenarios/gallery.feature" {
+		t.Errorf("the project's HEAD holds %q under docs/scenarios; want the new answer's one file", out)
+	}
+	if out, _ := git.Run(ctx, r.Project, "status", "--porcelain", "--", "docs"); out != "" {
+		t.Errorf("the project has changes Odin did not commit: %q", out)
+	}
+}
+
+// The named test (CS-T16): the scenarios approval point stops by mode, as the delta's row says: in step-by-step and
+// key-points it stops for a person, and an unattended run passes it. Its page shows the binding contract beside the
+// scenarios, and the closing summary of the step's session: its answer is feature files, which carry no notes, so a
+// rule of the spec the step left out reaches the approver only there.
+func TestTheScenariosGateStopsByModeAndShowsTheContractBesideTheScenarios(t *testing.T) {
+	t.Parallel()
+	for mode, stops := range map[string]bool{"step-by-step": true, "key-points": true, "unattended": false} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			r := gateRun(t, mode, []schema.FeatureFile{versionFeature, galleryFeature})
+			out, err := Advance(bg, r)
+			switch {
+			case err != nil:
+				t.Fatal(err)
+			case stops && (out.Status != run.StatusStopped || out.Gate != "scenarios-gate"):
+				t.Fatalf("Advance() = %+v; want stopped at scenarios-gate\n%s", out, ledgerText(t, r))
+			case !stops && out.Status != run.StatusDone:
+				t.Fatalf("Advance() = %+v; want done, the gate passed\n%s", out, ledgerText(t, r))
+			}
+			event := `"event":"gate_auto_passed"`
+			if stops {
+				event = `"event":"gate_pending"`
+			}
+			if text := ledgerText(t, r); lineWith(text, `"ygg.node.id":"scenarios-gate"`, event) < 0 {
+				t.Errorf("the ledger lacks the gate's %s:\n%s", event, text)
+			}
+			page := readFile(t, filepath.Join(r.Dir, "gates", "scenarios-gate-1.md"))
+			contract, scenarios, summary := strings.Index(page, "## The binding contract"), strings.Index(page, "## The scenarios"), strings.Index(page, "## What the scenarios step said as it ended")
+			if contract < 0 || scenarios < contract || summary < scenarios {
+				t.Fatalf("the gate's page lacks the contract, then the scenarios, then the closing summary:\n%s", page)
+			}
+			for _, want := range []string{
+				"```yaml\n" + scenarioContract + "```\n",
+				"docs/contract/openapi.yaml",
+				"### version.feature\n\n```gherkin\n" + versionFeature.Text + "```\n",
+				"### gallery.feature\n\n```gherkin\n" + galleryFeature.Text + "```\n",
+				"docs/scenarios",
+				"Answer 1. I left out the rule that a gallery closes after 30 days: the spec gives no date.",
+			} {
+				if !strings.Contains(page, want) {
+					t.Errorf("the gate's page lacks %q:\n%s", want, page)
+				}
+			}
+		})
+	}
+}
+
+// The scenarios check reads the folder the scenarios are published to: scenarios/ under the folder of the publish node
+// of the scenarios step, docs/scenarios when it publishes to docs.
+func TestTheScenariosCheckReadsTheFolderTheScenariosArePublishedTo(t *testing.T) {
+	t.Parallel()
+	for to, want := range map[string]string{"docs": "docs/scenarios", "product/docs": "product/docs/scenarios"} {
+		nodes := strings.Replace(gateFront, "from: write-scenarios, to: docs", "from: write-scenarios, to: "+to, 1)
+		r := startRealms(t, realmsSetup{mode: "unattended", nodes: nodes, script: "steps: {}\n", realms: scenarioRealms("[\"true\"]"),
+			leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: &sandboxfake.Sandbox{}})
+		if got := scenariosFolder(r); got != want {
+			t.Errorf("published to %s: scenariosFolder() = %q, want %q", to, got, want)
+		}
 	}
 }
 

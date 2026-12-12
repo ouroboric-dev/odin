@@ -195,6 +195,13 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 				s.ID, n.ID, s.ID, n.ID)
 		}
 	}
+	if n.Gate == gungnir.GateScenarios {
+		section, err := scenariosGateSection(r)
+		if err != nil {
+			return "", &nodeFailure{err}
+		}
+		b.WriteString(section)
+	}
 	if verdict != nil {
 		b.WriteString("\n" + conformanceSection(*verdict))
 	}

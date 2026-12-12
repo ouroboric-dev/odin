@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -69,15 +70,21 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 		}
 		paths = append(paths, d.path)
 	}
+	var gone []string
+	if schema.Contract(r.State.Outputs[n.From].Contract) == schema.ContractScenarios {
+		if gone, err = staleScenarios(ctx, project, view, paths); err != nil {
+			return &nodeFailure{fmt.Errorf("publishing the scenarios under %s: %w", view, err)}
+		}
+	}
 	ev := gungnir.Event{Name: gungnir.EventDocsPublished, Node: n.ID, Attempt: attempt}
-	if _, err := git.Run(ctx, project, append([]string{"add", "--"}, paths...)...); err != nil {
+	if _, err := git.Run(ctx, project, append([]string{"add", "--"}, append(paths, gone...)...)...); err != nil {
 		return err
 	}
 	if changed, err := git.Run(ctx, project, "diff", "--cached", "--name-only"); err != nil {
 		return err
 	} else if changed != "" {
 		msg := fmt.Sprintf("Publish %s's documents %s%s)", n.From, runMark(r.State.ID), n.ID)
-		if _, err := git.Run(ctx, project, append([]string{"commit", "-q", "-m", msg, "--"}, paths...)...); err != nil {
+		if _, err := git.Run(ctx, project, append([]string{"commit", "-q", "-m", msg, "--"}, append(paths, gone...)...)...); err != nil {
 			return err
 		}
 		if ev.Commit, err = git.Run(ctx, project, "rev-parse", "HEAD"); err != nil {
@@ -88,6 +95,9 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 		ev.Note = fmt.Sprintf("%d file(s) under %s, unchanged", len(paths), n.To)
 	} else {
 		ev.Note = fmt.Sprintf("%d file(s) under %s: %s", len(paths), n.To, strings.Join(paths, ", "))
+	}
+	if len(gone) > 0 {
+		ev.Note += fmt.Sprintf("; removed %d of an earlier answer: %s", len(gone), strings.Join(gone, ", "))
 	}
 	ref := r.State.Outputs[n.From]
 	ref.View = view
@@ -160,6 +170,21 @@ func publication(r *run.Run, n schema.Node) ([]document, string, error) {
 	}
 	if c == schema.ContractUI {
 		return publishUI(r, n, date)
+	}
+	if c == schema.ContractScenarios {
+		// The scenarios are their own view: each feature file is published as its bytes, under <to>/scenarios/, which
+		// the snapshot of the project holds for the scenarios check (change binding-contract-and-scenarios). The
+		// folder is the view, and a new set replaces it whole (staleScenarios).
+		sc, err := loadOutput[schema.Scenarios](r, n.From)
+		if err != nil {
+			return nil, "", err
+		}
+		dir := path.Join(n.To, scenariosDir)
+		docs := make([]document, len(sc.Files))
+		for i, f := range sc.Files {
+			docs[i] = document{path.Join(dir, f.Name), []byte(f.Text)}
+		}
+		return docs, dir, nil
 	}
 	if c == schema.ContractAPI {
 		// The binding contract is one OpenAPI document, published as its bytes: it is its own view, and every leaf's
@@ -370,4 +395,30 @@ func copyDocument(project string, data []byte, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, data, 0o644)
+}
+
+// staleScenarios removes from the project the files under dir, the folder of the published scenarios, that the
+// project's git tracks and the new set (published, their paths) lacks, and returns their paths, for the publication's
+// commit: the scenarios check reads every feature file of the folder, so a scenario of an earlier answer must not
+// stay there. A file git does not track is not Odin's, and is left as it is.
+func staleScenarios(ctx context.Context, project, dir string, published []string) ([]string, error) {
+	tracked, err := git.Run(ctx, project, "ls-files", "--", dir)
+	if err != nil || tracked == "" {
+		return nil, err
+	}
+	var gone []string
+	for _, p := range strings.Split(tracked, "\n") {
+		if slices.Contains(published, p) {
+			continue
+		}
+		file := filepath.Join(project, filepath.FromSlash(p))
+		if err := noSymlinks(project, file); err != nil {
+			return nil, err
+		}
+		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		gone = append(gone, p)
+	}
+	return gone, nil
 }

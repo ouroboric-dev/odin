@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,6 +39,8 @@ const (
 	ScenarioTagsEnv = "YGG_SCENARIO_TAGS"
 	// scenariosDocs is where Odin publishes the scenarios in the project (spec §4.2): a folder of every snapshot of it.
 	scenariosDocs = "docs/scenarios"
+	// scenariosDir is the folder of the scenarios under a publish node's folder (its to): docs/scenarios for to: docs.
+	scenariosDir = "scenarios"
 )
 
 // dueScenarios are the ids of the scenarios that are due in the loop of task (a task's slug), in the order the plan
@@ -100,9 +103,19 @@ func scenariosSpec(argv []string, n schema.Node) checks.Spec {
 }
 
 // scenariosFolder is the folder of the scenarios' feature files that the scenarios check reads, from the top of the
-// snapshot of the project: where Odin publishes them (scenariosDocs). The snapshot holds the project's committed
-// files, so the check reads the scenarios as the project's HEAD holds them, never as a leaf does.
-func scenariosFolder(*run.Run) string { return scenariosDocs }
+// snapshot of the project: where Odin publishes them, scenarios/ under the folder of the publish node of the scenarios
+// step (docs/scenarios, scenariosDocs, when it has none). The snapshot holds the project's committed files, so the
+// check reads the scenarios as the project's HEAD holds them, never as a leaf does.
+func scenariosFolder(r *run.Run) string {
+	if node := scenariosNode(r); node != "" {
+		for _, n := range r.Nodes() {
+			if n.Kind == schema.KindPublish && n.From == node {
+				return path.Join(n.To, scenariosDir)
+			}
+		}
+	}
+	return scenariosDocs
+}
 
 // scenarios runs the scenarios rung of attempt, whose log is rel, from the run folder. With none due, it is skipped:
 // it passes, and its ledger line says why; no sandbox starts. A rung that cannot run (no realm runs scenarios, no
@@ -372,4 +385,71 @@ func answerCheckInputs(r *run.Run, n schema.Node) ([]schema.StepPattern, []strin
 		ops[i] = o.ID
 	}
 	return steps, ops, nil
+}
+
+// scenariosNode is the node of the run's graph that writes the scenarios (ygg.scenarios/v1), found by its output and
+// never by its id; "" for none. The graph loads with one at most (run.checkScenarios).
+func scenariosNode(r *run.Run) string {
+	for _, n := range r.Nodes() {
+		if schema.Contract(n.Output) == schema.ContractScenarios {
+			return n.ID
+		}
+	}
+	return ""
+}
+
+// scenariosGateSection is what the scenarios approval point's page shows beyond the gate's own lines (spec §7.1): the
+// binding contract beside the scenarios, since the contract binds every task and this is the first approval point
+// after it is written; then the closing summary of the scenarios step's last session. A file answer carries no
+// notes, so a rule of the spec the step left out reaches the approver only there.
+func scenariosGateSection(r *run.Run) (string, error) {
+	var b strings.Builder
+	where := func(node string) string {
+		if v := r.State.Outputs[node].View; v != "" {
+			return ", published to " + v
+		}
+		return ""
+	}
+	b.WriteString("\n## The binding contract\n\n")
+	bnd, err := bindingOf(r)
+	switch {
+	case err != nil:
+		return "", err
+	case bnd == nil:
+		b.WriteString("None: no node of the graph writes a binding contract.\n")
+	default:
+		b.WriteString(mdsafe.Text(fmt.Sprintf("The API's whole contract, which binds every task: %s wrote it%s. This is the first approval point after it was written, "+
+			"so approving the scenarios approves it too; a rejection runs the scenarios again, not the contract.", bnd.node, where(bnd.node))) + "\n\n" +
+			mdsafe.Fenced("yaml", string(bnd.text)))
+	}
+	b.WriteString("\n## The scenarios\n\n")
+	node := scenariosNode(r)
+	if _, kept := r.State.Outputs[node]; node == "" || !kept {
+		b.WriteString("None: no node of the graph has written scenarios.\n")
+		return b.String(), nil
+	}
+	sc, err := loadOutput[schema.Scenarios](r, node)
+	if err != nil {
+		return "", err
+	}
+	if sc.Blocked != nil {
+		b.WriteString(mdsafe.Text("The scenarios step is blocked: "+sc.Blocked.Reason) + "\n")
+	} else {
+		count := ""
+		if read, err := sc.Read(nil); err == nil {
+			count = fmt.Sprintf("%d scenarios in ", len(read))
+		}
+		b.WriteString(mdsafe.Text(fmt.Sprintf("%s wrote %s%d feature files%s.", node, count, len(sc.Files), where(node))) + "\n")
+		for _, f := range sc.Files {
+			b.WriteString("\n### " + mdsafe.Line(f.Name) + "\n\n" + mdsafe.Fenced("gherkin", f.Text))
+		}
+	}
+	b.WriteString("\n## What the scenarios step said as it ended\n\n" + mdsafe.Text("Its answer is feature files, which carry no notes: this is the closing summary of "+
+		"its last session, as its agent wrote it (an adapter keeps the first 1000 characters). A rule of the spec the step left out is said here.") + "\n\n")
+	if summary := strings.TrimSpace(r.State.Summaries[node]); summary != "" {
+		b.WriteString(mdsafe.Text(summary) + "\n")
+	} else {
+		b.WriteString("None: the session said nothing.\n")
+	}
+	return b.String(), nil
 }

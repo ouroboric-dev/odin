@@ -462,6 +462,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   with those patterns and the binding contract's operation ids, refuses a step line no pattern matches and a call of
   an operation the contract lacks, and the session is asked once more with the problems, as for an answer that breaks
   its contract.
+- Publishes the scenarios as their own view: a `publish` node whose source writes `ygg.scenarios/v1` writes each
+  feature file, as its bytes, to `<to>/scenarios/` (`docs/scenarios/` for `to: docs`), and commits them as it
+  commits every published document. A new set replaces the folder whole: a file git tracks there that the new answer
+  lacks is removed in the same commit (`staleScenarios`). The scenarios rung reads that folder (`scenariosFolder`).
+  The `scenarios` approval point stops by mode (stop, stop, auto). Its page (`scenariosGateSection`) shows the binding
+  contract beside the scenarios, each feature file whole, and the closing summary of the scenarios step's last
+  session, `State.Summaries`, which the adapters keep from the session's final answer (its first 1000 characters):
+  a file answer carries no notes, so a rule of the spec the step left out reaches the approver there.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in
