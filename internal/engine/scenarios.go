@@ -31,7 +31,7 @@ import (
 const (
 	// ScenariosRung is the name of the scenarios rung on a loop's ladder: its findings' source, its log's and its ledger
 	// line's, and the check name of its typed result.
-	ScenariosRung = "scenarios"
+	ScenariosRung = run.ScenariosCheck
 	// ScenariosEnv names to the scenarios check the folder of the feature files, from the top of the snapshot.
 	ScenariosEnv = "YGG_SCENARIOS"
 	// ScenarioTagsEnv names to the scenarios check the tag expression that chooses the scenarios that run: the ids
@@ -512,4 +512,19 @@ func scenariosGateSection(r *run.Run) (string, error) {
 		b.WriteString("None: the session said nothing.\n")
 	}
 	return b.String(), nil
+}
+
+// moveScenarios is what the scenarios check of pointer node n's acceptance is given: the ids that are due at the move,
+// and the time limit of its task's loop that runs the scenarios (Gungnir's default for a task with none). At the move
+// the task is not done yet, so dueScenarios gives the ids its loop ran: those whose naming tasks are all done, the
+// moving task counted as done, and none of them given up (spec §9.5: the move runs the same scenarios).
+func moveScenarios(r *run.Run, n schema.Node) (due []string, timeout time.Duration) {
+	timeout = scenariosTimeout(schema.Node{})
+	for _, m := range r.Nodes() {
+		if m.Task == n.Task && m.Kind == schema.KindLoop && m.Scenarios {
+			timeout = scenariosTimeout(m)
+			break
+		}
+	}
+	return dueScenarios(r.State.Features, n.Task), timeout
 }

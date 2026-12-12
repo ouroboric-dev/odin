@@ -637,6 +637,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   order, on its acceptance stack and with the services `services.For` gives every leaf of the project, in
   a snapshot of its own at `snapshot/<node>/<realm>`; the first failure is the move's, and a project where
   no realm has the check is refused. What a leaf's working copy holds beyond its commits never reaches it.
+  `acceptance: [..., scenarios]` names the scenarios check, which a realm defines with its `scenarios` block,
+  not with its `checks` (`run.DefinesAcceptance`, CS-T16). It runs the realm's scenarios check, untyped, with the
+  ids due at the move in `YGG_SCENARIO_TAGS` and the published folder in `YGG_SCENARIOS`, within the time limit of
+  the task's scenarios loop (`moveScenarios`). The ids due are `dueScenarios`'s: those whose naming tasks are all
+  done, the moving task counted as done, and none given up, so the move runs the scenarios its loop ran. With none
+  due, it logs `scenarios: skipped` with the note `no scenario is due`; with no sandbox, the move fails.
 - Reads every agent session's output through one channel (change typed-boundaries): the document the
   session handed to the `submit` tool, or else its whole final answer as exactly one JSON document, decoded
   against the node's contract. An output that does not validate is asked for once more, in a new session told

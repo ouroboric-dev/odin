@@ -464,6 +464,9 @@ func runChecks(ctx context.Context, r *run.Run, n schema.Node, attempt int, name
 func runChecksWith(ctx context.Context, r *run.Run, n schema.Node, attempt int, names []string, rl *realm.Realm, acceptance bool, exec func(argv []string, logPath string) (cmdErr, err error)) error {
 	for _, c := range names {
 		argv := rl.Pack.Checks[c]
+		if acceptance && c == ScenariosRung && rl.Pack.Scenarios != nil { // the realm's scenarios block defines it (run.DefinesAcceptance)
+			argv = rl.Pack.Scenarios.Check
+		}
 		if len(argv) == 0 {
 			return &nodeFailure{fmt.Errorf("the realm %s defines no check %s", rl.Name, c)}
 		}

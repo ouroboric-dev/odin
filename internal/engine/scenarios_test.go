@@ -35,7 +35,7 @@ const scenarioNodes = `  - { id: plan, kind: agent, role: planner, prompt: p.md,
 // which the second value names, and prints the tags and the folder it is given and the files of the implementers it
 // finds in the snapshot. Its first down runs say that a service did not answer. After them, it fails the scenario S01
 // (one failure, its test the id) when the snapshot's file broken says "broken", and passes otherwise; it prints what
-// that file says on a line of its own.
+// that file says on a line of its own. Run untyped, as at a move, it writes no result.
 func scenariosCheck(t *testing.T, broken string, down int) (check, count string) {
 	t.Helper()
 	doc := func(r schema.CheckResult) string {
@@ -58,7 +58,7 @@ func scenariosCheck(t *testing.T, broken string, down int) (check, count string)
 		script += `echo "broken=$(cat ` + broken + ` 2>/dev/null)"; ` +
 			`if grep -qs broken ` + broken + `; then printf '%s' '` + failed + `' > "$YGG_CHECK_RESULT"; exit 1; fi; `
 	}
-	script += `printf '%s' '` + pass + `' > "$YGG_CHECK_RESULT"`
+	script += `if [ -n "$YGG_CHECK_RESULT" ]; then printf '%s' '` + pass + `' > "$YGG_CHECK_RESULT"; fi`
 	return "[sh, -c, '" + strings.ReplaceAll(script, "'", "''") + "']", count
 }
 

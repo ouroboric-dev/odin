@@ -190,7 +190,7 @@ func (s *Setup) leafRealms(extra []*realm.Realm) ([]*realm.Realm, error) {
 }
 
 // AcceptanceRealms are the realms of the project's leaves, and of the leaves Start creates, that define the
-// acceptance check, sorted by name: a pointer move runs the check of each, in this order (change voluspa).
+// acceptance check (DefinesAcceptance), sorted by name: a pointer move runs the check of each, in this order (change voluspa).
 // A leaf whose realm does not resolve is an error.
 func (s *Setup) AcceptanceRealms(check string) ([]*realm.Realm, error) {
 	return s.acceptanceRealms(check, nil)
@@ -220,12 +220,26 @@ func (s *Setup) ScenariosRealm() (*realm.Realm, error) {
 	return nil, fmt.Errorf("the realms %s each run scenarios, and a run's scenarios run in one", strings.Join(names, ", "))
 }
 
+// ScenariosCheck is the name of the scenarios check: the rung of a loop with scenarios: true, and the acceptance check
+// a pointer node names to run the scenarios that are due at its move. A realm defines it with its scenarios block, not
+// with an entry of its checks (change binding-contract-and-scenarios).
+const ScenariosCheck = "scenarios"
+
+// DefinesAcceptance reports whether realm r defines the acceptance check called check: the scenarios check through its
+// scenarios block, any other through its checks.
+func DefinesAcceptance(r *realm.Realm, check string) bool {
+	if check == ScenariosCheck {
+		return r.Pack.Scenarios != nil
+	}
+	return len(r.Pack.Checks[check]) > 0
+}
+
 func (s *Setup) acceptanceRealms(check string, extra []*realm.Realm) ([]*realm.Realm, error) {
 	all, err := s.leafRealms(extra)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(all, func(r *realm.Realm) bool { return len(r.Pack.Checks[check]) == 0 }), nil
+	return slices.DeleteFunc(all, func(r *realm.Realm) bool { return !DefinesAcceptance(r, check) }), nil
 }
 
 // CheckAcceptance refuses, before any leaf exists or any sandbox starts, a graph whose nodes ask for an

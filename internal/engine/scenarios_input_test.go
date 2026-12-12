@@ -495,6 +495,68 @@ func TestTheImplementerReadsTheFeatureFilesItsTaskNamesAndNothingIsCommitted(t *
 	}
 }
 
+// moveLines are the lines the scenarios check printed at the move of each task, by task.
+func moveLines(t *testing.T, r *run.Run, tasks ...string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for _, task := range tasks {
+		b, err := os.ReadFile(filepath.Join(r.Dir, "logs", task+"-move-1-scenarios-midgard-react.log"))
+		if os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "tags=") {
+				got[task] = strings.TrimSpace(line)
+			}
+		}
+	}
+	return got
+}
+
+// The named test (CS-T16): a move's acceptance: [accept, scenarios] finds scenarios through the realm's scenarios
+// block, which no entry of its checks names, and runs the realm's scenarios check with the ids that are due at the
+// move: those whose naming tasks are all done, the moving task counted, and none given up. They are the ids its loop
+// ran. With none due, the check is skipped with a note.
+func TestTheMovesAcceptanceRunsTheScenariosThatAreDue(t *testing.T) {
+	t.Parallel()
+	check, _ := scenariosCheck(t, "", 0)
+	realms := scenarioRealms(check)
+	realms[0].pack = strings.Replace(realms[0].pack, "checks:\n", "checks:\n  accept: [\"true\"]\n", 1)
+	nodes := scenarioFront + strings.Replace(scenarioNodes, "{ id: move, kind: pointer, realm: leaf }", "{ id: move, kind: pointer, realm: leaf, acceptance: [accept, scenarios] }", 1)
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/api", []string{"S01", "S02"}, "p-T001"),
+		scenarioTask("p-T003", "repos/web", []string{"S02"}, "p-T002"), scenarioTask("p-T004", "repos/api", []string{"S03"}, "p-T003"))
+	script := frontSteps(versionFeature, galleryFeature) + writeStep("p-t001-implement", "api.txt") + writeStep("p-t002-implement", "api2.txt") +
+		writeStep("p-t003-implement", "web.txt") + writeStep("p-t004-implement", "api4.txt")
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: nodes, script: withPlan(plan, "steps:\n"+script), realms: realms,
+		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: &sandboxfake.Sandbox{}})
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	want := map[string]string{
+		"p-t002": "tags=@S01 dir=docs/scenarios work=repos/api/api.txt",
+		"p-t003": "tags=@S01 or @S02 dir=docs/scenarios work=repos/api/api.txt repos/web/web.txt",
+		"p-t004": "tags=@S01 or @S02 or @S03 dir=docs/scenarios work=repos/api/api.txt repos/web/web.txt",
+	}
+	got := moveLines(t, r, "p-t001", "p-t002", "p-t003", "p-t004")
+	for task, line := range want {
+		if got[task] != line {
+			t.Errorf("%s's move: the scenarios check printed %q; want %q", task, got[task], line)
+		}
+	}
+	if line, ran := got["p-t001"]; ran {
+		t.Errorf("p-t001's move ran the scenarios check (%q); no scenario is due there", line)
+	}
+	text := ledgerText(t, r)
+	if lineWith(text, `"ygg.node.id":"p-t001-move","event":"check_result"`, `"ygg.result":"scenarios: skipped","ygg.note":"no scenario is due"`) < 0 {
+		t.Errorf("the ledger does not say p-t001's move skipped the scenarios:\n%s", text)
+	}
+	if lineWith(text, `"ygg.node.id":"p-t003-move","event":"check_result"`, `"ygg.result":"scenarios: exit 0"`, `"ygg.realm.name":"midgard-react"`) < 0 {
+		t.Errorf("the ledger lacks p-t003's move's scenarios check:\n%s", text)
+	}
+}
+
 // readFile is the text of the file at path.
 func readFile(t *testing.T, path string) string {
 	t.Helper()
