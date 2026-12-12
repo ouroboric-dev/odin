@@ -20,6 +20,7 @@
   <h1 class="title">Graph editor</h1>
   <button type="button" id="packs-toggle" aria-pressed="false" aria-controls="packs">Packs and runs</button>
   <p class="open"><span class="id" id="pack-name"></span> <span class="version" id="pack-version"></span></p>
+  <button type="button" class="verdict-chip" id="verdict-chip" aria-controls="verdict" hidden><span class="sign" id="chip-sign" aria-hidden="true"></span><span id="chip-words"></span></button>
   <label class="caption" id="realm-label" for="realm">Realm preview</label>
   <select id="realm" aria-describedby="realm-help"><option value="">None</option></select>
   <div class="mode" id="mode" role="radiogroup" aria-label="Mode">
@@ -36,12 +37,23 @@
     <button type="button" id="run-leave">Leave the run</button>
   </div>
   <p class="run-line" id="run-stage"></p>
+  <p class="run-outcome" id="run-outcome" hidden><span class="sign" aria-hidden="true">✓</span><span id="outcome-words"></span></p>
   <p class="caption" id="run-why" hidden></p>
+  <p class="run-since" id="run-since" hidden></p>
   <p id="run-ledger" hidden></p>
   <p class="problem" id="run-problem" hidden></p>
   <div class="run-waits" id="run-waits" hidden>
-    <p class="waits-words" id="waits-words"></p>
-    <p class="answers">Answer in a terminal: <code class="answer" id="answer-approve"></code> <code class="answer" id="answer-reject"></code></p>
+    <div class="waits-head">
+      <p class="waits-words" id="waits-words"></p>
+      <button type="button" id="gate-read" aria-controls="file">Read the gate's file</button>
+    </div>
+    <p class="waits-why" id="waits-why" hidden></p>
+    <p class="waits-decides" id="waits-decides" hidden></p>
+    <div class="answers">
+      <p class="answers-lead">Answer in a terminal:</p>
+      <p class="answer-line"><code class="answer" id="answer-approve"></code> <span id="approve-does"></span></p>
+      <p class="answer-line"><code class="answer" id="answer-reject"></code> <span id="reject-does"></span></p>
+    </div>
   </div>
   <p class="unseen" id="run-said" role="status"></p>
 </section>
@@ -125,6 +137,7 @@
         <p class="hint" id="not-waiting" hidden></p>
         <div class="run-table-place" id="run-sessions"></div>
         <div class="run-table-place" id="run-tasks" hidden></div>
+        <div class="run-table-place" id="run-answers" hidden></div>
         <div id="run-items"></div>
       </div>
     </div>
