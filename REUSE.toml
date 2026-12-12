@@ -31,3 +31,12 @@ path = ["internal/graphserve/page/logo/*.svg", "internal/graphserve/page/logo/*.
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Bruno Guilhermo de Barros Valério"
 SPDX-License-Identifier = "LicenseRef-Ouroboric-Trademark"
+
+# The serpent's drawings are trademarks too: the graph editor's glyphs of the logo's serpent (DESIGN.md, The
+# Serpent Rule). Only the brand's owner draws them again (docs/serpent/README.md). This table comes after docs/**
+# so that it, and not CC-BY-4.0, applies to them.
+[[annotations]]
+path = ["docs/serpent/*.svg"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Bruno Guilhermo de Barros Valério"
+SPDX-License-Identifier = "LicenseRef-Ouroboric-Trademark"
