@@ -190,3 +190,50 @@ func emptyDir(dir string) error {
 	}
 	return nil
 }
+
+// Size counts what Export would write from sources, from git ls-tree -r -l at each source's commit, and writes
+// nothing: the bytes and the number of its entries, a submodule's commit aside. A link counts as a file of its
+// target's length; Export refuses it.
+func Size(ctx context.Context, sources []Source) (bytes int64, files int, err error) {
+	for _, s := range sources {
+		rev := s.Rev
+		if rev == "" {
+			rev = "HEAD"
+		}
+		if !revPattern.MatchString(rev) {
+			return 0, 0, fmt.Errorf("a snapshot source at %q: %q is neither HEAD nor a full commit hash", s.Rel, s.Rev)
+		}
+		out, err := s.Repo.Output(ctx, "ls-tree", "-r", "-l", "-z", "--full-tree", rev)
+		if err != nil {
+			return 0, 0, fmt.Errorf("counting %s: %w", s.Rel, err)
+		}
+		for _, rec := range splitZ(out) {
+			meta, _, ok := strings.Cut(rec, "\t")
+			f := strings.Fields(meta)
+			if !ok || len(f) != 4 {
+				return 0, 0, fmt.Errorf("git ls-tree gave an entry that is not understood: %q", rec)
+			}
+			if f[0] == "160000" {
+				continue
+			}
+			n, err := strconv.ParseInt(f[3], 10, 64)
+			if err != nil {
+				return 0, 0, fmt.Errorf("git ls-tree gave a size that is not understood: %q", rec)
+			}
+			bytes += n
+			files++
+		}
+	}
+	return bytes, files, nil
+}
+
+// splitZ is the records of a -z list, with no empty one.
+func splitZ(out []byte) []string {
+	var recs []string
+	for _, rec := range strings.Split(string(out), "\x00") {
+		if rec != "" {
+			recs = append(recs, rec)
+		}
+	}
+	return recs
+}

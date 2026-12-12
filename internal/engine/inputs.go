@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -71,7 +72,8 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 		return realmRulesBody(r, n, who)
 	case schema.SourceScenarioSteps:
 		return scenarioStepsInput(r, n)
-	case schema.SourceChange, schema.SourceOpenFindings, schema.SourceCheckResults:
+	case schema.SourceChange, schema.SourceOpenFindings, schema.SourceCheckResults, schema.SourceProject:
+		// The project's section comes from the copy seedScratch wrote, with its commits (projectBody).
 		v, ok := extra[name]
 		switch {
 		case !ok, v == "" && !slices.Contains(emptyAllowed, name):
@@ -164,6 +166,21 @@ func scenariosNotRunBody(status string) fieldRenderer {
 		}
 		return body, nil
 	}
+}
+
+// projectBody is the section of the input project (change graph spec §3.3), in the spec's words: the copy in project/,
+// at the umbrella's commit, then each leaf, by its path, at the commit the umbrella records, as the copy holds them.
+func projectBody(umbrella string, leaves map[string]string) string {
+	text := "A copy of the project's committed files is in `project/`, at commit `" + umbrella + "`. It is a copy: " +
+		"what you write there is thrown away. Read it; do not edit it.\n\n"
+	if len(leaves) == 0 {
+		return text + "The project has no leaves.\n"
+	}
+	items := make([]string, 0, len(leaves))
+	for _, path := range slices.Sorted(maps.Keys(leaves)) {
+		items = append(items, "`"+path+"` at `"+leaves[path]+"`")
+	}
+	return text + "Its leaves, each at the commit the project records:\n\n" + mdsafe.Bullets(items)
 }
 
 // dateOf is the date of the date input: Odin's clock, in UTC.
