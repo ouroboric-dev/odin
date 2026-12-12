@@ -90,6 +90,8 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 		sp.verify = verifyUI(r)
 	case schema.ContractUIOutline:
 		sp.verify = verifyOutline(ctx, r, n)
+	case schema.ContractScenarios:
+		sp.verify = verifyScenarios(r, n)
 	}
 	return sp, nil
 }

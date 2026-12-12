@@ -281,6 +281,47 @@ func TestOnAnEmptyProjectTheScenariosStepFindsTheWebRealmThroughTheSpec(t *testi
 	}
 }
 
+// The named test (CS-T16): Odin checks the scenarios step's answer against the web realm's step patterns and the
+// binding contract's operations (Gungnir's CheckAnswer), which its output's own check does not know. An answer with a
+// step line no pattern matches, or one that calls an operation the contract lacks, is refused at the step that wrote
+// it: its session is asked once more, with the problem, in the same workspace, which still holds both input files.
+func TestTheScenariosStepsAnswerIsCheckedAgainstThePatternsAndTheContract(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, line, says string
+	}{
+		{"a step line no pattern matches", "Then the studio dances", `the step \"the studio dances\" matches no step pattern`},
+		{"a call of an operation the contract lacks", `When I call "deleteGallery"`, "the step calls the operation deleteGallery, which is not in the binding contract: call one of healthCheck, getVersion"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			bad := feature("version.feature", strings.Replace(versionFeature.Text, `    Then the answer is 200`, "    "+c.line, 1))
+			seen := t.TempDir()
+			steps := contractStep() + "  write-scenarios:\n" +
+				"    - result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(bad) + " }\n" +
+				"    - actions: [ " + copyInputs(seen, "2") + " ]\n      result: { status: ok, summary: wrote them again, output: " + scenariosAnswer(versionFeature) + " }\n"
+			r := frontRun(t, "unattended", steps)
+			if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+				t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+			}
+			text := ledgerText(t, r)
+			if lineWith(text, `"ygg.node.id":"write-scenarios","event":"output_refused"`, c.says) < 0 {
+				t.Errorf("the ledger does not refuse the first answer for %q:\n%s", c.says, text)
+			}
+			if p := promptOf(t, r, "write-scenarios-2"); !strings.Contains(p, "## Your answer could not be used") || !strings.Contains(p, strings.ReplaceAll(c.says, `\"`, `"`)) {
+				t.Errorf("the session asked again was not told the problem:\n%s", p)
+			}
+			if got := readFile(t, filepath.Join(seen, "steps-2")); got != scenarioSteps {
+				t.Errorf("the session asked again found inputs/scenario_steps.txt as %q", got)
+			}
+			if got := readFile(t, filepath.Join(seen, "contract-2")); got != scenarioContract {
+				t.Errorf("the session asked again found inputs/contract.yaml as %q", got)
+			}
+		})
+	}
+}
+
 // readFile is the text of the file at path.
 func readFile(t *testing.T, path string) string {
 	t.Helper()

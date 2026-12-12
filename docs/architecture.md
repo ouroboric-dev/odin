@@ -458,7 +458,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the one with a `scenarios` block), in its prompt. Its scratch workspace holds `inputs/scenario_steps.txt`, the
   realm's file as it is, and `inputs/contract.yaml`, the binding contract's OpenAPI text, the files `ygg-submit`'s rules
   of the scenarios read (`writeScenarioInputs`). `promptFor` empties `inputs/`, so both are written after it, on
-  every try, a reseed included.
+  every try, a reseed included. Odin checks the step's answer itself (`verifyScenarios`): Gungnir's `CheckAnswer`,
+  with those patterns and the binding contract's operation ids, refuses a step line no pattern matches and a call of
+  an operation the contract lacks, and the session is asked once more with the problems, as for an answer that breaks
+  its contract.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in

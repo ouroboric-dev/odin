@@ -324,3 +324,52 @@ func writeScenarioInputs(r *run.Run, n schema.Node) error {
 	}
 	return nil
 }
+
+// verifyScenarios is Odin's own check of the scenarios step's answer, which its output's check cannot make: Gungnir's
+// CheckAnswer, given the step patterns of the realm whose leaf runs the scenarios and the binding contract's operation
+// ids. A step line no pattern matches, or an "I call" of an operation the contract lacks, is refused at the step that
+// wrote it, and its session is asked once more with the problems, as for an answer that breaks its contract. An answer
+// the adapter read from a features_dir (gleipnir's submit.Document) is the same document. Without the patterns or the
+// contract the check cannot run, which fails the node: it is the run's mistake, never the step's.
+func verifyScenarios(r *run.Run, n schema.Node) func([]byte, bool) error {
+	return func(raw []byte, _ bool) error {
+		sc, err := schema.Decode[schema.Scenarios](schema.ContractScenarios, raw)
+		if err != nil || sc.Blocked != nil {
+			return err
+		}
+		steps, ops, err := answerCheckInputs(r, n)
+		if err != nil {
+			return &verifyStop{err}
+		}
+		return sc.CheckAnswer(steps, ops)
+	}
+}
+
+// answerCheckInputs are the step patterns and the binding contract's operation ids that the scenarios step's answer is
+// held to.
+func answerCheckInputs(r *run.Run, n schema.Node) ([]schema.StepPattern, []string, error) {
+	rl, err := scenariosRealmFor(r, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	text, err := stepPatterns(rl)
+	if err != nil {
+		return nil, nil, &nodeFailure{err}
+	}
+	steps, err := schema.ParseStepPatterns(string(text))
+	if err != nil {
+		return nil, nil, &nodeFailure{fmt.Errorf("the step patterns of the realm %s: %w", rl.Name, err)}
+	}
+	b, err := bindingOf(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	if b == nil {
+		return nil, nil, &nodeFailure{fmt.Errorf("node %s writes the scenarios, which call the binding contract's operations, and no node of the graph writes a binding contract (%s)", n.ID, schema.ContractAPI)}
+	}
+	ops := make([]string, len(b.ops))
+	for i, o := range b.ops {
+		ops[i] = o.ID
+	}
+	return steps, ops, nil
+}
