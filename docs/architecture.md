@@ -439,13 +439,48 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   With none due the rung is skipped: it passes, starts no sandbox, and its `check_result` line says
   `scenarios: skipped`. Otherwise it runs the check of the one realm whose `pack.yaml` has `scenarios`
   (`Setup.ScenariosRealm`), typed, in a snapshot sandbox of that realm (`snapshot/<loop>/<realm>`), the task's leaf
-  at the attempt's commit and every other leaf at the commit the project records, within `DefaultScenariosTimeout`
-  (15m). The check is given `YGG_SCENARIOS` (`docs/scenarios`, where Odin publishes the scenarios), the due ids as
+  at the attempt's commit and every other leaf at the commit the project records, within the loop's
+  `scenarios_timeout`, which the graph's `scenarios-timeout` sets (Gungnir's `DefaultScenariosTimeout`, 15m, when it
+  is unset; the graph map shows that default as implied). The check is given `YGG_SCENARIOS` (`docs/scenarios`, where Odin publishes the scenarios), the due ids as
   `YGG_SCENARIO_TAGS` (`@S01 or @S02`) and the binding contract's variables. Each failing scenario is one finding;
   a service that did not answer uses no attempt, as for any rung. The rung keeps no record for the land
   (`LeafRecord.Checked`). Each attempt gets a new snapshot in the same sandbox, which stops when the loop ends,
   however it ends (`downScenarios`, `Run.DownSandbox`), so one loop's runs at a time. The due ids are in the order
-  the plan first names them. The input `scenarios` names the task's scenarios and those that will run.
+  the plan first names them. The input `scenarios` (`scenariosInput`, CS-T16) writes the feature files that hold
+  a scenario the task names, as the scenarios step wrote them, into the session's input folder of the leaf
+  (`.ygg-inputs/scenarios/` for the implementer, the reviewer's own folder for a reviewer), and no other file; it
+  names them, the task's ids and those that will run. Nothing of it is committed: the folder is one git ignores, and
+  Odin removes it after the session.
+- Finds the scenarios by the node that writes `ygg.scenarios/v1`, never by a node id, as it finds the binding
+  contract (CS-T16, `internal/run/scenarios.go`). When the graph loads, `checkScenarios` refuses a graph with two such
+  nodes, and one with none in which a loop has `scenarios: true` or a session declares the input `scenarios`.
+  `Setup.checkScenariosRealm` refuses a graph whose loop has `scenarios: true` when the build realms the run can make
+  its leaves from (`BuildRealms`: the loaded realms with a leaf recipe and the realm store's, not the project's leaves,
+  which a kickstart run's `init` makes later) hold no `scenarios` block, or more than one.
+- Gives the scenarios step, the session that declares `scenario_steps`, the step patterns of the realm whose leaf runs
+  the scenarios (`scenariosRealmFor`: of the realms of the project's leaves and of the leaves of the spec it reads,
+  the one with a `scenarios` block), in its prompt. Its scratch workspace holds `inputs/scenario_steps.txt`, the
+  realm's file as it is, and `inputs/contract.yaml`, the binding contract's OpenAPI text, the files `ygg-submit`'s rules
+  of the scenarios read (`writeScenarioInputs`). `promptFor` empties `inputs/`, so both are written after it, on
+  every try, a reseed included. Odin checks the step's answer itself (`verifyScenarios`): Gungnir's `CheckAnswer`,
+  with those patterns and the binding contract's operation ids, refuses a step line no pattern matches and a call of
+  an operation the contract lacks, and the session is asked once more with the problems, as for an answer that breaks
+  its contract.
+- Reads the plan against the run's scenarios (`scenariosReadiness`, CS-T16): when a node of the graph writes
+  `ygg.scenarios/v1` and the run kept its answer, readiness gets Gungnir's `WithScenarios`, beside `WithContract`,
+  with the scenarios as `Scenarios.Read` gives them and the web leaf, the one leaf of the project or of the leaves file
+  whose realm runs the scenarios. A scenario no task names, an id that is no scenario, a `@browser` scenario no task of
+  the web leaf names, a scenario whose last naming task comes before the builder of an operation it calls, and a call
+  of an operation the contract lacks reach the planner as readiness problems. The web leaf is Odin's to find: none
+  (`schema.ErrWebLeaf`), two realms that run scenarios, or two leaves of that realm fail the tasks node.
+- Publishes the scenarios as their own view: a `publish` node whose source writes `ygg.scenarios/v1` writes each
+  feature file, as its bytes, to `<to>/scenarios/` (`docs/scenarios/` for `to: docs`), and commits them as it
+  commits every published document. A new set replaces the folder whole: a file git tracks there that the new answer
+  lacks is removed in the same commit (`staleScenarios`). The scenarios rung reads that folder (`scenariosFolder`).
+  The `scenarios` approval point stops by mode (stop, stop, auto). Its page (`scenariosGateSection`) shows the binding
+  contract beside the scenarios, each feature file whole, and the closing summary of the scenarios step's last
+  session, `State.Summaries`, which the adapters keep from the session's final answer (its first 1000 characters):
+  a file answer carries no notes, so a rule of the spec the step left out reaches the approver there.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in
@@ -609,6 +644,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   order, on its acceptance stack and with the services `services.For` gives every leaf of the project, in
   a snapshot of its own at `snapshot/<node>/<realm>`; the first failure is the move's, and a project where
   no realm has the check is refused. What a leaf's working copy holds beyond its commits never reaches it.
+  `acceptance: [..., scenarios]` names the scenarios check, which a realm defines with its `scenarios` block,
+  not with its `checks` (`run.DefinesAcceptance`, CS-T16). It runs the realm's scenarios check, untyped, with the
+  ids due at the move in `YGG_SCENARIO_TAGS` and the published folder in `YGG_SCENARIOS`, within the time limit of
+  the task's scenarios loop (`moveScenarios`). The ids due are `dueScenarios`'s: those whose naming tasks are all
+  done, the moving task counted as done, and none given up, so the move runs the scenarios its loop ran. With none
+  due, it logs `scenarios: skipped` with the note `no scenario is due`; with no sandbox, the move fails.
 - Reads every agent session's output through one channel (change typed-boundaries): the document the
   session handed to the `submit` tool, or else its whole final answer as exactly one JSON document, decoded
   against the node's contract. An output that does not validate is asked for once more, in a new session told

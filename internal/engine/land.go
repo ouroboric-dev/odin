@@ -284,6 +284,22 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 		if len(realms) == 0 {
 			return &nodeFailure{fmt.Errorf("node %s runs the acceptance check %s, and no realm of this project has an acceptance check %s", n.ID, c, c)}
 		}
+		// The scenarios check runs the scenarios that are due at the move, in the snapshot, within the scenarios' own time
+		// limit; with none due it is skipped, and its line says so (CS-T16).
+		timeout, env := time.Duration(n.Timeout), map[string]string(nil)
+		if c == ScenariosRung {
+			due, limit := moveScenarios(r, n)
+			if len(due) == 0 {
+				if err := r.Log(gungnir.Event{Name: gungnir.EventCheckResult, Node: n.ID, Attempt: attempt, Result: ScenariosRung + ": skipped", Note: "no scenario is due"}); err != nil {
+					return err
+				}
+				continue
+			}
+			if r.Sandbox == nil {
+				return &nodeFailure{fmt.Errorf("node %s runs the scenarios at its move, which run in a snapshot sandbox, and this run has none", n.ID)}
+			}
+			timeout, env = limit, map[string]string{ScenariosEnv: scenariosFolder(r), ScenarioTagsEnv: scenarioTags(due)}
+		}
 		for _, rl := range realms {
 			exec := func(argv []string, logPath string) (error, error) {
 				return command(ctx, r, n.ID, "", parentDir, argv, time.Duration(n.Timeout), logPath)
@@ -302,8 +318,11 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 				if runner, err = withBound(r, n.ID, runner); err != nil {
 					return err
 				}
+				if env != nil {
+					runner = envRunner{runner, env}
+				}
 				exec = func(argv []string, logPath string) (error, error) {
-					return commandOn(ctx, runner, n.ID, argv, time.Duration(n.Timeout), logPath)
+					return commandOn(ctx, runner, n.ID, argv, timeout, logPath)
 				}
 			}
 			if err := runChecksWith(ctx, r, n, attempt, []string{c}, rl, true, exec); err != nil {

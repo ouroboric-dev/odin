@@ -103,6 +103,14 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 		}
 		opts = append(opts, schema.WithContract(owner, b.ops))
 	}
+	// A run with scenarios: the plan must name each of them, in a task that comes late enough (CS-T10).
+	withScenarios, err := scenariosReadiness(r, spec)
+	if err != nil {
+		return nil, "", "", nil, "", err
+	}
+	if withScenarios != nil {
+		opts = append(opts, withScenarios)
+	}
 	var problems []schema.Problem
 	if err := schema.CheckReady(fs, leaves, opts...); err != nil {
 		var re *schema.ReadinessError
@@ -110,6 +118,9 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 		case errors.Is(err, schema.ErrContractLeaf):
 			// The leaf that owns the contract is Odin's to find, never the planner's to fix.
 			return nil, "", "", nil, "", &nodeFailure{fmt.Errorf("the run binds the contract that %s wrote, and no single leaf of the project owns the API's contract (a realm's leaf.contract): %w", b.node, err)}
+		case errors.Is(err, schema.ErrWebLeaf):
+			// The web leaf, the one whose realm runs the scenarios, is Odin's to find, never the planner's to fix.
+			return nil, "", "", nil, "", &nodeFailure{fmt.Errorf("the run has scenarios, and no leaf of the project is of the realm that runs them (scenarios in its pack.yaml): %w", err)}
 		case !errors.As(err, &re):
 			return nil, "", "", nil, err.Error(), nil
 		}

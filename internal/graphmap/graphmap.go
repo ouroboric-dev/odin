@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"go.yaml.in/yaml/v3"
@@ -366,9 +367,9 @@ func value(n *yaml.Node) (any, error) {
 	return v, err
 }
 
-// implied gives what the contract set for a node whose file does not (spec §3.2): the attempts of a loop, the
-// returns of a node with back_to, the node a gate re-runs, and the reviews of a fanout whose body holds a
-// review node.
+// implied gives what the contract set for a node whose file does not (spec §3.2): the attempts of a loop and the
+// scenarios_timeout of one that runs the scenarios, the returns of a node with back_to, the node a gate re-runs, and
+// the reviews of a fanout whose body holds a review node.
 func implied(at *yaml.Node, n schema.Node) []schema.GraphViewField {
 	var out []schema.GraphViewField
 	add := func(key string, v any) {
@@ -377,6 +378,9 @@ func implied(at *yaml.Node, n schema.Node) []schema.GraphViewField {
 	}
 	if n.Kind == schema.KindLoop && !has(at, "attempts") {
 		add("attempts", n.Attempts)
+	}
+	if n.Kind == schema.KindLoop && n.Scenarios && !has(at, "scenarios_timeout") {
+		add("scenarios_timeout", shortDuration(time.Duration(n.ScenariosTimeout)))
 	}
 	if n.BackTo != "" && !has(at, "returns") {
 		add("returns", n.Returns)
@@ -426,4 +430,16 @@ func (m *mapper) addInputs(from string, input []string) {
 			m.refs = append(m.refs, schema.GraphViewRef{From: from, To: in, Kind: "input"})
 		}
 	}
+}
+
+// shortDuration is d as a graph file writes it, without the zero units Go adds: "15m", not "15m0s".
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }

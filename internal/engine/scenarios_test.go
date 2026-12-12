@@ -35,7 +35,7 @@ const scenarioNodes = `  - { id: plan, kind: agent, role: planner, prompt: p.md,
 // which the second value names, and prints the tags and the folder it is given and the files of the implementers it
 // finds in the snapshot. Its first down runs say that a service did not answer. After them, it fails the scenario S01
 // (one failure, its test the id) when the snapshot's file broken says "broken", and passes otherwise; it prints what
-// that file says on a line of its own.
+// that file says on a line of its own. Run untyped, as at a move, it writes no result.
 func scenariosCheck(t *testing.T, broken string, down int) (check, count string) {
 	t.Helper()
 	doc := func(r schema.CheckResult) string {
@@ -58,20 +58,22 @@ func scenariosCheck(t *testing.T, broken string, down int) (check, count string)
 		script += `echo "broken=$(cat ` + broken + ` 2>/dev/null)"; ` +
 			`if grep -qs broken ` + broken + `; then printf '%s' '` + failed + `' > "$YGG_CHECK_RESULT"; exit 1; fi; `
 	}
-	script += `printf '%s' '` + pass + `' > "$YGG_CHECK_RESULT"`
+	script += `if [ -n "$YGG_CHECK_RESULT" ]; then printf '%s' '` + pass + `' > "$YGG_CHECK_RESULT"; fi`
 	return "[sh, -c, '" + strings.ReplaceAll(script, "'", "''") + "']", count
 }
 
 // scenarioRealms are the gallery's realms with a sandbox: the web realm has an acceptance stack and runs the
-// scenarios with check, and the API realm runs none.
+// scenarios with check, and the API realm runs none and owns the binding contract.
 func scenarioRealms(check string) []realmFiles {
 	realms := galleryRealms()
 	for i := range realms {
 		realms[i].pack += sandboxLeaves[strings.Index(sandboxLeaves, "sandbox:\n"):]
 	}
-	web := &realms[0]
+	web, api := &realms[0], &realms[1]
 	web.pack += "  acceptance: { stack: " + acceptanceStack + " }\nscenarios:\n  check: " + check + "\n  steps: devcontainer/checks/scenarios/steps.txt\n"
-	web.files["devcontainer/checks/scenarios/steps.txt"] = "I call {string}\nthe answer is {int}\n"
+	web.files["devcontainer/checks/scenarios/steps.txt"] = scenarioSteps
+	api.pack = strings.Replace(api.pack, "  checks: [unit]\n", "  checks: [unit]\n  contract: openapi.yaml\n", 1)
+	api.files["templates/leaf/openapi.yaml"] = "openapi: 3.1.0\n"
 	return realms
 }
 
@@ -82,11 +84,23 @@ func scenarioTask(id, layer string, scenarios []string, deps ...string) schema.P
 	return t
 }
 
-// scenarioRun starts an unattended, sandboxed run of scenarioNodes on the gallery's two leaves.
+// scenarioRun starts an unattended, sandboxed run of scenarioNodes, after the steps of scenarioFront, on the gallery's
+// two leaves. The scenarios step writes S01 and S02 in one file, and S03 in another.
 func scenarioRun(t *testing.T, check, plan, script string) (*run.Run, *sandboxfake.Sandbox) {
 	t.Helper()
+	return scenarioRunOf(t, check, plan, script, versionFeature, galleryFeature)
+}
+
+// s01Feature is versionFeature with S01 alone, for a plan that names no other scenario: readiness holds a plan to name
+// every scenario the run has.
+var s01Feature = feature("version.feature", versionFeature.Text[:strings.Index(versionFeature.Text, "\n  @browser")+1])
+
+// scenarioRunOf is scenarioRun whose scenarios step writes files.
+func scenarioRunOf(t *testing.T, check, plan, script string, files ...schema.FeatureFile) (*run.Run, *sandboxfake.Sandbox) {
+	t.Helper()
 	fake := &sandboxfake.Sandbox{}
-	r := startRealms(t, realmsSetup{mode: "unattended", nodes: scenarioNodes, script: withPlan(plan, "steps:\n"+script), realms: scenarioRealms(check),
+	script = frontSteps(files...) + script
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: scenarioFront + scenarioNodes, script: withPlan(plan, "steps:\n"+script), realms: scenarioRealms(check),
 		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: fake})
 	return r, fake
 }
@@ -154,7 +168,7 @@ func TestTheScenariosThatAreDue(t *testing.T) {
 func TestEachLoopRunsTheScenariosThatAreDue(t *testing.T) {
 	t.Parallel()
 	check, _ := scenariosCheck(t, "", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01", "S02"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001"),
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01", "S02"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001"),
 		scenarioTask("p-T003", "repos/api", []string{"S03"}, "p-T001"))
 	script := writeStep("p-t001-implement", "api.txt") + writeStep("p-t002-implement", "web.txt") + writeStep("p-t003-implement", "api3.txt")
 	r, fake := scenarioRun(t, check, plan, script)
@@ -241,7 +255,7 @@ func upNames(fake *sandboxfake.Sandbox) []string {
 func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNeverRuns(t *testing.T) {
 	t.Parallel()
 	check, _ := scenariosCheck(t, "repos/api/broken.txt", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/api", []string{"S02"}, "p-T001"),
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/api", []string{"S02"}, "p-T001"),
 		scenarioTask("p-T003", "repos/web", []string{"S02", "S03"}, "p-T001"))
 	breaks := "    - actions: [ { write: { path: broken.txt, content: \"broken\\n\" } } ]\n      result: { status: ok, summary: broke it, output: '{\"summary\": \"done\"}' }\n"
 	script := writeStep("p-t001-implement", "api.txt") + "  p-t002-implement:\n" + strings.Repeat(breaks, 3) + writeStep("p-t003-implement", "web.txt")
@@ -277,13 +291,13 @@ func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNe
 func TestEachAttemptRunsTheScenariosAtItsOwnCommit(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "repos/api/broken.txt", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/web", nil, "p-T001"))
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/web", nil, "p-T001"))
 	result := "      result: { status: ok, summary: wrote it, output: '{\"summary\": \"done\"}' }\n"
 	script := "  p-t001-implement:\n" +
 		"    - actions: [ { write: { path: api.txt, content: \"done\\n\" } }, { write: { path: broken.txt, content: \"broken\\n\" } } ]\n" + result +
 		"    - actions: [ { write: { path: broken.txt, content: \"fixed\\n\" } } ]\n" + result +
 		writeStep("p-t002-implement", "web.txt")
-	r, fake := scenarioRun(t, check, plan, script)
+	r, fake := scenarioRunOf(t, check, plan, script, s01Feature)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
 	}
@@ -313,8 +327,8 @@ func TestEachAttemptRunsTheScenariosAtItsOwnCommit(t *testing.T) {
 func TestAScenariosCheckWhoseServiceDidNotAnswerUsesNoAttempt(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "", 1)
-	plan := planOf(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
-	r, _ := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
+	r, _ := scenarioRunOf(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"), s01Feature)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
 	}
@@ -332,8 +346,8 @@ func TestAScenariosCheckWhoseServiceDidNotAnswerUsesNoAttempt(t *testing.T) {
 func TestWithNoScenarioDueTheRungIsSkippedWithANote(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
-	r, fake := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
+	r, fake := scenarioRunOf(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"), s01Feature)
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
 	}
@@ -351,11 +365,17 @@ func TestWithNoScenarioDueTheRungIsSkippedWithANote(t *testing.T) {
 	}
 }
 
-// The scenarios check runs within the graph's scenarios-timeout, not the ladder's fixed limit, and typed.
+// The scenarios check runs within the loop's scenarios_timeout, which the graph's scenarios-timeout sets, not the
+// ladder's fixed limit, and typed. A node that sets none (a written zero is refused) takes Gungnir's default.
 func TestTheScenariosCheckRunsTypedWithinItsOwnTimeout(t *testing.T) {
 	t.Parallel()
-	spec := scenariosSpec([]string{"/opt/ygg/checks/accept-scenarios.sh"}, schema.Node{ID: "p-t001-implement"})
-	if spec.Name != ScenariosRung || !spec.Typed || spec.Timeout != 15*time.Minute || spec.Timeout == ExecTimeout {
-		t.Errorf("spec = %+v; want the typed check scenarios within 15m", spec)
+	for _, c := range []struct {
+		set, want time.Duration
+	}{{0, 15 * time.Minute}, {40 * time.Minute, 40 * time.Minute}, {2 * time.Minute, 2 * time.Minute}} {
+		n := schema.Node{ID: "p-t001-implement", Kind: schema.KindLoop, Scenarios: true, ScenariosTimeout: schema.Duration(c.set)}
+		spec := scenariosSpec([]string{"/opt/ygg/checks/accept-scenarios.sh"}, n)
+		if spec.Name != ScenariosRung || !spec.Typed || spec.Timeout != c.want || spec.Timeout == ExecTimeout {
+			t.Errorf("scenarios_timeout %s: spec = %+v; want the typed check scenarios within %s", c.set, spec, c.want)
+		}
 	}
 }

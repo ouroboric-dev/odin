@@ -15,7 +15,7 @@ import (
 //
 // They are, in Prepare's order: for every node, that it names a repo when it works in one, and, for an agent, a
 // loop and each reviewer, that the graph pack holds its prompt file and factory.yaml defines its role; a grade
-// node's need of the sandbox section; checkEarlierUI; checkPublish; and that the libraries hold every skill the
+// node's need of the sandbox section; checkEarlierUI; checkPublish; checkScenarios; and that the libraries hold every skill the
 // graph names. A node of the realm "leaf" takes its prompt from the realm of the task's leaf, so no file is
 // looked for here: RealmChecks holds it to a realm. What Prepare checks beyond these needs a project or a run:
 // that the repo a node names is one of the project's, and the making of an agent from its role (agents.New),
@@ -70,6 +70,9 @@ func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *sche
 		return err
 	}
 	if err := checkPublish(graphPath, g.Nodes, map[string]schema.Node{}); err != nil {
+		return err
+	}
+	if err := checkScenarios(graphPath, g.All()); err != nil {
 		return err
 	}
 	libs, err := openLibraries(cfg)
