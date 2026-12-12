@@ -188,7 +188,7 @@ Midnight neutrals with a single accent: the identity palette, used with care, at
 | `muted` | `#9AA3B2` | `#4F5868` | Captions, versions, paths, line numbers, a control's edge, a step's edge, frames, arrows. |
 | `accent` | `#FF4F00` | `#FF4F00` | The gate diamond where a person decides or will, the badge of a run mark that waits at a gate (on the map and in the tasks table), and the waiting band of a run that waits at one. |
 | `accent-text` | `#FF4F00` | `#B83A00` | The words of a run mark that waits, and the status of the task that waits in the tasks table. |
-| `on-accent` | `#0B0D12` | `#0B0D12` | The glyph on the waiting badge, and the words of the waiting band. |
+| `on-accent` | `#0B0D12` | `#0B0D12` | The glyph on the waiting badge, the words of the waiting band, and the focus outline on it. |
 | `ok` | `#3FB950` | `#1A7F37` | "accepted" in the verdict and its chip, and the sign of a run that is done. |
 | `warn` | `#D29922` | `#9A6700` | A running run with no new event for 10 minutes or more, in its top line. Allowed on `bg` only. |
 | `crit` | `#F85149` | `#CF222E` | "refused" in the verdict and its chip, a pack's error, a failed or interrupted run mark, a problem notice. |
@@ -501,13 +501,20 @@ edge to edge, with `on-accent` words. Its lines, each when the gate's file says 
    the file panel at the gate's file and gives it the focus.
 2. "Why:" and the file's own reasons (its "Why:" and "Reason:" lines); with none, from its mode and the gate's kind:
    "the run is in step-by-step mode, which stops at the design gate for a person".
-3. "It decides on:" and the first three items of the file's "What happened", with "and N more".
+3. What the person decides on (agreed with the founder on 2026-12-12): "It decides on:" and each section the file
+   has of its own after "What happened", by its name and what it concludes, its verdict line or else its first line:
+   "Reuse review: Nothing to remove", "Design conformance: The spec does not deviate from the design", "Open questions
+   of the design: None", "Contract evidence: escalate". The sections of the cost, the answer, a blocked task and the
+   command that serves the screens say nothing of it, and are left out. A file with no such section, as at a feature
+   gate, says "What happened:" and its first three items made short, the node and what it did, with no paths:
+   "ui-docs: 15 file(s) under docs". Past three, either ends in "and N more".
 4. "Answer in a terminal:", and beside it, one under the other, the commands of README.md with the run's id and the
    gate filled in, each followed by what it does: `ygg approve <run-id> <gate>` "lets the run go on.", and
    `ygg reject <run-id> <gate> --reason "..."` "runs `<node>` again, with your reason." (the node the file names).
 
 The page reads these from the gate's file, which odin's engine writes (`internal/engine/gates.go`), and cuts each line
-at 200 letters. Each command is in Mono, `text` on a patch of `bg` with 4 px corners, and one click selects all of
+at 200 letters. What has the focus on the band is outlined in `on-accent`, as its words are: the page's `text`
+outline is 2.86:1 on `accent` in dark mode. Each command is in Mono, `text` on a patch of `bg` with 4 px corners, and one click selects all of
 it. The band is the last of the top lines, so the state word above it does not move when the
 band comes or goes. While the band shows, the sentence of the state leaves out the gate, which the band says.
 
@@ -570,17 +577,20 @@ gates, closed frames and stages, and the boxes inside an open frame, not the ope
 map that way by three quarters of what is seen, at once. The cue is a control: the button's edge and hover, 24 px high
 as a value button is, since it lies over the map, `0 8px` padding, UI type, `text` on `bg`. Its arrow is drawn as the
 run marks' glyphs are, 12 px square with a 1.5 px `text` line. It stands in the middle of its edge, 8 px in; with the
-legend open, the left cue stands at the legend's right. A cue with nothing past its edge is hidden, so a map that is
-fitted, or that fits, has none. A cue that had the focus and is hidden by its own press gives the focus to the cue of
-the other side.
+legend open, the left cue stands at the legend's right. It lies over the map, and what it lies over is not seen: its
+number counts too the boxes under it, and a box the page brings into view (a pick, the keyboard's focus, the run's
+place) stops clear of it, unless the box is too large for the room the cue leaves. A cue with nothing past its edge
+is hidden, so a map that is fitted, or that fits, has none. A cue that had the focus and is hidden by its own press
+gives the focus to the cue of the other side.
 
 **The run's place.** In a run, the operator who comes back looks for where the run is: the gate it waits at, or the
-node it runs. When the run's map is drawn, it moves just far enough to show that box, or the closed stage or frame that
-holds it, with room for its outline. It keeps its scale, Fit stays as the operator set it, and nothing opens (The
+node it runs. When the run's map is drawn, it moves to put that box, or the closed stage or frame that holds it, in the
+middle of what is seen, as far as the map goes (agreed with the founder on 2026-12-12): found at a look, with its
+neighbours around it and clear of the cues. It keeps its scale, Fit stays as the operator set it, and nothing opens (The
 Overview First Rule). When the run moves on to another place, the map follows it only if the place it left was in
 view: a map the operator moved elsewhere stays where they put it. In the map's row, "Go to the gate" (while the run
 waits at one) or "Go to the node" (while it has any other place) goes back: it opens the fold that holds the place,
-picks the node, gives its box the focus and brings it into view. A run that is done has no place, and no button.
+picks the node, gives its box the focus and puts it in the middle of what is seen. A run that is done has no place, and no button.
 
 **Run marks.** In run mode, each box gets a 12 px glyph drawn with a 1.5 px line and the words of its state, time and
 note in caption. Glyph, word and colour each tell the state: `muted` for to do and skipped. `text` for running (a solid
@@ -611,7 +621,8 @@ edge. Both can show on one box.
 - **Do** keep spacing on the 4 px grid, and controls 32 px high (24 px for value buttons).
 - **Do** keep a live region in the DOM when it is empty: no height, no rule, never `display: none`.
 - **Do** say at each edge of the map what lies past it, since the map shows no scrollbar.
-- **Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline.
+- **Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline (`on-accent` on
+  the waiting band).
 
 <!-- markdownlint-disable-next-line MD026 -->
 ### Don't:

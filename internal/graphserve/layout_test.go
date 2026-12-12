@@ -269,6 +269,35 @@ func TestPickEdges(t *testing.T) {
 	checked(t, node, "testdata/pick/edges.js", append([]string{layout, pick}, viewFiles(t)...)...)
 }
 
+// A cue at an edge of the map lies over it, and what it lies over is not seen (DESIGN.md, The map: the edges; audit
+// 2026-12-12, P2): YggPick.under counts the boxes a cue covers, all or in part, that beyond does not already count
+// past the cue's edge, so the cue's number holds them. It runs where node is installed.
+func TestPickCountsWhatACueCovers(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick := pageScript(t, "layout.js"), pageScript(t, "pick.js")
+	script := `const fs = require("fs"), vm = require("vm");
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+vm.runInThisContext(fs.readFileSync(process.argv[2], "utf8"));
+const seen = { left: 0, top: 0, right: 800, bottom: 300 };
+const right = { left: 700, top: 138, right: 792, bottom: 162 }, down = { left: 360, top: 268, right: 440, bottom: 292 };
+const boxes = [
+  { x: 650, y: 120, w: 100, h: 48 }, // under the right cue, in view: counted
+  { x: 760, y: 130, w: 100, h: 48 }, // under the right cue and past the right edge: beyond counts it, under does not
+  { x: 650, y: 20, w: 100, h: 48 },  // at the right edge, above the cue: not under it
+  { x: 380, y: 260, w: 176, h: 48 }, // under the bottom cue, and cut by the bottom edge: beyond counts it
+  { x: 100, y: 240, w: 176, h: 40 }, // beside the bottom cue: not under it
+];
+console.log(JSON.stringify([YggPick.under(boxes, right, "right", seen), YggPick.under(boxes, down, "down", seen),
+  YggPick.under(boxes, right, "up", seen), YggPick.under(boxes, right, "sideways", seen), YggPick.under([], right, "right", seen)]));`
+	out, err := exec.Command(node, "-e", script, layout, pick).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "[1,0,2,0,0]" {
+		t.Errorf("under gives %s, want [1,0,2,0,0]: one box under the right cue that is in view; none under the bottom cue that beyond does not count; two under it, read as the top cue's; none for no side; none with no box", got)
+	}
+}
+
 // laidOut is what layout.js gives for a view, as far as the test reads it.
 type laidOut struct {
 	Boxes []struct{ ID, Kind, Parent string }

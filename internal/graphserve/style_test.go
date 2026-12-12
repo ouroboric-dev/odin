@@ -761,3 +761,63 @@ func TestContrast(t *testing.T) {
 			button { color: inherit; background: transparent; padding: var(--size-caption); }`), tk))
 	})
 }
+
+// bandRingFaults says where the focus outline on the waiting band could again be checked on a ground it does not
+// land on (audit 2026-12-12, P1). The page's outline (:focus-visible, in --text) names --bg; on the band's --accent
+// it is 2.86:1 in dark mode. So a rule of its own outlines what has the focus inside .run-waits in --on-accent, as
+// the band's words are, and names --accent as its ground, and TestContrast checks that true pair (5.9:1 in both
+// modes).
+func bandRingFaults(rules []cssRule) []string {
+	for _, r := range rules {
+		if strings.Join(strings.Fields(r.sel), " ") != ".run-waits :focus-visible" || len(r.at) > 0 {
+			continue
+		}
+		var colour, on string
+		for _, d := range r.decls {
+			switch d.prop {
+			case "outline-color":
+				colour = d.value
+			case "outline":
+				colour = d.value[strings.LastIndex(d.value, " ")+1:]
+			case "--on":
+				on = d.value
+			}
+		}
+		var faults []string
+		if colour != "var(--on-accent)" {
+			faults = append(faults, fmt.Sprintf(".run-waits :focus-visible outlines in %q, want var(--on-accent)", colour))
+		}
+		if on != "var(--accent)" {
+			faults = append(faults, fmt.Sprintf(".run-waits :focus-visible names its ground %q, want var(--accent), the band's", on))
+		}
+		return faults
+	}
+	return []string{"page.css has no rule .run-waits :focus-visible: the page's outline, --text on --bg, lands on the band's --accent unchecked"}
+}
+
+func TestStyleRingsTheBandOnItsGround(t *testing.T) {
+	css := string(read(t, "page.css"))
+	for _, f := range bandRingFaults(mustCSS(t, "page.css", cssText(t, "page.css"))) {
+		t.Error(f)
+	}
+	const rule = ".run-waits :focus-visible { outline-color: var(--on-accent); --on: var(--accent); }"
+	for name, c := range map[string]struct{ to, want string }{
+		"refuses a band with the page's outline":  {"", "has no rule .run-waits :focus-visible"},
+		"refuses the outline in --text":           {".run-waits :focus-visible { outline-color: var(--text); --on: var(--accent); }", "outlines in \"var(--text)\""},
+		"refuses a ground that is not the band's": {".run-waits :focus-visible { outline-color: var(--on-accent); --on: var(--bg); }", "names its ground \"var(--bg)\""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(css, rule) {
+				t.Fatalf("page.css does not hold %q", rule)
+			}
+			stripped, err := stripCSSComments(strings.Replace(css, rule, c.to, 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := bandRingFaults(mustCSS(t, name, stripped))
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}

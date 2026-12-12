@@ -279,6 +279,86 @@ console.log(JSON.stringify(YggWatch.gate(JSON.parse(fs.readFileSync(view, "utf8"
 	}
 }
 
+// The band's third line says what the person decides on (DESIGN.md, The waiting band; critique 2026-12-12 F2): the
+// gate file's own sections after "## What happened", each by its name and its verdict or first line, and with none,
+// what ran, made short. Here are the words odin's engine writes at each kind of gate (internal/engine/gates.go,
+// conformance.go, contract.go, uigate.go and escalation.go), so a change of them that the band no longer reads fails.
+func TestWatchSaysWhatTheGateDecides(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, watch := pageScript(t, "layout.js"), pageScript(t, "watch.js")
+	head := "# Approval point g (plan)\n\n- Run: r\n- Mode: step-by-step\n- Decision: stopped for a decision\n- Time: t\n\n## What happened\n\n"
+	tail := "\n## Cost so far\n\n- Tokens: 1 in, 1 out, 0 from cache\n- Turns: 1\n- Cost: $0.0000\n\n## Decide\n\n    ygg approve r g\n\nA rejection re-runs plan with the reason.\n"
+	type said struct {
+		Lead  string   `json:"lead"`
+		Items []string `json:"items"`
+		More  int      `json:"more"`
+	}
+	cases := map[string]struct {
+		text string
+		want said
+	}{
+		"a review's verdict, and not the paths it published": {
+			head + "- ui-docs (publish, attempt 1): 2 file(s) under docs: docs/a/ui.json, docs/a/ui.md\n- plan (agent, attempt 1): wrote the plan\n\n## Reuse review\n\nThe verdict: Nothing to remove.\n\nIt lists no findings.\n" + tail,
+			said{"It decides on", []string{"Reuse review: Nothing to remove"}, 0}},
+		"the design's open questions": {
+			head + "- design (agent, attempt 1): wrote the design\n\n## Open questions of the design\n\nNone.\n" + tail,
+			said{"It decides on", []string{"Open questions of the design: None"}, 0}},
+		"a list, by its first item": {
+			head + "- design (agent, attempt 1): wrote the design\n\n## Open questions of the design\n\n- q1: Which store?\n(Who can answer: owner)\n- q2: Which port?\n(Who can answer: owner)\n" + tail,
+			said{"It decides on", []string{"Open questions of the design: q1: Which store? (and 1 more)"}, 0}},
+		"the conformance and the contract, each a section": {
+			head + "\n## Design conformance\n\nThe spec does not deviate from the design.\n\n## Contract evidence\n\n- Move: repos/api: a -> b\n- Verdict: escalate\n- Why: it looks like a contract\n" + tail,
+			said{"It decides on", []string{"Design conformance: The spec does not deviate from the design", "Contract evidence: escalate"}, 0}},
+		"what ran, short, where the file says nothing more": {
+			head + "- ui-docs (publish, attempt 1): 15 file(s) under docs: docs/a/ui.json, docs/a/ui.md\n- impl (loop, attempt 2): passed in attempt 2 of 3 with 0 minor finding(s) open\n- plan (agent, attempt 1): wrote the plan: three tasks\n- land (merge, attempt 1): merged b into main\n" + tail,
+			said{"What happened", []string{"ui-docs: 15 file(s) under docs", "impl (attempt 2): passed in attempt 2 of 3 with 0 minor finding(s) open", "plan: wrote the plan: three tasks"}, 1}},
+		"an escalation, by its findings": {
+			"# Escalation at loop impl (escalation)\n\n- Run: r\n- Mode: step-by-step\n- Time: t\n- Reason: attempts\n\n## What happened\n\nThe loop ran out of attempts.\n\n## Findings still open\n\n- F1 (major, from quality) at a.go:3\n  It fails.\n" + tail,
+			said{"It decides on", []string{"Findings still open: F1 (major, from quality) at a.go:3"}, 0}},
+		"nothing, where nothing ran": {head + tail, said{"", []string{}, 0}},
+	}
+	texts := map[string]string{}
+	for name, c := range cases {
+		texts[name] = c.text
+	}
+	in := filepath.Join(t.TempDir(), "texts.json")
+	b, err := json.Marshal(texts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(in, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `const fs = require("fs"), vm = require("vm");
+const [layout, watch, texts] = process.argv.slice(1);
+vm.runInThisContext(fs.readFileSync(layout, "utf8"));
+vm.runInThisContext(fs.readFileSync(watch, "utf8"));
+const out = {};
+for (const [name, text] of Object.entries(JSON.parse(fs.readFileSync(texts, "utf8")))) {
+  out[name] = YggWatch.decision({ run: { state: "stopped" }, waiting: { node: "g", text: text } });
+}
+out["a run that waits at no gate"] = YggWatch.decision({ run: { state: "running" }, waiting: null });
+console.log(JSON.stringify(out));`
+	out, err := exec.Command(node, "-e", script, layout, watch, in).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	var got map[string]said
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	cases["a run that waits at no gate"] = struct {
+		text string
+		want said
+	}{"", said{"", []string{}, 0}}
+	for name, c := range cases {
+		g := got[name]
+		if g.Lead != c.want.Lead || !slices.Equal(g.Items, c.want.Items) || g.More != c.want.More {
+			t.Errorf("%s: decision is %+v, want %+v", name, g, c.want)
+		}
+	}
+}
+
 // runMark is a mark of YggWatch.marks, as the test reads it.
 type runMark struct {
 	State string `json:"state"`
