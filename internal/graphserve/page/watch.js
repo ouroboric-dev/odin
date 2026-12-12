@@ -55,7 +55,19 @@
 //           10) as the ones decided, so the wait never goes back when a person decides
 //   tasks   "Tasks: 5 done · 1 running · 0 blocked · 5 to do (of 11)", or "" for a run with no task
 //   asks    what the asking does: "Asks again every 3 s.", or that the run is done and the page asks no more
-//   ms      the figures under the words: time, wait, stopped, last (null with no line), stage (null with no time)
+//   now     the state as the tab and the top line lead with it (DESIGN.md, The tab): Running, Waiting for you
+//           (stopped at a gate), Paused, Interrupted, Unknown, Failed, Done
+//   title   the tab's title, which starts with now, as a browser cuts a title from its end, such as "Waiting for
+//           you · Run <id> · Graph editor" for a run that waits at a gate
+//   said    what a screen reader says when the state changes, and only then: "Run <id>: waiting for you at
+//           design-gate.", "Run <id>: done."; it holds no time, so it is the same text until the state changes
+//   waits   "" unless the run waits at a gate: "Waiting for you at <node>.", with ", in the task <task>" for a gate
+//           inside a task
+//   answers the commands that answer the gate (README.md: ygg approve and ygg reject), with the run's id and the
+//           gate's node filled in, or [] unless the run waits at a gate. Each takes its required words only: approve
+//           takes none, reject a reason, which the person writes in place of the three dots
+//   besides why without the sentence of the gate it waits at, which waits says: "" in most runs
+//   ms     the figures under the words: time, wait, stopped, last (null with no line), stage (null with no time)
 //           and stageWait
 //
 // The marks (spec §3.4 and §3.10)
@@ -148,6 +160,19 @@
     failed: "failed",
     done: "done",
   };
+
+  // NOW is the state as the tab and the top line lead with it (DESIGN.md, The tab). A run that waits at a gate waits
+  // for the one who reads the page.
+  const NOW = {
+    running: "Running",
+    stopped: "Waiting for you",
+    paused: "Paused",
+    interrupted: "Interrupted",
+    unknown: "Unknown",
+    failed: "Failed",
+    done: "Done",
+  };
+  const PAGE = "Graph editor"; // the page's own title, which ends the tab's title of a run
 
   // at gives the milliseconds of a date-time of the view. The view writes nanoseconds; a date of the browser reads
   // milliseconds.
@@ -447,6 +472,16 @@
     const r = view.run;
     const said = [];
     if (r.state === "stopped" && view.waiting) said.push("It waits at " + view.waiting.node + ".");
+    const more = besides(view, now);
+    if (more) said.push(more);
+    return said.join(" ");
+  }
+
+  // besides is why without the gate the run waits at: the sentences of a pause, a run no process holds, a run the
+  // page cannot tell of, and the error of a run.
+  function besides(view, now) {
+    const r = view.run;
+    const said = [];
     if (r.state === "paused" && r.paused) {
       said.push("Paused at " + r.paused.node + " for " + span(Number(now) - at(r.paused.since)) + ": " + r.paused.reason);
     }
@@ -454,6 +489,25 @@
     if (r.state === "unknown") said.push("The page cannot tell whether a process holds the run.");
     if (r.error) said.push("Error: " + r.error);
     return said.join(" ");
+  }
+
+  // shellWord is a word as a shell reads it: as it is when it holds only letters, digits and . _ / -, else in single
+  // quotes, so that a command the person pastes runs with the run's id and the gate's node, and nothing else.
+  function shellWord(text) {
+    const word = String(text);
+    return /^[A-Za-z0-9._/-]+$/.test(word) ? word : "'" + word.split("'").join("'\\''") + "'";
+  }
+
+  // gateWords are the words of a run that waits at a gate: the banner's sentence and the commands that answer it, or
+  // "" and [] when it waits at none.
+  function gateWords(view) {
+    const w = view.run.state === "stopped" ? view.waiting : null;
+    if (!w) return { waits: "", answers: [] };
+    const at = shellWord(view.run.id) + " " + shellWord(w.node);
+    return {
+      waits: "Waiting for you at " + w.node + (w.task ? ", in the task " + w.task : "") + ".",
+      answers: ["ygg approve " + at, "ygg reject " + at + ' --reason "..."'],
+    };
   }
 
   function top(view, layout, now) {
@@ -472,6 +526,8 @@
     }
     const c = view.task_counts;
     const pace = every(view);
+    const lead = NOW[r.state] || String(r.state);
+    const gate = gateWords(view);
     return {
       run: "Run " + r.id,
       graph: r.graph_version ? r.graph + " " + r.graph_version : r.graph,
@@ -483,6 +539,12 @@
       stage: stageWords,
       tasks: c.total > 0 ? "Tasks: " + c.done + " done · " + c.doing + " running · " + c.blocked + " blocked · " + c.todo + " to do (of " + c.total + ")" : "",
       asks: pace === 0 ? "The run has ended: the page asks no more." : "Asks again every " + pace / SECOND + " s.",
+      now: lead,
+      title: lead + " · Run " + r.id + " · " + PAGE,
+      said: "Run " + r.id + ": " + lead.toLowerCase() + (r.state === "stopped" && view.waiting ? " at " + view.waiting.node : "") + ".",
+      waits: gate.waits,
+      answers: gate.answers,
+      besides: besides(view, now),
       ms: { time: time, wait: wait, stopped: stopped, last: last, stage: stage ? stage.ms : null, stageWait: stage ? stage.wait : 0 },
     };
   }
