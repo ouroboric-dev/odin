@@ -223,10 +223,10 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
 #run-notice .problem { color: var(--crit); --on: var(--bg); }
 #run-notice .caption { overflow-wrap: anywhere; }
 
-/* A control: a button of the top bar, the realm picker, a choice of the mode, a control of the map, one of the side
-   panel's two buttons. Its edge is --muted, so it is seen as a control. A toggle that is on, the chosen mode and the
-   text the side panel shows are the page's colours turned over. */
-.bar button, .bar select, .mode span, .map-tools button, .texts button, #run-top button {
+/* A control: a button of the top bar, the realm picker, a choice of the mode, a control of the map, a cue at an edge
+   of the map, one of the side panel's two buttons. Its edge is --muted, so it is seen as a control. A toggle that is
+   on, the chosen mode and the text the side panel shows are the page's colours turned over. */
+.bar button, .bar select, .mode span, .map-tools button, .edge, .texts button, #run-top button {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--muted);
@@ -237,7 +237,7 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
   font: inherit;
   cursor: pointer;
 }
-.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .texts button:hover, #run-top button:hover { border-color: var(--text); --on: var(--bg); }
+.bar button:hover, .bar select:hover, .mode span:hover, .map-tools button:hover, .edge:hover, .texts button:hover, #run-top button:hover { border-color: var(--text); --on: var(--bg); }
 .bar button[aria-pressed="true"], .bar button[aria-expanded="true"], .map-tools button[aria-pressed="true"], .map-tools button[aria-expanded="true"], .mode input:checked + span, .texts button[aria-pressed="true"] {
   background: var(--text);
   color: var(--bg);
@@ -281,6 +281,27 @@ main {
 #map::-webkit-scrollbar { display: none; }
 #map.dragging { cursor: grabbing; }
 #map svg { user-select: none; }
+
+/* The edges (DESIGN.md, The map: the edges): at each edge of the map's area past which boxes lie, a cue says how many,
+   with an arrow that points past the edge, and a press moves the map that way (page.js, showEdges). It is a control of
+   the page, on --bg as the legend is, 8 px in from the edge it names, in the middle of that edge. It lies over the map,
+   so it is as small as a value button: 24 px high, the least a target may be. With the legend open, the left cue
+   stands at the legend's right, at the start of what is seen. The arrow is drawn as the map's glyphs are: 12 square,
+   a 1.5 px line in --text. */
+.edge {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+}
+.edge[data-side="left"] { left: 8px; top: calc(50% - 12px); }
+.edge[data-side="right"] { right: 8px; top: calc(50% - 12px); }
+.edge[data-side="up"] { top: 8px; left: 50%; translate: -50% 0; }
+.edge[data-side="down"] { bottom: 8px; left: 50%; translate: -50% 0; }
+main[data-legend="open"] .edge[data-side="left"] { left: calc(min(320px, calc(100% - 32px)) + 16px); }
+.edge-arrow { flex: none; fill: none; stroke: var(--text); --on: var(--bg); --as: shape; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #fields, #verdict {
   flex: none;
   overflow: auto;
