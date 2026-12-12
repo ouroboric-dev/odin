@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 8" width="250" height="200">
+  <!-- The head a loop's return arrow ends in, pointing right. The artboard is 10 by 8.
+     Its tip is at the middle of the right edge (10, 4), where the arrow ends; the line (1.5 thick) runs into it at the left edge.
+     docs/serpent/README.md says how to draw it again. -->
+  <path fill="#0B0D12" d="M0,3.1 L2,0.3 L5,0.9 L10,3.7 L10,4.3 L5,7.1 L2,7.7 L0,4.9 Z"/>
+</svg>
