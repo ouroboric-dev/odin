@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,11 +38,20 @@ type RealmRules struct {
 // store that holds no pack, or a pack under another name (which no leaf can pin by the folder's name), is no realm
 // of it; a pack that can't be read is an error. A runtime realm and a graph pack with no recipe build no leaf.
 func (s *Setup) BuildRealms() ([]string, error) {
-	var names []string
+	packs, err := s.buildPacks()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(packs)), nil
+}
+
+// buildPacks are the packs of the build realms BuildRealms names, by name: a loaded realm's own, else the store's.
+func (s *Setup) buildPacks() (map[string]*schema.Pack, error) {
+	packs := map[string]*schema.Pack{}
 	if s.Realms != nil {
 		for name, rl := range s.Realms.Realms {
 			if rl.Pack.Leaf != nil {
-				names = append(names, name)
+				packs[name] = rl.Pack
 			}
 		}
 	}
@@ -51,7 +61,7 @@ func (s *Setup) BuildRealms() ([]string, error) {
 			return nil, fmt.Errorf("the realms folder: %w", err)
 		}
 		for _, e := range entries {
-			if !e.IsDir() || !gungnir.ValidRealm(e.Name()) || slices.Contains(names, e.Name()) {
+			if !e.IsDir() || !gungnir.ValidRealm(e.Name()) || packs[e.Name()] != nil {
 				continue
 			}
 			p, err := schema.LoadPack(filepath.Join(s.store.Dir, e.Name()))
@@ -62,12 +72,11 @@ func (s *Setup) BuildRealms() ([]string, error) {
 				return nil, err
 			}
 			if p.Name == e.Name() && p.Leaf != nil {
-				names = append(names, e.Name())
+				packs[e.Name()] = p
 			}
 		}
 	}
-	slices.Sort(names)
-	return names, nil
+	return packs, nil
 }
 
 // RealmRules reads the rules of the build realm called name: one the run loaded, else the one the realm store holds,

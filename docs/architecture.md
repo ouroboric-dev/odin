@@ -447,6 +447,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`LeafRecord.Checked`). Each attempt gets a new snapshot in the same sandbox, which stops when the loop ends,
   however it ends (`downScenarios`, `Run.DownSandbox`), so one loop's runs at a time. The due ids are in the order
   the plan first names them. The input `scenarios` names the task's scenarios and those that will run.
+- Finds the scenarios by the node that writes `ygg.scenarios/v1`, never by a node id, as it finds the binding
+  contract (CS-T16, `internal/run/scenarios.go`). When the graph loads, `checkScenarios` refuses a graph with two such
+  nodes, and one with none in which a loop has `scenarios: true` or a session declares the input `scenarios`.
+  `Setup.checkScenariosRealm` refuses a graph whose loop has `scenarios: true` when the build realms the run can make
+  its leaves from (`BuildRealms`: the loaded realms with a leaf recipe and the realm store's, not the project's leaves,
+  which a kickstart run's `init` makes later) hold no `scenarios` block, or more than one.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in

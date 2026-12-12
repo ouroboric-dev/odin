@@ -71,7 +71,7 @@ func scenarioRealms(check string) []realmFiles {
 	}
 	web := &realms[0]
 	web.pack += "  acceptance: { stack: " + acceptanceStack + " }\nscenarios:\n  check: " + check + "\n  steps: devcontainer/checks/scenarios/steps.txt\n"
-	web.files["devcontainer/checks/scenarios/steps.txt"] = "I call {string}\nthe answer is {int}\n"
+	web.files["devcontainer/checks/scenarios/steps.txt"] = scenarioSteps
 	return realms
 }
 
@@ -82,11 +82,13 @@ func scenarioTask(id, layer string, scenarios []string, deps ...string) schema.P
 	return t
 }
 
-// scenarioRun starts an unattended, sandboxed run of scenarioNodes on the gallery's two leaves.
+// scenarioRun starts an unattended, sandboxed run of scenarioNodes, after the steps of scenarioFront, on the gallery's
+// two leaves. The scenarios step writes S01 and S02 in one file, and S03 in another.
 func scenarioRun(t *testing.T, check, plan, script string) (*run.Run, *sandboxfake.Sandbox) {
 	t.Helper()
 	fake := &sandboxfake.Sandbox{}
-	r := startRealms(t, realmsSetup{mode: "unattended", nodes: scenarioNodes, script: withPlan(plan, "steps:\n"+script), realms: scenarioRealms(check),
+	script = frontSteps(versionFeature, galleryFeature) + script
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: scenarioFront + scenarioNodes, script: withPlan(plan, "steps:\n"+script), realms: scenarioRealms(check),
 		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: fake})
 	return r, fake
 }

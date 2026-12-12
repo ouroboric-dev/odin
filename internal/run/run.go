@@ -207,6 +207,12 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 	if err := checkPublish(graphPath, s.Graph.Nodes, map[string]schema.Node{}); err != nil {
 		return nil, err
 	}
+	if err := checkScenarios(graphPath, s.Graph.All()); err != nil {
+		return nil, err
+	}
+	if err := s.checkScenariosRealm(graphPath); err != nil {
+		return nil, err
+	}
 	// A session sees only the inputs its node declares, so a prompt may name only those (ruling R66). The prompts
 	// of the graph pack, then the implementer prompts the loaded realms give to loops that have none.
 	if err := s.Graph.CheckPrompts(s.GraphPack.Dir); err != nil {
