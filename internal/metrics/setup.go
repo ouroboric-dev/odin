@@ -130,10 +130,19 @@ func (r *Run) fingerprints(state *record, s *Setup) {
 	}
 }
 
-// packPrompts are the prompts the run's graph gives its sessions, read from the graph.yaml of its pack only while
-// that file is the one the run read (its sha256 in run.json). A graph that is gone or changed cannot say what they
-// were, and gives none.
+// packPrompts are the prompts the run's graph gives its sessions (runGraph). A graph that is gone or changed cannot
+// say what they were, and gives none.
 func packPrompts(state *record) []string {
+	g := runGraph(state)
+	if g == nil {
+		return nil
+	}
+	return run.PackPrompts(g)
+}
+
+// runGraph is the run's graph, read from the graph.yaml of its pack only while that file is the one the run read (its
+// sha256 in run.json); nil for a graph that is gone or changed.
+func runGraph(state *record) *schema.Graph {
 	if state.GraphDir == "" || state.GraphSHA256 == "" {
 		return nil
 	}
@@ -153,7 +162,7 @@ func packPrompts(state *record) []string {
 	if err != nil {
 		return nil
 	}
-	return run.PackPrompts(g)
+	return g
 }
 
 // process reads a library run's process from the process pack in its graph_dir (spec §3.9), never from the libraries,

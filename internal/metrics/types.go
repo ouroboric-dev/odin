@@ -100,6 +100,11 @@ type Run struct {
 	Retro      json.RawMessage    `json:"retro,omitempty"`      // the retrospective's output, as Odin kept and validated it
 	Judgements []schema.Judgement `json:"judgements,omitempty"` // the operator's, of the run and of its tasks
 	Process    *Process           `json:"process,omitempty"`    // a library run's process (spec §3.9); a legacy run has none
+
+	// ScenariosNotRun are the scenarios of the plan that had not run when the record was built, and why (change
+	// binding-contract-and-scenarios, CS-T16): nil for a graph with no scenarios node, an empty list when none is
+	// waiting or given up. It is final only once the run is done.
+	ScenariosNotRun *[]schema.ScenarioNotRun `json:"scenarios_not_run,omitempty"`
 }
 
 // Process is what the record keeps of a library run's process: the document of its process pack
