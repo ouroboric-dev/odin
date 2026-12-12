@@ -332,6 +332,11 @@ func (l *loopSteps) passedRecord(ctx context.Context, rl *realm.Realm, attempt i
 		return run.CheckRecord{}, false
 	}
 	c.Contract = contract.Commit
+	bound, err := boundEnv(r, n.ID)
+	if err != nil {
+		return run.CheckRecord{}, false
+	}
+	c.Bound = boundKey(bound)
 	c.Ended = time.Now().UTC()
 	return c, true
 }

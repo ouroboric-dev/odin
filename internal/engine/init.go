@@ -94,6 +94,9 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err := copyDesign(ctx, r, n); err != nil {
 		return err
 	}
+	if err := copyContract(ctx, r, n); err != nil {
+		return err
+	}
 	r.State.Summaries[n.ID] = fmt.Sprintf("created %d leaf(s) (%s); %d already there (%s)", len(created), strings.Join(created, ", "), len(kept), strings.Join(kept, ", "))
 	return r.Log(gungnir.Event{Name: gungnir.EventNodeFinished, Node: n.ID, Attempt: attempt, Result: r.State.Summaries[n.ID]})
 }

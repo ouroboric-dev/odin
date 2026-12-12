@@ -89,6 +89,9 @@ func inputBody(r *run.Run, n schema.Node, who, name string, extra map[string]str
 	if v == nil {
 		return "", missingInput(who, name)
 	}
+	if ac, ok := v.(schema.APIContract); ok {
+		return apiContractInput(c, ac)
+	}
 	u, isUI := v.(schema.UI)
 	if isUI && schema.Contract(n.Output) == schema.ContractPlan {
 		u = failuresOnly(u)
@@ -268,6 +271,8 @@ func keptInput(r *run.Run, node string) (schema.Contract, any, error) {
 		v, err = loadOutput[schema.Decisions](r, node)
 	case schema.ContractJudgement:
 		v, err = loadOutput[schema.Judgement](r, node)
+	case schema.ContractAPI:
+		v, err = loadOutput[schema.APIContract](r, node)
 	default:
 		v, err = loadOutput[json.RawMessage](r, node)
 	}
@@ -479,4 +484,18 @@ func checkResults(checks []run.CheckView, attempt int) (string, error) {
 	}
 	return fmt.Sprintf("How the checks of this loop ended when they last ran on the work, in attempt %d. The checks run in order "+
 		"and stop at the first that fails, so a check not listed here did not run.\n\n", attempt) + block, nil
+}
+
+// apiContractInput is the section of a binding contract (ygg.contract/v1): its document in a yaml fence, whole and as
+// it is, since an indented line would change what the YAML says; then its notes, as renderContract gives them.
+func apiContractInput(c schema.Contract, ac schema.APIContract) (string, error) {
+	if ac.Blocked != nil {
+		return mdsafe.Text("None: the contract step is blocked: "+ac.Blocked.Reason) + "\n", nil
+	}
+	body := "### openapi\n\n" + mdsafe.Fenced("yaml", ac.OpenAPI)
+	if len(ac.Notes) == 0 {
+		return body, nil
+	}
+	notes, err := renderContract(c, schema.APIContract{Notes: ac.Notes})
+	return body + "\n" + notes, err
 }

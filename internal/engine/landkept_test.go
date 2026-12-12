@@ -213,6 +213,10 @@ func TestLandRunsEveryCheckWhenOneConditionIsBroken(t *testing.T) {
 		{"a different consumed contract", passedOnce, func(t *testing.T, r *run.Run) {
 			editRecord(r, func(c *run.CheckRecord) { c.Contract = strings.Repeat("a", 40) })
 		}},
+		// A record of a binding contract, or of other operations than the land would give the check (CS-T04).
+		{"a different binding", passedOnce, func(t *testing.T, r *run.Run) {
+			editRecord(r, func(c *run.CheckRecord) { c.Bound = strings.Repeat("0", 64) + " healthCheck" })
+		}},
 		{"a record past the bound", passedOnce, func(t *testing.T, r *run.Run) {
 			editRecord(r, func(c *run.CheckRecord) { c.Ended = time.Now().Add(-25 * time.Hour) })
 		}},

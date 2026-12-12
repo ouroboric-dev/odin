@@ -397,7 +397,7 @@ func checkPublish(graphPath string, nodes []schema.Node, before map[string]schem
 			switch {
 			case !ok || from.Output == "":
 				return fmt.Errorf("%s: node %s: publish names %s, which declares no output", graphPath, n.ID, n.From)
-			case !views.Has(schema.Contract(from.Output)):
+			case !views.Has(schema.Contract(from.Output)) && schema.Contract(from.Output) != schema.ContractAPI: // a binding contract is its own view
 				return fmt.Errorf("%s: node %s: publish has no view for %s", graphPath, n.ID, from.Output)
 			case !takesRejection(from):
 				return fmt.Errorf("%s: node %s: when the secret scan stops it, publish runs %s again with the finding as its rejection, so %s must declare the input rejection",

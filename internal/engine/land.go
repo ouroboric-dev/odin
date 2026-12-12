@@ -92,8 +92,8 @@ const recheckBound = 24 * time.Hour
 
 // keptChecks says whether the records cover every check of the merge node n's list on head, the branch's head with
 // base merged in, and returns them (change checks-run-once). Each record must be of head, ended on base, with the
-// realm pin, the design hash and the consumed contract's commit that the gate would give the check now, less than
-// recheckBound before now. Anything missing, different or unreadable is a no: the gate then runs every check.
+// realm pin, the design hash, the consumed contract's commit and the binding contract's variables that the gate would
+// give the check now, less than recheckBound before now. Anything missing, different or unreadable is a no: the gate then runs every check.
 func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.CheckRecord, head, base string, now time.Time) ([]run.CheckRecord, bool) {
 	if len(n.Checks) == 0 {
 		return nil, false
@@ -106,6 +106,10 @@ func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.Ch
 	if err != nil {
 		return nil, false
 	}
+	bound, err := boundEnv(r, n.ID)
+	if err != nil {
+		return nil, false
+	}
 	var kept []run.CheckRecord
 	for _, name := range n.Checks {
 		i := slices.IndexFunc(records, func(c run.CheckRecord) bool { return c.Check == name })
@@ -114,7 +118,7 @@ func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.Ch
 		}
 		c := records[i]
 		if c.Commit != head || c.Main != base || c.RealmSHA256 != rl.Hash || c.DesignSHA256 != r.State.DesignSHA256 ||
-			c.Contract != contract.Commit || c.Ended.IsZero() || c.Ended.After(now) || now.Sub(c.Ended) >= recheckBound {
+			c.Contract != contract.Commit || c.Bound != boundKey(bound) || c.Ended.IsZero() || c.Ended.After(now) || now.Sub(c.Ended) >= recheckBound {
 			return nil, false
 		}
 		kept = append(kept, c)
@@ -294,6 +298,9 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 					return &nodeFailure{err}
 				} else if err != nil {
 					return sandboxStart(err)
+				}
+				if runner, err = withBound(r, n.ID, runner); err != nil {
+					return err
 				}
 				exec = func(argv []string, logPath string) (error, error) {
 					return commandOn(ctx, runner, n.ID, argv, time.Duration(n.Timeout), logPath)

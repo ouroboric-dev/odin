@@ -259,7 +259,8 @@ type LeafRecord struct {
 
 // CheckRecord is a check of a loop's ladder that passed on a leaf commit, with what the check read besides the
 // commit (change checks-run-once): the leaf's main, which the checks compare with; the realm whose script and sandbox
-// ran it; the design input; and the contract of the API leaf it consumes. A record belongs to its run.
+// ran it; the design input; the contract of the API leaf it consumes; and, in a run with a binding contract, its hash
+// and the operations built (change binding-contract-and-scenarios). A record belongs to its run.
 type CheckRecord struct {
 	Check        string    `json:"check"`
 	Commit       string    `json:"commit"`                  // the leaf commit it ran on
@@ -267,6 +268,7 @@ type CheckRecord struct {
 	RealmSHA256  string    `json:"realm_sha256"`            // the realm's files, as the run loaded it (RealmRecord.SHA256)
 	DesignSHA256 string    `json:"design_sha256,omitempty"` // the run's design input (State.DesignSHA256), which every check in a sandbox is given; none without one
 	Contract     string    `json:"contract,omitempty"`      // the commit the project records for the API leaf whose contract the leaf's copy follows; none when there is none
+	Bound        string    `json:"bound,omitempty"`         // the binding contract's hash and the operations the check was given, as "<hash> <ids>"; none in a run with none
 	Loop         string    `json:"loop"`                    // the loop node whose ladder ran it
 	Attempt      int       `json:"attempt"`                 // that loop's attempt
 	Ended        time.Time `json:"ended"`                   // when it ended
