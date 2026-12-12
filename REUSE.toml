@@ -7,7 +7,7 @@ SPDX-FileCopyrightText = "2026 Bruno Guilhermo de Barros Valério"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 [[annotations]]
-path = ["docs/**", "README.md", "AGENTS.md"]
+path = ["docs/**", "README.md", "AGENTS.md", "PRODUCT.md", "DESIGN.md"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Bruno Guilhermo de Barros Valério"
 SPDX-License-Identifier = "CC-BY-4.0"

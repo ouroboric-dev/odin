@@ -1,0 +1,517 @@
+---
+name: Graph editor
+description: The view of Yggdrasil's graph contract that `ygg graph` serves, in the Ouroboric identity.
+colors:
+  bg: "#0B0D12"
+  surface: "#14171F"
+  border: "#2A303C"
+  text: "#EDEFF3"
+  muted: "#9AA3B2"
+  accent: "#FF4F00"
+  accent-text: "#FF4F00"
+  on-accent: "#0B0D12"
+  ok: "#3FB950"
+  warn: "#D29922"
+  crit: "#F85149"
+typography:
+  ui:
+    fontFamily: "Inter, system-ui, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 400
+    lineHeight: 1.45
+  ui-strong:
+    fontFamily: "Inter, system-ui, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 600
+    lineHeight: 1.45
+  caption:
+    fontFamily: "Inter, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 400
+    lineHeight: 1.4
+  mono:
+    fontFamily: "JetBrains Mono, ui-monospace, monospace"
+    fontSize: "0.875em"
+    fontWeight: 400
+    lineHeight: 1.5
+  mono-strong:
+    fontFamily: "JetBrains Mono, ui-monospace, monospace"
+    fontSize: "0.875em"
+    fontWeight: 600
+    lineHeight: 1.5
+rounded:
+  sign: "2px"
+  control: "4px"
+  frame: "6px"
+spacing:
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  lg: "16px"
+  xl: "24px"
+  map-gap: "32px"
+components:
+  top-bar:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    height: "72px"
+    padding: "12px"
+  button:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    typography: "{typography.ui}"
+    rounded: "{rounded.control}"
+    padding: "4px 12px"
+    height: "32px"
+  button-on:
+    backgroundColor: "{colors.text}"
+    textColor: "{colors.bg}"
+  value-button:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    typography: "{typography.mono}"
+    rounded: "{rounded.control}"
+    padding: "0 8px"
+    height: "24px"
+  value-button-on:
+    backgroundColor: "{colors.text}"
+    textColor: "{colors.bg}"
+  packs-panel:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    width: "288px"
+    padding: "16px 0"
+  file-panel:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    typography: "{typography.mono}"
+    width: "40vw"
+  legend:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+    padding: "12px"
+    width: "320px"
+  map-box:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    typography: "{typography.mono}"
+    rounded: "{rounded.control}"
+    width: "176px"
+    height: "48px"
+  map-closed-frame:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.frame}"
+    width: "176px"
+    height: "64px"
+  map-gate:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.text}"
+    size: "28px"
+---
+
+# Design System: Graph editor
+
+Scope: the page that `ygg graph` serves (`internal/graphserve/page`). The UI review page of `ygg review` and the
+terminal output of `ygg` are not in it. PRODUCT.md says who uses the page and why.
+
+**Source of truth.** The colours and the type come from the Ouroboric identity:
+`ouroboric/docs/7-branding/identity/README.md`, with `tokens.css` and `tokens.json` beside it.
+`internal/graphserve/page/tokens.css` is a generated copy, which the ouroboric repo's `scripts/tokens-copy.sh` writes
+(`--check` says whether the copy is current). Do not edit the copy. A change to a colour or a size goes into the
+identity first, and then you write the copy again. The colour values in the frontmatter are the dark mode, which comes
+first in the identity. Light mode has equal support. Its values are in the Colors table.
+
+## Overview
+
+<!-- markdownlint-disable-next-line MD036 -->
+**Creative North Star: "Hlidskjalf, the High Seat"**
+
+In the Ouroboric brand story (`ouroboric/docs/7-branding/story/naming-and-mythology.md`) the graph editor has a name:
+Hlidskjalf, the high seat from which Odin sees all nine worlds before he directs the work. The page is a seat to look
+from, not a thing to look at. Its chrome is plain and quiet, and what you see is the map: stages, loops, frames and
+the arrows between them, drawn in two greys on a plain ground. From the seat the whole order of the work shows at
+once, and the operator opens what they need.
+
+The only orange on the map is at a gate, where a person approves or rejects. It is the orange of the logo's tail,
+which carries a gate. In a run each box shows its state with a glyph and a word, so the operator can be away and see
+at a glance, when they come back, where the run is and what waits for them. Jormungandr, the serpent that bites its
+own tail, is the loop: build, check, fix, again. The serpent shows on loops and runs only: where a loop turns back on
+itself, and as the pulse of a run, which moves only when the run does (The Serpent Rule, under Shapes).
+
+The myth lives in the names and in that one rare mark. The page draws no mythological ornament: no runes, no
+knotwork, no carved textures, no Cinzel. A tool that the operator must trust gets its character from exactness, and
+the brand from the colour, the logo and the names.
+
+The mood is **exact, quiet, accountable**. Exact: the page shows the pack in the contract's own terms, and draws
+nothing that a run would not do. Quiet: nearly all of the page is `text` and `muted` on `bg` or `surface`, and nothing
+moves by itself but the run's serpent, and that only when the run does. Accountable: each verdict and each refusal
+says which check made it and why. Colour never gives a state alone.
+
+The rejected look is the **neon IDE dark theme**: syntax-rainbow colours, glow, translucent glass panels. In dark
+mode this page has the same token colours as in light mode, at full strength. The file panel shows YAML as plain text
+with no syntax colours.
+
+**Key Characteristics:**
+
+- Two greys carry the map. Line style (solid, dashed, dash-dot, dotted) and line weight tell the kinds apart.
+- One accent: International Orange marks the places where a person decides.
+- The myth is in the names and in one rare mark, the serpent on a loop, never in ornament.
+- Flat surfaces. There are no shadows, no translucency and no gradients.
+- Two faces: Inter for the page's own words, JetBrains Mono for what the files hold.
+- Glyph, word and colour tell each status, so the colour is never alone.
+- Dark and light modes are equal. Each colour pair passes WCAG AA in both.
+
+## Colors
+
+Midnight neutrals with a single accent: the identity palette, used with care, at full strength.
+
+| Token | Dark | Light | Role on this page |
+| --- | --- | --- | --- |
+| `bg` | `#0B0D12` | `#FFFFFF` | The page, the map, the legend, the verdict. The ground of each control. |
+| `surface` | `#14171F` | `#F4F5F7` | The two side panels: packs and runs, and the file. |
+| `border` | `#2A303C` | `#D8DCE3` | Dividers between regions and table rules. Decoration only. |
+| `text` | `#EDEFF3` | `#0B0D12` | Words, an agent's edge, the focus outline, the edge of a picked box, a toggle that is on. |
+| `muted` | `#9AA3B2` | `#4F5868` | Captions, versions, paths, line numbers, a control's edge, a step's edge, frames, arrows. |
+| `accent` | `#FF4F00` | `#FF4F00` | The gate diamond and the badge of a run that waits at a gate. |
+| `accent-text` | `#FF4F00` | `#B83A00` | The words of a run mark that waits. |
+| `on-accent` | `#0B0D12` | `#0B0D12` | The glyph on the waiting badge. |
+| `ok` | `#3FB950` | `#1A7F37` | "accepted" in the verdict. |
+| `warn` | `#D29922` | `#9A6700` | Not used today. Allowed on `bg` only. |
+| `crit` | `#F85149` | `#CF222E` | "refused", a pack's error, a failed or interrupted run mark, a problem notice. |
+
+### Primary
+
+- **International Orange** (`#FF4F00`): approval points. The gate is a 28 px diamond filled with orange, and a waiting
+  run mark is an orange badge with a Midnight glyph. The logo's tail is the only other orange on the page.
+
+### Neutral
+
+- **Midnight** (`#0B0D12`) and **White** (`#FFFFFF`) as `bg`. **Panel Slate** (`#14171F`) and **Panel Mist**
+  (`#F4F5F7`) as `surface`. **Frost** (`#EDEFF3`) and Midnight as `text`. **Steel** (`#9AA3B2`, `#4F5868`) as
+  `muted`, for everything that must be quieter than the words.
+
+### Named Rules
+
+**The One Lever Rule.** Orange means one thing: a person decides here. On this page that is a gate, and a run that
+waits at one. It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned
+over, not orange. Text on orange is Midnight, never white.
+
+**The Named Ground Rule.** Each rule in `page.css` that sets a colour also names the ground under it with
+`--on: var(--token)`. A fill that paints a shape and not letters also says `--as: shape`. `style_test.go` computes
+the WCAG ratio of each pair from `tokens.css` in both modes. It requires 4.5:1 for text and 3:1 for a shape that
+carries meaning. A pair that does not pass does not ship.
+
+**The Full Strength Rule.** No `opacity` other than 0 or 1, no `filter`, no `backdrop-filter`, no `mix-blend-mode`,
+on the element or on a parent of it. To make something quieter, use the quieter token, `muted`. Never dim a token.
+
+**The Status-on-bg Rule.** `ok`, `warn` and `crit` reach 4.5:1 on `bg` in both modes. On `surface`, `crit` passes
+but `warn` does not (4.46:1 in light mode). Put status words on `bg`. Never put `warn` on `surface`.
+
+## Typography
+
+**Interface font:** Inter (`system-ui, sans-serif`), weights 400 and 600, self-hosted from `page/fonts`.
+**Mono font:** JetBrains Mono (`ui-monospace, monospace`), weights 400 and 600, self-hosted from `page/fonts`.
+
+This is a tool, so it uses only the two faces the identity gives to interfaces and code. The identity's Cinzel,
+Fjalla One, Literata and Noto Sans Runic are not used here. `style_test.go` refuses any font family other than
+`var(--font-ui)` or `var(--font-mono)`. `font-synthesis: none` is set, so the browser never makes a fake bold.
+
+### Hierarchy
+
+- **UI Strong** (Inter 600, 0.875rem/14 px, 1.45): the title, section headings (`h1`, `h2` are this size, not
+  larger), the part names of the verdict, a run's id and state, the kind words on the map, legend names.
+- **UI** (Inter 400, 0.875rem/14 px, 1.45): the page's own sentences, buttons, refusals.
+- **Caption** (Inter 400, 0.75rem/12 px, 1.4): help lines, the scale, sentences about keys, table heads, the notes
+  under a map box, the words of a run mark. The color is `muted`, except the words of a run mark, which take the
+  colour of their state.
+- **Mono** (JetBrains Mono 400, 0.875em of its context, 1.5): what a file holds. Paths, versions, values, file
+  lines, line numbers and the ids of a step on the map.
+- **Mono Strong** (JetBrains Mono 600, 0.875em, 1.5): an id, such as a pack's name, the ids of an agent, a frame and
+  a stage on the map, and the id of a picked node.
+
+The page has no display size. The hierarchy uses weight, colour and place, not size.
+
+### Named Rules
+
+**The File Speaks Mono Rule.** Mono is for what the file holds: ids, keys' values, paths, versions, the text of a
+file. The page's own words are in Inter, also inside the mono areas. An example is a `.remark` that says "factory.yaml
+defines no role named reviewer". Every value must show which of the two said it: the file or the page.
+
+**The Tabular Rule.** Numbers that line up use `font-variant-numeric: tabular-nums`: line numbers and the zoom scale.
+
+## Layout
+
+One screen with no page scroll. The body is a grid of rows: the 72 px top bar, the realm help line, the realm
+notice, the run's top lines, the run's notice, then the work area, which fills what is left (`minmax(0, 1fr)`). A
+notice with no words takes no height and has no rule. It stays in the DOM, so its live region still speaks.
+
+The work area is one row of three: the packs panel (288 px), `main` (the map's controls, the map, then the fields, the
+run's unplaced names and the verdict under it), and the file panel (40vw, closed at the start). The packs panel is
+open at the start only when no pack is open, or when the packs could not be listed. A closed panel takes no room. The
+map takes the height that is left, and never less than 16 lines of the UI size (224 px). If the window is too short,
+`main` scrolls. The fields and the verdict each stop at 40vh. The notices stop at 25vh.
+
+The top bar is one row that never wraps. The name of the open pack has room first. When the window is narrow, the
+title gives way before the name (flex-shrink 1 000 000 against 1). A sentence never goes in the bar. It goes on a
+line under the bar instead, as the realm help line does.
+
+Spacing uses multiples of 4 px: 4 between items in a group, 8 and 12 inside regions, 16 at the edges of a region,
+24 between sections of a panel. The map has its own grid: 176 × 48 boxes, 32 px between siblings, 16 px inside a
+frame with a 24 px caption above, 16 px between lanes of arrows.
+
+There are no breakpoints. The page is made for a desktop browser next to a terminal.
+
+### Named Rules
+
+**The Overview First Rule.** A pack opens as its stages and top-level frames, closed. The operator opens what they
+need. When a pack is open, the legend, the packs panel and the file panel start closed. The page remembers the mode,
+Fit and the legend in `localStorage`.
+
+## Elevation & Depth
+
+The page is flat. It has no `box-shadow`, no translucency and no blur. Regions are separate because of a ground
+change (`bg` or `surface`) and a 1 px `border` rule, not because of height.
+
+The legend is the only thing that lies over something else. It sits over the top left corner of the map, on `bg`,
+with a 1 px `muted` edge. While it is open, the map adds padding of the legend's width at its left, so the start of
+the map is not under it.
+
+On the map, depth is drawn as lines, not as light. A closed frame or a closed stage is two boxes, one 4 px behind
+the other, to say "there is more inside". A `.ground` patch of `bg` goes behind each box and each label, so an
+arrow that passes under it does not cross the words.
+
+**Shadow Vocabulary:** none. Do not add a shadow.
+
+## Shapes
+
+Corners are small and have one meaning each: 2 px for the fold sign and the run badge (`sign`), 4 px for controls,
+the legend and map boxes (`control`), and 6 px for frames and closed frames (`frame`). Nothing is a pill and nothing
+is a circle.
+
+Lines on the map do not scale with zoom (`vector-effect: non-scaling-stroke`), so a pack zoomed out to Fit still
+shows its boxes.
+
+### Named Rules
+
+**The Line Says the Kind Rule.** The kind of a thing is told by its line, not by colour:
+
+| Thing | Line |
+| --- | --- |
+| Agent (implementer, reviewer) | solid, 1.5 px, `text` |
+| Step that Odin runs (exec, checks, publish, grade) | solid, 1 px, `muted`; id in the regular weight |
+| Loop | solid frame, 1 px, `muted` |
+| Foreach, fanout | dashed frame, `6 4` |
+| Stage | dash-dot frame, `12 3 2 3` |
+| Arrow | 1.5 px `muted` with a filled head |
+| Loop's return (`findings`, reviewers to implementer) | solid, 1.5 px `muted`; its words give the attempts; planned: a serpent's head (The Serpent Rule) |
+| Way back (`back_to`, reruns) | dashed, `6 4` |
+| Implied by the contract | dotted, `2 4`; its words say "(implied)" |
+| Gate | a diamond filled with `accent`, its id under it |
+| Picked | the box's edge at 4 px solid `text` |
+
+**The Serpent Rule.** Agreed with the founder on 2026-12-12, not built yet. Jormungandr, the serpent that bites its
+own tail, is the loop, and the emblem of the brand. The page shows it in three places, all about loops and runs, and
+nowhere else:
+
+1. **The loop's return.** The arrow from a loop's reviewers back to its implementer (kind `findings`, whose words give
+   the attempts) ends in a serpent's head in place of the triangle. Every other arrow keeps the plain triangle.
+
+2. **The run's serpent.** In run mode, a serpent ring of about 20 px stands before the run's state word in the run's
+   top line. It is the run's pulse, and the place to look at a glance: the top line keeps its size, where a mark on a
+   map zoomed out to Fit is a few pixels.
+
+3. **The loop's serpent.** On the map, the mark of a loop in a run is the same ring, about 16 px, in place of the
+   glyph of its state. It takes the colour of its state, and it turns with the run's serpent while the run works in
+   that loop.
+
+**What the serpent says.** It moves only when the run does. Each time the page asks for the run (every 3 s while it
+runs) and the run has written a new ledger line since the last answer, the serpent makes one turn of 700 ms and
+stops. A serpent that is still while the state says running tells the operator that nothing has happened for a while,
+and the words beside it say how long (the time since the last line). The serpent never turns on a timer: a spinner
+that turns by itself keeps turning when the process has died, and this one must not.
+
+| The run | The serpent |
+| --- | --- |
+| running, with new lines | open ring, `text`, one turn for each answer that brings new lines |
+| running, no new line | open ring, `text`, still |
+| waiting for a person (at a gate) | open ring, `accent`, still: a person decides here, so the serpent takes the gate's orange |
+| failed, interrupted | open ring, `crit`, still: `ygg resume` can still go on with it |
+| paused, unknown | open ring, `muted`, still |
+| done | closed ring, the head biting the tail, `ok`, still |
+
+**Open and closed.** Until a run is done, the serpent is an open ring: its head chases its tail, with a clear gap
+between them (about a sixth of the ring). When the run is done, the head bites the tail and the ring closes: the
+ouroboros of the logo, the work come full circle. The shape tells "done" from every other state at a glance, also
+without colour and without motion, and it tells a finished run from one that is still but may go on. A failed run
+stays open, because `ygg resume` can restart it; only a run with nothing more to do closes. On the map, a loop that is
+done closes its ring too, in `text`, as the map's done marks are.
+
+Orange means that a person decides, so the serpent is orange only when the run waits for one, never for every stop. A
+failed run is `crit`, as every failed state is, a paused one is `muted`, and a done one is `ok`, as "accepted" is in
+the verdict. The words of the state stay beside the
+serpent in every case, so neither the colour nor the motion is ever the only teller.
+
+The identity says of type that the rarer the job, the more character a face can carry; the same holds here. A serpent
+on the run and on each loop is a mark, and a serpent on every arrow or box would be noise that hides the direction of
+the work. The serpent is the only thing on the page that moves.
+
+**How it is drawn.** All three are glyphs drawn new for the page, in the manner of the logo's serpent. They are never
+cut from the logo files, which are trademarks used only as they are, and the logo is not legible at these sizes (its
+least size is 48 px). The serpent has no orange tail of its own: it is orange all over when a person must decide, and
+in one colour otherwise. The gap of the open ring is wide enough to see at 16 px. The head points along its arrow and
+reads as an arrowhead at 100% zoom, about the size of the triangle it replaces. Each is filled or stroked in a token
+with `--as: shape` and 3:1 or more on its ground, and the legend gets an entry for each. With `prefers-reduced-motion:
+reduce` the serpent never turns, and the time since the last line still says whether the run works. When it is built,
+check the turn against WCAG 2.2.2 (Pause, Stop, Hide): if a turn that comes again and again over a long run counts as
+moving content, the page needs a control that stops it.
+
+## Components
+
+### Buttons
+
+Quiet and outlined. A button looks like a control because of its edge, not because of a fill.
+
+- **Shape:** 4 px corners, a 1 px `muted` edge, 32 px high, `4px 12px` padding, UI type.
+- **Color:** `text` on `bg`, also inside the panels.
+- **Hover:** the edge turns to `text`. Nothing else changes.
+- **On** (`aria-pressed` or `aria-expanded` is true, the chosen mode, the text the file panel shows): the colours
+  turn over, with `bg` on a `text` fill.
+- **Focus:** a 2 px solid `text` outline, 2 px out. Inside the side panels it is 2 px in, except on the panel's text
+  buttons.
+- The page has no disabled state. A control that does not apply is hidden.
+
+### Value buttons
+
+A value in the fields or in a run table that does something: open a prompt, pick a node, pick a task. It has the
+button's edge and hover, 24 px high, `0 8px` padding, in Mono, so it reads as the value itself. A `.remark` button
+uses caption Inter. A picked task turns over, as a toggle that is on does.
+
+### Mode switch and realm picker
+
+The mode is a `radiogroup` of three labels: Light, Dark, System. The radio is hidden, and its label is drawn as a
+button and takes the focus outline. The realm picker is a native `select` with the button's style. Its help line is
+its `aria-describedby`, and it sits under the bar.
+
+### Side panels
+
+`surface` ground, a 1 px `border` rule toward `main`. The packs panel lists one full-width button for each pack: id
+in Mono Strong, version in `muted`, a note or an error in caption under it. The current pack has a 3 px `text` edge
+at its left. The file panel has a row of text buttons (Graph file, the prompt, The run) over a path line and the
+lines. Each line has a right-aligned `muted` number. Graph file lines do not wrap, so a page line is a file line.
+Prompt and gate text wrap under their number. The lines of the picked node get `bg` and a 3 px `text` edge at the
+left. Each line keeps room for that edge, so nothing moves when it is marked.
+
+### Fields
+
+What is picked: the id, the kind and the lines in a heading, the sentence of the kind under it, then a two-column
+grid of rows. The key is in caption, the value in Mono as JSON, and the sentence that says what the key does is in
+caption under the value (max 80ch). Rows under a key are indented behind a 1 px `border` rule.
+
+### Verdict
+
+Two lines, Contract and This machine. Each has a sign (✓ or ×), the part name in UI Strong, and a state word in `ok`
+or `crit`. A refusal follows in the words of the check that made it, indented 24 px, and keeps its line breaks.
+The verdict is `aria-live` and is never `display: none`.
+
+### Run tables
+
+A caption in UI Strong, heads in caption `muted`, a 1 px `border` rule under each row. Values keep their line breaks
+and wrap at any letter, so a long path never makes the panel scroll sideways.
+
+### Legend
+
+A panel of 320 px over the map, with one entry per kind. Each entry has a sample drawn with the map's own classes, a
+name in UI Strong, and a sentence. The legend draws no shape of its own.
+
+### The tab
+
+Planned, agreed with the founder on 2026-12-12, not built yet. A run goes on for hours, and the operator follows it
+from another tab. The tab is where they see it without looking at the page, so in run mode the tab says the run's
+state twice: in its title and in its icon.
+
+**The title** starts with the state, because a browser cuts a tab's title from the end: `Running · Run <id> ·
+Graph editor`, `Waiting for you · Run <id> · Graph editor`, "Failed", "Interrupted", "Paused", "Unknown", "Done". The
+page sets it each time the state changes. Out of run mode the title stays "Graph editor". The words always tell the
+state, also where the icon cannot.
+
+**The icon** is the favicon with a dot in the centre of the ring, the gap in the middle of the serpent. The ring keeps
+its whole shape, so the logo still reads, and the dot has the colour of the state:
+
+| The run | The dot |
+| --- | --- |
+| running | no dot: the plain favicon |
+| waiting for a person | `accent` |
+| failed, interrupted | `crit` |
+| paused, unknown | `muted` |
+| done | `ok` |
+
+The dot is about 10 of the favicon's 32 units across (5 px at 16 px), centred in the ring's hole (about 18 units
+across), with a clear gap to the serpent. Each state is a file of its own beside the favicon (`logo/favicon-waiting.svg`
+and the like), and the page sets the icon's `href` to it: the page's policy loads images from its own folder only, so
+there is no drawing on a canvas and no `data:` address. Each file keeps the favicon's own `prefers-color-scheme` rule,
+with the light and dark values of its token, because a browser draws the tab in the system's mode, not the page's.
+The icon never moves. A browser that shows only `favicon.ico` shows no dot, and the title still says the state.
+
+**The trademark.** The favicon is the founder's trademark. The founder agreed on 2026-12-12 that this page may show
+it with a state dot. The dot is added in new files beside the favicon, and `favicon.svg` and the other logo files stay
+as they are. The logo's own rules record this exception (`ouroboric/docs/7-branding/identity/logo/README.md`,
+rule 7).
+
+### The map (signature component)
+
+One SVG, drawn by `page.js` from the layout in `layout.js`. A box is 176 × 48 with an `INSET` of 12 px. It holds two
+lines: the id (Mono) and the kind or role (caption `muted`). A frame of the top level has a fold sign, a 2 px-corner
+square with a plus or a minus. A closed frame is 176 × 64 and says what it holds ("7 nodes: 1 loop, 4 gates").
+Controls above the map: Legend at the left, zoom −, +, Fit, the level toggle and the scale in the middle, File at
+the right. You drag to move the map, and the wheel zooms. The map hides its scrollbars.
+
+**Run marks.** In run mode, each box gets a 12 px glyph drawn with a 1.5 px line and the words of its state, time and
+note in caption. Glyph, word and colour each tell the state: `muted` for to do and skipped. `text` for running (a
+solid triangle), done and paused. `crit` for failed and interrupted. For waiting, a `on-accent` glyph on an `accent`
+badge, with the words in `accent-text`. Planned: a loop that runs gets the serpent ring in place of the triangle (The
+Serpent Rule).
+
+**Focus and picked.** Focus is the page's 2 px `text` outline, 4 px off the box's shape. Picked is a 4 px `text`
+edge. Both can show on one box.
+
+## Do's and Don'ts
+
+<!-- markdownlint-disable-next-line MD026 -->
+### Do:
+
+- **Do** take every colour and size from `tokens.css` custom properties. Change the identity, then write the copy
+  again with `tokens-copy.sh`.
+- **Do** name the ground of each colour with `--on`, and mark a shape fill with `--as: shape`, so `style_test.go`
+  can check the pair in both modes.
+- **Do** tell each state with a sign or glyph and a word as well as a colour.
+- **Do** use `muted` (`#9AA3B2` dark, `#4F5868` light) to make something quieter.
+- **Do** keep orange (`#FF4F00`) for gates and runs that wait at a gate, with Midnight (`#0B0D12`) on it.
+- **Do** start the tab's title with the run's state in run mode, so a cut title still says it.
+- **Do** keep the brand's myth in the names and in the serpent: a loop's return arrow, the run's pulse, a loop's mark.
+- **Do** use Mono for what a file holds and Inter for what the page says.
+- **Do** keep spacing on the 4 px grid, and controls 32 px high (24 px for value buttons).
+- **Do** keep a live region in the DOM when it is empty: no height, no rule, never `display: none`.
+- **Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline.
+
+<!-- markdownlint-disable-next-line MD026 -->
+### Don't:
+
+- **Don't** edit `internal/graphserve/page/tokens.css`. It is generated.
+- **Don't** write a hex value, a colour function, a named colour or a font family in `page.css`.
+- **Don't** use orange for errors, selection, hover, links or a toggle that is on. Errors use `crit`.
+- **Don't** put white text on orange.
+- **Don't** use `opacity` between 0 and 1, `filter`, `backdrop-filter` or `mix-blend-mode`.
+- **Don't** draw Norse ornament on the page (runes, knotwork, carved textures), and don't cut shapes from the logo
+  files.
+- **Don't** add shadows, gradients, glow or translucent panels. The neon IDE dark theme is the look this page
+  rejects.
+- **Don't** colour YAML or prompt text by syntax.
+- **Don't** fill map boxes with a status colour or colour them by kind. Line style and weight tell the kind.
+- **Don't** put `warn` on `surface` (4.46:1 in light mode).
+- **Don't** use Cinzel, Fjalla One, Literata or the runes on this page.
+- **Don't** draw over the favicon's serpent or animate the favicon: a run's state is a still dot in the ring's
+  centre (The tab).
+- **Don't** animate anything but the serpent (The Serpent Rule), and never turn it on a timer: it turns only when the
+  run writes a new line. `prefers-reduced-motion` turns all motion off.
