@@ -1,3 +1,11 @@
+---
+title: Drawing the serpent again
+status: implemented
+date: 2026-12-12
+related: [../../DESIGN.md]
+style: guide
+---
+
 # Drawing the serpent again
 
 The graph editor draws the serpent (DESIGN.md, The Serpent Rule) from three drawings in this folder. This guide says
