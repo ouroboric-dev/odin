@@ -1,1 +1,2 @@
-ignores: ["testdata/**"]
+# .impeccable/records/ holds Impeccable's reports as it wrote them (ouroboric standards/urd/README.md).
+ignores: ["testdata/**", ".impeccable/records/**"]
