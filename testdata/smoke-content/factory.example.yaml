@@ -7,19 +7,19 @@
 # comes from the realm store). The factory ships no defaults for the caps. It has no grader section, so the graph's
 # grade is skipped and the retrospective reads a record with no grade. The run is unattended: the design and the UI
 # gates pass by themselves. The run needs its brief and, for the UI stages of the web leaf, a design input:
-# ygg-smoke-realms.sh --graph software --brief /home/OPERATOR/yggdrasil/odin/testdata/smoke-content/brief.md
-# --design /home/OPERATOR/yggdrasil/odin/testdata/design-input --tag h15.
+# ygg-smoke-realms.sh --graph software --brief /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content/brief.md
+# --design /home/OPERATOR/yggdrasil/engine/odin/testdata/design-input --tag h15.
 mode: unattended
 privacy: strict
 gates:
   design: auto
   ui: auto
 roles:
-  planner: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/odin/testdata/smoke-content/script.yaml }
-  designer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/odin/testdata/smoke-content/script.yaml, reasoning: low }
-  implementer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/odin/testdata/smoke-content/script.yaml }
-  reviewer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/odin/testdata/smoke-content/script.yaml }
-  retrospective: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/odin/testdata/smoke-content/script.yaml }
+  planner: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content/script.yaml }
+  designer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content/script.yaml, reasoning: low }
+  implementer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content/script.yaml }
+  reviewer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content/script.yaml }
+  retrospective: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content/script.yaml }
 budget:
   per_run: { tokens: 1000000, turns: 1000 }
   per_day: { tokens: 2000000, turns: 2000 }
@@ -28,9 +28,9 @@ sandbox:
   mounts:
     - { host: /home/OPERATOR/ygg, engine: /mnt/wsl/ygg-bind }
 realms:
-  dir: /home/OPERATOR/yggdrasil
+  dir: /home/OPERATOR/yggdrasil/realms
 graphs:
-  dir: /home/OPERATOR/yggdrasil/voluspa
+  dir: /home/OPERATOR/yggdrasil/libraries/voluspa
 libraries:
-  voluspa: { dir: /home/OPERATOR/yggdrasil/voluspa }
-  jormungandr: { dir: /home/OPERATOR/yggdrasil/jormungandr }
+  voluspa: { dir: /home/OPERATOR/yggdrasil/libraries/voluspa }
+  jormungandr: { dir: /home/OPERATOR/yggdrasil/engine/jormungandr }

@@ -100,8 +100,11 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 			t.Errorf("factory.example.yaml gives the %s no script", role)
 		}
 	}
-	if !strings.Contains(string(example), "graphs:\n  dir: /home/OPERATOR/yggdrasil/voluspa") {
+	if !strings.Contains(string(example), "graphs:\n  dir: /home/OPERATOR/yggdrasil/libraries/voluspa") {
 		t.Errorf("factory.example.yaml has no graphs: dir for the graph pack of Voluspa")
+	}
+	if !strings.Contains(string(example), "realms:\n  dir: /home/OPERATOR/yggdrasil/realms") {
+		t.Errorf("factory.example.yaml has no realms: dir under realms/")
 	}
 	// The run is unattended: the design and the UI gates pass by themselves. The libraries let the same config run
 	// the library graph voluspa/software, whose steps and loops are jormungandr's.
@@ -114,8 +117,11 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 			t.Errorf("factory.example.yaml: the gate %s is %q, want auto", gate, cfg.Gates[gate])
 		}
 	}
-	for _, name := range []string{"voluspa", "jormungandr"} {
-		if want := "/home/OPERATOR/yggdrasil/" + name; cfg.Libraries[name].Dir != want {
+	for name, want := range map[string]string{
+		"voluspa":     "/home/OPERATOR/yggdrasil/libraries/voluspa",
+		"jormungandr": "/home/OPERATOR/yggdrasil/engine/jormungandr",
+	} {
+		if cfg.Libraries[name].Dir != want {
 			t.Errorf("factory.example.yaml: the library %s is in %q, want %s", name, cfg.Libraries[name].Dir, want)
 		}
 	}
