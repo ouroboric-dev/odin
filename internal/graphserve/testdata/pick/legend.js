@@ -14,7 +14,7 @@
 // - The look of an arrow is what YggPick.arrowLook gives for it, asked for every arrow of every layout, with the
 //   frames open and closed. The page draws an arrow with that look and with no decision of its own (page_test.go
 //   holds that), so a look of a line that the map gains is a look the legend must have. A look of an arrow is "line",
-//   or "line" and more after a space. There are arrows of the three looks the map has.
+//   or "line" and more after a space. There are arrows of the four looks the map has.
 // - Every arrow has words, YggPick.arrowWords(arrow, index): a text that is not empty. The words of an implied arrow
 //   end with "(implied)", as the legend's sentence of the implied arrow says, and the words of no other arrow do.
 // - Every view is laid out again with its top-level frames closed (the nodes of its first list of kind loop, foreach
@@ -131,7 +131,7 @@ for (const look of ["frame", "frame dashed"]) {
 for (const look of ["box agent", "box step", "gate", "frame", "frame dashed"]) {
   if (!boxLooks.has(look)) fail("no box of the views has the look " + JSON.stringify(look) + ": the views do not cover the map");
 }
-for (const look of ["line", "line back", "line implied"]) {
+for (const look of ["line", "line back", "line implied", "line return"]) {
   if (!arrowLooks.has(look)) fail("no arrow of the views has the look " + JSON.stringify(look) + ": the views do not cover the map");
 }
 

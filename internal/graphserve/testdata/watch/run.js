@@ -17,6 +17,8 @@
 //   (ygg resume restarts a failed run: ruling 14); 0 when it is done. every(view, moved, now) is 3000 in any state but
 //   done for a minute after moved, the page's clock when the run last moved, and as every(view) after it.
 // - changed(before, after) is true when the state or the last line of the run differ, and false for a first view.
+// - turns(before, after) is true when the run runs and its last line differs, and false for a first view, for the same
+//   line, and for a new line of a run in any other state (DESIGN.md, The Serpent Rule).
 // - top(view, layout, now) gives the run's id, its graph and version, the word of its state, its time with the time
 //   waiting for a person and the time stopped, the spend, the time since the last line ("no new event for" it, and
 //   stale, when the run runs and its last line is 10 minutes old or more), the stage of current, the task counts (the
@@ -326,6 +328,14 @@ function checkRefresh() {
   const later = JSON.parse(JSON.stringify(base.view));
   later.run.last_event = new Date(at(base.view.run.last_event) + 1000).toISOString();
   want("refresh", "changed of a view with a new line", W.changed(base.view, later), true);
+  const running = withState(base.view, "running"), runs = withState(later, "running");
+  want("refresh", "turns of a first view", W.turns(null, running), false);
+  want("refresh", "turns of a running run with the same line", W.turns(running, running), false);
+  want("refresh", "turns of a running run with a new line", W.turns(running, runs), true);
+  want("refresh", "turns of a run that stopped at a gate with a new line", W.turns(running, later), false);
+  for (const s of ["paused", "interrupted", "unknown", "failed", "done"]) {
+    want("refresh", "turns of a run " + s + " with a new line", W.turns(running, withState(later, s)), false);
+  }
 }
 
 // ---- marks, worked out again

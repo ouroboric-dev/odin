@@ -166,16 +166,24 @@ h1, h2 { font-weight: var(--weight-ui-strong); }
    state and the error of an answer that failed. The notice of the run's pack is under the top line, as the realm
    notice is.
 
-   .run-now holds the state word, which is written when the state changes: the rest of the line is written each second.
-   The run's serpent (DESIGN.md, The Serpent Rule, planned) is to stand in it before the word, 8 px from it, and
-   centred on the line, which is 20 px high: a serpent of 20 px keeps the line's height, and a turn of it is not cut
-   short by the next second's line. */
+   .run-now holds the run's serpent and the state word, which are written when the state changes: the rest of the line
+   is written each second. The serpent (DESIGN.md, The Serpent Rule) stands before the word, 8 px from it, and centred
+   on the line, which is 20 px high: a serpent of 20 px keeps the line's height. It is filled in the colour of the
+   run's state, which data-state names: --text while the run runs, --accent while it waits for a person to decide
+   (The One Lever Rule), --crit when it failed or was interrupted, --muted when it is paused or its state is unknown,
+   and --ok, closed, when it is done, as "accepted" is in the verdict. Each is 3:1 or more on --bg. */
 #run-top { grid-row: 4; padding: 8px 16px; border-top: 1px solid var(--border); }
 .run-head { display: flex; align-items: baseline; gap: 12px; }
 .run-head .run-line { flex: 1 1 auto; min-width: 0; }
 .run-head button { flex: none; }
 .run-line { overflow-wrap: anywhere; }
-.run-now { display: inline-flex; align-items: center; gap: 8px; }
+.run-now { display: inline-flex; align-items: baseline; gap: 8px; }
+.run-serpent { flex: none; align-self: center; } /* out of the baseline, so the word keeps the line's */
+.run-serpent path { fill: var(--text); --as: shape; --on: var(--bg); }
+.run-serpent[data-state="stopped"] path { fill: var(--accent); --as: shape; --on: var(--bg); }
+.run-serpent[data-state="failed"] path, .run-serpent[data-state="interrupted"] path { fill: var(--crit); --as: shape; --on: var(--bg); }
+.run-serpent[data-state="paused"] path, .run-serpent[data-state="unknown"] path { fill: var(--muted); --as: shape; --on: var(--bg); }
+.run-serpent[data-state="done"] path { fill: var(--ok); --as: shape; --on: var(--bg); }
 .run-line .run-id, .run-line .run-state { font-weight: var(--weight-ui-strong); }
 #run-top .problem { margin-top: 4px; overflow-wrap: anywhere; color: var(--crit); --on: var(--bg); }
 #run-ledger { margin-top: 4px; overflow-wrap: anywhere; }
@@ -645,7 +653,9 @@ main .run-table th { color: var(--muted); --on: var(--bg); }
                         glyph and the word tell the state, and the colour says it a third time: --muted for to do
                         and skipped; --text for running (a solid triangle), done and paused; --crit for failed and
                         interrupted, which a person acts on, as a notice; for waiting, an approval point, the
-                        glyph in --on-accent on a badge of --accent, and its words in --accent-text.
+                        glyph in --on-accent on a badge of --accent, and its words in --accent-text. A loop's
+                        glyph is the serpent of 14, filled, closed when the loop is done (DESIGN.md, The Serpent Rule).
+   A loop's return      the arrow of the findings ends in the serpent's head, in --muted as every head is.
 
    --text and --muted carry all of it, by the identity guide; --border is not used, and no status colour is but in
    the marks of a run.
@@ -708,6 +718,7 @@ main .run-table th { color: var(--muted); --on: var(--bg); }
 }
 .arrow.back { stroke-dasharray: 6 4; }
 .arrow.implied { stroke-dasharray: 2 4; }
+.arrow.return { stroke-dasharray: none; } /* solid, as a plain arrow: only its head, the serpent's, is its own */
 .head { fill: var(--muted); --as: shape; --on: var(--bg); }
 .run-mark { pointer-events: none; }
 .run-mark .badge { fill: none; }
@@ -729,6 +740,15 @@ main .run-table th { color: var(--muted); --on: var(--bg); }
 .state-waiting .badge { fill: var(--accent); --as: shape; --on: var(--bg); }
 .state-waiting .glyph { stroke: var(--on-accent); --on: var(--accent); }
 .state-waiting .mark-words { fill: var(--accent-text); --on: var(--bg); }
+/* A loop's mark is the serpent (DESIGN.md, The Serpent Rule), filled and not stroked, in the colour of its state as
+   the glyphs are, closed when the loop is done: --muted to do and skipped, --text running, done and paused, --crit
+   failed and interrupted, and --accent itself while it waits for a person, with no badge under it. */
+.run-mark.serpent .badge { fill: none; }
+.run-mark.serpent .glyph { stroke: none; }
+.serpent.state-todo .glyph, .serpent.state-skipped .glyph { fill: var(--muted); --as: shape; --on: var(--bg); }
+.serpent.state-running .glyph, .serpent.state-done .glyph, .serpent.state-paused .glyph { fill: var(--text); --as: shape; --on: var(--bg); }
+.serpent.state-failed .glyph, .serpent.state-interrupted .glyph { fill: var(--crit); --as: shape; --on: var(--bg); }
+.serpent.state-waiting .glyph { fill: var(--accent); --as: shape; --on: var(--bg); }
 .arrows, .labels { pointer-events: none; }
 .node, .closer { cursor: pointer; }
 /* The outline of the focus goes around the shape of a box, and not around a gate's id too. A box that a click gave
@@ -789,7 +809,9 @@ main[data-legend="open"]:not([data-map="none"]) #map { padding-left: calc(min(32
 .sample .node { cursor: default; }
 #legend :focus-visible { outline-offset: -2px; }
 
-/* Nothing on the page moves by itself. This holds it for what comes: a person who asked for less motion gets none. */
+/* Nothing on the page moves by itself. The serpent's one turn when the run writes (DESIGN.md, The Serpent Rule) is
+   made by page.js, which asks the same query and makes no turn for a person who asked for less motion; Motion in the
+   bar stops it for anyone. This holds it for what comes: a person who asked for less motion gets none. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;

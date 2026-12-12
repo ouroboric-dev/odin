@@ -330,14 +330,14 @@ shows its boxes.
 | Foreach, fanout | dashed frame, `6 4` |
 | Stage | dash-dot frame, `12 3 2 3` |
 | Arrow | 1.5 px `muted` with a filled head |
-| Loop's return (`findings`, reviewers to implementer) | solid, 1.5 px `muted`; its words give the attempts; planned: a serpent's head (The Serpent Rule) |
+| Loop's return (`findings`, reviewers to implementer) | solid, 1.5 px `muted`, ending in a serpent's head in place of the triangle; its words give the attempts (The Serpent Rule) |
 | Way back (`back_to`, reruns) | dashed, `6 4` |
 | Implied by the contract | dotted, `2 4`; its words say "(implied)" |
 | Gate | a diamond filled with `accent`, its id under it; in a run, decided: an outline in `text`, skipped: in `muted` |
 | Picked | the box's edge at 4 px solid `text` |
 
-**The Serpent Rule.** Agreed with the founder on 2026-12-12, not built yet. Jormungandr, the serpent that bites its
-own tail, is the loop, and the emblem of the brand. The page shows it in three places, all about loops and runs, and
+**The Serpent Rule.** Agreed with the founder on 2026-12-12, and built the same day. Jormungandr, the serpent that bites
+its own tail, is the loop, and the emblem of the brand. The page shows it in three places, all about loops and runs, and
 nowhere else:
 
 1. **The loop's return.** The arrow from a loop's reviewers back to its implementer (kind `findings`, whose words give
@@ -347,9 +347,9 @@ nowhere else:
    top line. It is the run's pulse, and the place to look at a glance: the top line keeps its size, where a mark on a
    map zoomed out to Fit is a few pixels.
 
-3. **The loop's serpent.** On the map, the mark of a loop in a run is the same ring, about 16 px, in place of the
-   glyph of its state. It takes the colour of its state, and it turns with the run's serpent while the run works in
-   that loop.
+3. **The loop's serpent.** On the map, the mark of a loop in a run is the same ring, 14 px, in place of the glyph of its
+   state: an open loop's mark stands in the 16 px padding under what it holds, where a ring of 16 px touched the frame's
+   edge. It takes the colour of its state, and it turns with the run's serpent while the run works in that loop.
 
 **What the serpent says.** It moves only when the run does. Each time the page asks for the run (every 3 s while it
 runs) and the run has written a new ledger line since the last answer, the serpent makes one turn of 700 ms and
@@ -384,13 +384,17 @@ the work. The serpent is the only thing on the page that moves.
 
 **How it is drawn.** All three are glyphs drawn new for the page, in the manner of the logo's serpent. They are never
 cut from the logo files, which are trademarks used only as they are, and the logo is not legible at these sizes (its
-least size is 48 px). The serpent has no orange tail of its own: it is orange all over when a person must decide, and
-in one colour otherwise. The gap of the open ring is wide enough to see at 16 px. The head points along its arrow and
-reads as an arrowhead at 100% zoom, about the size of the triangle it replaces. Each is filled or stroked in a token
-with `--as: shape` and 3:1 or more on its ground, and the legend gets an entry for each. With `prefers-reduced-motion:
-reduce` the serpent never turns, and the time since the last line still says whether the run works. When it is built,
-check the turn against WCAG 2.2.2 (Pause, Stop, Hide): if a turn that comes again and again over a long run counts as
-moving content, the page needs a control that stops it.
+least size is 48 px). The serpent has no orange tail of its own: it is orange all over when a person must decide, and in
+one colour otherwise. The gap of the open ring is wide enough to see at 14 px. As built, the ring is thick and filled,
+with a blunt head at the top that chases, clockwise, a tail thinning to a point; the head of a loop's return is a
+viper's, wide at the jaw and narrowing to the snout, 10 px long against the triangle's 8. The eye of the logo's serpent
+is left out: it cannot be seen at these sizes. The head points along its arrow and reads as an arrowhead at 100% zoom,
+about the size of the triangle it replaces. Each is filled or stroked in a token with `--as: shape` and 3:1 or more on
+its ground, and the legend gets an entry for each. With `prefers-reduced-motion: reduce` the serpent never turns, and
+the time since the last line still says whether the run works. Over a long run the turns come again and again, beside
+words a person reads: WCAG 2.2.2 (Pause, Stop, Hide) counts that as moving content, so Motion in the bar stops it (Mode
+switch, realm picker and Motion). As built, a turn is one whole turn clockwise about the centre of the ring, the way the
+head chases the tail, from rest to rest, so it ends where it began; a new turn never starts over one under way.
 
 ## Components
 
@@ -413,11 +417,13 @@ A value in the fields or in a run table that does something: open a prompt, pick
 button's edge and hover, 24 px high, `0 8px` padding, in Mono, so it reads as the value itself. A `.remark` button
 uses caption Inter. A picked task turns over, as a toggle that is on does.
 
-### Mode switch and realm picker
+### Mode switch, realm picker and Motion
 
-The mode is a `radiogroup` of three labels: Light, Dark, System. The radio is hidden, and its label is drawn as a
-button and takes the focus outline. The realm picker is a native `select` with the button's style. Its help line is
-its `aria-describedby`, and it sits under the bar.
+The mode is a `radiogroup` of three labels: Light, Dark, System. The radio is hidden, and its label is drawn as a button
+and takes the focus outline. The realm picker is a native `select` with the button's style. Its help line is its
+`aria-describedby`, and it sits under the bar. Motion, after the mode, is a toggle button (`aria-pressed`), pressed by
+default: off, the serpent never turns, and a turn under way stops. The page keeps the choice as it keeps the mode, and a
+system that asks for less motion stops the turn whatever the button says.
 
 ### Side panels
 
@@ -463,18 +469,18 @@ the gate, its task, the answer (approved, sent back, waiting for you), when, and
 
 ### The run's top lines
 
-In run mode the run's top lines are under the bar, in place of the realm help line. The first line leads with the
-run's state: its word in UI Strong ("Waiting for you", "Running", "Done": the words of the tab's title), then the
-run's id, the graph, the times, the spend and the time since the last line, with Leave the run at the right. While the
-run runs and its last line is 10 minutes old or more, that time reads "no new event for 2h 10m" in `warn` and UI
-Strong: the process may be stuck. This is the stand-in for the serpent's stillness until the serpent is built. The word
-has a place of its own (`.run-now`), apart from the rest of the line, which the page writes again each second. The
-run's serpent is to stand in that place before the word (The Serpent Rule): the line is 20 px high, so a serpent of
-20 px keeps its height, and a turn of it is not cut short by the next second's line. The second line gives the stage,
-the tasks ("1 waiting for you" apart from those running) and, in caption, "Updated 12:04:31": when the view on screen
-came. Under it come, each when it has words: the outcome of a run that is done, "✓ Finished at 12:04:31. 6 gates
-approved, 1 sent back. 2 of 2 tasks done." with the sign in `ok` and the words in UI Strong; the sentence of the state;
-what changed since the operator last looked; and the error of an answer that failed.
+In run mode the run's top lines are under the bar, in place of the realm help line. The first line leads with the run's
+state: its word in UI Strong ("Waiting for you", "Running", "Done": the words of the tab's title), then the run's id,
+the graph, the times, the spend and the time since the last line, with Leave the run at the right. While the run runs
+and its last line is 10 minutes old or more, that time reads "no new event for 2h 10m" in `warn` and UI Strong: the
+process may be stuck. It says in words what the serpent's stillness shows. The word has a place of its own (`.run-now`),
+apart from the rest of the line, which the page writes again each second. The run's serpent stands in that place before
+the word, 8 px from it (The Serpent Rule): the line is 20 px high, so a serpent of 20 px keeps its height, and a turn of
+it is not cut short by the next second's line. The second line gives the stage, the tasks ("1 waiting for you" apart
+from those running) and, in caption, "Updated 12:04:31": when the view on screen came. Under it come, each when it has
+words: the outcome of a run that is done, "✓ Finished at 12:04:31. 6 gates approved, 1 sent back. 2 of 2 tasks done."
+with the sign in `ok` and the words in UI Strong; the sentence of the state; what changed since the operator last
+looked; and the error of an answer that failed.
 
 **Since you last looked.** The page keeps, for each run, when the operator last looked at it and its state then: the
 moment the page was hidden or left (`localStorage`). When they come back, a line says what changed since: "Since you
@@ -575,10 +581,12 @@ waits at one) or "Go to the node" (while it has any other place) goes back: it o
 picks the node, gives its box the focus and brings it into view. A run that is done has no place, and no button.
 
 **Run marks.** In run mode, each box gets a 12 px glyph drawn with a 1.5 px line and the words of its state, time and
-note in caption. Glyph, word and colour each tell the state: `muted` for to do and skipped. `text` for running (a
-solid triangle), done and paused. `crit` for failed and interrupted. For waiting, a `on-accent` glyph on an `accent`
-badge, with the words in `accent-text`. Planned: a loop that runs gets the serpent ring in place of the triangle (The
-Serpent Rule).
+note in caption. Glyph, word and colour each tell the state: `muted` for to do and skipped. `text` for running (a solid
+triangle), done and paused. `crit` for failed and interrupted. For waiting, a `on-accent` glyph on an `accent` badge,
+with the words in `accent-text`. A loop's mark is the serpent ring in place of the glyph, filled in the colour of its
+state (`accent` itself while it waits, with no badge), and closed when the loop is done (The Serpent Rule). On a loop
+the ring does not tell to do, running, paused and skipped apart: its colour and its words do, and the words are never
+cut.
 
 **Focus and picked.** Focus is the page's 2 px `text` outline, 4 px off the box's shape. Picked is a 4 px `text`
 edge. Both can show on one box.
@@ -622,4 +630,4 @@ edge. Both can show on one box.
 - **Don't** draw over the favicon's serpent or animate the favicon: a run's state is a still dot in the ring's
   centre (The tab).
 - **Don't** animate anything but the serpent (The Serpent Rule), and never turn it on a timer: it turns only when the
-  run writes a new line. `prefers-reduced-motion` turns all motion off.
+  run writes a new line. `prefers-reduced-motion` turns all motion off, and so does Motion in the bar.
