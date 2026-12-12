@@ -61,6 +61,9 @@ const boundNodes = `  - { id: contract, kind: agent, role: planner, prompt: p.md
 const unboundNodes = `  - { id: plan, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection, refusal], output: ygg.plan/v1 }
 ` + boundTail
 
+// boundSection is what the input of a task in a run with a binding contract says of it (boundTask).
+const boundSection = "The API's contract is binding"
+
 // showsEnv is a shell command's start that prints the two variables a binding run gives a check.
 const showsEnv = "echo ops=$YGG_OPERATIONS sha=$YGG_CONTRACT_SHA256; "
 
@@ -216,7 +219,7 @@ func TestARunWithAContractStepBindsTheContract(t *testing.T) {
 	})
 	t.Run("a task's prompt lists its operations", func(t *testing.T) {
 		prompt := promptOf(t, r, "p-t001-implement-1")
-		if !strings.Contains(prompt, "binding") || !strings.Contains(prompt, "- getVersion") || strings.Contains(prompt, "listGalleries") {
+		if !strings.Contains(prompt, boundSection) || !strings.Contains(prompt, "- getVersion") || strings.Contains(prompt, "listGalleries") {
 			t.Errorf("task 1's prompt does not list its operation alone, as binding:\n%s", prompt)
 		}
 	})
@@ -246,7 +249,8 @@ func TestARunWithNoContractStepSetsNeitherVariable(t *testing.T) {
 		}
 	}
 	wantChecksSaw(t, r, "p-t001", "ops= sha=")
-	if prompt := promptOf(t, r, "p-t001-implement-1"); strings.Contains(prompt, "binding") {
+	// The answer's schema speaks of a binding contract in every run (blocked.contract): the task's section does not.
+	if prompt := promptOf(t, r, "p-t001-implement-1"); strings.Contains(prompt, boundSection) {
 		t.Errorf("a task of a run with no contract was told of a binding contract:\n%s", prompt)
 	}
 	if _, err := os.Stat(filepath.Join(r.Project, "docs", "contract")); !os.IsNotExist(err) {

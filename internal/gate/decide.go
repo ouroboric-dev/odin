@@ -50,6 +50,13 @@ func Decide(mode gungnir.Mode, g gungnir.Gate, overrides map[gungnir.Gate]string
 			return Auto
 		}
 		return Stop
+	case gungnir.GateScenarios:
+		// The scenarios beside the binding contract (change binding-contract-and-scenarios): a person reads them in
+		// key-points; an unattended run goes on.
+		if mode == gungnir.ModeUnattended {
+			return Auto
+		}
+		return Stop
 	case gungnir.GateSpec:
 		if f.Deviation {
 			return Stop

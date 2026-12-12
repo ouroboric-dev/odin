@@ -25,7 +25,12 @@ import (
 // out. Jormungandr decides what comes next; this file is what its steps do. The loop's state is in
 // run.json, saved at every boundary, so a stop for a cap or a quota, or a crash, repeats no attempt and
 // loses no finding.
-func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
+func runLoop(ctx context.Context, r *run.Run, n schema.Node) (err error) {
+	defer func() { // the scenarios rung's sandbox goes when the loop ends, however it ends: one loop's runs at a time
+		if derr := downScenarios(ctx, r, n); derr != nil {
+			err = errors.Join(err, derr)
+		}
+	}()
 	s := r.State
 	cfg := loopConfig(n)
 	rec := s.Loops[n.ID]
@@ -80,8 +85,13 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) error {
 	return &escalation{out: out}
 }
 
+// loopConfig is loop n's configuration: its attempts, its ladder and its reviewers. A loop with scenarios: true has the
+// scenarios rung last on its ladder, after the leaf's checks (ScenariosRung).
 func loopConfig(n schema.Node) jormungandr.Config {
 	cfg := jormungandr.Config{Attempts: n.Attempts, Checks: n.Checks}
+	if n.Scenarios {
+		cfg.Checks = append(slices.Clone(n.Checks), ScenariosRung)
+	}
 	for _, rv := range n.Reviewers {
 		cfg.Reviewers = append(cfg.Reviewers, rv.ID)
 	}
@@ -162,7 +172,8 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 		return schema.Implement{}, err
 	}
 	defer dropInputs(r, n) // on every way out; the session's own path drops them before the checkpoint
-	text = jormungandr.WithDisputeFormat(text, in.Open, n.Checks)
+	// The rungs a dispute may name: the leaf's checks, and the scenarios rung of a loop that has it.
+	text = jormungandr.WithDisputeFormat(text, in.Open, loopConfig(n).Checks)
 	started := func() error {
 		return r.Log(gungnir.Event{Name: gungnir.EventLoopAttempt, Node: n.ID, Attempt: attempt,
 			Result: fmt.Sprintf("attempt %d of %d starts with %d finding(s) open", attempt, l.rec.State.Limit, len(in.Open)) + extraNote(l.rec.State, attempt)})
@@ -213,6 +224,9 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormungandr.CheckOutcome, error) {
 	r, n := l.r, l.n
 	rel := filepath.Join("logs", fmt.Sprintf("%s-%d-%s.log", n.ID, attempt, name))
+	if n.Scenarios && name == ScenariosRung {
+		return l.scenarios(ctx, attempt, rel)
+	}
 	rl, err := r.Setup.NodeRealm(n)
 	if err != nil {
 		return jormungandr.CheckOutcome{}, &nodeFailure{err}
@@ -254,6 +268,15 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 		}
 		return jormungandr.CheckOutcome{}, err
 	}
+	return l.judge(ctx, rl, attempt, name, rel, res, "")
+}
+
+// judge reads how check name ended in attempt, logs it with note (a typed result that could not be read, or a service
+// that did not answer, says so instead), and keeps it for the sessions. rel is its log, from the run folder. rl is the
+// realm of a leaf check, whose record the leaf keeps for its land (recordCheck); nil for the scenarios rung, which no
+// land runs.
+func (l *loopSteps) judge(ctx context.Context, rl *realm.Realm, attempt int, name, rel string, res checks.Result, note string) (jormungandr.CheckOutcome, error) {
+	r, n := l.r, l.n
 	result := name + ": exit 0"
 	if !res.Passed {
 		result = fmt.Sprintf("%s: exit status %d", name, res.ExitCode)
@@ -261,7 +284,7 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 			result = name + ": timed out"
 		}
 	}
-	ev := gungnir.Event{Name: gungnir.EventCheckResult, Node: n.ID, Attempt: attempt, Result: result, DurationMS: res.Duration.Milliseconds()}
+	ev := gungnir.Event{Name: gungnir.EventCheckResult, Node: n.ID, Attempt: attempt, Result: result, DurationMS: res.Duration.Milliseconds(), Note: note}
 	if res.TypedRun && res.TypedErr != nil {
 		ev.Note = firstLine("its typed result: " + res.TypedErr.Error())
 	}
@@ -274,7 +297,9 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	}
 	if service != "" {
 		l.forgetCheck(attempt, name) // an earlier run of the ladder in this attempt may have kept how it ended
-		l.recordCheck(ctx, rl, attempt, name, false)
+		if rl != nil {
+			l.recordCheck(ctx, rl, attempt, name, false)
+		}
 		return jormungandr.CheckOutcome{Check: name, Unavailable: service}, nil
 	}
 	out := jormungandr.CheckOutcome{Passed: res.Passed, Check: name, Failed: res.Failed(), PassedTests: res.PassedTests(),
@@ -286,7 +311,9 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 		out.Findings = append(out.Findings, f)
 	}
 	l.keepCheck(attempt, run.CheckView{Check: name, Passed: res.Passed, TimedOut: res.TimedOut, FailedTests: out.Failed, PassedTests: out.PassedTests})
-	l.recordCheck(ctx, rl, attempt, name, res.Passed)
+	if rl != nil {
+		l.recordCheck(ctx, rl, attempt, name, res.Passed)
+	}
 	return out, nil
 }
 
