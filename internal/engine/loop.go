@@ -274,6 +274,7 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	}
 	if service != "" {
 		l.forgetCheck(attempt, name) // an earlier run of the ladder in this attempt may have kept how it ended
+		l.recordCheck(ctx, rl, attempt, name, false)
 		return jormungandr.CheckOutcome{Check: name, Unavailable: service}, nil
 	}
 	out := jormungandr.CheckOutcome{Passed: res.Passed, Check: name, Failed: res.Failed(), PassedTests: res.PassedTests(),
@@ -285,7 +286,54 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 		out.Findings = append(out.Findings, f)
 	}
 	l.keepCheck(attempt, run.CheckView{Check: name, Passed: res.Passed, TimedOut: res.TimedOut, FailedTests: out.Failed, PassedTests: out.PassedTests})
+	l.recordCheck(ctx, rl, attempt, name, res.Passed)
 	return out, nil
+}
+
+// recordCheck keeps, in the leaf's run record, a record of check name when it passed, and drops the check's record
+// when it did not or its service did not answer (change checks-run-once). The record holds what the check read
+// besides the commit: the leaf's main, the realm's hash, the run's design hash and the commit the project records for
+// the consumed contract. A passed check whose main or contract can't be read gets no record, and the record it had
+// goes: a missing record only means its checks run again. A leaf the run does not track has no records. The ladder
+// saves run.json with each rung.
+func (l *loopSteps) recordCheck(ctx context.Context, rl *realm.Realm, attempt int, name string, passed bool) {
+	r, n := l.r, l.n
+	rec, ok := r.State.Leaves[n.Repo]
+	if !ok {
+		return
+	}
+	defer func() { r.State.Leaves[n.Repo] = rec }()
+	if passed {
+		if c, ok := l.passedRecord(ctx, rl, attempt, name); ok {
+			rec.KeepPassed(c)
+			return
+		}
+	}
+	rec.DropPassed(name)
+}
+
+// passedRecord is the record of check name, which passed in attempt on the leaf's commit, with its inputs as they are
+// now; false when one of them can't be read.
+func (l *loopSteps) passedRecord(ctx context.Context, rl *realm.Realm, attempt int, name string) (run.CheckRecord, bool) {
+	r, n := l.r, l.n
+	lf, err := r.Leaf(n.Repo)
+	if err != nil {
+		return run.CheckRecord{}, false
+	}
+	c := run.CheckRecord{Check: name, RealmSHA256: rl.Hash, DesignSHA256: r.State.DesignSHA256, Loop: n.ID, Attempt: attempt}
+	if c.Commit, err = lf.Head(ctx); err != nil {
+		return run.CheckRecord{}, false
+	}
+	if c.Main, err = lf.Rev(ctx, "refs/heads/main"); err != nil {
+		return run.CheckRecord{}, false
+	}
+	contract, err := apiContractOf(ctx, r, n)
+	if err != nil {
+		return run.CheckRecord{}, false
+	}
+	c.Contract = contract.Commit
+	c.Ended = time.Now().UTC()
+	return c, true
 }
 
 // captureSpec is the spec of check name of the ladder: the typed check, and for the leaf's capture rung with a task that lists
