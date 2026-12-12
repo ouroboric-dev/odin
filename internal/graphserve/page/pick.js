@@ -25,6 +25,8 @@
 //   YggPick.wheelScale(scale, deltaY, deltaMode)  ->  the scale after a turn of the wheel, as below
 //   YggPick.ZOOM_STEP, ZOOM_MOST, ZOOM_LEAST      ->  the step of the buttons + and -, and the most and least scale of a turn
 //   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
+//   YggPick.beyond(boxes, seen)           ->  { left, right, up, down }: how many boxes lie, all or in part, past each edge
+//   YggPick.edgeWords(side, n)            ->  { text, name }: the words of the cue at an edge of the map, as below
 //
 // The index
 //
@@ -151,6 +153,20 @@
 //   says, "stage " and its name, then ", closed, holds " and those words. Open, for its mark: the look "stage open",
 //   its name, the note "stage", says, "stage " and its name, and closes, the name of the button that closes it.
 // - order(boxes, index, stages) puts the box of a closed stage at the place of its first node.
+//
+// The edges
+//
+// The map is larger than its area more often than not, and its area shows no scroll bar (spec §3.6), so the page
+// says at each edge of what is seen how much of the map lies past it (DESIGN.md, The map: the edges).
+//
+// - beyond(boxes, seen) counts, for each side, the boxes that are not all on this side of that edge of seen: left,
+//   right, up and down. A box is { x, y, w, h } and seen is { left, top, right, bottom }, in the same units (the
+//   page gives both in the pixels of the screen). A box cut by an edge counts, for it shows only in part; a box past
+//   two edges counts for both. An edge it misses by less than EDGE_SLACK (a pixel the scale rounds) does not count.
+// - edgeWords(side, n) gives the words of the cue at that edge: text, what it shows beside the arrow page.html draws
+//   past the edge ("3 more"); and name, what a screen reader says, which starts with the same words and says which
+//   way: "3 more boxes to the right", "1 more box above", "2 more boxes below", "4 more boxes to the left". With n 0,
+//   or a side that is none of the four, both are "", and the page hides the cue.
 (function () {
   "use strict";
 
@@ -310,6 +326,28 @@
   // nothing of on or off: the button says its state with aria-pressed.
   function fitWords() {
     return "Fit: keep the map fitted to its area";
+  }
+
+  // ---- The edges: see the top of this file.
+
+  const EDGE_SLACK = 1;
+  const SIDES = { left: "to the left", right: "to the right", up: "above", down: "below" };
+
+  function beyond(boxes, seen) {
+    const n = { left: 0, right: 0, up: 0, down: 0 };
+    for (const b of boxes) {
+      if (b.x < seen.left - EDGE_SLACK) n.left++;
+      if (b.x + b.w > seen.right + EDGE_SLACK) n.right++;
+      if (b.y < seen.top - EDGE_SLACK) n.up++;
+      if (b.y + b.h > seen.bottom + EDGE_SLACK) n.down++;
+    }
+    return n;
+  }
+
+  function edgeWords(side, n) {
+    const way = Object.hasOwn(SIDES, side) ? SIDES[side] : "";
+    if (!way || !(n > 0)) return { text: "", name: "" };
+    return { text: n + " more", name: n + " more " + (n === 1 ? "box " : "boxes ") + way };
   }
 
   // attemptsWords says how often a loop tries, for the arrow from its reviewers back to its implementer.
@@ -678,5 +716,7 @@
     ZOOM_MOST: ZOOM_MOST,
     ZOOM_LEAST: ZOOM_LEAST,
     fitWords: fitWords,
+    beyond: beyond,
+    edgeWords: edgeWords,
   };
 })();

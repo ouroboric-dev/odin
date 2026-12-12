@@ -922,3 +922,64 @@ func TestWatchTellsTheState(t *testing.T) {
 		t.Error(`page.html's title is not "Graph editor", which ends the tab's title of a run`)
 	}
 }
+
+// placeWords is what YggWatch.place gives, as testdata/watch/place.js prints it, with the id the page takes.
+type placeWords struct {
+	IDs   []string
+	Go    string
+	Found string
+}
+
+// The run's place on the map (DESIGN.md, The map: the run's place): where the run is, for the page to keep it in view
+// and to go back to it. testdata/watch/place.js runs YggWatch.place on the view of each fixture run, and on copies put
+// in other states, checks the rules it states, and finds the place on the map of the pack the run pinned; then this
+// test holds what it gave: the run stopped at design-gate is at the gate, the finished run has no place, and the run
+// with tasks is at the body node of its task (a gate there), inside tasks.
+func TestWatchPlace(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick, watch := pageScript(t, "layout.js"), pageScript(t, "pick.js"), pageScript(t, "watch.js")
+	dir := watchRuns(t)
+	said := checked(t, node, "testdata/watch/place.js", layout, pick, watch, dir)
+	got := map[string]placeWords{}
+	for _, line := range strings.Split(said, "\n") {
+		rest, ok := strings.CutPrefix(line, "place ")
+		if !ok {
+			continue
+		}
+		name, doc, ok := strings.Cut(rest, " ")
+		var w placeWords
+		if !ok || json.Unmarshal([]byte(doc), &w) != nil {
+			t.Fatalf("the checker's line %q", line)
+		}
+		got[name] = w
+	}
+	for _, name := range append(slices.Clone(fixtureNames), "Cut") {
+		if _, ok := got[name]; !ok {
+			t.Errorf("the checker gave no place of %s", name)
+		}
+	}
+	if w := got["Gate"]; w.Go != "Go to the gate" || w.Found != "design-gate" || !slices.Contains(w.IDs, "design-gate") {
+		t.Errorf("Gate: place gives %+v, want the gate design-gate", w)
+	}
+	if w := got["Done"]; len(w.IDs) != 0 || w.Go != "" {
+		t.Errorf("Done: place gives %+v, want no place", w)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "Tasks.run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v schema.RunView
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Run.Current == nil || v.Run.Current.Body == "" {
+		t.Fatalf("the fixture Tasks has no current step in a task: %+v", v.Run.Current)
+	}
+	goes := "Go to the node"
+	if v.Run.State == "stopped" && v.Waiting != nil {
+		goes = "Go to the gate"
+	}
+	if w, c := got["Tasks"], v.Run.Current; w.Go != goes || w.Found != c.Body || len(w.IDs) < 2 || w.IDs[0] != c.Body || w.IDs[1] != c.Top {
+		t.Errorf("Tasks: place gives %+v, want %q, the body node %s of the task, then %s", w, goes, c.Body, c.Top)
+	}
+}

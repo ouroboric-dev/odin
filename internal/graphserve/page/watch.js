@@ -14,6 +14,7 @@
 //   YggWatch.rows(view, what, now, id, task)  ->  the rows of a table of the run, as below
 //   YggWatch.noRuns(view, id, task)   ->  what the table of the runs of the node id says when it has no row
 //   YggWatch.ledgerWords(view)        ->  the notice of the lines of the ledger that do not parse, or nothing
+//   YggWatch.place(view)              ->  where the run is on the map: { ids, go }, as below
 //
 // now is the page's clock, in milliseconds (Date.now()). layout is what YggLayout.layout gives for the map of the
 // pack the run pinned, or null when the pack gives no map: for top, with nothing closed; for marks, as the map is
@@ -69,6 +70,15 @@
 //   besides why without the sentence of the gate it waits at, which waits says: "" in most runs
 //   ms     the figures under the words: time, wait, stopped, last (null with no line), stage (null with no time)
 //           and stageWait
+//
+// The place
+//
+// place says where the run is, for the page to keep it in view on the map and to go back to it (DESIGN.md, The map:
+// the run's place). ids are the ids of the node it is at, the most exact first: with current, the body node of a
+// task, then current.top, the top-level node that holds it; for a run stopped at a gate, the gate's node
+// (waiting.node) after them when the view gives it and it is not one of them. The page takes the first id its map
+// knows. A done run has no place: ids is []. go is the word of the button that goes there: "Go to the gate" while the
+// run waits at a gate, "Go to the node" while it has any other place, "" with none.
 //
 // The marks (spec §3.4 and §3.10)
 //
@@ -549,6 +559,19 @@
     };
   }
 
+  // ---- The place: see the top of this file.
+
+  function place(view) {
+    const r = view.run, ids = [];
+    if (r.state === "done") return { ids: ids, go: "" };
+    if (r.current && r.current.body) ids.push(r.current.body);
+    if (r.current && r.current.top && !ids.includes(r.current.top)) ids.push(r.current.top);
+    const gate = r.state === "stopped" && view.waiting ? view.waiting.node : "";
+    if (gate && !ids.includes(gate)) ids.push(gate);
+    if (ids.length === 0) return { ids: ids, go: "" };
+    return { ids: ids, go: gate ? "Go to the gate" : "Go to the node" };
+  }
+
   globalThis.YggWatch = {
     total: total,
     every: every,
@@ -562,5 +585,6 @@
     rows: rows,
     noRuns: noRuns,
     ledgerWords: ledgerWords,
+    place: place,
   };
 })();
