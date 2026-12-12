@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -41,7 +42,7 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the UI outline: %v", err)
 	}
-	checkSmokeContentAnswers(t, sc, smokeContentSessions(plan, outline))
+	checkSmokeContentAnswers(t, sc, withBoundSessions(smokeContentSessions(plan, outline)))
 	// The spec's leaves pin the runtime realm the real helheim-go needs, and the realms at the versions their packs
 	// have; the plan is ready for those leaves, and each task has its text and its contract.
 	spec, err := schema.Decode[schema.Spec](schema.ContractSpec, []byte(mustSmokeContentOutput(t, sc, "spec")))
@@ -58,6 +59,27 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 	}
 	if err := schema.CheckReady(schema.FeaturesFromPlan(plan), []string{"repos/api", "repos/web"}); err != nil {
 		t.Errorf("the plan is not ready: %v", err)
+	}
+	// A graph with the contract step (change binding-contract-and-scenarios, CS-T07): the script's contract is a valid
+	// ygg.contract/v1, the API's health route and the brief's one operation, and the same plan, as plan-bound's answer,
+	// builds that operation in the API leaf. Software's plan reads the operations as nothing new.
+	contract, err := schema.Decode[schema.APIContract](schema.ContractAPI, []byte(mustSmokeContentOutput(t, sc, "contract")))
+	if err != nil {
+		t.Fatalf("the contract: %v", err)
+	}
+	ops, err := contract.Operations()
+	if err != nil {
+		t.Fatalf("the contract's operations: %v", err)
+	}
+	var ids []string
+	for _, o := range ops {
+		ids = append(ids, o.Method+" "+o.Path+" "+o.ID)
+	}
+	if want := []string{"GET /api/healthz getHealth", "GET /api/version getVersion"}; !slices.Equal(ids, want) {
+		t.Errorf("the contract's operations are %v, want %v", ids, want)
+	}
+	if err := schema.CheckReady(schema.FeaturesFromPlan(plan), []string{"repos/api", "repos/web"}, schema.WithContract("repos/api", ops)); err != nil {
+		t.Errorf("the plan is not ready with the script's binding contract: %v", err)
 	}
 	// The /api rule (helheim-go#24, midgard-react#57): every path of a task's contract starts with /api/, as the API
 	// serves it and the web server forwards it. The web task builds the outline's one screen, home.
@@ -211,7 +233,7 @@ func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
 	}
 	sc := smokeContentScript(t)
 	sessions := smokeContentGraphSessions(t, g, sc)
-	checkSmokeContentAnswers(t, sc, sessions)
+	checkSmokeContentAnswers(t, sc, withBoundSessions(sessions))
 
 	// The hand list cannot drift from the graph silently.
 	plan, perr := schema.Decode[schema.Plan](schema.ContractPlan, []byte(smokeContentOutput(sc, "plan")))
@@ -240,6 +262,99 @@ func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
 			t.Errorf("the role %s declares the input screens in the software graph, and script.yaml does not say images: true; its sessions would not start", role)
 		}
 	}
+}
+
+// The content smoke of a graph with the contract step (CS-T07): Odin writes the binding contract into the API leaf
+// before any task, so the API implementer's first attempt, which appends /api/version to openapi.yaml as it does in
+// software, changes the contract, and a check refuses it (helheim-go's go-static.sh, with YGG_CONTRACT_SHA256). Its
+// second attempt puts the contract back, byte for byte. In software, whose leaf starts from the template, the same
+// first attempt passes. The web implementer copies /api/version into its copy only when the copy lacks it, so in the
+// bound run it leaves the contract's copy as Odin wrote it. The template parts skip without the realms beside odin.
+func TestTheContentSmokeAPIImplementerEditsTheBindingContractOnce(t *testing.T) {
+	t.Parallel()
+	sc := smokeContentScript(t)
+	c, err := schema.Decode[schema.APIContract](schema.ContractAPI, []byte(mustSmokeContentOutput(t, sc, "contract")))
+	if err != nil {
+		t.Fatalf("the contract: %v", err)
+	}
+	api, web := sc.Steps["version-t001-implement"], sc.Steps["version-t002-implement"]
+	if len(api) != 2 {
+		t.Fatalf("the API task has %d attempts in script.yaml, want 2: the first edits the contract, the second puts it back", len(api))
+	}
+	// apply runs every action of a step's attempt that touches file in a folder that holds file as before, and
+	// returns file after them: a write of it, or a run whose command names it.
+	apply := func(st scripted.Step, file, before string) string {
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range st.Actions {
+			switch {
+			case a.Write != nil && a.Write.Path == file:
+				if err := os.WriteFile(path, []byte(a.Write.Content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case a.Run != nil && slices.ContainsFunc(a.Run.Argv, func(s string) bool { return strings.Contains(s, file) }):
+				cmd := exec.Command(a.Run.Argv[0], a.Run.Argv[1:]...)
+				cmd.Dir = dir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v: %v\n%s", a.Run.Argv, err, out)
+				}
+			}
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(after)
+	}
+	if got := apply(api[0], "openapi.yaml", c.OpenAPI); got == c.OpenAPI {
+		t.Errorf("the API task's first attempt leaves the binding contract as it is; it must change it, so a check refuses it")
+	}
+	if got := apply(api[1], "openapi.yaml", c.OpenAPI+"  /api/other: {}\n"); got != c.OpenAPI {
+		t.Errorf("the API task's second attempt does not put the binding contract back:\n%s", got)
+	}
+	if got := apply(web[0], "contracts/api.openapi.yaml", c.OpenAPI); got != c.OpenAPI {
+		t.Errorf("the web task changes a copy that holds the binding contract:\n%s", got)
+	}
+	for _, tc := range []struct{ realm, template, file string }{
+		{"helheim-go", "templates/api/openapi.yaml", "openapi.yaml"},
+		{"midgard-react", "templates/web/contracts/api.openapi.yaml", "contracts/api.openapi.yaml"},
+	} {
+		dir, ok := umbrellatest.Leaf(tc.realm)
+		if !ok {
+			t.Logf("%s is not beside odin: its template is not compared", tc.realm)
+			continue
+		}
+		template, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(tc.template)))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.realm, err)
+		}
+		st := web[0]
+		if tc.realm == "helheim-go" {
+			st = api[0]
+		}
+		// In software, the leaf starts from its template, and the task makes it the contract the bound run binds.
+		if got := apply(st, tc.file, string(template)); got != c.OpenAPI {
+			t.Errorf("%s's template %s, after its task's first attempt, is not the script's binding contract:\n%s", tc.realm, tc.template, got)
+		}
+	}
+}
+
+// smokeContentBoundSessions are the sessions a graph with the contract step runs beyond software's: the contract
+// step's. Its plan step, plan-bound, is the node plan, whose answer serves both graphs.
+var smokeContentBoundSessions = map[string]schema.Contract{"contract": schema.ContractAPI}
+
+// withBoundSessions is sessions with smokeContentBoundSessions.
+func withBoundSessions(sessions map[string]schema.Contract) map[string]schema.Contract {
+	all := maps.Clone(sessions)
+	maps.Copy(all, smokeContentBoundSessions)
+	return all
 }
 
 // smokeContentGraphSessions derives from g the sessions it runs for the script sc, by key, each with the contract its
