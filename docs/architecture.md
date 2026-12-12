@@ -496,17 +496,25 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   folder, gives both steps the ruling and the implementer's words as their `rejection`, records the ruling in
   `State.Dispute` and moves the walk back. While it is set, the walk (`ruleStep`) runs only the node that writes
   `ygg.contract/v1`, the node that writes `ygg.scenarios/v1`, their `publish` nodes and the `scenarios` gate, all
-  found by output and kind, never by id, and passes the others. The gate's page adds what the ruling changed
+  found by output and kind, never by id, and passes the others. It reads no output to find them: a contract step that
+  answers blocked after a ruling stops at its publish node's `external-input`, as outside a dispute, and the person's
+  answer runs it again with the ruling still in its rejection (`rulingAnswer`). The gate's page adds what the ruling changed
   (`rulingSection`): the dispute, the ruling, and the contract and each feature file as they were before it. The plan
   is not written again, so at that gate readiness reads the kept plan against the new contract and scenarios, as the
   tasks node does (`rulingReadiness`, `readPlan`). Its problems go on the page in their own section
   (`Dispute.Unready`); while there are any, the gate stops in every mode, unattended included, and takes no approval.
   A rejection of the gate while the ruling is in hand runs both steps again, with the ruling, the reason and the
-  problems (`rejectRuling`). Once the gate passes, `finishRuling` puts the task's leaf back to where the task started (its work kept on
+  problems (`rejectRuling`). While any problem stands, neither the page nor `ygg` offers an approval. A graph with no
+  `scenarios` gate never applies a ruling unseen: once the ruled nodes ran again, the walk stops at the disputed loop's
+  escalation again (`stopForRuling`, `Dispute.Page`), in every mode and with no auto-pass, on a page with the contract
+  after the ruling, the same section and readiness; its approval applies the ruling (`approveRuling`), refused while
+  readiness finds problems, and its rejection is a further ruling. Once a person approves, `finishRuling` puts the task's leaf back to where the task started (its work kept on
   `refs/ygg/<run>/disputed/<task>`), writes the new contract into the API leaf's contract and the web leaf's copy on
   their mains, which the project records (`copyContract`, as `init` does), and starts the task again: it is to do,
   its loops get a new set of attempts (`startOver`, which `ygg retry` uses too) with the ruling as their rejection,
-  and the walk goes back to its first node. Nothing else runs again: the plan and the tasks that are done stay.
+  and the walk goes back to its first node. Nothing else runs again: the plan and the tasks that are done stay. A
+  ruling that fails partway fails the run on the loop, and resumes safely: the leaf is put back once (`Dispute.Back`),
+  and a leaf already written is finished, not written twice.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in

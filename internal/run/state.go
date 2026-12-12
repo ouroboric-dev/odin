@@ -244,6 +244,13 @@ type Dispute struct {
 	// Unready is what readiness finds wrong with the kept plan against the contract and scenarios written again, at the
 	// scenarios gate: while it is not empty, the gate stops in every mode and takes no approval.
 	Unready string `json:"unready,omitempty"`
+	// In a graph with no scenarios gate, the ruling stops at the loop again once the contract is written again: Page is
+	// the last such stop's page, and Approved says a person approved the ruling there.
+	Page     string `json:"page,omitempty"`
+	Approved bool   `json:"approved,omitempty"`
+	// Back is the ref that keeps the task's work once its leaf is put back, so a ruling resumed after a failure does
+	// not put it back again.
+	Back string `json:"back,omitempty"`
 }
 
 // Pause is why a run waits for the provider (spec §12).

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -462,4 +464,303 @@ func TestABlockedAnswerWithoutTheContractStaysImplementerBlocked(t *testing.T) {
 			t.Fatalf("escalation = %+v; want implementer-blocked: the run binds no contract", rec.Escalation)
 		}
 	})
+}
+
+// rulingRun starts a sandboxed run of nodes in mode, with lines for factory.yaml before its roles (config), on the
+// gallery's two leaves and plan. The contract step gives each of contracts in turn, as an answer; the scenarios step,
+// where nodes have one, gives the scenarios as first written and then as written again. Task 1's implementer disputes
+// the contract first, and builds its work in its next session; task 2's builds its work.
+func rulingRun(t *testing.T, mode, config, nodes, plan string, contracts ...string) *run.Run {
+	t.Helper()
+	steps := "  api-contract:\n"
+	for i, c := range contracts {
+		steps += fmt.Sprintf("    - result: { status: ok, summary: answer %d, output: %s }\n", i+1, c)
+	}
+	steps += "  write-scenarios:\n    - result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(versionFeature, galleryFeature) + " }\n" +
+		"    - result: { status: ok, summary: wrote the scenarios again, output: " + scenariosAnswer(ruledVersion, galleryFeature) + " }\n" +
+		"    - result: { status: ok, summary: wrote the scenarios a third time, output: " + scenariosAnswer(ruledVersion, galleryFeature) + " }\n" +
+		"  p-t001-implement:\n    - result: { status: ok, output: " + blockedAnswer(disputedReason, true) + " }\n" +
+		"    - actions: [ { write: { path: api.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: wrote api.txt, output: '{\"summary\": \"wrote api.txt\"}' }\n" +
+		writeStep("p-t002-implement", "web.txt")
+	return startRealms(t, realmsSetup{mode: mode, roles: config + defaultRoles, nodes: nodes, script: withPlan(plan, "steps:\n"+steps), realms: disputeRealms(t),
+		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: &sandboxfake.Sandbox{}})
+}
+
+// A contract step that answers blocked after a ruling stops at its publish node's external-input, as it does outside a
+// dispute, and the run goes on: the person's answer runs the step again, with the ruling still in its rejection, and
+// the ruling ends at the scenarios gate as before.
+func TestABlockedContractAfterARulingStopsForAPerson(t *testing.T) {
+	t.Parallel()
+	blocked := `'{"blocked": {"reason": "The ruling does not say what the build is."}}'`
+	r := rulingRun(t, "key-points", "", disputeNodes, disputePlan(), contractAnswer(scenarioContract), blocked, contractAnswer(ruledContract))
+	toTaskOne(t, r)
+	if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusStopped || out.Gate != "contract-docs" || r.State.PendingGate != gungnir.GateExternalInput {
+		t.Fatalf("Advance() = %+v, %v, pending %s; want a stop at contract-docs for the blocked contract\n%s", out, err, r.State.PendingGate, ledgerText(t, r))
+	}
+	const answer = "The build is the commit's short hash."
+	if err := Approve(bg, r, "contract-docs", Note(r, "contract-docs", answer)); err != nil {
+		t.Fatal(err)
+	}
+	out, err = Advance(bg, r)
+	if err != nil || out.Status != run.StatusStopped || out.Gate != "scenarios-gate" {
+		t.Fatalf("Advance() = %+v, %v; want a stop at the scenarios gate\n%s", out, err, ledgerText(t, r))
+	}
+	if p := promptOf(t, r, "api-contract-3"); !strings.Contains(p, theRuling) || !strings.Contains(p, answer) {
+		t.Errorf("the contract step, run again after its blocked answer, lost the ruling or the person's answer:\n%s", p)
+	}
+	if err := Approve(bg, r, "scenarios-gate", schema.Decisions{}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v; want done\n%s", out, err, ledgerText(t, r))
+	}
+	if got := contractAt(t, r, "repos/api", "openapi.yaml"); got != ruledContract {
+		t.Errorf("the API leaf's contract is %q; want the contract written after the answer", got)
+	}
+}
+
+// noGateNodes is a graph with a binding contract and no scenarios step or gate: the contract, its publish, a planner
+// that reads it, readiness and each task's loop, land and move.
+var noGateNodes = "  - { id: api-contract, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.contract/v1 }\n" +
+	"  - { id: contract-docs, kind: publish, from: api-contract, to: docs }\n" +
+	strings.NewReplacer("input: [rejection, refusal], output: ygg.plan/v1", "input: [api-contract, rejection, refusal], output: ygg.plan/v1",
+		"scenarios: true, input: [task, scenarios, rejection, refusal]", "input: [task, rejection, refusal]").Replace(scenarioNodes)
+
+// noGatePlan is disputePlan with no scenarios: T001 builds getVersion in the API leaf, and T002 is in the web leaf.
+func noGatePlan() string {
+	return scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", nil))
+}
+
+// toDisputedLoop advances r, approving every stop before it, to the stop at task 1's loop.
+func toDisputedLoop(t *testing.T, r *run.Run) {
+	t.Helper()
+	for range 10 {
+		out, err := Advance(bg, r)
+		if err != nil || out.Status != run.StatusStopped {
+			t.Fatalf("Advance() = %+v, %v; want a stop\n%s", out, err, ledgerText(t, r))
+		}
+		if out.Gate == "p-t001-implement" {
+			return
+		}
+		if err := Approve(bg, r, out.Gate, schema.Decisions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Fatalf("the run never stopped at task 1's loop\n%s", ledgerText(t, r))
+}
+
+// A ruling in a graph with no scenarios gate is never applied unseen: once the contract is written again, the walk
+// stops at the loop's escalation again, whose page shows the ruling and the contract before and after it. Advancing
+// again does not pass the stop, in any mode. Its approval writes the contract into both leaves and starts the task
+// again.
+func TestARulingWithNoScenariosGateStopsAtTheLoopAgain(t *testing.T) {
+	t.Parallel()
+	for name, o := range map[string]struct{ mode, config string }{
+		"step-by-step":                 {"step-by-step", ""},
+		"key-points":                   {"key-points", ""},
+		"unattended, escalation: stop": {"unattended", escalationStop},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := rulingRun(t, o.mode, o.config, noGateNodes, noGatePlan(), contractAnswer(scenarioContract), contractAnswer(ruledContract))
+			toDisputedLoop(t, r)
+			if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 2 {
+				out, err := Advance(bg, r)
+				if err != nil || out.Status != run.StatusStopped || out.Gate != "p-t001-implement" || r.State.PendingGate != gungnir.GateEscalation {
+					t.Fatalf("Advance() %d = %+v, %v, pending %s; want a stop at task 1's loop with the ruling\n%s", i+1, out, err, r.State.PendingGate, ledgerText(t, r))
+				}
+			}
+			if r.State.Attempts["api-contract"] != 2 || r.State.Attempts["p-t001-implement"] != 1 {
+				t.Errorf("attempts %v; want the contract written again, and the task not yet started again", r.State.Attempts)
+			}
+			if text := ledgerText(t, r); lineWith(text, `"ygg.node.id":"p-t001-implement","event":"gate_auto_passed"`) >= 0 || lineWith(text, `"ygg.node.id":"p-t001-implement","event":"gate_approved"`) >= 0 {
+				t.Errorf("the ruling's stop passed without a person:\n%s", text)
+			}
+			// The graph has no init node: the leaves hold no contract until the ruling is applied.
+			api, err := r.Leaf("repos/api")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := api.Output(bg, "show", recordedAt(t, r, "repos/api")+":openapi.yaml"); err == nil {
+				t.Errorf("the API leaf holds a contract before anyone approved the ruling:\n%s", got)
+			}
+			page := readFile(t, filepath.Join(r.Dir, r.State.Dispute.Page))
+			for _, want := range []string{"## What the ruling changed", theRuling, disputedReason, "```yaml\n" + ruledContract + "```\n",
+				"### The contract before the ruling", "```yaml\n" + scenarioContract + "```\n",
+				"ygg approve " + r.State.ID + " p-t001-implement", "ygg reject " + r.State.ID + " p-t001-implement"} {
+				if !strings.Contains(page, want) {
+					t.Errorf("the ruling's page lacks %q:\n%s", want, page)
+				}
+			}
+			if !Approvable(r) || !Rejectable(r) {
+				t.Errorf("approvable %v, rejectable %v; want both", Approvable(r), Rejectable(r))
+			}
+			if err := Approve(bg, r, "p-t001-implement", schema.Decisions{}); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+				t.Fatalf("Advance() = %+v, %v; want done\n%s", out, err, ledgerText(t, r))
+			}
+			for leaf, file := range map[string]string{"repos/api": "openapi.yaml", "repos/web": "contracts/api.openapi.yaml"} {
+				if got := contractAt(t, r, leaf, file); got != ruledContract {
+					t.Errorf("%s's %s is %q; want the contract written again", leaf, file, got)
+				}
+			}
+			if got := strings.Join(taskEvents(t, r), ", "); got != "task_started p-t001, task_started p-t001, task_done p-t001, task_started p-t002, task_done p-t002" {
+				t.Errorf("task events = %s; want task 1 started again after the ruling", got)
+			}
+		})
+	}
+}
+
+// The same, with a ruling whose contract drops the operation task 1 builds: readiness reads the kept plan against it,
+// the page shows the problem and offers no approval, and approval is refused. A rejection is another ruling; once the
+// contract fits, the stop takes an approval.
+func TestARulingWithNoScenariosGateThatDoesNotFitThePlan(t *testing.T) {
+	t.Parallel()
+	r := rulingRun(t, "key-points", "", noGateNodes, noGatePlan(), contractAnswer(scenarioContract), contractAnswer(droppedContract), contractAnswer(ruledContract))
+	toDisputedLoop(t, r)
+	if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusStopped || out.Gate != "p-t001-implement" {
+		t.Fatalf("Advance() = %+v, %v; want a stop at task 1's loop with the ruling\n%s", out, err, ledgerText(t, r))
+	}
+	page := readFile(t, filepath.Join(r.Dir, r.State.Dispute.Page))
+	unfit := strings.Index(page, "## The plan does not fit")
+	if unfit < 0 || !strings.Contains(page[unfit:], "getVersion") {
+		t.Fatalf("the ruling's page lacks the plan's problem with getVersion:\n%s", page)
+	}
+	if strings.Contains(page, "ygg approve") || !strings.Contains(page, "ygg reject "+r.State.ID+" p-t001-implement") {
+		t.Errorf("the page of a ruling that does not fit the plan offers an approval, or no rejection:\n%s", page)
+	}
+	if Approvable(r) || !Rejectable(r) {
+		t.Errorf("approvable %v, rejectable %v; want only a rejection", Approvable(r), Rejectable(r))
+	}
+	if err := Approve(bg, r, "p-t001-implement", schema.Decisions{}); err == nil || !strings.Contains(err.Error(), "reject") {
+		t.Fatalf("Approve() = %v; want a refusal that says to reject with a reason", err)
+	}
+	if err := Reject(bg, r, "p-t001-implement", Reason("Task p-T001 builds getVersion: keep it.")); err != nil {
+		t.Fatal(err)
+	}
+	out, err = Advance(bg, r)
+	if err != nil || out.Status != run.StatusStopped || out.Gate != "p-t001-implement" {
+		t.Fatalf("Advance() = %+v, %v; want a stop at task 1's loop again\n%s", out, err, ledgerText(t, r))
+	}
+	if p := promptOf(t, r, "api-contract-3"); !strings.Contains(p, theRuling) || !strings.Contains(p, "Task p-T001 builds getVersion: keep it.") {
+		t.Errorf("the contract sent back lost the ruling or the reason:\n%s", p)
+	}
+	if page := readFile(t, filepath.Join(r.Dir, r.State.Dispute.Page)); strings.Contains(page, "## The plan does not fit") {
+		t.Errorf("the page after the fix still shows problems:\n%s", page)
+	}
+	if err := Approve(bg, r, "p-t001-implement", schema.Decisions{}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v; want done\n%s", out, err, ledgerText(t, r))
+	}
+	if got := contractAt(t, r, "repos/web", "contracts/api.openapi.yaml"); got != ruledContract {
+		t.Errorf("the web leaf's copy is %q; want the contract that fits the plan", got)
+	}
+}
+
+// The scenarios gate of a ruling whose plan does not fit offers no approval on its page, and takes none.
+func TestAnUnfitRulingsGateOffersOnlyARejection(t *testing.T) {
+	t.Parallel()
+	r := misfitRun(t, "key-points", "")
+	toTaskOne(t, r)
+	if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Advance(bg, r); err != nil || out.Gate != "scenarios-gate" {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	page := readFile(t, filepath.Join(r.Dir, "gates", "scenarios-gate-2.md"))
+	if strings.Contains(page, "ygg approve") || !strings.Contains(page, "ygg reject "+r.State.ID+" scenarios-gate") {
+		t.Errorf("the page offers an approval, or no rejection:\n%s", page)
+	}
+	if Approvable(r) || !Rejectable(r) {
+		t.Errorf("approvable %v, rejectable %v; want only a rejection", Approvable(r), Rejectable(r))
+	}
+}
+
+// A ruling that fails between its writes of the two leaves (here, the web leaf's copy cannot be written) fails the
+// run; resumed, it does not put the task back a second time, and ends as one that did not fail.
+func TestARulingThatFailsBetweenTheLeavesResumes(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only file")
+	}
+	r := disputeRun(t, "key-points", blockedAnswer(disputedReason, true))
+	toTaskOne(t, r)
+	if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Advance(bg, r); err != nil || out.Gate != "scenarios-gate" {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	if err := Approve(bg, r, "scenarios-gate", schema.Decisions{}); err != nil {
+		t.Fatal(err)
+	}
+	web, err := r.Leaf("repos/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The run has no init node, so the copy is new to the web leaf: a folder it may not write to keeps it out.
+	cp := filepath.Join(web.Dir(), "contracts")
+	if err := os.Mkdir(cp, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusFailed {
+		t.Fatalf("Advance() = %+v, %v; want the run failed on the web leaf's copy\n%s", out, err, ledgerText(t, r))
+	}
+	if got := contractAt(t, r, "repos/api", "openapi.yaml"); got != ruledContract {
+		t.Fatalf("the API leaf's contract is %q; want it written before the web leaf failed", got)
+	}
+	if err := os.Chmod(cp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v; want done\n%s", out, err, ledgerText(t, r))
+	}
+	if got := contractAt(t, r, "repos/web", "contracts/api.openapi.yaml"); got != ruledContract {
+		t.Errorf("the web leaf's copy is %q; want the contract written again", got)
+	}
+	l, err := r.Leaf("repos/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs, _ := git.Run(bg, l.Dir(), "for-each-ref", "--format=%(refname)", "refs/ygg/"+r.State.ID+"/disputed/"); refs != "refs/ygg/"+r.State.ID+"/disputed/p-t001" {
+		t.Errorf("the disputed work is kept on %q; want refs/ygg/%s/disputed/p-t001 alone", refs, r.State.ID)
+	}
+	if got := strings.Join(taskEvents(t, r), ", "); got != "task_started p-t001, task_started p-t001, task_done p-t001, task_started p-t002, task_done p-t002" {
+		t.Errorf("task events = %s", got)
+	}
+}
+
+// What readiness cannot read at a ruling's scenarios gate fails the run on the gate, as any other failure there does.
+func TestARulingsReadinessThatCannotReadThePlanFailsTheGate(t *testing.T) {
+	t.Parallel()
+	r := disputeRun(t, "key-points", blockedAnswer(disputedReason, true))
+	toTaskOne(t, r)
+	if err := Reject(bg, r, "p-t001-implement", Reason(theRuling)); err != nil {
+		t.Fatal(err)
+	}
+	plan := filepath.Join(r.Dir, filepath.FromSlash(r.State.Outputs["plan"].Path))
+	if err := os.WriteFile(plan, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusFailed || !strings.Contains(r.State.Error, "node scenarios-gate") {
+		t.Fatalf("Advance() = %+v, %v, error %q; want the run failed at the scenarios gate", out, err, r.State.Error)
+	}
 }

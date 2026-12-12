@@ -78,7 +78,7 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 		// A ruling wrote the contract and the scenarios again, not the plan: a plan they no longer fit stops the gate
 		// for a person in every mode (contractdispute.go).
 		if s.Dispute.Unready, err = rulingReadiness(r); err != nil {
-			return false, err
+			return false, err // a *nodeFailure, or a blocked plan's *hardStop
 		}
 		if s.Dispute.Unready != "" {
 			action = gate.Stop
@@ -238,10 +238,14 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 		if specAfter(r) {
 			cite = ", and the spec must cite each."
 		}
-		fmt.Fprintf(&b, "\n## Decide\n\n    ygg approve %s %s [--note \"...\" | --decisions <file>]\n    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n"+
+		approve := fmt.Sprintf("    ygg approve %s %s [--note \"...\" | --decisions <file>]\n", s.ID, n.ID)
+		if s.Dispute != nil && s.Dispute.Unready != "" {
+			approve = "" // a ruling the kept plan does not fit takes no approval (contractdispute.go)
+		}
+		fmt.Fprintf(&b, "\n## Decide\n\n%s    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n"+
 			"A rejection re-runs %s with the reason. Either takes a decisions file instead (--decisions FILE, ygg.decisions/v1): "+
 			"decisions under ids of your own, answers to the design's open questions by their ids, and for a rejection the reason. "+
-			"The decisions hold for every later stage%s\n", s.ID, n.ID, s.ID, n.ID, rerunsOf(r, n), cite)
+			"The decisions hold for every later stage%s\n", approve, s.ID, n.ID, rerunsOf(r, n), cite)
 		if i := indexOf(r.Nodes(), n.Reruns); i >= 0 && r.Nodes()[i].Kind == schema.KindLoop {
 			b.WriteString("\n" + overruleText)
 		}
@@ -338,6 +342,9 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	}
 	s := r.State
 	n := r.Nodes()[s.Position]
+	if rulingStop(r) {
+		return approveRuling(r, gateID, d) // a ruling's stop at its loop, in a graph with no scenarios gate
+	}
 	if n.Kind == schema.KindLoop && s.PendingGate == gungnir.GateEscalation {
 		rec := s.Loops[n.ID]
 		if disputed(rec) {
@@ -366,6 +373,7 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 		rejection = s.Reasons[n.From] + rejection
 	case blockedStop(n, s.PendingGate):
 		rejection, err = rejectionText(r, d, blockedRetry, false)
+		rejection = rulingAnswer(r, n.From, rejection) // a step a ruling runs again keeps the ruling
 	case n.Kind == schema.KindLoop && s.PendingGate == gungnir.GateEscalation:
 		rejection, err = rejectionText(r, d, "", false) // the note, which is the ruling the loop's sessions read if it runs again
 	case n.Kind == schema.KindGate && s.Dispute != nil && s.Dispute.Unready != "":
@@ -478,6 +486,9 @@ func Approvable(r *run.Run) bool {
 		return false
 	}
 	n := r.Nodes()[s.Position]
+	if d := s.Dispute; d != nil && (rulingStop(r) || n.Kind == schema.KindGate && n.Gate == gungnir.GateScenarios) {
+		return d.Unready == "" // a ruling's stop takes no approval while the kept plan does not fit it
+	}
 	if n.Kind == schema.KindLoop && s.PendingGate == gungnir.GateEscalation {
 		rec := s.Loops[n.ID]
 		return rec != nil && rec.Escalation != nil && approvableReason(rec.Escalation.Reason)
@@ -521,7 +532,7 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 		return err
 	}
 	n := nodes[s.Position]
-	if n.Kind == schema.KindLoop && disputed(s.Loops[n.ID]) && len(overrule) > 0 {
+	if n.Kind == schema.KindLoop && (disputed(s.Loops[n.ID]) || rulingStop(r)) && len(overrule) > 0 {
 		return fmt.Errorf("loop %s stopped because its implementer disputed the binding contract: a ruling starts the task again with no finding open, so it overrules none", n.ID)
 	}
 	reason, err := rejectionText(r, d, "", n.Kind == schema.KindGate) // a loop's stop is not a gate: its decisions are not kept
@@ -542,7 +553,12 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 	}
 	if n.Kind == schema.KindLoop {
 		rec := s.Loops[n.ID]
-		if disputed(rec) {
+		if rulingStop(r) {
+			// A ruling's stop at its loop: the reason is a further ruling, and both steps run again.
+			if err := rejectRuling(r, "the stop of loop "+n.ID, reason); err != nil {
+				return err
+			}
+		} else if disputed(rec) {
 			// The reason is the person's ruling on the contract (spec §7.1): the contract and scenarios steps run again.
 			if err := startRuling(r, n, rec, reason); err != nil {
 				return err
@@ -564,7 +580,7 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 	} else {
 		if s.Dispute != nil {
 			// The scenarios gate of a ruling on a disputed contract: both steps run again, and keep the ruling.
-			if err := rejectRuling(r, reason); err != nil {
+			if err := rejectRuling(r, "the scenarios gate", reason); err != nil {
 				return err
 			}
 		} else {
