@@ -10,3 +10,6 @@ coverage.*
 # Local environment files
 .env
 .env.*
+
+# The serpent's preview, which go run ./internal/graphserve/serpentart writes
+/docs/serpent/preview.html
