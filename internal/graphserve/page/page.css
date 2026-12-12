@@ -809,7 +809,9 @@ main[data-legend="open"]:not([data-map="none"]) #map { padding-left: calc(min(32
 .sample .node { cursor: default; }
 #legend :focus-visible { outline-offset: -2px; }
 
-/* Nothing on the page moves by itself. This holds it for what comes: a person who asked for less motion gets none. */
+/* Nothing on the page moves by itself. The serpent's one turn when the run writes (DESIGN.md, The Serpent Rule) is
+   made by page.js, which asks the same query and makes no turn for a person who asked for less motion; Motion in the
+   bar stops it for anyone. This holds it for what comes: a person who asked for less motion gets none. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;

@@ -2917,3 +2917,61 @@ func TestPageShowsPastTheEdgeAndThePlace(t *testing.T) {
 		})
 	}
 }
+
+// ---- The serpent's turn (DESIGN.md, The Serpent Rule)
+
+// serpentFaults says where the serpent could turn when the run did not write, turn on a timer, or turn for a person who
+// asked for a still page. refresh() asks YggWatch.turns of the view before and the answer, and is the one caller of
+// turnSerpents(), which is the one caller of turnOnce. turnSerpents stops at once with Motion off or a system that asks
+// for less motion, and turns no loop but those whose mark is running. turnOnce makes no second turn over a first, and
+// no script turns anything with a timer.
+func serpentFaults(js string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "refresh()", "turns = YggWatch.turns(run.view, got.doc);", "if (turns) turnSerpents();")...)
+	faults = append(faults, callsOnlyIn(code, "turnSerpents(", "refresh()")...)
+	faults = append(faults, callsOnlyIn(code, "turnOnce(", "turnSerpents()")...)
+	faults = append(faults, needIn(code, "turnSerpents()", "if (!state.motion || LESS_MOTION.matches) return;",
+		"slot.group.classList.contains('state-running')")...)
+	faults = append(faults, needIn(code, "turnOnce(path, x, y, scale)", "if (path.getAnimations().length > 0) return;")...)
+	if !strings.Contains(code, "var LESS_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');") {
+		faults = append(faults, "page.js has no var LESS_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');")
+	}
+	if regexp.MustCompile(`setInterval\([^)]*turn|setTimeout\(turn`).MatchString(code) {
+		faults = append(faults, "a timer turns the serpent: it turns only when the run writes")
+	}
+	return faults
+}
+
+// The serpent turns once for each answer that brings a new line of a running run, and never else (DESIGN.md, The
+// Serpent Rule): what the page source holds and no test of Node can drive, with a breaking edit each case refuses.
+// testdata/watch/run.js holds YggWatch.turns itself (TestTheRefreshStopsAndSurvives). Motion in the bar starts
+// pressed, and the page keeps it off when a person turns it off.
+func TestPageTurnsTheSerpentWhenTheRunWrites(t *testing.T) {
+	js := string(read(t, "page.js"))
+	for _, f := range serpentFaults(js) {
+		t.Error("page.js: " + f)
+	}
+	if !strings.Contains(pageHTML(t), `<button type="button" id="motion-toggle" aria-pressed="true">Motion</button>`) {
+		t.Error(`page.html has no <button type="button" id="motion-toggle" aria-pressed="true">Motion</button>`)
+	}
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses a turn for every answer": {"  if (turns) turnSerpents();", "  turnSerpents();", "refresh() does not hold if (turns) turnSerpents();"},
+		"refuses a turn with Motion off":  {"if (!state.motion || LESS_MOTION.matches) return;", "if (LESS_MOTION.matches) return;", "turnSerpents() does not hold if (!state.motion"},
+		"refuses a turn for less motion":  {"if (!state.motion || LESS_MOTION.matches) return;", "if (!state.motion) return;", "turnSerpents() does not hold if (!state.motion"},
+		"refuses a turn on a timer":       {"function turnSerpents() {", "setInterval(turnSerpents, 3000);\nfunction turnSerpents() {", "a timer turns the serpent"},
+		"refuses a turn of every loop":    {"slot.group.classList.contains('state-running')", "true", "slot.group.classList.contains('state-running')"},
+		"refuses a turn over a turn":      {"  if (path.getAnimations().length > 0) return;\n", "", "turnOnce(path, x, y, scale) does not hold"},
+		"refuses a turn from elsewhere":   {"function setMotion(on, keep) {", "function setMotion(on, keep) {\n  turnSerpents();", "turnSerpents( is in"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(js, c.from) {
+				t.Fatalf("page.js does not hold %q", c.from)
+			}
+			got := serpentFaults(strings.Replace(js, c.from, c.to, 1))
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}

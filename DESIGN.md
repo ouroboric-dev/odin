@@ -336,9 +336,9 @@ shows its boxes.
 | Gate | a diamond filled with `accent`, its id under it; in a run, decided: an outline in `text`, skipped: in `muted` |
 | Picked | the box's edge at 4 px solid `text` |
 
-**The Serpent Rule.** Agreed with the founder on 2026-12-12. Its shapes and colours are built (2026-12-12); its turn is
-not yet, so until it is the serpent is still in every state. Jormungandr, the serpent that bites its own tail, is the
-loop, and the emblem of the brand. The page shows it in three places, all about loops and runs, and nowhere else:
+**The Serpent Rule.** Agreed with the founder on 2026-12-12, and built the same day. Jormungandr, the serpent that bites
+its own tail, is the loop, and the emblem of the brand. The page shows it in three places, all about loops and runs, and
+nowhere else:
 
 1. **The loop's return.** The arrow from a loop's reviewers back to its implementer (kind `findings`, whose words give
    the attempts) ends in a serpent's head in place of the triangle. Every other arrow keeps the plain triangle.
@@ -391,9 +391,10 @@ viper's, wide at the jaw and narrowing to the snout, 10 px long against the tria
 is left out: it cannot be seen at these sizes. The head points along its arrow and reads as an arrowhead at 100% zoom,
 about the size of the triangle it replaces. Each is filled or stroked in a token with `--as: shape` and 3:1 or more on
 its ground, and the legend gets an entry for each. With `prefers-reduced-motion: reduce` the serpent never turns, and
-the time since the last line still says whether the run works. When it is built, check the turn against WCAG 2.2.2
-(Pause, Stop, Hide): if a turn that comes again and again over a long run counts as moving content, the page needs a
-control that stops it.
+the time since the last line still says whether the run works. Over a long run the turns come again and again, beside
+words a person reads: WCAG 2.2.2 (Pause, Stop, Hide) counts that as moving content, so Motion in the bar stops it (Mode
+switch, realm picker and Motion). As built, a turn is one whole turn clockwise about the centre of the ring, the way the
+head chases the tail, from rest to rest, so it ends where it began; a new turn never starts over one under way.
 
 ## Components
 
@@ -416,11 +417,13 @@ A value in the fields or in a run table that does something: open a prompt, pick
 button's edge and hover, 24 px high, `0 8px` padding, in Mono, so it reads as the value itself. A `.remark` button
 uses caption Inter. A picked task turns over, as a toggle that is on does.
 
-### Mode switch and realm picker
+### Mode switch, realm picker and Motion
 
-The mode is a `radiogroup` of three labels: Light, Dark, System. The radio is hidden, and its label is drawn as a
-button and takes the focus outline. The realm picker is a native `select` with the button's style. Its help line is
-its `aria-describedby`, and it sits under the bar.
+The mode is a `radiogroup` of three labels: Light, Dark, System. The radio is hidden, and its label is drawn as a button
+and takes the focus outline. The realm picker is a native `select` with the button's style. Its help line is its
+`aria-describedby`, and it sits under the bar. Motion, after the mode, is a toggle button (`aria-pressed`), pressed by
+default: off, the serpent never turns, and a turn under way stops. The page keeps the choice as it keeps the mode, and a
+system that asks for less motion stops the turn whatever the button says.
 
 ### Side panels
 
@@ -470,14 +473,14 @@ In run mode the run's top lines are under the bar, in place of the realm help li
 state: its word in UI Strong ("Waiting for you", "Running", "Done": the words of the tab's title), then the run's id,
 the graph, the times, the spend and the time since the last line, with Leave the run at the right. While the run runs
 and its last line is 10 minutes old or more, that time reads "no new event for 2h 10m" in `warn` and UI Strong: the
-process may be stuck. This is the stand-in for the serpent's stillness until the serpent turns. The word has a place of
-its own (`.run-now`), apart from the rest of the line, which the page writes again each second. The run's serpent stands
-in that place before the word, 8 px from it (The Serpent Rule): the line is 20 px high, so a serpent of 20 px keeps its
-height, and a turn of it will not be cut short by the next second's line. The second line gives the stage, the tasks ("1
-waiting for you" apart from those running) and, in caption, "Updated 12:04:31": when the view on screen came. Under it
-come, each when it has words: the outcome of a run that is done, "✓ Finished at 12:04:31. 6 gates approved, 1 sent back.
-2 of 2 tasks done." with the sign in `ok` and the words in UI Strong; the sentence of the state; what changed since the
-operator last looked; and the error of an answer that failed.
+process may be stuck. It says in words what the serpent's stillness shows. The word has a place of its own (`.run-now`),
+apart from the rest of the line, which the page writes again each second. The run's serpent stands in that place before
+the word, 8 px from it (The Serpent Rule): the line is 20 px high, so a serpent of 20 px keeps its height, and a turn of
+it is not cut short by the next second's line. The second line gives the stage, the tasks ("1 waiting for you" apart
+from those running) and, in caption, "Updated 12:04:31": when the view on screen came. Under it come, each when it has
+words: the outcome of a run that is done, "✓ Finished at 12:04:31. 6 gates approved, 1 sent back. 2 of 2 tasks done."
+with the sign in `ok` and the words in UI Strong; the sentence of the state; what changed since the operator last
+looked; and the error of an answer that failed.
 
 **Since you last looked.** The page keeps, for each run, when the operator last looked at it and its state then: the
 moment the page was hidden or left (`localStorage`). When they come back, a line says what changed since: "Since you
@@ -627,4 +630,4 @@ edge. Both can show on one box.
 - **Don't** draw over the favicon's serpent or animate the favicon: a run's state is a still dot in the ring's
   centre (The tab).
 - **Don't** animate anything but the serpent (The Serpent Rule), and never turn it on a timer: it turns only when the
-  run writes a new line. `prefers-reduced-motion` turns all motion off.
+  run writes a new line. `prefers-reduced-motion` turns all motion off, and so does Motion in the bar.

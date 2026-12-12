@@ -5,6 +5,7 @@
 //   YggWatch.total(time, now)         ->  the milliseconds of a time of the view at now
 //   YggWatch.every(view, moved, now)  ->  the milliseconds to the next request, or 0 to stop asking
 //   YggWatch.changed(before, after)   ->  whether the run moved between two views: a new line, or a new state
+//   YggWatch.turns(before, after)     ->  whether the serpent turns for an answer: the run runs, and wrote a new line
 //   YggWatch.updated(ms, now)         ->  "Updated 12:04:31": when the view on screen came
 //   YggWatch.top(view, layout, now)   ->  the top line, as below
 //   YggWatch.marks(view, layout, task, now, open)  ->  a Map from the id of each box and stage of layout to its mark
@@ -256,6 +257,15 @@
   function changed(before, after) {
     if (!before || !after) return false;
     return before.run.state !== after.run.state || before.run.last_event !== after.run.last_event;
+  }
+
+  // turns says whether the serpent makes its one turn for an answer (DESIGN.md, The Serpent Rule): the run runs, and
+  // it wrote a new line of its ledger since the view before. A run in any other state is still, even when the line
+  // that put it there is new: its colour and its shape say the state. A first view has nothing before it, and does
+  // not turn. The serpent never turns on a timer, so a run whose process died is a still serpent.
+  function turns(before, after) {
+    if (!before || !after) return false;
+    return after.run.state === "running" && before.run.last_event !== after.run.last_event;
   }
 
   function updated(ms, now) {
@@ -761,6 +771,7 @@
     ledgerWords: ledgerWords,
     place: place,
     changed: changed,
+    turns: turns,
     updated: updated,
     waitingTask: waitingTask,
     gate: gate,
