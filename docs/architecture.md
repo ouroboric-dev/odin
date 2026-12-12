@@ -432,6 +432,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   whose `pointer` node says `recheck: changed` (CO-T03) runs no leaf check when it moves to `Landed`
   (`pointer.Spec.Check` nil), and says so in its `node_finished` note; it still runs the acceptance checks, the
   routing indexes, the judged-commit check, `Leaf.Guard` and the shrink guard.
+- Runs the scenarios that are due as the last rung of a loop with `scenarios: true` (change
+  binding-contract-and-scenarios, CS-T15, `internal/engine/scenarios.go`), after the leaf's checks and before the
+  reviewers. `dueScenarios` reads the tasks' `scenarios` in build order: the scenarios whose naming tasks are all done,
+  and those for which the loop's task is the last naming task not done; never one whose naming task was given up.
+  With none due the rung is skipped: it passes, starts no sandbox, and its `check_result` line says
+  `scenarios: skipped`. Otherwise it runs the check of the one realm whose `pack.yaml` has `scenarios`
+  (`Setup.ScenariosRealm`), typed, in a snapshot sandbox of that realm (`snapshot/<loop>/<realm>`), the task's leaf
+  at the attempt's commit and every other leaf at the commit the project records, within `DefaultScenariosTimeout`
+  (15m). The check is given `YGG_SCENARIOS` (`docs/scenarios`, where Odin publishes the scenarios), the due ids as
+  `YGG_SCENARIO_TAGS` (`@S01 or @S02`) and the binding contract's variables. Each failing scenario is one finding;
+  a service that did not answer uses no attempt, as for any rung. The rung keeps no record for the land
+  (`LeafRecord.Checked`). The input `scenarios` names the task's scenarios and those that will run.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in

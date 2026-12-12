@@ -1,0 +1,298 @@
+package engine
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/jormungandr"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+)
+
+// The scenarios rung (change binding-contract-and-scenarios, CS-T15): a loop with scenarios: true runs the scenarios
+// that are due as its last rung, after the leaf's checks, in a snapshot sandbox of the realm that runs them.
+
+// scenarioNodes is each task's loop with the scenarios rung, then its land and move.
+const scenarioNodes = `  - { id: plan, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection, refusal], output: ygg.plan/v1 }
+  - { id: ready, kind: tasks, from: plan }
+  - id: tasks
+    kind: foreach
+    over: tasks
+    nodes:
+      - { id: implement, kind: loop, realm: leaf, role: implementer, scenarios: true, input: [task, scenarios, rejection, refusal], output: ygg.implement/v1 }
+      - { id: land, kind: merge, realm: leaf }
+      - { id: move, kind: pointer, realm: leaf }
+`
+
+// scenariosCheck is the web realm's scenarios check, as a pack line: it counts its runs in a file of the test's own,
+// which the second value names, and prints the tags and the folder it is given and the files of the implementers it
+// finds in the snapshot. Its first down runs say that a service did not answer. After them, it fails the scenario S01
+// (one failure, its test the id) when the snapshot holds the file broken, and passes otherwise.
+func scenariosCheck(t *testing.T, broken string, down int) (check, count string) {
+	t.Helper()
+	doc := func(r schema.CheckResult) string {
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	service := doc(schema.CheckResult{Check: "scenarios", ExitCode: 1, DurationMS: 1, Failures: []schema.CheckFailure{{Kind: schema.FailureService, Message: serviceDown}}})
+	pass := doc(schema.CheckResult{Check: "scenarios", Passed: true, DurationMS: 1, PassedTests: []string{"S01"}})
+	failed := doc(schema.CheckResult{Check: "scenarios", ExitCode: 1, DurationMS: 1, Failures: []schema.CheckFailure{{Kind: "test", Test: "S01",
+		Message: `Then the page says "Example Studio": the page says "Not found"`, Location: "version.feature:7"}}})
+	count = filepath.Join(t.TempDir(), "runs")
+	script := `n=$(cat ` + count + ` 2>/dev/null || echo 0); echo $((n+1)) > ` + count + `; ` +
+		`printf 'tags=%s dir=%s work=' "$YGG_SCENARIO_TAGS" "$YGG_SCENARIOS"; ` +
+		`for f in repos/api/api.txt repos/web/web.txt repos/api/api3.txt; do if test -f $f; then printf '%s ' $f; fi; done; echo; ` +
+		`if [ "$n" -lt ` + string(rune('0'+down)) + ` ]; then printf '%s' '` + service + `' > "$YGG_CHECK_RESULT"; exit 1; fi; `
+	if broken != "" {
+		script += `if test -f ` + broken + `; then printf '%s' '` + failed + `' > "$YGG_CHECK_RESULT"; exit 1; fi; `
+	}
+	script += `printf '%s' '` + pass + `' > "$YGG_CHECK_RESULT"`
+	return "[sh, -c, '" + strings.ReplaceAll(script, "'", "''") + "']", count
+}
+
+// scenarioRealms are the gallery's realms with a sandbox: the web realm has an acceptance stack and runs the
+// scenarios with check, and the API realm runs none.
+func scenarioRealms(check string) []realmFiles {
+	realms := galleryRealms()
+	for i := range realms {
+		realms[i].pack += sandboxLeaves[strings.Index(sandboxLeaves, "sandbox:\n"):]
+	}
+	web := &realms[0]
+	web.pack += "  acceptance: { stack: " + acceptanceStack + " }\nscenarios:\n  check: " + check + "\n  steps: devcontainer/checks/scenarios/steps.txt\n"
+	web.files["devcontainer/checks/scenarios/steps.txt"] = "I call {string}\nthe answer is {int}\n"
+	return realms
+}
+
+// scenarioTask is a task of the test's plan that names scenarios.
+func scenarioTask(id, layer string, scenarios []string, deps ...string) schema.PlanTask {
+	t := taskOf(id, layer, "S", deps...)
+	t.Scenarios = scenarios
+	return t
+}
+
+// scenarioRun starts an unattended, sandboxed run of scenarioNodes on the gallery's two leaves.
+func scenarioRun(t *testing.T, check, plan, script string) (*run.Run, *sandboxfake.Sandbox) {
+	t.Helper()
+	fake := &sandboxfake.Sandbox{}
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: scenarioNodes, script: withPlan(plan, "steps:\n"+script), realms: scenarioRealms(check),
+		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: fake})
+	return r, fake
+}
+
+// scenarioLines are the lines the scenarios check printed in each attempt of the loop of task, by attempt.
+func scenarioLines(t *testing.T, r *run.Run, task string) map[int]string {
+	t.Helper()
+	got := map[int]string{}
+	for attempt := 1; attempt <= 4; attempt++ {
+		b, err := os.ReadFile(filepath.Join(r.Dir, "logs", task+"-implement-"+string(rune('0'+attempt))+"-scenarios.log"))
+		if os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "tags=") {
+				got[attempt] = strings.TrimSpace(line)
+			}
+		}
+	}
+	return got
+}
+
+// The rule of the delta (spec §4.2): for a task, the scenarios whose naming tasks are all done, and those for which the
+// task is the last naming task not done; never one whose naming task was given up.
+func TestTheScenariosThatAreDue(t *testing.T) {
+	t.Parallel()
+	rec := func(id string, status schema.TaskStatus, scenarios ...string) schema.FeatureRecord {
+		return schema.FeatureRecord{Feature: schema.Feature{ID: id, Scenarios: scenarios}, Status: status}
+	}
+	cases := []struct {
+		name string
+		fs   []schema.FeatureRecord
+		task string
+		want []string
+	}{
+		{"the first task runs what it is last to name", []schema.FeatureRecord{
+			rec("p-T001", schema.TaskDoing, "S01", "S02"), rec("p-T002", schema.TaskTodo, "S02"), rec("p-T003", schema.TaskTodo, "S03")}, "p-t001", []string{"S01"}},
+		{"the second runs the first's as a regression and its own", []schema.FeatureRecord{
+			rec("p-T001", schema.TaskDone, "S01", "S02"), rec("p-T002", schema.TaskDoing, "S02"), rec("p-T003", schema.TaskTodo, "S03")}, "p-t002", []string{"S01", "S02"}},
+		{"the third runs them all", []schema.FeatureRecord{
+			rec("p-T001", schema.TaskDone, "S01", "S02"), rec("p-T002", schema.TaskDone, "S02"), rec("p-T003", schema.TaskDoing, "S03")}, "p-t003", []string{"S01", "S02", "S03"}},
+		{"a scenario a given-up task names never runs", []schema.FeatureRecord{
+			rec("p-T001", schema.TaskDone, "S01"), rec("p-T002", schema.TaskBlocked, "S02"), rec("p-T003", schema.TaskDoing, "S02", "S03")}, "p-t003", []string{"S01", "S03"}},
+		{"nor when the given-up task came last", []schema.FeatureRecord{
+			rec("p-T001", schema.TaskDoing, "S01"), rec("p-T002", schema.TaskBlocked, "S01")}, "p-t001", nil},
+		{"a scenario a later task also names waits for it", []schema.FeatureRecord{
+			rec("p-T001", schema.TaskDone, "S01"), rec("p-T002", schema.TaskDoing), rec("p-T003", schema.TaskTodo, "S02")}, "p-t002", []string{"S01"}},
+		{"none is due", []schema.FeatureRecord{rec("p-T001", schema.TaskDoing), rec("p-T002", schema.TaskTodo, "S01")}, "p-t001", nil},
+	}
+	for _, c := range cases {
+		if got := dueScenarios(c.fs, c.task); !slices.Equal(got, c.want) {
+			t.Errorf("%s: dueScenarios() = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// The named test (CS-T15): a scripted run of the proposal's three tasks. T001 names S01 and S02, T002 (the web leaf)
+// S02, and T003 S03. Each loop runs, after the leaf's rungs, the scenarios due: T001's S01 only, since T002 names S02
+// too; T002's S01 and S02; T003's all three. They run in the web realm's snapshot sandbox, the task's leaf at the
+// attempt's commit and the other at the commit the project records.
+func TestEachLoopRunsTheScenariosThatAreDue(t *testing.T) {
+	t.Parallel()
+	check, _ := scenariosCheck(t, "", 0)
+	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01", "S02"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001"),
+		scenarioTask("p-T003", "repos/api", []string{"S03"}, "p-T001"))
+	script := writeStep("p-t001-implement", "api.txt") + writeStep("p-t002-implement", "web.txt") + writeStep("p-t003-implement", "api3.txt")
+	r, fake := scenarioRun(t, check, plan, script)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	want := map[string]string{
+		"p-t001": "tags=@S01 dir=docs/scenarios work=repos/api/api.txt",
+		"p-t002": "tags=@S01 or @S02 dir=docs/scenarios work=repos/api/api.txt repos/web/web.txt",
+		"p-t003": "tags=@S01 or @S02 or @S03 dir=docs/scenarios work=repos/api/api.txt repos/web/web.txt repos/api/api3.txt",
+	}
+	for task, line := range want {
+		if got := scenarioLines(t, r, task); len(got) != 1 || got[1] != line {
+			t.Errorf("%s's loop: the scenarios check printed %v; want once, in attempt 1, %q", task, got, line)
+		}
+	}
+	t.Run("in a snapshot sandbox of the web realm, on its acceptance stack", func(t *testing.T) {
+		for _, task := range []string{"p-t001", "p-t002", "p-t003"} {
+			name := "snapshot/" + task + "-implement/midgard-react"
+			if !slices.ContainsFunc(fake.Ups, func(s gungnir.SandboxSpec) bool { return s.Name == name && s.Stack == acceptanceStack }) {
+				t.Errorf("no sandbox %s started on the acceptance stack; started: %v", name, upNames(fake))
+			}
+			if !slices.Contains(fake.ExecEnvs, name) {
+				t.Errorf("nothing ran in %s", name)
+			}
+		}
+	})
+	t.Run("after the leaf's rungs, as the last rung", func(t *testing.T) {
+		text := ledgerText(t, r)
+		unit := lineWith(text, `"ygg.node.id":"p-t002-implement","event":"check_result"`, `"ygg.result":"unit: exit 0"`)
+		scen := lineWith(text, `"ygg.node.id":"p-t002-implement","event":"check_result"`, `"ygg.result":"scenarios: exit 0","ygg.note":"ran S01, S02 in the snapshot of midgard-react"`)
+		if unit < 0 || scen < unit {
+			t.Errorf("the ledger lacks task 2's unit check, or its scenarios rung after it, which says what it ran:\n%s", text)
+		}
+	})
+	t.Run("the implementer is told the ids that will run", func(t *testing.T) {
+		p := promptOf(t, r, "p-t002-implement-1")
+		if !strings.Contains(p, "## Input: scenarios") || !strings.Contains(p, "- S01\n- S02\n") {
+			t.Errorf("task 2's implementer was not told S01 and S02 run:\n%s", p)
+		}
+	})
+}
+
+// lineWith is the number of the first line of text that holds every one of parts, from 0; -1 for none.
+func lineWith(text string, parts ...string) int {
+	for i, line := range strings.Split(text, "\n") {
+		if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(line, p) }) {
+			return i
+		}
+	}
+	return -1
+}
+
+// upNames are the names of the sandboxes the fake started.
+func upNames(fake *sandboxfake.Sandbox) []string {
+	var names []string
+	for _, s := range fake.Ups {
+		names = append(names, s.Name)
+	}
+	return names
+}
+
+// A failing scenario is one finding, which uses an attempt. Task 2's work breaks S01, which its loop runs as a
+// regression, in each of three attempts: the task is given up, and S02, which it names with task 3, never runs, not even
+// in task 3's loop, where it would be due.
+func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNeverRuns(t *testing.T) {
+	t.Parallel()
+	check, _ := scenariosCheck(t, "repos/api/broken.txt", 0)
+	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/api", []string{"S02"}, "p-T001"),
+		scenarioTask("p-T003", "repos/web", []string{"S02", "S03"}, "p-T001"))
+	breaks := "    - actions: [ { write: { path: broken.txt, content: \"broken\\n\" } } ]\n      result: { status: ok, summary: broke it, output: '{\"summary\": \"done\"}' }\n"
+	script := writeStep("p-t001-implement", "api.txt") + "  p-t002-implement:\n" + strings.Repeat(breaks, 3) + writeStep("p-t003-implement", "web.txt")
+	r, _ := scenarioRun(t, check, plan, script)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	if got := scenarioLines(t, r, "p-t002"); len(got) != 3 || got[1] != got[3] || got[1] != "tags=@S01 dir=docs/scenarios work=repos/api/api.txt" {
+		t.Errorf("task 2's loop ran the scenarios %v; want S01 alone in each of three attempts", got)
+	}
+	rec := r.State.Loops["p-t002-implement"]
+	if r.State.Attempts["p-t002-implement"] != 3 || rec.Escalation == nil || rec.Escalation.Reason != jormungandr.ReasonExhausted {
+		t.Fatalf("task 2's loop used %d attempts and ended %+v; want three, and attempts-exhausted", r.State.Attempts["p-t002-implement"], rec.Escalation)
+	}
+	if got := rec.State.Book.All(); len(got) != 1 || got[0].Finding.Source != "scenarios" || !strings.Contains(got[0].Finding.Claim, `the page says "Not found"`) {
+		t.Errorf("task 2's findings = %+v; want one, of the scenarios rung, that says what S01's step found", got)
+	}
+	if r.State.Features[1].Status != schema.TaskBlocked {
+		t.Fatalf("task 2 is %s; want it given up", r.State.Features[1].Status)
+	}
+	if got := scenarioLines(t, r, "p-t003"); len(got) != 1 || got[1] != "tags=@S01 or @S03 dir=docs/scenarios work=repos/api/api.txt repos/web/web.txt" {
+		t.Errorf("task 3's loop ran %v; want S01 and S03, never S02, whose task was given up", got)
+	}
+}
+
+// A scenarios check whose service did not answer judged nothing: it runs again in the same attempt, and the loop
+// goes on as if it had not run, with no finding and no attempt used.
+func TestAScenariosCheckWhoseServiceDidNotAnswerUsesNoAttempt(t *testing.T) {
+	t.Parallel()
+	check, count := scenariosCheck(t, "", 1)
+	plan := planOf(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
+	r, _ := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	rec := r.State.Loops["p-t002-implement"]
+	if !rec.State.Passed || rec.State.Attempt != 1 || len(rec.State.Book.Records) != 0 || r.State.Attempts["p-t002-implement"] != 1 || checkRuns(t, count) != "2" {
+		t.Errorf("loop %+v, implementer sessions %d, check runs %s; want a pass in attempt 1, no finding, one session and two runs",
+			rec.State, r.State.Attempts["p-t002-implement"], checkRuns(t, count))
+	}
+	if text := ledgerText(t, r); !strings.Contains(text, `"ygg.result":"scenarios: exit status 1","ygg.note":"a service did not answer: `+serviceDown) {
+		t.Errorf("the ledger does not say the service did not answer:\n%s", text)
+	}
+}
+
+// With no scenario due, the rung is skipped with a note: no snapshot sandbox starts and the check does not run.
+func TestWithNoScenarioDueTheRungIsSkippedWithANote(t *testing.T) {
+	t.Parallel()
+	check, count := scenariosCheck(t, "", 0)
+	plan := planOf(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
+	r, fake := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	if got := scenarioLines(t, r, "p-t001"); len(got) != 0 {
+		t.Errorf("task 1's loop ran the scenarios check: %v", got)
+	}
+	if slices.Contains(upNames(fake), "snapshot/p-t001-implement/midgard-react") {
+		t.Errorf("task 1's loop started a snapshot sandbox: %v", upNames(fake))
+	}
+	if checkRuns(t, count) != "1" {
+		t.Errorf("the check ran %s times; want once, in task 2's loop", checkRuns(t, count))
+	}
+	if text := ledgerText(t, r); !strings.Contains(text, `"ygg.node.id":"p-t001-implement","event":"check_result","ygg.attempt":1,"ygg.result":"scenarios: skipped","ygg.note":"no scenario is due"`) {
+		t.Errorf("the ledger does not say task 1's scenarios rung was skipped:\n%s", text)
+	}
+}
+
+// The scenarios check runs within the graph's scenarios-timeout, not the ladder's fixed limit, and typed.
+func TestTheScenariosCheckRunsTypedWithinItsOwnTimeout(t *testing.T) {
+	t.Parallel()
+	spec := scenariosSpec([]string{"/opt/ygg/checks/accept-scenarios.sh"}, schema.Node{ID: "p-t001-implement"})
+	if spec.Name != ScenariosRung || !spec.Typed || spec.Timeout != 15*time.Minute || spec.Timeout == ExecTimeout {
+		t.Errorf("spec = %+v; want the typed check scenarios within 15m", spec)
+	}
+}

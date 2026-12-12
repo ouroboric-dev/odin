@@ -14,6 +14,7 @@ func TestModeTimesApprovalPointTable(t *testing.T) {
 		"design":           {Stop, Stop, Stop},
 		"spec":             {Stop, Auto, Auto},
 		"ui":               {Stop, Stop, Stop},
+		"scenarios":        {Stop, Stop, Auto},
 		"plan":             {Stop, Auto, Auto},
 		"feature":          {Stop, Auto, Auto},
 		"merge":            {Stop, Auto, Auto},
