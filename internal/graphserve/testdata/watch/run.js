@@ -14,17 +14,25 @@
 //
 // - total(time, now) is ms, and with since the milliseconds from since to now added. A now before since adds nothing.
 // - every(view) is 3000 while run.state is running; 15000 while it is stopped, paused, interrupted, unknown or failed
-//   (ygg resume restarts a failed run: ruling 14); 0 when it is done.
+//   (ygg resume restarts a failed run: ruling 14); 0 when it is done. every(view, moved, now) is 3000 in any state but
+//   done for a minute after moved, the page's clock when the run last moved, and as every(view) after it.
+// - changed(before, after) is true when the state or the last line of the run differ, and false for a first view.
 // - top(view, layout, now) gives the run's id, its graph and version, the word of its state, its time with the time
-//   waiting for a person and the time stopped, the spend, the time since the last line, the stage of current, the
-//   task counts, and what the asking does. The stage of current is the stage of the layout that holds current.top,
+//   waiting for a person and the time stopped, the spend, the time since the last line ("no new event for" it, and
+//   stale, when the run runs and its last line is 10 minutes old or more), the stage of current, the task counts (the
+//   task whose gate the run waits at counted as waiting for you, not running), and for a run that is done its outcome:
+//   when it finished, the gates approved and sent back, the tasks done. The stage of current is the stage of the layout that holds current.top,
 //   or current.top alone when no stage does: its time is from the earliest first of its nodes to the latest last, or
 //   to now while a node of it still runs (its time has since); its wait is the time of the runs that were waits for a
 //   person (approved, rejected, waiting) of its nodes, and of every task's nodes that copy a box of the body of a
 //   foreach among them: a wait at a gate in the body of tasks counts, decided or under way (ruling 10), and once.
 //
 // With "refresh" it checks what every gives as the state of one run's views changes: it runs, waits, is paused, is
-// interrupted, fails and is asked on (ruling 14), ends.
+// interrupted, fails and is asked on (ruling 14), ends; and that a run that moved is asked for every 3 s for a minute.
+//
+// With "gate" it checks gate(view) on each run stopped at a gate whose file the view holds: why, decides, more,
+// rejects and file, read again from the file's lines; and since(view, mark, now): "" with no mark and with nothing
+// after it, and from a mark before the run's first line, the answers at its gates, its nodes done and its state.
 //
 // With "marks" it checks YggWatch.marks(view, layout, task, now, open) on each run whose pack gives a map, laid out
 // three ways: with everything open; with every stage and every top-level frame closed; with the top-level frames
@@ -131,7 +139,8 @@ function span(ms) {
 }
 
 function want(name, what, got, expected) {
-  if (got !== expected) fail(name + ": " + what + " is " + JSON.stringify(got) + ", want " + JSON.stringify(expected));
+  if (typeof expected === "object" && expected !== null ? JSON.stringify(got) === JSON.stringify(expected) : got === expected) return;
+  fail(name + ": " + what + " is " + JSON.stringify(got) + ", want " + JSON.stringify(expected));
 }
 
 const runs = fs
@@ -228,6 +237,7 @@ function expectedTop(view, plan, now) {
   if (wait >= 1000) extra.push(span(wait) + " waiting for a person");
   if (stopped >= 1000) extra.push(span(stopped) + " stopped");
   const last = r.last_event ? Math.max(0, now - at(r.last_event)) : null;
+  const stale = r.state === "running" && last !== null && last >= 600000;
   const stage = stageOf(view, plan, now);
   let stageWords = "";
   if (stage) {
@@ -236,17 +246,17 @@ function expectedTop(view, plan, now) {
     if (stage.wait >= 1000) stageWords += " (" + span(stage.wait) + " waiting for a person)";
   }
   const c = view.task_counts;
-  const pace = PACE[r.state];
+  const waits = r.state === "stopped" && view.waiting && view.waiting.task && view.tasks.some((t) => t.slug === view.waiting.task && t.status === "doing") ? 1 : 0;
   return {
     run: "Run " + r.id,
     graph: r.graph_version ? r.graph + " " + r.graph_version : r.graph,
     state: WORDS[r.state],
     time: span(time) + (extra.length > 0 ? " (" + extra.join(", ") + ")" : ""),
     spend: (r.usage.cost_estimated ? "about " : "") + r.usage.cost_usd.toFixed(2) + " USD",
-    last: last === null ? "no event yet" : "last event " + span(last) + " ago",
+    last: last === null ? "no event yet" : stale ? "no new event for " + span(last) : "last event " + span(last) + " ago",
+    stale: stale,
     stage: stageWords,
-    tasks: c.total > 0 ? "Tasks: " + c.done + " done · " + c.doing + " running · " + c.blocked + " blocked · " + c.todo + " to do (of " + c.total + ")" : "",
-    asks: pace === 0 ? "The run has ended: the page asks no more." : "Asks again every " + pace / 1000 + " s.",
+    tasks: c.total > 0 ? "Tasks: " + c.done + " done · " + (waits ? "1 waiting for you · " : "") + (c.doing - waits) + " running · " + c.blocked + " blocked · " + c.todo + " to do (of " + c.total + ")" : "",
     ms: { time: time, wait: wait, stopped: stopped, last: last, stage: stage ? stage.ms : null, stageWait: stage ? stage.wait : 0 },
   };
 }
@@ -254,14 +264,24 @@ function expectedTop(view, plan, now) {
 function checkTop(name, view, plan, now) {
   const got = W.top(view, plan, now);
   const expected = expectedTop(view, plan, now);
-  for (const key of ["run", "graph", "state", "time", "spend", "last", "stage", "tasks", "asks"]) {
+  for (const key of ["run", "graph", "state", "time", "spend", "last", "stale", "stage", "tasks"]) {
     want(name, "top." + key, got[key], expected[key]);
+  }
+  if (typeof got.outcome !== "string") fail(name + ": top.outcome is not a text");
+  const r = view.run;
+  if ((r.state === "done") !== (got.outcome !== "")) fail(name + ": top.outcome is " + JSON.stringify(got.outcome) + " for a run " + r.state);
+  if (r.state === "done" && !got.outcome.startsWith("Finished")) fail(name + ": the outcome does not say when the run finished: " + JSON.stringify(got.outcome));
+  // A run that runs with no line for 10 minutes says so (stale), and one with a recent line does not.
+  if (r.last_event) {
+    const running = withState(view, "running"), late = at(r.last_event) + 600000;
+    want(name, "top.stale of a run that runs, 10 minutes after its last line", W.top(running, plan, late).stale, true);
+    want(name, "top.last of a run that runs, 10 minutes after its last line", W.top(running, plan, late).last, "no new event for 10m");
+    want(name, "top.stale of a run that runs, 9 minutes after its last line", W.top(running, plan, late - 60000).stale, false);
   }
   for (const key of Object.keys(expected.ms)) {
     want(name, "top.ms." + key, got.ms && got.ms[key], expected.ms[key]);
   }
   if (typeof got.why !== "string") fail(name + ": top.why is not a text");
-  const r = view.run;
   if (r.state === "stopped" && view.waiting && !got.why.includes(view.waiting.node)) {
     fail(name + ": a run that waits does not say the gate it waits at: " + JSON.stringify(got.why));
   }
@@ -295,6 +315,17 @@ function checkRefresh() {
     ["done", done.view, 0],
   ];
   for (const [what, view, pace] of steps) want("refresh", "every of a run " + what, W.every(view), pace);
+  const moved = 1000000;
+  for (const [what, view, pace] of steps) {
+    want("refresh", "every of a run " + what + ", 59 s after it moved", W.every(view, moved, moved + 59000), pace === 0 ? 0 : 3000);
+    want("refresh", "every of a run " + what + ", 60 s after it moved", W.every(view, moved, moved + 60000), pace);
+  }
+  want("refresh", "changed of a first view", W.changed(null, base.view), false);
+  want("refresh", "changed of the same view", W.changed(base.view, base.view), false);
+  want("refresh", "changed of a view with a new state", W.changed(base.view, withState(base.view, "running")), true);
+  const later = JSON.parse(JSON.stringify(base.view));
+  later.run.last_event = new Date(at(base.view.run.last_event) + 1000).toISOString();
+  want("refresh", "changed of a view with a new line", W.changed(base.view, later), true);
 }
 
 // ---- marks, worked out again
@@ -681,7 +712,8 @@ function expectedRows(view, what, now, id, task) {
       const loops = t.nodes.filter((n) => n.loop && n.loop.attempt > 0);
       const loop = loops.find((n) => n.id === t.step) || loops[loops.length - 1];
       const ran = t.time.ms > 0 || !!t.time.since;
-      return [["Task", t.slug], ["Title", t.title], ["Status", TASK_WORDS[t.status]], ["Step", t.step || ""],
+      const waits = view.run.state === "stopped" && view.waiting && view.waiting.task === t.slug;
+      return [["Task", t.slug], ["Title", t.title], ["Status", waits ? "waiting for you" : TASK_WORDS[t.status]], ["Step", t.step || ""],
         ["Attempt", loop ? loop.loop.attempt + " of " + loop.loop.limit : ""], ["Time", ran ? span(W.total(t.time, now)) : ""], ["Note", t.why || ""]];
     }));
   }
@@ -701,6 +733,20 @@ function expectedRows(view, what, now, id, task) {
       return [["Task or item", s.task || s.item || ""], ["Node", s.box], ["Role", s.role], ["Attempt", s.loop ? s.loop.attempt + " of " + s.loop.limit : String(s.attempt)],
         ["Attempt's time", span(now - at(s.loop ? s.loop.since : s.since))], ["Task's time", t ? span(W.total(t.time, now)) : ""]];
     }));
+  }
+  if (what === "gates") {
+    const words = { approved: "approved", rejected: "sent back", waiting: "waiting for you" };
+    const all = [];
+    const add = (n, task) => {
+      for (const r of n.runs) {
+        if (!words[r.result]) continue;
+        const start = at(r.start), end = r.result === "waiting" ? start : start + r.time.ms;
+        all.push([start, [["Gate", n.id], ["Task", task], ["Answer", words[r.result]], ["When", clock(end, now)], ["Note", r.note || ""]]]);
+      }
+    };
+    for (const n of view.nodes) add(n, "");
+    for (const t of view.tasks) for (const n of t.nodes) add(n, t.slug);
+    return table(all.sort((a, b) => a[0] - b[0]).map((x) => x[1]));
   }
   if (what === "unplaced") {
     return table(view.unplaced.map((u) => {
@@ -784,7 +830,7 @@ if (mode === "rows") {
   }
   for (const [name, { view }] of views) {
     const now = at(view.run.last_event || view.run.updated) + AFTER;
-    for (const what of ["tasks", "sessions", "unplaced"]) checkRows(name, view, what, now, "", "");
+    for (const what of ["tasks", "sessions", "unplaced", "gates"]) checkRows(name, view, what, now, "", "");
     for (const n of view.nodes) {
       checkRows(name, view, "runs", now, n.id, "");
       if (n.items) checkRows(name, view, "items", now, n.id, "");
@@ -829,6 +875,14 @@ if (mode === "rows") {
   checkWords();
 } else if (mode === "refresh") {
   checkRefresh();
+} else if (mode === "gate") {
+  let read = 0;
+  for (const [name, { view }] of views) {
+    if (view.run.state === "stopped" && view.waiting && view.waiting.text) read++;
+    checkGate(name, view);
+    checkSince(name, view);
+  }
+  if (read === 0) fail("no run waits at a gate whose file the view holds: gate was checked on nothing");
 } else {
   for (const [name, { view, plan }] of views) {
     const now = at(view.run.last_event || view.run.updated) + AFTER;
@@ -841,12 +895,65 @@ if (mode === "rows") {
   }
 }
 
+// ---- the gate and since, worked out again
+
+function checkGate(name, view) {
+  const got = W.gate(view);
+  const none = { why: "", decides: [], more: 0, rejects: "", file: "" };
+  if (!(view.run.state === "stopped" && view.waiting)) {
+    want(name, "gate of a run that waits at no gate", got, none);
+    return;
+  }
+  const lines = String(view.waiting.text || "").split("\n");
+  const why = lines.filter((l) => /^- (Why|Reason): /.test(l)).map((l) => l.replace(/^- (Why|Reason): /, "").trim());
+  const start = lines.indexOf("## What happened"), items = [];
+  for (let i = start + 1; start >= 0 && i < lines.length && !lines[i].startsWith("## "); i++) if (lines[i].startsWith("- ")) items.push(lines[i].slice(2).trim());
+  const re = lines.map((l) => /^A rejection re-runs (\S+) with the reason\./.exec(l)).find(Boolean);
+  const mode = lines.map((l) => /^- Mode: (\S+)/.exec(l)).find(Boolean), kind = /^# Approval point \S+ \(([^)]+)\)/.exec(lines[0]);
+  const expected = why.length > 0 ? why.join("; ") : mode && kind ? "the run is in " + mode[1] + " mode, which stops at the " + kind[1] + " gate for a person" : "";
+  want(name, "gate.why", got.why, expected);
+  want(name, "gate.decides", got.decides, items.slice(0, 3));
+  want(name, "gate.more", got.more, Math.max(0, items.length - 3));
+  want(name, "gate.rejects", got.rejects, re ? re[1] : "");
+  want(name, "gate.file", got.file, view.waiting.file || "");
+  // A file with a reason of its own says it, and none of the page's words in its place.
+  const c = JSON.parse(JSON.stringify(view));
+  c.waiting.text = "# Approval point g (pointer-contract)\n\n- Mode: unattended\n\n## What happened\n\n- a (agent, attempt 1): one\n- b: two\n- c: three\n- d: four\n\n## Contract evidence\n\n- Why: it looks like a contract\n\n## Decide\n\nA rejection re-runs a with the reason. More.";
+  want(name, "gate of a file with a why", W.gate(c), { why: "it looks like a contract", decides: ["a (agent, attempt 1): one", "b: two", "c: three"], more: 1, rejects: "a", file: view.waiting.file || "" });
+}
+
+function checkSince(name, view) {
+  const now = at(view.run.last_event || view.run.updated) + AFTER;
+  want(name, "since with no mark", W.since(view, null, now), "");
+  const after = { ms: now, state: view.run.state, away: true };
+  want(name, "since a mark after the last line, in the same state", W.since(view, after, now), "");
+  const first = view.nodes.filter((n) => n.first).map((n) => at(n.first));
+  if (first.length === 0) return;
+  const mark = { ms: Math.min(...first) - 1000, state: "running", away: true };
+  const got = W.since(view, mark, now);
+  // Past three, the names of the gates approved end in "and N more".
+  let approved = 0;
+  for (const n of view.nodes.concat(...view.tasks.map((t) => t.nodes))) approved += n.runs.filter((r) => r.result === "approved").length;
+  if (approved > 3 && !got.includes(" and " + (approved - 3) + " more approved")) fail(name + ": since does not count the gates approved past three: " + JSON.stringify(got));
+  if (!got.startsWith("Since you last looked at " + clock(mark.ms, now))) fail(name + ": since does not say when the person last looked: " + JSON.stringify(got));
+  for (const n of view.nodes) {
+    const answered = n.runs.some((r) => r.result === "approved" || r.result === "rejected" || r.result === "waiting");
+    if (n.state === "done" && !answered && n.last && !got.includes(n.id) && !got.includes(" more done")) fail(name + ": since leaves out " + n.id + ", done after the mark: " + JSON.stringify(got));
+    for (const r of n.runs) if (approved <= 3 && r.result === "approved" && !got.includes(n.id)) fail(name + ": since leaves out the approval of " + n.id + ": " + JSON.stringify(got));
+  }
+  if (view.run.state !== "running" && !got.includes("It was running, and ")) fail(name + ": since does not say that the state changed: " + JSON.stringify(got));
+  const opened = W.since(view, Object.assign({}, mark, { away: false }), now);
+  if (!opened.startsWith("Since you opened the run at ")) fail(name + ": since a run was opened says " + JSON.stringify(opened));
+}
+
 if (broken.length > 0) {
   for (const rule of broken.slice(0, SHOWN)) console.log(rule);
   if (broken.length > SHOWN) console.log("and " + (broken.length - SHOWN) + " more");
   process.exit(1);
 }
-if (mode === "refresh") {
+if (mode === "gate") {
+  console.log("ok: the gate and since of " + views.size + " runs");
+} else if (mode === "refresh") {
   console.log("ok: every gives 3 s to a run that runs, 15 s to one that waits or failed, and 0 to one that is done");
 } else if (mode === "marks") {
   console.log("ok: the marks of " + views.size + " runs");
