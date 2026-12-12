@@ -2,10 +2,13 @@ package engine
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
 
@@ -34,7 +37,9 @@ paths:
 
 // scenarioFront are the nodes before the plan of a graph with scenarios: the contract step and its publication, then
 // the scenarios step, whose id is not the built-in source scenarios, and its publication.
-const scenarioFront = `  - { id: write-scenarios, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.scenarios/v1 }
+const scenarioFront = `  - { id: contract, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.contract/v1 }
+  - { id: contract-docs, kind: publish, from: contract, to: docs }
+  - { id: write-scenarios, kind: agent, role: planner, prompt: p.md, scratch: true, input: [contract, scenario_steps, rejection], output: ygg.scenarios/v1 }
 `
 
 // feature is one feature file of a scenarios answer.
@@ -72,7 +77,12 @@ func scenariosAnswer(files ...schema.FeatureFile) string {
 
 // frontSteps are the scripted answers of scenarioFront: the contract, and the scenarios of files.
 func frontSteps(files ...schema.FeatureFile) string {
-	return "  write-scenarios:\n    - result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(files...) + " }\n"
+	return contractStep() + "  write-scenarios:\n    - result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(files...) + " }\n"
+}
+
+// contractStep is the contract step's scripted answer, scenarioContract.
+func contractStep() string {
+	return "  contract:\n    - result: { status: ok, summary: wrote the contract, output: " + contractAnswer(scenarioContract) + " }\n"
 }
 
 // scenarioPlan is a plan of tasks in which the first task of the API leaf builds getVersion, the contract's one
@@ -133,7 +143,7 @@ func TestAGraphWhoseScenariosCannotBeFoundIsRefusedAtLoad(t *testing.T) {
       - { id: implement, kind: loop, realm: leaf, role: implementer, ` + head + `, rejection, refusal], output: ygg.implement/v1 }
 `
 	}
-	second := "  - { id: more-scenarios, kind: agent, role: planner, prompt: p.md, scratch: true, input: [rejection], output: ygg.scenarios/v1 }\n"
+	second := "  - { id: more-scenarios, kind: agent, role: planner, prompt: p.md, scratch: true, input: [contract, scenario_steps, rejection], output: ygg.scenarios/v1 }\n"
 	cases := []struct {
 		name, nodes, says string
 	}{
@@ -198,4 +208,85 @@ func TestAGraphThatRunsScenariosNeedsOneRealmThatRunsThem(t *testing.T) {
 			t.Errorf("Start() = %v; want the run to start", err)
 		}
 	})
+}
+
+// frontRun starts a run of scenarioFront alone, in mode, on the gallery's leaves, with a sandbox, whose scripted
+// sessions are steps (the script's entries) and whose retries wait no time.
+func frontRun(t *testing.T, mode, steps string) *run.Run {
+	t.Helper()
+	w := &waits{}
+	r := startRealms(t, realmsSetup{mode: mode, nodes: scenarioFront, script: "steps:\n" + steps, realms: scenarioRealms("[\"true\"]"),
+		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}, sandbox: &sandboxfake.Sandbox{}, hooks: hooks(w)})
+	return r
+}
+
+// copyInputs is a scripted action that copies the two files of the scenarios step's workspace that ygg-submit reads
+// into the folder to, under the names steps-<try> and contract-<try>, or writes "absent" when a file is not there.
+func copyInputs(to, try string) string {
+	sh := "for f in scenario_steps.txt:steps contract.yaml:contract; do src=inputs/${f%%:*}; dst=" + to + "/${f##*:}-" + try + "; " +
+		"if test -f $src; then cp $src $dst; else echo absent > $dst; fi; done"
+	return "{ run: { argv: [sh, -c, " + quote(sh) + "] } }"
+}
+
+// The named test (CS-T16): the step that declares scenario_steps gets the web realm's step patterns, in its prompt and
+// as inputs/scenario_steps.txt, the file as the realm holds it, beside inputs/contract.yaml, the binding contract's
+// OpenAPI text: the files ygg-submit's rules of the scenarios read. Odin empties inputs/ at every prompt, so both are
+// written after it, on every try: a retry after a failure that was not the agent's starts from a fresh workspace, and
+// finds them there too.
+func TestTheScenariosStepGetsTheStepPatternsAndTheContractOnEveryTry(t *testing.T) {
+	t.Parallel()
+	seen := t.TempDir()
+	steps := contractStep() + "  write-scenarios:\n" +
+		"    - actions: [ " + copyInputs(seen, "1") + " ]\n      error: the CLI crashed\n      kind: transient\n" +
+		"    - actions: [ " + copyInputs(seen, "2") + " ]\n      result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(versionFeature) + " }\n"
+	r := frontRun(t, "unattended", steps)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	for _, try := range []string{"1", "2"} {
+		if got := readFile(t, filepath.Join(seen, "steps-"+try)); got != scenarioSteps {
+			t.Errorf("try %s: inputs/scenario_steps.txt held %q; want the realm's file as it is, %q", try, got, scenarioSteps)
+		}
+		if got := readFile(t, filepath.Join(seen, "contract-"+try)); got != scenarioContract {
+			t.Errorf("try %s: inputs/contract.yaml held %q; want the binding contract's OpenAPI text", try, got)
+		}
+	}
+	p := promptOf(t, r, "write-scenarios-1")
+	if !strings.Contains(p, "## Input: scenario_steps\n") || !strings.Contains(p, "I call {string}\nthe answer is {int}\nthe page says {string}\n") ||
+		!strings.Contains(p, "inputs/scenario_steps.txt") {
+		t.Errorf("the scenarios step's prompt does not hold the step patterns and name their file:\n%s", p)
+	}
+}
+
+// On an empty project, whose leaves a kickstart run's init makes after the scenarios step, the step finds the realm
+// whose leaf runs the scenarios through the leaves of the spec it reads.
+func TestOnAnEmptyProjectTheScenariosStepFindsTheWebRealmThroughTheSpec(t *testing.T) {
+	t.Parallel()
+	spec := strings.NewReplacer(`"runtime": {"realm": "niflheim-local", "realm_version": "0.1.0"}, `, "", `"realm_version": "0.1.0", "description": "The API."`,
+		`"realm_version": "0.2.0", "description": "The API."`).Replace(specDoc)
+	nodes := "  - { id: spec, kind: agent, role: planner, prompt: p.md, scratch: true, input: [decisions, refusal, rejection], output: ygg.spec/v1 }\n" +
+		strings.Replace(scenarioFront, "input: [contract, scenario_steps, rejection]", "input: [spec, contract, scenario_steps, rejection]", 1)
+	seen := t.TempDir()
+	steps := "steps:\n  spec:\n    - result: { status: ok, summary: wrote the spec, output: '" + spec + "' }\n" + contractStep() + "  write-scenarios:\n" +
+		"    - actions: [ " + copyInputs(seen, "1") + " ]\n      result: { status: ok, summary: wrote the scenarios, output: " + scenariosAnswer(versionFeature) + " }\n"
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: nodes, script: steps, realms: scenarioRealms("[\"true\"]"), sandbox: &sandboxfake.Sandbox{}})
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+	}
+	if got := readFile(t, filepath.Join(seen, "steps-1")); got != scenarioSteps {
+		t.Errorf("inputs/scenario_steps.txt held %q; want the web realm's file", got)
+	}
+	if p := promptOf(t, r, "write-scenarios-1"); !strings.Contains(p, "The step patterns of the realm midgard-react") {
+		t.Errorf("the prompt does not name the web realm:\n%s", p)
+	}
+}
+
+// readFile is the text of the file at path.
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

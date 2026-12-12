@@ -63,15 +63,17 @@ func scenariosCheck(t *testing.T, broken string, down int) (check, count string)
 }
 
 // scenarioRealms are the gallery's realms with a sandbox: the web realm has an acceptance stack and runs the
-// scenarios with check, and the API realm runs none.
+// scenarios with check, and the API realm runs none and owns the binding contract.
 func scenarioRealms(check string) []realmFiles {
 	realms := galleryRealms()
 	for i := range realms {
 		realms[i].pack += sandboxLeaves[strings.Index(sandboxLeaves, "sandbox:\n"):]
 	}
-	web := &realms[0]
+	web, api := &realms[0], &realms[1]
 	web.pack += "  acceptance: { stack: " + acceptanceStack + " }\nscenarios:\n  check: " + check + "\n  steps: devcontainer/checks/scenarios/steps.txt\n"
 	web.files["devcontainer/checks/scenarios/steps.txt"] = scenarioSteps
+	api.pack = strings.Replace(api.pack, "  checks: [unit]\n", "  checks: [unit]\n  contract: openapi.yaml\n", 1)
+	api.files["templates/leaf/openapi.yaml"] = "openapi: 3.1.0\n"
 	return realms
 }
 
@@ -156,7 +158,7 @@ func TestTheScenariosThatAreDue(t *testing.T) {
 func TestEachLoopRunsTheScenariosThatAreDue(t *testing.T) {
 	t.Parallel()
 	check, _ := scenariosCheck(t, "", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01", "S02"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001"),
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01", "S02"}), scenarioTask("p-T002", "repos/web", []string{"S02"}, "p-T001"),
 		scenarioTask("p-T003", "repos/api", []string{"S03"}, "p-T001"))
 	script := writeStep("p-t001-implement", "api.txt") + writeStep("p-t002-implement", "web.txt") + writeStep("p-t003-implement", "api3.txt")
 	r, fake := scenarioRun(t, check, plan, script)
@@ -243,7 +245,7 @@ func upNames(fake *sandboxfake.Sandbox) []string {
 func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNeverRuns(t *testing.T) {
 	t.Parallel()
 	check, _ := scenariosCheck(t, "repos/api/broken.txt", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/api", []string{"S02"}, "p-T001"),
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/api", []string{"S02"}, "p-T001"),
 		scenarioTask("p-T003", "repos/web", []string{"S02", "S03"}, "p-T001"))
 	breaks := "    - actions: [ { write: { path: broken.txt, content: \"broken\\n\" } } ]\n      result: { status: ok, summary: broke it, output: '{\"summary\": \"done\"}' }\n"
 	script := writeStep("p-t001-implement", "api.txt") + "  p-t002-implement:\n" + strings.Repeat(breaks, 3) + writeStep("p-t003-implement", "web.txt")
@@ -279,7 +281,7 @@ func TestAFailingScenarioIsOneFindingThatUsesAnAttemptAndAGivenUpTasksScenarioNe
 func TestEachAttemptRunsTheScenariosAtItsOwnCommit(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "repos/api/broken.txt", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/web", nil, "p-T001"))
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", []string{"S01"}), scenarioTask("p-T002", "repos/web", nil, "p-T001"))
 	result := "      result: { status: ok, summary: wrote it, output: '{\"summary\": \"done\"}' }\n"
 	script := "  p-t001-implement:\n" +
 		"    - actions: [ { write: { path: api.txt, content: \"done\\n\" } }, { write: { path: broken.txt, content: \"broken\\n\" } } ]\n" + result +
@@ -315,7 +317,7 @@ func TestEachAttemptRunsTheScenariosAtItsOwnCommit(t *testing.T) {
 func TestAScenariosCheckWhoseServiceDidNotAnswerUsesNoAttempt(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "", 1)
-	plan := planOf(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
 	r, _ := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
@@ -334,7 +336,7 @@ func TestAScenariosCheckWhoseServiceDidNotAnswerUsesNoAttempt(t *testing.T) {
 func TestWithNoScenarioDueTheRungIsSkippedWithANote(t *testing.T) {
 	t.Parallel()
 	check, count := scenariosCheck(t, "", 0)
-	plan := planOf(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
+	plan := scenarioPlan(scenarioTask("p-T001", "repos/api", nil), scenarioTask("p-T002", "repos/web", []string{"S01"}, "p-T001"))
 	r, fake := scenarioRun(t, check, plan, writeStep("p-t001-implement", "api.txt")+writeStep("p-t002-implement", "web.txt"))
 	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -180,4 +183,144 @@ func scenariosInput(r *run.Run, n schema.Node) string {
 		return b.String() + "\n" + mdsafe.Text("No scenario runs on this task's work.") + "\n"
 	}
 	return b.String() + "\n" + mdsafe.Text("The scenarios that run on this task's work, against the whole product, after the leaf's checks pass, by id:") + "\n\n" + mdsafe.Bullets(due)
+}
+
+// The files of the scenarios step's workspace that ygg-submit's rules of the scenarios read (CS-T09): the step
+// patterns of its input scenario_steps, as the realm holds them, and the OpenAPI text of the binding contract it reads.
+// They are gleipnir/submit's ScenarioStepsFile and BoundContractFile, under the folder of a scratch session's inputs.
+const (
+	scenarioStepsFile = scratchInputs + "/scenario_steps.txt"
+	boundContractFile = scratchInputs + "/contract.yaml"
+)
+
+// maxStepPatterns is the most bytes of a realm's step patterns file that Odin reads.
+const maxStepPatterns = 64 << 10
+
+// scenariosRealmFor is the realm whose leaf runs the scenarios, for session n: of the realms of the project's leaves
+// and of the leaves of the spec n reads (the web leaf's, before a kickstart run's init makes it), the one whose
+// pack.yaml has scenarios. None, or more than one, fails the node: the step patterns are one realm's.
+func scenariosRealmFor(r *run.Run, n schema.Node) (*realm.Realm, error) {
+	spec, err := specLeaves(r, n)
+	if err != nil {
+		return nil, &nodeFailure{err}
+	}
+	realmOf := map[string]string{}
+	if u := r.Setup.Project.Umbrella; u != nil {
+		for _, p := range u.Paths() {
+			if u.Children[p].Kind == schema.ChildLeaf {
+				realmOf[p] = u.Children[p].Realm
+			}
+		}
+	}
+	var pins []schema.Pin
+	if spec != nil {
+		for _, p := range spec.Paths() {
+			realmOf[p] = spec.Leaves[p].Realm
+		}
+		pins = leavesPins(spec)
+	}
+	rs, _, err := r.PlanRealms(pins)
+	if err != nil {
+		return nil, &nodeFailure{err}
+	}
+	var runs []*realm.Realm
+	var names []string
+	for _, name := range slices.Sorted(maps.Values(realmOf)) {
+		rl := rs.Realms[name]
+		if name == "" && r.Setup.GraphPack.Pack.HoldsRecipe() { // a leaf that pins no realm is the graph pack's (Setup.RealmOf)
+			rl = r.Setup.GraphPack
+		}
+		if rl != nil && rl.Pack.Scenarios != nil && !slices.Contains(names, rl.Name) {
+			runs, names = append(runs, rl), append(names, rl.Name)
+		}
+	}
+	switch len(runs) {
+	case 0:
+		return nil, &nodeFailure{fmt.Errorf("node %s needs the step patterns of the scenarios, and no leaf of the project or of its spec is of a realm that runs scenarios (scenarios in its pack.yaml)", n.ID)}
+	case 1:
+		return runs[0], nil
+	}
+	return nil, &nodeFailure{fmt.Errorf("node %s needs the step patterns of the scenarios, and the realms %s of the leaves each run scenarios, and a run's scenarios run in one", n.ID, strings.Join(names, ", "))}
+}
+
+// stepPatterns is the step patterns file of realm rl (pack.yaml scenarios.steps), as it is: every step of a scenario
+// must match one of its patterns. Gungnir held the file to the realm's checks folder when it loaded the pack.
+func stepPatterns(rl *realm.Realm) ([]byte, error) {
+	file := filepath.Join(rl.Dir, filepath.FromSlash(rl.Pack.Scenarios.Steps))
+	st, err := os.Stat(file)
+	if err != nil {
+		return nil, fmt.Errorf("the step patterns of the realm %s: %w", rl.Name, err)
+	}
+	if st.Size() > maxStepPatterns {
+		return nil, fmt.Errorf("the step patterns of the realm %s (%s) are %d bytes, over %d", rl.Name, rl.Pack.Scenarios.Steps, st.Size(), maxStepPatterns)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("the step patterns of the realm %s: %w", rl.Name, err)
+	}
+	return b, nil
+}
+
+// scenarioStepsInput is the section of the input scenario_steps of session n: the step patterns of the realm that runs
+// the scenarios, which every step must match, and the file of the workspace that holds them.
+func scenarioStepsInput(r *run.Run, n schema.Node) (string, error) {
+	rl, err := scenariosRealmFor(r, n)
+	if err != nil {
+		return "", err
+	}
+	b, err := stepPatterns(rl)
+	if err != nil {
+		return "", &nodeFailure{err}
+	}
+	return mdsafe.Text(fmt.Sprintf("The step patterns of the realm %s, whose leaf runs the scenarios: every step of a scenario must match one of them, "+
+		"as a Cucumber Expression matches ({string} is a text in quotes, {int} a whole number). Lines that start with # are comments. "+
+		"Your workspace holds the file as it is, at %s, and check and submit read it.", rl.Name, scenarioStepsFile)) + "\n\n" + mdsafe.Fenced("text", string(b)), nil
+}
+
+// writeScenarioInputs writes, into the workspace of scratch node n, the files ygg-submit's rules of the scenarios read:
+// scenarioStepsFile when n declares the input scenario_steps, and boundContractFile when it reads the binding contract,
+// each as it is. promptFor empties the folder of a scratch session's inputs, so they are written after it, on every
+// try: the first, a retry that reseeds the workspace, and a session run again after a rejection.
+func writeScenarioInputs(r *run.Run, n schema.Node) error {
+	if !n.Scratch {
+		return nil
+	}
+	inputs := sessionInputs(n, nil)
+	files := map[string][]byte{}
+	if slices.Contains(inputs, schema.SourceScenarioSteps) {
+		rl, err := scenariosRealmFor(r, n)
+		if err != nil {
+			return err
+		}
+		if files[scenarioStepsFile], err = stepPatterns(rl); err != nil {
+			return &nodeFailure{err}
+		}
+	}
+	readsContract := slices.ContainsFunc(r.Nodes(), func(m schema.Node) bool {
+		return schema.Contract(m.Output) == schema.ContractAPI && slices.Contains(inputs, m.ID)
+	})
+	if readsContract { // the contract step itself reads no contract, and has none yet
+		b, err := bindingOf(r)
+		if err != nil {
+			return err
+		}
+		files[boundContractFile] = b.text
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(r.ScratchDir(n.ID))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir(scratchInputs, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := root.WriteFile(name, files[name], 0o644); err != nil {
+			return fmt.Errorf("writing %s for %s: %w", name, n.ID, err)
+		}
+	}
+	return nil
 }

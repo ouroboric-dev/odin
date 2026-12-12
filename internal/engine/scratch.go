@@ -64,6 +64,9 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 		}
 	}
 	text, err := promptFor(r, n, nil, extra)
+	if err == nil {
+		err = writeScenarioInputs(r, n) // after the prompt, which empties inputs/
+	}
 	if err != nil {
 		return sessionSpec{}, err
 	}
@@ -72,8 +75,10 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 		if err := seedScratch(r, n); err != nil {
 			return err
 		}
-		_, err := promptFor(r, n, nil, extra)
-		return err
+		if _, err := promptFor(r, n, nil, extra); err != nil {
+			return err
+		}
+		return writeScenarioInputs(r, n)
 	}
 	// The session hands back one document of the node's contract, through the output channel: an output that
 	// does not validate is asked for once more, with the errors, and a second one fails the node. A gate reads a

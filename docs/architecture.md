@@ -453,6 +453,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `Setup.checkScenariosRealm` refuses a graph whose loop has `scenarios: true` when the build realms the run can make
   its leaves from (`BuildRealms`: the loaded realms with a leaf recipe and the realm store's, not the project's leaves,
   which a kickstart run's `init` makes later) hold no `scenarios` block, or more than one.
+- Gives the scenarios step, the session that declares `scenario_steps`, the step patterns of the realm whose leaf runs
+  the scenarios (`scenariosRealmFor`: of the realms of the project's leaves and of the leaves of the spec it reads,
+  the one with a `scenarios` block), in its prompt. Its scratch workspace holds `inputs/scenario_steps.txt`, the
+  realm's file as it is, and `inputs/contract.yaml`, the binding contract's OpenAPI text, the files `ygg-submit`'s rules
+  of the scenarios read (`writeScenarioInputs`). `promptFor` empties `inputs/`, so both are written after it, on
+  every try, a reseed included.
 - Asks every reviewer of a loop in each attempt that passes its checks (change review-loop, spec §9.5), in the
   graph's order, whatever a reviewer before it found: the next attempt's `open_findings` holds the findings of
   all of them at once. The loop passes when no blocking finding is open after the last. The loop's state in
