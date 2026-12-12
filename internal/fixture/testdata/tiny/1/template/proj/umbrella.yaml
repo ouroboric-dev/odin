@@ -1,0 +1,6 @@
+# The instance tree: this umbrella and its child nodes (spec §3.1). Odin writes this file.
+root: true
+owner: ouroboric-dev
+visibility: private
+graph: tiny
+graph_version: 0.1.0

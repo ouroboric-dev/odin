@@ -1,0 +1,56 @@
+{
+  "schema": "ygg.run/v3",
+  "id": "20261201-090000-a1b2c3",
+  "status": "running",
+  "mode": "step-by-step",
+  "graph": "tiny",
+  "graph_version": "0.1.0",
+  "graph_dir": "@@ROOT@@/store/graphs/tiny",
+  "graph_pack_sha256": "dbb23f513d19ee4a8da6804c2ed18cc9269f94cdf3f15647f37f9832a54c6284",
+  "graph_sha256": "001b210d9b9a40b60e02f0b4673eb41f87bf25b20d773e5b5ba630a30d050b68",
+  "realms": {
+    "tiny": {
+      "version": "0.1.0",
+      "dir": "@@ROOT@@/store/graphs/tiny",
+      "sha256": "dbb23f513d19ee4a8da6804c2ed18cc9269f94cdf3f15647f37f9832a54c6284"
+    }
+  },
+  "factory": "odin unknown",
+  "config_path": "@@ROOT@@/factory.yaml",
+  "config_sha256": "@@SHA256:factory.yaml@@",
+  "roles": {
+    "planner": {
+      "agent": "scripted",
+      "model": "none"
+    }
+  },
+  "root": "@@ROOT@@/proj",
+  "project": "",
+  "leaves": {},
+  "position": 0,
+  "attempts": {
+    "design": 1
+  },
+  "skills": {
+    "hash": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "skills": null
+  },
+  "prompt_sha256": {
+    "prompts/design.md": "5124943a636844d6d2cb8baf29f59a3b5abe31fa5eb41391e84c6aae4e9fb567"
+  },
+  "usage": {
+    "in_tok": 0,
+    "out_tok": 0,
+    "cache_tok": 0,
+    "turns": 0,
+    "cost_usd": 0,
+    "cost_estimated": false
+  },
+  "outputs": {},
+  "ledger": {
+    "seq": 0,
+    "hash": ""
+  },
+  "created": "@@T+0@@",
+  "updated": "@@T+1500@@"
+}

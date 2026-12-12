@@ -1,0 +1,15 @@
+# A two-event run of the tiny graph, made by hand for the generator's own tests: the run started, and 1.5 s later
+# its first session, design, started. Nothing came after, so with no process holding its lock the page shows it
+# as interrupted. The operator last looked 1 s after the start, while the run was running.
+id: tiny
+version: 1
+run: 20261201-090000-a1b2c3
+description: a run of the tiny graph whose first session started and never ended
+states:
+  stalled:
+    since: 2h
+    last_visit: before-design
+    adds: ""
+last_visits:
+  before-design: 1s
+golden: ""
