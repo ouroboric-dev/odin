@@ -2749,3 +2749,164 @@ func TestPageLeadsWithTheState(t *testing.T) {
 		})
 	}
 }
+
+// ---- The edges of the map, and the run's place on it (DESIGN.md, The map: the edges, and the run's place)
+
+// cssValue gives the value of a property in the rule of a selector, written as the stylesheet writes it, or "".
+func cssValue(rules []cssRule, sel, prop string) string {
+	for _, r := range rules {
+		if strings.Join(strings.Fields(r.sel), " ") != sel {
+			continue
+		}
+		for _, d := range r.decls {
+			if d.prop == prop {
+				return d.value
+			}
+		}
+	}
+	return ""
+}
+
+// edgeFaults says where the map could again open cut off with no sign of what lies past its edge. page.html has a
+// cue for each of the four sides in the map's area, hidden until the page writes it, with a place for its words.
+// showEdges counts with YggPick.beyond the boxes of edgeBoxes past each edge of mapView, writes the words of
+// YggPick.edgeWords, and hides a cue with none. It is called wherever what is seen can change: a scroll of #map, a
+// change of the scale (setScale), a map drawn or forgotten (drawMap, stopMap), and a change of the size of #map (a
+// ResizeObserver). edgeBoxes counts the boxes that hold no other. A press moves the map at once: nothing glides. In
+// page.css a cue lies over the map's area on --bg, as a control, and its arrow is a shape in --text.
+func edgeFaults(js, html string, rules []cssRule) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	area, _, _ := strings.Cut(html[strings.Index(html, `class="map-area"`)+1:], `id="legend"`)
+	for _, side := range []string{"left", "right", "up", "down"} {
+		if !strings.Contains(area, `<button type="button" class="edge" data-side="`+side+`" hidden><span class="edge-words"></span></button>`) {
+			faults = append(faults, fmt.Sprintf(`page.html has no hidden cue of the %s edge in the map's area, before the legend: <button type="button" class="edge" data-side="%s" hidden><span class="edge-words"></span></button>`, side, side))
+		}
+	}
+	faults = append(faults, needIn(code, "showEdges()", "YggPick.beyond(edgeBoxes(map), mapView())", "YggPick.edgeWords(", "cue.hidden = words.text === '';")...)
+	faults = append(faults, needIn(code, "edgeBoxes(map)", "!holders.has(box.id)", "map.scale")...)
+	for _, head := range []string{"setScale(map, scale)", "drawMap(view, pack)", "stopMap()"} {
+		faults = append(faults, needIn(code, head, "showEdges();")...)
+	}
+	faults = append(faults, needIn(code, "listen()", "byId('map').addEventListener('scroll', showEdges", "new ResizeObserver(showEdges).observe(byId('map'));", "moveToEdge(cue)")...)
+	if body, ok := jsFunc(code, "moveToEdge(cue)"); !ok {
+		faults = append(faults, "no function moveToEdge(cue)")
+	} else if strings.Contains(body, "smooth") || strings.Contains(body, "scrollBy(") || strings.Contains(body, "scrollTo(") {
+		faults = append(faults, "moveToEdge(cue) glides the map: it moves at once, by scrollLeft and scrollTop")
+	}
+	for _, c := range []struct{ sel, prop, want string }{
+		{".edge", "position", "absolute"}, {".edge-arrow", "stroke", "var(--text)"}, {".edge-arrow", "--as", "shape"}, {".edge-arrow", "fill", "none"},
+	} {
+		if got := cssValue(rules, c.sel, c.prop); got != c.want {
+			faults = append(faults, fmt.Sprintf("page.css: %s sets %s to %q, want %s", c.sel, c.prop, got, c.want))
+		}
+	}
+	control := false
+	for _, r := range rules {
+		if slices.Contains(strings.Split(strings.ReplaceAll(r.sel, " ", ""), ","), ".edge") && strings.Contains(r.sel, ".map-tools button") {
+			control = control || slices.ContainsFunc(r.decls, func(d cssDecl) bool { return d.prop == "background" && d.value == "var(--bg)" })
+		}
+	}
+	if !control {
+		faults = append(faults, "page.css: .edge is not in the rule of the page's controls, with .map-tools button, on --bg")
+	}
+	return faults
+}
+
+// placeFaults says where the run's place could again be off screen with no way back to it, or where keeping it in
+// view could do what only a person does. page.html has #go-place in the zoom's group, hidden until the run's map shows
+// a place. placeOf takes the first id of YggWatch.place the index knows; boxOf gives its box or its fold's
+// (YggPick.foldOf). showPlace writes the button's word from YggWatch.place, and brings the place into view (bring)
+// when the run's map was first drawn, or when the run moved on from a place that was in view (seen). It never fits,
+// zooms or opens a fold: Fit and the folds stay as the person set them (The Overview First Rule). showRun calls it
+// after each answer, loadRunMap when the run's map is drawn, and showRunMode hides the button. The button picks the
+// place as a button of the fields does (pickFrom). drawMap brings nothing into view: a pack's map opens at its start
+// (spec §3.6).
+func placeFaults(js, html string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	_, zoom, _ := strings.Cut(html, `id="zoom-group"`)
+	zoom, _, _ = strings.Cut(zoom, "</div>")
+	if !strings.Contains(zoom, `<button type="button" id="go-place" hidden></button>`) {
+		faults = append(faults, `page.html has no <button type="button" id="go-place" hidden></button> in #zoom-group`)
+	}
+	faults = append(faults, needIn(code, "placeOf()", "YggWatch.place(run.view).ids", "state.index.get(ids[i])", "boxOf(found.key)")...)
+	faults = append(faults, needIn(code, "boxOf(id)", "map.boxes.get(found.key)", "YggPick.foldOf(found, map.plan.stages)")...)
+	faults = append(faults, needIn(code, "showPlace(first)", "button.hidden = !place;", "YggWatch.place(run.view).go", "var follow = first || (left !== null && seen(left));",
+		"if (follow && place.box) bring(place.box, FOCUS_ROOM);")...)
+	if body, ok := jsFunc(code, "showPlace(first)"); ok {
+		for _, does := range []string{"fitAgain(", "setScale(", "setFit(", "zoomBy(", "openFold(", "pick(", "state.closed"} {
+			if strings.Contains(body, does) {
+				faults = append(faults, "showPlace(first) does what only a person does: "+does)
+			}
+		}
+	}
+	faults = append(faults, needIn(code, "goToPlace()", "pickFrom(place.id)")...)
+	faults = append(faults, needIn(code, "showRun(run)", "showPlace(false);")...)
+	faults = append(faults, needIn(code, "loadRunMap(run)", "showPlace(true);")...)
+	faults = append(faults, needIn(code, "showRunMode(on)", "byId('go-place').hidden = true;")...)
+	faults = append(faults, needIn(code, "listen()", "byId('go-place').addEventListener('click', goToPlace);")...)
+	if body, ok := jsFunc(code, "drawMap(view, pack)"); ok && (strings.Contains(body, "bring(") || strings.Contains(body, "showPlace(")) {
+		faults = append(faults, "drawMap(view, pack) brings a box into view: a map opens at its start, and only the run's map moves to its place")
+	}
+	return faults
+}
+
+// The map says what lies past its edges, and the run's place is kept in view with a way back to it (DESIGN.md, The map:
+// the edges, and the run's place): what the page source holds and no test of Node can drive, with a breaking edit each
+// case refuses. testdata/pick/edges.js holds the counts and the words (TestPickEdges), and testdata/watch/place.js the
+// place (TestWatchPlace).
+func TestPageShowsPastTheEdgeAndThePlace(t *testing.T) {
+	js, html, css := string(read(t, "page.js")), pageHTML(t), string(read(t, "page.css"))
+	rules := mustCSS(t, "page.css", cssText(t, "page.css"))
+	for _, f := range edgeFaults(js, html, rules) {
+		t.Error(f)
+	}
+	for _, f := range placeFaults(js, html) {
+		t.Error(f)
+	}
+	for name, c := range map[string]struct{ in, from, to, want string }{
+		"refuses an edge with no cue": {"html", `<button type="button" class="edge" data-side="down" hidden><span class="edge-words"></span></button>`, "",
+			"no hidden cue of the down edge"},
+		"refuses cues that are never hidden":           {"js", "  cue.hidden = words.text === '';", "  cue.hidden = false;", "showEdges() does not hold cue.hidden"},
+		"refuses an edge that counts open frames":      {"js", "!holders.has(box.id) && ", "", "edgeBoxes(map) does not hold !holders.has(box.id)"},
+		"refuses cues left as they were after a zoom":  {"js", "  showEdges(); // the drawing changed its size", "  // the drawing changed its size", "setScale(map, scale) does not hold showEdges();"},
+		"refuses cues blind to a scroll":               {"js", "  byId('map').addEventListener('scroll', showEdges, { passive: true });\n", "", "listen() does not hold byId('map').addEventListener('scroll'"},
+		"refuses cues blind to a panel":                {"js", "  new ResizeObserver(showEdges).observe(byId('map'));", "", "listen() does not hold new ResizeObserver"},
+		"refuses a cue that glides":                    {"js", "  if (side === 'right') area.scrollLeft += across;", "  if (side === 'right') area.scrollBy({ left: across, behavior: 'smooth' });", "glides the map"},
+		"refuses a cue in the flow of the page":        {"css", "  position: absolute;\n  display: flex;\n  gap: 4px;", "  display: flex;\n  gap: 4px;", ".edge sets position"},
+		"refuses a cue that is no control":             {"css", ".map-tools button, .edge, .texts button, #run-top button {", ".map-tools button, .texts button, #run-top button {", "is not in the rule of the page's controls"},
+		"refuses no way back to the place":             {"html", `        <button type="button" id="go-place" hidden></button>` + "\n", "", "no <button type=\"button\" id=\"go-place\" hidden>"},
+		"refuses a place that fits the map":            {"js", "  if (follow && place.box) bring(place.box, FOCUS_ROOM);", "  if (follow && place.box) { setFit(true, true); fitAgain(); }", "does what only a person does: fitAgain("},
+		"refuses a place that opens its fold":          {"js", "  if (follow && place.box) bring(place.box, FOCUS_ROOM);", "  if (follow && place.box) { openFold(run.place); bring(place.box, FOCUS_ROOM); }", "does what only a person does: openFold("},
+		"refuses a map that pulls a person back":       {"js", "var follow = first || (left !== null && seen(left));", "var follow = true;", "showPlace(first) does not hold var follow"},
+		"refuses a run's map that opens off its place": {"js", "  showPlace(true);\n", "", "loadRunMap(run) does not hold showPlace(true);"},
+		"refuses a place that moves no more":           {"js", "  showPlace(false);\n", "", "showRun(run) does not hold showPlace(false);"},
+		"refuses a pack that opens off its start":      {"js", "  fitAgain();\n  showEdges();\n}", "  fitAgain();\n  showEdges();\n  bring(map.svg, FOCUS_ROOM);\n}", "drawMap(view, pack) brings a box into view"},
+		"refuses a button that does not pick":          {"js", "  if (place) pickFrom(place.id);", "  if (place) bring(place.box, FOCUS_ROOM);", "goToPlace() does not hold pickFrom(place.id)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := map[string]string{"js": js, "html": html, "css": css}[c.in]
+			if !strings.Contains(src, c.from) {
+				t.Fatalf("the %s does not hold %q", c.in, c.from)
+			}
+			broken := strings.Replace(src, c.from, c.to, 1)
+			var got []string
+			switch c.in {
+			case "js":
+				got = append(edgeFaults(broken, html, rules), placeFaults(broken, html)...)
+			case "html":
+				got = append(edgeFaults(js, broken, rules), placeFaults(js, broken)...)
+			case "css":
+				stripped, err := stripCSSComments(broken)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = edgeFaults(js, html, mustCSS(t, name, stripped))
+			}
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}

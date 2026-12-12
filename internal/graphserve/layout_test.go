@@ -259,6 +259,16 @@ func TestPick(t *testing.T) {
 	}
 }
 
+// The edges of the map (DESIGN.md, The map: the edges): the map's area shows no scroll bar, so at each edge a cue says
+// how many boxes lie past it. testdata/pick/edges.js runs YggPick.beyond on boxes made for each case and on the layout
+// of every view at three scales, as the page counts its boxes, and YggPick.edgeWords on each side. It runs where node
+// is installed.
+func TestPickEdges(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout, pick := pageScript(t, "layout.js"), pageScript(t, "pick.js")
+	checked(t, node, "testdata/pick/edges.js", append([]string{layout, pick}, viewFiles(t)...)...)
+}
+
 // laidOut is what layout.js gives for a view, as far as the test reads it.
 type laidOut struct {
 	Boxes []struct{ ID, Kind, Parent string }

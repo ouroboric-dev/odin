@@ -92,6 +92,13 @@ components:
     rounded: "{rounded.control}"
     padding: "12px"
     width: "320px"
+  edge-cue:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.text}"
+    typography: "{typography.ui}"
+    rounded: "{rounded.control}"
+    padding: "0 8px"
+    height: "24px"
   waiting-band:
     backgroundColor: "{colors.accent}"
     textColor: "{colors.on-accent}"
@@ -275,16 +282,18 @@ There are no breakpoints. The page is made for a desktop browser next to a termi
 
 **The Overview First Rule.** A pack opens as its stages and top-level frames, closed. The operator opens what they
 need. When a pack is open, the legend, the packs panel and the file panel start closed. The page remembers the mode,
-Fit and the legend in `localStorage`.
+Fit and the legend in `localStorage`. A run's map keeps this rule: it moves to show where the run is, and opens nothing
+for it (Components, The map: the run's place).
 
 ## Elevation & Depth
 
 The page is flat. It has no `box-shadow`, no translucency and no blur. Regions are separate because of a ground
 change (`bg` or `surface`) and a 1 px `border` rule, not because of height.
 
-The legend is the only thing that lies over something else. It sits over the top left corner of the map, on `bg`,
-with a 1 px `muted` edge. While it is open, the map adds padding of the legend's width at its left, so the start of
-the map is not under it.
+The legend and the cues at the map's edges are the only things that lie over something else. The legend sits over
+the top left corner of the map, on `bg`, with a 1 px `muted` edge. While it is open, the map adds padding of the
+legend's width at its left, so the start of the map is not under it. A cue at an edge is a small control on `bg`, 8 px
+in from the edge it names (Components, The map: the edges).
 
 On the map, depth is drawn as lines, not as light. A closed frame or a closed stage is two boxes, one 4 px behind
 the other, to say "there is more inside". A `.ground` patch of `bg` goes behind each box and each label, so an
@@ -493,8 +502,28 @@ rule 7).
 One SVG, drawn by `page.js` from the layout in `layout.js`. A box is 176 × 48 with an `INSET` of 12 px. It holds two
 lines: the id (Mono) and the kind or role (caption `muted`). A frame of the top level has a fold sign, a 2 px-corner
 square with a plus or a minus. A closed frame is 176 × 64 and says what it holds ("7 nodes: 1 loop, 4 gates").
-Controls above the map: Legend at the left, zoom −, +, Fit, the level toggle and the scale in the middle, File at
-the right. You drag to move the map, and the wheel zooms. The map hides its scrollbars.
+Controls above the map: Legend at the left, zoom −, +, Fit, the level toggle, "Go to the gate" in a run, and the
+scale in the middle, File at the right. You drag to move the map, and the wheel zooms. The map hides its scrollbars,
+so cues at its edges say what lies past them.
+
+**The edges.** A map is larger than its area more often than not, and it opens at its start, at 100%. At each edge
+past which a box of the map lies, all or in part, a cue says how many: `3 more` beside an arrow that points past the
+edge, and to a screen reader "3 more boxes to the right". The boxes counted are those the operator reads: nodes,
+gates, closed frames and stages, and the boxes inside an open frame, not the open frame around them. A press moves the
+map that way by three quarters of what is seen, at once. The cue is a control: the button's edge and hover, 24 px high
+as a value button is, since it lies over the map, `0 8px` padding, UI type, `text` on `bg`. Its arrow is drawn as the
+run marks' glyphs are, 12 px square with a 1.5 px `text` line. It stands in the middle of its edge, 8 px in; with the
+legend open, the left cue stands at the legend's right. A cue with nothing past its edge is hidden, so a map that is
+fitted, or that fits, has none. A cue that had the focus and is hidden by its own press gives the focus to the cue of
+the other side.
+
+**The run's place.** In a run, the operator who comes back looks for where the run is: the gate it waits at, or the
+node it runs. When the run's map is drawn, it moves just far enough to show that box, or the closed stage or frame that
+holds it, with room for its outline. It keeps its scale, Fit stays as the operator set it, and nothing opens (The
+Overview First Rule). When the run moves on to another place, the map follows it only if the place it left was in
+view: a map the operator moved elsewhere stays where they put it. In the map's row, "Go to the gate" (while the run
+waits at one) or "Go to the node" (while it has any other place) goes back: it opens the fold that holds the place,
+picks the node, gives its box the focus and brings it into view. A run that is done has no place, and no button.
 
 **Run marks.** In run mode, each box gets a 12 px glyph drawn with a 1.5 px line and the words of its state, time and
 note in caption. Glyph, word and colour each tell the state: `muted` for to do and skipped. `text` for running (a
@@ -522,6 +551,7 @@ edge. Both can show on one box.
 - **Do** use Mono for what a file holds and Inter for what the page says.
 - **Do** keep spacing on the 4 px grid, and controls 32 px high (24 px for value buttons).
 - **Do** keep a live region in the DOM when it is empty: no height, no rule, never `display: none`.
+- **Do** say at each edge of the map what lies past it, since the map shows no scrollbar.
 - **Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline.
 
 <!-- markdownlint-disable-next-line MD026 -->

@@ -21,10 +21,13 @@
 //   #packs        the list of the store's packs, one button for each in #pack-list, and in #runs the list of the
 //                 project's runs, one button for each in #run-list
 //   #map-tools    the map's row, always shown, in three groups: #legend-toggle (#legend-group); #zoom-out, #zoom-in,
-//                 #zoom-fit, #level-toggle and the scale in #zoom-scale (#zoom-group); and #file-toggle. With no map
-//                 only File shows (stopMap). #level-toggle says the level it moves to and closes or opens every stage
-//                 and frame (showLevelWord, showLevel)
+//                 #zoom-fit, #level-toggle, #go-place and the scale in #zoom-scale (#zoom-group); and #file-toggle.
+//                 With no map only File shows (stopMap). #level-toggle says the level it moves to and closes or opens
+//                 every stage and frame (showLevelWord, showLevel). #go-place, in the run mode only, goes back to the
+//                 node the run is at (see "The run's place")
 //   #map          the map of the open pack: drawMap(view, pack) fills it, and it scrolls both ways
+//   .edge         four cues over the edges of the map's area, one for each side, each hidden while no box of the map
+//                 lies past its edge: how many do, and a press moves the map that way (see "The edges")
 //   #legend       a panel over the map's top left corner, closed until a person opens it: showLegend(store) fills
 //                 #legend-list with the entries YggPick.legend gives, each a sample drawn as the map draws it. While
 //                 it is open the map has its room at the left (setLegend), and what is under it is out of view (mapView)
@@ -516,6 +519,7 @@ var STAGE_FOOT_RUN = 36; // the same in the run mode: room for a gate's id and i
 var MAP_PAD = 16;    // the padding of #map (page.css)
 var FOCUS_ROOM = 8;  // around a box that is scrolled into view: its outline is 4 off it and 2 wide (page.css)
 var DRAG_FROM = 4;   // px a press must move to be a drag of the map and not a click
+var EDGE_STEP = 0.75; // of what is seen: how far a press on a cue at an edge moves the map, so a part of what was seen stays
 
 // mapStart is the start of every map: the empty <svg> that page.html holds in a <template>. drawMap copies it. The
 // script takes the name of SVG's space from it, since that name is written as an address, and the page's checks
@@ -1233,6 +1237,7 @@ function setScale(map, scale) {
   map.svg.setAttribute('width', Math.max(Math.floor(map.bounds.w * map.scale), 1));
   map.svg.setAttribute('height', Math.max(Math.floor(map.bounds.h * map.scale), 1));
   byId('zoom-scale').textContent = Math.round(map.scale * 100) + '%';
+  showEdges(); // the drawing changed its size: the area may not scroll, and then it says nothing
 }
 
 // zoomBy makes the map larger or smaller. Without at it is around the middle of what is seen; with at, a point
@@ -1415,6 +1420,7 @@ function stopMap() {
   state.map = null;
   byId('legend-group').hidden = true; // with no map the row keeps File, which stays reachable
   byId('zoom-group').hidden = true;
+  showEdges();
 }
 
 // drawMap draws the map of a view in #map, from YggLayout.layout(view, closed), with the frames of state.closed drawn
@@ -1444,6 +1450,83 @@ function drawMap(view, pack) {
   state.map = map;
   showLevelWord(); // the level button's word, for the folds this map has
   fitAgain();
+  showEdges();
+}
+
+// ---- The edges (DESIGN.md, The map: the edges)
+//
+// The map's area shows no scroll bar (spec §3.6), and a map larger than its area opens cut off at an edge. So at each
+// edge of the part of the area that is seen (mapView), a cue says how many boxes lie past it, in part or all
+// (YggPick.beyond), in the words of YggPick.edgeWords, and is hidden while none does. The boxes counted are those a
+// person reads: each box that holds no other, a node, a gate, a closed frame or stage, and the boxes inside an open
+// frame, but not the open frame around them. A press on a cue moves the map that way by EDGE_STEP of what is seen, at
+// once, as nothing on the page glides. The cues are written again whenever what is seen can change: the map scrolls (a
+// drag, the wheel, a box brought into view), its scale changes (setScale), a map is drawn or forgotten (drawMap,
+// stopMap), or its area changes its size (a ResizeObserver on #map: a panel, the legend, the window, a top line that
+// wraps). A fitted map is whole in its area, and has no cue.
+
+// edgeBoxes gives the boxes of the map that are counted, each { x, y, w, h } in the pixels of the screen.
+function edgeBoxes(map) {
+  var holders = new Set(map.plan.boxes.map(function (box) { return box.parent; })), at = map.svg.getBoundingClientRect();
+  return map.plan.boxes.filter(function (box) { return !holders.has(box.id) && map.boxes.has(box.id); }).map(function (box) {
+    return { x: at.left + (box.x - map.bounds.x) * map.scale, y: at.top + (box.y - map.bounds.y) * map.scale, w: box.w * map.scale, h: box.h * map.scale };
+  });
+}
+
+// showEdges writes the cue of each edge: its words and its name, and hidden while no box lies past it. With no map
+// every cue is hidden.
+function showEdges() {
+  var map = state.map, past = map ? YggPick.beyond(edgeBoxes(map), mapView()) : null;
+  document.querySelectorAll('.edge').forEach(function (cue) {
+    var words = YggPick.edgeWords(cue.dataset.side, past ? past[cue.dataset.side] : 0);
+    cue.hidden = words.text === '';
+    writeOnce(cue.querySelector('.edge-words'), words.text); // beside the arrow page.html draws, which points past the edge
+    if (words.name) cue.setAttribute('aria-label', words.name);
+    else cue.removeAttribute('aria-label');
+  });
+}
+
+// EDGE_ARROWS are the arrows of the cues, one for each side, in a square of 12, as the map's glyphs are drawn: each
+// points past its edge.
+var EDGE_ARROWS = {
+  left: 'M10,6 H2 M5.5,2.5 L2,6 L5.5,9.5',
+  right: 'M2,6 H10 M6.5,2.5 L10,6 L6.5,9.5',
+  up: 'M6,10 V2 M2.5,5.5 L6,2 L9.5,5.5',
+  down: 'M6,2 V10 M2.5,6.5 L6,10 L9.5,6.5'
+};
+
+// drawEdges draws the arrow of each cue, once, as the page starts: before its words for the left and the top, after
+// them for the right and the bottom, so that it points the way the map moves.
+function drawEdges() {
+  document.querySelectorAll('.edge').forEach(function (cue) {
+    var side = cue.dataset.side, arrow = draw('svg', 'edge-arrow'), line = draw('path');
+    arrow.setAttribute('viewBox', '0 0 12 12');
+    arrow.setAttribute('width', '12');
+    arrow.setAttribute('height', '12');
+    arrow.setAttribute('aria-hidden', 'true');
+    line.setAttribute('d', EDGE_ARROWS[side]);
+    arrow.append(line);
+    if (side === 'left' || side === 'up') cue.prepend(arrow);
+    else cue.append(arrow);
+  });
+}
+
+// OPPOSITE is the side whose cue a press on a cue shows: the map moved away from it.
+var OPPOSITE = { left: 'right', right: 'left', up: 'down', down: 'up' };
+
+// moveToEdge is a press on the cue of an edge: the map moves that way by EDGE_STEP of what is seen. A cue that had
+// the focus and has nothing past it now gives the focus to the cue of the other side, which the move showed, so the
+// keyboard does not lose its place.
+function moveToEdge(cue) {
+  var side = cue.dataset.side, area = byId('map'), v = mapView(), had = document.activeElement === cue;
+  var across = Math.round((v.right - v.left) * EDGE_STEP), down = Math.round((v.bottom - v.top) * EDGE_STEP);
+  if (side === 'left') area.scrollLeft -= across;
+  if (side === 'right') area.scrollLeft += across;
+  if (side === 'up') area.scrollTop -= down;
+  if (side === 'down') area.scrollTop += down;
+  showEdges();
+  var back = Array.from(document.querySelectorAll('.edge')).find(function (c) { return c.dataset.side === OPPOSITE[side]; });
+  if (had && cue.hidden && back && !back.hidden) back.focus();
 }
 
 // ---- What is picked
@@ -1900,7 +1983,8 @@ async function runsTick() {
 // that the map is asked for again when it changes; gate is what showGate wrote last of the gate that waits; picked is
 // the node picked on the map and the place of the table of its runs in the fields, or null (showFields); from is the
 // pack that was open before, which #run-leave opens again; task is the slug of the task whose states the body of the
-// foreach shows, or '' for the task that is doing (pickTask).
+// foreach shows, or '' for the task that is doing (pickTask); place, once showPlace set it, is the key of the node the
+// run was at when the page last looked, or '' (see "The run's place").
 //
 // state.pack is RUN and the run's id, so the map of the run's pack is drawn by showView as a pack's is, from
 // api/view?run= (askView), and keeps its scale, its folds and its pick between the run's answers. The realm preview is
@@ -1927,6 +2011,7 @@ function showRunMode(on) {
   byId('realm-help').hidden = on;
   byId('realm-notice').hidden = on;
   byId('show-run').hidden = !on;
+  byId('go-place').hidden = true; // until the run's map shows its place (showPlace)
   if (on) return;
   byId('run-notice').replaceChildren();
   byId('unplaced').hidden = true;
@@ -2073,6 +2158,7 @@ function showRun(run) {
   showGate(run.view.waiting);
   showMarks(Date.now(), true);
   showPackNotice(run.view.pack);
+  showPlace(false);
   if (run.mapAsked && run.packState === run.view.pack.state) return;
   run.mapAsked = true;
   run.packState = run.view.pack.state;
@@ -2088,6 +2174,65 @@ async function loadRunMap(run) {
   run.plan = state.view ? layoutOf(state.view) : null;
   run.mapAsked = state.view !== null;
   showTop(Date.now());
+  showPlace(true);
+}
+
+// ---- The run's place (DESIGN.md, The map: the run's place)
+//
+// A person who comes back to a run looks for where it is: the gate it waits at, the node it runs. YggWatch.place gives
+// the ids of that node, the most exact first; placeOf gives the first the map's index knows, as the key of what it
+// picks, and the box that shows it: its own box, or while it is inside a closed stage or frame, the box of that fold
+// (YggPick.foldOf). The map is never fitted, zoomed or opened for it: Fit stays as the person set it, and the folds as
+// they are (The Overview First Rule). It only moves, at once and as little as it must (bring), in two cases: when the
+// run's map is drawn first, so that a run that waits off screen is not missed; and when the run moves on to another
+// place while the place it left was in view, as a person who watched it would follow it. A person who moved the map
+// away from the place keeps it where they put it. #go-place, in the map's row while the run has a place, goes back
+// there: it picks the node as a button of the fields does (pickFrom), which opens its fold, outlines its box, gives it
+// the focus and brings it into view.
+
+// placeOf gives where the open run is on the map on screen, { id, box }, or null: with no map of the run, or no place.
+// box is null when the map has no box for it, which the index knows.
+function placeOf() {
+  var map = state.map, run = state.run;
+  if (!map || !map.run || !run || !run.view) return null;
+  var ids = YggWatch.place(run.view).ids;
+  for (var i = 0; i < ids.length; i++) {
+    var found = state.index.get(ids[i]);
+    if (found) return { id: found.key, box: boxOf(found.key) };
+  }
+  return null;
+}
+
+// boxOf gives the box of the map that shows what an id picks: its own, else the box of the closed fold that holds it,
+// else null.
+function boxOf(id) {
+  var map = state.map, found = state.index.get(id);
+  if (!map || !found) return null;
+  return map.boxes.get(found.key) || map.boxes.get(YggPick.foldOf(found, map.plan.stages)) || null;
+}
+
+// showPlace shows #go-place while the run has a place on the map, with the word YggWatch.place gives and a name that
+// says which node, and keeps the place in view as the part above says: first is true when the run's map was drawn.
+function showPlace(first) {
+  var run = state.run, button = byId('go-place'), place = placeOf();
+  if (!run) return;
+  button.hidden = !place;
+  if (!place) {
+    run.place = '';
+    return;
+  }
+  var go = YggWatch.place(run.view).go, left = run.place && run.place !== place.id ? boxOf(run.place) : null;
+  writeOnce(button, go);
+  button.setAttribute('aria-label', go + ' ' + place.id + ' on the map');
+  var follow = first || (left !== null && seen(left));
+  run.place = place.id;
+  if (follow && place.box) bring(place.box, FOCUS_ROOM);
+}
+
+// goToPlace is the button #go-place: it picks the node the run is at, as a button of the fields picks one.
+function goToPlace() {
+  var place = placeOf();
+  if (place) pickFrom(place.id);
 }
 
 // layoutOf gives the layout of a view with nothing closed, or null for a view the layout trips on.
@@ -2408,6 +2553,13 @@ function listen() {
     showLevel(word === 'overview');
   });
   byId('run-leave').addEventListener('click', leaveRun);
+  byId('go-place').addEventListener('click', goToPlace);
+  drawEdges();
+  document.querySelectorAll('.edge').forEach(function (cue) {
+    cue.addEventListener('click', function () { moveToEdge(cue); });
+  });
+  byId('map').addEventListener('scroll', showEdges, { passive: true });
+  new ResizeObserver(showEdges).observe(byId('map')); // a panel, the legend, the window or a top line changed its room
   window.addEventListener('hashchange', followHash); // an address with #run=<id> opens that run
   // A box that the keyboard gives the focus is brought into the map's area whole, with its outline, and so is the
   // button that closes a frame. A box the page itself gave the focus stays where it is.
