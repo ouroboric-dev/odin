@@ -26,6 +26,7 @@
 //   YggPick.ZOOM_STEP, ZOOM_MOST, ZOOM_LEAST      ->  the step of the buttons + and -, and the most and least scale of a turn
 //   YggPick.fitWords()                    ->  the name of the Fit button, which aria-pressed says is on or off
 //   YggPick.beyond(boxes, seen)           ->  { left, right, up, down }: how many boxes lie, all or in part, past each edge
+//   YggPick.under(boxes, cue, side, seen) ->  how many boxes a cue lies over that beyond does not count past its edge
 //   YggPick.edgeWords(side, n)            ->  { text, name }: the words of the cue at an edge of the map, as below
 //   YggPick.refusal(text, dir, ids)       ->  { parts, fix }: a refusal of the verdict as the page shows it, as below
 //
@@ -178,6 +179,9 @@
 //   right, up and down. A box is { x, y, w, h } and seen is { left, top, right, bottom }, in the same units (the
 //   page gives both in the pixels of the screen). A box cut by an edge counts, for it shows only in part; a box past
 //   two edges counts for both. An edge it misses by less than EDGE_SLACK (a pixel the scale rounds) does not count.
+// - under(boxes, cue, side, seen) counts the boxes a shown cue lies over, all or in part, that are not past its side
+//   of seen: what beyond does not count. The cue is { left, top, right, bottom }, in the units of the boxes. The cue
+//   is opaque, so a box under it is not seen, and the page adds these to the cue's count.
 // - edgeWords(side, n) gives the words of the cue at that edge: text, what it shows beside the arrow page.html draws
 //   past the edge ("3 more"); and name, what a screen reader says, which starts with the same words and says which
 //   way: "3 more boxes to the right", "1 more box above", "2 more boxes below", "4 more boxes to the left". With n 0,
@@ -357,6 +361,12 @@
       if (b.y + b.h > seen.bottom + EDGE_SLACK) n.down++;
     }
     return n;
+  }
+
+  function under(boxes, cue, side, seen) {
+    const past = { left: (b) => b.x < seen.left - EDGE_SLACK, right: (b) => b.x + b.w > seen.right + EDGE_SLACK, up: (b) => b.y < seen.top - EDGE_SLACK, down: (b) => b.y + b.h > seen.bottom + EDGE_SLACK };
+    if (!Object.hasOwn(past, side)) return 0;
+    return boxes.filter((b) => !past[side](b) && b.x < cue.right && cue.left < b.x + b.w && b.y < cue.bottom && cue.top < b.y + b.h).length;
   }
 
   function edgeWords(side, n) {
@@ -779,6 +789,7 @@
     ZOOM_LEAST: ZOOM_LEAST,
     fitWords: fitWords,
     beyond: beyond,
+    under: under,
     edgeWords: edgeWords,
     refusal: refusal,
   };

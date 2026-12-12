@@ -2699,6 +2699,76 @@ func bandFaults(rules []cssRule) []string {
 	return faults
 }
 
+// clearFaults says where a box the page brings into view could again land under a cue at an edge of the map, or the
+// run's place open at the edge of what is seen (DESIGN.md, The map: the edges and the run's place; critique
+// 2026-12-12 F3, audit P2). A cue lies over the map: showEdges counts too what a shown cue covers (YggPick.under).
+// bring writes the cues as they stand first, and then stops the box clear of each that shows (clearOfCues), on each
+// of the four sides, unless the box is too large for the room the cue leaves. centre puts a box in the middle of what
+// is seen, and then brings it: so the run's map opens with its place in the middle (showPlace), and "Go to the gate"
+// puts it there (goToPlace). centre only scrolls: it never fits, zooms, opens a fold or glides.
+func clearFaults(js string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	var faults []string
+	faults = append(faults, needIn(code, "showEdges()", "YggPick.under(edgeBoxes(map), rectOf(cue), cue.dataset.side, mapView())")...)
+	faults = append(faults, needIn(code, "bring(el, room)", "showEdges();", "clearOfCues(a, x, y, room, v)", "area.scrollLeft += clear.x;", "area.scrollTop += clear.y;")...)
+	faults = append(faults, needIn(code, "clearOfCues(a, x, y, room, v)", "if (cue.hidden) return;", "x += r - c.left;", "x -= c.right - l;", "y += b - c.top;", "y -= c.bottom - t;",
+		"r - l <= c.left - v.left", "b - t <= c.top - v.top")...)
+	faults = append(faults, needIn(code, "centre(el, room)", "mapView()", "bring(el, room);")...)
+	if body, ok := jsFunc(code, "centre(el, room)"); ok {
+		for _, does := range []string{"fitAgain(", "setScale(", "setFit(", "zoomBy(", "openFold(", "behavior"} {
+			if strings.Contains(body, does) {
+				faults = append(faults, "centre(el, room) does more than scroll: "+does)
+			}
+		}
+	}
+	faults = append(faults, needIn(code, "showPlace(first)", "if (first && place.box) centre(place.box, FOCUS_ROOM);")...)
+	faults = append(faults, needIn(code, "goToPlace()", "if (box) centre(box, FOCUS_ROOM);")...)
+	return faults
+}
+
+// decisionFaults says where the band could again say what ran in place of what the person decides on (DESIGN.md, The
+// waiting band; critique 2026-12-12 F2): its third line is YggWatch.decision's, whose lead says which it is.
+// TestWatchSaysWhatTheGateDecides holds the words.
+func decisionFaults(js string) []string {
+	code := jsLineComment.ReplaceAllString(js, "")
+	faults := needIn(code, "showWaits(top)", "YggWatch.decision(state.run.view)", "decides.lead + ': ' + decides.items.join('; ')")
+	if strings.Contains(code, "'It decides on: '") {
+		faults = append(faults, "page.js writes 'It decides on: ' itself: the lead is YggWatch.decision's, which says it only of a verdict")
+	}
+	return faults
+}
+
+// A box brought into view stops clear of the cues, the run's place opens in the middle, and the band says what the
+// person decides on: what the page source holds and no test of Node can drive, with a breaking edit each case
+// refuses. TestPickCountsWhatACueCovers and TestWatchSaysWhatTheGateDecides hold the counts and the words.
+func TestPageKeepsTheGateInViewAndSaysItsVerdict(t *testing.T) {
+	js := string(read(t, "page.js"))
+	for _, f := range append(clearFaults(js), decisionFaults(js)...) {
+		t.Error(f)
+	}
+	for name, c := range map[string]struct{ from, to, want string }{
+		"refuses a cue that does not count what it covers":  {"      n += YggPick.under(edgeBoxes(map), rectOf(cue), cue.dataset.side, mapView());\n", "", "showEdges() does not hold YggPick.under"},
+		"refuses a box brought under a cue":                 {"  var clear = clearOfCues(a, x, y, room, v);\n  area.scrollLeft += clear.x;\n  area.scrollTop += clear.y;", "  area.scrollLeft += x;\n  area.scrollTop += y;", "bring(el, room) does not hold clearOfCues"},
+		"refuses a box brought by stale cues":               {"  showEdges(); // the cues as they stand now, which the box is to stop clear of\n", "", "bring(el, room) does not hold showEdges();"},
+		"refuses a box left under the bottom cue":           {"    if (side === 'down' && b - t <= c.top - v.top) y += b - c.top;\n", "", "does not hold y += b - c.top;"},
+		"refuses a large box pushed out at its top":         {"side === 'down' && b - t <= c.top - v.top", "side === 'down'", "does not hold b - t <= c.top - v.top"},
+		"refuses a place that opens at the edge":            {"  if (first && place.box) centre(place.box, FOCUS_ROOM); // a run's map opens with its place in the middle\n", "", "showPlace(first) does not hold if (first && place.box) centre("},
+		"refuses a button that leaves the gate at the edge": {"  if (box) centre(box, FOCUS_ROOM);", "", "goToPlace() does not hold if (box) centre("},
+		"refuses a centre that zooms":                       {"  area.scrollLeft += Math.round(x);", "  setScale(state.map, 1);\n  area.scrollLeft += Math.round(x);", "centre(el, room) does more than scroll: setScale("},
+		"refuses a band that says paths":                    {"var decides = YggWatch.decision(state.run.view);", "var decides = { lead: 'It decides on', items: gate.decides, more: gate.more };", "showWaits(top) does not hold YggWatch.decision"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(js, c.from) {
+				t.Fatalf("page.js does not hold %q", c.from)
+			}
+			got := append(clearFaults(strings.Replace(js, c.from, c.to, 1)), decisionFaults(strings.Replace(js, c.from, c.to, 1))...)
+			if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, c.want) }) {
+				t.Errorf("want a fault that holds %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
 // The run's state leads where the page says it (DESIGN.md, The tab and The One Lever Rule): what the page source holds
 // and no test of Node can drive, with a breaking edit each case refuses. testdata/watch/tab.js holds the words
 // themselves (TestWatchTellsTheState).

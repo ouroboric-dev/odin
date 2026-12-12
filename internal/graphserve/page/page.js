@@ -1591,7 +1591,9 @@ function drawMap(view, pack) {
 // once, as nothing on the page glides. The cues are written again whenever what is seen can change: the map scrolls (a
 // drag, the wheel, a box brought into view), its scale changes (setScale), a map is drawn or forgotten (drawMap,
 // stopMap), or its area changes its size (a ResizeObserver on #map: a panel, the legend, the window, a top line that
-// wraps). A fitted map is whole in its area, and has no cue.
+// wraps). A fitted map is whole in its area, and has no cue. A cue lies over the map, and what it lies over is not
+// seen: a shown cue counts too the boxes under it (YggPick.under), and a box brought into view stops clear of it
+// (bring).
 
 // edgeBoxes gives the boxes of the map that are counted, each { x, y, w, h } in the pixels of the screen.
 function edgeBoxes(map) {
@@ -1601,17 +1603,28 @@ function edgeBoxes(map) {
   });
 }
 
-// showEdges writes the cue of each edge: its words and its name, and hidden while no box lies past it. With no map
-// every cue is hidden.
+// showEdges writes the cue of each edge: its words and its name, and hidden while no box lies past it. A cue that
+// shows counts too the boxes it lies over. With no map every cue is hidden.
 function showEdges() {
   var map = state.map, past = map ? YggPick.beyond(edgeBoxes(map), mapView()) : null;
   document.querySelectorAll('.edge').forEach(function (cue) {
-    var words = YggPick.edgeWords(cue.dataset.side, past ? past[cue.dataset.side] : 0);
+    var n = past ? past[cue.dataset.side] : 0;
+    if (n > 0) {
+      cue.hidden = false; // shown, to measure where it lies
+      n += YggPick.under(edgeBoxes(map), rectOf(cue), cue.dataset.side, mapView());
+    }
+    var words = YggPick.edgeWords(cue.dataset.side, n);
     cue.hidden = words.text === '';
     writeOnce(cue.querySelector('.edge-words'), words.text); // beside the arrow page.html draws, which points past the edge
     if (words.name) cue.setAttribute('aria-label', words.name);
     else cue.removeAttribute('aria-label');
   });
+}
+
+// rectOf gives where an element lies on the screen: { left, top, right, bottom }.
+function rectOf(el) {
+  var r = el.getBoundingClientRect();
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
 }
 
 // EDGE_ARROWS are the arrows of the cues, one for each side, in a square of 12, as the map's glyphs are drawn: each
@@ -1748,16 +1761,50 @@ function seen(el) {
 }
 
 // bring scrolls the map just far enough to show all of a box in the part of its area that is seen, with room around
-// the box for its outline: clear of the open legend. Of a box larger than that part it shows the top left. Nothing
-// glides: the map moves at once.
+// the box for its outline: clear of the open legend, and clear of the cues at the edges, which lie over the map (The
+// map: the edges). Of a box larger than that part it shows the top left. Nothing glides: the map moves at once.
 function bring(el, room) {
+  showEdges(); // the cues as they stand now, which the box is to stop clear of
   var a = el.getBoundingClientRect(), v = mapView(), area = byId('map');
   var left = a.left - room - v.left, right = a.right + room - v.right;
   var top = a.top - room - v.top, bottom = a.bottom + room - v.bottom;
-  if (left < 0) area.scrollLeft += left;
-  else if (right > 0) area.scrollLeft += Math.min(right, left);
-  if (top < 0) area.scrollTop += top;
-  else if (bottom > 0) area.scrollTop += Math.min(bottom, top);
+  var x = left < 0 ? left : right > 0 ? Math.min(right, left) : 0;
+  var y = top < 0 ? top : bottom > 0 ? Math.min(bottom, top) : 0;
+  var clear = clearOfCues(a, x, y, room, v);
+  area.scrollLeft += clear.x;
+  area.scrollTop += clear.y;
+}
+
+// clearOfCues gives how far to scroll the map, { x, y }, for a box at a on the screen to stop clear of each cue that
+// shows, from a scroll of x and y that shows it in v, the part of the area that is seen: a box that would land under
+// a cue moves on past it, away from the cue's edge, by the room of its outline more. A box that would then leave v at
+// the other side stays where it is: of a box too large for the room the cue leaves, the top left shows, as bring
+// says. A scroll the map has no room for stops at the map's end, where that edge has no cue.
+function clearOfCues(a, x, y, room, v) {
+  document.querySelectorAll('.edge').forEach(function (cue) {
+    if (cue.hidden) return;
+    var c = rectOf(cue), l = a.left - x - room, r = a.right - x + room, t = a.top - y - room, b = a.bottom - y + room;
+    if (!(l < c.right && c.left < r && t < c.bottom && c.top < b)) return;
+    var side = cue.dataset.side;
+    if (side === 'right' && r - l <= c.left - v.left) x += r - c.left;
+    if (side === 'left' && r - l <= v.right - c.right) x -= c.right - l;
+    if (side === 'down' && b - t <= c.top - v.top) y += b - c.top;
+    if (side === 'up' && b - t <= v.bottom - c.bottom) y -= c.bottom - t;
+  });
+  return { x: x, y: y };
+}
+
+// centre scrolls the map to put a box in the middle of the part of its area that is seen, as far as the map goes,
+// and then clear of the cues (bring). Of a box larger than that part it shows the top left. It is how the map goes to
+// the run's place (The map: the run's place): a box in the middle is found at a look, and its neighbours show with it.
+function centre(el, room) {
+  var a = el.getBoundingClientRect(), v = mapView(), area = byId('map');
+  var x = (a.left + a.right - v.left - v.right) / 2, y = (a.top + a.bottom - v.top - v.bottom) / 2;
+  if (a.width + 2 * room > v.right - v.left) x = a.left - room - v.left;
+  if (a.height + 2 * room > v.bottom - v.top) y = a.top - room - v.top;
+  area.scrollLeft += Math.round(x);
+  area.scrollTop += Math.round(y);
+  bring(el, room);
 }
 
 // reveal scrolls the graph file, when the side panel is open on it, to the first line of what is picked, and the map
@@ -2455,12 +2502,13 @@ async function loadRunMap(run) {
 // the ids of that node, the most exact first; placeOf gives the first the map's index knows, as the key of what it
 // picks, and the box that shows it: its own box, or while it is inside a closed stage or frame, the box of that fold
 // (YggPick.foldOf). The map is never fitted, zoomed or opened for it: Fit stays as the person set it, and the folds as
-// they are (The Overview First Rule). It only moves, at once and as little as it must (bring), in two cases: when the
-// run's map is drawn first, so that a run that waits off screen is not missed; and when the run moves on to another
-// place while the place it left was in view, as a person who watched it would follow it. A person who moved the map
-// away from the place keeps it where they put it. #go-place, in the map's row while the run has a place, goes back
-// there: it picks the node as a button of the fields does (pickFrom), which opens its fold, outlines its box, gives it
-// the focus and brings it into view.
+// they are (The Overview First Rule). It only moves, at once, in two cases: when the run's map is drawn first, so that
+// a run that waits off screen is not missed, it puts the place in the middle of what is seen (centre); and when the
+// run moves on to another place while the place it left was in view, as a person who watched it would follow it, it
+// moves as little as it must (bring). Either way the box stops clear of the cues at the edges. A person who moved the
+// map away from the place keeps it where they put it. #go-place, in the map's row while the run has a place, goes back
+// there: it picks the node as a button of the fields does (pickFrom), which opens its fold, outlines its box and gives
+// it the focus, and puts the box in the middle of what is seen.
 
 // placeOf gives where the open run is on the map on screen, { id, box }, or null: with no map of the run, or no place.
 // box is null when the map has no box for it, which the index knows.
@@ -2499,12 +2547,16 @@ function showPlace(first) {
   var follow = first || (left !== null && seen(left));
   run.place = place.id;
   if (follow && place.box) bring(place.box, FOCUS_ROOM);
+  if (first && place.box) centre(place.box, FOCUS_ROOM); // a run's map opens with its place in the middle
 }
 
-// goToPlace is the button #go-place: it picks the node the run is at, as a button of the fields picks one.
+// goToPlace is the button #go-place: it picks the node the run is at, as a button of the fields picks one, and puts
+// its box in the middle of what is seen.
 function goToPlace() {
   var place = placeOf();
   if (place) pickFrom(place.id);
+  var box = place && state.map && state.map.boxes.get(state.picked);
+  if (box) centre(box, FOCUS_ROOM);
 }
 
 // layoutOf gives the layout of a view with nothing closed, or null for a view the layout trips on.
@@ -2627,7 +2679,8 @@ function showWaits(top) {
   byId('run-waits').hidden = !top.waits;
   writeOnce(byId('waits-words'), top.waits);
   writeBand(byId('waits-why'), gate.why ? 'Why: ' + gate.why + '.' : '');
-  writeBand(byId('waits-decides'), gate.decides.length > 0 ? 'It decides on: ' + gate.decides.join('; ') + (gate.more > 0 ? '; and ' + gate.more + ' more' : '') + '.' : '');
+  var decides = YggWatch.decision(state.run.view); // what the person decides on: the file's verdict, else what ran
+  writeBand(byId('waits-decides'), decides.items.length > 0 ? decides.lead + ': ' + decides.items.join('; ') + (decides.more > 0 ? '; and ' + decides.more + ' more' : '') + '.' : '');
   writeOnce(byId('answer-approve'), top.answers[0] || '');
   writeOnce(byId('approve-does'), top.answers.length > 0 ? 'lets the run go on.' : '');
   writeOnce(byId('answer-reject'), top.answers[1] || '');
