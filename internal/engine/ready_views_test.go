@@ -90,23 +90,27 @@ func TestTheReadinessCheckOfViews(t *testing.T) {
 	}
 	ui := stateUI()
 	for _, c := range []struct {
-		name string
-		fs   []schema.Feature
-		ui   *schema.UI
-		want string // "" for a plan with no problem
+		name  string
+		fs    []schema.Feature
+		ui    *schema.UI
+		want  string // "" for a plan with no problem
+		bound string // the run's binding contract, "" for none
 	}{
-		{"a whole plan", []schema.Feature{task("repos/web", viewContract(true), homeView, viewerView, expiredView)}, &ui, ""},
-		{"no views, no design", []schema.Feature{task("repos/api", "")}, nil, ""},
-		{"an unknown screen", []schema.Feature{task("repos/web", "", homeView, viewerView, schema.View{Screen: "cart"})}, &ui, "the view cart is not in the UI design"},
-		{"an unknown state", []schema.Feature{task("repos/web", viewContract(true), homeView, viewerView, schema.View{Screen: "viewer", State: "gone", Answer: expiredView.Answer})}, &ui, "the state gone of the screen viewer is not in the UI design"},
-		{"a state in no task", []schema.Feature{task("repos/web", "", homeView, viewerView)}, &ui, "the state expired of the screen viewer is in no task"},
-		{"a state's answer with no example", []schema.Feature{task("repos/web", viewContract(false), homeView, viewerView, expiredView)}, &ui, "GET /api/photos/1 410 has no example in the contract"},
-		{"a state's answer with no contract", []schema.Feature{task("repos/web", "", homeView, viewerView, expiredView)}, &ui, "GET /api/photos/1 410 has no example in the contract"},
-		{"a view on a leaf with no user interface", []schema.Feature{task("repos/api", "", homeView), task("repos/web", "", viewerView, expiredView)}, &ui, "a leaf with no user interface"},
-		{"a view with a state and no answer", []schema.Feature{task("repos/web", viewContract(true), homeView, viewerView, schema.View{Screen: "viewer", State: "expired"})}, &ui, "names no answer"},
+		{"a whole plan", []schema.Feature{task("repos/web", viewContract(true), homeView, viewerView, expiredView)}, &ui, "", ""},
+		{"no views, no design", []schema.Feature{task("repos/api", "")}, nil, "", ""},
+		{"an unknown screen", []schema.Feature{task("repos/web", "", homeView, viewerView, schema.View{Screen: "cart"})}, &ui, "the view cart is not in the UI design", ""},
+		{"an unknown state", []schema.Feature{task("repos/web", viewContract(true), homeView, viewerView, schema.View{Screen: "viewer", State: "gone", Answer: expiredView.Answer})}, &ui, "the state gone of the screen viewer is not in the UI design", ""},
+		{"a state in no task", []schema.Feature{task("repos/web", "", homeView, viewerView)}, &ui, "the state expired of the screen viewer is in no task", ""},
+		{"a state's answer with no example", []schema.Feature{task("repos/web", viewContract(false), homeView, viewerView, expiredView)}, &ui, "GET /api/photos/1 410 has no example in the contract", ""},
+		{"a state's answer with no contract", []schema.Feature{task("repos/web", "", homeView, viewerView, expiredView)}, &ui, "GET /api/photos/1 410 has no example in the contract", ""},
+		{"a view on a leaf with no user interface", []schema.Feature{task("repos/api", "", homeView), task("repos/web", "", viewerView, expiredView)}, &ui, "a leaf with no user interface", ""},
+		{"a view with a state and no answer", []schema.Feature{task("repos/web", viewContract(true), homeView, viewerView, schema.View{Screen: "viewer", State: "expired"})}, &ui, "names no answer", ""},
+		// In a run with a binding contract (CS-T04), no task carries contract text: the example is the binding contract's.
+		{"a state's answer with an example in the binding contract", []schema.Feature{task("repos/web", "", homeView, viewerView, expiredView)}, &ui, "", viewContract(true)},
+		{"a state's answer with no example in the binding contract", []schema.Feature{task("repos/web", viewContract(true), homeView, viewerView, expiredView)}, &ui, "GET /api/photos/1 410 has no example in the binding contract", viewContract(false)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := viewProblems(c.fs, c.ui, web)
+			got := viewProblems(c.fs, c.ui, web, c.bound)
 			var text []string
 			for _, p := range got {
 				text = append(text, p.Task+": "+p.Text)
@@ -138,10 +142,10 @@ func TestThePlanReadsOnlyFailureStates(t *testing.T) {
 		return schema.FeaturesFromPlan(schema.Plan{Tasks: []schema.PlanTask{viewTask("p-T001", "repos/web", viewContract(true), views...)}})
 	}
 	// The readiness check: the plan is whole without the state of the design only, and a task may not list it.
-	if got := viewProblems(feature(homeView, viewerView, expiredView), &ui, web); len(got) != 0 {
+	if got := viewProblems(feature(homeView, viewerView, expiredView), &ui, web, ""); len(got) != 0 {
 		t.Errorf("problems of a plan that lists the screens and the failure state = %+v, want none", got)
 	}
-	got := viewProblems(feature(homeView, viewerView, expiredView, noneView), &ui, web)
+	got := viewProblems(feature(homeView, viewerView, expiredView, noneView), &ui, web, "")
 	if len(got) != 1 || !strings.Contains(got[0].Text, "the state none of the screen home is a state of the design only (empty)") {
 		t.Errorf("problems of a task that lists a state of the design only = %+v, want one that says so", got)
 	}
