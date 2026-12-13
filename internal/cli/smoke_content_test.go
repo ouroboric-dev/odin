@@ -495,7 +495,7 @@ func checkSmokeContentAnswers(t *testing.T, sc scripted.Script, sessions map[str
 	for _, key := range slices.Sorted(maps.Keys(sc.Steps)) {
 		c, ok := sessions[key]
 		if !ok {
-			t.Errorf("script.yaml answers for %s, which is no session of the software graph for this script", key)
+			t.Errorf("script.yaml answers for %s, which is no session of the graph for this script", key)
 			continue
 		}
 		for i, st := range sc.Steps[key] {
