@@ -730,11 +730,45 @@ func TestTheContentSmokeNoAPIPrefixVariantDiffersOnlyInTheWebTask(t *testing.T) 
 		if a.Write != nil && a.Write.Path == "src/screens/home/hook.ts" {
 			hook = a.Write.Content
 		}
-		if a.Run != nil && slices.ContainsFunc(a.Run.Argv, func(s string) bool { return strings.Contains(s, "e2e/") }) {
-			t.Errorf("the variant's first web attempt touches the end-to-end tests (%v): their version line would fail before the scenarios", a.Run.Argv)
-		}
+	}
+	if touched := e2eTouches(steps[0].Actions); len(touched) > 0 {
+		t.Errorf("the variant's first web attempt touches the end-to-end tests (%v): their version line would fail before the scenarios", touched)
 	}
 	if !strings.Contains(hook, `"/version"`) || strings.Contains(hook, "/api/version") {
 		t.Errorf("the variant's first web attempt does not read the version from /version alone:\n%s", hook)
+	}
+}
+
+// e2eTouches names the actions that touch the leaf's end-to-end tests under e2e/: a write or a removal there, or a
+// command that names the folder.
+func e2eTouches(actions []scripted.Action) []string {
+	var touched []string
+	for _, a := range actions {
+		switch {
+		case a.Write != nil && strings.HasPrefix(a.Write.Path, "e2e/"):
+			touched = append(touched, "write "+a.Write.Path)
+		case strings.HasPrefix(a.Remove, "e2e/"):
+			touched = append(touched, "remove "+a.Remove)
+		case a.Run != nil && slices.ContainsFunc(a.Run.Argv, func(s string) bool { return strings.Contains(s, "e2e/") }):
+			touched = append(touched, "run "+strings.Join(a.Run.Argv, " "))
+		}
+	}
+	return touched
+}
+
+// The drift test's guard sees every way an attempt can touch e2e/: a write, a removal, and a command.
+func TestE2ETouchesSeesEveryAction(t *testing.T) {
+	t.Parallel()
+	actions := []scripted.Action{
+		{Write: &scripted.Write{Path: "src/screens/home/hook.ts"}},
+		{Write: &scripted.Write{Path: "e2e/version.spec.ts"}},
+		{Remove: "e2e/smoke.spec.ts"},
+		{Remove: "src/old.ts"},
+		{Run: &scripted.Run{Argv: []string{"npx", "playwright", "test", "e2e/smoke.spec.ts"}}},
+		{Run: &scripted.Run{Argv: []string{"npm", "test"}}},
+	}
+	want := []string{"write e2e/version.spec.ts", "remove e2e/smoke.spec.ts", "run npx playwright test e2e/smoke.spec.ts"}
+	if got := e2eTouches(actions); !reflect.DeepEqual(got, want) {
+		t.Errorf("e2eTouches = %q, want %q", got, want)
 	}
 }
