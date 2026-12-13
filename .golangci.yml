@@ -1,0 +1,404 @@
+# The realm's lint config, loosened for code written before the realm existed.
+# From `version: "2"` to `generated: disable`, this is a byte copy of nidavellir-go's
+# devcontainer/checks/config/golangci.yml (main d5fd9c6, nidavellir-go 0.1.0). The rest turns off what failed on
+# odin when the realm came (CG-T07): golangci-lint 2.14.0 found 2659 findings on the realm's config alone
+# (with --uniq-by-line=false). Each exclusion is debt to remove (backlog B-407): fix its findings, then take it out.
+# A task must not add exclusions: the realm's static rung refuses a change to this file.
+version: "2"
+run:
+  # exclusion paths are relative to the folder the linter runs in, not the folder of this file
+  relative-path-mode: wd
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+  exclusions:
+    # A "Code generated" header proves nothing, the agent can write one: no file is skipped for it.
+    generated: disable
+    # A rule that no longer matches a finding is reported, so the debt list stays true.
+    warn-unused: true
+    rules:
+      # errcheck in tests, an error return value not checked: 436 findings in 115 test files.
+      # One rule for every test file.
+      - linters: [errcheck]
+        path: '_test[.]go$'
+      # errcheck in production code, by callee: 310 findings in 71 files:
+      # the prints, the closes, the removes and the writes.
+      - linters: [errcheck]
+        text: 'Error return value of `(fmt\.Fprint(f|ln)?|[A-Za-z.]*\.Close|os\.Remove(All)?|[A-Za-z.]*\.Write(Byte)?)`'
+      # errcheck in production code, the deferred dropInputs (no callee in the text): 1 finding.
+      - linters: [errcheck]
+        path: "^internal/engine/engine[.]go$"
+        source: '^\s*defer dropInputs\('
+      # errcheck in production code, dropInputs and dropReviewerInputs: 3 findings.
+      - linters: [errcheck]
+        path: "^internal/engine/loop[.]go$"
+        source: '^\s*(defer )?drop(Reviewer)?Inputs\('
+      # errcheck in production code, the kill and wait of a host run: 2 findings.
+      - linters: [errcheck]
+        path: "^internal/engine/hostrun[.]go$"
+        text: '`(syscall\.Kill|cmd\.Wait)`'
+      # errcheck in production code, the unlock: 1 finding.
+      - linters: [errcheck]
+        path: "^internal/lock/lock[.]go$"
+        text: '`syscall\.Flock`'
+      # errcheck in production code, the log and save of a failing run: 2 findings.
+      - linters: [errcheck]
+        path: "^internal/run/run[.]go$"
+        text: '`r\.(Log|Save)`'
+      # errcheck in production code, a JSON answer: 1 finding.
+      - linters: [errcheck]
+        path: "^internal/graphserve/server[.]go$"
+        text: '`\(\*encoding/json\.Encoder\)\.Encode`'
+      # errcheck in production code, a JSON answer: 1 finding.
+      - linters: [errcheck]
+        path: "^internal/gate/uireview/server[.]go$"
+        text: '`\(\*encoding/json\.Encoder\)\.Encode`'
+      # errorlint in production code, an error compared or asserted, not with errors.Is or As: 13 findings in 12 files.
+      - linters: [errorlint]
+        text: '^(non-wrapping format verb for fmt\.Errorf|type assertion on error will fail on wrapped errors)'
+        path: "^(\
+          internal/cli/models|\
+          internal/design/icons|\
+          internal/engine/captures|\
+          internal/engine/init|\
+          internal/engine/renders|\
+          internal/fixture/capture|\
+          internal/merge/merge|\
+          internal/routing/bench|\
+          internal/routing/impact|\
+          internal/run/process|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/services/services\
+          )[.]go$"
+      # errorlint in tests: 1 finding in 1 file.
+      - linters: [errorlint]
+        path: "^internal/deps/bump_go_test[.]go$"
+      # gosec G101, a string that looks like a credential: 3 findings in 3 files.
+      - linters: [gosec]
+        text: '^G101\b'
+        path: "^(\
+          internal/engine/publish_test|\
+          internal/engine/sandbox_test|\
+          internal/graphserve/server_test\
+          )[.]go$"
+      # gosec G104 in production code, an error not handled: 98 findings in 34 files.
+      - linters: [gosec]
+        text: '^G104\b'
+        path: "^(\
+          internal/bridge/conn|\
+          internal/cli/deps|\
+          internal/cli/doctor|\
+          internal/cli/models|\
+          internal/deps/snapshot|\
+          internal/engine/hostrun|\
+          internal/engine/loop|\
+          internal/engine/output|\
+          internal/engine/prompt|\
+          internal/engine/scratch|\
+          internal/engine/uigate|\
+          internal/fixture/capture|\
+          internal/fixture/generate|\
+          internal/gate/uireview/server|\
+          internal/graphmap/graphmap|\
+          internal/graphserve/prompt|\
+          internal/graphserve/server|\
+          internal/leaf/leaf|\
+          internal/lock/lock|\
+          internal/metrics/record|\
+          internal/models/models|\
+          internal/routing/contract|\
+          internal/routing/impact|\
+          internal/run/grade|\
+          internal/run/ledgerline|\
+          internal/run/process|\
+          internal/run/release|\
+          internal/run/run|\
+          internal/run/state|\
+          internal/runview/list|\
+          internal/runview/read|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/sandboxfake/fake|\
+          internal/score/score\
+          )[.]go$"
+      # gosec G107, an HTTP request to a URL in a variable: 2 findings in 2 files.
+      - linters: [gosec]
+        text: '^G107\b'
+        path: "^(\
+          internal/cli/graph_test|\
+          internal/gate/uireview/server_test\
+          )[.]go$"
+      # gosec G115, an integer conversion that may overflow: 6 findings in 5 files.
+      - linters: [gosec]
+        text: '^G115\b'
+        path: "^(\
+          internal/engine/ledgergaps_test|\
+          internal/engine/scenarios_test|\
+          internal/engine/unavailable_test|\
+          internal/graphmap/lines_test|\
+          internal/metrics/loops_test\
+          )[.]go$"
+      # gosec G116, bidirectional control characters (hostile test input on purpose): 3 findings in 3 files.
+      - linters: [gosec]
+        text: '^G116\b'
+        path: "^(\
+          internal/metrics/now_test|\
+          internal/report/report_test|\
+          internal/runview/view_test\
+          )[.]go$"
+      # gosec G122 in production code, a file operation on a racy path in a WalkDir callback: 9 findings in 7 files.
+      - linters: [gosec]
+        text: '^G122\b'
+        path: "^(\
+          internal/engine/init|\
+          internal/fixture/capture|\
+          internal/fixture/digest|\
+          internal/fixture/states|\
+          internal/fixture/template|\
+          internal/realm/realm|\
+          internal/run/release\
+          )[.]go$"
+      # gosec G203, HTML the template does not escape: 3 findings in 2 files.
+      - linters: [gosec]
+        text: '^G203\b'
+        path: "^(\
+          internal/gate/uireview/page|\
+          internal/graphserve/serpentart/preview\
+          )[.]go$"
+      # gosec G204 in production code, a subprocess started with variable arguments: 9 findings in 8 files.
+      - linters: [gosec]
+        text: '^G204\b'
+        path: "^(\
+          internal/cli/deps|\
+          internal/cli/models|\
+          internal/engine/hostrun|\
+          internal/fixture/generate|\
+          internal/git/git|\
+          internal/routing/contract|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/sandboxfake/fake\
+          )[.]go$"
+      # gosec G301 in production code, a folder made with permissions above 0750: 54 findings in 33 files.
+      - linters: [gosec]
+        text: '^G301\b'
+        path: "^(\
+          internal/cli/bridge|\
+          internal/cli/deps|\
+          internal/cli/report|\
+          internal/deps/snapshot|\
+          internal/design/design|\
+          internal/engine/captures|\
+          internal/engine/contractdispute|\
+          internal/engine/escalation|\
+          internal/engine/gates|\
+          internal/engine/grade|\
+          internal/engine/init|\
+          internal/engine/output|\
+          internal/engine/prompt|\
+          internal/engine/publish|\
+          internal/engine/renders|\
+          internal/engine/scratch|\
+          internal/engine/stages|\
+          internal/engine/taskretry|\
+          internal/fixture/capture|\
+          internal/fixture/generate|\
+          internal/git/git|\
+          internal/lock/lock|\
+          internal/models/models|\
+          internal/remote/local|\
+          internal/routing/impact|\
+          internal/run/process|\
+          internal/run/release|\
+          internal/run/run|\
+          internal/run/sandbox|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/snapshot/snapshot|\
+          internal/task/tasktest/tasktest|\
+          internal/tree/treetest/treetest\
+          )[.]go$"
+      # gosec G302, a file opened with permissions above 0600: 20 findings in 17 files.
+      - linters: [gosec]
+        text: '^G302\b'
+        path: "^(\
+          internal/deps/snapshot_test|\
+          internal/engine/change_test|\
+          internal/engine/contractdispute_test|\
+          internal/engine/init|\
+          internal/engine/init_product_test|\
+          internal/engine/prompt|\
+          internal/engine/publish|\
+          internal/engine/scratch|\
+          internal/fixture/capture|\
+          internal/git/git|\
+          internal/ledger/ledger|\
+          internal/ledger/ledger_test|\
+          internal/lock/lock|\
+          internal/metrics/helpers_test|\
+          internal/models/models|\
+          internal/realm/realm_test|\
+          internal/run/spend_test\
+          )[.]go$"
+      # gosec G304 in production code, a file read from a path in a variable: 83 findings in 52 files.
+      - linters: [gosec]
+        text: '^G304\b'
+        path: "^(\
+          internal/budget/journal|\
+          internal/cli/graph|\
+          internal/cli/review|\
+          internal/deps/manifest|\
+          internal/deps/snapshot|\
+          internal/deps/unfinished|\
+          internal/engine/captures|\
+          internal/engine/decisions|\
+          internal/engine/init|\
+          internal/engine/output|\
+          internal/engine/prompt|\
+          internal/engine/publish|\
+          internal/engine/returns|\
+          internal/engine/scenarios|\
+          internal/engine/scratch|\
+          internal/engine/taskretry|\
+          internal/engine/uigate|\
+          internal/fixture/capture|\
+          internal/fixture/digest|\
+          internal/fixture/states|\
+          internal/fixture/template|\
+          internal/git/git|\
+          internal/graphserve/serpentart/main|\
+          internal/leaf/leaf|\
+          internal/ledger/ledger|\
+          internal/lock/lock|\
+          internal/metrics/collect|\
+          internal/metrics/grade|\
+          internal/metrics/harness|\
+          internal/metrics/judgements|\
+          internal/metrics/now|\
+          internal/metrics/record|\
+          internal/metrics/setup|\
+          internal/pointer/pointer|\
+          internal/realm/realm|\
+          internal/routing/bench|\
+          internal/routing/block|\
+          internal/routing/impact|\
+          internal/routing/wiring|\
+          internal/run/fingerprint|\
+          internal/run/ledgerline|\
+          internal/run/process|\
+          internal/run/promptinputs|\
+          internal/run/realmrules|\
+          internal/run/release|\
+          internal/run/run|\
+          internal/run/state|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/sandboxfake/fake|\
+          internal/task/task|\
+          internal/tracker/projects|\
+          internal/umbrellatest/umbrellatest\
+          )[.]go$"
+      # gosec G306 in production code, a file written with permissions above 0600: 25 findings in 17 files.
+      - linters: [gosec]
+        text: '^G306\b'
+        path: "^(\
+          internal/cli/bridge|\
+          internal/cli/report|\
+          internal/design/design|\
+          internal/engine/captures|\
+          internal/engine/contractdispute|\
+          internal/engine/escalation|\
+          internal/engine/gates|\
+          internal/engine/init|\
+          internal/engine/publish|\
+          internal/engine/renders|\
+          internal/graphserve/serpentart/main|\
+          internal/remote/local|\
+          internal/routing/block|\
+          internal/run/process|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/task/tasktest/tasktest|\
+          internal/tree/treetest/treetest\
+          )[.]go$"
+      # gosec G401, a weak hash (sha1): 1 finding in 1 file.
+      - linters: [gosec]
+        text: '^G401\b'
+        path: "^internal/run/sandbox_test[.]go$"
+      # gosec G505, the crypto/sha1 import: 1 finding in 1 file.
+      - linters: [gosec]
+        text: '^G505\b'
+        path: "^internal/run/sandbox_test[.]go$"
+      # gosec G702, a command from a tainted value: 2 findings in 2 files.
+      - linters: [gosec]
+        text: '^G702\b'
+        path: "^(\
+          internal/cli/e2e_test|\
+          internal/uimeasure/browser_test\
+          )[.]go$"
+      # gosec G703 in production code, a path from a tainted value: 14 findings in 7 files.
+      - linters: [gosec]
+        text: '^G703\b'
+        path: "^(\
+          internal/cli/doctor|\
+          internal/engine/contractdispute|\
+          internal/engine/init|\
+          internal/engine/taskretry|\
+          internal/routing/block|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/task/task\
+          )[.]go$"
+      # gosec G705, a write of a tainted value to a response (XSS): 1 finding in 1 file.
+      - linters: [gosec]
+        text: '^G705\b'
+        path: "^internal/graphserve/server[.]go$"
+      # staticcheck QF1001, a negation De Morgan's law could simplify: 13 findings in 10 files.
+      - linters: [staticcheck]
+        text: '^QF1001\b'
+        path: "^(\
+          internal/engine/gates|\
+          internal/engine/prompt_test|\
+          internal/engine/sidebyside_test|\
+          internal/engine/symlinks_test|\
+          internal/graphserve/page_test|\
+          internal/graphserve/serpentart/path|\
+          internal/ledger/ledger|\
+          internal/run/prepare|\
+          internal/runview/runs|\
+          internal/views/views_test\
+          )[.]go$"
+      # staticcheck QF1002, a switch that could be tagged: 1 finding in 1 file.
+      - linters: [staticcheck]
+        text: '^QF1002\b'
+        path: "^internal/cli/graph_test[.]go$"
+      # staticcheck QF1008, an embedded field named in a selector: 2 findings in 1 file.
+      - linters: [staticcheck]
+        text: '^QF1008\b'
+        path: "^internal/engine/scenarios_test[.]go$"
+      # staticcheck SA1019, a deprecated API (go/parser.ParseDir): 1 finding in 1 file.
+      - linters: [staticcheck]
+        text: '^SA1019\b'
+        path: "^internal/testguard/parallel_test[.]go$"
+      # staticcheck SA2002, t.Fatal called from a goroutine: 12 findings in 1 file.
+      - linters: [staticcheck]
+        text: '^SA2002\b'
+        path: "^internal/bridge/conn_test[.]go$"
+      # staticcheck ST1005, an error string that ends with punctuation: 1 finding in 1 file.
+      - linters: [staticcheck]
+        text: '^ST1005\b'
+        path: "^internal/fixture/capture[.]go$"
+      # staticcheck ST1018, Unicode format characters in a string (hostile input, on purpose): 6 findings in 3 files.
+      - linters: [staticcheck]
+        text: '^ST1018\b'
+        path: "^(\
+          internal/metrics/now_test|\
+          internal/report/report_test|\
+          internal/runview/view_test\
+          )[.]go$"
+      # unused, code nothing calls: 1 finding in 1 file.
+      - linters: [unused]
+        path: "^internal/report/report[.]go$"
+      # gosec G104, G122, G204, G301, G304, G306, G703 in tests: 1517 findings
+      # (G104 373, G122 15, G204 28, G301 159, G304 355, G306 456, G703 131).
+      # One rule for every test file.
+      - linters: [gosec]
+        path: '_test[.]go$'
+        text: '^(G104|G122|G204|G301|G304|G306|G703)\b'

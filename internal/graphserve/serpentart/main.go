@@ -1,5 +1,5 @@
 // Command serpentart turns the serpent's drawings into the path data the graph editor draws them from (DESIGN.md,
-// The Serpent Rule). docs/serpent/README.md says how to draw them and how to use it. From anywhere in the repository:
+// The Serpent Rule). docs/serpent/serpent.md says how to draw them and how to use it. From anywhere in the repository:
 //
 //	go run ./internal/graphserve/serpentart
 //
@@ -78,7 +78,7 @@ func main() {
 		fmt.Println()
 	}
 	if failed {
-		fmt.Println("Mend the drawing that has a ✗, save it, and run this again. docs/serpent/README.md says how.")
+		fmt.Println("Mend the drawing that has a ✗, save it, and run this again. docs/serpent/serpent.md says how.")
 		os.Exit(1)
 	}
 	if yours["open"] == yours["closed"] {
