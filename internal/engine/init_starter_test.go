@@ -221,3 +221,108 @@ func TestInitRendersNoStarterFilesWithoutTheRuntimeRealmsTemplates(t *testing.T)
 		}
 	}
 }
+
+// starterCase is a run over the starter realms, as change leaves them (in starterRealms' order), on a project with
+// the leaves (by path, the realm they pin) and their files.
+func starterCase(t *testing.T, change func(rs []realmFiles), leaves map[string]string, leafFiles map[string]map[string]string) *run.Run {
+	t.Helper()
+	realms := starterRealms(t)
+	if change != nil {
+		change(realms)
+	}
+	dir, _ := designFixture(t)
+	r := startRealms(t, realmsSetup{nodes: initNode, script: "steps: {}\n", realms: realms, design: dir, leaves: leaves, leafFiles: leafFiles})
+	writeLeaves(t, r, exampleStudioLeaves)
+	return r
+}
+
+// checkOut initialises the submodule of the leaf at p in the project, as an operator's checkout has it.
+func checkOut(t *testing.T, project, p string) {
+	t.Helper()
+	git1(t, project, "submodule", "update", "--init", "-q", "--", p)
+}
+
+// The render of the starter files needs each leaf's realm pin, make commands, Containerfile and dev container. When
+// the runtime realm ships starter files, init checks them before it creates any leaf, and creates none when one
+// lacks.
+func TestInitChecksTheLeafRealmsForTheStarterFilesBeforeItCreatesALeaf(t *testing.T) {
+	t.Parallel()
+	const makeBlock = "  make:\n    lint: 'test -z \"$(gofmt -l .)\" && go vet ./...'\n    test: go test -race ./...\n"
+	api := func(change func(files map[string]string)) func(rs []realmFiles) {
+		return func(rs []realmFiles) { change(rs[2].files) } // helheim-go
+	}
+	for _, c := range []struct {
+		name   string
+		change func(rs []realmFiles)
+		leaves map[string]string
+		setup  func(t *testing.T, project string)
+		want   []string
+	}{
+		{name: "no leaf.make", change: api(func(files map[string]string) {
+			if !strings.Contains(files["pack.yaml"], makeBlock) {
+				t.Fatalf("the fixture pack has no make block to take out:\n%s", files["pack.yaml"])
+			}
+			files["pack.yaml"] = strings.Replace(files["pack.yaml"], makeBlock, "", 1)
+		}), want: []string{"repos/api: the realm helheim-go 0.1.0 names no make commands (leaf.make", "move the leaf to a version of helheim-go that ships it"}},
+		{name: "no Containerfile", change: api(func(files map[string]string) { delete(files, "templates/api/Containerfile") }),
+			want: []string{"repos/api: the leaf template of the realm helheim-go 0.1.0 has no Containerfile", "move the leaf to a version of helheim-go"}},
+		{name: "no dev container in the template", change: api(func(files map[string]string) { delete(files, "templates/api/.devcontainer/devcontainer.json") }),
+			want: []string{"repos/api: the leaf template of the realm helheim-go 0.1.0 has no dev container with an image", "move the leaf to a version of helheim-go"}},
+		// A leaf with no pin is the graph pack's, when the graph pack holds a leaf recipe.
+		{name: "a leaf with no realm pin", change: func(rs []realmFiles) { rs[0] = recipeRealm("software", "0.1.0", "tool.txt", "Tool.") },
+			leaves: map[string]string{"repos/tool": ""}, want: []string{"repos/tool: the leaf pins no realm"}},
+		{name: "a leaf the project has checked out, with no dev container", leaves: map[string]string{"repos/api": "helheim-go"},
+			setup: func(t *testing.T, project string) { checkOut(t, project, "repos/api") },
+			want:  []string{"repos/api: the leaf has no dev container (repos/api/.devcontainer/devcontainer.json)", "add one to the leaf"}},
+	} {
+		r := starterCase(t, c.change, c.leaves, nil)
+		if c.setup != nil {
+			c.setup(t, r.Project)
+		}
+		before := git1(t, r.Project, "rev-parse", "HEAD")
+		had, _ := schema.LoadUmbrella(r.Project)
+		out, err := Advance(context.Background(), r)
+		if err != nil || out.Status != run.StatusFailed || out.Err == nil {
+			t.Errorf("%s: Advance() = %+v, %v; want a failed run", c.name, out, err)
+			continue
+		}
+		for _, want := range append([]string{"the runtime realm niflheim-local ships starter files; every leaf realm must too, so nothing was created"}, c.want...) {
+			if !strings.Contains(out.Err.Error(), want) {
+				t.Errorf("%s: %q does not say %q", c.name, out.Err, want)
+			}
+		}
+		if after := git1(t, r.Project, "rev-parse", "HEAD"); after != before {
+			t.Errorf("%s: init committed before refusing: %s", c.name, git1(t, r.Project, "log", "--format=%s", before+"..HEAD"))
+		}
+		if u, _ := schema.LoadUmbrella(r.Project); len(u.Children) != len(had.Children) {
+			t.Errorf("%s: init created a leaf before refusing: %v", c.name, u.Paths())
+		}
+		for _, p := range []string{"repos/api", "repos/web"} {
+			if _, has := had.Children[p]; has {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(r.Project, p)); err == nil {
+				t.Errorf("%s: the folder %s was made", c.name, p)
+			}
+		}
+	}
+}
+
+// A leaf the project has, with its own dev container, passes the check, checked out or not, and the starter files
+// take it.
+func TestInitRendersTheStarterFilesOverALeafTheProjectHas(t *testing.T) {
+	t.Parallel()
+	for _, checkedOut := range []bool{false, true} {
+		r := starterCase(t, nil, map[string]string{"repos/api": "helheim-go"},
+			map[string]map[string]string{"repos/api": {".devcontainer/devcontainer.json": startertest.DevContainer("api", startertest.APIImage)}})
+		if checkedOut {
+			checkOut(t, r.Project, "repos/api")
+		}
+		if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
+			t.Fatalf("checked out %v: Advance() = %+v, %v", checkedOut, out, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(r.Project, "compose.yaml")); err != nil || string(b) != golden(t, "compose.yaml", filepath.Base(r.Project)) {
+			t.Errorf("checked out %v: compose.yaml = %q, %v; want the starter's render", checkedOut, b, err)
+		}
+	}
+}

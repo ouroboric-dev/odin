@@ -55,7 +55,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   them from its realm's template). It merges the template's `.gitignore` into the project's instead, adding each
   line it lacks (`.env`, `.data/`) in a commit per line. A project with no runtime realm, or whose runtime realm
   has no `templates/starter/`, gets none; a resumed `init` commits a file it wrote and did not commit, and adds no
-  commit otherwise. A file the project's `.gitignore` ignores is written and not committed.
+  commit otherwise. A file the project's `.gitignore` ignores is written and not committed. What the render needs
+  of the leaves is checked before any leaf is created, next to the needs: when the runtime realm ships starter
+  files, every leaf of the leaves file and of the umbrella must pin a realm whose recipe has `leaf.make` and whose
+  leaf template holds a `Containerfile`, and must have a dev container with an `image` (its realm template's for a
+  leaf init creates, its own for a leaf the project has checked out). Init refuses otherwise, naming each leaf, its
+  realm and what it lacks, and creates nothing. Only a leaf the project has and had not checked out is read after
+  the leaves exist; a refusal there fails the node, and a resume finishes once the cause is fixed.
 - Renders a product's starter files with `ygg starter [--replace] [--dry-run] [<umbrella>]` (change
   product-starter-files, package `internal/starter`). It needs no run: it reads `umbrella.yaml`, loads the realms
   it pins from `factory.yaml`'s `realms.dir` at the pinned versions (the runtime realm and each leaf's), and builds
