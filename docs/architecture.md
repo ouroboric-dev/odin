@@ -59,7 +59,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   port, its `PORT`. Odin sorts every list, and the project's name is the umbrella folder's. It renders the
   runtime realm's `templates/starter/` at the umbrella's root and copies each leaf realm's `Containerfile` and
   `.dockerignore` from its leaf template into the leaf. It writes only a missing file, or with `--replace` one that
-  differs and has no changes git has not committed (in its own repo, the umbrella's or the leaf's); `--dry-run`
+  differs, when git tracks it with no change staged or not (in its own repo, the umbrella's or the leaf's): an
+  untracked or ignored file, or one with a change, is refused, since git could not bring it back. `--dry-run`
   writes nothing. It stages and commits nothing, and prints `wrote`, `kept`, `replaced`, `would write` or
   `would replace` and the path, one line per file, then `nothing to write` when there was none. It checks every
   file before it writes any, and refuses (exit 1, nothing written) an umbrella with no runtime realm, a leaf with no

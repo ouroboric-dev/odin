@@ -155,7 +155,8 @@ library never pinned). It refuses an `umbrella.yaml` with changes that are not c
 `.env.example`, `.gitignore` and `.devcontainer/devcontainer.json` at the umbrella's root (default the current
 folder), and each leaf realm's `Containerfile` and `.dockerignore` in the leaf. It needs no run; it finds the realms the
 umbrella pins in `factory.yaml`'s `realms.dir`. It writes only the files that are missing: `--replace` overwrites one
-that differs, unless it has changes that are not committed, and `--dry-run` writes nothing. It stages and commits
+that differs only when git tracks it with no change to commit (an untracked, ignored or changed file is refused), and
+`--dry-run` writes nothing. It stages and commits
 nothing, and prints one line per file (`wrote`, `kept`, `replaced`, `would write` or `would replace`); a second run
 prints `nothing to write`. Its exit codes are its own: 0 done, 1 refused (nothing written), 2 bad usage.
 

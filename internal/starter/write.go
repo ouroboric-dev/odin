@@ -15,7 +15,7 @@ import (
 
 // Options says how Write treats a file that exists.
 type Options struct {
-	Replace bool // overwrite a file that differs from the plan, unless it has changes git has not committed
+	Replace bool // overwrite a file that differs from the plan, when git tracks it with no change to commit
 	DryRun  bool // write nothing; say what would be written
 }
 
@@ -63,7 +63,7 @@ type step struct {
 // slash path inside the umbrella; a path with a .git segment, in any case; two files, or a file and an entry on
 // disk, whose paths differ only in case (one file on a case-insensitive file system); a symlink anywhere on the way
 // from dir to the file; a file that exists and is not a regular file; and, under opt.Replace, a file to replace that
-// git tracks with changes not committed, in the file's own repo (File.Repo).
+// git does not track, ignores, or tracks with a change staged or not, in the file's own repo (File.Repo).
 func Write(ctx context.Context, dir string, files []File, opt Options) ([]Result, error) {
 	root, err := filepath.Abs(dir)
 	if err != nil {
@@ -185,11 +185,19 @@ func decide(ctx context.Context, r *os.Root, root string, f File, opt Options) (
 	if f.Repo == "" {
 		rel = f.Path
 	}
-	changes, err := git.Run(ctx, repo, "--literal-pathspecs", "status", "--porcelain", "--untracked-files=no", "--", rel)
+	// Only a file git tracks, with no change staged or not, is replaced: git is the way back. An untracked or ignored
+	// file has none, so it is refused too.
+	changes, err := git.Run(ctx, repo, "--no-optional-locks", "--literal-pathspecs", "status", "--porcelain",
+		"--untracked-files=all", "--ignored=matching", "--", rel)
 	if err != nil {
 		return "", fmt.Errorf("refusing to replace %s: git cannot say whether it has changes that are not committed: %w", f.Path, err)
 	}
-	if changes != "" {
+	switch {
+	case strings.HasPrefix(changes, "??"):
+		return "", fmt.Errorf("refusing to replace %s: git does not track it, so nothing could bring it back; commit it or move it aside first", f.Path)
+	case strings.HasPrefix(changes, "!!"):
+		return "", fmt.Errorf("refusing to replace %s: git ignores it, so nothing could bring it back; commit it or move it aside first", f.Path)
+	case changes != "":
 		return "", fmt.Errorf("refusing to replace %s: it has changes that are not committed; commit or discard them first", f.Path)
 	}
 	if opt.DryRun {

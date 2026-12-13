@@ -71,7 +71,17 @@ func TestStarterReplace(t *testing.T) {
 	t.Parallel()
 	f := startertest.Build(t, startertest.Umbrella)
 	startertest.Write(t, filepath.Join(f.Umbrella, "Makefile"), "all:\n")
-	code, out, _ := ygg(t, "starter", "--config", f.Config, f.Umbrella)
+	// An untracked file: git could not bring it back, so --replace refuses it and writes nothing.
+	code, out, errOut := ygg(t, "starter", "--replace", "--config", f.Config, f.Umbrella)
+	if code != 1 || out != "" || !strings.Contains(errOut, "Makefile") || !strings.Contains(errOut, "does not track") {
+		t.Fatalf("--replace over an untracked file: exit %d:\n%s%s", code, out, errOut)
+	}
+	if b, _ := os.ReadFile(filepath.Join(f.Umbrella, "Makefile")); string(b) != "all:\n" {
+		t.Fatalf("a refused --replace changed the Makefile: %q", b)
+	}
+	startertest.Git(t, f.Umbrella, "add", "Makefile")
+	startertest.Git(t, f.Umbrella, "commit", "-q", "-m", "hand-made Makefile")
+	code, out, _ = ygg(t, "starter", "--config", f.Config, f.Umbrella)
 	if code != 0 || !strings.Contains(out, "kept Makefile\n") || !strings.Contains(out, "wrote compose.yaml\n") {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}

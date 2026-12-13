@@ -24,7 +24,7 @@ const (
 func (c *command) starter(args []string) int {
 	f, pos, ok := c.parse("starter", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config, whose realms.dir holds the realms the umbrella pins")
-		fs.BoolVar(&f.replace, "replace", false, "overwrite a file that differs from the render, unless it has changes that are not committed")
+		fs.BoolVar(&f.replace, "replace", false, "overwrite a file that differs from the render, when git tracks it with no change to commit")
 		fs.BoolVar(&f.dryRun, "dry-run", false, "write nothing; print what would be written")
 	})
 	if !ok {

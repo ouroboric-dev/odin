@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -287,6 +288,8 @@ func TestDryRunWritesNothing(t *testing.T) {
 	t.Parallel()
 	f := startertest.Build(t, startertest.Umbrella)
 	startertest.Write(t, filepath.Join(f.Umbrella, "compose.yaml"), "# hand-made\n")
+	startertest.Git(t, f.Umbrella, "add", "compose.yaml")
+	startertest.Git(t, f.Umbrella, "commit", "-q", "-m", "hand-made compose")
 	before := tree(t, f.Umbrella)
 	for _, replace := range []bool{false, true} {
 		res, err := write(t, f, plan(t, f), Options{DryRun: true, Replace: replace})
@@ -373,8 +376,12 @@ func TestReplaceOverwritesACommittedFile(t *testing.T) {
 // nothing at all.
 func TestReplaceRefusesADirtyFile(t *testing.T) {
 	t.Parallel()
-	for _, path := range []string{"compose.yaml", "repos/api/Containerfile"} {
-		t.Run(strings.ReplaceAll(path, "/", "_"), func(t *testing.T) {
+	for _, c := range []struct {
+		path   string
+		staged bool
+	}{{"compose.yaml", false}, {"compose.yaml", true}, {"repos/api/Containerfile", false}, {"repos/api/Containerfile", true}} {
+		path := c.path
+		t.Run(fmt.Sprintf("%s staged %v", strings.ReplaceAll(path, "/", "_"), c.staged), func(t *testing.T) {
 			t.Parallel()
 			f := startertest.Build(t, startertest.Umbrella)
 			repo := f.Umbrella
@@ -386,6 +393,9 @@ func TestReplaceRefusesADirtyFile(t *testing.T) {
 			startertest.Git(t, repo, "add", rel)
 			startertest.Git(t, repo, "commit", "-q", "-m", "commit it")
 			startertest.Write(t, filepath.Join(repo, rel), "# changed, not committed\n")
+			if c.staged {
+				startertest.Git(t, repo, "add", rel)
+			}
 			before := tree(t, f.Umbrella)
 			_, err := write(t, f, plan(t, f), Options{Replace: true})
 			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "not committed") {
@@ -401,6 +411,62 @@ func TestReplaceRefusesADirtyFile(t *testing.T) {
 			}
 			if actions(res)[path] != Kept {
 				t.Errorf("without --replace: %s", actions(res)[path])
+			}
+		})
+	}
+}
+
+// --replace overwrites only a file git tracks with nothing to commit: an untracked file, an ignored one, or any file
+// of an umbrella that is no git repo is refused, left as it was, and nothing at all is written.
+func TestReplaceRefusesAFileGitCannotBringBack(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		setup func(t *testing.T, f startertest.Fixture)
+		path  string
+		want  string
+	}{
+		"untracked": {func(t *testing.T, f startertest.Fixture) {
+			startertest.Write(t, filepath.Join(f.Umbrella, "compose.yaml"), "# hand-made, never committed\n")
+		}, "compose.yaml", "does not track"},
+		"untracked in a leaf": {func(t *testing.T, f startertest.Fixture) {
+			startertest.Write(t, filepath.Join(f.Umbrella, "repos", "web", "Containerfile"), "FROM scratch\n")
+		}, "repos/web/Containerfile", "does not track"},
+		"ignored": {func(t *testing.T, f startertest.Fixture) {
+			startertest.Write(t, filepath.Join(f.Umbrella, "Makefile"), "all:\n")
+			startertest.Write(t, filepath.Join(f.Umbrella, ".gitignore"), "Makefile\n")
+			startertest.Git(t, f.Umbrella, "add", ".gitignore")
+			startertest.Git(t, f.Umbrella, "commit", "-q", "-m", "ignore the Makefile")
+		}, "Makefile", "ignores"},
+		"no git repo": {func(t *testing.T, f startertest.Fixture) {
+			if err := os.RemoveAll(filepath.Join(f.Umbrella, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			startertest.Write(t, filepath.Join(f.Umbrella, "compose.yaml"), "# hand-made\n")
+		}, "compose.yaml", "git"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := startertest.Build(t, startertest.Umbrella)
+			files := plan(t, f)
+			c.setup(t, f)
+			before := tree(t, f.Umbrella)
+			for _, dry := range []bool{false, true} {
+				_, err := write(t, f, files, Options{Replace: true, DryRun: dry})
+				if err == nil || !strings.Contains(err.Error(), c.path) || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("dry run %v: err = %v, want a refusal of %s that says %q", dry, err, c.path, c.want)
+				}
+			}
+			if !mapsEqual(before, tree(t, f.Umbrella)) {
+				t.Error("a refused --replace changed the umbrella")
+			}
+			// Without --replace the file is kept as it is.
+			res, err := write(t, f, files, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actions(res)[c.path] != Kept || tree(t, f.Umbrella)[c.path] != before[c.path] {
+				t.Errorf("without --replace: %s %s", c.path, actions(res)[c.path])
 			}
 		})
 	}
