@@ -48,6 +48,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   it as `start.sh` at the project's root, mode 0755, in a commit of its own, and adds `.data/` to the
   project's `.gitignore`; a `start.sh` that differs is replaced in a new commit, one that matches adds none,
   and a project with no product start keeps its own `start.sh`.
+  Once the leaves exist, `init` also writes the runtime realm's starter files at the project's root with the code
+  of `ygg starter` (below): `compose.yaml`, `Makefile`, `.env.example` and `.devcontainer/devcontainer.json`, in
+  one commit, `ygg init: write the starter files of the runtime realm <name> <version>`. It writes only a missing
+  file, so a project's own `compose.yaml` stays byte for byte, and never the leaves' files (a leaf it creates has
+  them from its realm's template). It merges the template's `.gitignore` into the project's instead, adding each
+  line it lacks (`.env`, `.data/`) in a commit per line. A project with no runtime realm, or whose runtime realm
+  has no `templates/starter/`, gets none; a resumed `init` commits a file it wrote and did not commit, and adds no
+  commit otherwise. A file the project's `.gitignore` ignores is written and not committed.
 - Renders a product's starter files with `ygg starter [--replace] [--dry-run] [<umbrella>]` (change
   product-starter-files, package `internal/starter`). It needs no run: it reads `umbrella.yaml`, loads the realms
   it pins from `factory.yaml`'s `realms.dir` at the pinned versions (the runtime realm and each leaf's), and builds

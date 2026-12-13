@@ -158,7 +158,8 @@ umbrella pins in `factory.yaml`'s `realms.dir`. It writes only the files that ar
 that differs only when git tracks it with no change to commit (an untracked, ignored or changed file is refused), and
 `--dry-run` writes nothing. It stages and commits
 nothing, and prints one line per file (`wrote`, `kept`, `replaced`, `would write` or `would replace`); a second run
-prints `nothing to write`. Its exit codes are its own: 0 done, 1 refused (nothing written), 2 bad usage.
+prints `nothing to write`. Its exit codes are its own: 0 done, 1 refused (nothing written), 2 bad usage. A run's `init`
+writes the same root files, with the same code, once it has created the leaves, and commits them.
 
 `ygg score <run-id> --score N --well TEXT --wrong TEXT [--task ID]` records your judgement of the run, or with `--task`
 of one task of its plan (`ygg.judgement/v1`): a score from 0 to 10, and 1 to 16384 characters each on what went well and

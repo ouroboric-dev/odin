@@ -5,6 +5,7 @@ package startertest
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -57,6 +58,31 @@ func Testdata() string {
 	return filepath.Join(filepath.Dir(file), "..", "testdata")
 }
 
+// DevContainer is the body of a leaf's .devcontainer/devcontainer.json, named name, in image.
+func DevContainer(name, image string) string {
+	return "{\n  \"name\": \"" + name + "\",\n  \"image\": \"" + image + "\"\n}\n"
+}
+
+// Realm returns the files of the fixture realm name (one of internal/starter/testdata/realms), by slash path from
+// the realm's folder, for a test that writes its own realm store.
+func Realm(t testing.TB, name string) map[string]string {
+	t.Helper()
+	dir := os.DirFS(filepath.Join(Testdata(), "realms", name))
+	files := map[string]string{}
+	err := fs.WalkDir(dir, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(dir, p)
+		files[p] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
 // Build makes Example Studio with umbrella.yaml as given (Umbrella for the standard one).
 func Build(t testing.TB, umbrella string) Fixture {
 	t.Helper()
@@ -70,9 +96,9 @@ func Build(t testing.TB, umbrella string) Fixture {
 		"realms:\n  dir: "+f.Store+"\n")
 	Repo(t, f.Umbrella, map[string]string{"umbrella.yaml": umbrella, "README.md": "# Example Studio\n"})
 	Repo(t, filepath.Join(f.Umbrella, "repos", "api"), map[string]string{"README.md": "# api\n",
-		".devcontainer/devcontainer.json": "{\n  \"name\": \"api\",\n  \"image\": \"" + APIImage + "\"\n}\n"})
+		".devcontainer/devcontainer.json": DevContainer("api", APIImage)})
 	Repo(t, filepath.Join(f.Umbrella, "repos", "web"), map[string]string{"README.md": "# web\n",
-		".devcontainer/devcontainer.json": "{\n  \"name\": \"web\",\n  \"image\": \"" + WebImage + "\"\n}\n"})
+		".devcontainer/devcontainer.json": DevContainer("web", WebImage)})
 	return f
 }
 

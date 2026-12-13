@@ -20,6 +20,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/remote"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/starter"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -90,6 +91,9 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 		} else {
 			kept = append(kept, p)
 		}
+	}
+	if err := writeStarter(ctx, r, runtime); err != nil {
+		return &nodeFailure{err}
 	}
 	if err := copyDesign(ctx, r, n); err != nil {
 		return err
@@ -264,6 +268,81 @@ func writeProductStart(ctx context.Context, project string, runtime *realm.Realm
 		return err
 	}
 	return ignoreLine(ctx, project, dataIgnore)
+}
+
+// writeStarter writes the runtime realm's starter files at the project's root and commits them in one commit
+// (change product-starter-files), with the code of `ygg starter`: package starter plans them from the project's
+// umbrella and the run's realms, once the leaves exist, since it reads each leaf's dev container. It writes only a
+// missing file, so the project's own compose.yaml or Makefile stays as it is. The leaves' files are left out: a leaf
+// init creates has them from its realm's template, and a leaf the project had keeps its own. The template's
+// .gitignore is merged, not written: each of its lines the project's .gitignore lacks is added by ignoreLine. A
+// project with no runtime realm, or whose runtime realm has no templates/starter/, gets nothing. A root file that is
+// the plan's and not committed as it is gets the commit, so a resumed init finishes a stop between the write and the
+// commit, and one with nothing to commit adds no commit. A file the project's .gitignore ignores is not committed.
+func writeStarter(ctx context.Context, r *run.Run, runtime *realm.Realm) error {
+	if runtime == nil {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(runtime.Dir, filepath.FromSlash(starter.TemplatesDir))); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	p := &starter.Product{Dir: r.Project, Umbrella: r.Setup.Project.Umbrella, Runtime: runtime, Realms: r.Setup.Realms.Realms}
+	files, err := p.Plan()
+	if err != nil {
+		return fmt.Errorf("init can't render the starter files of the runtime realm %s %s: %w", runtime.Name, runtime.Version, err)
+	}
+	var root []starter.File
+	var ignore []byte
+	for _, f := range files {
+		switch {
+		case f.Repo != "": // a leaf's file
+		case f.Path == ".gitignore":
+			ignore = f.Data
+		default:
+			root = append(root, f)
+		}
+	}
+	if _, err := starter.Write(ctx, r.Project, root, starter.Options{}); err != nil {
+		return fmt.Errorf("init can't write the starter files of the runtime realm %s %s: %w", runtime.Name, runtime.Version, err)
+	}
+	var commit []string
+	for _, f := range root {
+		have, err := os.ReadFile(filepath.Join(r.Project, filepath.FromSlash(f.Path)))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(have, f.Data) {
+			continue // the project's own, kept
+		}
+		st, err := git.Run(ctx, r.Project, "--literal-pathspecs", "status", "--porcelain", "--untracked-files=all", "--", f.Path)
+		if err != nil {
+			return err
+		}
+		if st != "" {
+			commit = append(commit, f.Path)
+		}
+	}
+	if len(commit) > 0 {
+		if _, err := git.Run(ctx, r.Project, append([]string{"--literal-pathspecs", "add", "--"}, commit...)...); err != nil {
+			return err
+		}
+		msg := fmt.Sprintf("ygg init: write the starter files of the runtime realm %s %s", runtime.Name, runtime.Version)
+		if _, err := git.Run(ctx, r.Project, append([]string{"--literal-pathspecs", "commit", "-q", "-m", msg, "--"}, commit...)...); err != nil {
+			return err
+		}
+	}
+	for _, line := range strings.Split(string(ignore), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if err := ignoreLine(ctx, r.Project, line); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // maxLeavesFile is the biggest leaves file Odin reads: a few leaves, each a few lines.
