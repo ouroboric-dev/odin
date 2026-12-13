@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -43,6 +44,7 @@ type Options struct {
 	LastVisitAt time.Duration
 	Warn        io.Writer // where the warnings go, or nil
 	Include     []Include // folders outside the project and the store that the run reads
+	Exclude     []string  // paths from the run's folder, files or folders, that the fixture leaves out
 }
 
 // defaultVisit is the last visit's name when the caller names none.
@@ -123,6 +125,9 @@ func Capture(project, runID, store, out string, o Options) error {
 		return fmt.Errorf("the store %s is in the project %s; a fixture keeps them apart", c.store, c.project)
 	}
 	if err := c.readRun(); err != nil {
+		return err
+	}
+	if err := c.checkExcludes(o.Exclude); err != nil {
 		return err
 	}
 	o.settle(c)
@@ -239,6 +244,7 @@ type capturer struct {
 	maps             []pathMap
 	files            map[string]*capFile
 	warn             io.Writer
+	exclude          []string // paths from the run's folder that the fixture leaves out
 }
 
 // capFile is a file of the template.
@@ -619,6 +625,9 @@ func (c *capturer) readProject() ([]commit, error) {
 		return nil, fmt.Errorf("the project holds %s, not committed and outside .factory/; a fixture holds only the project's commits and .factory/",
 			strings.Join(loose, ", "))
 	}
+	if ok, err := c.hasCommit(); err != nil || !ok {
+		return []commit{}, err // a repository with no commit: git.yaml has none
+	}
 	if out, err = c.gitOut("ls-tree", "-r", "-z", "--full-tree", "HEAD"); err != nil {
 		return nil, err
 	}
@@ -694,6 +703,22 @@ func (c *capturer) readCommits(committed map[string]bool) ([]commit, error) {
 
 func firstLine(s string) string { line, _, _ := strings.Cut(s, "\n"); return line }
 
+// hasCommit is whether the project's HEAD is a commit: a repository made with git init has none until its first.
+func (c *capturer) hasCommit() (bool, error) {
+	cmd := gitCommand(c.project, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	}
+	return false, fmt.Errorf("git rev-parse HEAD in %s: %w\n%s", c.project, err, stderr.Bytes())
+}
+
 // gitOut runs git in the project and returns what it wrote.
 func (c *capturer) gitOut(args ...string) ([]byte, error) {
 	cmd := gitCommand(c.project, args...)
@@ -726,8 +751,32 @@ func (c *capturer) readFactory() error {
 		if dir, name := path.Split(rel); dir == "proj/.factory/runs/" && name != c.runID {
 			return true, false, nil
 		}
+		for _, ex := range c.exclude {
+			if rel == runRel+"/"+ex || strings.HasPrefix(rel, runRel+"/"+ex+"/") {
+				return true, false, nil
+			}
+		}
 		return rel == runRel+"/ledger.jsonl" || rel == runRel+"/run.json", true, nil
 	})
+}
+
+// checkExcludes checks the paths the caller leaves out of the run's folder: each names a file or folder in it, and
+// neither run.json nor the ledger.
+func (c *capturer) checkExcludes(excludes []string) error {
+	dir := run.Dir(c.project, c.runID)
+	for _, ex := range excludes {
+		switch {
+		case ex == "" || ex == "." || path.IsAbs(ex) || path.Clean(ex) != ex || ex == ".." || strings.HasPrefix(ex, "../"):
+			return fmt.Errorf("--exclude %q: want a path in the run's folder, such as transcripts", ex)
+		case ex == "run.json" || ex == "ledger.jsonl":
+			return fmt.Errorf("--exclude %s: a fixture's run holds its run.json and its ledger", ex)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(ex))); err != nil {
+			return fmt.Errorf("--exclude %s names nothing in %s: %w", ex, dir, err)
+		}
+	}
+	c.exclude = excludes
+	return nil
 }
 
 // readRunState writes run.json through internal/run with no ledger anchor, which the generator sets, into the

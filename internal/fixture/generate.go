@@ -268,6 +268,9 @@ func buildRepo(proj string, commits []commit) error {
 			return err
 		}
 	}
+	if len(commits) == 0 {
+		return nil // a repository with no commit: no HEAD, and no index
+	}
 	return git(proj, "read-tree", "HEAD")
 }
 

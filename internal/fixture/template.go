@@ -453,7 +453,8 @@ func (t *Template) checkRunState() error {
 	return nil
 }
 
-// readCommits reads git.yaml: one commit or more, each with a message and files of proj/. A committed file holds no
+// readCommits reads git.yaml: its commits, none or more, each with a message and files of proj/. With none, the
+// project is a repository with no commit, as a project is before its first. A committed file holds no
 // placeholder, so the commits' hashes are the same in every generation.
 func (t *Template) readCommits() error {
 	p := filepath.Join(t.Dir, "template", gitFile)
@@ -466,9 +467,6 @@ func (t *Template) readCommits() error {
 	}
 	if err := strictYAML(data, &g); err != nil {
 		return fmt.Errorf("%s: %w", p, err)
-	}
-	if len(g.Commits) == 0 {
-		return fmt.Errorf("%s: no commits; the project has at least one", p)
 	}
 	for i, c := range g.Commits {
 		if strings.TrimSpace(c.Message) == "" || len(c.Files) == 0 {

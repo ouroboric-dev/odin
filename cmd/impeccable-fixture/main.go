@@ -6,6 +6,7 @@
 //	impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR
 //	impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT
 //	    --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT] [--include DIR=STORE_SUBDIR]...
+//	    [--exclude PATH]...
 //
 // generate: --since is the time from the run's last event to now, a Go duration with d for days (1d15h, 2h, 0);
 // without it, the state's own. --port is the port the printed command serves on, 0 for a free one. --out is a folder
@@ -18,8 +19,10 @@
 // operator last looked, from the run's start (without it, last-event, at the run's last event). --comment is written
 // above fixture.yaml, a line a line. --include, which may be given more than once, copies a folder the run reads
 // outside the project and the store (a scripted role's script) into the fixture's store/STORE_SUBDIR, and writes its
-// paths there. Warnings go to stderr; capture refuses, and writes nothing, when the fixture would name a home folder,
-// a session id, a scratchpad path, the web app or a session trailer.
+// paths there. --exclude, which may be given more than once, leaves a file or folder of the run's folder out of the
+// fixture (transcripts, sandbox files, logs), before the rewrite and the refusal. Warnings go to stderr; capture
+// refuses, and writes nothing, when the fixture would name a home folder, a session id, a scratchpad path, the web
+// app or a session trailer.
 package main
 
 import (
@@ -37,7 +40,8 @@ import (
 
 const usage = "usage: impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR\n" +
 	"       impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT\n" +
-	"           --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT] [--include DIR=STORE_SUBDIR]...\n"
+	"           --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT] [--include DIR=STORE_SUBDIR]...\n" +
+	"           [--exclude PATH]...\n"
 
 func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr, time.Now)) }
 
@@ -76,6 +80,11 @@ func capture(args []string, stdout, stderr io.Writer, clock func() time.Time) in
 				return fmt.Errorf("want DIR=STORE_SUBDIR, such as /srv/scripts=scripts")
 			}
 			o.Include = append(o.Include, fixture.Include{Dir: dir, Sub: sub})
+			return nil
+		})
+	fs.Func("exclude", "PATH: a file or folder of the run's folder, .factory/runs/<run>/, that the fixture leaves out (repeatable)",
+		func(v string) error {
+			o.Exclude = append(o.Exclude, v)
 			return nil
 		})
 	if err := fs.Parse(args); err != nil {

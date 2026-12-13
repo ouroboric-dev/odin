@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -648,5 +649,112 @@ func TestLoadRefusesGit(t *testing.T) {
 			}
 			t.Log(err)
 		})
+	}
+}
+
+// TestCaptureEmptyRepo captures a project whose repository has no commit, with only .factory/ in it: git.yaml has
+// no commits, and the fixture loads and generates.
+func TestCaptureEmptyRepo(t *testing.T) {
+	out := generated(t)
+	proj := filepath.Join(out, "proj")
+	if err := os.RemoveAll(filepath.Join(proj, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(proj, "umbrella.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := git(proj, "init", "-q", "--template=", "--initial-branch=main"); err != nil {
+		t.Fatal(err)
+	}
+	fixture := capture(t, out, filepath.Join(out, "store"), tinyOptions(t))
+	data, err := os.ReadFile(filepath.Join(fixture, "template", "git.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(data), "commits: []\n") {
+		t.Errorf("git.yaml is\n%s\nwant commits: []", data)
+	}
+	tpl, err := Load(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(tpl, tinyState, -1, clock, filepath.Join(t.TempDir(), "gen")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGenerateNoCommits generates a template whose git.yaml has no commits: the project is an empty repository, the
+// same in two generations with the same clock, and the run is there.
+func TestGenerateNoCommits(t *testing.T) {
+	dir := copyTiny(t)
+	if err := os.WriteFile(filepath.Join(dir, "template", "git.yaml"), []byte("commits: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tpl, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if err := Generate(tpl, tinyState, -1, clock, out); err != nil {
+		t.Fatal(err)
+	}
+	first := snapshot(t, out)
+	if err := os.Rename(out, out+".first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(tpl, tinyState, -1, clock, out); err != nil {
+		t.Fatal(err)
+	}
+	sameFiles(t, first, snapshot(t, out))
+	for _, p := range []string{"factory.yaml", "visit.json", "proj/.git/HEAD", "proj/umbrella.yaml",
+		"proj/.factory/runs/" + tinyRun + "/ledger.jsonl", "proj/.factory/runs/" + tinyRun + "/run.json"} {
+		if _, ok := first[p]; !ok {
+			t.Errorf("no %s in the output", p)
+		}
+	}
+	if _, err := ledger.Verify(filepath.Join(run.Dir(filepath.Join(out, "proj"), tinyRun), "ledger.jsonl"), mustState(t, out).Ledger); err != nil {
+		t.Errorf("ledger.Verify = %v", err)
+	}
+}
+
+// mustState is run.json of tiny's run generated in out.
+func mustState(t *testing.T, out string) *run.State {
+	t.Helper()
+	s, err := run.LoadState(run.Dir(filepath.Join(out, "proj"), tinyRun))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// TestCaptureExclude leaves a run's transcripts out: a transcript that names a home folder is refused without the
+// exclude, and left out with it.
+func TestCaptureExclude(t *testing.T) {
+	out := generated(t)
+	dir := run.Dir(filepath.Join(out, "proj"), tinyRun)
+	if err := os.MkdirAll(filepath.Join(dir, "transcripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "transcripts", "x.jsonl"), []byte("read /home/alice/y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o := tinyOptions(t)
+	err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), filepath.Join(t.TempDir(), "1"), o)
+	if err == nil || !strings.Contains(err.Error(), "transcripts/x.jsonl:1") {
+		t.Fatalf("Capture with no exclude = %v; want a refusal that names transcripts/x.jsonl:1", err)
+	}
+	o.Exclude = []string{"transcripts"}
+	fixture := capture(t, out, filepath.Join(out, "store"), o)
+	if _, err := os.Stat(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "transcripts")); !os.IsNotExist(err) {
+		t.Errorf("the transcripts are in the fixture: %v", err)
+	}
+	for _, bad := range []string{"nothing", "../locks", "/abs", "transcripts/../..", ".", "run.json", "ledger.jsonl", ""} {
+		o.Exclude = []string{bad}
+		err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), filepath.Join(t.TempDir(), "1"), o)
+		if err == nil {
+			t.Errorf("--exclude %q: no error", bad)
+			continue
+		}
+		t.Logf("--exclude %q: %v", bad, err)
 	}
 }
