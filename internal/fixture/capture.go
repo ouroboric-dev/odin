@@ -42,6 +42,7 @@ type Options struct {
 	LastVisit   string
 	LastVisitAt time.Duration
 	Warn        io.Writer // where the warnings go, or nil
+	Include     []Include // folders outside the project and the store that the run reads
 }
 
 // defaultVisit is the last visit's name when the caller names none.
@@ -57,8 +58,12 @@ var (
 	rfc3339Time = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
 	// sha256Hex finds every SHA-256 written in hex, alone: no hex digit just before or after it.
 	sha256Hex = regexp.MustCompile(`[0-9a-f]{64}`)
-	// homeFolder is a home folder on Linux or macOS: /home/<name>/ or /Users/<name>/.
-	homeFolder = regexp.MustCompile(`/(home|Users)/[^/\s]+/`)
+	// homeFolder is a home folder on Linux or macOS, /home/<name> or /Users/<name>, where a path starts: not after a
+	// character of a name, a slash or the @ of a placeholder, so the run's own .factory/runs/<run>/home is none.
+	homeFolder = regexp.MustCompile(`(?:^|[^A-Za-z0-9._+\-/@])(/(?:home|Users)/[^/\s"'<>]+)`)
+	// webApp and sessionTrailer are a link to a session and a commit's session trailer, which no fixture holds.
+	webApp         = regexp.MustCompile(`(?i)claude\.ai`)
+	sessionTrailer = regexp.MustCompile(`(?i)claude-session:`)
 	// sessionID is a session's id, which no fixture holds.
 	sessionID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	// nameWord is the name of a state or a last visit.
@@ -314,6 +319,9 @@ func (c *capturer) build(dir string, o Options) error {
 	if err := c.readStore(packs); err != nil {
 		return err
 	}
+	if err := c.readIncludes(o.Include); err != nil {
+		return err
+	}
 	commits, err := c.readProject()
 	if err != nil {
 		return err
@@ -411,11 +419,79 @@ func (c *capturer) readPacks() (map[string]bool, error) {
 		taken[rel] = dir
 		packs[rel] = true
 		c.addMap(dir, "@@ROOT@@/"+rel)
+		inStore := filepath.Join(c.store, filepath.FromSlash(strings.TrimPrefix(rel, "store/")))
+		if _, err := os.Lstat(inStore); err == nil {
+			// The store holds a pack there already: the same pack is the one the fixture keeps.
+			if err := samePack(dir, inStore); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := c.readTree(dir, rel, false, nil); err != nil {
 			return nil, err
 		}
 	}
 	return packs, nil
+}
+
+// samePack checks that the pack in the store, store, is the pinned pack outside it, dir: the same files, byte for
+// byte, but a .git.
+func samePack(dir, store string) error {
+	a, err := packFiles(dir)
+	if err != nil {
+		return err
+	}
+	b, err := packFiles(store)
+	if err != nil {
+		return err
+	}
+	var differ []string
+	for _, p := range names(a) {
+		if bb, ok := b[p]; !ok {
+			differ = append(differ, p+" (only in the pinned pack)")
+		} else if !bytes.Equal(a[p], bb) {
+			differ = append(differ, p+" (differs)")
+		}
+	}
+	for _, p := range names(b) {
+		if _, ok := a[p]; !ok {
+			differ = append(differ, p+" (only in the store)")
+		}
+	}
+	if len(differ) > 0 {
+		return fmt.Errorf("the store holds %s, where capture puts the pack the run pinned in %s, and they differ: %s",
+			store, dir, strings.Join(differ, ", "))
+	}
+	return nil
+}
+
+// packFiles is every file of a pack by its slash path, but a .git. A pack holds files and folders only.
+func packFiles(dir string) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() == ".git" && p != dir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a file or a folder; a pack holds only those", p)
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)], err = os.ReadFile(p)
+		return err
+	})
+	return files, err
 }
 
 // under is the slash path of p from dir, when p is dir or under it.
@@ -427,24 +503,54 @@ func under(dir, p string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// readStore reads the store into store/: the pinned packs in it byte for byte, the rest rewritten. A pack outside
-// the store must not land on a folder of it.
+// readStore reads the store into store/: the pinned packs in it byte for byte, the rest rewritten.
 func (c *capturer) readStore(packs map[string]bool) error {
 	c.addMap(c.store, "@@ROOT@@/store")
 	return c.readTree(c.store, "store", true, func(rel string) (skip, rewrite bool, err error) {
 		for p := range packs {
 			if rel == p || strings.HasPrefix(rel, p+"/") {
-				if _, copied := c.files[rel]; copied {
-					return false, false, fmt.Errorf("the store holds %s, where capture puts a pack the run pinned outside it", rel)
-				}
 				return false, false, nil
 			}
 		}
-		return path.Base(rel) == ".git", true, nil
+		return false, true, nil
 	})
 }
 
-// readTree reads every file under dir into the template under rel. With pick, each file and folder is first given
+// readIncludes reads each folder the caller included into store/<sub>, rewritten, with its paths written as there.
+// An include lands on no file or folder of the store.
+func (c *capturer) readIncludes(includes []Include) error {
+	for _, in := range includes {
+		dir, err := folder("--include", in.Dir)
+		if err != nil {
+			return err
+		}
+		sub := in.Sub
+		if sub == "" || path.Clean(sub) != sub || path.IsAbs(sub) || sub == ".." || strings.HasPrefix(sub, "../") || strings.Contains(sub, "@@") {
+			return fmt.Errorf("--include %s=%s: want a folder of the store, such as scripts", in.Dir, sub)
+		}
+		for _, other := range []string{c.project, c.store} {
+			if _, in := under(other, dir); in {
+				return fmt.Errorf("--include %s is in %s, which capture reads already", dir, other)
+			}
+			if _, in := under(dir, other); in {
+				return fmt.Errorf("--include %s holds %s; include a folder beside it", dir, other)
+			}
+		}
+		rel := "store/" + sub
+		for p := range c.files {
+			if p == rel || strings.HasPrefix(p, rel+"/") || strings.HasPrefix(rel, p+"/") {
+				return fmt.Errorf("--include %s=%s: the store holds %s already", in.Dir, sub, p)
+			}
+		}
+		c.addMap(dir, "@@ROOT@@/"+rel)
+		if err := c.readTree(dir, rel, true, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readTree reads every file under dir into the template under rel, but a .git, folder or file. With pick, each file and folder is first given
 // to it: it may skip it (a folder with all it holds), and says whether it is rewritten; without, every file is taken
 // with rewrite.
 func (c *capturer) readTree(dir, rel string, rewrite bool, pick func(rel string) (skip, rewrite bool, err error)) error {
@@ -457,6 +563,12 @@ func (c *capturer) readTree(dir, rel string, rewrite bool, pick func(rel string)
 			return err
 		}
 		r = rel + "/" + filepath.ToSlash(r)
+		if d.Name() == ".git" { // a repository's history, never a fixture's: a pack is its files
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		re := rewrite
 		if pick != nil {
 			skip, w, err := pick(r)
@@ -789,8 +901,9 @@ func (c *capturer) writeTimes(rel, text string) string {
 // lineAt is the line, from 1, of the byte at i in text.
 func lineAt(text string, i int) int { return strings.Count(text[:i], "\n") + 1 }
 
-// refuse refuses the fixture in dir when a file of it, or its path, names a home folder, a session id or a scratchpad
-// path: the error names each file and line, line 0 for its path.
+// refuse refuses the fixture in dir when a file of it, or its path, names a home folder (/home/<name>, /Users/<name>
+// or $HOME), a session id, a scratchpad path, the web app's address or a session trailer: the error names each file
+// and line, line 0 for its path.
 func (c *capturer) refuse(dir string) error {
 	var found []string
 	home := os.Getenv("HOME")
@@ -812,20 +925,31 @@ func (c *capturer) refuse(dir string) error {
 		report := func(i int, what string) {
 			found = append(found, fmt.Sprintf("%s:%d: %s", rel, lineAt(text, i)-1, what))
 		}
-		for _, m := range homeFolder.FindAllStringIndex(text, -1) {
-			report(m[0], "a home folder, "+text[m[0]:m[1]])
+		homes := map[int]bool{}
+		for _, m := range homeFolder.FindAllStringSubmatchIndex(text, -1) {
+			homes[m[2]] = true
+			report(m[2], "a home folder, "+text[m[2]:m[3]])
 		}
-		if home != "" && home != "/" && !homeFolder.MatchString(home+"/") {
+		// The capturing user's home, wherever it is, alone or with more after a slash.
+		if home != "" && home != "/" {
 			for i := 0; ; {
 				j := strings.Index(text[i:], home)
 				if j < 0 {
 					break
 				}
-				i += j + len(home)
-				if i == len(text) || !pathChar(text[i]) {
-					report(i-len(home), "the home folder, "+home)
+				at, end := i+j, i+j+len(home)
+				i = at + 1
+				if (at == 0 || !pathChar(text[at-1]) && text[at-1] != '/' && text[at-1] != '@') &&
+					(end == len(text) || !pathChar(text[end])) && !homes[at] {
+					report(at, "the home folder, "+home)
 				}
 			}
+		}
+		for _, m := range webApp.FindAllStringIndex(text, -1) {
+			report(m[0], "a link to the web app, "+text[m[0]:m[1]])
+		}
+		for _, m := range sessionTrailer.FindAllStringIndex(text, -1) {
+			report(m[0], "a session trailer")
 		}
 		for _, m := range sessionID.FindAllStringIndex(text, -1) {
 			report(m[0], "a session id")
@@ -930,3 +1054,6 @@ func formatDuration(d time.Duration) string {
 	}
 	return b.String()
 }
+
+// Include is a folder outside the project and the store that the run reads, copied into the fixture's store/<Sub>.
+type Include struct{ Dir, Sub string }

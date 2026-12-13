@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -130,9 +131,12 @@ func TestCaptureRefusesHome(t *testing.T) {
 		"the user's home":        "read " + os.Getenv("HOME") + "/x\n",
 		"a session id":           "session " + strings.Repeat("a", 8) + "-" + strings.Repeat("b", 4) + "-" + strings.Repeat("c", 4) + "-" + strings.Repeat("d", 4) + "-" + strings.Repeat("e", 12) + "\n",
 		"a scratchpad path":      "wrote " + "/tmp/" + "claude-1000/x\n",
+		"the bare user's home":   `{"cwd":"` + os.Getenv("HOME") + `"}` + "\n",
+		"a bare home folder":     `{"env":"HOME=/home/alice"}` + "\n",
+		"a link to the web app":  "see https://" + "claude" + ".ai/x\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if name == "the user's home" && (os.Getenv("HOME") == "" || os.Getenv("HOME") == "/") {
+			if strings.Contains(name, "user's home") && (os.Getenv("HOME") == "" || os.Getenv("HOME") == "/") {
 				t.Skip("no HOME")
 			}
 			out := generated(t)
@@ -414,5 +418,235 @@ func TestCaptureSpanHoldsRunJSON(t *testing.T) {
 	if !got[1].Time.Equal(clock.Add(-2*time.Hour)) || !st.Created.Equal(got[0].Time.Add(-time.Second)) || !st.Updated.Equal(got[1].Time.Add(time.Second)) {
 		t.Errorf("events at %v and %v, created %v, updated %v; want the last event 2 h before now, created 1 s before the first, updated 1 s after the last",
 			got[0].Time, got[1].Time, st.Created, st.Updated)
+	}
+}
+
+// TestCaptureKeepsTheRunsHome captures a run file that names the run's own home, .factory/runs/<run>/home: a folder
+// named home inside a path is no home folder.
+func TestCaptureKeepsTheRunsHome(t *testing.T) {
+	out := generated(t)
+	dir := run.Dir(filepath.Join(out, "proj"), tinyRun)
+	if err := os.WriteFile(filepath.Join(dir, "env.txt"), []byte("HOME="+filepath.Join(dir, "home", "cache")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixture := capture(t, out, filepath.Join(out, "store"), tinyOptions(t))
+	data, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "env.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "HOME=@@ROOT@@/proj/.factory/runs/" + tinyRun + "/home/cache\n"; string(data) != want {
+		t.Errorf("env.txt is captured as %q, want %q", data, want)
+	}
+}
+
+// TestCaptureRefusesSessionTrailer commits with a session trailer: git.yaml would carry it, so capture refuses.
+func TestCaptureRefusesSessionTrailer(t *testing.T) {
+	out := generated(t)
+	proj := filepath.Join(out, "proj")
+	if err := os.WriteFile(filepath.Join(proj, "notes.md"), []byte("notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := git(proj, "add", "--", "notes.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := git(proj, "commit", "-q", "--no-verify", "-m", "Add notes\n\n"+"Claude-"+"Session: x"); err != nil {
+		t.Fatal(err)
+	}
+	err := Capture(proj, tinyRun, filepath.Join(out, "store"), filepath.Join(t.TempDir(), "1"), tinyOptions(t))
+	if err == nil || !strings.Contains(err.Error(), "git.yaml:") {
+		t.Fatalf("Capture = %v; want a refusal that names git.yaml", err)
+	}
+	t.Log(err)
+}
+
+// copyDir copies the files under src to dst.
+func copyDir(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// commitAll makes dir a git repository with every file in it committed.
+func commitAll(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{{"init", "-q", "--template="}, {"add", "-A"}, {"commit", "-q", "--no-verify", "-m", "pack"}} {
+		if err := git(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestCaptureLeavesPackGit makes the pinned pack a git repository, inside the store and outside it: the fixture holds
+// no .git.
+func TestCaptureLeavesPackGit(t *testing.T) {
+	for _, inStore := range []bool{true, false} {
+		t.Run(fmt.Sprintf("in the store %v", inStore), func(t *testing.T) {
+			out := generated(t)
+			commitAll(t, filepath.Join(out, "store", "graphs", "tiny"))
+			store := filepath.Join(out, "store")
+			if !inStore {
+				store = t.TempDir()
+			}
+			fixture := capture(t, out, store, tinyOptions(t))
+			for p := range fixtureFiles(t, fixture) {
+				if strings.Contains("/"+p, "/.git/") || strings.HasSuffix(p, "/.git") {
+					t.Errorf("the fixture holds %s", p)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(fixture, "template", "store", "graphs", "tiny", "graph.yaml")); err != nil {
+				t.Errorf("the pack is not in the fixture: %v", err)
+			}
+		})
+	}
+}
+
+// TestCaptureReusesStorePack runs a pack outside the store whose copy the store already holds, at the place capture
+// would put it: the same pack is reused, and a pack that differs in a file, or has a file more, is refused.
+func TestCaptureReusesStorePack(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(pack string) error
+		refuse bool
+	}{
+		"the same pack": {func(string) error { return nil }, false},
+		"a changed file": {func(p string) error {
+			return os.WriteFile(filepath.Join(p, "prompts", "design.md"), []byte("Other.\n"), 0o644)
+		}, true},
+		"a file more":      {func(p string) error { return os.WriteFile(filepath.Join(p, "extra.md"), []byte("x\n"), 0o644) }, true},
+		"a file less":      {func(p string) error { return os.Remove(filepath.Join(p, "prompts", "design.md")) }, true},
+		"with its own git": {func(p string) error { commitAll(t, p); return nil }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := generated(t)
+			store := t.TempDir()
+			pack := filepath.Join(store, "graphs", "tiny")
+			copyDir(t, filepath.Join(out, "store", "graphs", "tiny"), pack)
+			if err := c.change(pack); err != nil {
+				t.Fatal(err)
+			}
+			fixture := filepath.Join(t.TempDir(), "1")
+			err := Capture(filepath.Join(out, "proj"), tinyRun, store, fixture, tinyOptions(t))
+			if c.refuse {
+				if err == nil {
+					t.Fatal("Capture: no error")
+				}
+				t.Log(err)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "run.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), `"graph_dir": "@@ROOT@@/store/graphs/tiny"`) {
+				t.Errorf("graph_dir does not point at the store's pack:\n%s", data)
+			}
+		})
+	}
+}
+
+// TestCaptureInclude captures a run whose factory.yaml names its script in a folder outside the project and the
+// store: --include copies the folder into the fixture's store and writes its paths there.
+func TestCaptureInclude(t *testing.T) {
+	out := generated(t)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(out, "store", "script.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(elsewhere, "script.yaml"), script, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(out, "factory.yaml")
+	cfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = bytes.Replace(cfg, []byte(filepath.Join(out, "store", "script.yaml")), []byte(filepath.Join(elsewhere, "script.yaml")), 1)
+	if err := os.WriteFile(cfgPath, cfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := run.Dir(filepath.Join(out, "proj"), tinyRun)
+	s, err := run.LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(cfg)
+	s.ConfigSHA256 = hex.EncodeToString(sum[:])
+	if err := s.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	o := tinyOptions(t)
+	o.Include = []Include{{Dir: elsewhere, Sub: "scripts"}}
+	fixture := capture(t, out, filepath.Join(out, "store"), o)
+	got, err := os.ReadFile(filepath.Join(fixture, "template", "factory.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `script: "@@ROOT@@/store/scripts/script.yaml"`) {
+		t.Errorf("factory.yaml does not name the included script:\n%s", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture, "template", "store", "scripts", "script.yaml")); err != nil || !bytes.Equal(data, script) {
+		t.Errorf("store/scripts/script.yaml = %q, %v; want the script", data, err)
+	}
+	runJSON, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(runJSON), `"config_sha256": "@@SHA256:factory.yaml@@"`) {
+		t.Errorf("config_sha256 is not the hash of factory.yaml:\n%s", runJSON)
+	}
+	// A folder of the fixture's store is no place to include into.
+	o.Include = []Include{{Dir: elsewhere, Sub: "graphs"}}
+	if err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), filepath.Join(t.TempDir(), "1"), o); err == nil {
+		t.Error("an include onto the store's graphs: no error")
+	}
+}
+
+// TestLoadRefusesGit refuses a .git anywhere in the template: the project's history is git.yaml, and a pack's is
+// none of the fixture's.
+func TestLoadRefusesGit(t *testing.T) {
+	for name, rel := range map[string]string{
+		"a .git file":   "template/store/graphs/tiny/.git",
+		"a .git folder": "template/store/graphs/tiny/.git/HEAD",
+		"the project's": "template/proj/.git/HEAD",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := copyTiny(t)
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), ".git") {
+				t.Fatalf("Load = %v; want a refusal of the .git", err)
+			}
+			t.Log(err)
+		})
 	}
 }

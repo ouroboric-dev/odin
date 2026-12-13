@@ -245,16 +245,13 @@ func (t *Template) ledgerRel() string { return "proj/.factory/runs/" + t.Run + "
 func (t *Template) runRel() string { return "proj/.factory/runs/" + t.Run + "/run.json" }
 
 // readTemplate reads every file and folder of template/ into t.files, all but git.yaml and the ledger. It refuses a
-// symlink, anything that is not a file or a folder, a name with @@ in it, and a .git in proj/.
+// symlink, anything that is not a file or a folder, a name with @@ in it, and a .git anywhere.
 func (t *Template) readTemplate() error {
 	root := filepath.Join(t.Dir, "template")
 	for _, need := range []string{"factory.yaml", "store", "proj", gitFile, t.ledgerRel(), t.runRel()} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(need))); err != nil {
 			return fmt.Errorf("the template has no %s: %w", need, err)
 		}
-	}
-	if _, err := os.Lstat(filepath.Join(root, "proj", ".git")); err == nil {
-		return fmt.Errorf("%s holds a .git; the generator builds the project's repository from %s", filepath.Join(root, "proj"), gitFile)
 	}
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -265,6 +262,9 @@ func (t *Template) readTemplate() error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if d.Name() == ".git" {
+			return fmt.Errorf("template/%s: a template holds no .git; the generator builds the project's repository from %s, and a pack is its files", rel, gitFile)
+		}
 		if strings.Contains(d.Name(), "@@") {
 			return fmt.Errorf("template/%s has @@ in its name; a placeholder is written in a file's text, never in a name", rel)
 		}
