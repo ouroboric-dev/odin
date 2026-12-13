@@ -50,6 +50,13 @@ var rootPattern = regexp.MustCompile(`^/[A-Za-z0-9._+/-]*$`)
 // visit.json is what the page keeps of the operator's last look at the run, which the judge's browser is given before
 // it opens the page: {"key": "ygg-graph-seen:<run>", "value": {"ms": <unix ms>, "state": <the run's state then>}}.
 func Generate(t *Template, state string, since time.Duration, now time.Time, out string) error {
+	return t.generate(state, since, now, out, "")
+}
+
+// generate is Generate with the text of @@ROOT@@ given: rootText, or the absolute out when it is empty. The files are
+// written into out; the placeholder, and so every hash of a file that holds it, is of rootText. A golden test gives
+// the same rootText whatever folder it generates into.
+func (t *Template) generate(state string, since time.Duration, now time.Time, out, rootText string) error {
 	st, ok := t.States[state]
 	if !ok {
 		return fmt.Errorf("fixture %s/%d has no state %q; its states: %s", t.ID, t.Version, state, strings.Join(names(t.States), ", "))
@@ -82,13 +89,16 @@ func Generate(t *Template, state string, since time.Duration, now time.Time, out
 	if err != nil {
 		return err
 	}
-	if err := t.writeFiles(root, start); err != nil {
+	if rootText == "" {
+		rootText = root
+	}
+	if err := t.writeFiles(root, rootText, start); err != nil {
 		return err
 	}
 	if err := buildRepo(filepath.Join(root, "proj"), t.commits); err != nil {
 		return err
 	}
-	if err := t.writeRun(root, start); err != nil {
+	if err := t.writeRun(root, rootText, start); err != nil {
 		return err
 	}
 	return writeVisit(root, t.Run, start.Add(visitAt), seen)
@@ -115,9 +125,9 @@ func emptyFolder(out string) (string, error) {
 	return root, nil
 }
 
-// writeFiles writes every file and folder of the template into root, placeholders written: first the root's and the
+// writeFiles writes every file and folder of the template into root, with rootText for @@ROOT@@, placeholders written: first the root's and the
 // times, then the hashes, of the files as they are on disk.
-func (t *Template) writeFiles(root string, start time.Time) error {
+func (t *Template) writeFiles(root, rootText string, start time.Time) error {
 	var hashed []file
 	for _, f := range t.files {
 		p := filepath.Join(root, filepath.FromSlash(f.rel))
@@ -129,7 +139,7 @@ func (t *Template) writeFiles(root string, start time.Time) error {
 		}
 		data := f.data
 		if f.text {
-			data = []byte(expand(string(f.data), root, start, nil))
+			data = []byte(expand(string(f.data), rootText, start, nil))
 			if bytes.Contains(data, []byte("@@SHA256:")) {
 				hashed = append(hashed, file{rel: f.rel, exec: f.exec, data: data})
 			}
@@ -140,7 +150,7 @@ func (t *Template) writeFiles(root string, start time.Time) error {
 	}
 	h := &hasher{root: root}
 	for _, f := range hashed {
-		data := expand(string(f.data), root, start, h.sha)
+		data := expand(string(f.data), rootText, start, h.sha)
 		if err := writeFile(filepath.Join(root, filepath.FromSlash(f.rel)), []byte(data), f.exec); err != nil {
 			return err
 		}
@@ -177,7 +187,7 @@ func writeFile(p string, data []byte, exec bool) error {
 
 // writeRun writes the run's ledger through internal/ledger, then sets run.json's anchor to its head through
 // internal/run.
-func (t *Template) writeRun(root string, start time.Time) error {
+func (t *Template) writeRun(root, rootText string, start time.Time) error {
 	dir := run.Dir(filepath.Join(root, "proj"), t.Run)
 	h := &hasher{root: root}
 	l, err := ledger.Open(filepath.Join(dir, "ledger.jsonl"), ledger.Anchor{})
@@ -185,7 +195,7 @@ func (t *Template) writeRun(root string, start time.Time) error {
 		return err
 	}
 	for _, e := range t.events {
-		ev, err := decodeEvent(expand(e.line, root, start, h.sha))
+		ev, err := decodeEvent(expand(e.line, rootText, start, h.sha))
 		if err == nil {
 			err = h.err
 		}
