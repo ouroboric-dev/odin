@@ -1,0 +1,3 @@
+steps:
+  design:
+    - result: { status: ok, summary: wrote the design, usage: { in: 1000, out: 100, turns: 2 }, output: '{"summary": "done"}' }

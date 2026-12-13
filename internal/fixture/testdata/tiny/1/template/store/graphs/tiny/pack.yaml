@@ -1,0 +1,5 @@
+name: tiny
+version: 0.1.0
+graph: graph.yaml
+leaves:
+  repos/app: { description: the tiny app, template: templates/app, first_commit: [LICENSE] }

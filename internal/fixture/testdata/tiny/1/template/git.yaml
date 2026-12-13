@@ -1,0 +1,5 @@
+# The project's commits, oldest first. The generator commits each one's files, as they are in proj/, with a fixed
+# author and date.
+commits:
+  - message: Start the project
+    files: [umbrella.yaml]

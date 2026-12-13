@@ -1,0 +1,412 @@
+{
+  "schema": "ygg.run/v3",
+  "id": "20261211-020655-265c40",
+  "status": "stopped",
+  "mode": "unattended",
+  "graph": "software",
+  "graph_version": "0.1.0",
+  "graph_dir": "@@ROOT@@/store/graphs/software",
+  "graph_pack_sha256": "f5678bf40f03307c86f4a7dadc7719d42885ed4b82755ae2a7c32c3beec65b2a",
+  "graph_sha256": "26eb3c634f27825227d5c9f45025e54fe592b006f4bf440c87fb83851bdfcbc6",
+  "realms": {
+    "helheim-go": {
+      "version": "0.1.0",
+      "dir": "@@ROOT@@/store/realms/helheim-go",
+      "sha256": "11f622ca23dbcddc9c5618927a666410a4b5847e04204bf67325f1e810c26e5b"
+    },
+    "midgard-react": {
+      "version": "0.1.0",
+      "dir": "@@ROOT@@/store/realms/midgard-react",
+      "sha256": "68f9a5ac48fd5862d36082377761d940120a4ae062cfcc3f9d059714022003de"
+    },
+    "niflheim-local": {
+      "version": "0.1.0",
+      "dir": "@@ROOT@@/store/realms/niflheim-local",
+      "sha256": "1ad2990c7cb0723cf74bb10d549b2f4b93b93f06ed7dc325af1f4bcc68a178b0"
+    }
+  },
+  "factory": "odin unknown gungnir local gleipnir local jormungandr local havamal local",
+  "config_path": "@@ROOT@@/factory.yaml",
+  "config_sha256": "@@SHA256:factory.yaml@@",
+  "brief": "@@ROOT@@/store/brief.md",
+  "brief_sha256": "cc3f54be53dbf00e9024e4390210cdc94bfb3a409a8b82ef77c6029883ceb92a",
+  "design_sha256": "a517201e4c13f9fe67035f3d5f375e0b7a1e64c9e4ab27629b977c42f875c3ee",
+  "earlier_ui_sha256": "6d029a47fb0403bf829dd8514d9bbc93e43caa904cfbf323b2f149022365ab0f",
+  "roles": {
+    "designer": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "implementer": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "planner": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "retrospective": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "reviewer": {
+      "agent": "scripted",
+      "model": "none"
+    }
+  },
+  "root": "@@ROOT@@/proj",
+  "project": "",
+  "leaves": {
+    "repos/api": {
+      "branch": "ygg/20261211-020655-265c40",
+      "base": "e7b23f335706dab2848dc351330f210eac740ffb",
+      "checkpoint": "24443f18fb6fc3afb04df8513c37f80ec7b123a9",
+      "task_base": "94d2c576a607b559b021d07615fd3b4c7b4c67de",
+      "realm": "helheim-go",
+      "realm_version": "0.1.0"
+    },
+    "repos/web": {
+      "branch": "ygg/20261211-020655-265c40",
+      "base": "c4a6ef0b12f351a193829e55fdffcd2468700841",
+      "checkpoint": "e7071847f770b286535c5fa04299061e7924f022",
+      "realm": "midgard-react",
+      "realm_version": "0.1.0"
+    }
+  },
+  "position": 24,
+  "attempts": {
+    "conformance": 1,
+    "design": 1,
+    "design-docs": 1,
+    "design-gate": 1,
+    "leaves": 1,
+    "plan": 1,
+    "plan-docs": 1,
+    "plan-gate": 1,
+    "ready": 1,
+    "reuse-docs": 1,
+    "reuse-review": 1,
+    "spec": 1,
+    "spec-docs": 1,
+    "spec-gate": 1,
+    "ui-design": 1,
+    "ui-docs": 1,
+    "ui-gate": 1,
+    "ui-outline": 1,
+    "ui-recipes": 1,
+    "ui-screen-home": 1,
+    "version-t001-contract-gate": 1,
+    "version-t001-feature-gate": 1,
+    "version-t001-implement": 1,
+    "version-t001-implement-quality": 1,
+    "version-t001-implement-simplicity": 1,
+    "version-t001-implement-spec-compliance": 1,
+    "version-t001-land": 1,
+    "version-t001-merge-gate": 1,
+    "version-t001-pointer-gate": 1
+  },
+  "pending": "version-t001-contract-gate",
+  "pending_gate": "pointer-contract",
+  "summaries": {
+    "conformance": "the spec stays inside the design",
+    "design": "wrote the design",
+    "design-docs": "2 file(s) under docs: docs/1-product/design/2026-12-11-version.json, docs/1-product/design/2026-12-11-version.md",
+    "leaves": "created 2 leaf(s) (repos/api, repos/web); 0 already there ()",
+    "plan": "wrote the plan",
+    "plan-docs": "3 file(s) under docs: docs/2-engineering/plans/2026-12-11-version/plan.json, docs/2-engineering/plans/2026-12-11-version/plan.md, docs/2-engineering/plans/2026-12-11-version/tasks.md",
+    "ready": "2 task(s) are ready, from the output of plan (.factory/runs/20261211-020655-265c40/outputs/plan.json)",
+    "reuse-docs": "2 file(s) under docs: docs/2-engineering/reviews/2026-12-11-version-reuse-review.json, docs/2-engineering/reviews/2026-12-11-version-reuse-review.md",
+    "reuse-review": "nothing to remove",
+    "spec": "wrote the spec and named the leaves",
+    "spec-docs": "3 file(s) under docs: docs/2-engineering/specs/2026-12-11-version.json, docs/2-engineering/specs/2026-12-11-version.md, docs/leaves.yaml",
+    "ui-design": "joined 1 screen(s) into the ygg.ui/v1",
+    "ui-docs": "15 file(s) under docs: docs/2-engineering/ui/2026-12-11-version/ui.json, docs/2-engineering/ui/2026-12-11-version/ui.md, docs/2-engineering/ui/2026-12-11-version/ui/home.html, docs/2-engineering/ui/2026-12-11-version/ui/recipes.css, docs/2-engineering/ui/2026-12-11-version/ui/placeholder.svg, docs/2-engineering/ui/2026-12-11-version/ui/tokens.css, docs/2-engineering/ui/2026-12-11-version/ui/fonts.css, docs/2-engineering/ui/2026-12-11-version/ui/logo/logo.svg, docs/2-engineering/ui/2026-12-11-version/ui/logo/logo-dark.svg, docs/2-engineering/ui/2026-12-11-version/ui/fonts/figtree/web/Figtree-Italic[wght].woff2, docs/2-engineering/ui/2026-12-11-version/ui/fonts/figtree/web/Figtree[wght].woff2, docs/2-engineering/ui/2026-12-11-version/ui/fonts/youngserif/web/YoungSerif-Regular.woff2, docs/2-engineering/ui/2026-12-11-version/ui/fonts/figtree/OFL.txt, docs/2-engineering/ui/2026-12-11-version/ui/fonts/youngserif/OFL.txt, docs/2-engineering/ui/2026-12-11-version/ui/components.css",
+    "ui-outline": "outlined the one screen",
+    "ui-recipes": "no component of its own",
+    "ui-screen-home": "designed the home screen",
+    "version-t001-implement": "passed in attempt 1 of 3 with 0 minor finding(s) open",
+    "version-t001-land": "merged ygg/20261211-020655-265c40 into main at 24443f18fb6fc3afb04df8513c37f80ec7b123a9"
+  },
+  "judged": {
+    "version-t001-move": "24443f18fb6fc3afb04df8513c37f80ec7b123a9"
+  },
+  "skills": {
+    "hash": "c5221bd1c64f787a2711ef56bbb9f36c124d836b79b393c54bd94013080fca51",
+    "skills": [
+      "ponytail-review",
+      "retro"
+    ]
+  },
+  "prompt_sha256": {
+    "helheim-go:prompts/implementer.md": "d39be23cb1540f9bc2a98490f187a81f5f1b3dbfeb26f4e78544bbee6ce1fe50",
+    "helheim-go:templates/api/AGENTS.md": "c5a4812d1175cb8a51bb0f6ad3b7b1d1d9dacb1e63e3301e8427acd32eb7fe19",
+    "midgard-react:templates/web/AGENTS.md": "841f91f310f84538b855faf12f1e4e977f98b27d3c2e83d2182c50e495dbc648",
+    "prompts/conformance.md": "e2bd0d7cf85313bb817580cdbdf04f158149e7b233377efff11128d323b917c4",
+    "prompts/design.md": "a38e7b6197460e46e92ac51bba71c377d95804bdd4f4c489a65149d15a1f6122",
+    "prompts/plan.md": "1219adeb500e38629aa898297a070b02945c72ce19fcd82b8a67e39805878180",
+    "prompts/retro.md": "0044fa22a3a5342e5acddd6fb9903ddd14fe462b87640d9802dde49a761b7be9",
+    "prompts/reuse-review.md": "bc4c236cbc7866171918578b47621f6fc67c63315b9afe3735317b89f296667a",
+    "prompts/reviewer-quality.md": "c8f08b0bb82ccdb8041f722eda31699b0c71179fe9edd4970cb815d5a495d12f",
+    "prompts/reviewer-simplicity.md": "9caf77e32bd68cc3fd29aed8aa031e6b9b736b2a3acc164741557ce38a42d014",
+    "prompts/reviewer-spec.md": "dd5f85ea8cc25042c2fbd624b85220bb54e06371d1d1d723fe823de814ab7a70",
+    "prompts/spec.md": "f9cc47a5af102afda32c6b94c638a2948c98e4bc7f3ffd134756833cf25b9e21",
+    "prompts/ui-outline.md": "64d8e27f661de976c1a963ae20aa197fd35d1d61e84d8c063c5c7458cfe0148e",
+    "prompts/ui-recipes.md": "59231c0964b25d158cb9cb0aa0dd9c5875d4422a672bf09df82aeeb73ccc1bee",
+    "prompts/ui-screen.md": "05f78a4fa18bef7290989411f90ab4a3dc260b0a6461c61812f03d40bdff25d6"
+  },
+  "skill_sha256": {
+    "ponytail-review": "d02d0791166acc0fb4ff408e7ed5303deabc78d6f93c8702b9d9538063e65d4d",
+    "retro": "4c950089eed6f65ec757e94f0d1c13a1b9f69fb0c272c6b5ba2503cb3d615004"
+  },
+  "usage": {
+    "in_tok": 8500,
+    "out_tok": 850,
+    "cache_tok": 0,
+    "turns": 17,
+    "cost_usd": 0,
+    "cost_estimated": false
+  },
+  "loops": {
+    "version-t001-implement": {
+      "state": {
+        "attempt": 1,
+        "limit": 3,
+        "phase": "ladder",
+        "passed": true,
+        "book": {},
+        "looked": {
+          "quality": 1,
+          "simplicity": 1,
+          "spec-compliance": 1
+        },
+        "first_look": 1
+      },
+      "base": "94d2c576a607b559b021d07615fd3b4c7b4c67de",
+      "commits": {
+        "1": "24443f18fb6fc3afb04df8513c37f80ec7b123a9"
+      },
+      "checks": [
+        {
+          "check": "static",
+          "passed": true
+        },
+        {
+          "check": "unit",
+          "passed": true,
+          "passed_tests": [
+            "api/internal/store.TestMigrationsAreNamedInTheOrderTheyRun",
+            "api/internal/httpapi.TestTheHealthRouteSaysOK",
+            "api/internal/httpapi.TestOnlyGetReachesTheHealthRoute",
+            "api/internal/authztest.TestAnOwnerSeesTheNoteAndAnotherUserDoesNot",
+            "api/cmd/api.TestPortComesFromTheEnvironmentOr8080",
+            "api/internal/httpapi.TestTheHealthRouteIsUnderTheAPIPrefixOnly",
+            "api/cmd/api.TestListensOnHost",
+            "api/internal/httpapi.TestAnUnknownRouteIsA404WithAJSONBody",
+            "api/internal/authztest.TestACheckFailsWhenAnotherUserGetsAnythingButForbiddenOrNotFound",
+            "api/internal/authztest.TestACheckFailsWhenTheOwnerCannotSeeTheResource",
+            "api/internal/authztest.TestACheckFailsWhenTheTestIsNotNamedForTheOperation",
+            "api/internal/httpapi.TestTheHealthRouteTellsWhetherTheDatabaseAnswers",
+            "api/internal/authztest.TestACheckWritesWhatBothUsersGotForTheFactoryToRead",
+            "api/internal/httpapi.TestVersionIsServed",
+            "api/internal/httpapi.TestOnlyGetReachesVersion"
+          ]
+        },
+        {
+          "check": "tdd",
+          "passed": true
+        },
+        {
+          "check": "contract",
+          "passed": true
+        },
+        {
+          "check": "deps",
+          "passed": true
+        },
+        {
+          "check": "security",
+          "passed": true
+        },
+        {
+          "check": "authz",
+          "passed": true
+        },
+        {
+          "check": "integration",
+          "passed": true,
+          "passed_tests": [
+            "api/cmd/api.TestPortComesFromTheEnvironmentOr8080",
+            "api/cmd/api.TestListensOnHost",
+            "api/internal/authztest.TestAnOwnerSeesTheNoteAndAnotherUserDoesNot",
+            "api/internal/authztest.TestACheckFailsWhenAnotherUserGetsAnythingButForbiddenOrNotFound",
+            "api/internal/authztest.TestACheckFailsWhenTheOwnerCannotSeeTheResource",
+            "api/internal/httpapi.TestTheHealthRouteSaysOK",
+            "api/internal/authztest.TestACheckFailsWhenTheTestIsNotNamedForTheOperation",
+            "api/internal/httpapi.TestOnlyGetReachesTheHealthRoute",
+            "api/internal/authztest.TestACheckWritesWhatBothUsersGotForTheFactoryToRead",
+            "api/internal/httpapi.TestTheHealthRouteIsUnderTheAPIPrefixOnly",
+            "api/internal/httpapi.TestAnUnknownRouteIsA404WithAJSONBody",
+            "api/internal/httpapi.TestTheHealthRouteTellsWhetherTheDatabaseAnswers",
+            "api/internal/httpapi.TestVersionIsServed",
+            "api/internal/httpapi.TestOnlyGetReachesVersion",
+            "api/internal/store.TestTheStoreMigratesAndAnswersQueries",
+            "api/internal/store.TestMigrationsAreNamedInTheOrderTheyRun"
+          ]
+        }
+      ],
+      "checks_attempt": 1,
+      "check_ran": {
+        "authz": 1,
+        "contract": 1,
+        "deps": 1,
+        "integration": 1,
+        "security": 1,
+        "static": 1,
+        "tdd": 1,
+        "unit": 1
+      }
+    }
+  },
+  "features": [
+    {
+      "id": "version-T001",
+      "title": "The API says its version",
+      "criteria": [
+        "GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}.",
+        "Any other method on /api/version answers 405.",
+        "openapi.yaml describes /api/version."
+      ],
+      "test": "internal/httpapi/version_test.go TestVersionIsServed",
+      "layer": "repos/api",
+      "size": "S",
+      "depends_on": [],
+      "line": 0,
+      "text": "Add the route GET /api/version to the API, at that path. It answers 200 with the JSON {\"version\": \"0.1.0\"}; any other method answers 405. Describe it in openapi.yaml.",
+      "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n",
+      "status": "doing"
+    },
+    {
+      "id": "version-T002",
+      "title": "The home screen shows the version",
+      "criteria": [
+        "The home screen shows API version: 0.1.0 below the health line.",
+        "The web app's copy of the contract has /api/version, exactly as the API describes it."
+      ],
+      "test": "src/screens/home/view.test.tsx",
+      "layer": "repos/web",
+      "size": "S",
+      "depends_on": [
+        "version-T001"
+      ],
+      "line": 0,
+      "text": "Show the line API version: 0.1.0 on the home screen, below the health line, as the UI design draws it. The screen's hook reads it from GET /api/version. Copy /api/version into contracts/api.openapi.yaml as the API describes it.",
+      "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n",
+      "screens": [
+        {
+          "screen": "home"
+        }
+      ],
+      "status": "todo"
+    }
+  ],
+  "plan_source": ".factory/runs/20261211-020655-265c40/outputs/plan.json",
+  "plan_sha256": "c9bd435a8bda280dbc8bf2de6bf4d20679b610d3582ffc2be34bbde2cd16e6c8",
+  "expanded": {
+    "tasks": true
+  },
+  "new_leaves": {
+    "repos/api": true,
+    "repos/web": true
+  },
+  "outputs": {
+    "conformance": {
+      "contract": "ygg.conformance/v1",
+      "path": "outputs/conformance.json",
+      "sha256": "20f4973367ec3bef8239d9652de3c2337cebbd1db46da251bfb73b61e190ecca",
+      "attempt": 1
+    },
+    "design": {
+      "contract": "ygg.design/v1",
+      "path": "outputs/design.json",
+      "sha256": "ea3a958e9cbb0b36eae5ef8daa93ce872042c7fc554703ff3ee27ee0e7914647",
+      "attempt": 1,
+      "view": "docs/1-product/design/2026-12-11-version.md"
+    },
+    "plan": {
+      "contract": "ygg.plan/v1",
+      "path": "outputs/plan.json",
+      "sha256": "c9bd435a8bda280dbc8bf2de6bf4d20679b610d3582ffc2be34bbde2cd16e6c8",
+      "attempt": 1,
+      "view": "docs/2-engineering/plans/2026-12-11-version/plan.md"
+    },
+    "reuse-review": {
+      "contract": "ygg.reuse-review/v1",
+      "path": "outputs/reuse-review.json",
+      "sha256": "e1162e0bd5f19c290c3e3c28e086d3ff00d5e902957567357f7dbf4f523f25f1",
+      "attempt": 1,
+      "view": "docs/2-engineering/reviews/2026-12-11-version-reuse-review.md"
+    },
+    "spec": {
+      "contract": "ygg.spec/v1",
+      "path": "outputs/spec.json",
+      "sha256": "454f5d118b844320faf8deafe413d48bf08de9840a15a23a12fe2ee86c429eea",
+      "attempt": 1,
+      "view": "docs/2-engineering/specs/2026-12-11-version.md"
+    },
+    "ui-design": {
+      "contract": "ygg.ui/v1",
+      "path": "outputs/ui-design.json",
+      "sha256": "64fdb227eae2249de70066dfbaaacb54e228b605ae3d7f6d324720e33beef481",
+      "attempt": 1,
+      "view": "docs/2-engineering/ui/2026-12-11-version/ui.md"
+    },
+    "ui-outline": {
+      "contract": "ygg.ui-outline/v1",
+      "path": "outputs/ui-outline.json",
+      "sha256": "cb2102ba7faee1fbb6839728bb8f70f2f5006738ad96dae34b61ba830b9bb5a9",
+      "attempt": 1
+    },
+    "ui-recipes": {
+      "contract": "ygg.ui-recipes/v1",
+      "path": "outputs/ui-recipes.json",
+      "sha256": "28ffcd4d971df51c10cc14d98c87ae467868f17a7c3d02706908b544c39b9842",
+      "attempt": 1
+    },
+    "ui-screen-home": {
+      "contract": "ygg.ui-screen/v1",
+      "path": "outputs/ui-screen-home.json",
+      "sha256": "2706d1a60a80b3c76c6509a3250d4e51d111fbe2e5b89ec350facc37154326f5",
+      "attempt": 1
+    },
+    "version-t001-implement": {
+      "contract": "ygg.implement/v1",
+      "path": "outputs/version-t001-implement.json",
+      "sha256": "d67891667d29c3006498063c5545b1d55433846dd24c39ab24ccb017f2c90127",
+      "attempt": 1
+    },
+    "version-t001-implement-quality": {
+      "contract": "ygg.review/v1",
+      "path": "outputs/version-t001-implement-quality.json",
+      "sha256": "6e96a492bc9fa40d22212c5be0396a203f3dbd4916cf97ebe2f66b6d54fa4a9a",
+      "attempt": 1
+    },
+    "version-t001-implement-simplicity": {
+      "contract": "ygg.review/v1",
+      "path": "outputs/version-t001-implement-simplicity.json",
+      "sha256": "6e96a492bc9fa40d22212c5be0396a203f3dbd4916cf97ebe2f66b6d54fa4a9a",
+      "attempt": 1
+    },
+    "version-t001-implement-spec-compliance": {
+      "contract": "ygg.review/v1",
+      "path": "outputs/version-t001-implement-spec-compliance.json",
+      "sha256": "6e96a492bc9fa40d22212c5be0396a203f3dbd4916cf97ebe2f66b6d54fa4a9a",
+      "attempt": 1
+    }
+  },
+  "ledger": {
+    "seq": 0,
+    "hash": ""
+  },
+  "created": "@@T+0@@",
+  "updated": "@@T+321796@@"
+}

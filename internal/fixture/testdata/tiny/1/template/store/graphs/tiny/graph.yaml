@@ -1,0 +1,7 @@
+name: tiny
+version: 1.0.0
+schema: 2
+nodes:
+  - { id: design, kind: agent, role: planner, prompt: prompts/design.md, repo: repos/app, input: [rejection], output: ygg.implement/v1 }
+  - { id: design-gate, kind: gate, gate: design }
+  - { id: spec-gate, kind: gate, gate: spec }

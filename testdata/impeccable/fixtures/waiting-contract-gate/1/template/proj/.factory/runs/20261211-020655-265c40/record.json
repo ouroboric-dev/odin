@@ -1,0 +1,276 @@
+{
+  "run": "20261211-020655-265c40",
+  "status": "stopped",
+  "mode": "unattended",
+  "graph": "software",
+  "graph_version": "0.1.0",
+  "factory": [
+    "odin unknown gungnir local gleipnir local jormungandr local havamal local"
+  ],
+  "config_sha256": "@@SHA256:factory.yaml@@",
+  "brief_sha256": "cc3f54be53dbf00e9024e4390210cdc94bfb3a409a8b82ef77c6029883ceb92a",
+  "roles": {
+    "designer": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "implementer": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "planner": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "retrospective": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "reviewer": {
+      "agent": "scripted",
+      "model": "none"
+    }
+  },
+  "realms": {
+    "helheim-go": "0.1.0",
+    "midgard-react": "0.1.0",
+    "niflheim-local": "0.1.0"
+  },
+  "time": {
+    "elapsed_ms": 321783,
+    "active_ms": 321783,
+    "approval_wait_ms": 0,
+    "stopped_ms": 0
+  },
+  "usage": {
+    "in_tokens": 8500,
+    "out_tokens": 850,
+    "cache_read_tokens": 0,
+    "turns": 17,
+    "cost_usd": 0,
+    "estimated_usd": 0,
+    "billed_usd": 0,
+    "sessions": 9,
+    "unpriced_sessions": 0
+  },
+  "by_role": {
+    "designer scripted none": {
+      "in_tokens": 1000,
+      "out_tokens": 100,
+      "cache_read_tokens": 0,
+      "turns": 2,
+      "cost_usd": 0,
+      "estimated_usd": 0,
+      "billed_usd": 0,
+      "sessions": 1,
+      "unpriced_sessions": 0
+    },
+    "implementer scripted none": {
+      "in_tokens": 2000,
+      "out_tokens": 200,
+      "cache_read_tokens": 0,
+      "turns": 4,
+      "cost_usd": 0,
+      "estimated_usd": 0,
+      "billed_usd": 0,
+      "sessions": 1,
+      "unpriced_sessions": 0
+    },
+    "planner scripted none": {
+      "in_tokens": 4500,
+      "out_tokens": 450,
+      "cache_read_tokens": 0,
+      "turns": 9,
+      "cost_usd": 0,
+      "estimated_usd": 0,
+      "billed_usd": 0,
+      "sessions": 5,
+      "unpriced_sessions": 0
+    },
+    "reviewer scripted none": {
+      "in_tokens": 1000,
+      "out_tokens": 100,
+      "cache_read_tokens": 0,
+      "turns": 2,
+      "cost_usd": 0,
+      "estimated_usd": 0,
+      "billed_usd": 0,
+      "sessions": 2,
+      "unpriced_sessions": 0
+    }
+  },
+  "tasks": [
+    {
+      "id": "version-T001",
+      "title": "The API says its version",
+      "leaf": "repos/api",
+      "status": "doing",
+      "usage": {
+        "in_tokens": 2000,
+        "out_tokens": 200,
+        "cache_read_tokens": 0,
+        "turns": 4,
+        "cost_usd": 0,
+        "estimated_usd": 0,
+        "billed_usd": 0,
+        "sessions": 1,
+        "unpriced_sessions": 0
+      },
+      "size": "S",
+      "attempts": 1
+    },
+    {
+      "id": "version-T002",
+      "title": "The home screen shows the version",
+      "leaf": "repos/web",
+      "status": "todo",
+      "usage": {
+        "in_tokens": 0,
+        "out_tokens": 0,
+        "cache_read_tokens": 0,
+        "turns": 0,
+        "cost_usd": 0,
+        "estimated_usd": 0,
+        "billed_usd": 0,
+        "sessions": 0,
+        "unpriced_sessions": 0
+      },
+      "size": "S"
+    }
+  ],
+  "leaves": {
+    "repos/api": {
+      "tasks": 1,
+      "done": 0,
+      "blocked": 0,
+      "usage": {
+        "in_tokens": 2000,
+        "out_tokens": 200,
+        "cache_read_tokens": 0,
+        "turns": 4,
+        "cost_usd": 0,
+        "estimated_usd": 0,
+        "billed_usd": 0,
+        "sessions": 1,
+        "unpriced_sessions": 0
+      }
+    },
+    "repos/web": {
+      "tasks": 1,
+      "done": 0,
+      "blocked": 0,
+      "usage": {
+        "in_tokens": 0,
+        "out_tokens": 0,
+        "cache_read_tokens": 0,
+        "turns": 0,
+        "cost_usd": 0,
+        "estimated_usd": 0,
+        "billed_usd": 0,
+        "sessions": 0,
+        "unpriced_sessions": 0
+      }
+    }
+  },
+  "blocked_tasks": [],
+  "retries": 0,
+  "warnings": [],
+  "loops": {
+    "finished": 1,
+    "passed": 1,
+    "gave_up": 0,
+    "first_pass": {
+      "n": 1,
+      "d": 1
+    },
+    "avg_attempts": 1
+  },
+  "review": {
+    "vetoes": {
+      "n": 0,
+      "d": 1
+    }
+  },
+  "findings": {
+    "raised_by_check": 0,
+    "raised_by_review": 0,
+    "raised_unattributed": 0,
+    "closed": 0,
+    "reopened": 0,
+    "overruled": 0,
+    "disputes_ignored": 0
+  },
+  "interventions": {
+    "rejections": 0,
+    "noted_approvals": 0,
+    "escalations": 0,
+    "items": null
+  },
+  "routing": {
+    "lookups": 0,
+    "indexes": 0
+  },
+  "setup": {
+    "roles": {
+      "designer": {
+        "agent": "scripted",
+        "model": "none",
+        "reasoning": "low"
+      },
+      "implementer": {
+        "agent": "scripted",
+        "model": "none"
+      },
+      "planner": {
+        "agent": "scripted",
+        "model": "none"
+      },
+      "retrospective": {
+        "agent": "scripted",
+        "model": "none"
+      },
+      "reviewer": {
+        "agent": "scripted",
+        "model": "none"
+      }
+    },
+    "graph": {
+      "software": "f5678bf40f03307c86f4a7dadc7719d42885ed4b82755ae2a7c32c3beec65b2a"
+    },
+    "prompts": {
+      "helheim-go:prompts/implementer.md": "d39be23cb1540f9bc2a98490f187a81f5f1b3dbfeb26f4e78544bbee6ce1fe50",
+      "helheim-go:templates/api/AGENTS.md": "c5a4812d1175cb8a51bb0f6ad3b7b1d1d9dacb1e63e3301e8427acd32eb7fe19",
+      "midgard-react:templates/web/AGENTS.md": "841f91f310f84538b855faf12f1e4e977f98b27d3c2e83d2182c50e495dbc648",
+      "prompts/conformance.md": "e2bd0d7cf85313bb817580cdbdf04f158149e7b233377efff11128d323b917c4",
+      "prompts/design.md": "a38e7b6197460e46e92ac51bba71c377d95804bdd4f4c489a65149d15a1f6122",
+      "prompts/plan.md": "1219adeb500e38629aa898297a070b02945c72ce19fcd82b8a67e39805878180",
+      "prompts/retro.md": "0044fa22a3a5342e5acddd6fb9903ddd14fe462b87640d9802dde49a761b7be9",
+      "prompts/reuse-review.md": "bc4c236cbc7866171918578b47621f6fc67c63315b9afe3735317b89f296667a",
+      "prompts/reviewer-quality.md": "c8f08b0bb82ccdb8041f722eda31699b0c71179fe9edd4970cb815d5a495d12f",
+      "prompts/reviewer-simplicity.md": "9caf77e32bd68cc3fd29aed8aa031e6b9b736b2a3acc164741557ce38a42d014",
+      "prompts/reviewer-spec.md": "dd5f85ea8cc25042c2fbd624b85220bb54e06371d1d1d723fe823de814ab7a70",
+      "prompts/spec.md": "f9cc47a5af102afda32c6b94c638a2948c98e4bc7f3ffd134756833cf25b9e21",
+      "prompts/ui-outline.md": "64d8e27f661de976c1a963ae20aa197fd35d1d61e84d8c063c5c7458cfe0148e",
+      "prompts/ui-recipes.md": "59231c0964b25d158cb9cb0aa0dd9c5875d4422a672bf09df82aeeb73ccc1bee",
+      "prompts/ui-screen.md": "05f78a4fa18bef7290989411f90ab4a3dc260b0a6461c61812f03d40bdff25d6"
+    },
+    "skills": {
+      "ponytail-review": "d02d0791166acc0fb4ff408e7ed5303deabc78d6f93c8702b9d9538063e65d4d",
+      "retro": "4c950089eed6f65ec757e94f0d1c13a1b9f69fb0c272c6b5ba2503cb3d615004"
+    },
+    "realms": {
+      "helheim-go": "11f622ca23dbcddc9c5618927a666410a4b5847e04204bf67325f1e810c26e5b",
+      "midgard-react": "68f9a5ac48fd5862d36082377761d940120a4ae062cfcc3f9d059714022003de",
+      "niflheim-local": "1ad2990c7cb0723cf74bb10d549b2f4b93b93f06ed7dc325af1f4bcc68a178b0"
+    },
+    "factory": "odin unknown gungnir local gleipnir local jormungandr local havamal local"
+  },
+  "harness": {
+    "refused": {},
+    "turn_limited": {},
+    "repaired": {},
+    "blocked": [],
+    "notes": [],
+    "questions_left_to_spec": 0
+  }
+}
