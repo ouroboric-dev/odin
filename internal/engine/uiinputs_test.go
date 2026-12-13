@@ -82,7 +82,7 @@ func nodeOf(t *testing.T, r *run.Run, id string) schema.Node {
 func stagedPrompt(t *testing.T, r *run.Run, node string, extra map[string]string) string {
 	t.Helper()
 	n := nodeOf(t, r, node)
-	if err := seedScratch(r, n); err != nil {
+	if err := seedScratch(bg, r, n); err != nil {
 		t.Fatal(err)
 	}
 	if err := keepEarlierUI(context.Background(), r); err != nil {
@@ -208,7 +208,7 @@ func TestAKeptOutlineThatFailsItsCheckIsNotAnInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := nodeOf(t, r, "ui-recipes")
-	if err := seedScratch(r, n); err != nil {
+	if err := seedScratch(bg, r, n); err != nil {
 		t.Fatal(err)
 	}
 	if err := keepEarlierUI(context.Background(), r); err != nil {

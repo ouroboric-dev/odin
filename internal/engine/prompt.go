@@ -30,6 +30,10 @@ const (
 	repoInputs    = ".ygg-inputs"
 )
 
+// projectFolder is where the copy of the input project goes in a scratch workspace, beside out/ and design/
+// (seedScratch); never under inputs/, which promptFor empties.
+const projectFolder = "project"
+
 // promptFor is the prompt of a session of node n, or of its reviewer rv when rv is set: the role's prompt file
 // and its skills, as they are; for a scratch node, what its workspace holds; then one section for each input the
 // session declares, in the declared order, each rendered from its typed value (inputs.go); then how to hand back
