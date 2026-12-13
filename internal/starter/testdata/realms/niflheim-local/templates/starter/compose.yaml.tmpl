@@ -1,0 +1,107 @@
+{{- define "argv"}}[{{range $i, $a := .}}{{if $i}}, {{end}}{{json (makeEscape $a)}}{{end}}]{{end}}
+{{- define "secret"}}{{json (printf "${%s:?run make up, which writes .env}" .)}}{{end -}}
+# {{.Project}}: the whole product in containers. The runtime realm's services, and one service per leaf, built from
+# the leaf's Containerfile. Only a leaf with a host port is published; the rest talk on the compose network.
+# Needs Docker Compose {{.ComposeVersion}} or later, on a Docker engine or a Podman machine's. Start it with `make up`: it
+# writes .env (the local run's keys, random, never committed) on its first run. Data lives in the named volumes:
+# `make down` keeps them, `make reset-volumes CONFIRM=yes` deletes them. The project takes this folder's name.
+# Rendered from the runtime realm niflheim-local; the product owns this file.
+services:
+{{- range $svc := .Services}}
+  {{$svc.Name}}:
+    image: {{json $svc.Image}}
+{{- if $svc.Entrypoint}}
+    entrypoint: {{template "argv" $svc.Entrypoint}}
+{{- end}}
+{{- if $svc.Command}}
+    command:
+{{- range $svc.Command}}
+      - {{json (makeEscape .)}}
+{{- end}}
+{{- end}}
+{{- if $svc.Env}}
+    environment:
+{{- range $v := $svc.Env}}
+{{- $secret := ""}}
+{{- range $svc.Secrets}}{{if eq $v.Value (printf "${%s}" .)}}{{$secret = .}}{{end}}{{end}}
+{{- if $secret}}
+      {{$v.Name}}: {{template "secret" $secret}}
+{{- else}}
+      {{$v.Name}}: {{json $v.Value}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{- if $svc.Volumes}}
+    volumes:
+{{- range $svc.Volumes}}
+      - {{.Name}}:{{.Path}}
+{{- end}}
+{{- end}}
+{{- with $svc.Healthcheck}}
+    healthcheck:
+      test: {{template "argv" .Test}}
+{{- if .Interval}}
+      interval: {{.Interval}}
+{{- end}}
+{{- if .Timeout}}
+      timeout: {{.Timeout}}
+{{- end}}
+{{- if .Retries}}
+      retries: {{.Retries}}
+{{- end}}
+{{- end}}
+    restart: unless-stopped
+{{- end}}
+{{- range $leaf := .Leaves}}
+  {{$leaf.Service}}:
+    build:
+      context: {{json $leaf.Dir}}
+      dockerfile: Containerfile
+{{- if $leaf.Settings}}
+    environment:
+{{- range $leaf.Settings}}
+{{- if .Secret}}
+      {{.Name}}: {{template "secret" .Name}}
+{{- else}}
+      {{.Name}}: {{json (makeEscape .Value)}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{- if $leaf.HostPort}}
+    # HOST_PORT_{{$leaf.HostPort}}, in .env or the environment, moves it to another port of this machine.
+    ports:
+      - "${HOST_PORT_{{$leaf.HostPort}}:-{{$leaf.HostPort}}}:{{$leaf.Port}}"
+{{- end}}
+{{- if or $leaf.Needs $leaf.Consumes}}
+    depends_on:
+{{- range $need := $leaf.Needs}}
+{{- range $.Services}}{{if eq .Name $need}}
+      {{$need}}:
+        condition: {{if .Healthcheck}}service_healthy{{else}}service_started{{end}}
+{{- end}}{{end}}
+{{- end}}
+{{- range $leaf.Consumes}}
+      {{.Service}}:
+        condition: service_started
+{{- end}}
+{{- end}}
+    restart: unless-stopped
+{{- end}}
+{{- with .Leaves}}{{with index . 0}}
+  # The dev container's service (.devcontainer/devcontainer.json): this folder, mounted in the first leaf's dev
+  # image. Only a command that names it starts it, as the dev container does; make up leaves it out.
+  work:
+    image: {{json .Image}}
+    profiles: ["dev"]
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: ["sleep", "infinity"]
+{{- end}}{{end}}
+{{- $volumes := false}}{{range .Services}}{{if .Volumes}}{{$volumes = true}}{{end}}{{end}}
+{{- if $volumes}}
+volumes:
+{{- range .Services}}{{range .Volumes}}
+  {{.Name}}: {}
+{{- end}}{{end}}
+{{- end}}

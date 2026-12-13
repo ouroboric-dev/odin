@@ -1,0 +1,85 @@
+# example-studio: the whole product in containers. The runtime realm's services, and one service per leaf, built from
+# the leaf's Containerfile. Only a leaf with a host port is published; the rest talk on the compose network.
+# Needs Docker Compose 2.40.3 or later, on a Docker engine or a Podman machine's. Start it with `make up`: it
+# writes .env (the local run's keys, random, never committed) on its first run. Data lives in the named volumes:
+# `make down` keeps them, `make reset-volumes CONFIRM=yes` deletes them. The project takes this folder's name.
+# Rendered from the runtime realm niflheim-local; the product owns this file.
+services:
+  postgres:
+    image: "docker.io/library/postgres:18.4-bookworm@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    environment:
+      POSTGRES_DB: "app"
+      POSTGRES_HOST_AUTH_METHOD: "trust"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "app"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  s3:
+    image: "docker.io/chrislusf/seaweedfs:4.45@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "printf '%s:%s' \"$$S3_ACCESS_KEY_ID\" \"$$S3_SECRET_ACCESS_KEY\" > /tmp/identity && exec weed server -s3 -dir=/data -s3.port=8333"
+    environment:
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?run make up, which writes .env}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?run make up, which writes .env}"
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    restart: unless-stopped
+  api:
+    build:
+      context: "repos/api"
+      dockerfile: Containerfile
+    environment:
+      DATABASE_URL: "postgres://postgres@postgres:5432/app?sslmode=disable"
+      DATA_DIR: "/data"
+      PORT: "8080"
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:?run make up, which writes .env}"
+      S3_BUCKET: "example-studio"
+      S3_ENDPOINT: "http://s3:8333"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:?run make up, which writes .env}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    restart: unless-stopped
+  web:
+    build:
+      context: "repos/web"
+      dockerfile: Containerfile
+    environment:
+      API_URL: "http://api:8080"
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      S3_BUCKET: "example-studio"
+      S3_ENDPOINT: "http://s3:8333"
+    # HOST_PORT_3000, in .env or the environment, moves it to another port of this machine.
+    ports:
+      - "${HOST_PORT_3000:-3000}:3000"
+    depends_on:
+      s3:
+        condition: service_healthy
+      api:
+        condition: service_started
+    restart: unless-stopped
+  # The dev container's service (.devcontainer/devcontainer.json): this folder, mounted in the first leaf's dev
+  # image. Only a command that names it starts it, as the dev container does; make up leaves it out.
+  work:
+    image: "docker.io/library/golang:1.26@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    profiles: ["dev"]
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: ["sleep", "infinity"]
+volumes:
+  postgres-data: {}
+  s3-data: {}
