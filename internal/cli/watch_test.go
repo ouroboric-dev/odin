@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +15,8 @@ import (
 )
 
 // A run that a process holds is live. The test holds the run's lock itself, as ygg does. The run ends only once the
-// watch has printed it running three times, however slow each print is under load.
+// watch has printed it running three times, however slow each print is under load. The interval is checked from the
+// time of each print: no gap is shorter than the interval, and the shortest is far below the 2 s default.
 func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
@@ -61,9 +63,24 @@ func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T
 	if !strings.Contains(printed[strings.LastIndex(printed, out.mark):], "status:   done") {
 		t.Errorf("the last block does not show the run as done:\n%s", printed)
 	}
+	// A print starts at least the interval after the one before it ends, so a gap below 100ms is a watch that does
+	// not wait. A slow print only makes a gap longer, so only the shortest gap is held below the default of 2s.
+	gaps := out.gaps()
+	if len(gaps) == 0 {
+		t.Fatalf("no gap between prints:\n%s", printed)
+	}
+	for i, g := range gaps {
+		if g < 100*time.Millisecond {
+			t.Errorf("print %d came %s after the one before it, less than the 100ms interval", i+2, g)
+		}
+	}
+	if shortest := slices.Min(gaps); shortest >= 1500*time.Millisecond {
+		t.Errorf("the shortest gap between prints is %s; with --interval 100ms it is far below the 2s default (gaps %v)", shortest, gaps)
+	}
 }
 
-// printCounter is the watch's stdout. It closes reached once mark has been written want times.
+// printCounter is the watch's stdout. It notes the time of each print (each write of mark), and closes reached once
+// mark has been written want times.
 type printCounter struct {
 	mu      sync.Mutex
 	buf     bytes.Buffer
@@ -71,12 +88,16 @@ type printCounter struct {
 	want    int
 	reached chan struct{}
 	closed  bool
+	times   []time.Time
 }
 
 func (p *printCounter) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n, err := p.buf.Write(b)
+	for range strings.Count(string(b), p.mark) {
+		p.times = append(p.times, time.Now())
+	}
 	if !p.closed && strings.Count(p.buf.String(), p.mark) >= p.want {
 		p.closed = true
 		close(p.reached)
@@ -88,6 +109,17 @@ func (p *printCounter) String() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.buf.String()
+}
+
+// gaps is the time between each print and the one before it.
+func (p *printCounter) gaps() []time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var gaps []time.Duration
+	for i := 1; i < len(p.times); i++ {
+		gaps = append(gaps, p.times[i].Sub(p.times[i-1]))
+	}
+	return gaps
 }
 
 func TestStatusWatchOfARunNoProcessHoldsPrintsOnceAndReturns(t *testing.T) {
