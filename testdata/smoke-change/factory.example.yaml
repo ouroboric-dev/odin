@@ -1,0 +1,31 @@
+# An example factory.yaml for the change smoke run (change graph CG-T15): the library graph voluspa/change (its steps
+# and its loop are jormungandr's) on Example Studio's project, whose one leaf tools/hello is of the realm nidavellir-go,
+# built with scripted agents on a real container engine. The agents cost nothing: they answer from script.yaml, and
+# every command the realm runs (the check ladder of the task, the accept check of the move) is real. Copy it, set the
+# engine, the mounts, the realm folder and the libraries for your machine (`ygg run --graph voluspa/change` finds the
+# graph in the libraries; the leaf's realm comes from the realm store). The factory ships no defaults for the caps. It
+# has no grader section, so the graph's grade is skipped and the retrospective reads a record with no grade. The run
+# is unattended: the proposal's gate (design) passes by itself, and the graph stops at no other. ouroboric's
+# ygg-smoke-change.sh builds the project from project/ and runs it:
+# ygg run --project <project> --graph voluspa/change --brief /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/brief.md
+mode: unattended
+privacy: strict
+gates:
+  design: auto
+roles:
+  planner: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
+  implementer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
+  reviewer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
+  retrospective: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
+budget:
+  per_run: { tokens: 1000000, turns: 1000 }
+  per_day: { tokens: 2000000, turns: 2000 }
+sandbox:
+  engine: unix:///mnt/wsl/podman-sockets/podman-machine-default/podman-user.sock
+  mounts:
+    - { host: /home/OPERATOR/ygg, engine: /mnt/wsl/ygg-bind }
+realms:
+  dir: /home/OPERATOR/yggdrasil/realms
+libraries:
+  voluspa: { dir: /home/OPERATOR/yggdrasil/libraries/voluspa }
+  jormungandr: { dir: /home/OPERATOR/yggdrasil/engine/jormungandr }

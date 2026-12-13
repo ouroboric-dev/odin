@@ -1,0 +1,5 @@
+root: true
+owner: example-studio
+visibility: private
+children:
+  tools/hello: {kind: leaf, owner: example-studio, visibility: private, realm: nidavellir-go, realm_version: 0.1.0}
