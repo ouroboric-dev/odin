@@ -18,11 +18,11 @@
 // folder --out (<fixtures dir>/<id>/<version>), new or empty. --state names the state the run is in, with --since its
 // default since (without it, the time from the run's last event to now, to the second). --last-visit is when the
 // operator last looked, from the run's start (without it, last-event, at the run's last event). --comment is written
-// above fixture.yaml, a line a line. --include, which may be given more than once, copies a folder the run reads
-// outside the project and the store (a scripted role's script) into the fixture's store/STORE_SUBDIR, and writes its
-// paths there. --exclude, which may be given more than once, leaves a file or folder of the run's folder out of the
-// fixture (transcripts, sandbox files, logs), before the rewrite and the refusal. --config is the factory.yaml the
-// fixture carries, in place of the run's config_path (a copied run still names the first run's): config_path is
+// above fixture.yaml, each of its lines a comment line. --include, which may be given more than once, copies a folder
+// the run reads outside the project and the store (a scripted role's script) into the fixture's store/STORE_SUBDIR, and
+// writes its paths there. --exclude, which may be given more than once, leaves a file or folder of the run's folder out
+// of the fixture (transcripts, sandbox files, logs), before the rewrite and the refusal. --config is the factory.yaml
+// the fixture carries, in place of the run's config_path (a copied run still names the first run's): config_path is
 // written as the fixture's, and a hash of the run's file, when it is there, as the hash of the fixture's. --map, which
 // may be given more than once, writes a folder or file the run names outside the project and the store (OLD, absolute)
 // as a place of the fixture (NEW: proj, store/realms, . for its root), and copies nothing from it: a realm folder under

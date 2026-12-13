@@ -241,6 +241,25 @@ func TestCaptureMap(t *testing.T) {
 	}
 }
 
+// TestCaptureRealmInStore captures a run whose realm is a folder of the store that is not there, as a generated
+// fixture's realms are when its store holds no copy of them: the viewer never reads a realm, so capture says nothing
+// of its hash.
+func TestCaptureRealmInStore(t *testing.T) {
+	out := generated(t)
+	s := mustState(t, out)
+	s.Realms["near"] = run.RealmRecord{Version: "1.0.0", Dir: filepath.Join(out, "store", "realms", "near"), SHA256: strings.Repeat("0", 64)}
+	if err := s.Save(run.Dir(filepath.Join(out, "proj"), tinyRun)); err != nil {
+		t.Fatal(err)
+	}
+	fixture, warnings := captureWarned(t, out, tinyOptions(t))
+	if strings.Contains(warnings, "near") || strings.Contains(warnings, "hashes to") {
+		t.Errorf("capture warned of the realm:\n%s", warnings)
+	}
+	if got := readRunPaths(t, fixture).Realms["near"].Dir; got != "@@ROOT@@/store/realms/near" {
+		t.Errorf("the realm near's dir %q; want @@ROOT@@/store/realms/near", got)
+	}
+}
+
 // TestCaptureRealmOutside refuses a realm outside the store that is not the graph pack and is not mapped, whether
 // its folder is there or not, and says to map it: a realm is no graph pack, so a copy in the store's graphs would
 // make ygg doctor report an error the run never had. Nothing is written.

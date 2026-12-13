@@ -61,11 +61,13 @@ const gitHeader = `# The project's commits, oldest first. The generator commits 
 var (
 	// rfc3339Time finds every RFC 3339 time in a text.
 	rfc3339Time = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
-	// sha256Hex finds every SHA-256 written in hex, alone: no hex digit just before or after it.
+	// sha256Hex finds every 64 hex digits in a row, as a SHA-256 is written in hex. Only one that is the hash of a
+	// file the rewrite changed is replaced, so a longer run of digits is left alone unless 64 of them are such a hash.
 	sha256Hex = regexp.MustCompile(`[0-9a-f]{64}`)
 	// homeFolder is a home folder on Linux or macOS, /home/<name> or /Users/<name>, where a path starts: not after a
-	// character of a name, a slash or the @ of a placeholder, so the run's own .factory/runs/<run>/home is none.
-	homeFolder = regexp.MustCompile(`(?:^|[^A-Za-z0-9._+\-/@])(/(?:home|Users)/[^/\s"'<>]+)`)
+	// character of a name, a slash or the @ of a placeholder, so the run's own .factory/runs/<run>/home is none; or
+	// after file://, as in file:///home/<name>.
+	homeFolder = regexp.MustCompile(`(?:^|[^A-Za-z0-9._+\-/@]|(?i:file)://)(/(?:home|Users)/[^/\s"'<>]+)`)
 	// webApp and sessionTrailer are a link to a session and a commit's session trailer, which no fixture holds.
 	webApp         = regexp.MustCompile(`(?i)claude\.ai`)
 	sessionTrailer = regexp.MustCompile(`(?i)claude-session:`)
@@ -83,11 +85,11 @@ const scratchpad = "/tmp/" + "claude-"
 // factory.yaml and packs are in, becomes the fixture folder out (<fixtures dir>/<id>/<version>), which must not exist
 // or be empty.
 //
-// It copies the run's factory.yaml (its config_path, or Options.Config), the store, the packs and realms the run pinned
-// (byte for byte, into the fixture's own store when they are outside it; a realm outside the store must be under one
-// of Options.Map, and is not copied), the project's committed files (from its HEAD, as they are) with its commits as git.yaml, and the project's
-// .factory/ (the run's folder, and none of another run's). In every file but the committed ones and the packs, it
-// writes:
+// It copies the run's factory.yaml (its config_path, or Options.Config), the store, the packs and realms the run
+// pinned (byte for byte, into the fixture's own store when they are outside it; a realm outside the store must be
+// under one of Options.Map, and is not copied), the project's committed files (from its HEAD, as they are) with its
+// commits as git.yaml, and the project's .factory/ (the run's folder, and none of another run's). In every file but
+// the committed ones and the packs, it writes:
 //
 //   - @@ROOT@@ for the output folder: a path under the project is @@ROOT@@/proj/..., under the store
 //     @@ROOT@@/store/..., the config @@ROOT@@/factory.yaml, a pack outside the store @@ROOT@@/store/graphs/<name>,
@@ -101,11 +103,11 @@ const scratchpad = "/tmp/" + "claude-"
 // The ledger loses schema, seq and prev, and run.json the ledger's anchor: the generator writes them again.
 //
 // Capture refuses, and writes nothing, when a file of the fixture still names a home folder (/home/<name>/,
-// /Users/<name>/ or $HOME), a session id or a scratchpad path: the error names each file and line. It also refuses a
-// project whose committed files differ from its HEAD, that holds files outside .factory/ that are not committed, or
-// whose commits the format cannot hold, and a fixture that Load refuses. It builds the fixture in a new folder beside
-// out (or the nearest folder above it that exists) and renames it to out at the end. It runs git to read the
-// project, and writes nothing into the run.
+// /Users/<name>/, file:///home/<name>/ or $HOME), a session id, a scratchpad path, the web app's address or a session
+// trailer: the error names each file and line. It also refuses a project whose committed files differ from its
+// HEAD, that holds files outside .factory/ that are not committed, or whose commits the format cannot hold, and a
+// fixture that Load refuses. It builds the fixture in a new folder beside out (or the nearest folder above it that
+// exists) and renames it to out at the end. It runs git to read the project, and writes nothing into the run.
 func Capture(project, runID, store, out string, o Options) error {
 	if err := o.check(); err != nil {
 		return err
@@ -505,7 +507,8 @@ func (c *capturer) addMap(old, new string) {
 }
 
 // readPacks reads the packs the run pinned that are outside the store into store/graphs/<name>, and returns the
-// pinned packs' folders in the template, which are copied byte for byte.
+// pinned packs' folders in the template, which are copied byte for byte. It warns when the graph pack does not hash
+// to the run's pin; a realm's hash it leaves alone.
 func (c *capturer) readPacks() (map[string]bool, error) {
 	pinned := map[string]string{c.state.GraphDir: c.state.Graph} // folder: name
 	hashes := map[string]string{c.state.GraphDir: c.state.GraphPackSHA256}
@@ -522,18 +525,27 @@ func (c *capturer) readPacks() (map[string]bool, error) {
 			continue
 		}
 		if _, ok := under(c.store, dir); !ok && dir != c.state.GraphDir {
-			// A run's realm folders are a resume's to read: neither ygg graph nor ygg doctor reads them, so a mapped one
-			// is written as its place and nothing is copied from it. An unmapped one is refused: a realm is no graph
-			// pack, and a copy in the store's graphs would make ygg doctor report an error the run never had.
+			// A run's realm folders are a resume's to read: neither ygg graph nor ygg doctor reads them, so a mapped
+			// one is written as its place and nothing is copied from it. An unmapped one is refused: a realm is no
+			// graph pack, and a copy in the store's graphs would make ygg doctor report an error the run never had.
 			if c.mapped(dir) {
 				continue
 			}
 			return nil, fmt.Errorf("the realm %s's folder %s is outside the store; --map %s=<a place in the fixture> writes its path there",
 				pinned[dir], dir, dir)
 		}
-		if h, err := realm.Hash(dir); err != nil || h != hashes[dir] {
-			fmt.Fprintf(c.warn, "warning: the pack in %s hashes to %s (%v); the run pinned %s, so the viewer will not read it as the same\n",
-				dir, h, err, hashes[dir])
+		// The viewer reads the graph pack, and never a realm: only the graph pack's hash is worth a warning. A realm
+		// in the store that is not there, as a generated fixture's realms are, is written as its place, as a mapped
+		// one is.
+		if dir == c.state.GraphDir {
+			switch h, err := realm.Hash(dir); {
+			case err != nil:
+				fmt.Fprintf(c.warn, "warning: the pack in %s does not hash (%v); the run pinned %s, so the viewer will not read it as the same\n",
+					dir, err, hashes[dir])
+			case h != hashes[dir]:
+				fmt.Fprintf(c.warn, "warning: the pack in %s hashes to %s; the run pinned %s, so the viewer will not read it as the same\n",
+					dir, h, hashes[dir])
+			}
 		}
 		if rel, ok := under(c.store, dir); ok {
 			packs["store/"+rel] = true
@@ -680,9 +692,9 @@ func (c *capturer) readIncludes(includes []Include) error {
 	return nil
 }
 
-// readTree reads every file under dir into the template under rel, but a .git, folder or file. With pick, each file and folder is first given
-// to it: it may skip it (a folder with all it holds), and says whether it is rewritten; without, every file is taken
-// with rewrite.
+// readTree reads every file under dir into the template under rel, but a .git, folder or file. With pick, each file
+// and folder is first given to it: it may skip it (a folder with all it holds), and says whether it is rewritten;
+// without, every file is taken with rewrite.
 func (c *capturer) readTree(dir, rel string, rewrite bool, pick func(rel string) (skip, rewrite bool, err error)) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -1034,11 +1046,11 @@ func (c *capturer) checkConfigHash(hashes map[string]string) {
 func isText(data []byte) bool { return utf8.Valid(data) && !bytes.Contains(data, []byte{0}) }
 
 // writePaths writes @@ROOT@@/... for every path of the run's folders in text: a path starts where no path character
-// comes before it, and ends where a slash or no path character follows.
+// and no slash comes before it, or after file://, and ends where a slash or no path character follows.
 func (c *capturer) writePaths(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
-		if text[i] == '/' && (i == 0 || !pathChar(text[i-1]) && text[i-1] != '/') {
+		if text[i] == '/' && (i == 0 || !pathChar(text[i-1]) && text[i-1] != '/' || afterFileURL(text, i)) {
 			if m, ok := c.pathAt(text[i:]); ok {
 				b.WriteString(m.new)
 				i += len(m.old)
@@ -1059,6 +1071,11 @@ func (c *capturer) pathAt(text string) (pathMap, bool) {
 		}
 	}
 	return pathMap{}, false
+}
+
+// afterFileURL is whether the path at i in text is a file URL's, after file://, as in file:///srv/x.
+func afterFileURL(text string, i int) bool {
+	return i >= 7 && strings.EqualFold(text[i-7:i], "file://")
 }
 
 // pathChar is a character of a file's name.
@@ -1094,9 +1111,13 @@ func lineAt(text string, i int) int { return strings.Count(text[:i], "\n") + 1 }
 // refuse refuses the fixture in dir when a file of it, or its path, names a home folder (/home/<name>, /Users/<name>
 // or $HOME), a session id, a scratchpad path, the web app's address or a session trailer: the error names each file
 // and line, line 0 for its path.
-func (c *capturer) refuse(dir string) error {
+func (c *capturer) refuse(dir string) error { return refuseIn(dir, os.Getenv("HOME")) }
+
+// refuseIn is refuse with the capturing user's home folder given: home, or "" for none. A test of the committed
+// fixtures, which were captured on another machine, scans with none: the patterns are what count there. A file under
+// dir/template is named by its path from there, any other by its path from dir.
+func refuseIn(dir, home string) error {
 	var found []string
-	home := os.Getenv("HOME")
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -1129,7 +1150,7 @@ func (c *capturer) refuse(dir string) error {
 				}
 				at, end := i+j, i+j+len(home)
 				i = at + 1
-				if (at == 0 || !pathChar(text[at-1]) && text[at-1] != '/' && text[at-1] != '@') &&
+				if (at == 0 || !pathChar(text[at-1]) && text[at-1] != '/' && text[at-1] != '@' || afterFileURL(text, at)) &&
 					(end == len(text) || !pathChar(text[end])) && !homes[at] {
 					report(at, "the home folder, "+home)
 				}

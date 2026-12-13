@@ -123,8 +123,8 @@ func emptyFolder(out string) (string, error) {
 	return root, nil
 }
 
-// writeFiles writes the files and folders, of the template and the state, into root, with rootText for @@ROOT@@,
-// placeholders written: first the root's and the times, then the hashes, of the files as they are on disk.
+// writeFiles writes the files and folders of the template and the state into root, their placeholders written, with
+// rootText for @@ROOT@@: first the root and the times, then the hashes, each of its file as it is on disk.
 func writeFiles(files []file, root, rootText string, start time.Time) error {
 	var hashed []file
 	for _, f := range files {

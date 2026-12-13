@@ -127,14 +127,16 @@ func TestCaptureRoundTrip(t *testing.T) {
 // refuses it, names the file and the line, and writes nothing.
 func TestCaptureRefusesHome(t *testing.T) {
 	for name, text := range map[string]string{
-		"a home folder":          "read /home/alice/x\n",
-		"a home folder on macOS": "read /Users/alice/x\n",
-		"the user's home":        "read " + os.Getenv("HOME") + "/x\n",
-		"a session id":           "session " + strings.Repeat("a", 8) + "-" + strings.Repeat("b", 4) + "-" + strings.Repeat("c", 4) + "-" + strings.Repeat("d", 4) + "-" + strings.Repeat("e", 12) + "\n",
-		"a scratchpad path":      "wrote " + "/tmp/" + "claude-1000/x\n",
-		"the bare user's home":   `{"cwd":"` + os.Getenv("HOME") + `"}` + "\n",
-		"a bare home folder":     `{"env":"HOME=/home/alice"}` + "\n",
-		"a link to the web app":  "see https://" + "claude" + ".ai/x\n",
+		"a home folder":                 "read /home/alice/x\n",
+		"a home folder on macOS":        "read /Users/alice/x\n",
+		"the user's home":               "read " + os.Getenv("HOME") + "/x\n",
+		"a session id":                  "session " + strings.Repeat("a", 8) + "-" + strings.Repeat("b", 4) + "-" + strings.Repeat("c", 4) + "-" + strings.Repeat("d", 4) + "-" + strings.Repeat("e", 12) + "\n",
+		"a scratchpad path":             "wrote " + "/tmp/" + "claude-1000/x\n",
+		"the bare user's home":          `{"cwd":"` + os.Getenv("HOME") + `"}` + "\n",
+		"a bare home folder":            `{"env":"HOME=/home/alice"}` + "\n",
+		"a link to the web app":         "see https://" + "claude" + ".ai/x\n",
+		"a file URL of a home":          "open file:///home/alice/x\n",
+		"a file URL of the user's home": "open file://" + os.Getenv("HOME") + "/x\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if strings.Contains(name, "user's home") && (os.Getenv("HOME") == "" || os.Getenv("HOME") == "/") {
@@ -159,6 +161,52 @@ func TestCaptureRefusesHome(t *testing.T) {
 				t.Errorf("the folder of the fixture holds %v, %v; want nothing written", entries, err)
 			}
 		})
+	}
+}
+
+// TestCaptureFileURL writes a file URL of the run's project, file:///..., as one of the fixture, file://@@ROOT@@/...,
+// as it writes the bare path.
+func TestCaptureFileURL(t *testing.T) {
+	out := generated(t)
+	notes := filepath.Join(run.Dir(filepath.Join(out, "proj"), tinyRun), "notes.txt")
+	text := "open file://" + filepath.Join(out, "proj", "umbrella.yaml") + "\n"
+	if err := os.WriteFile(notes, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixture := capture(t, out, filepath.Join(out, "store"), tinyOptions(t))
+	got, err := os.ReadFile(filepath.Join(fixture, "template", "proj", ".factory", "runs", tinyRun, "notes.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "open file://@@ROOT@@/proj/umbrella.yaml\n"; string(got) != want {
+		t.Errorf("notes.txt = %q; want %q", got, want)
+	}
+}
+
+// TestCommittedFixturesHoldNothingForbidden scans every committed fixture, scope and state file as capture scans a
+// fixture before it writes it (design §9.2: no file names a home folder, a session id or a scratchpad path). A
+// fixture's states/ are written by hand, so capture never scanned them. The scan takes no $HOME: a committed file
+// was captured on another machine, so the patterns are what count.
+func TestCommittedFixturesHoldNothingForbidden(t *testing.T) {
+	for _, root := range []string{"../../testdata/impeccable", "testdata"} {
+		if _, err := os.Stat(root); err != nil {
+			t.Fatal(err)
+		}
+		if err := refuseIn(root, ""); err != nil {
+			t.Errorf("%s: %v", root, err)
+		}
+	}
+	// The scan finds what it is for, in a file in a folder of its own.
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "states"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	planted := []byte("a\nfile:///home/alice/x\n")
+	if err := os.WriteFile(filepath.Join(dir, "states", "x.jsonl"), planted, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseIn(dir, ""); err == nil || !strings.Contains(err.Error(), "states/x.jsonl:2") {
+		t.Errorf("refuseIn = %v; want a refusal of states/x.jsonl:2", err)
 	}
 }
 
