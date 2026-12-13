@@ -1,2 +1,9 @@
 extends: .yamllint.yaml
 ignore: testdata/
+rules:
+  line-length:
+    max: 120
+    # A record's sidecar is written by ouroboric's scripts/impeccable-record.py and never rewritten; its scope and
+    # note are one-line strings.
+    ignore: |
+      .impeccable/records/

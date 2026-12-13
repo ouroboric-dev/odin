@@ -1,0 +1,14 @@
+schema: impeccable.record-context/v1
+build:
+  tree: fa1171d9a06e1dc402889f2228fc858b4835237f
+  commit: 35d6cd32cb2c911c718c73c4602616c3237be8c9
+subject:
+  runs: [20261209-014714-8f75c8]
+  states:
+    done: {how: live}
+    waiting: {how: faked-in-browser}
+    running: {how: faked-in-browser}
+scope: "critique the graph editor page, internal/graphserve/page/page.html, in run mode and out of it (the returning operator)"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+note: "The waiting and running states were faked in the judge's browser."

@@ -1,0 +1,12 @@
+schema: impeccable.record-context/v1
+build:
+  tree: 74c21c9cc674f301f00558ad3bc93df33c5a73bf
+  commit: cb959f17c28b8b7a18b657f6af98c300e4ddc5f5
+subject:
+  runs: [20261211-020655-265c40]
+  states:
+    waiting: {how: live}
+scope: "internal/graphserve/page/"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+note: "Judged as commit 017592a, later reworded to this commit with the same tree."
