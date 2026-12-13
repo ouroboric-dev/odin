@@ -45,6 +45,9 @@ type Options struct {
 	Warn        io.Writer // where the warnings go, or nil
 	Include     []Include // folders outside the project and the store that the run reads
 	Exclude     []string  // paths from the run's folder, files or folders, that the fixture leaves out
+	// Config is the factory.yaml the fixture carries, or "" for the run's own (config_path).
+	Config string
+	Map    []Map // folders outside the project and the store that the run names, and their places in the fixture
 }
 
 // defaultVisit is the last visit's name when the caller names none.
@@ -80,17 +83,20 @@ const scratchpad = "/tmp/" + "claude-"
 // factory.yaml and packs are in, becomes the fixture folder out (<fixtures dir>/<id>/<version>), which must not exist
 // or be empty.
 //
-// It copies the run's factory.yaml (its config_path), the store, the packs and realms the run pinned (byte for byte,
-// into the fixture's own store when they are outside it), the project's committed files (from its HEAD, as they are)
-// with its commits as git.yaml, and the project's .factory/ (the run's folder, and none of another run's). In every
-// file but the committed ones and the packs, it writes:
+// It copies the run's factory.yaml (its config_path, or Options.Config), the store, the packs and realms the run pinned
+// (byte for byte, into the fixture's own store when they are outside it; a realm under one of Options.Map is not
+// copied), the project's committed files (from its HEAD, as they are) with its commits as git.yaml, and the project's
+// .factory/ (the run's folder, and none of another run's). In every file but the committed ones and the packs, it
+// writes:
 //
 //   - @@ROOT@@ for the output folder: a path under the project is @@ROOT@@/proj/..., under the store
-//     @@ROOT@@/store/..., the config @@ROOT@@/factory.yaml, and a pack outside the store @@ROOT@@/store/graphs/<name>;
+//     @@ROOT@@/store/..., the config @@ROOT@@/factory.yaml, a pack outside the store @@ROOT@@/store/graphs/<name>,
+//     and a path under a map's Old @@ROOT@@/<its New>/...;
 //   - @@T+<ms>@@ for every RFC 3339 time inside the run's span, from the earliest of its first ledger event and
 //     run.json's created to the latest of its last ledger event and run.json's updated: the time from the span's
 //     start. A time outside the span stays as it is, and is warned of, with its file and line: it will age;
 //   - @@SHA256:<path>@@ for a SHA-256 of a file the rewrite changed, as it was before: config_sha256 of factory.yaml.
+//     With Options.Config, a SHA-256 of the run's own config_path, when it is there, is @@SHA256:factory.yaml@@ too.
 //
 // The ledger loses schema, seq and prev, and run.json the ledger's anchor: the generator writes them again.
 //
@@ -245,6 +251,10 @@ type capturer struct {
 	files            map[string]*capFile
 	warn             io.Writer
 	exclude          []string // paths from the run's folder that the fixture leaves out
+	given            []Map    // the caller's maps (--map), checked; their places are checked once the files are read
+	// configHash is the SHA-256 of the run's own factory.yaml (config_path) when the fixture carries another
+	// (--config) and the run's is there: a hash equal to it is the hash of the fixture's factory.yaml.
+	configHash string
 }
 
 // capFile is a file of the template.
@@ -315,7 +325,10 @@ func (c *capturer) offset(tm time.Time) time.Duration {
 
 // build writes the fixture into dir: template/, git.yaml and fixture.yaml.
 func (c *capturer) build(dir string, o Options) error {
-	if err := c.readConfig(); err != nil {
+	if err := c.checkMaps(o); err != nil {
+		return err
+	}
+	if err := c.readConfig(o.Config); err != nil {
 		return err
 	}
 	packs, err := c.readPacks()
@@ -340,6 +353,9 @@ func (c *capturer) build(dir string, o Options) error {
 		return err
 	}
 	c.addLedger()
+	if err := c.placeMaps(); err != nil {
+		return err
+	}
 	slices.SortFunc(c.maps, func(a, b pathMap) int { return len(b.old) - len(a.old) })
 	c.rewrite()
 	for _, rel := range c.paths() {
@@ -371,14 +387,112 @@ func (c *capturer) paths() []string {
 	return ps
 }
 
-// readConfig takes the run's factory.yaml as the template's.
-func (c *capturer) readConfig() error {
-	data, err := os.ReadFile(c.state.ConfigPath)
+// readConfig takes the run's factory.yaml as the template's, or file when it is not "" (--config). With file, the run's
+// config_path is still written as the fixture's factory.yaml, and, when the run's file is there, a hash of it is the
+// hash of the fixture's: the generated run's config hash is then its own factory.yaml's.
+func (c *capturer) readConfig(file string) error {
+	if file == "" {
+		data, err := os.ReadFile(c.state.ConfigPath)
+		if err != nil {
+			return fmt.Errorf("the run's config: %w", err)
+		}
+		c.files["factory.yaml"] = &capFile{data: data, orig: data, rewrite: true}
+		c.addMap(c.state.ConfigPath, "@@ROOT@@/factory.yaml")
+		return nil
+	}
+	abs, err := filepath.Abs(file)
 	if err != nil {
-		return fmt.Errorf("the run's config: %w", err)
+		return err
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return fmt.Errorf("--config: %w", err)
 	}
 	c.files["factory.yaml"] = &capFile{data: data, orig: data, rewrite: true}
-	c.addMap(c.state.ConfigPath, "@@ROOT@@/factory.yaml")
+	c.addMap(abs, "@@ROOT@@/factory.yaml")
+	if c.state.ConfigPath != "" && c.state.ConfigPath != abs {
+		c.addMap(c.state.ConfigPath, "@@ROOT@@/factory.yaml")
+		switch orig, err := os.ReadFile(c.state.ConfigPath); {
+		case err == nil:
+			sum := sha256.Sum256(orig)
+			c.configHash = hex.EncodeToString(sum[:])
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("the run's config: %w", err)
+		}
+	}
+	return nil
+}
+
+// checkMaps checks the caller's maps: each folder is absolute, given once, and none that capture writes already (the
+// project, the store, the config, the pinned pack, an include) nor in one; each place is a clean slash path from the
+// fixture's root. Whether the fixture holds the place is checked once its files are read (placeMaps).
+func (c *capturer) checkMaps(o Options) error {
+	written := []string{c.project, c.store}
+	for _, p := range []string{c.state.ConfigPath, c.state.GraphDir, o.Config} {
+		if p != "" {
+			if abs, err := filepath.Abs(p); err == nil {
+				written = append(written, abs)
+			}
+		}
+	}
+	for _, in := range o.Include {
+		if abs, err := filepath.Abs(in.Dir); err == nil {
+			written = append(written, abs)
+		}
+	}
+	seen := map[string]bool{}
+	for _, m := range o.Map {
+		old, place := filepath.Clean(m.Old), m.New
+		switch {
+		case !filepath.IsAbs(m.Old) || old == "/":
+			return fmt.Errorf("--map %s=%s: want an absolute folder or file the run names, such as /srv/umbrella/helheim-go", m.Old, m.New)
+		case place == "" || path.Clean(place) != place || path.IsAbs(place) || place == ".." || strings.HasPrefix(place, "../") ||
+			strings.Contains(place, "@@"):
+			return fmt.Errorf("--map %s=%s: want a place in the fixture, such as proj, store/realms or .", m.Old, m.New)
+		case seen[old]:
+			return fmt.Errorf("--map %s is given twice", old)
+		}
+		for _, w := range written {
+			if _, in := under(w, old); in {
+				return fmt.Errorf("--map %s: it is %s or in it, which capture writes already", old, w)
+			}
+		}
+		seen[old] = true
+		c.given = append(c.given, Map{Old: old, New: place})
+	}
+	return nil
+}
+
+// mapped is whether the caller mapped dir: it is a folder of a map, or in one.
+func (c *capturer) mapped(dir string) bool {
+	for _, m := range c.given {
+		if _, in := under(m.Old, dir); in {
+			return true
+		}
+	}
+	return false
+}
+
+// placeMaps writes each of the caller's maps, once the fixture's files are read: its place must be a file or a folder
+// of the fixture (. is its root).
+func (c *capturer) placeMaps() error {
+	for _, m := range c.given {
+		if m.New == "." {
+			c.addMap(m.Old, "@@ROOT@@")
+			continue
+		}
+		found := false
+		for p := range c.files {
+			if p == m.New || strings.HasPrefix(p, m.New+"/") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("--map %s=%s: the fixture holds no %s", m.Old, m.New, m.New)
+		}
+		c.addMap(m.Old, "@@ROOT@@/"+m.New)
+	}
 	return nil
 }
 
@@ -406,6 +520,17 @@ func (c *capturer) readPacks() (map[string]bool, error) {
 	for _, dir := range names(pinned) {
 		if dir == "" {
 			continue
+		}
+		if _, ok := under(c.store, dir); !ok && dir != c.state.GraphDir {
+			// A run's realm folders are a resume's to read: what the fixture serves reads none of them, so a mapped one
+			// is written as its place and nothing is copied from it.
+			if c.mapped(dir) {
+				continue
+			}
+			if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("the realm %s's folder %s is not there to copy; --map %s=<a place in the fixture> writes its path there instead",
+					pinned[dir], dir, dir)
+			}
 		}
 		if h, err := realm.Hash(dir); err != nil || h != hashes[dir] {
 			fmt.Fprintf(c.warn, "warning: the pack in %s hashes to %s (%v); the run pinned %s, so the viewer will not read it as the same\n",
@@ -876,6 +1001,10 @@ func (c *capturer) rewrite() {
 			hashes[h] = rel
 		}
 	}
+	if c.configHash != "" {
+		hashes[c.configHash] = "factory.yaml"
+	}
+	c.checkConfigHash(hashes)
 	for _, rel := range c.paths() {
 		f := c.files[rel]
 		if f.rewrite && isText(f.data) {
@@ -887,6 +1016,19 @@ func (c *capturer) rewrite() {
 			}))
 		}
 	}
+}
+
+// checkConfigHash warns when run.json's config_sha256 will not be the hash of the generated factory.yaml: it is
+// neither a hash that becomes the fixture's factory.yaml's, nor the hash of a factory.yaml the rewrite left as it was.
+func (c *capturer) checkConfigHash(hashes map[string]string) {
+	h, f := c.state.ConfigSHA256, c.files["factory.yaml"]
+	if h == "" || f == nil || hashes[h] == "factory.yaml" {
+		return
+	}
+	if sum := sha256.Sum256(f.orig); bytes.Equal(f.data, f.orig) && hex.EncodeToString(sum[:]) == h {
+		return
+	}
+	fmt.Fprintf(c.warn, "warning: run.json's config_sha256 %s is the hash of neither the run's config nor the fixture's factory.yaml; it stays as it is, so the generated run's config hash will not match its factory.yaml\n", h)
 }
 
 // isText is whether data is text the placeholders are written in: valid UTF-8 with no NUL.
@@ -1103,6 +1245,11 @@ func formatDuration(d time.Duration) string {
 	}
 	return b.String()
 }
+
+// Map is a folder or file outside the project and the store that the run names, Old, and the place of the fixture,
+// New, that the template writes for it: a slash path from the fixture's root, such as proj or store/realms. Nothing
+// is copied from Old.
+type Map struct{ Old, New string }
 
 // Include is a folder outside the project and the store that the run reads, copied into the fixture's store/<Sub>.
 type Include struct{ Dir, Sub string }

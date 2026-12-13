@@ -6,7 +6,7 @@
 //	impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR
 //	impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT
 //	    --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT] [--include DIR=STORE_SUBDIR]...
-//	    [--exclude PATH]...
+//	    [--exclude PATH]... [--config FILE] [--map OLD=NEW]...
 //
 // generate: --since is the time from the run's last event to now, a Go duration with d for days (1d15h, 2h, 0);
 // without it, the state's own. --port is the port the printed command serves on, 0 for a free one. --out is a folder
@@ -20,9 +20,13 @@
 // above fixture.yaml, a line a line. --include, which may be given more than once, copies a folder the run reads
 // outside the project and the store (a scripted role's script) into the fixture's store/STORE_SUBDIR, and writes its
 // paths there. --exclude, which may be given more than once, leaves a file or folder of the run's folder out of the
-// fixture (transcripts, sandbox files, logs), before the rewrite and the refusal. Warnings go to stderr; capture
-// refuses, and writes nothing, when the fixture would name a home folder, a session id, a scratchpad path, the web
-// app or a session trailer.
+// fixture (transcripts, sandbox files, logs), before the rewrite and the refusal. --config is the factory.yaml the
+// fixture carries, in place of the run's config_path (a copied run still names the first run's): config_path is
+// written as the fixture's, and a hash of the run's file, when it is there, as the hash of the fixture's. --map, which
+// may be given more than once, writes a folder or file the run names outside the project and the store (OLD, absolute)
+// as a place of the fixture (NEW: proj, store/realms, . for its root), and copies nothing from it: a realm folder under
+// it stays out of the fixture. Warnings go to stderr; capture refuses, and writes nothing, when the fixture would name
+// a home folder, a session id, a scratchpad path, the web app or a session trailer.
 package main
 
 import (
@@ -41,7 +45,7 @@ import (
 const usage = "usage: impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR\n" +
 	"       impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT\n" +
 	"           --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT] [--include DIR=STORE_SUBDIR]...\n" +
-	"           [--exclude PATH]...\n"
+	"           [--exclude PATH]... [--config FILE] [--map OLD=NEW]...\n"
 
 func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr, time.Now)) }
 
@@ -85,6 +89,16 @@ func capture(args []string, stdout, stderr io.Writer, clock func() time.Time) in
 	fs.Func("exclude", "PATH: a file or folder of the run's folder, .factory/runs/<run>/, that the fixture leaves out (repeatable)",
 		func(v string) error {
 			o.Exclude = append(o.Exclude, v)
+			return nil
+		})
+	fs.StringVar(&o.Config, "config", "", "the factory.yaml the fixture carries (default: the run's config_path)")
+	fs.Func("map", "OLD=NEW: a folder or file the run names outside the project and the store, written as a place of the fixture, such as proj or store/realms (repeatable)",
+		func(v string) error {
+			old, place, ok := strings.Cut(v, "=")
+			if !ok || old == "" || place == "" {
+				return fmt.Errorf("want OLD=NEW, such as /srv/umbrella/helheim-go=store/realms")
+			}
+			o.Map = append(o.Map, fixture.Map{Old: old, New: place})
 			return nil
 		})
 	if err := fs.Parse(args); err != nil {
