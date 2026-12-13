@@ -1,0 +1,24 @@
+---
+title: "Show the opening hours delta"
+status: draft
+date: 2026-10-24
+related: ["proposal.md"]
+---
+
+## Requirements
+
+- **R1** (added), in v0 spec §4.2
+  - Will read: The home page shows the opening hours.
+- **R2** (modified), in v0 spec §4.3
+  - Will read: The footer shows the hours and the address.
+  - Reads now: The footer shows the address.
+- **R3** (removed), in v0 spec §4.4
+  - Reads now: The page shows a closed banner.
+  - Why it goes: The hours replace it.
+
+## Leaves
+
+The leaves the change touches:
+
+- site
+- services/booking

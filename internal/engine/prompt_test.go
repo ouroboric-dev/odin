@@ -597,3 +597,32 @@ func TestAnInputIsHeadedByTheNameItsPromptUses(t *testing.T) {
 		t.Errorf("the session could not read inputs/plan.md (%d bytes): %v", len(seen), err)
 	}
 }
+
+// A graph that leaves an input unbound on purpose says so in the prompt: the agent is told it has none, not left to
+// wonder whether the section was lost (change graph, CG-T11).
+func TestAnUnboundInputSaysNone(t *testing.T) {
+	t.Parallel()
+	nodes := "  - id: build\n    kind: loop\n    input: [rejection]\n    unbound: [ui-design]\n    output: ygg.implement/v1\n    repo: repos/app\n    role: planner\n    prompt: p.md\n" +
+		"    checks: [unit]\n    reviewers:\n" +
+		"      - { id: quality, role: planner, prompt: p.md, input: [change, rejection], unbound: [ui-design], output: ygg.review/v1 }\n" +
+		"      - { id: simplicity, role: planner, prompt: p.md, input: [change, rejection], output: ygg.review/v1 }\n"
+	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
+		"  build-quality:\n    - result: { status: ok, report: [] }\n  build-simplicity:\n    - result: { status: ok, report: [] }\n"
+	r := startWith(t, setup{pack: unitCheck, nodes: nodes, script: script})
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	const section = "## Input: ui-design\n\nNone: this graph gives no ui-design.\n"
+	for _, key := range []string{"build-1", "build-quality-1"} {
+		got := promptOf(t, r, key)
+		if !strings.Contains(got, section) {
+			t.Errorf("the prompt of %s lacks the unbound section:\n%s", key, got)
+		}
+		if i, a := strings.Index(got, "## Input: ui-design"), strings.Index(got, "## Your answer"); key == "build-1" && !(i >= 0 && i < a) {
+			t.Errorf("the unbound section is not before the answer (%d, %d)", i, a)
+		}
+	}
+	if got := promptOf(t, r, "build-simplicity-1"); strings.Contains(got, "ui-design") {
+		t.Errorf("the simplicity reviewer's prompt names an input it never read:\n%s", got)
+	}
+}

@@ -45,6 +45,9 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 	reuse := fixture[schema.ReuseReview](t, schema.ContractReuseReview, "reuse-ok-one-item")
 	ui := fixture[schema.UI](t, schema.ContractUI, "ui-ok-gallery")  // written before the brief, the shells and the kinds
 	brief := fixture[schema.UI](t, schema.ContractUI, "ui-ok-brief") // with them
+	// The change's fixtures are copies of gungnir's schema/testdata/changes/ok.
+	proposal := fixture[schema.Proposal](t, schema.ContractProposal, "proposal-ok-full")
+	delta := fixture[schema.Delta](t, schema.ContractDelta, "delta-ok-full")
 	toSpec := Front{Title: "Photo Share tasks", Date: day, Related: []string{"../../specs/2026-10-24-photo-share.md"}}
 	for golden, render := range map[string]func() ([]byte, error){
 		"design.md": func() ([]byte, error) {
@@ -62,6 +65,12 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 		},
 		"ui-brief.md": func() ([]byte, error) {
 			return Render(schema.ContractUI, brief, Front{Title: "Gallery UI design", Date: day})
+		},
+		"proposal.md": func() ([]byte, error) {
+			return Render(schema.ContractProposal, proposal, Front{Title: "Show the opening hours proposal", Date: day})
+		},
+		"delta.md": func() ([]byte, error) {
+			return Render(schema.ContractDelta, &delta, Front{Title: "Show the opening hours delta", Date: day, Related: []string{"proposal.md"}})
 		},
 		"reuse-review.md": func() ([]byte, error) {
 			return Render(schema.ContractReuseReview, reuse, Front{Title: "Photo Share reuse review", Date: day, Related: []string{"../plans/2026-10-24-photo-share/plan.md"}})
@@ -96,6 +105,9 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 func TestAViewRefusesAContractItHasNoViewForAndAValueOfAnotherType(t *testing.T) {
 	if Has(schema.ContractImplement) || !Has(schema.ContractSpec) {
 		t.Error("Has() is wrong: the design, the spec, the plan and the reuse review have views, and nothing else")
+	}
+	if !Has(schema.ContractProposal) || !Has(schema.ContractDelta) {
+		t.Error("Has() is wrong: the proposal and the delta have views (change graph spec §3.7)")
 	}
 	if _, err := Render(schema.ContractImplement, schema.Implement{Summary: "done"}, Front{Date: day}); err == nil || !strings.Contains(err.Error(), "no view") {
 		t.Errorf("Render(implement) = %v", err)
@@ -135,6 +147,12 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 		Tasks: []schema.PlanTask{{ID: "x-T001", Title: evil, Criteria: []string{evil, evil}, NamedTest: evil, Layer: evil, Size: evil,
 			DependsOn: []string{evil}, Text: evil, Contract: evil},
 			{ID: "x-T002", Title: "the task after", Criteria: []string{"a", "b"}, NamedTest: "t", Layer: "l", Size: "S", Text: "The later task."}}}
+	proposal := schema.Proposal{Title: evil, Slug: "x", Why: evil, Changes: []string{evil}, Unchanged: []string{evil}, Leaves: []string{evil, "site"},
+		Success: []string{evil}, Risks: []string{evil}, Decisions: decided, OpenQuestions: []schema.Question{{ID: "q1", Question: evil, WhoCanAnswer: evil},
+			{ID: "q2", Question: fenceFirst, WhoCanAnswer: "w"}}, Blocked: &gungnir.Blocked{Reason: evil}, Notes: []string{evil}}
+	delta := schema.Delta{Title: evil, Requirements: []schema.Requirement{{ID: evil, Kind: evil, Where: evil, Text: evil, Was: evil, Why: evil},
+		{ID: "R2", Kind: "added", Where: "w", Text: fenceFirst}, {ID: "R3", Kind: "removed", Where: "w", Was: "The later requirement.", Why: "y"}},
+		Leaves: []string{evil, "site"}, Blocked: &gungnir.Blocked{Reason: evil}, Notes: []string{evil}}
 	reuse := schema.ReuseReview{Verdict: evil, Items: []schema.ReuseItem{{Task: evil, Adds: evil, AlreadyDoneBy: evil, SmallestChange: evil}}, Notes: []string{evil}}
 	ui := schema.UI{Title: evil, Slug: "x", Summary: evil, Flows: []schema.Flow{{From: evil, To: evil, Action: evil}}, Notes: []string{evil},
 		Shells: []schema.Shell{{Name: evil, Header: evil, Footer: evil}},
@@ -153,6 +171,8 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 		"plan":         func() ([]byte, error) { return Render(schema.ContractPlan, plan, front) },
 		"tasks":        func() ([]byte, error) { return Tasks(plan, front) },
 		"reuse review": func() ([]byte, error) { return Render(schema.ContractReuseReview, reuse, front) },
+		"proposal":     func() ([]byte, error) { return Render(schema.ContractProposal, proposal, front) },
+		"delta":        func() ([]byte, error) { return Render(schema.ContractDelta, delta, front) },
 		"ui":           func() ([]byte, error) { return Render(schema.ContractUI, ui, front) },
 	}
 	// The view's own words after a field, which a fence or an HTML block the field left open would take in.
@@ -161,7 +181,9 @@ func TestAViewCannotBeBrokenByAField(t *testing.T) {
 		"spec":   {"(Owner decisions: a)", "(Owner decisions: b)", "the reason after it", "- Owner decisions: a"},
 		"plan":   {"(Owner decisions: a)", "(Owner decisions: b)", "the reason after it"},
 		"tasks":  {"- **Named test:** " + mdsafe.Line(evil), "The later task."}, "reuse review": {"- Read the plan twice."},
-		"ui": {"- Density: compact", "### Screen: The later screen (later)", "Later."},
+		"ui":       {"- Density: compact", "### Screen: The later screen (later)", "Later."},
+		"proposal": {"(Owner decisions: a)", "(Owner decisions: b)", "the reason after it", "(Who can answer: w)", "- site"},
+		"delta":    {"- **R3** (removed), in w", "- Reads now: The later requirement.", "- site"},
 	}
 	reuse.Notes = append(reuse.Notes, "Read the plan twice.")
 	for name, render := range views {
@@ -289,7 +311,7 @@ func ownHeading(line string) bool {
 		"## Context and constraints", "## The product at user level", "## Decisions", "## Open questions", "## Notes",
 		"## Architecture and components", "## Interfaces and contracts", "## Data model", "## Acceptance criteria per feature",
 		"## Security considerations", "## Testing approach", "## Deviations from the design doc", "## Leaves", "## Goal", "## Order",
-		"## Risks", "### What the plan says", "### The contract", "## Verdict", "## Findings", "## Shells", "## Screens", "## Flows", "## Product components"}
+		"## Risks", "## Why", "## What changes", "## Success criteria", "## What does not change", "## Requirements", "### What the plan says", "### The contract", "## Verdict", "## Findings", "## Shells", "## Screens", "## Flows", "## Product components"}
 	return slices.Contains(own, line) || taskHeading.MatchString(line) || strings.HasPrefix(line, "### Screen: ") || strings.HasPrefix(line, "### Component: ")
 }
 

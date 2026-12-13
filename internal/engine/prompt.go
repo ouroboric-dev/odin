@@ -30,6 +30,10 @@ const (
 	repoInputs    = ".ygg-inputs"
 )
 
+// projectFolder is where the copy of the input project goes in a scratch workspace, beside out/ and design/
+// (seedScratch); never under inputs/, which promptFor empties.
+const projectFolder = "project"
+
 // promptFor is the prompt of a session of node n, or of its reviewer rv when rv is set: the role's prompt file
 // and its skills, as they are; for a scratch node, what its workspace holds; then one section for each input the
 // session declares, in the declared order, each rendered from its typed value (inputs.go); then how to hand back
@@ -101,6 +105,14 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 			body = fmt.Sprintf("Your input %s is in %s: read it whole.\n", shown, rel)
 		}
 		text = strings.TrimRight(text+"\n\n## Input: "+shown+"\n\n"+body, "\n")
+	}
+	// An input the graph leaves unbound on purpose is said so, after the bound ones (change graph, CG-T11).
+	unbound := n.Unbound
+	if rv != nil {
+		unbound = rv.Unbound
+	}
+	for _, name := range unbound {
+		text = strings.TrimRight(text+"\n\n## Input: "+name+"\n\nNone: this graph gives no "+name+".", "\n")
 	}
 	if rv == nil && schema.Contract(output) == schema.ContractUIScreen {
 		body, err := yourScreen(r, n, who, extra)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,9 +50,11 @@ func runScratch(ctx context.Context, r *run.Run, n schema.Node) error {
 // id of its own. extra holds the values only the caller has, such as the screen the session designs.
 func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[string]string) (sessionSpec, error) {
 	dir := r.ScratchDir(n.ID)
-	if err := seedScratch(r, n); err != nil {
+	project, err := seedWorkspace(ctx, r, n)
+	if err != nil {
 		return sessionSpec{}, &nodeFailure{err}
 	}
+	extra = withProject(extra, project)
 	// The earlier designs are read from the project once in a run, before the first prompt that holds them.
 	note := ""
 	if declaresEarlierUI(n) {
@@ -72,10 +75,11 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 	}
 	// A try that failed starts again from a fresh workspace, with the same input files.
 	reseed := func() error {
-		if err := seedScratch(r, n); err != nil {
+		project, err := seedWorkspace(ctx, r, n)
+		if err != nil {
 			return err
 		}
-		if _, err := promptFor(r, n, nil, extra); err != nil {
+		if _, err := promptFor(r, n, nil, withProject(extra, project)); err != nil {
 			return err
 		}
 		return writeScenarioInputs(r, n)
@@ -92,29 +96,91 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 		sp.verify = verifyOutline(ctx, r, n)
 	case schema.ContractScenarios:
 		sp.verify = verifyScenarios(r, n)
+	case schema.ContractDelta:
+		sp.verify = verifyDelta(r)
 	}
 	return sp, nil
 }
 
-// seedScratch makes the workspace of node n anew: an empty out/, and, for a node that declares the design input, a
-// copy of the run's design input in design/. Nothing of the project is copied in, not even
-// the output of a node it reviews: a node's inputs are typed, and reach its prompt (change typed-boundaries); the
-// ones over the bound are written by promptFor, after this. Everything in Odin's own folder is replaced; nothing
-// outside it is touched. The folder itself stays, emptied in place: the scratch sandbox mounts it and stays up
-// across a retry and a refusal sent back, and a folder made again would not be the one its container sees
-// (review I-3).
-func seedScratch(r *run.Run, n schema.Node) error {
+// verifyDelta refuses a delta that names a leaf the project does not list (change graph spec §3.5), which only the run
+// knows: its contract's own check has refused a path that is not one. The session is asked once more, with the
+// project's leaves named, as for the UI's check (verifyUI), and a second such answer fails the node.
+func verifyDelta(r *run.Run) func([]byte, bool) error {
+	return func(raw []byte, _ bool) error {
+		d, err := schema.Decode[schema.Delta](schema.ContractDelta, raw)
+		if err != nil || d.Blocked != nil {
+			return err
+		}
+		listed := r.Setup.ProjectLeaves()
+		var unlisted []string
+		for _, l := range d.Leaves {
+			if !slices.Contains(listed, l) {
+				unlisted = append(unlisted, l)
+			}
+		}
+		if len(unlisted) == 0 {
+			return nil
+		}
+		leaves := "none: it lists no leaf"
+		if len(listed) > 0 {
+			leaves = strings.Join(listed, ", ")
+		}
+		return fmt.Errorf("the delta names %s, which the project does not list as a leaf; the project's leaves are %s", strings.Join(unlisted, ", "), leaves)
+	}
+}
+
+// seedScratch makes the workspace of node n anew: an empty out/; for a node that declares the design input, a
+// copy of the run's design input in design/; and for a node that declares the input project, a copy of the project's
+// committed files in project/ (change graph spec §3.3), which a project over the cap or with a committed link fails
+// before the session, leaving no project/. Nothing else of the project is copied in, not even the output of a node it
+// reviews: a node's inputs are typed, and reach its prompt (change typed-boundaries); the ones over the bound are
+// written by promptFor, after this, under inputs/, which it empties, and never under project/. Everything in Odin's
+// own folder is replaced; nothing outside it is touched. The folder itself stays, emptied in place: the scratch
+// sandbox mounts it and stays up across a retry and a refusal sent back, and a folder made again would not be the one
+// its container sees (review I-3).
+func seedScratch(ctx context.Context, r *run.Run, n schema.Node) error {
+	_, err := seedWorkspace(ctx, r, n)
+	return err
+}
+
+// seedWorkspace is seedScratch, and returns the section of the input project, with the commits of the copy it
+// wrote, or "" for a node that does not declare it.
+func seedWorkspace(ctx context.Context, r *run.Run, n schema.Node) (string, error) {
 	dir := r.ScratchDir(n.ID)
 	if err := emptyDir(dir); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o755); err != nil {
-		return err
+		return "", err
 	}
-	if in := r.Setup.Design; in != nil && slices.Contains(sessionInputs(n, nil), schema.SourceDesignInput) {
-		return in.Write(dir, designFolder)
+	inputs := sessionInputs(n, nil)
+	if in := r.Setup.Design; in != nil && slices.Contains(inputs, schema.SourceDesignInput) {
+		if err := in.Write(dir, designFolder); err != nil {
+			return "", err
+		}
 	}
-	return nil
+	if !slices.Contains(inputs, schema.SourceProject) {
+		return "", nil
+	}
+	umbrella, leaves, err := r.ExportProject(ctx, filepath.Join(dir, projectFolder))
+	if err != nil {
+		return "", fmt.Errorf("node %s needs %s: %w", n.ID, schema.SourceProject, err)
+	}
+	return projectBody(umbrella, leaves), nil
+}
+
+// withProject is extra with the section of the input project, project, when there is one; extra itself, which may
+// be the caller's, is not changed.
+func withProject(extra map[string]string, project string) map[string]string {
+	if project == "" {
+		return extra
+	}
+	out := maps.Clone(extra)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[schema.SourceProject] = project
+	return out
 }
 
 // emptyDir removes everything in dir and keeps dir, so a mount of it stays valid. A dir that is not

@@ -97,6 +97,7 @@ type Setup struct {
 	Backoff      jormungandr.Backoff
 	Sleep        func(ctx context.Context, d time.Duration) error // nil: wait for real
 	Clock        func() time.Time                                 // nil: the system's; the date input reads it
+	ProjectCap   ProjectCap                                       // the cap of the input project's copy; zero is MaxProjectBytes and MaxProjectFiles, and a test lowers it
 	PinGraph     bool                                             // the graph pack was named, and the project doesn't pin a graph yet: Start pins it
 	store        *realm.Store                                     // where a realm is found by name; nil without factory.yaml's realms section
 	recorded     map[string]string                                // a resume: the folder of each realm the run recorded

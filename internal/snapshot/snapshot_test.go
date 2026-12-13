@@ -172,3 +172,26 @@ func TestExportTakesAReposFilesAtTheCommitItWasToldTo(t *testing.T) {
 		}
 	}
 }
+
+func TestSizeCountsTheCommittedFilesAtEachSourcesCommitBeforeAnythingIsWritten(t *testing.T) {
+	r := repo(t, map[string]string{"a.txt": "12345\n", "b/c.txt": "1\n"})
+	first, err := git.Run(bg, r.WorkTree, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, r.WorkTree, map[string]string{"d.txt": "more\n"})
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "more"}} {
+		if _, err := git.Run(bg, r.WorkTree, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := repo(t, map[string]string{"x.txt": "xy\n"})
+	write(t, other.WorkTree, map[string]string{"untracked.txt": "not committed\n"})
+	bytes, files, err := Size(bg, []Source{{Rel: ".", Repo: r, Rev: first}, {Rel: "repos/x", Repo: other}})
+	if err != nil || bytes != 6+2+3 || files != 3 {
+		t.Errorf("Size() = %d bytes, %d files, %v; want 11 bytes in 3 files", bytes, files, err)
+	}
+	if _, _, err := Size(bg, []Source{{Rel: ".", Repo: r, Rev: "main"}}); err == nil {
+		t.Error("Size() at main = nil, want an error: only HEAD or a full hash is taken")
+	}
+}

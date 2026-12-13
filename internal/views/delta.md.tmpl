@@ -1,0 +1,32 @@
+{{- /* The delta of a change (ygg.delta/v1): each requirement it adds, modifies or removes, and the leaves it touches. */ -}}
+{{front .Front}}
+{{with .Doc.Blocked}}## Blocked
+
+{{text .Reason}}
+
+{{end}}## Requirements
+
+{{range .Doc.Requirements}}- **{{line .ID}}** ({{line .Kind}}), in {{line .Where}}
+{{- with .Text}}
+  - {{item (print "Will read: " .) 4}}
+{{- end}}
+{{- with .Was}}
+  - {{item (print "Reads now: " .) 4}}
+{{- end}}
+{{- with .Why}}
+  - {{item (print "Why it goes: " .) 4}}
+{{- end}}
+{{else}}None.
+{{end}}
+## Leaves
+
+The leaves the change touches:
+
+{{range .Doc.Leaves}}- {{line .}}
+{{else}}None.
+{{end}}
+{{- with .Doc.Notes}}
+## Notes
+
+{{bullets .}}
+{{- end}}

@@ -63,6 +63,11 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	} else if staged != "" {
 		return &nodeFailure{fmt.Errorf("the project has staged changes Odin didn't make (%s); commit or unstage them first", strings.ReplaceAll(staged, "\n", ", "))}
 	}
+	if n.Layout == schema.LayoutChange {
+		if err := claimChangeFolder(ctx, r, path.Dir(view)); err != nil {
+			return err
+		}
+	}
 	var paths []string
 	for _, d := range docs {
 		if err := copyDocument(project, d.data, filepath.Join(project, filepath.FromSlash(d.path))); err != nil {
@@ -117,8 +122,12 @@ type document struct {
 
 // publication is what node n publishes of the output of n.From, at the paths the documents had when the agents
 // wrote them, under n.To, with the run's date: the JSON and the view, and view, the view's path (a plan's is
-// plan.md). runPublish has stopped at a blocked output before it gets here.
+// plan.md). A publish with layout change puts them in the change folder instead (changePublication). runPublish has
+// stopped at a blocked output before it gets here.
 func publication(r *run.Run, n schema.Node) ([]document, string, error) {
+	if n.Layout == schema.LayoutChange {
+		return changePublication(r, n)
+	}
 	c := schema.Contract(r.State.Outputs[n.From].Contract)
 	date := dateOf(r.Setup)
 	switch c {
@@ -198,6 +207,107 @@ func publication(r *run.Run, n schema.Node) ([]document, string, error) {
 	}
 	// The graph check refuses a publish node whose source has no view, when the run starts.
 	return nil, "", fmt.Errorf("its output, a %s, has no view", c)
+}
+
+// changePublication is what a publish with layout change publishes of the output of n.From (change graph spec §3.7),
+// in the change folder (changeFolder): a proposal as proposal.json and proposal.md, a delta as delta.json and
+// delta.md, and a plan as plan.json and tasks.md, with no plan.md. view is the view's path: a plan's is its tasks.md.
+// Every view carries the run's start date, the folder's, so the three agree when the run crosses midnight. Gungnir
+// refuses any other contract when the graph loads.
+func changePublication(r *run.Run, n schema.Node) ([]document, string, error) {
+	dir, err := changeFolder(r, n)
+	if err != nil {
+		return nil, "", err
+	}
+	date := startDate(r)
+	at := func(name string) string { return path.Join(dir, name) }
+	switch c := schema.Contract(r.State.Outputs[n.From].Contract); c {
+	case schema.ContractProposal:
+		p, raw, err := loadOutputBytes[schema.Proposal](r, n.From)
+		if err != nil {
+			return nil, "", err
+		}
+		md, err := views.Render(c, p, front(r, n, p.Title+" proposal", date, at("proposal.md")))
+		return []document{{at("proposal.json"), raw}, {at("proposal.md"), md}}, at("proposal.md"), err
+	case schema.ContractDelta:
+		d, raw, err := loadOutputBytes[schema.Delta](r, n.From)
+		if err != nil {
+			return nil, "", err
+		}
+		md, err := views.Render(c, d, front(r, n, d.Title+" delta", date, at("delta.md")))
+		return []document{{at("delta.json"), raw}, {at("delta.md"), md}}, at("delta.md"), err
+	case schema.ContractPlan:
+		p, raw, err := loadOutputBytes[schema.Plan](r, n.From)
+		if err != nil {
+			return nil, "", err
+		}
+		tasks, err := views.Tasks(p, front(r, n, p.Title+" tasks", date, at("tasks.md")))
+		return []document{{at("plan.json"), raw}, {at("tasks.md"), tasks}}, at("tasks.md"), err
+	default:
+		return nil, "", fmt.Errorf("layout %s publishes %s, %s or %s, not %s", schema.LayoutChange, schema.ContractProposal, schema.ContractDelta, schema.ContractPlan, c)
+	}
+}
+
+// changeFolder is the change folder of publish node n (change graph spec §3.7): <n.To>/2-engineering/changes/<date>-<slug>,
+// where slug is the proposal's, the output of the one node of the graph whose output is ygg.proposal/v1, found by its
+// contract and never by its id, and date the run's start date (startDate), so a run that crosses midnight keeps one
+// folder.
+func changeFolder(r *run.Run, n schema.Node) (string, error) {
+	var from []string
+	for _, m := range r.Setup.Graph.All() {
+		if schema.Contract(m.Output) == schema.ContractProposal {
+			from = append(from, m.ID)
+		}
+	}
+	if len(from) != 1 {
+		// The graph check refuses this when the graph loads.
+		return "", fmt.Errorf("layout %s needs exactly one node whose output is %s; the graph has %d", schema.LayoutChange, schema.ContractProposal, len(from))
+	}
+	p, err := loadOutput[schema.Proposal](r, from[0])
+	if err != nil {
+		return "", fmt.Errorf("its change folder is named for the proposal, and %w", err)
+	}
+	if p.Slug == "" {
+		return "", fmt.Errorf("its change folder is named for the proposal of %s, which has no slug", from[0])
+	}
+	return path.Join(n.To, "2-engineering", "changes", startDate(r)+"-"+p.Slug), nil
+}
+
+// startDate is the date the run started, in UTC, as 2006-01-02.
+func startDate(r *run.Run) string { return r.State.Created.UTC().Format("2006-01-02") }
+
+// claimChangeFolder refuses to publish into the change folder dir, a slash path from the project, when it holds a
+// committed file whose last commit is not this run's (change graph spec §3.7), and names the file: a change folder of
+// the same date and slug may be a person's, or an earlier run's. This run's own files are published over, as a gate's
+// rejection that runs the delta again does.
+func claimChangeFolder(ctx context.Context, r *run.Run, dir string) error {
+	out, err := git.Output(ctx, r.Project, "ls-files", "-z", "--", ":(literal)"+dir)
+	if err != nil {
+		return err
+	}
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f == "" {
+			continue
+		}
+		own, err := ownedByRun(ctx, r, r.Project, f)
+		if err != nil {
+			return err
+		}
+		if !own {
+			return &nodeFailure{fmt.Errorf("the change folder %s holds %s, whose last commit is not this run's; Odin publishes a change only into a folder of the run's own", dir, f)}
+		}
+	}
+	return nil
+}
+
+// ownedByRun reports whether the last commit of file, a slash path from the repo at project, is this run's: its
+// message carries runMark(r.State.ID).
+func ownedByRun(ctx context.Context, r *run.Run, project, file string) (bool, error) {
+	msg, err := git.Run(ctx, project, "log", "-1", "--format=%B", "--", ":(literal)"+file)
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(msg, runMark(r.State.ID)), nil
 }
 
 // blockedOf is the blocked field of the output node kept, nil when the output is not blocked: every agent output
