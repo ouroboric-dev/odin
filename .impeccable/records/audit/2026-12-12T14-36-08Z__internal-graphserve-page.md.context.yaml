@@ -1,0 +1,14 @@
+schema: impeccable.record-context/v1
+build:
+  tree: a9923c0d7f74ef3c097ebe0de34f84f2c73317a7
+  commit: cc3edd73950fc000e3acacefee1c2945cdc4aa21
+subject:
+  runs: [20261209-014714-8f75c8]
+  states:
+    done: {how: live}
+    waiting: {how: faked-in-browser}
+    running: {how: faked-in-browser}
+scope: "internal/graphserve/page/"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+note: "Not compared with 2026-12-12T09-36-34Z: this audit faked the waiting and running states and added axe-core and a browser to its method."

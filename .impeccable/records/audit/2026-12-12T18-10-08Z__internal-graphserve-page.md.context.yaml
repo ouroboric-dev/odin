@@ -1,0 +1,13 @@
+schema: impeccable.record-context/v1
+build:
+  tree: a9923c0d7f74ef3c097ebe0de34f84f2c73317a7
+  commit: cc3edd73950fc000e3acacefee1c2945cdc4aa21
+subject:
+  runs: [20261211-020655-265c40]
+  states:
+    waiting: {how: live}
+scope: "internal/graphserve/page/"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+compares_with: [2026-12-12T17-44-58Z__internal-graphserve-page.md]
+note: "Judged after 2026-12-12T17-44-58Z, although its build came before that record's."
