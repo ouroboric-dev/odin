@@ -78,6 +78,48 @@ func TestCaptureMapUsage(t *testing.T) {
 	}
 }
 
+// TestGenerateLine checks the line generate prints, which the serving script parses: ygg graph with the port, the
+// generated project, the run and the generated factory.yaml, absolute.
+func TestGenerateLine(t *testing.T) {
+	for _, port := range []string{"0", "8123"} {
+		out := filepath.Join(t.TempDir(), "out")
+		var stdout, stderr bytes.Buffer
+		args := []string{"generate", fixtures, "tiny/1", "--state", "stalled", "--port", port, "--out", out}
+		if code := cli(args, &stdout, &stderr, clock); code != 0 {
+			t.Fatalf("generate = %d: %s", code, stderr.String())
+		}
+		want := "ygg graph --port " + port + " --project " + filepath.Join(out, "proj") + " --run " + tinyRun +
+			" --config " + filepath.Join(out, "factory.yaml") + "\n"
+		if stdout.String() != want {
+			t.Errorf("generate printed %q; want %q", stdout.String(), want)
+		}
+	}
+}
+
+// TestGenerateNames refuses a fixture name that is not <id>/<version> as a usage error, and a fixture whose
+// fixture.yaml names it otherwise than its folder as a failure.
+func TestGenerateNames(t *testing.T) {
+	for _, name := range []string{"tiny", "tiny/", "/1", "tiny/0", "tiny/01", "tiny/x", "tiny/1/2", ".tiny/1", `a\b/1`} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"generate", fixtures, name, "--state", "stalled", "--out", filepath.Join(t.TempDir(), "out")}
+		if code := cli(args, &stdout, &stderr, clock); code != 2 || !strings.Contains(stderr.String(), "no fixture name") {
+			t.Errorf("generate %q = %d; want 2, no fixture name: %s", name, code, stderr.String())
+		}
+	}
+	// tiny/1 copied to other/1 and to tiny/2: its fixture.yaml still says tiny/1.
+	dir := t.TempDir()
+	for _, name := range []string{"other/1", "tiny/2"} {
+		if err := os.CopyFS(filepath.Join(dir, filepath.FromSlash(name)), os.DirFS(filepath.Join(fixtures, "tiny", "1"))); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		args := []string{"generate", dir, name, "--state", "stalled", "--out", filepath.Join(t.TempDir(), "out")}
+		if code := cli(args, &stdout, &stderr, clock); code != 1 || !strings.Contains(stderr.String(), "names itself tiny/1, not "+name) {
+			t.Errorf("generate %s = %d; want 1, names itself tiny/1: %s", name, code, stderr.String())
+		}
+	}
+}
+
 // TestHold refuses hold with no run folder, or two, as a usage error, and a folder with no run as a failure; given a
 // generated run, it holds the lock until its context ends.
 func TestHold(t *testing.T) {

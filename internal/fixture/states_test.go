@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -47,8 +48,83 @@ func viewOf(t *testing.T, dir string) *schema.RunView {
 	return v
 }
 
-// TestMovedOnGate generates moved-on-gate: the contract gate of version-t001 was approved, the run moved on, and it
-// waits at version-t002's contract gate, whose gate file the view reads.
+// TestWaiting generates waiting: the run waits at version-t001's contract gate, whose gate file the view reads, and
+// the viewer reads the pack as the one the run pinned.
+func TestWaiting(t *testing.T) {
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	_, dir := genState(t, "waiting", now)
+	v := viewOf(t, dir)
+	const gate = "version-t001-contract-gate"
+	if v.Run.State != string(run.StatusStopped) {
+		t.Errorf("the run's state is %q; want stopped", v.Run.State)
+	}
+	if v.Pack.State != "same" {
+		t.Errorf("the pack reads as %q (%s); want same", v.Pack.State, v.Pack.Error)
+	}
+	w := v.Waiting
+	switch {
+	case w == nil:
+		t.Fatal("the view waits at no gate")
+	case w.Node != gate || w.Gate != string(gungnir.GatePointerContract) || w.Task != "version-t001":
+		t.Errorf("the view waits at %s (%s, task %s); want %s (pointer-contract, task version-t001)", w.Node, w.Gate, w.Task, gate)
+	case w.Error != "":
+		t.Errorf("the wait's error: %s", w.Error)
+	case !strings.Contains(w.Text, "# Approval point "+gate+" (pointer-contract)"):
+		t.Errorf("the gate file's text is not the gate's:\n%s", w.Text)
+	}
+	// The run's last lines, after the gate went pending, are its sandboxes going down.
+	if want := now.Add(-(39 * time.Hour)); v.Run.LastEvent == nil || !v.Run.LastEvent.Equal(want) || w.Since.After(want) {
+		t.Errorf("the last event at %v, the wait since %v; want the last at now - 1d15h, %v, and the wait from before it",
+			v.Run.LastEvent, w.Since, want)
+	}
+	if len(v.Unplaced) > 0 {
+		t.Errorf("names the graph places nowhere: %+v", v.Unplaced)
+	}
+}
+
+// TestWaitingRoundTrip generates waiting with its default since and captures it again with the same since and last
+// visit: the template comes back byte for byte, and capture warns of nothing (design §9.2: capture of a generated
+// run gives back the template). The generation's store holds the scripts the run reads, so no --include or --map
+// is needed.
+func TestWaitingRoundTrip(t *testing.T) {
+	tpl, err := Load(waitingContractGate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const state = "waiting"
+	out := filepath.Join(t.TempDir(), "out")
+	if err := Generate(tpl, state, -1, time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC), out); err != nil {
+		t.Fatal(err)
+	}
+	st := tpl.States[state]
+	var warnings strings.Builder
+	o := Options{ID: tpl.ID, Version: tpl.Version, Description: tpl.Description, State: state, Since: st.Since,
+		LastVisit: st.LastVisit, LastVisitAt: tpl.LastVisits[st.LastVisit], Warn: &warnings}
+	fixture := filepath.Join(t.TempDir(), tpl.ID, strconv.Itoa(tpl.Version))
+	if err := Capture(filepath.Join(out, "proj"), tpl.Run, filepath.Join(out, "store"), fixture, o); err != nil {
+		t.Fatal(err)
+	}
+	if warnings.Len() > 0 {
+		t.Errorf("capture warned:\n%s", warnings.String())
+	}
+	want, got := fixtureFiles(t, filepath.Join(waitingContractGate, "template")), fixtureFiles(t, filepath.Join(fixture, "template"))
+	for p := range want {
+		if _, ok := got[p]; !ok {
+			t.Errorf("template/%s is not in the capture", p)
+		} else if got[p] != want[p] {
+			t.Errorf("template/%s differs in the capture", p)
+		}
+	}
+	for p := range got {
+		if _, ok := want[p]; !ok {
+			t.Errorf("template/%s is only in the capture", p)
+		}
+	}
+}
+
+// TestMovedOnGate generates moved-on-gate: version-t001 passed its contract gate; version-t002 ran to its own contract
+// gate and waits there, and the view reads its gate file. The operator's last look (at-plan-gate) came before
+// either.
 func TestMovedOnGate(t *testing.T) {
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 	_, dir := genState(t, "moved-on-gate", now)
@@ -93,7 +169,7 @@ func TestMovedOnGate(t *testing.T) {
 	if _, err := ledger.Verify(filepath.Join(dir, "ledger.jsonl"), ledger.Anchor{}); err != nil {
 		t.Errorf("the ledger does not verify: %v", err)
 	}
-	// The gate the operator last saw pending was approved, after the base run's last line.
+	// version-t001's contract gate was approved, after the base run's last line.
 	var approved bool
 	for _, e := range readEvents(t, dir) {
 		if e.Name == gungnir.EventGateApproved && e.Node == "version-t001-contract-gate" {
