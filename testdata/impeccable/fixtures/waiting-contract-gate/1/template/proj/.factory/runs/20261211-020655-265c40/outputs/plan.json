@@ -1,0 +1,14 @@
+{"title": "Gallery version", "slug": "version", "goal": "The API says its version and the home page shows it.",
+ "decisions": [], "risks": [],
+ "tasks": [
+  {"id": "version-T001", "title": "The API says its version",
+   "criteria": ["GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}.", "Any other method on /api/version answers 405.", "openapi.yaml describes /api/version."],
+   "named_test": "internal/httpapi/version_test.go TestVersionIsServed", "layer": "repos/api", "size": "S", "depends_on": [],
+   "text": "Add the route GET /api/version to the API, at that path. It answers 200 with the JSON {\"version\": \"0.1.0\"}; any other method answers 405. Describe it in openapi.yaml.",
+   "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n"},
+  {"id": "version-T002", "title": "The home screen shows the version",
+   "criteria": ["The home screen shows API version: 0.1.0 below the health line.", "The web app's copy of the contract has /api/version, exactly as the API describes it."],
+   "named_test": "src/screens/home/view.test.tsx", "layer": "repos/web", "size": "S", "depends_on": ["version-T001"],
+   "text": "Show the line API version: 0.1.0 on the home screen, below the health line, as the UI design draws it. The screen's hook reads it from GET /api/version. Copy /api/version into contracts/api.openapi.yaml as the API describes it.",
+   "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n",
+   "screens": [{"screen": "home"}]}]}

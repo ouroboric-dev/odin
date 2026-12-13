@@ -435,8 +435,9 @@ func TestLoadRefuses(t *testing.T) {
 		"a placeholder in a commit":      {"template/proj/umbrella.yaml", `owner: ouroboric-dev`, `owner: "@@ROOT@@"`},
 		"a commit of a missing file":     {"template/git.yaml", `[umbrella.yaml]`, `[umbrella.yaml, missing.txt]`},
 		"a last visit that is not named": {"fixture.yaml", `last_visit: before-design`, `last_visit: at-gate`},
-		"an unknown fixture field":       {"fixture.yaml", `golden: ""`, "golden: \"\"\ncolour: red"},
-		"a short golden digest":          {"fixture.yaml", `golden: ""`, `golden: abc123`},
+		"an unknown fixture field":       {"fixture.yaml", `golden: {}`, "golden: {}\ncolour: red"},
+		"a short golden digest":          {"fixture.yaml", `golden: {}`, `golden: {stalled: abc123}`},
+		"a golden of no state":           {"fixture.yaml", `golden: {}`, `golden: {gone: ` + strings.Repeat("a", 64) + `}`},
 		"a bad run id":                   {"fixture.yaml", `run: 20261201-090000-a1b2c3`, `run: tiny-run`},
 		"a run.json of another schema":   {"template/proj/.factory/runs/" + tinyRun + "/run.json", `"ygg.run/v3"`, `"ygg.run/v9"`},
 	} {

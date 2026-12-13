@@ -1,0 +1,11 @@
+mode: unattended
+roles:
+  planner: { agent: scripted, model: none, script: @@ROOT@@/store/scripts/script.yaml }
+  implementer: { agent: scripted, model: none, script: @@ROOT@@/store/scripts/script.yaml }
+budget:
+  per_run: { tokens: 1000000, turns: 1000, usd: 10 }
+  per_day: { tokens: 2000000, turns: 2000, usd: 20 }
+realms:
+  dir: @@ROOT@@/store/realms
+graphs:
+  dir: @@ROOT@@/store/graphs

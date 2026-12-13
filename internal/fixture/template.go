@@ -7,7 +7,7 @@
 //
 //   - fixture.yaml: id, version, run (the run id), description, states (by name: since, the default time from the
 //     last event to now; last_visit, a name of last_visits; adds, a ledger file under states/, or empty),
-//     last_visits (by name: a duration from the run's start), and golden (a SHA-256 of the output, or empty).
+//     last_visits (by name: a duration from the run's start), and golden (by state name: a SHA-256 of the output, see Digest; empty before there is one).
 //   - template/: factory.yaml, store/ and proj/, copied into the output folder; and git.yaml, the project's commits
 //     (message, files) in order. proj/ holds no .git: the generator builds it.
 //   - states/: the ledger files the states add.
@@ -53,7 +53,7 @@ type Template struct {
 	Description string                   // what the run is, in a line
 	States      map[string]State         // by name
 	LastVisits  map[string]time.Duration // by name: a duration from the run's start
-	Golden      string                   // the SHA-256 of a generation with a fixed clock, or "" before there is one
+	Golden      map[string]string        // by state name: the Digest of a generation with a fixed clock; empty before there is one
 
 	files   []file   // template/ but git.yaml and the ledger, in path order
 	events  []event  // the ledger's lines, in order
@@ -186,7 +186,7 @@ func loadFixture(dir string) (*Template, error) {
 			Adds      string `yaml:"adds"`
 		} `yaml:"states"`
 		LastVisits map[string]string `yaml:"last_visits"`
-		Golden     string            `yaml:"golden"`
+		Golden     map[string]string `yaml:"golden"`
 	}
 	if err := strictYAML(data, &f); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
@@ -200,10 +200,16 @@ func loadFixture(dir string) (*Template, error) {
 		return nil, fmt.Errorf("%s: version %d: want a whole number from 1", p, f.Version)
 	case !run.ValidID(f.Run):
 		return nil, fmt.Errorf("%s: run %q is not a run id", p, f.Run)
-	case f.Golden != "" && !digestPattern.MatchString(f.Golden):
-		return nil, fmt.Errorf("%s: golden %q: want a SHA-256 in 64 lower-case hex digits, or nothing", p, f.Golden)
 	case len(f.States) == 0:
 		return nil, fmt.Errorf("%s: no states; a fixture has at least one", p)
+	}
+	for name, d := range f.Golden {
+		if _, ok := f.States[name]; !ok {
+			return nil, fmt.Errorf("%s: golden %s is not a state", p, name)
+		}
+		if !digestPattern.MatchString(d) {
+			return nil, fmt.Errorf("%s: golden %s: %q: want a SHA-256 in 64 lower-case hex digits", p, name, d)
+		}
 	}
 	for name, s := range f.LastVisits {
 		if t.LastVisits[name], err = wholeMS(fmt.Sprintf("%s: last visit %s", p, name), s); err != nil {

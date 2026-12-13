@@ -1,0 +1,7 @@
+# The shared state names of Impeccable's fixtures. A fixture's states use these names; a later fixture that needs
+# another state adds its name here.
+waiting: "The run waits at a gate for the operator's decision."
+moved-on-gate: "The gate the operator last saw was approved; the run moved on and waits at the next task's gate."
+stalled-2h: "The run is running, holds its lock, and has written no event for two hours."
+done: "The run finished."
+running: "The run is running and writing events."

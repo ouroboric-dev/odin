@@ -1196,10 +1196,10 @@ func writeFixtureYAML(p, runID string, o Options) error {
 		Description string            `yaml:"description"`
 		States      map[string]state  `yaml:"states"`
 		LastVisits  map[string]string `yaml:"last_visits"`
-		Golden      string            `yaml:"golden"`
+		Golden      map[string]string `yaml:"golden"`
 	}{o.ID, o.Version, runID, o.Description,
 		map[string]state{o.State: {Since: formatDuration(o.Since), LastVisit: o.LastVisit}},
-		map[string]string{o.LastVisit: formatDuration(o.LastVisitAt)}, ""}
+		map[string]string{o.LastVisit: formatDuration(o.LastVisitAt)}, map[string]string{}}
 	body, err := encodeYAML(f)
 	if err != nil {
 		return err

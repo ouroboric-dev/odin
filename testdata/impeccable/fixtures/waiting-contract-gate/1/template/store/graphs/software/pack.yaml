@@ -1,0 +1,9 @@
+# The software graph pack of Voluspa: the graph of a software product (spec §4.2) and the prompts of its stages
+# and reviewers. It holds no recipe; a leaf's stack, implementer prompt, template and checks come from the leaf's
+# pinned realm.
+name: software
+version: 0.1.0
+graph: graph.yaml
+# A run of this graph takes a company's design system (ygg run --design DIR), which the ui-design stage builds the
+# product's screens from (spec §4.1).
+design_input: true

@@ -12,4 +12,4 @@ states:
     adds: ""
 last_visits:
   before-design: 1s
-golden: ""
+golden: {}
