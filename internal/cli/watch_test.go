@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,7 +13,8 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// A run that a process holds is live. The test holds the run's lock itself, as ygg does.
+// A run that a process holds is live. The test holds the run's lock itself, as ygg does. The run ends only once the
+// watch has printed it running three times, however slow each print is under load.
 func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
@@ -29,21 +33,61 @@ func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T
 		t.Fatal(err)
 	}
 	defer release()
+	out := &printCounter{mark: "run:      " + id, want: 3, reached: make(chan struct{})}
+	returned := make(chan struct{})
+	ended := make(chan error, 1)
 	go func() {
-		time.Sleep(400 * time.Millisecond)
-		st.Status = run.StatusDone
-		st.Save(runDir) //nolint:errcheck // the test reads what the watch printed
+		select {
+		case <-out.reached:
+			st.Status = run.StatusDone
+			ended <- st.Save(runDir)
+		case <-returned: // the watch stopped on its own: the checks below say how often it printed
+			ended <- nil
+		}
 	}()
-	code, out, errOut := ygg(t, "status", id, "--watch", "--interval", "100ms", "--project", dir)
+	var errOut bytes.Buffer
+	code := Main(context.Background(), []string{"status", id, "--watch", "--interval", "100ms", "--project", dir}, out, &errOut)
+	close(returned)
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	printed := out.String()
 	if code != ExitDone {
-		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+		t.Fatalf("exit %d:\n%s%s", code, printed, errOut.String())
 	}
-	if n := strings.Count(out, "run:      "+id); n < 3 {
-		t.Errorf("the watch printed the status %d times, want at least 3 before the run ended:\n%s", n, out)
+	if n := strings.Count(printed, out.mark); n < 3 {
+		t.Errorf("the watch printed the status %d times, want at least 3 before the run ended:\n%s", n, printed)
 	}
-	if !strings.Contains(out[strings.LastIndex(out, "run:      "+id):], "status:   done") {
-		t.Errorf("the last block does not show the run as done:\n%s", out)
+	if !strings.Contains(printed[strings.LastIndex(printed, out.mark):], "status:   done") {
+		t.Errorf("the last block does not show the run as done:\n%s", printed)
 	}
+}
+
+// printCounter is the watch's stdout. It closes reached once mark has been written want times.
+type printCounter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	mark    string
+	want    int
+	reached chan struct{}
+	closed  bool
+}
+
+func (p *printCounter) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n, err := p.buf.Write(b)
+	if !p.closed && strings.Count(p.buf.String(), p.mark) >= p.want {
+		p.closed = true
+		close(p.reached)
+	}
+	return n, err
+}
+
+func (p *printCounter) String() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.buf.String()
 }
 
 func TestStatusWatchOfARunNoProcessHoldsPrintsOnceAndReturns(t *testing.T) {
