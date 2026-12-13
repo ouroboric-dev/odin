@@ -96,8 +96,37 @@ func scratchSession(ctx context.Context, r *run.Run, n schema.Node, extra map[st
 		sp.verify = verifyOutline(ctx, r, n)
 	case schema.ContractScenarios:
 		sp.verify = verifyScenarios(r, n)
+	case schema.ContractDelta:
+		sp.verify = verifyDelta(r)
 	}
 	return sp, nil
+}
+
+// verifyDelta refuses a delta that names a leaf the project does not list (change graph spec §3.5), which only the run
+// knows: its contract's own check has refused a path that is not one. The session is asked once more, with the
+// project's leaves named, as for the UI's check (verifyUI), and a second such answer fails the node.
+func verifyDelta(r *run.Run) func([]byte, bool) error {
+	return func(raw []byte, _ bool) error {
+		d, err := schema.Decode[schema.Delta](schema.ContractDelta, raw)
+		if err != nil || d.Blocked != nil {
+			return err
+		}
+		listed := r.Setup.ProjectLeaves()
+		var unlisted []string
+		for _, l := range d.Leaves {
+			if !slices.Contains(listed, l) {
+				unlisted = append(unlisted, l)
+			}
+		}
+		if len(unlisted) == 0 {
+			return nil
+		}
+		leaves := "none: it lists no leaf"
+		if len(listed) > 0 {
+			leaves = strings.Join(listed, ", ")
+		}
+		return fmt.Errorf("the delta names %s, which the project does not list as a leaf; the project's leaves are %s", strings.Join(unlisted, ", "), leaves)
+	}
 }
 
 // seedScratch makes the workspace of node n anew: an empty out/; for a node that declares the design input, a

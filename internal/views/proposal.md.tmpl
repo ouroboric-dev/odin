@@ -1,0 +1,48 @@
+{{- /* The proposal of a change (ygg.proposal/v1): what changes as a person sees it, what must not, and what is open. */ -}}
+{{front .Front}}
+{{with .Doc.Blocked}}## Blocked
+
+{{text .Reason}}
+
+{{end}}## Why
+
+{{text .Doc.Why}}
+
+## What changes
+
+{{if .Doc.Changes}}{{bullets .Doc.Changes}}{{else}}None.
+{{end}}
+## What does not change
+
+{{if .Doc.Unchanged}}{{bullets .Doc.Unchanged}}{{else}}None.
+{{end}}
+## Leaves
+
+The leaves the change expects to touch:
+
+{{range .Doc.Leaves}}- {{line .}}
+{{else}}None.
+{{end}}
+## Success criteria
+
+{{if .Doc.Success}}{{bullets .Doc.Success}}{{else}}None.
+{{end}}
+## Risks
+
+{{if .Doc.Risks}}{{bullets .Doc.Risks}}{{else}}None.
+{{end}}
+## Decisions
+
+{{range .Doc.Decisions}}- {{decided .}}
+{{else}}None.
+{{end}}
+## Open questions
+
+{{range .Doc.OpenQuestions}}- {{item (printf "%s\n(Who can answer: %s)" (after (printf "**%s:** " (line .ID)) .Question) (line .WhoCanAnswer)) 2}}
+{{else}}None.
+{{end}}
+{{- with .Doc.Notes}}
+## Notes
+
+{{bullets .}}
+{{- end}}

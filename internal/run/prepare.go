@@ -160,6 +160,10 @@ func (s *Setup) projectLeaves() []string {
 	return sortedUnique(paths)
 }
 
+// ProjectLeaves are the project's leaves, as the copy of the input project and the snapshot hold them
+// (projectLeaves): a delta names only these (change graph spec §3.5).
+func (s *Setup) ProjectLeaves() []string { return s.projectLeaves() }
+
 // leafRealms are the distinct realms of the project's leaves, sorted by name: the realm each leaf of the
 // project provides, and the graph pack when Start creates a leaf from it. extra are realms of leaves that
 // init is about to create.

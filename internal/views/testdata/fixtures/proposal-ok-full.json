@@ -1,0 +1,34 @@
+{
+  "title": "Show the opening hours",
+  "slug": "opening-hours",
+  "why": "Visitors of Example Studio cannot see when it is open.",
+  "changes": [
+    "The home page shows the opening hours."
+  ],
+  "unchanged": [
+    "The booking form stays as it is."
+  ],
+  "leaves": [
+    "site"
+  ],
+  "success": [
+    "A visitor sees the hours on the home page."
+  ],
+  "risks": [
+    "The hours may be out of date."
+  ],
+  "decisions": [
+    {
+      "date": "2026-12-12",
+      "decision": "Show the hours in the footer.",
+      "reason": "Every page has one."
+    }
+  ],
+  "open_questions": [
+    {
+      "id": "q1",
+      "question": "Are holidays listed?",
+      "who_can_answer": "The studio owner"
+    }
+  ]
+}

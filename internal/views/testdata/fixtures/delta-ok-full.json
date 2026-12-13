@@ -1,0 +1,29 @@
+{
+  "title": "Show the opening hours",
+  "requirements": [
+    {
+      "id": "R1",
+      "kind": "added",
+      "where": "v0 spec \u00a74.2",
+      "text": "The home page shows the opening hours."
+    },
+    {
+      "id": "R2",
+      "kind": "modified",
+      "where": "v0 spec \u00a74.3",
+      "text": "The footer shows the hours and the address.",
+      "was": "The footer shows the address."
+    },
+    {
+      "id": "R3",
+      "kind": "removed",
+      "where": "v0 spec \u00a74.4",
+      "was": "The page shows a closed banner.",
+      "why": "The hours replace it."
+    }
+  ],
+  "leaves": [
+    "site",
+    "services/booking"
+  ]
+}
