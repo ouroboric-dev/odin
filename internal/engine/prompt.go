@@ -106,6 +106,14 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 		}
 		text = strings.TrimRight(text+"\n\n## Input: "+shown+"\n\n"+body, "\n")
 	}
+	// An input the graph leaves unbound on purpose is said so, after the bound ones (change graph, CG-T11).
+	unbound := n.Unbound
+	if rv != nil {
+		unbound = rv.Unbound
+	}
+	for _, name := range unbound {
+		text = strings.TrimRight(text+"\n\n## Input: "+name+"\n\nNone: this graph gives no "+name+".", "\n")
+	}
 	if rv == nil && schema.Contract(output) == schema.ContractUIScreen {
 		body, err := yourScreen(r, n, who, extra)
 		if err != nil {
