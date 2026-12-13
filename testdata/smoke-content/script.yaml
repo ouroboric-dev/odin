@@ -21,6 +21,14 @@
 # for plan-bound. Odin writes the binding contract into both leaves before any task, so the web task's copy is left as
 # it is, and the API task's first attempt, which edits openapi.yaml as it does in software, is refused by a check; its
 # second attempt, which only that graph runs, puts the contract back.
+#
+# The same answers run the graph with scenarios too (voluspa/software-scenarios, CS-T19): the contract graph with the
+# scenarios step, as the node write-scenarios, and the loop implement-scenarios, as the node implement. That graph
+# runs one session more, write-scenarios, whose answer is one feature file of GET /api/version: S01, an @api scenario
+# that calls getVersion, and S02, a @browser scenario that calls it and sees the version on the home page. The plan
+# names them: the API task, which builds getVersion, names both, and the web task after it names S02, so S01 runs from
+# the API task's loop on and S02 from the web task's. Software and the contract graph read no task's scenarios.
+# script-no-api-prefix.yaml is this script with a web task that first calls the API without the /api prefix.
 images: true
 steps:
   design:
@@ -67,6 +75,16 @@ steps:
         usage: { in: 1000, out: 100, turns: 2 }
         output: |
           {"openapi": "openapi: 3.1.0\ninfo:\n  title: API\n  version: 0.1.0\n  description: The contract of this API. It is the source of truth for every consumer (spec §9.2).\nservers:\n  - url: http://localhost:8080\npaths:\n  /api/healthz:\n    get:\n      operationId: getHealth\n      summary: Is the server up\n      responses:\n        \"200\":\n          description: The server is up.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [status]\n                properties:\n                  status:\n                    type: string\n                    enum: [ok]\n        \"503\":\n          description: The server is up but its database does not answer.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [status]\n                properties:\n                  status:\n                    type: string\n                    enum: [database unavailable]\n  /api/version:\n    get:\n      operationId: getVersion\n      summary: Which version the server is\n      responses:\n        \"200\":\n          description: The server's version.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [version]\n                properties:\n                  version:\n                    type: string\n                    example: \"0.1.0\"\n"}
+  # The scenarios step's answer, for a graph with scenarios (CS-T19): one feature file, whose steps are the web
+  # realm's patterns and whose one operation, getVersion, is the binding contract's. The step writes it to
+  # out/scenarios/version.feature and submits that folder; this is the document the submit hands back.
+  write-scenarios:
+    - result:
+        status: ok
+        summary: wrote 2 scenarios, 1 @api and 1 @browser; no rule of the spec was left out
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"files": [{"name": "version.feature", "text": "# Example Studio's gallery: which version it runs.\nFeature: The version\n  Anyone can ask the gallery which version it runs, and its home page shows it.\n\n  @api @S01\n  Scenario: The API says the version it runs\n    When I call \"getVersion\"\n    Then the answer is 200\n\n  @browser @S02\n  Scenario: The home page shows the version the API runs\n    Given I call \"getVersion\"\n    And I keep \"version\" as \"v\"\n    When I open the home page\n    Then the page says \"API version: {v}\"\n"}]}
   ui-outline:
     - result:
         status: ok
@@ -105,12 +123,13 @@ steps:
             {"id": "version-T001", "title": "The API says its version",
              "criteria": ["GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}.", "Any other method on /api/version answers 405.", "openapi.yaml describes /api/version."],
              "named_test": "internal/httpapi/version_test.go TestVersionIsServed", "layer": "repos/api", "size": "S", "depends_on": [],
-             "operations": ["getVersion"],
+             "operations": ["getVersion"], "scenarios": ["S01", "S02"],
              "text": "Add the route GET /api/version to the API, at that path. It answers 200 with the JSON {\"version\": \"0.1.0\"}; any other method answers 405. Describe it in openapi.yaml.",
              "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n"},
             {"id": "version-T002", "title": "The home screen shows the version",
              "criteria": ["The home screen shows API version: 0.1.0 below the health line.", "The web app's copy of the contract has /api/version, exactly as the API describes it."],
              "named_test": "src/screens/home/view.test.tsx", "layer": "repos/web", "size": "S", "depends_on": ["version-T001"],
+             "scenarios": ["S02"],
              "text": "Show the line API version: 0.1.0 on the home screen, below the health line, as the UI design draws it. The screen's hook reads it from GET /api/version. Copy /api/version into contracts/api.openapi.yaml as the API describes it.",
              "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n",
              "screens": [{"screen": "home"}]}]}

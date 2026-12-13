@@ -1,0 +1,740 @@
+# A variant of script.yaml for the content smoke of voluspa/software-scenarios (change binding-contract-and-scenarios,
+# CS-T19; ygg-smoke-content.sh --variant no-api-prefix). It is a copy of script.yaml and differs from it only in this
+# header and in the web task's implementer, version-t002-implement, which gets one attempt more, first: there the home
+# screen's hook reads the version from /version, without the /api prefix, as proof run 1's web app called its API. The
+# leaf's checks cannot see it (the unit tests stub that path, and no end-to-end test reads the version line), and the
+# web server forwards only /api/ to the API, so only the browser scenario S02, which runs from the web task's loop on,
+# fails; the second attempt is script.yaml's web attempt, which fixes it. A change to script.yaml is copied here:
+# odin's TestTheContentSmokeNoAPIPrefixVariantDiffersOnlyInTheWebTask fails when the two differ in anything else.
+images: true
+steps:
+  design:
+    - result:
+        status: ok
+        summary: wrote the design
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"title": "Gallery version", "slug": "version",
+           "summary": "The gallery tells anyone who asks which version is running, and its web page shows it.",
+           "goals": "A person or a program can ask the server its version; the home page shows it.",
+           "non_goals": "No login, no galleries, no other pages.",
+           "success_criteria": "GET /api/version answers the version, and the home page shows API version: 0.1.0.",
+           "context": "The gallery has an API and a web app; the web app already shows whether the API is up.",
+           "product_at_user_level": "A person opens the home page and reads the version of the API below the health line.",
+           "decisions": [], "open_questions": []}
+  spec:
+    - result:
+        status: ok
+        summary: wrote the spec and named the leaves
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"title": "Gallery version", "slug": "version",
+           "summary": "GET /api/version answers {\"version\": \"0.1.0\"}; the home page shows API version: 0.1.0.",
+           "architecture": "repos/api serves /api/version; repos/web reads it through its generated API client, in the home screen's hook.",
+           "interfaces": "GET /api/version answers 200 with {\"version\": string}; any other method answers 405.",
+           "data_model": "None: the version is a constant of the API.",
+           "acceptance_criteria": "GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}; the home page shows API version: 0.1.0 below the health line.",
+           "security": "The route reads nothing and needs no login.",
+           "testing": "A Go test of the handler, unit tests of the home screen's hook and view, and the end-to-end smoke test.",
+           "decisions": [], "deviations": [],
+           "leaves": {"runtime": {"realm": "niflheim-local", "realm_version": "0.1.0"},
+                      "leaves": {"repos/api": {"realm": "helheim-go", "realm_version": "0.1.0", "description": "The gallery's API."},
+                                 "repos/web": {"realm": "midgard-react", "realm_version": "0.1.0", "description": "The gallery's web app.", "consumes": ["repos/api"]}}}}
+  conformance:
+    - result: { status: ok, summary: the spec stays inside the design, usage: { in: 500, out: 50, turns: 1 }, output: '{"deviation": false}' }
+  # The contract step's answer, for a graph with the contract step (change binding-contract-and-scenarios): the API
+  # template's openapi.yaml with the brief's one operation, getVersion, exactly as the API task appends it in
+  # software. Odin binds it: it publishes it, writes it into both leaves at init, and every check holds them to it.
+  contract:
+    - result:
+        status: ok
+        summary: wrote the API's contract
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"openapi": "openapi: 3.1.0\ninfo:\n  title: API\n  version: 0.1.0\n  description: The contract of this API. It is the source of truth for every consumer (spec §9.2).\nservers:\n  - url: http://localhost:8080\npaths:\n  /api/healthz:\n    get:\n      operationId: getHealth\n      summary: Is the server up\n      responses:\n        \"200\":\n          description: The server is up.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [status]\n                properties:\n                  status:\n                    type: string\n                    enum: [ok]\n        \"503\":\n          description: The server is up but its database does not answer.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [status]\n                properties:\n                  status:\n                    type: string\n                    enum: [database unavailable]\n  /api/version:\n    get:\n      operationId: getVersion\n      summary: Which version the server is\n      responses:\n        \"200\":\n          description: The server's version.\n          content:\n            application/json:\n              schema:\n                type: object\n                required: [version]\n                properties:\n                  version:\n                    type: string\n                    example: \"0.1.0\"\n"}
+  # The scenarios step's answer, for a graph with scenarios (CS-T19): one feature file, whose steps are the web
+  # realm's patterns and whose one operation, getVersion, is the binding contract's. The step writes it to
+  # out/scenarios/version.feature and submits that folder; this is the document the submit hands back.
+  write-scenarios:
+    - result:
+        status: ok
+        summary: wrote 2 scenarios, 1 @api and 1 @browser; no rule of the spec was left out
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"files": [{"name": "version.feature", "text": "# Example Studio's gallery: which version it runs.\nFeature: The version\n  Anyone can ask the gallery which version it runs, and its home page shows it.\n\n  @api @S01\n  Scenario: The API says the version it runs\n    When I call \"getVersion\"\n    Then the answer is 200\n\n  @browser @S02\n  Scenario: The home page shows the version the API runs\n    Given I call \"getVersion\"\n    And I keep \"version\" as \"v\"\n    When I open the home page\n    Then the page says \"API version: {v}\"\n"}]}
+  ui-outline:
+    - result:
+        status: ok
+        summary: outlined the one screen
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"title": "Gallery", "slug": "version",
+           "summary": "The home page of the gallery says whether its API is up and which version of it is running.",
+           "shells": [],
+           "screens": [{"id": "home", "name": "Home", "address": "/", "purpose": "Shows whether the API is up and which version it is.",
+                        "first_read": "Whether the API is up.", "primary_action": "Ask the API again", "density": "balanced",
+                        "shell": "", "components": []}],
+           "flows": [], "components": []}
+  ui-recipes:
+    - result: { status: ok, summary: no component of its own, usage: { in: 500, out: 50, turns: 1 }, output: '{"components": []}' }
+  ui-screen-home:
+    - result:
+        status: ok
+        summary: designed the home screen
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"id": "home",
+           "layout": "One column: the heading, the health line, the version line below it, and the button that asks again.",
+           "sections": [{"name": "Status", "content": "The health line, API: ok, after the check icon; below it the line API version: 0.1.0; a button that asks the API again."}],
+           "base_components": ["button"], "product_components": [],
+           "prototype": "<main class=\"ds-page\"><section class=\"ds-stack\"><h1>Gallery</h1><p><svg data-icon=\"check\"></svg>API: ok</p><p>API version: 0.1.0</p><button class=\"ds-btn\" data-variant=\"outlined\" type=\"button\">Reload</button></section></main>"}
+  plan:
+    - result:
+        status: ok
+        summary: wrote the plan
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"title": "Gallery version", "slug": "version", "goal": "The API says its version and the home page shows it.",
+           "decisions": [], "risks": [],
+           "tasks": [
+            {"id": "version-T001", "title": "The API says its version",
+             "criteria": ["GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}.", "Any other method on /api/version answers 405.", "openapi.yaml describes /api/version."],
+             "named_test": "internal/httpapi/version_test.go TestVersionIsServed", "layer": "repos/api", "size": "S", "depends_on": [],
+             "operations": ["getVersion"], "scenarios": ["S01", "S02"],
+             "text": "Add the route GET /api/version to the API, at that path. It answers 200 with the JSON {\"version\": \"0.1.0\"}; any other method answers 405. Describe it in openapi.yaml.",
+             "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n"},
+            {"id": "version-T002", "title": "The home screen shows the version",
+             "criteria": ["The home screen shows API version: 0.1.0 below the health line.", "The web app's copy of the contract has /api/version, exactly as the API describes it."],
+             "named_test": "src/screens/home/view.test.tsx", "layer": "repos/web", "size": "S", "depends_on": ["version-T001"],
+             "scenarios": ["S02"],
+             "text": "Show the line API version: 0.1.0 on the home screen, below the health line, as the UI design draws it. The screen's hook reads it from GET /api/version. Copy /api/version into contracts/api.openapi.yaml as the API describes it.",
+             "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n",
+             "screens": [{"screen": "home"}]}]}
+  reuse-review:
+    - result: { status: ok, summary: nothing to remove, usage: { in: 500, out: 50, turns: 1 }, output: '{"verdict": "Nothing to remove.", "items": []}' }
+  version-t001-implement:
+    - actions:
+        - write:
+            path: internal/httpapi/version_test.go
+            content: |
+              package httpapi
+
+              import (
+              	"encoding/json"
+              	"net/http"
+              	"net/http/httptest"
+              	"testing"
+              )
+
+              func TestVersionIsServed(t *testing.T) {
+              	rec := httptest.NewRecorder()
+              	New(Deps{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/version", nil))
+              	if rec.Code != http.StatusOK {
+              		t.Fatalf("GET /api/version = %d, want 200", rec.Code)
+              	}
+              	var body map[string]string
+              	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["version"] != "0.1.0" {
+              		t.Errorf("body = %s, %v; want {\"version\":\"0.1.0\"}", rec.Body.String(), err)
+              	}
+              }
+
+              func TestOnlyGetReachesVersion(t *testing.T) {
+              	rec := httptest.NewRecorder()
+              	New(Deps{}).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/version", nil))
+              	if rec.Code != http.StatusMethodNotAllowed {
+              		t.Errorf("POST /api/version = %d, want 405", rec.Code)
+              	}
+              }
+        - write:
+            path: internal/httpapi/version.go
+            content: |
+              package httpapi
+
+              import "net/http"
+
+              // version is the API's version, as /api/version reports it.
+              const version = "0.1.0"
+
+              func versionHandler(w http.ResponseWriter, _ *http.Request) {
+              	writeJSON(w, http.StatusOK, map[string]string{"version": version})
+              }
+        - run:
+            argv:
+              - sed
+              - -i
+              - 's|^\tmux.HandleFunc("/", notFound)|\tmux.HandleFunc("/api/version", only(http.MethodGet, versionHandler))\n&|'
+              - internal/httpapi/server.go
+        - run:
+            argv:
+              - sh
+              - -c
+              - |
+                cat >> openapi.yaml <<'EOF'
+                  /api/version:
+                    get:
+                      operationId: getVersion
+                      summary: Which version the server is
+                      responses:
+                        "200":
+                          description: The server's version.
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                required: [version]
+                                properties:
+                                  version:
+                                    type: string
+                                    example: "0.1.0"
+                EOF
+      result: { status: ok, summary: the API serves its version, usage: { in: 2000, out: 200, turns: 4 }, output: '{"summary": "done"}' }
+    # Only a graph with the contract step runs this attempt: there the first one changed the binding contract, which
+    # Odin wrote into openapi.yaml before the task, and the static check refused it. This one puts the contract back,
+    # byte for byte, as the check's finding says to.
+    - actions:
+        - write:
+            path: openapi.yaml
+            content: |
+              openapi: 3.1.0
+              info:
+                title: API
+                version: 0.1.0
+                description: The contract of this API. It is the source of truth for every consumer (spec §9.2).
+              servers:
+                - url: http://localhost:8080
+              paths:
+                /api/healthz:
+                  get:
+                    operationId: getHealth
+                    summary: Is the server up
+                    responses:
+                      "200":
+                        description: The server is up.
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [status]
+                              properties:
+                                status:
+                                  type: string
+                                  enum: [ok]
+                      "503":
+                        description: The server is up but its database does not answer.
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [status]
+                              properties:
+                                status:
+                                  type: string
+                                  enum: [database unavailable]
+                /api/version:
+                  get:
+                    operationId: getVersion
+                    summary: Which version the server is
+                    responses:
+                      "200":
+                        description: The server's version.
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [version]
+                              properties:
+                                version:
+                                  type: string
+                                  example: "0.1.0"
+      result: { status: ok, summary: put the binding contract back, usage: { in: 2000, out: 100, turns: 2 }, output: '{"summary": "done"}' }
+  version-t002-implement:
+    # The variant's first attempt: script.yaml's web attempt, except that the hook reads the version from /version with
+    # fetch, past the typed client, and its test stubs that path, and that it adds no end-to-end test of the version
+    # line. Every leaf check passes; the web server forwards only /api/ to the API, so the home page shows no version,
+    # and the browser scenario S02, which runs from this task's loop on, fails.
+    - actions:
+        - write:
+            path: src/screens/home/hook.test.tsx
+            content: |
+              import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+              import { act, renderHook, waitFor } from "@testing-library/react";
+              import type { ReactNode } from "react";
+              import { describe, expect, it, vi } from "vitest";
+              import { useHome } from "./hook";
+
+              // A hook's test stubs fetch and reads the screen the hook makes.
+              function renderHome() {
+                const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+                return renderHook(() => useHome(), {
+                  wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+                });
+              }
+
+              const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+              /** The path a stubbed fetch was asked for: the API client's Request, or the URL the hook reads the version from. */
+              const pathOf = (input: Request | URL) => new URL(input instanceof Request ? input.url : input).pathname;
+
+              /** Stubs fetch: /version answers the version 0.1.0, and /api/healthz answers status and body. */
+              function answer(status: number, body: unknown) {
+                const fetch = vi.fn(async (input: Request | URL) =>
+                  pathOf(input) === "/version" ? json(200, { version: "0.1.0" }) : json(status, body),
+                );
+                vi.stubGlobal("fetch", fetch);
+                return fetch;
+              }
+
+              describe("useHome", () => {
+                it("is loading until the API answers, then ready with what /api/healthz says", async () => {
+                  answer(200, { status: "ok" });
+                  const { result } = renderHome();
+                  expect(result.current.state).toBe("loading");
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "ok" }));
+                });
+
+                it("is ready with the version /version says", async () => {
+                  answer(200, { status: "ok" });
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "ok", version: "0.1.0" }));
+                });
+
+                it("is ready, saying so, when the database is unavailable", async () => {
+                  answer(503, { status: "database unavailable" });
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "database unavailable" }));
+                });
+
+                it("is unreachable when the request fails", async () => {
+                  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("network"))));
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current.state).toBe("unreachable"));
+                });
+
+                it("is unreachable on an answer the contract does not give", async () => {
+                  answer(500, { status: "ok" });
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current.state).toBe("unreachable"));
+                });
+
+                it("asks the API again for its health and its version on retry", async () => {
+                  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("network"))));
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current.state).toBe("unreachable"));
+                  const fetch = answer(200, { status: "ok" });
+                  act(() => result.current.retry());
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "ok", version: "0.1.0" }));
+                  expect(fetch.mock.calls.map(([input]) => pathOf(input)).sort()).toEqual(["/api/healthz", "/version"]);
+                });
+              });
+        - write:
+            path: src/screens/home/view.test.tsx
+            content: |
+              import { fireEvent, render, screen } from "@testing-library/react";
+              import { describe, expect, it, vi } from "vitest";
+              import type { HomeScreen } from "./screen";
+              import { HomeView } from "./view";
+
+              // A view's test builds the screen object by hand and renders the view: no API, no query client.
+              function show(state: HomeScreen) {
+                render(<HomeView screen={state} />);
+              }
+
+              describe("HomeView", () => {
+                it.each<[HomeScreen, string]>([
+                  [{ state: "loading", retry: () => {} }, "API: checking"],
+                  [{ state: "unreachable", retry: () => {} }, "API: not reachable"],
+                  [{ state: "ready", api: "database unavailable", version: null, retry: () => {} }, "API: database unavailable"],
+                ])("words the state $state", (state, words) => {
+                  show(state);
+                  expect(screen.getByRole("heading", { name: "Gallery" })).toBeInTheDocument();
+                  expect(screen.getByText(words)).toBeInTheDocument();
+                });
+
+                it("shows the API's version below the health line", () => {
+                  show({ state: "ready", api: "ok", version: "0.1.0", retry: () => {} });
+                  const health = screen.getByText("API: ok");
+                  const version = screen.getByText("API version: 0.1.0");
+                  expect(health.compareDocumentPosition(version) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+                });
+
+                it("shows no version line until the API says its version", () => {
+                  show({ state: "ready", api: "ok", version: null, retry: () => {} });
+                  expect(screen.queryByText(/API version/)).not.toBeInTheDocument();
+                });
+
+                it("asks again when Reload is pressed", () => {
+                  const retry = vi.fn();
+                  show({ state: "unreachable", retry });
+                  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+                  expect(retry).toHaveBeenCalledTimes(1);
+                });
+              });
+        - write:
+            path: src/screens/home/screen.ts
+            content: |
+              /** The home screen: what it shows and can do, in UI terms. version is null until the API says it. */
+              export type HomeScreen =
+                | { state: "loading"; retry: () => void }
+                | { state: "unreachable"; retry: () => void }
+                | { state: "ready"; api: string; version: string | null; retry: () => void };
+        - write:
+            path: src/screens/home/hook.ts
+            content: |
+              import { useQuery } from "@tanstack/react-query";
+              import { api } from "@/lib/api";
+              import type { HomeScreen } from "./screen";
+
+              /** What /api/healthz says, as a short sentence. */
+              async function readHealth(): Promise<string> {
+                const { data, error, response } = await api.GET("/api/healthz");
+                if (data) return data.status;
+                // 503 is an answer: the server is up and its database is not.
+                if (error && response.status === 503) return error.status;
+                throw new Error(`unexpected answer ${response.status}`);
+              }
+
+              /** The version the API says it is, from /version. */
+              async function readVersion(): Promise<string> {
+                const response = await fetch(new URL("/version", window.location.origin));
+                if (!response.ok) throw new Error(`unexpected answer ${response.status}`);
+                const body = (await response.json()) as { version: string };
+                return body.version;
+              }
+
+              /** The home screen, from the API's health and version. */
+              export function useHome(): HomeScreen {
+                const health = useQuery({ queryKey: ["health"], queryFn: readHealth, refetchInterval: 30_000 });
+                const version = useQuery({ queryKey: ["version"], queryFn: readVersion });
+                const retry = () => {
+                  void health.refetch();
+                  void version.refetch();
+                };
+                if (health.isPending) return { state: "loading", retry };
+                if (health.isError) return { state: "unreachable", retry };
+                return { state: "ready", api: health.data, version: version.data ?? null, retry };
+              }
+        - write:
+            path: src/screens/home/view.tsx
+            content: |
+              import { Button } from "@/components/ui/button";
+              import { Icon } from "@/components/ui/icon";
+              import type { HomeScreen } from "./screen";
+
+              /** The words for each state a person can see. */
+              function health(screen: HomeScreen): string {
+                switch (screen.state) {
+                  case "loading":
+                    return "checking";
+                  case "unreachable":
+                    return "not reachable";
+                  case "ready":
+                    return screen.api;
+                }
+              }
+
+              export function HomeView({ screen }: { screen: HomeScreen }) {
+                return (
+                  <main className="ds-page">
+                    <section className="ds-stack">
+                      <h1>Gallery</h1>
+                      <p className="text-small text-muted-foreground">
+                        <Icon name="check" /> API: {health(screen)}
+                      </p>
+                      {screen.state === "ready" && screen.version !== null ? (
+                        <p className="text-small text-muted-foreground">API version: {screen.version}</p>
+                      ) : null}
+                      <Button variant="outlined" onClick={screen.retry}>
+                        Reload
+                      </Button>
+                    </section>
+                  </main>
+                );
+              }
+        # The copy gains /api/version only when it lacks it: in a graph with the contract step, Odin wrote the binding
+        # contract into the copy before the task, and a change to it fails the web realm's contract check.
+        - run:
+            argv:
+              - sh
+              - -c
+              - |
+                grep -q -x '  /api/version:' contracts/api.openapi.yaml || cat >> contracts/api.openapi.yaml <<'EOF'
+                  /api/version:
+                    get:
+                      operationId: getVersion
+                      summary: Which version the server is
+                      responses:
+                        "200":
+                          description: The server's version.
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                required: [version]
+                                properties:
+                                  version:
+                                    type: string
+                                    example: "0.1.0"
+                EOF
+        - run: { argv: [npm, ci, --no-audit, --no-fund] }
+        - run: { argv: [npm, run, gen:api] }
+      result: { status: ok, summary: the home screen shows the version it reads from /version, usage: { in: 2000, out: 200, turns: 4 }, output: '{"summary": "done"}' }
+    # The second attempt is script.yaml's web attempt, as it is, which reads the version from /api/version.
+    # The home screen of the web template, in the screen model's three parts: the screen type gains the version, the
+    # hook reads it from /api/version, and the view shows it below the health line, as the UI design's prototype of
+    # home does; the health line starts with the company's check icon, drawn by the template's Icon. Each file is
+    # written whole; the tests come first.
+    - actions:
+        - write:
+            path: src/screens/home/hook.test.tsx
+            content: |
+              import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+              import { act, renderHook, waitFor } from "@testing-library/react";
+              import type { ReactNode } from "react";
+              import { describe, expect, it, vi } from "vitest";
+              import { useHome } from "./hook";
+
+              // A hook's test stubs fetch and reads the screen the hook makes.
+              function renderHome() {
+                const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+                return renderHook(() => useHome(), {
+                  wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+                });
+              }
+
+              const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+              /** Stubs fetch: /api/version answers the version 0.1.0, and /api/healthz answers status and body. */
+              function answer(status: number, body: unknown) {
+                const fetch = vi.fn(async (request: Request) =>
+                  new URL(request.url).pathname === "/api/version" ? json(200, { version: "0.1.0" }) : json(status, body),
+                );
+                vi.stubGlobal("fetch", fetch);
+                return fetch;
+              }
+
+              describe("useHome", () => {
+                it("is loading until the API answers, then ready with what /api/healthz says", async () => {
+                  answer(200, { status: "ok" });
+                  const { result } = renderHome();
+                  expect(result.current.state).toBe("loading");
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "ok" }));
+                });
+
+                it("is ready with the version /api/version says", async () => {
+                  answer(200, { status: "ok" });
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "ok", version: "0.1.0" }));
+                });
+
+                it("is ready, saying so, when the database is unavailable", async () => {
+                  answer(503, { status: "database unavailable" });
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "database unavailable" }));
+                });
+
+                it("is unreachable when the request fails", async () => {
+                  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("network"))));
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current.state).toBe("unreachable"));
+                });
+
+                it("is unreachable on an answer the contract does not give", async () => {
+                  answer(500, { status: "ok" });
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current.state).toBe("unreachable"));
+                });
+
+                it("asks the API again for its health and its version on retry", async () => {
+                  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("network"))));
+                  const { result } = renderHome();
+                  await waitFor(() => expect(result.current.state).toBe("unreachable"));
+                  const fetch = answer(200, { status: "ok" });
+                  act(() => result.current.retry());
+                  await waitFor(() => expect(result.current).toMatchObject({ state: "ready", api: "ok", version: "0.1.0" }));
+                  expect(fetch.mock.calls.map(([request]) => new URL(request.url).pathname).sort()).toEqual(["/api/healthz", "/api/version"]);
+                });
+              });
+        - write:
+            path: src/screens/home/view.test.tsx
+            content: |
+              import { fireEvent, render, screen } from "@testing-library/react";
+              import { describe, expect, it, vi } from "vitest";
+              import type { HomeScreen } from "./screen";
+              import { HomeView } from "./view";
+
+              // A view's test builds the screen object by hand and renders the view: no API, no query client.
+              function show(state: HomeScreen) {
+                render(<HomeView screen={state} />);
+              }
+
+              describe("HomeView", () => {
+                it.each<[HomeScreen, string]>([
+                  [{ state: "loading", retry: () => {} }, "API: checking"],
+                  [{ state: "unreachable", retry: () => {} }, "API: not reachable"],
+                  [{ state: "ready", api: "database unavailable", version: null, retry: () => {} }, "API: database unavailable"],
+                ])("words the state $state", (state, words) => {
+                  show(state);
+                  expect(screen.getByRole("heading", { name: "Gallery" })).toBeInTheDocument();
+                  expect(screen.getByText(words)).toBeInTheDocument();
+                });
+
+                it("shows the API's version below the health line", () => {
+                  show({ state: "ready", api: "ok", version: "0.1.0", retry: () => {} });
+                  const health = screen.getByText("API: ok");
+                  const version = screen.getByText("API version: 0.1.0");
+                  expect(health.compareDocumentPosition(version) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+                });
+
+                it("shows no version line until the API says its version", () => {
+                  show({ state: "ready", api: "ok", version: null, retry: () => {} });
+                  expect(screen.queryByText(/API version/)).not.toBeInTheDocument();
+                });
+
+                it("asks again when Reload is pressed", () => {
+                  const retry = vi.fn();
+                  show({ state: "unreachable", retry });
+                  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+                  expect(retry).toHaveBeenCalledTimes(1);
+                });
+              });
+        - write:
+            path: src/screens/home/screen.ts
+            content: |
+              /** The home screen: what it shows and can do, in UI terms. version is null until the API says it. */
+              export type HomeScreen =
+                | { state: "loading"; retry: () => void }
+                | { state: "unreachable"; retry: () => void }
+                | { state: "ready"; api: string; version: string | null; retry: () => void };
+        - write:
+            path: src/screens/home/hook.ts
+            content: |
+              import { useQuery } from "@tanstack/react-query";
+              import { api } from "@/lib/api";
+              import type { HomeScreen } from "./screen";
+
+              /** What /api/healthz says, as a short sentence. */
+              async function readHealth(): Promise<string> {
+                const { data, error, response } = await api.GET("/api/healthz");
+                if (data) return data.status;
+                // 503 is an answer: the server is up and its database is not.
+                if (error && response.status === 503) return error.status;
+                throw new Error(`unexpected answer ${response.status}`);
+              }
+
+              /** The version the API says it is, from /api/version. */
+              async function readVersion(): Promise<string> {
+                const { data, response } = await api.GET("/api/version");
+                if (data) return data.version;
+                throw new Error(`unexpected answer ${response.status}`);
+              }
+
+              /** The home screen, from the API's health and version. */
+              export function useHome(): HomeScreen {
+                const health = useQuery({ queryKey: ["health"], queryFn: readHealth, refetchInterval: 30_000 });
+                const version = useQuery({ queryKey: ["version"], queryFn: readVersion });
+                const retry = () => {
+                  void health.refetch();
+                  void version.refetch();
+                };
+                if (health.isPending) return { state: "loading", retry };
+                if (health.isError) return { state: "unreachable", retry };
+                return { state: "ready", api: health.data, version: version.data ?? null, retry };
+              }
+        - write:
+            path: src/screens/home/view.tsx
+            content: |
+              import { Button } from "@/components/ui/button";
+              import { Icon } from "@/components/ui/icon";
+              import type { HomeScreen } from "./screen";
+
+              /** The words for each state a person can see. */
+              function health(screen: HomeScreen): string {
+                switch (screen.state) {
+                  case "loading":
+                    return "checking";
+                  case "unreachable":
+                    return "not reachable";
+                  case "ready":
+                    return screen.api;
+                }
+              }
+
+              export function HomeView({ screen }: { screen: HomeScreen }) {
+                return (
+                  <main className="ds-page">
+                    <section className="ds-stack">
+                      <h1>Gallery</h1>
+                      <p className="text-small text-muted-foreground">
+                        <Icon name="check" /> API: {health(screen)}
+                      </p>
+                      {screen.state === "ready" && screen.version !== null ? (
+                        <p className="text-small text-muted-foreground">API version: {screen.version}</p>
+                      ) : null}
+                      <Button variant="outlined" onClick={screen.retry}>
+                        Reload
+                      </Button>
+                    </section>
+                  </main>
+                );
+              }
+        # The copy gains /api/version only when it lacks it: in a graph with the contract step, Odin wrote the binding
+        # contract into the copy before the task, and a change to it fails the web realm's contract check.
+        - run:
+            argv:
+              - sh
+              - -c
+              - |
+                grep -q -x '  /api/version:' contracts/api.openapi.yaml || cat >> contracts/api.openapi.yaml <<'EOF'
+                  /api/version:
+                    get:
+                      operationId: getVersion
+                      summary: Which version the server is
+                      responses:
+                        "200":
+                          description: The server's version.
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                required: [version]
+                                properties:
+                                  version:
+                                    type: string
+                                    example: "0.1.0"
+                EOF
+        - run: { argv: [npm, ci, --no-audit, --no-fund] }
+        - run: { argv: [npm, run, gen:api] }
+        - run:
+            argv:
+              - sh
+              - -c
+              - |
+                cat >> e2e/smoke.spec.ts <<'EOF'
+
+                test("the home page shows the API's version below the health line", async ({ page }) => {
+                  await page.goto("/");
+                  await expect(page.getByText("API version: 0.1.0")).toBeVisible();
+                });
+                EOF
+      result: { status: ok, summary: the home screen shows the version, usage: { in: 2000, out: 200, turns: 4 }, output: '{"summary": "done"}' }
+  version-t001-implement-spec-compliance:
+    - result: { status: ok, output: '{"findings": []}' }
+  version-t001-implement-simplicity:
+    - result: { status: ok, output: '{"findings": []}' }
+  version-t001-implement-quality:
+    - result: { status: ok, output: '{"findings": []}' }
+  version-t002-implement-spec-compliance:
+    - result: { status: ok, output: '{"findings": []}' }
+  version-t002-implement-simplicity:
+    - result: { status: ok, output: '{"findings": []}' }
+  version-t002-implement-quality:
+    - result: { status: ok, output: '{"findings": []}' }
+  retro:
+    - result:
+        status: ok
+        summary: looked back at the run
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"went_well": [{"category": "automated-checks", "severity": "low", "text": "Each task passed its check ladder in its first attempt.", "block": "implement", "evidence": ["task:version-T001", "task:version-T002"]}],
+           "went_wrong": [],
+           "suggestions": [{"category": "information-access", "severity": "low", "text": "repos/api's contract index does not list openapi.yaml, so its contract gate stopped for a person; listing it would let the gate read the contract.", "block": "contract-gate", "evidence": ["task:version-T001"]}]}

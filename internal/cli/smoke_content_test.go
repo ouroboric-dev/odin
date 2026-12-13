@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/scripted"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/process"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/umbrellatest"
@@ -80,6 +83,36 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 	}
 	if err := schema.CheckReady(schema.FeaturesFromPlan(plan), []string{"repos/api", "repos/web"}, schema.WithContract("repos/api", ops)); err != nil {
 		t.Errorf("the plan is not ready with the script's binding contract: %v", err)
+	}
+	// A graph with scenarios too (CS-T19, voluspa/software-scenarios): the scenarios step, the node write-scenarios,
+	// answers one feature file of two scenarios of GET /api/version, the @api S01 and the @browser S02. The same plan
+	// names them: the API task, which builds getVersion, names both, and the web task after it names S02, so S01 runs
+	// from the API task's loop on and S02 from the web task's. Software and the contract graph read no task's scenarios.
+	scenarios, err := schema.Decode[schema.Scenarios](schema.ContractScenarios, []byte(mustSmokeContentOutput(t, sc, "write-scenarios")))
+	if err != nil {
+		t.Fatalf("the scenarios: %v", err)
+	}
+	read, err := scenarios.Read(nil)
+	if err != nil {
+		t.Fatalf("the scenarios: %v", err)
+	}
+	var got []string
+	for _, s := range read {
+		got = append(got, s.ID+" "+s.Level+" "+strings.Join(s.Operations, ","))
+	}
+	if want := []string{"S01 api getVersion", "S02 browser getVersion"}; !slices.Equal(got, want) {
+		t.Errorf("the scenarios are %v, want %v", got, want)
+	}
+	named := map[string][]string{}
+	for _, task := range plan.Tasks {
+		named[task.ID] = task.Scenarios
+	}
+	if want := map[string][]string{"version-T001": {"S01", "S02"}, "version-T002": {"S02"}}; !maps.EqualFunc(named, want, slices.Equal) {
+		t.Errorf("the plan's tasks name the scenarios %v, want %v", named, want)
+	}
+	if err := schema.CheckReady(schema.FeaturesFromPlan(plan), []string{"repos/api", "repos/web"}, schema.WithContract("repos/api", ops),
+		schema.WithScenarios("repos/web", read)); err != nil {
+		t.Errorf("the plan is not ready with the script's binding contract and scenarios: %v", err)
 	}
 	// The /api rule (helheim-go#24, midgard-react#57): every path of a task's contract starts with /api/, as the API
 	// serves it and the web server forwards it. The web task builds the outline's one screen, home.
@@ -264,6 +297,85 @@ func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
 	}
 }
 
+// The content smoke answers every session the library graph voluspa/software-scenarios runs for it, and no other
+// (CS-T19): the graph resolved from Voluspa and Jormungandr beside odin, as `ygg run --graph` resolves it, runs the
+// software graph's sessions, the contract step's and the scenarios step's, which is the hand list of
+// TestTheContentSmokeFilesLoad. The test skips without the graph beside odin.
+func TestTheContentSmokeAnswersEverySessionOfTheScenariosGraph(t *testing.T) {
+	t.Parallel()
+	voluspa, vok := umbrellatest.Leaf("voluspa")
+	jorm, jok := umbrellatest.Leaf("jormungandr")
+	if !vok || !jok {
+		t.Skip("voluspa and jormungandr are not beside odin: run this test in the yggdrasil umbrella")
+	}
+	if _, err := os.Stat(filepath.Join(voluspa, "graphs", "software-scenarios", "graph.yaml")); err != nil {
+		t.Skipf("the graph software-scenarios is not beside odin: %v", err)
+	}
+	res, err := process.Resolve(process.Request{Graph: "voluspa/software-scenarios", Switches: jormungandr.Switches(), Libraries: map[string]process.Library{
+		"voluspa":     {Name: "voluspa", FS: os.DirFS(voluspa), Local: true},
+		"jormungandr": {Name: "jormungandr", FS: os.DirFS(jorm), Local: true},
+	}})
+	if err != nil {
+		t.Fatalf("Resolve(voluspa/software-scenarios) = %v", err)
+	}
+	sc := smokeContentScript(t)
+	sessions := smokeContentGraphSessions(t, res.Flat, sc)
+	checkSmokeContentAnswers(t, sc, sessions)
+	plan, perr := schema.Decode[schema.Plan](schema.ContractPlan, []byte(smokeContentOutput(sc, "plan")))
+	outline, oerr := schema.Decode[schema.UIOutline](schema.ContractUIOutline, []byte(smokeContentOutput(sc, "ui-outline")))
+	if perr == nil && oerr == nil {
+		if hand := withBoundSessions(smokeContentSessions(plan, outline)); !maps.Equal(hand, sessions) {
+			t.Errorf("the hand list is %v; voluspa/software-scenarios runs %v", slices.Sorted(maps.Keys(hand)), slices.Sorted(maps.Keys(sessions)))
+		}
+	}
+}
+
+// The scenarios step's answer passes Odin's own check of it (CS-T16): every step line matches a pattern of the web
+// realm's step patterns (midgard-react's pack.yaml scenarios.steps), which Odin gives the step, and every "I call"
+// names an operation of the script's binding contract. The test skips without midgard-react beside odin.
+func TestTheContentSmokeScenariosUseTheWebRealmsSteps(t *testing.T) {
+	t.Parallel()
+	sc := smokeContentScript(t)
+	scenarios, err := schema.Decode[schema.Scenarios](schema.ContractScenarios, []byte(mustSmokeContentOutput(t, sc, "write-scenarios")))
+	if err != nil {
+		t.Fatalf("the scenarios: %v", err)
+	}
+	c, err := schema.Decode[schema.APIContract](schema.ContractAPI, []byte(mustSmokeContentOutput(t, sc, "contract")))
+	if err != nil {
+		t.Fatalf("the contract: %v", err)
+	}
+	ops, err := c.Operations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, len(ops))
+	for i, o := range ops {
+		ids[i] = o.ID
+	}
+	dir, ok := umbrellatest.Leaf("midgard-react")
+	if !ok {
+		t.Skip("midgard-react is not beside odin: run this test in the yggdrasil umbrella")
+	}
+	pack, err := schema.LoadPack(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pack.Scenarios == nil {
+		t.Skip("midgard-react beside odin runs no scenarios (no scenarios block in its pack.yaml)")
+	}
+	text, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(pack.Scenarios.Steps)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := schema.ParseStepPatterns(string(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scenarios.CheckAnswer(steps, ids); err != nil {
+		t.Errorf("the scenarios, with midgard-react's step patterns and the script's contract: %v", err)
+	}
+}
+
 // The content smoke of a graph with the contract step (CS-T07): Odin writes the binding contract into the API leaf
 // before any task, so the API implementer's first attempt, which appends /api/version to openapi.yaml as it does in
 // software, changes the contract, and a check refuses it (helheim-go's go-static.sh, with YGG_CONTRACT_SHA256). Its
@@ -346,9 +458,11 @@ func TestTheContentSmokeAPIImplementerEditsTheBindingContractOnce(t *testing.T) 
 	}
 }
 
-// smokeContentBoundSessions are the sessions a graph with the contract step runs beyond software's: the contract
-// step's. Its plan step, plan-bound, is the node plan, whose answer serves both graphs.
-var smokeContentBoundSessions = map[string]schema.Contract{"contract": schema.ContractAPI}
+// smokeContentBoundSessions are the sessions a graph with the contract step and the scenarios step
+// (voluspa/software-scenarios) runs beyond software's: the contract step's, and the scenarios step's, the node
+// write-scenarios. Its plan step, plan-bound, is the node plan, whose answer serves every graph; its loop,
+// implement-scenarios, is the node implement, so its sessions are software's.
+var smokeContentBoundSessions = map[string]schema.Contract{"contract": schema.ContractAPI, "write-scenarios": schema.ContractScenarios}
 
 // withBoundSessions is sessions with smokeContentBoundSessions.
 func withBoundSessions(sessions map[string]schema.Contract) map[string]schema.Contract {
@@ -564,4 +678,63 @@ func mustSmokeContentOutput(t *testing.T, sc scripted.Script, key string) string
 		t.Fatalf("script.yaml has no answer for %s", key)
 	}
 	return out
+}
+
+// smokeContentNoAPIPrefix is the kit's variant script for a second run of voluspa/software-scenarios (CS-T19,
+// ygg-smoke-content.sh --variant no-api-prefix): a copy of script.yaml whose web task first calls the API without the
+// /api prefix, as proof run 1's web app did, and then does what script.yaml's web task does.
+var smokeContentNoAPIPrefix = filepath.Join(smokeContentDir, "script-no-api-prefix.yaml")
+
+// The variant no-api-prefix differs from script.yaml only in the web task's implementer: its first attempt reads the
+// version from /version, past the typed client, and adds no end-to-end test of the version line, so every leaf check
+// passes and only the browser scenario S02, which runs from the web task's loop on, can see that the home page shows
+// no version; its second attempt is script.yaml's web attempt, which fixes it. Every other session answers as in
+// script.yaml.
+func TestTheContentSmokeNoAPIPrefixVariantDiffersOnlyInTheWebTask(t *testing.T) {
+	t.Parallel()
+	if _, err := scripted.Load(smokeContentNoAPIPrefix); err != nil {
+		t.Fatalf("script-no-api-prefix.yaml does not load: %v", err)
+	}
+	base := smokeContentScript(t)
+	raw, err := os.ReadFile(smokeContentNoAPIPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var variant scripted.Script
+	if err := yaml.Unmarshal(raw, &variant); err != nil {
+		t.Fatal(err)
+	}
+	const web = "version-t002-implement"
+	if variant.Images != base.Images || variant.Submits != base.Submits {
+		t.Errorf("the variant says images %v, submits %v; script.yaml says %v, %v", variant.Images, variant.Submits, base.Images, base.Submits)
+	}
+	for _, key := range slices.Sorted(maps.Keys(base.Steps)) {
+		if key != web && !reflect.DeepEqual(base.Steps[key], variant.Steps[key]) {
+			t.Errorf("the variant answers %s otherwise than script.yaml", key)
+		}
+	}
+	for key := range variant.Steps {
+		if _, ok := base.Steps[key]; !ok {
+			t.Errorf("the variant answers %s, which script.yaml does not", key)
+		}
+	}
+	steps := variant.Steps[web]
+	if len(steps) != 2 || len(base.Steps[web]) != 1 {
+		t.Fatalf("the web task has %d attempts in the variant and %d in script.yaml, want 2 and 1", len(steps), len(base.Steps[web]))
+	}
+	if !reflect.DeepEqual(steps[1], base.Steps[web][0]) {
+		t.Errorf("the variant's second web attempt is not script.yaml's web attempt")
+	}
+	var hook string
+	for _, a := range steps[0].Actions {
+		if a.Write != nil && a.Write.Path == "src/screens/home/hook.ts" {
+			hook = a.Write.Content
+		}
+		if a.Run != nil && slices.ContainsFunc(a.Run.Argv, func(s string) bool { return strings.Contains(s, "e2e/") }) {
+			t.Errorf("the variant's first web attempt touches the end-to-end tests (%v): their version line would fail before the scenarios", a.Run.Argv)
+		}
+	}
+	if !strings.Contains(hook, `"/version"`) || strings.Contains(hook, "/api/version") {
+		t.Errorf("the variant's first web attempt does not read the version from /version alone:\n%s", hook)
+	}
 }

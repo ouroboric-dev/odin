@@ -42,9 +42,22 @@ func runIn(t *testing.T, dir string, argv ...string) {
 // applies those writes and commands to a copy of the template beside odin, and holds the result to the template's
 // type check, lint and unit tests, and to the screen model when the template has it (screen-model.md, the mark by
 // which the realm's boundaries rung applies). The script's own unit test renders the home page, so a write that
-// never reaches the page fails here. It needs midgard-react beside odin, Node, and the npm registry or its cache.
+// never reaches the page fails here. The first web attempt of the variant no-api-prefix (CS-T19) is held to the same
+// checks: its mistake must pass every leaf check, so that only the scenarios see it. It needs midgard-react beside
+// odin, Node, and the npm registry or its cache.
 func TestTheContentSmokeWebWritesHoldOnTheWebTemplate(t *testing.T) {
 	t.Parallel()
+	for _, script := range []string{filepath.Join(smokeContentDir, "script.yaml"), smokeContentNoAPIPrefix} {
+		t.Run(filepath.Base(script), func(t *testing.T) {
+			t.Parallel()
+			webWritesHold(t, script)
+		})
+	}
+}
+
+// webWritesHold applies the first web attempt of script to a copy of the web template and runs the template's checks.
+func webWritesHold(t *testing.T, script string) {
+	t.Helper()
 	realm := copyBesideOdin(t, t.TempDir(), "midgard-react")
 	for _, tool := range []string{"node", "npm"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -52,7 +65,6 @@ func TestTheContentSmokeWebWritesHoldOnTheWebTemplate(t *testing.T) {
 		}
 	}
 	leaf := filepath.Join(realm, "templates", "web")
-	script := filepath.Join("..", "..", "testdata", "smoke-content", "script.yaml")
 	agent, err := scripted.Load(script)
 	if err != nil {
 		t.Fatal(err)
