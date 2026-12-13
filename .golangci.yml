@@ -1,0 +1,229 @@
+# The realm's lint config, loosened for code written before the realm existed.
+# From `version: "2"` to `generated: disable`, this is a byte copy of nidavellir-go's
+# devcontainer/checks/config/golangci.yml (a373410). The rest turns off what failed on odin when the realm came
+# (CG-T07): golangci-lint 2.14.0 found 2493 findings on the realm's config alone (with --uniq-by-line=false).
+# Each exclusion is debt to remove (backlog B-407): fix its findings, then take it out. A task must not add
+# exclusions: the realm's static rung refuses a change to this file.
+version: "2"
+run:
+  # exclusion paths are relative to the folder the linter runs in, not the folder of this file
+  relative-path-mode: wd
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+  exclusions:
+    # A "Code generated" header proves nothing, the agent can write one: no file is skipped for it.
+    generated: disable
+    # A rule that no longer matches a finding is reported, so the debt list stays true.
+    warn-unused: true
+    rules:
+      # errorlint, an error compared or asserted without errors.Is or errors.As: 13 findings in 12 files.
+      - linters: [errorlint]
+        path: "^(\
+          internal/cli/models|\
+          internal/deps/bump_go_test|\
+          internal/design/icons|\
+          internal/engine/captures|\
+          internal/engine/init|\
+          internal/engine/renders|\
+          internal/merge/merge|\
+          internal/routing/bench|\
+          internal/routing/impact|\
+          internal/run/process|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/services/services\
+          )[.]go$"
+      # gosec G101, a string that looks like a credential: 3 findings in 3 files.
+      - linters: [gosec]
+        text: '^G101\b'
+        path: "^(\
+          internal/engine/publish_test|\
+          internal/engine/sandbox_test|\
+          internal/graphserve/server_test\
+          )[.]go$"
+      # gosec G104, an error not handled: 469 findings in 139 files.
+      # Too many files to list: excluded in the whole leaf.
+      - linters: [gosec]
+        text: '^G104\b'
+      # gosec G107, an HTTP request to a URL in a variable: 2 findings in 2 files.
+      - linters: [gosec]
+        text: '^G107\b'
+        path: "^(\
+          internal/cli/graph_test|\
+          internal/gate/uireview/server_test\
+          )[.]go$"
+      # gosec G115, an integer conversion that may overflow: 6 findings in 5 files.
+      - linters: [gosec]
+        text: '^G115\b'
+        path: "^(\
+          internal/engine/ledgergaps_test|\
+          internal/engine/scenarios_test|\
+          internal/engine/unavailable_test|\
+          internal/graphmap/lines_test|\
+          internal/metrics/loops_test\
+          )[.]go$"
+      # gosec G116, bidirectional control characters (hostile test input on purpose): 3 findings in 3 files.
+      - linters: [gosec]
+        text: '^G116\b'
+        path: "^(\
+          internal/metrics/now_test|\
+          internal/report/report_test|\
+          internal/runview/view_test\
+          )[.]go$"
+      # gosec G122, a file operation in a WalkDir callback on a path that may race: 14 findings in 14 files.
+      - linters: [gosec]
+        text: '^G122\b'
+        path: "^(\
+          internal/cli/realms_content_test|\
+          internal/cli/review_test|\
+          internal/deps/bump_test|\
+          internal/engine/init|\
+          internal/engine/project_test|\
+          internal/engine/retro_test|\
+          internal/engine/uijoin_publish_test|\
+          internal/graphserve/client_test|\
+          internal/graphserve/server_test|\
+          internal/realm/realm|\
+          internal/routing/wiring_test|\
+          internal/run/release|\
+          internal/runview/files_test|\
+          internal/snapshot/snapshot_test\
+          )[.]go$"
+      # gosec G203, HTML the template does not escape: 3 findings in 2 files.
+      - linters: [gosec]
+        text: '^G203\b'
+        path: "^(\
+          internal/gate/uireview/page|\
+          internal/graphserve/serpentart/preview\
+          )[.]go$"
+      # gosec G204, a subprocess started with variable arguments: 33 findings in 21 files.
+      - linters: [gosec]
+        text: '^G204\b'
+        path: "^(\
+          internal/cli/deps|\
+          internal/cli/e2e_test|\
+          internal/cli/models|\
+          internal/cli/pin_test|\
+          internal/cli/process_run_test|\
+          internal/cli/smoke_content_test|\
+          internal/cli/smoke_content_web_test|\
+          internal/deps/bump_go_test|\
+          internal/engine/hostrun|\
+          internal/gate/uireview/limits_test|\
+          internal/gate/uireview/server_test|\
+          internal/git/git|\
+          internal/graphserve/layout_test|\
+          internal/graphserve/watch_test|\
+          internal/library/library_test|\
+          internal/realm/nofetch_test|\
+          internal/routing/contract|\
+          internal/run/leftover_test|\
+          internal/runview/runviewtest/runviewtest|\
+          internal/sandboxfake/fake|\
+          internal/uimeasure/browser_test\
+          )[.]go$"
+      # gosec G301, a folder made with permissions above 0750: 193 findings in 114 files.
+      # Too many files to list: excluded in the whole leaf.
+      - linters: [gosec]
+        text: '^G301\b'
+      # gosec G302, a file opened with permissions above 0600: 19 findings in 16 files.
+      - linters: [gosec]
+        text: '^G302\b'
+        path: "^(\
+          internal/deps/snapshot_test|\
+          internal/engine/change_test|\
+          internal/engine/contractdispute_test|\
+          internal/engine/init|\
+          internal/engine/init_product_test|\
+          internal/engine/prompt|\
+          internal/engine/publish|\
+          internal/engine/scratch|\
+          internal/git/git|\
+          internal/ledger/ledger|\
+          internal/ledger/ledger_test|\
+          internal/lock/lock|\
+          internal/metrics/helpers_test|\
+          internal/models/models|\
+          internal/realm/realm_test|\
+          internal/run/spend_test\
+          )[.]go$"
+      # gosec G304, a file read from a path in a variable: 383 findings in 185 files.
+      # Too many files to list: excluded in the whole leaf.
+      - linters: [gosec]
+        text: '^G304\b'
+      # gosec G306, a file written with permissions above 0600: 443 findings in 164 files.
+      # Too many files to list: excluded in the whole leaf.
+      - linters: [gosec]
+        text: '^G306\b'
+      # gosec G401, a weak hash (sha1): 1 finding in 1 file.
+      - linters: [gosec]
+        text: '^G401\b'
+        path: "^internal/run/sandbox_test[.]go$"
+      # gosec G505, the crypto/sha1 import: 1 finding in 1 file.
+      - linters: [gosec]
+        text: '^G505\b'
+        path: "^internal/run/sandbox_test[.]go$"
+      # gosec G702, a command from a tainted value: 2 findings in 2 files.
+      - linters: [gosec]
+        text: '^G702\b'
+        path: "^(\
+          internal/cli/e2e_test|\
+          internal/uimeasure/browser_test\
+          )[.]go$"
+      # gosec G703, a path from a tainted value: 134 findings in 77 files.
+      # Too many files to list: excluded in the whole leaf.
+      - linters: [gosec]
+        text: '^G703\b'
+      # gosec G705, a write of a tainted value to a response (XSS): 1 finding in 1 file.
+      - linters: [gosec]
+        text: '^G705\b'
+        path: "^internal/graphserve/server[.]go$"
+      # staticcheck QF1001, a negation De Morgan's law could simplify: 13 findings in 10 files.
+      - linters: [staticcheck]
+        text: '^QF1001\b'
+        path: "^(\
+          internal/engine/gates|\
+          internal/engine/prompt_test|\
+          internal/engine/sidebyside_test|\
+          internal/engine/symlinks_test|\
+          internal/graphserve/page_test|\
+          internal/graphserve/serpentart/path|\
+          internal/ledger/ledger|\
+          internal/run/prepare|\
+          internal/runview/runs|\
+          internal/views/views_test\
+          )[.]go$"
+      # staticcheck QF1002, a switch that could be tagged: 1 finding in 1 file.
+      - linters: [staticcheck]
+        text: '^QF1002\b'
+        path: "^internal/cli/graph_test[.]go$"
+      # staticcheck QF1008, an embedded field named in a selector: 2 findings in 1 file.
+      - linters: [staticcheck]
+        text: '^QF1008\b'
+        path: "^internal/engine/scenarios_test[.]go$"
+      # staticcheck SA1019, a deprecated API (go/parser.ParseDir): 1 finding in 1 file.
+      - linters: [staticcheck]
+        text: '^SA1019\b'
+        path: "^internal/testguard/parallel_test[.]go$"
+      # staticcheck SA2002, t.Fatal called from a goroutine: 12 findings in 1 file.
+      - linters: [staticcheck]
+        text: '^SA2002\b'
+        path: "^internal/bridge/conn_test[.]go$"
+      # staticcheck ST1018, Unicode format characters in a string (hostile input, on purpose): 6 findings in 3 files.
+      - linters: [staticcheck]
+        text: '^ST1018\b'
+        path: "^(\
+          internal/metrics/now_test|\
+          internal/report/report_test|\
+          internal/runview/view_test\
+          )[.]go$"
+      # unused, code nothing calls: 1 finding in 1 file.
+      - linters: [unused]
+        path: "^internal/report/report[.]go$"
+  disable:
+    # errcheck, an error return value not checked: 734 findings in 184 files.
+    # Too many files to list: the linter is off.
+    - errcheck
