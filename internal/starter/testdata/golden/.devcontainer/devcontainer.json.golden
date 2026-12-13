@@ -1,0 +1,8 @@
+{
+  "name": "example-studio",
+  "dockerComposeFile": ["../compose.yaml"],
+  "service": "work",
+  "runServices": ["postgres", "s3", "work"],
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose"
+}

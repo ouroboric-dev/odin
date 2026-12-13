@@ -1,0 +1,30 @@
+# A fixture build realm in the shape of midgard-react (change product-starter-files): a web leaf with a user
+# interface, wired to the API leaf it consumes.
+name: midgard-react
+version: 0.1.0
+leaf:
+  ui: true
+  description: A React web app
+  template: templates/web
+  first_commit: [README.md]
+  implementer: prompts/implementer.md
+  checks: [static]
+  make:
+    lint: npm ci && npm run lint
+    test: npm ci && npm test
+checks:
+  static: [/opt/ygg/checks/static.sh]
+needs: [s3]
+settings:
+  PORT:
+    value: "3000"
+  HOST:
+    value: 0.0.0.0
+  API_URL:
+    consumes: api
+    format: http://{host}:{port}
+  S3_ENDPOINT:
+    need: s3
+    format: http://{host}:{port}
+  S3_BUCKET:
+    value: example-studio

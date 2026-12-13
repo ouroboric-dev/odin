@@ -1,0 +1,9 @@
+# Example Studio's API image, built from the leaf alone (a fixture of the helheim-go template).
+FROM docker.io/library/golang:1.26@sha256:3333333333333333333333333333333333333333333333333333333333333333 AS build
+WORKDIR /src
+COPY . .
+RUN OUT=/out ./release.sh
+
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:5555555555555555555555555555555555555555555555555555555555555555
+COPY --from=build /out/api /api
+ENTRYPOINT ["/api"]
