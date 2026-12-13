@@ -135,8 +135,8 @@ func mergePatch(doc, p any) any {
 }
 
 // readStateFiles reads states/<name>/files/, when there is one: files laid out as in template/, which the state adds to
-// the output. Each is new: a file the template has, git.yaml, the ledger and run.json are refused, and so are a
-// symlink, anything that is not a file or a folder, a name with @@ in it, and a .git.
+// the output. Each is new: a file the template has, git.yaml, the ledger, run.json and visit.json are refused, and
+// so are a symlink, anything that is not a file or a folder, a name with @@ in it, and a .git.
 func (t *Template) readStateFiles(name string, st *State) error {
 	root := filepath.Join(t.Dir, statesDir, name, "files")
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
@@ -163,6 +163,8 @@ func (t *Template) readStateFiles(name string, st *State) error {
 			return nil
 		case !info.Mode().IsRegular():
 			return fmt.Errorf("%s is not a file or a folder; a state's files are only those", p)
+		case rel == visitFile:
+			return fmt.Errorf("%s: the generator writes %s, the operator's last look; a state's files hold none", p, visitFile)
 		case rel == gitFile || rel == t.ledgerRel() || rel == t.runRel() || t.fileOf(rel) != nil:
 			return fmt.Errorf("%s: the template has template/%s; a state's files only add, and its run changes go in its adds file", p, rel)
 		}

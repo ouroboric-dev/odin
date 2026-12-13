@@ -337,6 +337,7 @@ func TestLoadRefusesAdds(t *testing.T) {
 		"an unknown placeholder":             {adds: strings.Replace(laterEvent, `gates/design-gate-1.md`, `@@HOME@@/x.md`, 1) + "\n"},
 		"a file the template has":            {adds: laterEvent + "\n", files: map[string]string{"proj/umbrella.yaml": "x\n"}},
 		"a file at the run's ledger":         {adds: laterEvent + "\n", files: map[string]string{"proj/.factory/runs/" + tinyRun + "/ledger.jsonl": "x\n"}},
+		"a file at visit.json":               {adds: laterEvent + "\n", files: map[string]string{"visit.json": "{}\n"}},
 		"a file with an unknown placeholder": {adds: laterEvent + "\n", files: map[string]string{laterGate: "@@HOME@@\n"}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -7,14 +7,18 @@
 //
 //   - fixture.yaml: id, version, run (the run id), description, states (by name: since, the default time from the
 //     last event to now; last_visit, a name of last_visits; adds, a ledger file under states/, or empty),
-//     last_visits (by name: a duration from the run's start), and golden (by state name: a SHA-256 of the output, see Digest; empty before there is one).
+//     last_visits (by name: a duration from the run's start), and golden (by state name: a SHA-256 of the output,
+//     see Digest; empty before there is one). A name of a state or a last visit is lower-case letters, digits and
+//     dashes.
 //   - template/: factory.yaml, store/ and proj/, copied into the output folder; and git.yaml, the project's commits
-//     (message, files) in order. proj/ holds no .git: the generator builds it.
+//     (message, files) in order. proj/ holds no .git: the generator builds it, and no visit.json: the generator
+//     writes it.
 //   - states/: what the states add to the template's run. A state's adds file, states/<adds>, holds ledger lines in
 //     the template's form, appended after the template's ledger, every one at or after its last line; its first line
 //     may be {"run": {...}}, a JSON merge patch (RFC 7386) of run.json, for the fields the state changes. The folder
 //     states/<state>/files/, when there is one, holds files laid out as in template/, which the state adds to the
-//     output, placeholders written: a file the template has, git.yaml, the ledger and run.json are refused.
+//     output, placeholders written: a file the template has, git.yaml, the ledger, run.json and visit.json are
+//     refused.
 //
 // In every text file of template/, three placeholders stand for what only the generation knows:
 //
@@ -57,7 +61,9 @@ type Template struct {
 	Description string                   // what the run is, in a line
 	States      map[string]State         // by name
 	LastVisits  map[string]time.Duration // by name: a duration from the run's start
-	Golden      map[string]string        // by state name: the Digest of a generation with a fixed clock; empty before there is one
+	// Golden is by state name: the Digest of a generation with a fixed clock, or none before the version is merged.
+	// A merged version's golden never changes.
+	Golden map[string]string
 
 	files   []file   // template/ but git.yaml and the ledger, in path order
 	events  []event  // the ledger's lines, in order
@@ -99,6 +105,7 @@ type commit struct {
 
 const (
 	gitFile     = "git.yaml"
+	visitFile   = "visit.json"               // the output's record of the operator's last look, which Generate writes
 	maxDuration = 100 * 365 * 24 * time.Hour // no duration of a fixture is longer
 )
 
@@ -132,7 +139,7 @@ func ParseDuration(s string) (time.Duration, error) {
 		return 0, fmt.Errorf("duration %q: a duration has no sign", s)
 	}
 	d, err := time.ParseDuration(rest)
-	if err != nil || days+d > maxDuration {
+	if err != nil || d > maxDuration-days { // not days+d, which a long d wraps round
 		return 0, bad
 	}
 	return days + d, nil
@@ -151,8 +158,8 @@ func wholeMS(what, s string) (time.Duration, error) {
 	return d, nil
 }
 
-// Load reads the fixture in dir and checks it: fixture.yaml, every placeholder of template/, the ledger's lines, run.json
-// against this build's run format, and git.yaml. A fixture that Load accepts generates.
+// Load reads the fixture in dir and checks it: fixture.yaml, every placeholder of template/, the ledger's lines,
+// run.json against this build's run format, and git.yaml. A fixture that Load accepts generates.
 func Load(dir string) (*Template, error) {
 	t, err := loadFixture(dir)
 	if err != nil {
@@ -222,7 +229,16 @@ func loadFixture(dir string) (*Template, error) {
 			return nil, fmt.Errorf("%s: golden %s: %q: want a SHA-256 in 64 lower-case hex digits", p, name, d)
 		}
 	}
+	// A state's name is a folder of states/, so every name is checked before a path is made of it.
+	for name := range f.States {
+		if !nameWord.MatchString(name) {
+			return nil, fmt.Errorf("%s: state %q: want lower-case letters, digits and dashes", p, name)
+		}
+	}
 	for name, s := range f.LastVisits {
+		if !nameWord.MatchString(name) {
+			return nil, fmt.Errorf("%s: last visit %q: want lower-case letters, digits and dashes", p, name)
+		}
 		if t.LastVisits[name], err = wholeMS(fmt.Sprintf("%s: last visit %s", p, name), s); err != nil {
 			return nil, err
 		}
@@ -262,7 +278,7 @@ func (t *Template) ledgerRel() string { return "proj/.factory/runs/" + t.Run + "
 func (t *Template) runRel() string { return "proj/.factory/runs/" + t.Run + "/run.json" }
 
 // readTemplate reads every file and folder of template/ into t.files, all but git.yaml and the ledger. It refuses a
-// symlink, anything that is not a file or a folder, a name with @@ in it, and a .git anywhere.
+// symlink, anything that is not a file or a folder, a name with @@ in it, a .git anywhere, and visit.json.
 func (t *Template) readTemplate() error {
 	root := filepath.Join(t.Dir, "template")
 	for _, need := range []string{"factory.yaml", "store", "proj", gitFile, t.ledgerRel(), t.runRel()} {
@@ -284,6 +300,9 @@ func (t *Template) readTemplate() error {
 		}
 		if strings.Contains(d.Name(), "@@") {
 			return fmt.Errorf("template/%s has @@ in its name; a placeholder is written in a file's text, never in a name", rel)
+		}
+		if rel == visitFile {
+			return fmt.Errorf("template/%s: the generator writes %s, the operator's last look; a template holds none", rel, visitFile)
 		}
 		info, err := d.Info()
 		if err != nil {

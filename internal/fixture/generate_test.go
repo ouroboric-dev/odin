@@ -414,7 +414,8 @@ func TestParseDuration(t *testing.T) {
 			t.Errorf("ParseDuration(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "-2h", "1d-2h", "d", "2x", "1.5d"} {
+	// 36500d2000000h and 1d2562047h are longer than a Duration holds: their sum must not wrap round to a short one.
+	for _, in := range []string{"", "-2h", "1d-2h", "d", "2x", "1.5d", "36500d1ms", "36500d2000000h", "1d2562047h"} {
 		if got, err := ParseDuration(in); err == nil {
 			t.Errorf("ParseDuration(%q) = %v; want an error", in, got)
 		}
@@ -460,6 +461,44 @@ func TestLoadRefuses(t *testing.T) {
 			}
 			t.Log(err)
 		})
+	}
+}
+
+// TestLoadRefusesNames refuses a state or a last visit whose name is not lower-case letters, digits and dashes: a
+// state's name is a folder of states/, so a name such as ../x would read outside the fixture.
+func TestLoadRefusesNames(t *testing.T) {
+	for _, c := range []struct{ old, new string }{
+		{"stalled:", "../x:"}, {"stalled:", "Stalled:"}, {"before-design", "../x"}, {"before-design", "a b"},
+	} {
+		t.Run(c.old+" as "+c.new, func(t *testing.T) {
+			dir := copyTiny(t)
+			p := filepath.Join(dir, "fixture.yaml")
+			data, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, bytes.ReplaceAll(data, []byte(c.old), []byte(c.new)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err = Load(dir)
+			if err == nil {
+				t.Fatal("Load: no error")
+			}
+			t.Log(err)
+		})
+	}
+}
+
+// TestLoadRefusesVisitFile refuses a template that holds visit.json: the generator writes it, the operator's last
+// look, beside the template's files.
+func TestLoadRefusesVisitFile(t *testing.T) {
+	dir := copyTiny(t)
+	if err := os.WriteFile(filepath.Join(dir, "template", "visit.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "visit.json") {
+		t.Fatalf("Load = %v; want a refusal that names visit.json", err)
 	}
 }
 
