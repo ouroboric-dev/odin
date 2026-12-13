@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -73,5 +75,31 @@ func TestCaptureMapUsage(t *testing.T) {
 		if code := cli(captureArgs(out, filepath.Join(t.TempDir(), "1"), "--map", v), &stdout, &stderr, clock); code != want {
 			t.Errorf("--map %q = %d; want %d: %s", v, code, want, stderr.String())
 		}
+	}
+}
+
+// TestHold refuses hold with no run folder, or two, as a usage error, and a folder with no run as a failure; given a
+// generated run, it holds the lock until its context ends.
+func TestHold(t *testing.T) {
+	for args, want := range map[string]int{"": 2, "a b": 2, "--x": 2, filepath.Join(t.TempDir(), "gone"): 1} {
+		var stdout, stderr bytes.Buffer
+		if code := hold(context.Background(), strings.Fields(args), &stdout, &stderr); code != want {
+			t.Errorf("hold %q = %d; want %d: %s", args, code, want, stderr.String())
+		}
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	var stdout, stderr bytes.Buffer
+	if code := cli([]string{"generate", fixtures, "tiny/1", "--state", "stalled", "--out", out}, &stdout, &stderr, clock); code != 0 {
+		t.Fatalf("generate = %d: %s", code, stderr.String())
+	}
+	dir := run.Dir(filepath.Join(out, "proj"), tinyRun)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	stdout.Reset()
+	if code := hold(ctx, []string{dir}, &stdout, &stderr); code != 0 || stdout.String() != "holding "+dir+"\n" {
+		t.Errorf("hold = %d, %q: %s", code, stdout.String(), stderr.String())
+	}
+	if lock.Held(filepath.Join(dir, "lock")) {
+		t.Error("the lock is still held after hold ended")
 	}
 }

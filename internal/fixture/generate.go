@@ -61,9 +61,6 @@ func (t *Template) generate(state string, since time.Duration, now time.Time, ou
 	if !ok {
 		return fmt.Errorf("fixture %s/%d has no state %q; its states: %s", t.ID, t.Version, state, strings.Join(names(t.States), ", "))
 	}
-	if st.Adds != "" {
-		return fmt.Errorf("state %s adds events (states/%s), and this generator cannot write such a state yet", state, st.Adds)
-	}
 	if since < 0 {
 		since = st.Since
 	}
@@ -74,14 +71,15 @@ func (t *Template) generate(state string, since time.Duration, now time.Time, ou
 		return fmt.Errorf("now %s and since %s: want whole milliseconds", now.Format(time.RFC3339Nano), since)
 	}
 	now = now.UTC()
-	last := t.events[len(t.events)-1].offset
+	events := t.eventsOf(st)
+	last := events[len(events)-1].offset
 	start := now.Add(-since - last)
 	visitAt := t.LastVisits[st.LastVisit]
 	if visitAt > last+since {
 		return fmt.Errorf("state %s: last visit %s, %s from the start, would come after now, %s from the start; want a longer since",
 			state, st.LastVisit, visitAt, last+since)
 	}
-	seen, err := viewStateAt(t.events, visitAt)
+	seen, err := viewStateAt(events, visitAt)
 	if err != nil {
 		return fmt.Errorf("state %s: last visit %s: %w", state, st.LastVisit, err)
 	}
@@ -92,13 +90,13 @@ func (t *Template) generate(state string, since time.Duration, now time.Time, ou
 	if rootText == "" {
 		rootText = root
 	}
-	if err := t.writeFiles(root, rootText, start); err != nil {
+	if err := writeFiles(t.filesOf(st), root, rootText, start); err != nil {
 		return err
 	}
 	if err := buildRepo(filepath.Join(root, "proj"), t.commits); err != nil {
 		return err
 	}
-	if err := t.writeRun(root, rootText, start); err != nil {
+	if err := t.writeRun(events, root, rootText, start); err != nil {
 		return err
 	}
 	return writeVisit(root, t.Run, start.Add(visitAt), seen)
@@ -125,11 +123,11 @@ func emptyFolder(out string) (string, error) {
 	return root, nil
 }
 
-// writeFiles writes every file and folder of the template into root, with rootText for @@ROOT@@, placeholders written: first the root's and the
-// times, then the hashes, of the files as they are on disk.
-func (t *Template) writeFiles(root, rootText string, start time.Time) error {
+// writeFiles writes the files and folders, of the template and the state, into root, with rootText for @@ROOT@@,
+// placeholders written: first the root's and the times, then the hashes, of the files as they are on disk.
+func writeFiles(files []file, root, rootText string, start time.Time) error {
 	var hashed []file
-	for _, f := range t.files {
+	for _, f := range files {
 		p := filepath.Join(root, filepath.FromSlash(f.rel))
 		if f.dir {
 			if err := os.MkdirAll(p, 0o755); err != nil {
@@ -185,16 +183,16 @@ func writeFile(p string, data []byte, exec bool) error {
 	return os.Chmod(p, mode) // as written, whatever the umask
 }
 
-// writeRun writes the run's ledger through internal/ledger, then sets run.json's anchor to its head through
-// internal/run.
-func (t *Template) writeRun(root, rootText string, start time.Time) error {
+// writeRun writes the run's ledger, the events, through internal/ledger, then sets run.json's anchor to its head
+// through internal/run.
+func (t *Template) writeRun(events []event, root, rootText string, start time.Time) error {
 	dir := run.Dir(filepath.Join(root, "proj"), t.Run)
 	h := &hasher{root: root}
 	l, err := ledger.Open(filepath.Join(dir, "ledger.jsonl"), ledger.Anchor{})
 	if err != nil {
 		return err
 	}
-	for _, e := range t.events {
+	for _, e := range events {
 		ev, err := decodeEvent(expand(e.line, rootText, start, h.sha))
 		if err == nil {
 			err = h.err

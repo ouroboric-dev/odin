@@ -10,7 +10,11 @@
 //     last_visits (by name: a duration from the run's start), and golden (by state name: a SHA-256 of the output, see Digest; empty before there is one).
 //   - template/: factory.yaml, store/ and proj/, copied into the output folder; and git.yaml, the project's commits
 //     (message, files) in order. proj/ holds no .git: the generator builds it.
-//   - states/: the ledger files the states add.
+//   - states/: what the states add to the template's run. A state's adds file, states/<adds>, holds ledger lines in
+//     the template's form, appended after the template's ledger, every one at or after its last line; its first line
+//     may be {"run": {...}}, a JSON merge patch (RFC 7386) of run.json, for the fields the state changes. The folder
+//     states/<state>/files/, when there is one, holds files laid out as in template/, which the state adds to the
+//     output, placeholders written: a file the template has, git.yaml, the ledger and run.json are refused.
 //
 // In every text file of template/, three placeholders stand for what only the generation knows:
 //
@@ -65,6 +69,10 @@ type State struct {
 	Since     time.Duration // the default time from the last event to now
 	LastVisit string        // a name of Template.LastVisits: when the operator last looked at the run
 	Adds      string        // a ledger file under states/ whose events the state adds to the run's, or ""
+
+	runData []byte  // run.json's template with the adds file's merge, or nil: the template's
+	events  []event // the adds file's lines, after the template's
+	files   []file  // states/<state>/files/, by their slash path from the output folder, in path order
 }
 
 // file is a file or folder of template/, by its slash path from template/.
@@ -163,6 +171,9 @@ func Load(dir string) (*Template, error) {
 		return nil, err
 	}
 	if err := t.readCommits(); err != nil {
+		return nil, err
+	}
+	if err := t.readStates(); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -312,7 +323,7 @@ func (t *Template) fileOf(rel string) *file {
 func (t *Template) checkPlaceholders() error {
 	for _, f := range t.files {
 		if f.text {
-			if err := t.checkText(f.rel, string(f.data)); err != nil {
+			if err := t.checkText("template/"+f.rel, string(f.data)); err != nil {
 				return err
 			}
 		}
@@ -320,30 +331,30 @@ func (t *Template) checkPlaceholders() error {
 	return nil
 }
 
-// checkText checks the placeholders of text, the template file at rel or a line of it.
-func (t *Template) checkText(rel, text string) error {
+// checkText checks the placeholders of text, a file of the fixture or a line of it, which where names.
+func (t *Template) checkText(where, text string) error {
 	for _, m := range placeholder.FindAllStringSubmatch(text, -1) {
 		mark := m[1]
 		switch {
 		case mark == "ROOT":
 		case timeMark.MatchString(mark):
 			if _, err := offsetOf(mark); err != nil {
-				return fmt.Errorf("template/%s: %w", rel, err)
+				return fmt.Errorf("%s: %w", where, err)
 			}
 		case strings.HasPrefix(mark, "SHA256:"):
 			target := strings.TrimPrefix(mark, "SHA256:")
 			f := t.fileOf(target)
 			if f == nil || path.Clean(target) != target {
-				return fmt.Errorf("template/%s: %s names no file of the template", rel, m[0])
+				return fmt.Errorf("%s: %s names no file of the template", where, m[0])
 			}
 			if target == t.runRel() {
-				return fmt.Errorf("template/%s: %s names run.json, which Save rewrites after the hashes are written", rel, m[0])
+				return fmt.Errorf("%s: %s names run.json, which Save rewrites after the hashes are written", where, m[0])
 			}
 			if f.text && strings.Contains(string(f.data), "@@SHA256:") {
-				return fmt.Errorf("template/%s: %s names a file that holds a hash placeholder itself", rel, m[0])
+				return fmt.Errorf("%s: %s names a file that holds a hash placeholder itself", where, m[0])
 			}
 		default:
-			return fmt.Errorf("template/%s: %s is no placeholder; want @@ROOT@@, @@T+<ms>@@ or @@SHA256:<path>@@", rel, m[0])
+			return fmt.Errorf("%s: %s is no placeholder; want @@ROOT@@, @@T+<ms>@@ or @@SHA256:<path>@@", where, m[0])
 		}
 	}
 	return nil
@@ -370,7 +381,7 @@ func (t *Template) readLedger() error {
 	if err != nil {
 		return err
 	}
-	if t.events, err = t.parseEvents(p, string(data)); err != nil {
+	if t.events, err = t.parseEvents(p, 1, string(data)); err != nil {
 		return err
 	}
 	if len(t.events) == 0 {
@@ -385,14 +396,14 @@ func (t *Template) readLedger() error {
 	return nil
 }
 
-// parseEvents parses the lines of a ledger template, the file p.
-func (t *Template) parseEvents(p, text string) ([]event, error) {
+// parseEvents parses the lines of a ledger template, of the file p from its line first.
+func (t *Template) parseEvents(p string, first int, text string) ([]event, error) {
 	var events []event
 	for i, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
 		if line == "" && text == "" {
 			break
 		}
-		where := fmt.Sprintf("%s:%d", p, i+1)
+		where := fmt.Sprintf("%s:%d", p, first+i)
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(line), &fields); err != nil {
 			return nil, fmt.Errorf("%s: %w", where, err)
@@ -410,8 +421,8 @@ func (t *Template) parseEvents(p, text string) ([]event, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", where, err)
 		}
-		if err := t.checkText(t.ledgerRel(), line); err != nil {
-			return nil, fmt.Errorf("%s: %w", where, err)
+		if err := t.checkText(where, line); err != nil {
+			return nil, err
 		}
 		// The line decodes as an event once its placeholders are written: any root, time and hash do.
 		e, err := decodeEvent(expand(line, "/root", time.Unix(0, 0), func(string) string { return strings.Repeat("0", 64) }))
@@ -448,13 +459,19 @@ func (t *Template) checkRunState() error {
 	if f == nil || !f.text {
 		return fmt.Errorf("template/%s is not a text file", t.runRel())
 	}
-	data := expand(string(f.data), "/root", time.Unix(0, 0), func(string) string { return strings.Repeat("0", 64) })
-	s, err := run.ParseState("template/"+path.Dir(t.runRel()), []byte(data))
+	return t.checkRunText("template/"+path.Dir(t.runRel()), f.data)
+}
+
+// checkRunText checks that data, a run.json's template in the folder that dir names, is a run.json of the fixture's
+// run once its placeholders are written.
+func (t *Template) checkRunText(dir string, data []byte) error {
+	text := expand(string(data), "/root", time.Unix(0, 0), func(string) string { return strings.Repeat("0", 64) })
+	s, err := run.ParseState(dir, []byte(text))
 	if err != nil {
 		return err
 	}
 	if s.ID != t.Run {
-		return fmt.Errorf("template/%s: the run is %q, the fixture's run is %s", t.runRel(), s.ID, t.Run)
+		return fmt.Errorf("%s/run.json: the run is %q, the fixture's run is %s", dir, s.ID, t.Run)
 	}
 	return nil
 }

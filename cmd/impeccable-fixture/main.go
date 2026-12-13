@@ -1,12 +1,13 @@
 // Command impeccable-fixture generates the runs that Impeccable's judges of the graph viewer are served (impeccable
 // records with their context, design §9.2). A fixture is named <id>/<version> and kept as a template; generate turns
 // it into a real project, store and factory.yaml from the clock, and prints the ygg graph command that serves it.
-// capture turns a real run into a fixture.
+// capture turns a real run into a fixture. hold keeps a generated run's lock, as a ygg at work on it does.
 //
 //	impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR
 //	impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT
 //	    --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT] [--include DIR=STORE_SUBDIR]...
 //	    [--exclude PATH]... [--config FILE] [--map OLD=NEW]...
+//	impeccable-fixture hold <run dir>
 //
 // generate: --since is the time from the run's last event to now, a Go duration with d for days (1d15h, 2h, 0);
 // without it, the state's own. --port is the port the printed command serves on, 0 for a free one. --out is a folder
@@ -28,16 +29,23 @@
 // it stays out of the fixture, and a realm folder outside the store that no --map covers is refused. Warnings go to
 // stderr; capture refuses, and writes nothing, when the fixture would name a home folder, a session id, a scratchpad
 // path, the web app or a session trailer.
+//
+// hold: takes the lock of the run in <run dir> (<DIR>/proj/.factory/runs/<id>), prints "holding <run dir>", and keeps
+// it until SIGTERM or SIGINT; then it lets go and exits 0. While it holds the lock, a run whose run.json says running
+// reads as running on the page; without it, as interrupted. A lock another process holds fails (exit 1).
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ouroboric-dev/odin/internal/fixture"
@@ -46,7 +54,8 @@ import (
 const usage = "usage: impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR\n" +
 	"       impeccable-fixture capture --project DIR --run ID --store DIR --out DIR --id ID [--version N] --description TEXT\n" +
 	"           --state NAME [--since DURATION] [--last-visit NAME=DURATION] [--comment TEXT] [--include DIR=STORE_SUBDIR]...\n" +
-	"           [--exclude PATH]... [--config FILE] [--map OLD=NEW]...\n"
+	"           [--exclude PATH]... [--config FILE] [--map OLD=NEW]...\n" +
+	"       impeccable-fixture hold <run dir>\n"
 
 func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr, time.Now)) }
 
@@ -57,6 +66,10 @@ func cli(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
 		return generate(args[1:], stdout, stderr, clock)
 	case len(args) > 0 && args[0] == "capture":
 		return capture(args[1:], stdout, stderr, clock)
+	case len(args) > 0 && args[0] == "hold":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		return hold(ctx, args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
@@ -138,6 +151,19 @@ func capture(args []string, stdout, stderr io.Writer, clock func() time.Time) in
 		return 1
 	}
 	fmt.Fprintf(stdout, "captured %s\n", out)
+	return 0
+}
+
+// hold keeps the lock of the run in args[0] until ctx ends.
+func hold(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		fmt.Fprintf(stderr, "impeccable-fixture: hold takes one argument, the run's folder\n%s", usage)
+		return 2
+	}
+	if err := fixture.Hold(ctx, args[0], stdout); err != nil {
+		fmt.Fprintf(stderr, "impeccable-fixture: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
