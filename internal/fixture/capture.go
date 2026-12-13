@@ -84,8 +84,8 @@ const scratchpad = "/tmp/" + "claude-"
 // or be empty.
 //
 // It copies the run's factory.yaml (its config_path, or Options.Config), the store, the packs and realms the run pinned
-// (byte for byte, into the fixture's own store when they are outside it; a realm under one of Options.Map is not
-// copied), the project's committed files (from its HEAD, as they are) with its commits as git.yaml, and the project's
+// (byte for byte, into the fixture's own store when they are outside it; a realm outside the store must be under one
+// of Options.Map, and is not copied), the project's committed files (from its HEAD, as they are) with its commits as git.yaml, and the project's
 // .factory/ (the run's folder, and none of another run's). In every file but the committed ones and the packs, it
 // writes:
 //
@@ -522,15 +522,14 @@ func (c *capturer) readPacks() (map[string]bool, error) {
 			continue
 		}
 		if _, ok := under(c.store, dir); !ok && dir != c.state.GraphDir {
-			// A run's realm folders are a resume's to read: what the fixture serves reads none of them, so a mapped one
-			// is written as its place and nothing is copied from it.
+			// A run's realm folders are a resume's to read: neither ygg graph nor ygg doctor reads them, so a mapped one
+			// is written as its place and nothing is copied from it. An unmapped one is refused: a realm is no graph
+			// pack, and a copy in the store's graphs would make ygg doctor report an error the run never had.
 			if c.mapped(dir) {
 				continue
 			}
-			if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-				return nil, fmt.Errorf("the realm %s's folder %s is not there to copy; --map %s=<a place in the fixture> writes its path there instead",
-					pinned[dir], dir, dir)
-			}
+			return nil, fmt.Errorf("the realm %s's folder %s is outside the store; --map %s=<a place in the fixture> writes its path there",
+				pinned[dir], dir, dir)
 		}
 		if h, err := realm.Hash(dir); err != nil || h != hashes[dir] {
 			fmt.Fprintf(c.warn, "warning: the pack in %s hashes to %s (%v); the run pinned %s, so the viewer will not read it as the same\n",

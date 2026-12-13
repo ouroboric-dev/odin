@@ -25,8 +25,9 @@
 // written as the fixture's, and a hash of the run's file, when it is there, as the hash of the fixture's. --map, which
 // may be given more than once, writes a folder or file the run names outside the project and the store (OLD, absolute)
 // as a place of the fixture (NEW: proj, store/realms, . for its root), and copies nothing from it: a realm folder under
-// it stays out of the fixture. Warnings go to stderr; capture refuses, and writes nothing, when the fixture would name
-// a home folder, a session id, a scratchpad path, the web app or a session trailer.
+// it stays out of the fixture, and a realm folder outside the store that no --map covers is refused. Warnings go to
+// stderr; capture refuses, and writes nothing, when the fixture would name a home folder, a session id, a scratchpad
+// path, the web app or a session trailer.
 package main
 
 import (

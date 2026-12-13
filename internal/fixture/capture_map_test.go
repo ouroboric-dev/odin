@@ -170,23 +170,37 @@ func farRun(t *testing.T, out string) {
 	}
 }
 
+// realmStore gives the store of the generation in out a realm store beside its graphs, store/realms, with one realm
+// in it, as the practice fixture's store has.
+func realmStore(t *testing.T, out string) {
+	t.Helper()
+	bare := filepath.Join(out, "store", "realms", "bare")
+	if err := os.MkdirAll(bare, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bare, "pack.yaml"), []byte("name: bare\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestCaptureMap writes the folders a copied run names outside the project and the store (--map) as folders of the
 // fixture, and copies nothing from them: a realm under a mapped folder stays out of the fixture's store.
 func TestCaptureMap(t *testing.T) {
 	out := generated(t)
 	farRun(t, out)
+	realmStore(t, out)
 	o := tinyOptions(t)
-	o.Map = []Map{{Old: "/srv/smoke/proj", New: "proj"}, {Old: "/srv/umbrella", New: "store/graphs"}}
+	o.Map = []Map{{Old: "/srv/smoke/proj", New: "proj"}, {Old: "/srv/umbrella", New: "store/realms"}}
 	fixture, warnings := captureWarned(t, out, o)
 	p := readRunPaths(t, fixture)
 	if p.Root != "@@ROOT@@/proj" {
 		t.Errorf("root %q; want @@ROOT@@/proj", p.Root)
 	}
-	if p.Brief != "@@ROOT@@/store/graphs/odin/brief.md" {
-		t.Errorf("brief %q; want @@ROOT@@/store/graphs/odin/brief.md", p.Brief)
+	if p.Brief != "@@ROOT@@/store/realms/odin/brief.md" {
+		t.Errorf("brief %q; want @@ROOT@@/store/realms/odin/brief.md", p.Brief)
 	}
-	if got := p.Realms["far"].Dir; got != "@@ROOT@@/store/graphs/far" {
-		t.Errorf("the realm far's dir %q; want @@ROOT@@/store/graphs/far", got)
+	if got := p.Realms["far"].Dir; got != "@@ROOT@@/store/realms/far" {
+		t.Errorf("the realm far's dir %q; want @@ROOT@@/store/realms/far", got)
 	}
 	if got := p.Realms["tiny"].Dir; got != "@@ROOT@@/store/graphs/tiny" {
 		t.Errorf("the realm tiny's dir %q; want @@ROOT@@/store/graphs/tiny", got)
@@ -199,8 +213,10 @@ func TestCaptureMap(t *testing.T) {
 	if want := "@@ROOT@@/proj/src/a.go\n/srv/smoke/projects/b\n"; string(notes) != want {
 		t.Errorf("notes.txt = %q; want %q", notes, want)
 	}
-	if _, err := os.Lstat(filepath.Join(fixture, "template", "store", "graphs", "far")); !os.IsNotExist(err) {
-		t.Errorf("the mapped realm is in the fixture's store: %v", err)
+	for _, in := range []string{"graphs", "realms"} {
+		if _, err := os.Lstat(filepath.Join(fixture, "template", "store", in, "far")); !os.IsNotExist(err) {
+			t.Errorf("the mapped realm is in the fixture's store/%s: %v", in, err)
+		}
 	}
 	if strings.Contains(warnings, "/srv/umbrella/far") {
 		t.Errorf("capture read the mapped realm:\n%s", warnings)
@@ -214,7 +230,7 @@ func TestCaptureMap(t *testing.T) {
 	if err := Generate(tpl, tinyState, -1, clock, gen); err != nil {
 		t.Fatal(err)
 	}
-	if s := mustState(t, gen); s.Root != filepath.Join(gen, "proj") || s.Realms["far"].Dir != filepath.Join(gen, "store", "graphs", "far") {
+	if s := mustState(t, gen); s.Root != filepath.Join(gen, "proj") || s.Realms["far"].Dir != filepath.Join(gen, "store", "realms", "far") {
 		t.Errorf("the generated run's root %s and realm dir %s", s.Root, s.Realms["far"].Dir)
 	}
 	// The fixture's own folder is a place too: . is @@ROOT@@.
@@ -225,15 +241,37 @@ func TestCaptureMap(t *testing.T) {
 	}
 }
 
-// TestCaptureRealmNotThere refuses a realm outside the store that is not there and not mapped, and says to map it.
-func TestCaptureRealmNotThere(t *testing.T) {
-	out := generated(t)
-	farRun(t, out)
-	o := tinyOptions(t)
-	o.Map = []Map{{Old: "/srv/smoke/proj", New: "proj"}}
-	err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), filepath.Join(t.TempDir(), "1"), o)
-	if err == nil || !strings.Contains(err.Error(), "/srv/umbrella/far") || !strings.Contains(err.Error(), "--map") {
-		t.Errorf("Capture = %v; want a refusal that names /srv/umbrella/far and --map", err)
+// TestCaptureRealmOutside refuses a realm outside the store that is not the graph pack and is not mapped, whether
+// its folder is there or not, and says to map it: a realm is no graph pack, so a copy in the store's graphs would
+// make ygg doctor report an error the run never had. Nothing is written.
+func TestCaptureRealmOutside(t *testing.T) {
+	there := filepath.Join(t.TempDir(), "umbrella", "far")
+	if err := os.MkdirAll(there, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(there, "pack.yaml"), []byte("name: far\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{"not there": "/srv/umbrella/far", "there": there} {
+		t.Run(name, func(t *testing.T) {
+			out := generated(t)
+			farRun(t, out)
+			s := mustState(t, out)
+			s.Realms["far"] = run.RealmRecord{Version: "1.0.0", Dir: dir, SHA256: strings.Repeat("0", 64)}
+			if err := s.Save(run.Dir(filepath.Join(out, "proj"), tinyRun)); err != nil {
+				t.Fatal(err)
+			}
+			o := tinyOptions(t)
+			o.Map = []Map{{Old: "/srv/smoke/proj", New: "proj"}}
+			dst := filepath.Join(t.TempDir(), "1")
+			err := Capture(filepath.Join(out, "proj"), tinyRun, filepath.Join(out, "store"), dst, o)
+			if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "--map") {
+				t.Errorf("Capture = %v; want a refusal that names %s and --map", err, dir)
+			}
+			if _, err := os.Stat(dst); !os.IsNotExist(err) {
+				t.Errorf("the refusal left %s: %v", dst, err)
+			}
+		})
 	}
 }
 
