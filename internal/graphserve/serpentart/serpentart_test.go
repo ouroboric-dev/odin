@@ -9,7 +9,7 @@ import (
 )
 
 // The page draws the serpent of docs/serpent: a drawing changed there and not pasted into page.js, or the other way,
-// fails here, with what to do (docs/serpent/README.md).
+// fails here, with what to do (docs/serpent/serpent.md).
 func TestThePageDrawsTheSerpentOfDocsSerpent(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	js, err := os.ReadFile(filepath.Join(root, pageJS))
@@ -26,7 +26,7 @@ func TestThePageDrawsTheSerpentOfDocsSerpent(t *testing.T) {
 			t.Fatalf("page.js has no %s: line in var SERPENT, which this tool reads", dr.name)
 		}
 		if d != now[dr.name] {
-			t.Errorf("page.js does not draw docs/serpent/%s.svg: run go run ./internal/graphserve/serpentart and paste the lines it prints into page.js (docs/serpent/README.md)", dr.name)
+			t.Errorf("page.js does not draw docs/serpent/%s.svg: run go run ./internal/graphserve/serpentart and paste the lines it prints into page.js (docs/serpent/serpent.md)", dr.name)
 		}
 	}
 }
