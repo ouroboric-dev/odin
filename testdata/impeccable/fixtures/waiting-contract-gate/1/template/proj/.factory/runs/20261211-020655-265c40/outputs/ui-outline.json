@@ -1,0 +1,7 @@
+{"title": "Gallery", "slug": "version",
+ "summary": "The home page of the gallery says whether its API is up and which version of it is running.",
+ "shells": [],
+ "screens": [{"id": "home", "name": "Home", "address": "/", "purpose": "Shows whether the API is up and which version it is.",
+              "first_read": "Whether the API is up.", "primary_action": "Ask the API again", "density": "balanced",
+              "shell": "", "components": []}],
+ "flows": [], "components": []}

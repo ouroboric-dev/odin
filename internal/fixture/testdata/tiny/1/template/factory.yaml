@@ -1,0 +1,9 @@
+mode: step-by-step
+roles:
+  planner: { agent: scripted, model: none, script: "@@ROOT@@/store/script.yaml" }
+graphs:
+  dir: "@@ROOT@@/store/graphs"
+budget:
+  per_run: { tokens: 1000000, turns: 1000 }
+  per_day: { tokens: 2000000, turns: 2000 }
+  journal: "@@ROOT@@/store/spend"

@@ -20,6 +20,10 @@ func TestEveryTestPackSessionThatNamesTheBriefDeclaresIt(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata")
 	var graphs []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		// The packs of impeccable's fixtures are captured: frozen pins of past runs, held to the rules of their day.
+		if err == nil && d.IsDir() && path == filepath.Join(root, "impeccable", "fixtures") {
+			return filepath.SkipDir
+		}
 		if err == nil && !d.IsDir() && d.Name() == "graph.yaml" {
 			graphs = append(graphs, path)
 		}

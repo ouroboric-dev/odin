@@ -1,0 +1,100 @@
+# Everyday commands for this product. Run `make` for the list.
+#
+# The product runs in containers (compose.yaml). make up builds and starts it, and needs only make, git and Docker
+# Compose {{.ComposeVersion}} or later, on a Docker engine or a Podman machine. make lint and make test run each leaf's
+# commands in that leaf's dev container image, never on this machine's toolchain. The product's own host targets,
+# if any, live in host.mk, under their own names. Rendered from the runtime realm niflheim-local; the product owns
+# this file.
+
+SHELL := /bin/sh
+.SHELLFLAGS := -ec
+.DEFAULT_GOAL := help
+
+# The Docker Compose version the files need (the runtime realm's compose_version).
+COMPOSE_VERSION := {{.ComposeVersion}}
+# docker when a Docker engine answers, podman when Podman is installed; override with ENGINE=... and COMPOSE="...".
+# (A docker CLI can be installed with no engine behind it, so its presence alone is not enough.)
+ifeq ($(origin ENGINE),undefined)
+ENGINE := $(shell if docker info >/dev/null 2>&1; then echo docker; \
+  elif command -v podman >/dev/null 2>&1; then echo podman; else echo docker; fi)
+endif
+COMPOSE ?= $(ENGINE) compose
+
+.PHONY: help up down logs ps test lint check reset-volumes compose-version submodules .env
+
+help: ## List the commands
+	@grep -hE '^[a-z][a-z-]*:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
+
+# The local run's keys for compose.yaml: random, readable by this user only and kept out of git. Every make up
+# checks .env: it writes a missing one, appends a key an older one lacks, and leaves a complete one untouched.
+# It never prints a key.
+.env:
+	@umask 077; missing=""; \
+	for name in{{range .Secrets}} {{.}}{{end}}; do \
+	  if ! { [ -f $@ ] && grep -q "^$$name=" $@; }; then missing="$$missing $$name"; fi; \
+	done; \
+	if [ -n "$$missing" ]; then \
+	  { if [ -f $@ ]; then cat $@; [ -z "$$(tail -c 1 $@)" ] || echo; \
+	    else echo "# Made by make up for compose.yaml; never commit it. make reset-volumes CONFIRM=yes deletes it."; fi; \
+	    for name in $$missing; do echo "$$name=$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; done; \
+	  } > $@.tmp; \
+	  if [ -f $@ ]; then said="added$$missing to .env"; else said="wrote .env (the local run's keys; never commit it)"; fi; \
+	  mv $@.tmp $@; echo "$$said"; \
+	fi
+
+# Stops when this machine's compose is older than the files need. podman compose runs Docker Compose when it is
+# installed, and podman-compose, which is another program, when it is not.
+compose-version:
+	@have="$$($(COMPOSE) version --short 2>/dev/null || true)"; \
+	if ! printf '%s\n' "$$have" | awk -v need="$(COMPOSE_VERSION)" 'NR == 1 { sub(/^v/, ""); \
+	  split($$0, h, /[.-]/); split(need, n, "."); \
+	  for (i = 1; i <= 3; i++) { if (h[i] + 0 > n[i] + 0) exit 0; if (h[i] + 0 < n[i] + 0) exit 1 } }'; then \
+	  echo "make up needs Docker Compose $(COMPOSE_VERSION) or later; $(COMPOSE) is $${have:-none}."; \
+	  echo "Install a newer Docker Compose, or name one with COMPOSE=\"...\"."; \
+	  exit 1; \
+	fi; \
+	echo "using $(COMPOSE) $$have"
+
+# A fresh clone has empty leaf folders until git fetches them.
+submodules:
+	@if [ -f .gitmodules ] && git submodule status 2>/dev/null | grep -q '^-'; then \
+	  echo "fetching the leaves: git submodule update --init"; \
+	  git submodule update --init; \
+	fi
+
+up: compose-version .env submodules ## Build and start the product (the first run writes .env)
+	$(COMPOSE) up -d --build
+{{- range .Leaves}}{{if .HostPort}}
+	@echo "{{.Service}} on http://localhost:$${HOST_PORT_{{.HostPort}}:-{{.HostPort}}} (HOST_PORT_{{.HostPort}} moves it)"
+{{- end}}{{end}}
+	@echo "make ps shows the services, make logs follows them, make down stops them"
+
+down: ## Stop and remove the containers (the data volumes stay)
+	$(COMPOSE) down
+
+logs: ## Follow the logs (make logs S=<service> for one)
+	$(COMPOSE) logs -f $(S)
+
+ps: ## Show the containers' state and health
+	$(COMPOSE) ps
+
+reset-volumes: ## Delete the containers, their data and .env: make reset-volumes CONFIRM=yes
+	@if [ "$(CONFIRM)" != yes ]; then \
+	  echo "this deletes the containers' data and .env for good; run: make reset-volumes CONFIRM=yes"; exit 1; fi
+	$(COMPOSE) down -v
+	rm -f .env
+
+lint: submodules ## Run each leaf's lint in its dev container image
+{{- range .Leaves}}
+	$(ENGINE) run --rm -v "$(CURDIR)/{{.Dir}}:/work" -w /work {{.Image}} sh -c {{makeEscape (shell .Lint)}}
+{{- end}}
+
+test: submodules ## Run each leaf's tests in its dev container image
+{{- range .Leaves}}
+	$(ENGINE) run --rm -v "$(CURDIR)/{{.Dir}}:/work" -w /work {{.Image}} sh -c {{makeEscape (shell .Test)}}
+{{- end}}
+
+check: lint test ## lint, then test
+
+# The product's own host targets (such as start), under their own names.
+-include host.mk

@@ -1,0 +1,106 @@
+{
+  "node": "ui-design",
+  "screen": "home",
+  "states": [],
+  "session": "ui-screen-home",
+  "attempt": 1,
+  "answer_sha256": "2706d1a60a80b3c76c6509a3250d4e51d111fbe2e5b89ec350facc37154326f5",
+  "basis": "a517201e4c13f9fe67035f3d5f375e0b7a1e64c9e4ab27629b977c42f875c3ee",
+  "realm": {
+    "name": "midgard-react",
+    "version": "0.1.0",
+    "sha256": "68f9a5ac48fd5862d36082377761d940120a4ae062cfcc3f9d059714022003de",
+    "stack": "localhost/ygg-stack-midgard-react:34408e71e502"
+  },
+  "rules_sha256": "b99cbe1931e9caa569b47025cfe1b03e911c4864607a715f1a91df34d897b386",
+  "config": {
+    "side": 12,
+    "pressables": 8,
+    "link_height": 24,
+    "blocks": 4,
+    "line_chars": 65,
+    "target": 44,
+    "static": false
+  },
+  "browser": "chromium 153.0.8010.12",
+  "pages": [
+    {
+      "path": "home.html",
+      "sha256": "507c1dd81200a9f0afb7bad2af5d2ad7eee23cfc3ecafde89fb633a46302a4c3"
+    },
+    {
+      "path": "recipes.css",
+      "sha256": "89508b4cdbaf5b260829d7064112e53c49b58b14b80cf65bdb971840f50ed28b"
+    },
+    {
+      "path": "placeholder.svg",
+      "sha256": "68ddd4f2b7494a9818ba7bf6d831dd4d09efe3636fd3f59586b0220216c2e9c2"
+    },
+    {
+      "path": "tokens.css",
+      "sha256": "025485753e30eaff99fbb63abf64664f0ac419f0a4ddaeb947079f2b98516510"
+    },
+    {
+      "path": "fonts.css",
+      "sha256": "27dd0936b52b0d62ff7a8caddf10544e992118265970eaf7242a2c7ab704a2d4"
+    },
+    {
+      "path": "logo/logo.svg",
+      "sha256": "aa1bfa24d6e5de1be35a27d3afa4d9022120759a114fae1814d6562d6ed33aef"
+    },
+    {
+      "path": "logo/logo-dark.svg",
+      "sha256": "6dfc7904840641527466094a5330415fd70bb210ed879066c2b673c549943114"
+    },
+    {
+      "path": "fonts/figtree/web/Figtree-Italic[wght].woff2",
+      "sha256": "50c4ea20abf637b38a0030c2d7216eac4c85dff6abc0ff0d60efadf3aa63a8cc"
+    },
+    {
+      "path": "fonts/figtree/web/Figtree[wght].woff2",
+      "sha256": "50c4ea20abf637b38a0030c2d7216eac4c85dff6abc0ff0d60efadf3aa63a8cc"
+    },
+    {
+      "path": "fonts/youngserif/web/YoungSerif-Regular.woff2",
+      "sha256": "50c4ea20abf637b38a0030c2d7216eac4c85dff6abc0ff0d60efadf3aa63a8cc"
+    },
+    {
+      "path": "fonts/figtree/OFL.txt",
+      "sha256": "c0205753c5622d0c7062c5fd551f2d0f5330af9ff90e4c7c9c76bd2eb3e773cc"
+    },
+    {
+      "path": "fonts/youngserif/OFL.txt",
+      "sha256": "c0205753c5622d0c7062c5fd551f2d0f5330af9ff90e4c7c9c76bd2eb3e773cc"
+    },
+    {
+      "path": "components.css",
+      "sha256": "26eb816c42096c68f0dda6dda4bdc63ea23652610eed89fdfa45e98fae98282c"
+    }
+  ],
+  "passed": true,
+  "reasons": [],
+  "faults": [],
+  "files": [
+    {
+      "name": "home._.light.390.png",
+      "sha256": "d7e0e4987148a1e08ea9424f7a7fa50c46ba3329d59e5d6fcefc2420371b2342",
+      "bytes": 9936,
+      "width": 390,
+      "height": 900
+    },
+    {
+      "name": "home._.light.1280.png",
+      "sha256": "55c1bfa83da0016c3b452fcbae51350bc575cfa08cdf650bd42f29e9d9c94fe9",
+      "bytes": 12416,
+      "width": 1280,
+      "height": 900
+    },
+    {
+      "name": "home._.dark.390.png",
+      "sha256": "338e2481e313565fd86793bf5c3c2a104ab6741c8eb2e4c974937bcb48c350c4",
+      "bytes": 10007,
+      "width": 390,
+      "height": 900
+    }
+  ]
+}

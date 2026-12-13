@@ -1,0 +1,15 @@
+schema: impeccable.record-context/v1
+build:
+  tree: a9923c0d7f74ef3c097ebe0de34f84f2c73317a7
+  commit: cc3edd73950fc000e3acacefee1c2945cdc4aa21
+subject:
+  runs: [20261211-020655-265c40]
+  states:
+    waiting: {how: live}
+    moved-on-gate: {how: faked-in-browser}
+    stalled-2h: {how: faked-in-browser}
+scope: "critique the graph editor page, internal/graphserve/page/page.html, in run mode and out of it (the returning operator)"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+compares_with: [2026-12-12T17-43-55Z__internal-graphserve-page-page-html.md]
+note: "The target's clause naming the build (served build cc3edd7) is dropped from the scope. Judged after 2026-12-12T17-43-55Z, although its build came before that record's."

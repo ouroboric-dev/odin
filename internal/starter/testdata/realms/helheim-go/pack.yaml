@@ -1,0 +1,33 @@
+# A fixture build realm in the shape of helheim-go (change product-starter-files): a Go API leaf with its settings,
+# its make commands and a Containerfile in its template.
+name: helheim-go
+version: 0.1.0
+leaf:
+  description: A Go HTTP API
+  template: templates/api
+  first_commit: [README.md]
+  implementer: prompts/implementer.md
+  checks: [static]
+  make:
+    lint: 'test -z "$(gofmt -l .)" && go vet ./...'
+    test: go test -race ./...
+checks:
+  static: [/opt/ygg/checks/static.sh]
+needs: [s3, postgres]
+settings:
+  S3_SECRET_ACCESS_KEY:
+    secret: true
+  PORT:
+    value: "8080"
+  DATABASE_URL:
+    need: postgres
+    format: postgres://postgres@{host}:{port}/app?sslmode=disable
+  DATA_DIR:
+    value: /data
+  S3_ENDPOINT:
+    need: s3
+    format: http://{host}:{port}
+  S3_BUCKET:
+    value: example-studio
+  S3_ACCESS_KEY_ID:
+    secret: true

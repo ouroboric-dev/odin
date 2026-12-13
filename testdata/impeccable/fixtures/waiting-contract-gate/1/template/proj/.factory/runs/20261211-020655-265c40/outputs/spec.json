@@ -1,0 +1,12 @@
+{"title": "Gallery version", "slug": "version",
+ "summary": "GET /api/version answers {\"version\": \"0.1.0\"}; the home page shows API version: 0.1.0.",
+ "architecture": "repos/api serves /api/version; repos/web reads it through its generated API client, in the home screen's hook.",
+ "interfaces": "GET /api/version answers 200 with {\"version\": string}; any other method answers 405.",
+ "data_model": "None: the version is a constant of the API.",
+ "acceptance_criteria": "GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}; the home page shows API version: 0.1.0 below the health line.",
+ "security": "The route reads nothing and needs no login.",
+ "testing": "A Go test of the handler, unit tests of the home screen's hook and view, and the end-to-end smoke test.",
+ "decisions": [], "deviations": [],
+ "leaves": {"runtime": {"realm": "niflheim-local", "realm_version": "0.1.0"},
+            "leaves": {"repos/api": {"realm": "helheim-go", "realm_version": "0.1.0", "description": "The gallery's API."},
+                       "repos/web": {"realm": "midgard-react", "realm_version": "0.1.0", "description": "The gallery's web app.", "consumes": ["repos/api"]}}}}

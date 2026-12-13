@@ -47,6 +47,7 @@ const usage = `usage:
   ygg metrics --compare <run-id> <run-id> [--json] [--project <dir>]
   ygg record  <run-id> [--project <dir>]
   ygg pin     <library> [<commit>] [--project <dir>] [--config <factory.yaml>]   (moves the project's pin of a library; default the folder's HEAD)
+  ygg starter [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]   (writes the product's missing starter files; exit 0 done, 1 refused, 2 usage)
   ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
   ygg report  <run-id> [--commit] [--project <dir>]
   ygg board   [--project <dir>] | --all [--projects <file>]
@@ -73,7 +74,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
 		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
-		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
+		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
@@ -95,6 +96,7 @@ type flags struct {
 	overrule                                                                                        string          // reject: --overrule
 	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
 	all, host, json                                                                                 bool            // sandbox build: --all; deps bump: --host; metrics: --json
+	replace, dryRun                                                                                 bool            // starter: --replace, --dry-run
 	score                                                                                           int             // score: --score
 	well, wrong                                                                                     string          // score: --well, --wrong
 	set                                                                                             map[string]bool // the flags given

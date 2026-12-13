@@ -1,0 +1,13 @@
+schema: impeccable.record-context/v1
+build:
+  tree: 71b1c82a60b224c15596fddcb27ccf92a7188a06
+  commit: c727824f468a10f9715dc06c110396775a9c2b16
+subject:
+  runs: [20261209-014714-8f75c8]
+  states:
+    done: {how: live}
+    waiting: {how: faked-in-browser}
+scope: "critique the graph editor page, internal/graphserve/page/page.html"
+impeccable: 4.13.8
+judge_saw: [unknown]
+note: "The waiting state was faked in the judge's browser. It did not judge from a judging folder; its session's log shows no memory file or earlier report read (none existed yet)."

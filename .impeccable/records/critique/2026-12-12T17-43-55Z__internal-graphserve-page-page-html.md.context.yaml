@@ -1,0 +1,14 @@
+schema: impeccable.record-context/v1
+build:
+  tree: 74c21c9cc674f301f00558ad3bc93df33c5a73bf
+  commit: cb959f17c28b8b7a18b657f6af98c300e4ddc5f5
+subject:
+  runs: [20261211-020655-265c40]
+  states:
+    waiting: {how: live}
+    moved-on-gate: {how: faked-in-browser}
+    stalled-2h: {how: faked-in-browser}
+scope: "critique the graph editor page, internal/graphserve/page/page.html, in run mode and out of it (the returning operator)"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+note: "Judged as commit 017592a, later reworded to this commit with the same tree. The moved-on-gate and stalled-2h states were faked in the judge's browser."

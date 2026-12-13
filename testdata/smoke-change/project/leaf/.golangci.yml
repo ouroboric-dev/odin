@@ -1,0 +1,19 @@
+# From helheim-go a964eba (devcontainer/checks/config/golangci.yml), with no paths appended to it.
+# The lint config of a Go tool leaf, from the nidavellir-go realm. The realm's devcontainer/checks/config/golangci.yml
+# is the source of truth: it is baked into the image at /opt/ygg/checks/config, where the agent cannot write, and
+# go-static.sh passes it to golangci-lint with --config for a leaf that has no config of its own. The realm's
+# templates/tool/.golangci.yml is an identical copy, so a new leaf starts with these rules (a test pins them). A
+# leaf's own config, on main, is the one its static rung reads; no task changes it.
+version: "2"
+run:
+  # exclusion paths are relative to the folder the linter runs in, not the folder of this file
+  relative-path-mode: wd
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+  exclusions:
+    # A "Code generated" header proves nothing, the agent can write one: no file is skipped for it.
+    generated: disable

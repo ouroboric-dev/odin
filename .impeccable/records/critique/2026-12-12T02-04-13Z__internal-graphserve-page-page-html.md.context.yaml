@@ -1,0 +1,13 @@
+schema: impeccable.record-context/v1
+build:
+  tree: 8385ddd72b888c8ede3c1be10e8cc995a14e5fc5
+  commit: acf7a57882a9d9f259b8d590a855ea4755a4afc2
+subject:
+  runs: [20261211-020655-265c40, 20261212-015000-350025, 20261209-014714-8f75c8]
+  states:
+    waiting: {how: live}
+    done: {how: live}
+scope: "critique the graph editor page, internal/graphserve/page/page.html, in run mode and out of it (the returning operator)"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+note: "Judged three runs, two of them in no other record, so it compares with nothing. The binary behind its ports was built for the session and is gone; its page.html matches this build."

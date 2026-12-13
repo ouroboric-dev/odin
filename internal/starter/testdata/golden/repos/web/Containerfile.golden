@@ -1,0 +1,9 @@
+# Example Studio's web image, built from the leaf alone (a fixture of the midgard-react template).
+FROM mcr.microsoft.com/devcontainers/javascript-node:24@sha256:4444444444444444444444444444444444444444444444444444444444444444 AS build
+WORKDIR /src
+COPY . .
+RUN OUT=/out ./release.sh
+
+FROM docker.io/library/node:24-slim@sha256:6666666666666666666666666666666666666666666666666666666666666666
+COPY --from=build /out /app
+CMD ["/app/run.sh"]

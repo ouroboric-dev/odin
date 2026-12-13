@@ -3,9 +3,11 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +22,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/remote"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/starter"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -62,6 +65,11 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err := r.Setup.CheckNeedsWith(runtime, leafRealms); err != nil {
 		return &nodeFailure{err}
 	}
+	// The starter files are rendered once the leaves exist; what their render needs of the leaves' realms is
+	// checked here, before any leaf is created.
+	if err := checkStarterRealms(r, set, runtime, spec); err != nil {
+		return &nodeFailure{err}
+	}
 	// The realms of a fresh run enter here, after run start checked the prompts of the realms it had: their
 	// implementer prompts name only the inputs the loops declare (ruling R66).
 	if err := run.CheckRealmPrompts(r.Setup.Graph, leafRealms); err != nil {
@@ -90,6 +98,9 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 		} else {
 			kept = append(kept, p)
 		}
+	}
+	if err := writeStarter(ctx, r, runtime); err != nil {
+		return &nodeFailure{err}
 	}
 	if err := copyDesign(ctx, r, n); err != nil {
 		return err
@@ -264,6 +275,190 @@ func writeProductStart(ctx context.Context, project string, runtime *realm.Realm
 		return err
 	}
 	return ignoreLine(ctx, project, dataIgnore)
+}
+
+// writeStarter writes the runtime realm's starter files at the project's root and commits them in one commit
+// (change product-starter-files), with the code of `ygg starter`: package starter plans them from the project's
+// umbrella and the run's realms, once the leaves exist, since it reads each leaf's dev container. It writes only a
+// missing file, so the project's own compose.yaml or Makefile stays as it is. The leaves' files are left out: a leaf
+// init creates has them from its realm's template, and a leaf the project had keeps its own. The template's
+// .gitignore is merged, not written: each of its lines the project's .gitignore lacks is added by ignoreLine. A
+// project with no runtime realm, or whose runtime realm has no templates/starter/, gets nothing. A root file that is
+// the plan's and not committed as it is gets the commit, so a resumed init finishes a stop between the write and the
+// commit, and one with nothing to commit adds no commit. A file the project's .gitignore ignores is not committed.
+func writeStarter(ctx context.Context, r *run.Run, runtime *realm.Realm) error {
+	if ships, err := hasStarter(runtime); err != nil || !ships {
+		return err
+	}
+	p := &starter.Product{Dir: r.Project, Umbrella: r.Setup.Project.Umbrella, Runtime: runtime, Realms: r.Setup.Realms.Realms}
+	files, err := p.Plan()
+	if err != nil {
+		return fmt.Errorf("init can't render the starter files of the runtime realm %s %s: %w", runtime.Name, runtime.Version, err)
+	}
+	var root []starter.File
+	var ignore []byte
+	for _, f := range files {
+		switch {
+		case f.Repo != "": // a leaf's file
+		case f.Path == ".gitignore":
+			ignore = f.Data
+		default:
+			root = append(root, f)
+		}
+	}
+	if _, err := starter.Write(ctx, r.Project, root, starter.Options{}); err != nil {
+		return fmt.Errorf("init can't write the starter files of the runtime realm %s %s: %w", runtime.Name, runtime.Version, err)
+	}
+	var commit []string
+	for _, f := range root {
+		have, err := os.ReadFile(filepath.Join(r.Project, filepath.FromSlash(f.Path)))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(have, f.Data) {
+			continue // the project's own, kept
+		}
+		st, err := git.Run(ctx, r.Project, "--literal-pathspecs", "status", "--porcelain", "--untracked-files=all", "--", f.Path)
+		if err != nil {
+			return err
+		}
+		if st != "" {
+			commit = append(commit, f.Path)
+		}
+	}
+	if len(commit) > 0 {
+		if _, err := git.Run(ctx, r.Project, append([]string{"--literal-pathspecs", "add", "--"}, commit...)...); err != nil {
+			return err
+		}
+		msg := fmt.Sprintf("ygg init: write the starter files of the runtime realm %s %s", runtime.Name, runtime.Version)
+		if _, err := git.Run(ctx, r.Project, append([]string{"--literal-pathspecs", "commit", "-q", "-m", msg, "--"}, commit...)...); err != nil {
+			return err
+		}
+	}
+	for _, line := range strings.Split(string(ignore), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if err := ignoreLine(ctx, r.Project, line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hasStarter says whether the runtime realm ships starter files: a templates/starter/ folder.
+func hasStarter(runtime *realm.Realm) (bool, error) {
+	if runtime == nil {
+		return false, nil
+	}
+	_, err := os.Lstat(filepath.Join(runtime.Dir, filepath.FromSlash(starter.TemplatesDir)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// checkStarterRealms checks, before any leaf is created, what writeStarter's render needs of each leaf of the
+// project once the leaves exist (those of the leaves file and those the umbrella has), when the runtime realm ships
+// starter files: a realm pin; a realm whose leaf recipe names its make commands (leaf.make) and whose leaf template
+// holds a Containerfile; and a dev container with an image, the leaf's own on disk for a leaf the project had
+// before this run and has checked out, its realm template's for a leaf this run creates. A runtime realm with no
+// starter files asks for none of it. The late render still refuses what only the disk can say: the dev container of
+// a leaf the project had and had not checked out, which the run checks out when the leaf joins it.
+func checkStarterRealms(r *run.Run, set *realm.Set, runtime *realm.Realm, spec *schema.Leaves) error {
+	ships, err := hasStarter(runtime)
+	if err != nil || !ships {
+		return err
+	}
+	u := r.Setup.Project.Umbrella
+	pins := map[string]string{} // leaf path: the realm it pins
+	for p, c := range u.Children {
+		if c.Kind == schema.ChildLeaf {
+			pins[p] = c.Realm
+		}
+	}
+	for p, l := range spec.Leaves {
+		pins[p] = l.Realm
+	}
+	var problems []string
+	for _, p := range slices.Sorted(maps.Keys(pins)) {
+		if pins[p] == "" {
+			problems = append(problems, fmt.Sprintf("%s: the leaf pins no realm (realm and realm_version in %s), so it has no Containerfile, make commands or dev container to render; pin it to a realm version that ships them", p, schema.UmbrellaFile))
+			continue
+		}
+		rl := set.Realms[pins[p]]
+		if rl == nil || rl.Pack.Leaf == nil {
+			problems = append(problems, fmt.Sprintf("%s: the realm %s offers no leaf recipe; move the leaf to a version of %s that has one", p, pins[p], pins[p]))
+			continue
+		}
+		moveTo := fmt.Sprintf("move the leaf to a version of %s that ships it (%s does not)", rl.Name, rl.Version)
+		if rl.Pack.Leaf.Make == nil {
+			problems = append(problems, fmt.Sprintf("%s: the realm %s %s names no make commands (leaf.make in its pack); %s", p, rl.Name, rl.Version, moveTo))
+		}
+		tmpl := filepath.Join(rl.Dir, filepath.FromSlash(rl.Pack.Leaf.Template))
+		if st, err := os.Lstat(filepath.Join(tmpl, "Containerfile")); err != nil || !st.Mode().IsRegular() {
+			problems = append(problems, fmt.Sprintf("%s: the leaf template of the realm %s %s has no Containerfile; %s", p, rl.Name, rl.Version, moveTo))
+		}
+		if _, had := u.Children[p]; had && !r.State.NewLeaves[p] {
+			if !checkedOut(r.Project, p) {
+				continue // the run checks it out when it joins; the render after the leaves reads its dev container then
+			}
+			if err := leafDevContainer(r.Project, p); err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v; add one to the leaf, or %s", p, err, moveTo))
+			}
+			continue
+		}
+		if err := devContainerImage(os.ReadFile(filepath.Join(tmpl, filepath.FromSlash(starter.DevContainer)))); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: the leaf template of the realm %s %s has no dev container with an image (%s): %v; %s", p, rl.Name, rl.Version, starter.DevContainer, err, moveTo))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the runtime realm %s ships starter files; every leaf realm must too, so nothing was created:\n  %s", runtime.Name, strings.Join(problems, "\n  "))
+	}
+	return nil
+}
+
+// checkedOut says whether the leaf at p is checked out in the project: its folder holds a .git entry, as a
+// submodule's working copy does. A submodule not yet initialised is an empty folder.
+func checkedOut(project, p string) bool {
+	_, err := os.Lstat(filepath.Join(project, filepath.FromSlash(p), ".git"))
+	return err == nil
+}
+
+// leafDevContainer checks the dev container of the leaf at p, on disk in the project: a regular file, reached with
+// no symlink, that names an image.
+func leafDevContainer(project, p string) error {
+	rel := filepath.Join(filepath.FromSlash(p), filepath.FromSlash(starter.DevContainer))
+	file := filepath.Join(project, rel)
+	if err := noSymlinks(project, file); err != nil {
+		return err
+	}
+	listed, err := os.Lstat(file)
+	if err != nil {
+		return fmt.Errorf("the leaf has no dev container (%s/%s), and make lint and make test run in its image", p, starter.DevContainer)
+	}
+	if err := devContainerImage(readRegular(project, rel, listed, maxLeavesFile)); err != nil {
+		return fmt.Errorf("the leaf's dev container (%s/%s) names no image: %w", p, starter.DevContainer, err)
+	}
+	return nil
+}
+
+// devContainerImage checks that a dev container file, read with err, is plain JSON that names an image.
+func devContainerImage(data []byte, err error) error {
+	if err != nil {
+		return err
+	}
+	var dc struct {
+		Image string `json:"image"`
+	}
+	if err := json.Unmarshal(data, &dc); err != nil {
+		return fmt.Errorf("it is not plain JSON: %w", err)
+	}
+	if dc.Image == "" {
+		return errors.New("it names no image")
+	}
+	return nil
 }
 
 // maxLeavesFile is the biggest leaves file Odin reads: a few leaves, each a few lines.

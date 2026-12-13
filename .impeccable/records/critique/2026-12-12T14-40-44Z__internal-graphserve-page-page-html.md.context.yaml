@@ -1,0 +1,15 @@
+schema: impeccable.record-context/v1
+build:
+  tree: a9923c0d7f74ef3c097ebe0de34f84f2c73317a7
+  commit: cc3edd73950fc000e3acacefee1c2945cdc4aa21
+subject:
+  runs: [20261209-014714-8f75c8]
+  states:
+    done: {how: live}
+    waiting: {how: faked-in-browser}
+    running: {how: faked-in-browser}
+scope: "critique the graph editor page, internal/graphserve/page/page.html, in run mode and out of it (the returning operator)"
+impeccable: 4.13.8
+judge_saw: [memory, earlier-report]
+compares_with: [2026-12-12T09-46-42Z__internal-graphserve-page-page-html.md]
+note: "The waiting and running states were faked in the judge's browser, as in 2026-12-12T09-46-42Z."

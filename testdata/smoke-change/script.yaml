@@ -1,0 +1,275 @@
+# The scripted agents' answers for the change smoke run (change graph CG-T15): the graph voluspa/change on Example
+# Studio's project (project/: an umbrella with the one leaf tools/hello, of the realm nidavellir-go), with a one-task
+# brief (hello greets a name). No model is called. Every session answers with its typed contract: the proposal
+# (ygg.proposal/v1), the delta (ygg.delta/v1, the node spec), the conformance and reuse reviews, the plan, the loop's
+# reviews, the implementer's summary and the retrospective's retro, each the session's whole final answer, which Odin
+# validates, keeps and publishes into the project's change folder. The implementer writes real Go code with its tests,
+# so every rung of the realm's ladder and the move's accept check have something real to judge. The factory has no
+# grader, so the grade before the retro is skipped. The sessions answered here are the ones voluspa/change runs for
+# this script: odin's TestTheChangeSmokeFilesLoad lists them and derives them from the graph.
+#
+# The proposal planner reads the project through the input project, a copy in its scratch workspace (spec §3.3). It
+# writes project/WRITTEN and edits the copy's tools/hello/AGENTS.md, both with the line below that ygg-smoke-change.sh
+# looks for: neither may reach the project, in any commit of the umbrella or of the leaf.
+#   smoke-change: the proposal planner wrote this in its copy of the project
+steps:
+  proposal:
+    - actions:
+        - write:
+            path: project/WRITTEN
+            content: |
+              smoke-change: the proposal planner wrote this in its copy of the project
+        - write:
+            path: project/tools/hello/AGENTS.md
+            content: |
+              # AGENTS.md: hello
+
+              Example Studio's command-line tool hello: it greets whoever runs it.
+
+              Follow the Yggdrasil invariants:
+              <https://github.com/ouroboric-dev/yggdrasil/blob/main/AGENTS.md#invariants>
+              This file only adds rules for this leaf. Read `docs/` for the design; this file says how to work here.
+
+              ## Work here
+
+              - Build, test, lint: `GOWORK=off go build ./...`, `GOWORK=off go test -race ./...`, `GOWORK=off go vet ./...`,
+                `golangci-lint run`. The linter reads `.golangci.yml`, the factory's rules, as the factory's check does.
+              - **A module of its own.** This leaf is one Go module. The factory builds and checks it with `GOWORK=off`, as its
+                `go.mod` says, whatever `go.work` sits above it.
+              - **Siblings are pinned by version.** Another leaf of the product that this one uses is required in `go.mod` at a
+                version, never through a `go.work` or a `replace`. A change that needs a sibling's new code cannot be built here:
+                the sibling changes and is released first, then this leaf moves its pin in a change of its own.
+              - Standard library first. A new dependency needs a reason in the commit message that the standard library cannot
+                give. A dependency is a tagged release: no pseudo-version, no `replace`.
+              - `main` wires things and holds no logic: the program is a function a test calls with its arguments and its
+                output streams (`run` in `main.go`).
+
+              ## Rules for every change
+
+              - **Test first.** A new test fails on the parent commit, for the reason the task gives. The factory checks this:
+                a change to Go code without a new or changed test is refused, and so is a new test that passes before the code.
+              - **Treat every input as hostile.** Check arguments, flags, files and what other programs answer: sizes, types,
+                ranges, paths. Say what is wrong on standard error and exit non-zero; never panic on bad input.
+              - No secret in the repository, in a test or in a log line. A test uses made-up values.
+              - A document under `docs/` has front matter (`title`, `status`, `date`), a lower-case file name and links that
+                lead to files that exist. The factory checks it.
+              - **Do not change the files that configure the checks.** They are `.github/`, `.devcontainer/`,
+                `.pre-commit-config.yaml`, `.golangci.yml`, `.golangci.yaml`, `.golangci.toml`, `.golangci.json`,
+                `.markdownlint*`, `.yamllint`, `.yamllint.yaml`, `.yamllint.yml`, `.shellcheckrc`, `shellcheckrc`,
+                `.gitleaks.toml`, `.gitleaksignore`, `REUSE.toml`, `.reuse/`, `LICENSES/`, `LICENSE` and `*.license`. The
+                factory refuses a task that adds, changes, deletes or links one. If a check is wrong, say so in your report; do
+                not edit the file.
+
+              ## Layout
+
+              - `main.go`: the program. `main_test.go`: its tests.
+              - Packages of the tool go under `internal/`, each with its tests beside it.
+
+              smoke-change: the proposal planner wrote this in its copy of the project
+      result:
+        status: ok
+        summary: wrote the proposal
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {
+           "title": "hello greets a name",
+           "slug": "hello-name",
+           "why": "Example Studio wants its tool hello to greet a person by name, not only the world.",
+           "changes": [
+            "hello NAME prints Hello, NAME! and exits 0."
+           ],
+           "unchanged": [
+            "hello with no argument prints Hello, world! and exits 0.",
+            "Two arguments or more are refused with the usage on standard error, and exit code 2.",
+            "hello has no flag and no other command, and no new dependency."
+           ],
+           "leaves": [
+            "tools/hello"
+           ],
+           "success": [
+            "Running hello Ada prints Hello, Ada!.",
+            "Running hello prints Hello, world!.",
+            "Running hello fly away prints the usage on standard error and exits 2."
+           ],
+           "risks": [],
+           "decisions": [],
+           "open_questions": []
+          }
+  spec:
+    - result:
+        status: ok
+        summary: wrote the delta and named the leaf
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {
+           "title": "hello greets a name",
+           "requirements": [
+            {
+             "id": "R1",
+             "kind": "added",
+             "where": "tools/hello README.md, Usage",
+             "text": "hello NAME prints Hello, NAME! and exits 0."
+            },
+            {
+             "id": "R2",
+             "kind": "modified",
+             "where": "tools/hello README.md, Usage",
+             "was": "hello takes no argument: any argument is refused with the usage on standard error, and exit code 2.",
+             "text": "hello takes at most one argument: two arguments or more are refused with the usage on standard error, and exit code 2."
+            }
+           ],
+           "leaves": [
+            "tools/hello"
+           ]
+          }
+  conformance:
+    - result: { status: ok, summary: the delta stays inside the proposal, usage: { in: 500, out: 50, turns: 1 }, output: '{"deviation": false}' }
+  plan:
+    - result:
+        status: ok
+        summary: wrote the plan
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {
+           "title": "hello greets a name",
+           "slug": "hello-name",
+           "goal": "hello NAME greets the person by name; hello alone still greets the world.",
+           "decisions": [],
+           "risks": [],
+           "tasks": [
+            {
+             "id": "hello-T001",
+             "title": "hello greets the name it is given",
+             "criteria": [
+              "hello NAME prints Hello, NAME! and exits 0.",
+              "hello with no argument prints Hello, world! and exits 0.",
+              "Two arguments or more are refused with the usage hello [NAME] on standard error, and exit code 2.",
+              "README.md says so under Usage."
+             ],
+             "named_test": "main_test.go TestRunGreetsTheNameItIsGiven",
+             "layer": "tools/hello",
+             "size": "S",
+             "depends_on": [],
+             "text": "In main.go, change the function run so that one argument is the name it greets (Hello, NAME!), no argument greets the world as before, and two or more are refused with the usage hello [NAME] and exit code 2. Test it first in main_test.go (TestRunGreetsTheNameItIsGiven), and update TestRunRefusesArguments for the new usage. Say so in README.md, under Usage."
+            }
+           ]
+          }
+  reuse-review:
+    - result: { status: ok, summary: nothing to remove, usage: { in: 500, out: 50, turns: 1 }, output: '{"verdict": "Nothing to remove.", "items": []}' }
+  hello-t001-implement:
+    - actions:
+        - write:
+            path: main_test.go
+            content: |
+              package main
+
+              import (
+              	"bytes"
+              	"strings"
+              	"testing"
+              )
+
+              func TestRunGreetsTheWorld(t *testing.T) {
+              	var stdout, stderr bytes.Buffer
+              	if code := run(nil, &stdout, &stderr); code != 0 || stdout.String() != "Hello, world!\n" || stderr.Len() != 0 {
+              		t.Errorf("run() = %d, stdout %q, stderr %q; want 0 and Hello, world!", code, stdout.String(), stderr.String())
+              	}
+              }
+
+              func TestRunGreetsTheNameItIsGiven(t *testing.T) {
+              	var stdout, stderr bytes.Buffer
+              	if code := run([]string{"Ada"}, &stdout, &stderr); code != 0 || stdout.String() != "Hello, Ada!\n" || stderr.Len() != 0 {
+              		t.Errorf("run(Ada) = %d, stdout %q, stderr %q; want 0 and Hello, Ada!", code, stdout.String(), stderr.String())
+              	}
+              }
+
+              func TestRunRefusesArguments(t *testing.T) {
+              	var stdout, stderr bytes.Buffer
+              	if code := run([]string{"fly", "away"}, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), `"fly away"`) || !strings.Contains(stderr.String(), "usage: hello [NAME]") {
+              		t.Errorf("run(fly away) = %d, stdout %q, stderr %q; want 2 and the usage", code, stdout.String(), stderr.String())
+              	}
+              }
+        - write:
+            path: main.go
+            content: |
+              // Command hello greets the world, or the person it is given by name. It is Example Studio's smallest tool.
+              package main
+
+              import (
+              	"fmt"
+              	"io"
+              	"os"
+              	"strings"
+              )
+
+              func main() {
+              	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+              }
+
+              // run is the program without the process: it reads its arguments, writes to stdout and stderr, and returns the
+              // exit code, so a test calls it as main does. It greets the one name it is given, or the world without one.
+              func run(args []string, stdout, stderr io.Writer) int {
+              	name := "world"
+              	switch len(args) {
+              	case 0:
+              	case 1:
+              		name = args[0]
+              	default:
+              		// When standard error cannot be written either, the exit code is all that is left to say it.
+              		_, _ = fmt.Fprintf(stderr, "hello: unknown arguments %q\nusage: hello [NAME]\n", strings.Join(args, " "))
+              		return 2
+              	}
+              	if _, err := fmt.Fprintf(stdout, "Hello, %s!\n", name); err != nil {
+              		return 1
+              	}
+              	return 0
+              }
+        - write:
+            path: README.md
+            content: |
+              # hello
+
+              Example Studio's smallest tool: it greets the world, or a person by name.
+
+              ## Usage
+
+              `hello` prints `Hello, world!` and exits 0. `hello NAME` prints `Hello, NAME!` and exits 0. Two arguments or more
+              are refused with the usage on standard error, and exit code 2.
+      result: { status: ok, summary: hello greets the name it is given, usage: { in: 2000, out: 200, turns: 4 }, output: '{"summary": "done"}' }
+  hello-t001-implement-spec-compliance:
+    - result: { status: ok, output: '{"findings": []}' }
+  hello-t001-implement-simplicity:
+    - result: { status: ok, output: '{"findings": []}' }
+  hello-t001-implement-quality:
+    - result: { status: ok, output: '{"findings": []}' }
+  retro:
+    - result:
+        status: ok
+        summary: looked back at the run
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {
+           "went_well": [
+            {
+             "category": "automated-checks",
+             "severity": "low",
+             "text": "The one task passed its check ladder in its first attempt, and the move's accept check built the leaf.",
+             "block": "implement",
+             "evidence": [
+              "task:hello-T001"
+             ]
+            }
+           ],
+           "went_wrong": [],
+           "suggestions": [
+            {
+             "category": "information-access",
+             "severity": "low",
+             "text": "The leaf's README is the only place its usage is written; a docs/ page would give the delta a spec to point at.",
+             "block": "spec",
+             "evidence": [
+              "transcript:spec"
+             ]
+            }
+           ]
+          }

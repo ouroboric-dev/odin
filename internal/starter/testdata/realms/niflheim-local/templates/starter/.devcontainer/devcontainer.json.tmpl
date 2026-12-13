@@ -1,0 +1,8 @@
+{
+  "name": {{json .Project}},
+  "dockerComposeFile": ["../compose.yaml"],
+  "service": "work",
+  "runServices": [{{range .Services}}{{json .Name}}, {{end}}"work"],
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose"
+}

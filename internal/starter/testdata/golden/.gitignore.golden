@@ -1,0 +1,4 @@
+# The local run's keys, written by make up (see .env.example).
+.env
+# A local start's data.
+.data/

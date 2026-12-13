@@ -48,6 +48,39 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   it as `start.sh` at the project's root, mode 0755, in a commit of its own, and adds `.data/` to the
   project's `.gitignore`; a `start.sh` that differs is replaced in a new commit, one that matches adds none,
   and a project with no product start keeps its own `start.sh`.
+  Once the leaves exist, `init` also writes the runtime realm's starter files at the project's root with the code
+  of `ygg starter` (below): `compose.yaml`, `Makefile`, `.env.example` and `.devcontainer/devcontainer.json`, in
+  one commit, `ygg init: write the starter files of the runtime realm <name> <version>`. It writes only a missing
+  file, so a project's own `compose.yaml` stays byte for byte, and never the leaves' files (a leaf it creates has
+  them from its realm's template). It merges the template's `.gitignore` into the project's instead, adding each
+  line it lacks (`.env`, `.data/`) in a commit per line. A project with no runtime realm, or whose runtime realm
+  has no `templates/starter/`, gets none; a resumed `init` commits a file it wrote and did not commit, and adds no
+  commit otherwise. A file the project's `.gitignore` ignores is written and not committed. What the render needs
+  of the leaves is checked before any leaf is created, next to the needs: when the runtime realm ships starter
+  files, every leaf of the leaves file and of the umbrella must pin a realm whose recipe has `leaf.make` and whose
+  leaf template holds a `Containerfile`, and must have a dev container with an `image` (its realm template's for a
+  leaf init creates, its own for a leaf the project has checked out). Init refuses otherwise, naming each leaf, its
+  realm and what it lacks, and creates nothing. Only a leaf the project has and had not checked out is read after
+  the leaves exist; a refusal there fails the node, and a resume finishes once the cause is fixed.
+- Renders a product's starter files with `ygg starter [--replace] [--dry-run] [<umbrella>]` (change
+  product-starter-files, package `internal/starter`). It needs no run: it reads `umbrella.yaml`, loads the realms
+  it pins from `factory.yaml`'s `realms.dir` at the pinned versions (the runtime realm and each leaf's), and builds
+  Gungnir's `starter.Model`: the runtime realm's services with their `local` blocks; per leaf its compose service
+  (the folder's last element), its realm's `leaf.make`, the `image` of its `.devcontainer/devcontainer.json`, the
+  services its realm needs, the leaves it consumes, and its realm's `settings` resolved. A setting wired from a
+  need takes the providing service's name and first port; one wired from a consumed leaf takes the leaf of that
+  folder name in its `consumes` and that leaf's `PORT`. Only a leaf whose realm has `ui: true` publishes a host
+  port, its `PORT`. Odin sorts every list, and the project's name is the umbrella folder's. It renders the
+  runtime realm's `templates/starter/` at the umbrella's root and copies each leaf realm's `Containerfile` and
+  `.dockerignore` from its leaf template into the leaf. It writes only a missing file, or with `--replace` one that
+  differs, when git tracks it with no change staged or not (in its own repo, the umbrella's or the leaf's): an
+  untracked or ignored file, or one with a change, is refused, since git could not bring it back. `--dry-run`
+  writes nothing. It stages and commits nothing, and prints `wrote`, `kept`, `replaced`, `would write` or
+  `would replace` and the path, one line per file, then `nothing to write` when there was none. It checks every
+  file before it writes any, and refuses (exit 1, nothing written) an umbrella with no runtime realm, a leaf with no
+  dev container, a setting wired from a leaf the umbrella does not list in `consumes`, what `Model.Check` refuses,
+  a symlink on the way to a file, a path outside the umbrella or in `.git/`, and a path that differs only in case
+  from another or from one on disk. Bad usage is exit 2.
 - Takes a run's design input (change product-ui-from-design-system, spec §4.1): `ygg run --design DIR` names a
   folder in the shape of a company's identity, and `internal/design` checks it against the token contract, naming
   every problem. Its `reference/components.css` is the list of what a prototype is built from, so one that lacks a
