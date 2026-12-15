@@ -9,6 +9,7 @@ This file only adds rules for this repo.
 ## This repo
 
 - Build and test: `go test ./...`. Lint: `go vet ./...`.
+- One test (OU-WI-10): `go test -run '^TestName$' ./pkg/` (add `/Sub$` after the test name for one subtest); the full run stays the CI verdict.
 - Interfaces live in `gungnir`, never here (spec §1).
 - Architecture: `docs/architecture.md`.
 - `PRODUCT.md` and `DESIGN.md` are the graph editor's (`ygg graph`, `internal/graphserve/page`), not all of
