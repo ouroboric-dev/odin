@@ -16,7 +16,7 @@ import (
 )
 
 // The company's icons (change product-icons). tokens.json's icons names the set and its folder; the folder holds one
-// SVG for each name of the list (schema.IconNames). A prototype names an icon, and Odin draws it on the page from here:
+// SVG for each name of the list (schema.IconNames), and any added icon besides. A prototype names an icon, and Odin draws it from here:
 // only its viewBox, its colour attributes and its shapes, so an icon file can bring no script, link or style into a
 // page.
 
@@ -209,8 +209,8 @@ func safeValue(v string) bool {
 	return !strings.Contains(low, "url(") && !strings.Contains(low, "javascript:")
 }
 
-// Icons lists the icons of the list the company's set holds, in the list's order, or nil for a company that has not
-// chosen its set. Load refuses a set that lacks one, so a set holds them all.
+// Icons lists the icons the company's set holds: the list's icons it holds, in the list's order, then added ones
+// by name (B-470), or nil for a company that has not chosen its set. Load refuses a set that lacks a list icon.
 func (in *Input) Icons() []string {
 	folder, set, err := iconFolder(in.files["tokens.json"])
 	if err != nil || !set {
@@ -222,13 +222,22 @@ func (in *Input) Icons() []string {
 			out = append(out, name)
 		}
 	}
-	return out
+	var added []string
+	for file := range in.files {
+		if path.Dir(file) == folder && strings.HasSuffix(file, ".svg") {
+			if name := strings.TrimSuffix(path.Base(file), ".svg"); !slices.Contains(out, name) {
+				added = append(added, name)
+			}
+		}
+	}
+	slices.Sort(added)
+	return append(out, added...)
 }
 
 // Icon is the icon name of the company's set, as a page draws it, and whether the set has it.
 func (in *Input) Icon(name string) (Icon, bool) {
 	folder, set, err := iconFolder(in.files["tokens.json"])
-	if err != nil || !set || !slices.Contains(schema.IconNames(), name) {
+	if err != nil || !set {
 		return Icon{}, false
 	}
 	b, ok := in.files[path.Join(folder, name+".svg")]
