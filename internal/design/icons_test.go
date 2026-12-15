@@ -114,6 +114,25 @@ func TestADesignInputWithAnIconSetGivesItsIcons(t *testing.T) {
 	}
 }
 
+// An added icon the folder holds is listed and drawn by its held name (B-470), though no list names it.
+func TestADesignInputNamesAnAddedIconItHolds(t *testing.T) {
+	dir := fixture(t)
+	withIcons(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "icons", "widget.svg"), []byte(iconSVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if !slices.Contains(in.Icons(), "widget") {
+		t.Errorf("Icons() = %v; want it to hold the added widget", in.Icons())
+	}
+	if icon, ok := in.Icon("widget"); !ok || icon.ViewBox != "0 0 24 24" {
+		t.Fatalf("Icon(widget) = %+v, %v", icon, ok)
+	}
+}
+
 func TestADesignInputWithNoIconSetHasNoIcons(t *testing.T) {
 	in, err := Load(fixture(t))
 	if err != nil || in.Icons() != nil {
