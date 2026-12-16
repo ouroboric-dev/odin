@@ -1,7 +1,7 @@
 # A fixture runtime realm in the shape of niflheim-local (change product-starter-files): its services with their
 # local blocks, the compose version and the starter templates, copied from the realm. The digests are made up.
 name: niflheim-local
-version: 0.1.0
+version: 0.2.0
 compose_version: "2.40.3"
 services:
   postgres:

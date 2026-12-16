@@ -49,6 +49,6 @@ Each leaf has unit tests. The acceptance run opens repos/web.
 
 The repositories the product is built in, which Odin writes to the project's leaves.yaml:
 
-- The runtime: niflheim-local 0.1.0
-- repos/api, from helheim-go 0.1.0: The product's API.
-- repos/web, from midgard-react 0.1.0: The product's web app. It consumes repos/api.
+- The runtime: niflheim-local 0.2.0
+- repos/api, from helheim-go 0.2.0: The product's API.
+- repos/web, from midgard-react 0.2.0: The product's web app. It consumes repos/api.

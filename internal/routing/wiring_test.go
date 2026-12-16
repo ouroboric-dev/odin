@@ -37,8 +37,8 @@ func TestWiringReadsManifestsLockfilesContractsAndImports(t *testing.T) {
 	}
 	for _, w := range []struct{ from, kind, to, tag, source string }{
 		{"web", "consumes", "api", Extracted, "umbrella.yaml"},
-		{"web", "uses-realm", "realm:midgard-react@0.1.0", Extracted, "umbrella.yaml"},
-		{"api", "uses-realm", "realm:helheim-go@0.1.0", Extracted, "umbrella.yaml"},
+		{"web", "uses-realm", "realm:midgard-react@0.2.0", Extracted, "umbrella.yaml"},
+		{"api", "uses-realm", "realm:helheim-go@0.2.0", Extracted, "umbrella.yaml"},
 		{"api", "needs", "service:postgres", Extracted, "realm:helheim-go/pack.yaml"},
 		{"api", "requires", "go:github.com/go-chi/chi/v5", Extracted, "api/go.mod"},
 		{"api", "pins", "go:github.com/go-chi/chi/v5@v5.2.3", Extracted, "api/go.sum"},
@@ -192,14 +192,14 @@ func TestTheWiringIndexTakesALeafsRealmFromItsOwnPinOnly(t *testing.T) {
 	if err != nil || u.Graph != "software" || u.GraphVersion != "0.1.0" {
 		t.Fatalf("the fixture's umbrella = %+v, %v; want it pinned to graph software 0.1.0", u, err)
 	}
-	if c := u.Children["web"]; c.Realm != "midgard-react" || c.RealmVersion != "0.1.0" {
-		t.Fatalf("web pins %q %q; the fixture pins it to midgard-react 0.1.0", c.Realm, c.RealmVersion)
+	if c := u.Children["web"]; c.Realm != "midgard-react" || c.RealmVersion != "0.2.0" {
+		t.Fatalf("web pins %q %q; the fixture pins it to midgard-react 0.2.0", c.Realm, c.RealmVersion)
 	}
 	res, err := Wiring(fixture, packs())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if find(res.Edges, "web", "uses-realm", "realm:midgard-react@0.1.0") == nil {
+	if find(res.Edges, "web", "uses-realm", "realm:midgard-react@0.2.0") == nil {
 		t.Error("web has no uses-realm edge from its own pin")
 	}
 	// The golden files hold the same bytes as before the graph pin: TestTheFixtureBlockMatchesItsGoldenFile

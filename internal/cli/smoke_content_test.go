@@ -52,12 +52,12 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the spec: %v", err)
 	}
-	if r := spec.Leaves.Runtime; r == nil || r.Realm != "niflheim-local" || r.RealmVersion != "0.1.0" {
-		t.Errorf("the spec's leaves pin the runtime %+v, want niflheim-local 0.1.0", r)
+	if r := spec.Leaves.Runtime; r == nil || r.Realm != "niflheim-local" || r.RealmVersion != "0.2.0" {
+		t.Errorf("the spec's leaves pin the runtime %+v, want niflheim-local 0.2.0", r)
 	}
 	for leaf, realm := range map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"} {
-		if l := spec.Leaves.Leaves[leaf]; l.Realm != realm || l.RealmVersion != "0.1.0" {
-			t.Errorf("the spec's leaf %s is %+v, want %s 0.1.0", leaf, l, realm)
+		if l := spec.Leaves.Leaves[leaf]; l.Realm != realm || l.RealmVersion != "0.2.0" {
+			t.Errorf("the spec's leaf %s is %+v, want %s 0.2.0", leaf, l, realm)
 		}
 	}
 	if err := schema.CheckReady(schema.FeaturesFromPlan(plan), []string{"repos/api", "repos/web"}); err != nil {

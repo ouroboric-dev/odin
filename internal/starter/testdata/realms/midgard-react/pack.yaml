@@ -1,7 +1,7 @@
 # A fixture build realm in the shape of midgard-react (change product-starter-files): a web leaf with a user
 # interface, wired to the API leaf it consumes.
 name: midgard-react
-version: 0.1.0
+version: 0.2.0
 leaf:
   ui: true
   description: A React web app
