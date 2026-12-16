@@ -156,9 +156,11 @@ library never pinned). It refuses an `umbrella.yaml` with changes that are not c
 folder), and each leaf realm's `Containerfile` and `.dockerignore` in the leaf. It needs no run; it finds the realms the
 umbrella pins in `factory.yaml`'s `realms.dir`. It writes only the files that are missing: `--replace` overwrites one
 that differs only when git tracks it with no change to commit (an untracked, ignored or changed file is refused), and
-`--dry-run` writes nothing. It stages and commits
-nothing, and prints one line per file (`wrote`, `kept`, `replaced`, `would write` or `would replace`); a second run
-prints `nothing to write`. Its exit codes are its own: 0 done, 1 refused (nothing written), 2 bad usage. A run's `init`
+`--dry-run` writes nothing. The umbrella's `.gitignore` is the exception, in every mode: it is merged by lines, never
+replaced. The lines the realm's template lists that the product's `.gitignore` lacks (`.env`, `.data/`) are appended,
+each once, after the product's own lines, which all stay; a missing `.gitignore` is created. It stages and commits
+nothing, and prints one line per file (`wrote`, `kept`, `replaced`, `merged .gitignore (+2 lines)`, `would write`,
+`would replace` or `would merge`); a second run prints `nothing to write`. Its exit codes are its own: 0 done, 1 refused (nothing written), 2 bad usage. A run's `init`
 writes the same root files, with the same code, once it has created the leaves, and commits them.
 
 `ygg score <run-id> --score N --well TEXT --wrong TEXT [--task ID]` records your judgement of the run, or with `--task`

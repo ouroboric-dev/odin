@@ -27,14 +27,17 @@ const (
 	Wrote        Action = "wrote"         // it was missing
 	Kept         Action = "kept"          // it exists: the same as the plan, or different and not to be replaced
 	Replaced     Action = "replaced"      // it differed, and Replace overwrote it
+	Merged       Action = "merged"        // the .gitignore: lines it lacked were appended
 	WouldWrite   Action = "would write"   // DryRun: it is missing
 	WouldReplace Action = "would replace" // DryRun with Replace: it differs
+	WouldMerge   Action = "would merge"   // DryRun: the .gitignore lacks lines
 )
 
 // Result is what Write did with one file.
 type Result struct {
 	Path   string // from the umbrella, slash-separated
 	Action Action
+	Added  int // Merged and WouldMerge: how many lines were, or would be, appended
 }
 
 // Written counts the results that wrote a file, or would have.
@@ -52,11 +55,13 @@ func Written(res []Result) int {
 type step struct {
 	file   File
 	action Action
+	added  int
 }
 
 // Write writes files into the umbrella at dir, in the order given, and returns what it did with each. A missing file
 // is written (mode 0644, its folders made); a file that exists is kept, unless opt.Replace and it differs from the
-// plan, when it is replaced. A file the same as the plan is kept even with opt.Replace. Write stages and commits
+// plan, when it is replaced. The umbrella's .gitignore is the exception, in every mode: it is merged by lines
+// (MergeLines), the plan's lines the file lacks appended, its own lines kept, and never replaced. A file the same as the plan is kept even with opt.Replace. Write stages and commits
 // nothing.
 //
 // It checks every file before it writes any, and refuses, writing nothing: a path that is not a clean relative
@@ -97,6 +102,14 @@ func Write(ctx context.Context, dir string, files []File, opt Options) ([]Result
 		if err := caseOnDisk(root, f.Path); err != nil {
 			return nil, err
 		}
+		if f.Repo == "" && f.Path == IgnorePath {
+			st, err := mergeIgnore(r, f, opt)
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, st)
+			continue
+		}
 		action, err := decide(ctx, r, root, f, opt)
 		if err != nil {
 			return nil, err
@@ -105,7 +118,7 @@ func Write(ctx context.Context, dir string, files []File, opt Options) ([]Result
 	}
 	res := make([]Result, 0, len(steps))
 	for _, s := range steps {
-		if s.action == Wrote || s.action == Replaced {
+		if s.action == Wrote || s.action == Replaced || s.action == Merged {
 			rel := filepath.FromSlash(s.file.Path)
 			if err := r.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 				return res, err
@@ -114,9 +127,41 @@ func Write(ctx context.Context, dir string, files []File, opt Options) ([]Result
 				return res, err
 			}
 		}
-		res = append(res, Result{Path: s.file.Path, Action: s.action})
+		res = append(res, Result{Path: s.file.Path, Action: s.action, Added: s.added})
 	}
 	return res, nil
+}
+
+// mergeIgnore plans the umbrella's .gitignore: a missing one is written as rendered; an existing one gets the
+// rendered lines it lacks appended (MergeLines), whatever opt.Replace says, since a merge removes nothing.
+func mergeIgnore(r *os.Root, f File, opt Options) (step, error) {
+	rel := filepath.FromSlash(f.Path)
+	st, err := r.Lstat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		if opt.DryRun {
+			return step{file: f, action: WouldWrite}, nil
+		}
+		return step{file: f, action: Wrote}, nil
+	}
+	if err != nil {
+		return step{}, err
+	}
+	if !st.Mode().IsRegular() {
+		return step{}, fmt.Errorf("refusing to write %s: it exists and is not a regular file", f.Path)
+	}
+	have, err := r.ReadFile(rel)
+	if err != nil {
+		return step{}, err
+	}
+	merged, added := MergeLines(have, string(f.Data))
+	if len(added) == 0 {
+		return step{file: f, action: Kept}, nil
+	}
+	f.Data = merged
+	if opt.DryRun {
+		return step{file: f, action: WouldMerge, added: len(added)}, nil
+	}
+	return step{file: f, action: Merged, added: len(added)}, nil
 }
 
 // checkPath refuses a file whose path is outside the umbrella, inside a .git folder, or outside its own repo.

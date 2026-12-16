@@ -75,8 +75,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `.dockerignore` from its leaf template into the leaf. It writes only a missing file, or with `--replace` one that
   differs, when git tracks it with no change staged or not (in its own repo, the umbrella's or the leaf's): an
   untracked or ignored file, or one with a change, is refused, since git could not bring it back. `--dry-run`
-  writes nothing. It stages and commits nothing, and prints `wrote`, `kept`, `replaced`, `would write` or
-  `would replace` and the path, one line per file, then `nothing to write` when there was none. It checks every
+  writes nothing. The umbrella's `.gitignore` is never written whole nor replaced, with or without `--replace`: it
+  is merged by lines (`starter.MergeLines`, the same code `init` uses for its one line at a time), appending the
+  rendered lines the file lacks, each once, comment-free and exact once spaces are trimmed, with the file's own
+  line ending, after the product's own lines, which all stay; a missing one is created. It stages and commits
+  nothing, and prints `wrote`, `kept`, `replaced`, `merged` (with `(+N lines)` for the `.gitignore`), `would write`,
+  `would replace` or `would merge` and the path, one line per file, then `nothing to write` when there was none. It checks every
   file before it writes any, and refuses (exit 1, nothing written) an umbrella with no runtime realm, a leaf with no
   dev container, a setting wired from a leaf the umbrella does not list in `consumes`, what `Model.Check` refuses,
   a symlink on the way to a file, a path outside the umbrella or in `.git/`, and a path that differs only in case

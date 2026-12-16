@@ -19,12 +19,13 @@ const (
 )
 
 // starter runs ygg starter: it renders the product's starter files into the umbrella (default the current folder)
-// and its leaves, from umbrella.yaml and the realms it pins in factory.yaml's realms.dir, and writes the missing ones
-// (change product-starter-files). It prints one line per file and stages nothing.
+// and its leaves, from umbrella.yaml and the realms it pins in factory.yaml's realms.dir, and writes the missing ones, and merges
+// the lines of its .gitignore into the umbrella's (change product-starter-files). It prints one line per file and
+// stages nothing.
 func (c *command) starter(args []string) int {
 	f, pos, ok := c.parse("starter", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config, whose realms.dir holds the realms the umbrella pins")
-		fs.BoolVar(&f.replace, "replace", false, "overwrite a file that differs from the render, when git tracks it with no change to commit")
+		fs.BoolVar(&f.replace, "replace", false, "overwrite a file that differs from the render, when git tracks it with no change to commit (.gitignore is never overwritten: its missing lines are appended)")
 		fs.BoolVar(&f.dryRun, "dry-run", false, "write nothing; print what would be written")
 	})
 	if !ok {
@@ -62,6 +63,14 @@ func (c *command) starter(args []string) int {
 		return refuse(err)
 	}
 	for _, r := range res {
+		if r.Action == starter.Merged || r.Action == starter.WouldMerge {
+			s := "s"
+			if r.Added == 1 {
+				s = ""
+			}
+			fmt.Fprintf(c.out, "%s %s (+%d line%s)\n", r.Action, r.Path, r.Added, s)
+			continue
+		}
 		fmt.Fprintf(c.out, "%s %s\n", r.Action, r.Path)
 	}
 	if starter.Written(res) == 0 {
