@@ -94,7 +94,7 @@ func TestStarterReplace(t *testing.T) {
 // A refusal is exit 1 with the reason; bad usage is exit 2.
 func TestStarterRefusalsAndUsage(t *testing.T) {
 	t.Parallel()
-	noRuntime := startertest.Build(t, strings.Replace(startertest.Umbrella, "runtime: niflheim-local\nruntime_version: 0.1.0\n", "", 1))
+	noRuntime := startertest.Build(t, strings.Replace(startertest.Umbrella, "runtime: niflheim-local\nruntime_version: 0.2.0\n", "", 1))
 	code, out, errOut := ygg(t, "starter", "--config", noRuntime.Config, noRuntime.Umbrella)
 	if code != 1 || out != "" || !strings.Contains(errOut, "no runtime realm") {
 		t.Errorf("no runtime realm: exit %d:\n%s%s", code, out, errOut)

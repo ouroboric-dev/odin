@@ -4,24 +4,24 @@ visibility: private
 graph: software
 graph_version: 0.1.0
 runtime: niflheim-local
-runtime_version: 0.1.0
+runtime_version: 0.2.0
 children:
   api:
     kind: leaf
     owner: fixture
     visibility: private
     realm: helheim-go
-    realm_version: 0.1.0
+    realm_version: 0.2.0
   web:
     kind: leaf
     owner: fixture
     visibility: private
     realm: midgard-react
-    realm_version: 0.1.0
+    realm_version: 0.2.0
     consumes: [api]
   worker:
     kind: leaf
     owner: fixture
     visibility: private
     realm: helheim-go
-    realm_version: 0.1.0
+    realm_version: 0.2.0

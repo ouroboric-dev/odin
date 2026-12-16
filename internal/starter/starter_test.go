@@ -209,7 +209,7 @@ func TestOdinSortsWhatThePacksGive(t *testing.T) {
 
 	// A leaf that consumes two leaves, listed against their order.
 	u := strings.Replace(startertest.Umbrella, "      - repos/api\n", "      - repos/zeta\n      - repos/api\n", 1) +
-		"  repos/zeta:\n    kind: leaf\n    owner: example-studio\n    visibility: private\n    realm: helheim-go\n    realm_version: 0.1.0\n"
+		"  repos/zeta:\n    kind: leaf\n    owner: example-studio\n    visibility: private\n    realm: helheim-go\n    realm_version: 0.2.0\n"
 	f := startertest.Build(t, u)
 	startertest.Repo(t, filepath.Join(f.Umbrella, "repos", "zeta"), map[string]string{
 		".devcontainer/devcontainer.json": `{"image": "` + startertest.APIImage + `"}`})
@@ -557,7 +557,7 @@ func TestATargetOutsideTheUmbrellaOrInGitIsRefused(t *testing.T) {
 
 func TestAnUmbrellaWithNoRuntimeRealmIsRefused(t *testing.T) {
 	t.Parallel()
-	u := strings.Replace(startertest.Umbrella, "runtime: niflheim-local\nruntime_version: 0.1.0\n", "", 1)
+	u := strings.Replace(startertest.Umbrella, "runtime: niflheim-local\nruntime_version: 0.2.0\n", "", 1)
 	err := planErr(startertest.Build(t, u))
 	if err == nil || !strings.Contains(err.Error(), "no runtime realm") {
 		t.Fatalf("err = %v, want a refusal that says there is no runtime realm", err)
@@ -602,7 +602,7 @@ func TestAnUnknownConsumedLeafIsRefusedByItsSetting(t *testing.T) {
 	}
 	// Two consumed leaves of one name leave API_URL ambiguous.
 	twice := strings.Replace(startertest.Umbrella, "      - repos/api\n", "      - repos/api\n      - services/api\n", 1) +
-		"  services/api:\n    kind: leaf\n    owner: example-studio\n    visibility: private\n    realm: helheim-go\n    realm_version: 0.1.0\n"
+		"  services/api:\n    kind: leaf\n    owner: example-studio\n    visibility: private\n    realm: helheim-go\n    realm_version: 0.2.0\n"
 	f := startertest.Build(t, twice)
 	startertest.Repo(t, filepath.Join(f.Umbrella, "services", "api"), map[string]string{
 		".devcontainer/devcontainer.json": `{"image": "` + startertest.APIImage + `"}`})
@@ -630,10 +630,10 @@ func TestACheckRefusalIsPlansError(t *testing.T) {
 // The realms are the store's, at the versions the umbrella pins.
 func TestARealmAtAnotherVersionIsRefused(t *testing.T) {
 	t.Parallel()
-	u := strings.Replace(startertest.Umbrella, "realm: midgard-react\n    realm_version: 0.1.0", "realm: midgard-react\n    realm_version: 0.2.0", 1)
+	u := strings.Replace(startertest.Umbrella, "realm: midgard-react\n    realm_version: 0.2.0", "realm: midgard-react\n    realm_version: 0.1.0", 1)
 	err := planErr(startertest.Build(t, u))
-	if err == nil || !strings.Contains(err.Error(), "midgard-react") || !strings.Contains(err.Error(), "0.2.0") {
-		t.Fatalf("err = %v, want a refusal of midgard-react 0.2.0", err)
+	if err == nil || !strings.Contains(err.Error(), "midgard-react") || !strings.Contains(err.Error(), "0.1.0") {
+		t.Fatalf("err = %v, want a refusal of midgard-react 0.1.0", err)
 	}
 }
 

@@ -28,20 +28,20 @@ visibility: private
 graph: software
 graph_version: 0.1.0
 runtime: niflheim-local
-runtime_version: 0.1.0
+runtime_version: 0.2.0
 children:
   repos/api:
     kind: leaf
     owner: example-studio
     visibility: private
     realm: helheim-go
-    realm_version: 0.1.0
+    realm_version: 0.2.0
   repos/web:
     kind: leaf
     owner: example-studio
     visibility: private
     realm: midgard-react
-    realm_version: 0.1.0
+    realm_version: 0.2.0
     consumes:
       - repos/api
 `

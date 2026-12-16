@@ -28,17 +28,17 @@
   "leaves": {
     "runtime": {
       "realm": "niflheim-local",
-      "realm_version": "0.1.0"
+      "realm_version": "0.2.0"
     },
     "leaves": {
       "repos/api": {
         "realm": "helheim-go",
-        "realm_version": "0.1.0",
+        "realm_version": "0.2.0",
         "description": "The product's API."
       },
       "repos/web": {
         "realm": "midgard-react",
-        "realm_version": "0.1.0",
+        "realm_version": "0.2.0",
         "description": "The product's web app.",
         "consumes": [
           "repos/api"

@@ -14,7 +14,7 @@ import (
 )
 
 // starterMessage is the subject of the commit in which init writes the starter files of the fixture runtime realm.
-const starterMessage = "ygg init: write the starter files of the runtime realm niflheim-local 0.1.0"
+const starterMessage = "ygg init: write the starter files of the runtime realm niflheim-local 0.2.0"
 
 // starterRootFiles are the starter files init writes at the project's root (its .gitignore lines it merges instead).
 var starterRootFiles = []string{".devcontainer/devcontainer.json", ".env.example", "Makefile", "compose.yaml"}
@@ -23,16 +23,16 @@ var starterRootFiles = []string{".devcontainer/devcontainer.json", ".env.example
 const exampleStudioLeaves = runtimeLineFixture + `leaves:
   repos/api:
     realm: helheim-go
-    realm_version: 0.1.0
+    realm_version: 0.2.0
     description: Example Studio's API.
   repos/web:
     realm: midgard-react
-    realm_version: 0.1.0
+    realm_version: 0.2.0
     description: Example Studio's web app.
     consumes: [repos/api]
 `
 
-const runtimeLineFixture = "runtime:\n  realm: niflheim-local\n  realm_version: 0.1.0\n"
+const runtimeLineFixture = "runtime:\n  realm: niflheim-local\n  realm_version: 0.2.0\n"
 
 // starterRealms are a graph realm and the starter fixtures' realms (internal/starter/testdata/realms): the runtime
 // realm niflheim-local with its templates/starter/ and a product start, and the build realms helheim-go and
@@ -47,9 +47,9 @@ func starterRealms(t *testing.T) []realmFiles {
 	web := startertest.Realm(t, "midgard-react")
 	web["templates/web/.devcontainer/devcontainer.json"] = startertest.DevContainer("web", startertest.WebImage)
 	return []realmFiles{{name: "software", version: "0.1.0"},
-		{name: "niflheim-local", version: "0.1.0", files: runtime},
-		{name: "helheim-go", version: "0.1.0", files: api},
-		{name: "midgard-react", version: "0.1.0", files: web}}
+		{name: "niflheim-local", version: "0.2.0", files: runtime},
+		{name: "helheim-go", version: "0.2.0", files: api},
+		{name: "midgard-react", version: "0.2.0", files: web}}
 }
 
 // starterRun is a run on a project with no leaves, of the starter realms, with the design input the web leaf's
@@ -203,7 +203,7 @@ func TestInitRendersNoStarterFilesWithoutTheRuntimeRealmsTemplates(t *testing.T)
 	t.Parallel()
 	for name, r := range map[string]*run.Run{
 		"no runtime realm":    initRun(t, galleryLeaves, galleryRealms()...),
-		"no starter template": initRun(t, runtimeLine("niflheim-local", "0.1.0")+galleryLeaves, append(galleryRealms(), runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3"))...),
+		"no starter template": initRun(t, runtimeLine("niflheim-local", "0.2.0")+galleryLeaves, append(galleryRealms(), runtimeFiles("niflheim-local", "0.2.0", "postgres", "s3"))...),
 	} {
 		if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
 			t.Fatalf("%s: Advance() = %+v, %v", name, out, err)
@@ -263,11 +263,11 @@ func TestInitChecksTheLeafRealmsForTheStarterFilesBeforeItCreatesALeaf(t *testin
 				t.Fatalf("the fixture pack has no make block to take out:\n%s", files["pack.yaml"])
 			}
 			files["pack.yaml"] = strings.Replace(files["pack.yaml"], makeBlock, "", 1)
-		}), want: []string{"repos/api: the realm helheim-go 0.1.0 names no make commands (leaf.make", "move the leaf to a version of helheim-go that ships it"}},
+		}), want: []string{"repos/api: the realm helheim-go 0.2.0 names no make commands (leaf.make", "move the leaf to a version of helheim-go that ships it"}},
 		{name: "no Containerfile", change: api(func(files map[string]string) { delete(files, "templates/api/Containerfile") }),
-			want: []string{"repos/api: the leaf template of the realm helheim-go 0.1.0 has no Containerfile", "move the leaf to a version of helheim-go"}},
+			want: []string{"repos/api: the leaf template of the realm helheim-go 0.2.0 has no Containerfile", "move the leaf to a version of helheim-go"}},
 		{name: "no dev container in the template", change: api(func(files map[string]string) { delete(files, "templates/api/.devcontainer/devcontainer.json") }),
-			want: []string{"repos/api: the leaf template of the realm helheim-go 0.1.0 has no dev container with an image", "move the leaf to a version of helheim-go"}},
+			want: []string{"repos/api: the leaf template of the realm helheim-go 0.2.0 has no dev container with an image", "move the leaf to a version of helheim-go"}},
 		// A leaf with no pin is the graph pack's, when the graph pack holds a leaf recipe.
 		{name: "a leaf with no realm pin", change: func(rs []realmFiles) { rs[0] = recipeRealm("software", "0.1.0", "tool.txt", "Tool.") },
 			leaves: map[string]string{"repos/tool": ""}, want: []string{"repos/tool: the leaf pins no realm"}},
