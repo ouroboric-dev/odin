@@ -668,3 +668,84 @@ func TestAUILeafWithNoPortIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want a refusal naming repos/web's PORT", err)
 	}
 }
+
+// The umbrella's .gitignore is merged by lines, never written whole or replaced: the product's own lines stay, in
+// its order, and the plan's lines it lacks are appended once each.
+func TestTheGitignoreIsMergedByLinesInEveryMode(t *testing.T) {
+	t.Parallel()
+	for _, replace := range []bool{false, true} {
+		for name, c := range map[string]struct{ have, want string }{
+			"the product's own lines":    {".factory/\n", ".factory/\n.env\n.data/\n"},
+			"no final newline":           {".factory/", ".factory/\n.env\n.data/\n"},
+			"one of the lines already":   {".data/\n.factory/\n", ".data/\n.factory/\n.env\n"},
+			"a line with trailing space": {".env  \n", ".env  \n.data/\n"},
+			"CRLF line endings":          {".factory/\r\nbuild/\r\n", ".factory/\r\nbuild/\r\n.env\r\n.data/\r\n"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f := startertest.Build(t, startertest.Umbrella)
+				startertest.Write(t, filepath.Join(f.Umbrella, ".gitignore"), c.have)
+				startertest.Git(t, f.Umbrella, "add", ".gitignore")
+				startertest.Git(t, f.Umbrella, "commit", "-q", "-m", "a .gitignore")
+				res, err := write(t, f, plan(t, f), Options{Replace: replace})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := actions(res)[".gitignore"]; got != Merged {
+					t.Errorf("action = %s, want merged", got)
+				}
+				if got := tree(t, f.Umbrella)[".gitignore"]; got != c.want {
+					t.Errorf(".gitignore = %q, want %q", got, c.want)
+				}
+				// A second run has nothing to add.
+				res, err = write(t, f, plan(t, f), Options{Replace: replace})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := actions(res)[".gitignore"]; got != Kept {
+					t.Errorf("second run: %s, want kept", got)
+				}
+				if got := tree(t, f.Umbrella)[".gitignore"]; got != c.want {
+					t.Errorf("second run: .gitignore = %q, want %q", got, c.want)
+				}
+			})
+		}
+	}
+}
+
+func TestAMergedGitignoreCountsItsLinesAndADryRunWritesNothing(t *testing.T) {
+	t.Parallel()
+	f := startertest.Build(t, startertest.Umbrella)
+	startertest.Write(t, filepath.Join(f.Umbrella, ".gitignore"), ".factory/\n")
+	res, err := write(t, f, plan(t, f), Options{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if r.Path == ".gitignore" && (r.Action != WouldMerge || r.Added != 2) {
+			t.Errorf("dry run: %s +%d, want would merge +2", r.Action, r.Added)
+		}
+	}
+	if got := tree(t, f.Umbrella)[".gitignore"]; got != ".factory/\n" {
+		t.Errorf("a dry run changed .gitignore: %q", got)
+	}
+}
+
+// With no .gitignore the plan's file is written as it renders.
+func TestAMissingGitignoreIsCreated(t *testing.T) {
+	t.Parallel()
+	f := startertest.Build(t, startertest.Umbrella)
+	files := plan(t, f)
+	res, err := write(t, f, files, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actions(res)[".gitignore"] != Wrote {
+		t.Errorf("action = %s, want wrote", actions(res)[".gitignore"])
+	}
+	for _, file := range files {
+		if file.Path == ".gitignore" && tree(t, f.Umbrella)[".gitignore"] != string(file.Data) {
+			t.Error(".gitignore is not the rendered file")
+		}
+	}
+}

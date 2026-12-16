@@ -139,3 +139,24 @@ func TestStarterRefusalsAndUsage(t *testing.T) {
 		t.Error("a refused run wrote compose.yaml")
 	}
 }
+
+// A product that has a .gitignore of its own (init writes .factory/) gets the template's lines appended, keeps its
+// own, and a second run has nothing to write.
+func TestStarterMergesTheGitignore(t *testing.T) {
+	t.Parallel()
+	f := startertest.Build(t, startertest.Umbrella)
+	path := filepath.Join(f.Umbrella, ".gitignore")
+	startertest.Write(t, path, ".factory/\n")
+	code, out, errOut := ygg(t, "starter", "--config", f.Config, f.Umbrella)
+	want := strings.Replace(lines("wrote"), "wrote .gitignore\n", "merged .gitignore (+2 lines)\n", 1)
+	if code != 0 || out != want {
+		t.Fatalf("exit %d:\n%s%s\nwant:\n%s", code, out, errOut, want)
+	}
+	if got, _ := os.ReadFile(path); string(got) != ".factory/\n.env\n.data/\n" {
+		t.Errorf(".gitignore = %q", got)
+	}
+	code, out, errOut = ygg(t, "starter", "--replace", "--config", f.Config, f.Umbrella)
+	if code != 0 || out != lines("kept")+"nothing to write\n" {
+		t.Fatalf("second run: exit %d:\n%s%s", code, out, errOut)
+	}
+}

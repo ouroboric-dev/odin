@@ -197,15 +197,11 @@ func ignoreLine(ctx context.Context, project, line string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for _, have := range strings.Split(string(b), "\n") {
-		if strings.TrimSpace(have) == line {
-			return nil
-		}
+	merged, added := starter.MergeLines(b, line)
+	if len(added) == 0 {
+		return nil
 	}
-	if len(b) > 0 && b[len(b)-1] != '\n' {
-		b = append(b, '\n')
-	}
-	if err := os.WriteFile(path, append(b, line+"\n"...), 0o644); err != nil {
+	if err := os.WriteFile(path, merged, 0o644); err != nil {
 		return err
 	}
 	if _, err := git.Run(ctx, project, "add", "--", ".gitignore"); err != nil {
