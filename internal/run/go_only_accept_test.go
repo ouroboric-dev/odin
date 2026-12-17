@@ -49,6 +49,7 @@ func goOnlyRun(t *testing.T, accept bool) error {
 // A project with an API and no web leaf starts when the API's realm defines accept and names an acceptance stack, and is
 // refused when no realm does: the refusal stays, the realm gets the check, and no check is weakened.
 func TestAGoOnlyProjectStartsWhenItsRealmDefinesAccept(t *testing.T) {
+	t.Parallel()
 	if err := goOnlyRun(t, true); err != nil {
 		t.Errorf("an API leaf whose realm defines accept: %v", err)
 	}
