@@ -1,0 +1,32 @@
+# An example factory.yaml for the Go-only content smoke run (B-478, GA-T07): the library graph voluspa/software and
+# the real helheim-go and niflheim-local realms, for a product that has an API and no web app, built with scripted
+# agents on a real container engine. The agents cost nothing: they answer from script.yaml, and every command the
+# realm runs (the check ladder, the services, the acceptance run, accept-api.sh) is real. Copy it, set the engine, the
+# mounts, the realm folder and the graph folder for your machine; ygg-smoke-content.sh --kit smoke-content-go does.
+# The run is unattended: the design and UI gates pass by themselves. The graph asks for a design input before any
+# session starts even when no UI stage runs (GA-T05), so the run is given one it does not use.
+mode: unattended
+privacy: strict
+gates:
+  design: auto
+  ui: auto
+roles:
+  planner: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
+  designer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml, reasoning: low }
+  implementer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
+  reviewer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
+  retrospective: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
+budget:
+  per_run: { tokens: 1000000, turns: 1000 }
+  per_day: { tokens: 2000000, turns: 2000 }
+sandbox:
+  engine: unix:///mnt/wsl/podman-sockets/podman-machine-default/podman-user.sock
+  mounts:
+    - { host: /home/OPERATOR/ygg, engine: /mnt/wsl/ygg-bind }
+realms:
+  dir: /home/OPERATOR/yggdrasil/realms
+graphs:
+  dir: /home/OPERATOR/yggdrasil/libraries/voluspa
+libraries:
+  voluspa: { dir: /home/OPERATOR/yggdrasil/libraries/voluspa }
+  jormungandr: { dir: /home/OPERATOR/yggdrasil/engine/jormungandr }
