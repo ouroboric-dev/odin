@@ -75,3 +75,26 @@ func TestMetricsAttributeTheSessionsOfARealRunToTheirTasks(t *testing.T) {
 		}
 	}
 }
+
+// A scripted step's compactions travel from the adapter's result through the ledger to the metrics, and the run's
+// stop is still decided by turns alone.
+func TestMetricsCountTheCompactionsOfARealRun(t *testing.T) {
+	t.Parallel()
+	step := func(node, file string) string {
+		return "  " + node + ":\n    - actions: [ { write: { path: " + file + ", content: \"done\\n\" } } ]\n      result: { status: ok, summary: wrote " + file + ", usage: { in: 100, out: 10, turns: 3, compactions: 2, cost_usd: 0.5 }, output: '{\"summary\": \"done\"}' }\n"
+	}
+	r := galleryRun(t, "unattended", step("p-t001-implement", "api.txt")+usedStep("p-t002-implement", "web.txt"))
+	if out, err := Advance(context.Background(), r); err != nil {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	m, err := metrics.Collect(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Usage.Compactions != 2 || m.Usage.Turns != 6 {
+		t.Errorf("run usage = %+v, want 2 compactions and 6 turns", m.Usage)
+	}
+	if len(m.Tasks) != 2 || m.Tasks[0].Usage.Compactions != 2 || m.Tasks[1].Usage.Compactions != 0 {
+		t.Errorf("Tasks = %+v, want the compactions on the first task only", m.Tasks)
+	}
+}
