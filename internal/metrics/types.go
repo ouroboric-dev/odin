@@ -29,6 +29,7 @@ type Usage struct {
 	OutTok        int64   `json:"out_tokens"`
 	CacheTok      int64   `json:"cache_read_tokens"`
 	Turns         int64   `json:"turns"`
+	Compactions   int64   `json:"compactions,omitempty"` // how often the harness compacted a session's context; a measurement, no limit
 	CostUSD       float64 `json:"cost_usd"`
 	EstimatedUSD  float64 `json:"estimated_usd"` // of CostUSD: sessions whose adapter estimated the cost
 	BilledUSD     float64 `json:"billed_usd"`    // of CostUSD: what a paid API billed. The rest is what subscription sessions would cost on the API
@@ -42,6 +43,7 @@ func (u *Usage) add(o Usage) {
 	u.OutTok += o.OutTok
 	u.CacheTok += o.CacheTok
 	u.Turns += o.Turns
+	u.Compactions += o.Compactions
 	u.CostUSD += o.CostUSD
 	u.EstimatedUSD += o.EstimatedUSD
 	u.BilledUSD += o.BilledUSD

@@ -938,6 +938,9 @@ and note, and `transcripts/`, a copy of the run's transcripts in name order of a
 larger than the bytes left is skipped, and its prompt says how many were skipped or left out. A `transcripts` folder
 that is a link is refused. Its kept answer is the record's `retro`.
 
+`ygg metrics` counts the compactions of a session's context (`Usage.Compactions`, from the ledger's `ygg.usage.compactions`) beside
+the turns, for the run, each role, task and leaf, and keeps the run's total in the record. It is `omitempty`: a ledger from before the
+field has none. `--compare` has a `compactions` row (lower is better), left out when both runs have none. No cap or gate reads it.
 `ygg metrics --compare <runA> <runB>` lays two runs side by side: what differed in the setup, the metrics with the delta
 B minus A, and a verdict for success criterion 7 (the metrics that improved, the ones that got worse, and whether the hidden
 score held). Runs of another brief, task version, suite or mode are marked not comparable, with the reason, because

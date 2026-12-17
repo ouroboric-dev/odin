@@ -158,10 +158,10 @@ func sessionUsage(e gungnir.Event) (Usage, bool) {
 	case gungnir.EventRunFinished, gungnir.EventRunPaused, gungnir.EventRunFailed:
 		return Usage{}, false
 	}
-	if e.InputTokens == 0 && e.OutputTokens == 0 && e.Turns == 0 && e.CostUSD == 0 {
+	if e.InputTokens == 0 && e.OutputTokens == 0 && e.Turns == 0 && e.Compactions == 0 && e.CostUSD == 0 {
 		return Usage{}, false
 	}
-	u := Usage{InTok: e.InputTokens, OutTok: e.OutputTokens, CacheTok: e.CacheReadTokens, Turns: e.Turns, CostUSD: e.CostUSD, Sessions: 1}
+	u := Usage{InTok: e.InputTokens, OutTok: e.OutputTokens, CacheTok: e.CacheReadTokens, Turns: e.Turns, Compactions: e.Compactions, CostUSD: e.CostUSD, Sessions: 1}
 	if e.CostEstimated {
 		u.EstimatedUSD = e.CostUSD
 	}

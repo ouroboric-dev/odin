@@ -38,7 +38,11 @@ func (r *Run) WriteText(w io.Writer) {
 	}
 	line(w, "time:", "%s active of %s elapsed (approval waits %s, stopped %s)", dur(r.Time.Active), dur(r.Time.Elapsed), dur(r.Time.ApprovalWait), dur(r.Time.Stopped))
 	u := r.Usage
-	line(w, "usage:", "%s tokens in, %s out, %s from cache; %d turns; %d sessions", num(u.InTok), num(u.OutTok), num(u.CacheTok), u.Turns, u.Sessions)
+	turns := fmt.Sprintf("%d turns", u.Turns)
+	if u.Compactions > 0 {
+		turns += fmt.Sprintf("; %d compactions", u.Compactions)
+	}
+	line(w, "usage:", "%s tokens in, %s out, %s from cache; %s; %d sessions", num(u.InTok), num(u.OutTok), num(u.CacheTok), turns, u.Sessions)
 	cost := fmt.Sprintf("$%.4f at API prices, $%.4f of it billed to a paid API", u.CostUSD, u.BilledUSD)
 	if u.Unpriced > 0 {
 		cost += fmt.Sprintf("; %d sessions had tokens and no cost, so this is a floor", u.Unpriced)
@@ -133,6 +137,9 @@ func given(g *Grade) string {
 func usageLine(u Usage) string {
 	if u.Sessions == 0 && u.Turns == 0 {
 		return ""
+	}
+	if u.Compactions > 0 {
+		return fmt.Sprintf("%d turns, %d compactions, %d sessions, $%.4f", u.Turns, u.Compactions, u.Sessions, u.CostUSD)
 	}
 	return fmt.Sprintf("%d turns, %d sessions, $%.4f", u.Turns, u.Sessions, u.CostUSD)
 }
