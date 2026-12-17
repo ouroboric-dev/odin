@@ -1,0 +1,156 @@
+# The scripted agents' answers for the Go-only content smoke run (B-478, GA-T07): the same one-feature brief as the
+# content smoke's (the version of an API), for a product that has an API and no web app. The spec names the one leaf
+# repos/api, of helheim-go, so the UI stages skip and the one task builds the route in that leaf. Every stage answers
+# with its typed contract, as in ../smoke-content/script.yaml; the sessions answered here are the ones voluspa/software
+# runs for this script (odin's TestTheGoOnlyContentSmokeAnswersEverySessionOfTheSoftwareGraph derives them from the
+# graph).
+#
+# What the run proves is what a Go-only product could not do before: pass the acceptance check. helheim-go defines
+# accept (accept-api.sh); the pointer move starts the API and calls every operation of its contract, and the ledger
+# shows that check's result.
+images: true
+steps:
+  design:
+    - result:
+        status: ok
+        summary: wrote the design
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"title": "Gallery version", "slug": "version",
+           "summary": "The gallery tells anyone who asks which version is running.",
+           "goals": "A person or a program can ask the server its version.",
+           "non_goals": "No login, no galleries, no web app.",
+           "success_criteria": "GET /api/version answers the version.",
+           "context": "The gallery is an API alone: it has no web app.",
+           "product_at_user_level": "A program asks the API its version and reads it from the answer.",
+           "decisions": [], "open_questions": []}
+  spec:
+    - result:
+        status: ok
+        summary: wrote the spec and named the leaves
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"title": "Gallery version", "slug": "version",
+           "summary": "GET /api/version answers {\"version\": \"0.1.0\"}.",
+           "architecture": "repos/api serves /api/version.",
+           "interfaces": "GET /api/version answers 200 with {\"version\": string}; any other method answers 405.",
+           "data_model": "None: the version is a constant of the API.",
+           "acceptance_criteria": "GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}.",
+           "security": "The route reads nothing and needs no login.",
+           "testing": "A Go test of the handler, and the acceptance run, which calls every operation of the contract.",
+           "decisions": [], "deviations": [],
+           "leaves": {"runtime": {"realm": "niflheim-local", "realm_version": "0.2.0"},
+                      "leaves": {"repos/api": {"realm": "helheim-go", "realm_version": "0.3.0", "description": "The gallery's API."}}}}
+  conformance:
+    - result: { status: ok, summary: the spec stays inside the design, usage: { in: 500, out: 50, turns: 1 }, output: '{"deviation": false}' }
+  # The contract step's answer, for a graph with the contract step (change binding-contract-and-scenarios): the API
+  # template's openapi.yaml with the brief's one operation, getVersion, exactly as the API task appends it in
+  # software. Odin binds it: it publishes it, writes it into both leaves at init, and every check holds them to it.
+  plan:
+    - result:
+        status: ok
+        summary: wrote the plan
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"title": "Gallery version", "slug": "version", "goal": "The API says its version.",
+           "decisions": [], "risks": [],
+           "tasks": [
+            {"id": "version-T001", "title": "The API says its version",
+             "criteria": ["GET /api/version answers 200 with the JSON {\"version\": \"0.1.0\"}.", "Any other method on /api/version answers 405.", "openapi.yaml describes /api/version."],
+             "named_test": "internal/httpapi/version_test.go TestVersionIsServed", "layer": "repos/api", "size": "S", "depends_on": [],
+             "text": "Add the route GET /api/version to the API, at that path. It answers 200 with the JSON {\"version\": \"0.1.0\"}; any other method answers 405. Describe it in openapi.yaml.",
+             "contract": "openapi: 3.1.0\ninfo: { title: Gallery API, version: 0.1.0 }\npaths:\n  /api/version:\n    get:\n      operationId: getVersion\n      responses:\n        \"200\":\n          description: The server's version.\n"}]}
+  reuse-review:
+    - result: { status: ok, summary: nothing to remove, usage: { in: 500, out: 50, turns: 1 }, output: '{"verdict": "Nothing to remove.", "items": []}' }
+  version-t001-implement:
+    - actions:
+        - write:
+            path: internal/httpapi/version_test.go
+            content: |
+              package httpapi
+
+              import (
+              	"encoding/json"
+              	"net/http"
+              	"net/http/httptest"
+              	"testing"
+              )
+
+              func TestVersionIsServed(t *testing.T) {
+              	rec := httptest.NewRecorder()
+              	New(Deps{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/version", nil))
+              	if rec.Code != http.StatusOK {
+              		t.Fatalf("GET /api/version = %d, want 200", rec.Code)
+              	}
+              	var body map[string]string
+              	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["version"] != "0.1.0" {
+              		t.Errorf("body = %s, %v; want {\"version\":\"0.1.0\"}", rec.Body.String(), err)
+              	}
+              }
+
+              func TestOnlyGetReachesVersion(t *testing.T) {
+              	rec := httptest.NewRecorder()
+              	New(Deps{}).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/version", nil))
+              	if rec.Code != http.StatusMethodNotAllowed {
+              		t.Errorf("POST /api/version = %d, want 405", rec.Code)
+              	}
+              }
+        - write:
+            path: internal/httpapi/version.go
+            content: |
+              package httpapi
+
+              import "net/http"
+
+              // version is the API's version, as /api/version reports it.
+              const version = "0.1.0"
+
+              func versionHandler(w http.ResponseWriter, _ *http.Request) {
+              	writeJSON(w, http.StatusOK, map[string]string{"version": version})
+              }
+        - run:
+            argv:
+              - sed
+              - -i
+              - 's|^\tmux.HandleFunc("/", notFound)|\tmux.HandleFunc("/api/version", only(http.MethodGet, versionHandler))\n&|'
+              - internal/httpapi/server.go
+        - run:
+            argv:
+              - sh
+              - -c
+              - |
+                cat >> openapi.yaml <<'EOF'
+                  /api/version:
+                    get:
+                      operationId: getVersion
+                      summary: Which version the server is
+                      responses:
+                        "200":
+                          description: The server's version.
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                required: [version]
+                                properties:
+                                  version:
+                                    type: string
+                                    example: "0.1.0"
+                EOF
+      result: { status: ok, summary: the API serves its version, usage: { in: 2000, out: 200, turns: 4 }, output: '{"summary": "done"}' }
+  version-t001-implement-spec-compliance:
+    - result: { status: ok, output: '{"findings": []}' }
+  version-t001-implement-simplicity:
+    - result: { status: ok, output: '{"findings": []}' }
+  version-t001-implement-quality:
+    - result: { status: ok, output: '{"findings": []}' }
+  retro:
+    - result:
+        status: ok
+        summary: looked back at the run
+        usage: { in: 1000, out: 100, turns: 2 }
+        output: |
+          {"went_well": [{"category": "automated-checks", "severity": "low", "text": "Each task passed its check ladder in its first attempt.", "block": "implement", "evidence": ["task:version-T001"]}],
+           "went_wrong": [],
+           "suggestions": [{"category": "information-access", "severity": "low", "text": "repos/api's contract index does not list openapi.yaml, so its contract gate stopped for a person; listing it would let the gate read the contract.", "block": "contract-gate", "evidence": ["task:version-T001"]}]}
+
