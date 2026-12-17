@@ -140,6 +140,9 @@ func (c *Comparison) rows() {
 		return r.Usage.CostUSD / float64(max(n, 1)), n > 0
 	})
 	num("turns", Lower, 0, always(func(r *Run) float64 { return float64(r.Usage.Turns) }))
+	if a.Usage.Compactions != 0 || b.Usage.Compactions != 0 { // a row of zeros says nothing
+		num("compactions", Lower, 0, always(func(r *Run) float64 { return float64(r.Usage.Compactions) }))
+	}
 	num("tokens in", Lower, 0, always(func(r *Run) float64 { return float64(r.Usage.InTok) }))
 	num("tokens out", Lower, 0, always(func(r *Run) float64 { return float64(r.Usage.OutTok) }))
 	num("first pass (%)", Higher, 2, func(r *Run) (float64, bool) { v, ok := r.Loops.FirstPass.Value(); return v * 100, ok })
