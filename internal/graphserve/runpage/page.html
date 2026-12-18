@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ouroboric</title>
 <link rel="icon" href="a/logo/favicon.ico" sizes="48x48">
-<link rel="icon" href="a/logo/favicon.svg" type="image/svg+xml">
+<link rel="icon" id="tab-icon" href="a/logo/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="a/tokens.css">
 <link rel="stylesheet" href="a/page.css">
 <script src="a/mode.js"></script>
+<script src="a/motion.js"></script>
 <script src="a/runs.js" defer></script>
 <script src="a/run.js" defer></script>
 <script src="a/layout.js" defer></script>
@@ -35,6 +36,13 @@
       <label class="tool" title="Dark"><input type="radio" name="mode" value="dark" aria-label="Dark"><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></label>
       <label class="tool" title="System"><input type="radio" name="mode" value="system" aria-label="System" checked><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg></label>
     </div>
+    <p class="label" id="motion-label">Motion</p>
+    <label class="switch" for="motion-switch">
+      <input type="checkbox" role="switch" id="motion-switch" name="motion" aria-labelledby="motion-label" aria-describedby="motion-note" checked>
+      <span class="track" aria-hidden="true"></span>
+      <span id="motion-state">On</span>
+    </label>
+    <p class="note" id="motion-note" hidden>Your system asks for reduced motion, so nothing moves.</p>
   </section>
 </header>
 <div class="work">

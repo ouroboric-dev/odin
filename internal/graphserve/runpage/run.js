@@ -151,27 +151,65 @@ var YggRun = (function () {
 
   function figure(n) { return n > 0 ? String(n) : '-'; }
 
-  // rows gives the table. A row is { key, parent, depth, label, state, stateWords, time, cost, rounds, fold, open }.
+  // stampOf says what a row depends on, as text: the id, state and last line of each node it holds. A shut row holds what is
+  // under it, so its stamp changes when anything under it does.
+  function stampOf(nodes) {
+    return nodes.filter(Boolean).map((n) => n.id + ':' + n.state + ':' + (n.last || '') + (n.loop ? ':' + n.loop.phase + n.loop.attempt : '')).join('|');
+  }
+
+  // loopParts works out the state of the two parts of a loop that the run has no node for: the implementer and the checks. The
+  // loop's phase says where an attempt stands: "implement" while the implementer's session has not finished, "ladder" once it has and the
+  // checks and the reviewers judge its work. The reviewers have nodes, so a reviewer that has begun says the checks are past. A loop
+  // that stopped (failed, waiting, paused, interrupted) stopped in the part that was at work. Without the loop's figures the phase is
+  // unknown and the implementer is taken to be at work.
+  function loopParts(loop, reviewers) {
+    const s = loop ? loop.state : 'todo', phase = loop && loop.loop ? loop.loop.phase : 'implement', passed = !!(loop && loop.loop && loop.loop.passed);
+    if (s === 'done' || passed) return { implementer: 'done', checks: 'done' };
+    if (s === 'todo' || s === 'skipped') return { implementer: s, checks: s };
+    if (phase !== 'ladder') return { implementer: s, checks: 'todo' };
+    const begun = (reviewers || []).some((x) => x.state !== 'todo');
+    return { implementer: 'done', checks: begun ? 'done' : s };
+  }
+
+  // rows gives the table. A row is { key, parent, depth, label, state, stateWords, time, cost, rounds, fold, open, stamp }.
   function rows(doc, view, now) {
     const byId = new Map((doc.nodes || []).map((n) => [n.id, n]));
     const out = [];
     function add(r) {
-      out.push(Object.assign({ cost: '-', fold: false }, r, { stateWords: stateWords(r.state), open: false }));
+      out.push(Object.assign({ cost: '-', fold: false, stamp: '' }, r, { stateWords: stateWords(r.state), open: false }));
       const row = out[out.length - 1];
       row.open = row.fold && LOOK.includes(row.state);
       return row;
     }
+    // reviewersOf gives the nodes of a loop's reviewers that a list holds: they are named loop-reviewer.
+    function reviewersOf(loopId, list) {
+      return (loopReviewers.get(loopId) || []).map((rid) => ({ rid: rid, node: list.find((x) => x.id === loopId + '-' + rid) })).filter((x) => x.node);
+    }
+    // loopRows adds the reviewers of a loop under its row, which then folds: they run side by side, one row each.
+    function loopRows(key, depth, loop, revs) {
+      const parts = loopParts(loop, revs.map((x) => x.node));
+      for (const name of ['implementer', 'checks']) {
+        add({ key: key + '/' + name, parent: key, depth: depth, label: name, state: parts[name], time: '-', rounds: figure(rounds(loop)), stamp: stampOf([loop]) });
+      }
+      for (const x of revs) {
+        add({ key: key + '/' + x.rid, parent: key, depth: depth, label: x.rid, state: x.node.state, time: span(clock(x.node.time, now)), rounds: figure(rounds(x.node)), stamp: stampOf([x.node]) });
+      }
+    }
     function nodeRow(id, parent, depth, label) {
       const n = byId.get(id);
-      return add({ key: id, parent: parent, depth: depth, label: label || id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), rounds: figure(rounds(n)) });
+      const revs = reviewersOf(id, doc.nodes || []), isLoop = loops.has(id);
+      add({ key: id, parent: parent, depth: depth, label: label || id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
+      if (isLoop) loopRows(id, depth + 1, n, revs);
     }
 
     const viewNodes = (view && view.nodes) || [];
     const reviewerKeys = new Set(); // what a loop's reviewers are called in a task: not steps of their own
     const loops = new Set();
+    const loopReviewers = new Map(); // the id of a loop: the ids of its reviewers
     function walk(list) {
       for (const n of list || []) {
         if (n.kind === 'loop') loops.add(n.id);
+        if ((n.reviewers || []).length > 0) loopReviewers.set(n.id, n.reviewers.map((r) => r.id));
         for (const r of n.reviewers || []) reviewerKeys.add(n.id + '-' + r.id);
         walk(n.body);
       }
@@ -196,9 +234,12 @@ var YggRun = (function () {
       const steps = (t.nodes || []).filter((n) => !reviewerKeys.has(n.id));
       const state = t.status === 'blocked' ? 'blocked' : t.status === 'done' ? 'done' : aggregate(steps.map((n) => n.state));
       const most = Math.max(0, ...steps.map(rounds));
-      add({ key: key, parent: parent, depth: depth, label: t.id + (t.title ? ' · ' + t.title : ''), state: state, time: span(clock(t.time, now)), rounds: figure(most), fold: steps.length > 0 });
+      add({ key: key, parent: parent, depth: depth, label: t.id + (t.title ? ' · ' + t.title : ''), state: state, time: span(clock(t.time, now)), rounds: figure(most), fold: steps.length > 0, stamp: stampOf(t.nodes || []) });
       for (const n of steps) {
-        add({ key: key + '/' + n.id, parent: key, depth: depth + 1, label: n.id + (loops.has(n.id) ? ' · loop' : ''), state: n.state, time: span(clock(n.time, now)), rounds: figure(rounds(n)) });
+        const revs = reviewersOf(n.id, t.nodes || []);
+        const isLoop = loops.has(n.id);
+        add({ key: key + '/' + n.id, parent: key, depth: depth + 1, label: n.id + (isLoop ? ' · loop' : ''), state: n.state, time: span(clock(n.time, now)), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
+        if (isLoop) loopRows(key + '/' + n.id, depth + 2, n, revs);
       }
     }
 
@@ -206,7 +247,7 @@ var YggRun = (function () {
       const mine = under.get(id) || [];
       if (mine.length === 0) { nodeRow(id, '', 0); return; }
       const n = byId.get(id);
-      add({ key: id, parent: '', depth: 0, label: id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), rounds: '-', fold: true });
+      add({ key: id, parent: '', depth: 0, label: id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), rounds: '-', fold: true, stamp: stampOf([n].concat(...mine.map((t) => t.nodes || []))) });
       for (const t of mine) taskRows(t, id, 1);
     }
 
@@ -228,13 +269,33 @@ var YggRun = (function () {
         const held = s.nodes.map((id) => byId.get(id));
         const state = aggregate(held.map((x) => (x ? x.state : 'todo')));
         const ms = held.reduce((sum, x) => sum + clock(x && x.time, now), 0);
-        add({ key: s.id, parent: '', depth: 0, label: s.name, state: state, time: span(ms), rounds: figure(Math.max(0, ...held.map(rounds))), fold: true });
+        add({ key: s.id, parent: '', depth: 0, label: s.name, state: state, time: span(ms), rounds: figure(Math.max(0, ...held.map(rounds))), fold: true, stamp: stampOf(held) });
         for (const id of s.nodes) nodeRow(id, s.id, 1);
       }
     }
     for (const t of loose) taskRows(t, '', 0);
 
     return { rows: out, total: { time: span(clock(doc.run && doc.run.time, now)), cost: money(doc.run && doc.run.usage) } };
+  }
+
+  // ---- The serpent of a row
+  // stamps gives each row's stamp and state by key; changed gives the keys whose stamp is new since prev and whose row is running
+  // now: those rings turn once. The first read (no prev) and a row not seen before turn nothing.
+  function stamps(all) {
+    const out = {};
+    for (const r of all) out[r.key] = { stamp: r.stamp, state: r.state };
+    return out;
+  }
+
+  function changed(prev, next) {
+    if (!prev) return [];
+    return Object.keys(next).filter((k) => k in prev && prev[k].stamp !== next[k].stamp && next[k].state === 'running');
+  }
+
+  // ringShown: a row that is open gives its ring to the rows under it, so its own is gone; a shut row, or one with nothing to
+  // fold, keeps it.
+  function ringShown(row, folds) {
+    return !(row.fold && isOpen(row, folds));
   }
 
   // ---- Folds
@@ -275,6 +336,7 @@ var YggRun = (function () {
 
   function mark(state) { return Object.assign({}, RING[state] || RING.todo); }
 
+
   // ---- The decision
 
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
@@ -290,5 +352,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, canReject: canReject, notice: notice, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, loopParts: loopParts, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, notice: notice, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();

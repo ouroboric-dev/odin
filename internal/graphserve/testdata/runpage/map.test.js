@@ -343,4 +343,23 @@ deep(M.reveal(tree, stagesOf, shutAll, "design-gate"), ["ui-gate#stage", "ui-des
 deep(M.reveal(tree, stagesOf, ["tasks"], "design"), ["tasks"]); // nothing hides it
 deep(M.reveal(tree, stagesOf, shutAll, "nowhere"), shutAll); // not on the map: nothing to open
 deep(M.reveal(tree, stagesOf, shutAll, ""), shutAll);
+
+// ---- The serpent of a loop on the map: its stamp holds the loop's node and its reviewers' (in the run's graph level and in
+// every task), so it turns when any of them changes, while the loop is running.
+{
+  const v = { nodes: [{ id: "tasks", kind: "foreach", body: [{ id: "implement", kind: "loop", reviewers: [{ id: "a", kind: "reviewer" }, { id: "b", kind: "reviewer" }] }, { id: "gate", kind: "gate" }] }, { id: "retro", kind: "loop" }] };
+  const mk = (la, lb) => ({ run: { id: "r" }, nodes: [{ id: "retro", state: "done", last: "t0" }], tasks: [
+    { id: "T1", nodes: [{ id: "implement", state: "running", last: "t1" }, { id: "implement-a", state: "running", last: la }, { id: "implement-b", state: "running", last: lb }, { id: "gate", state: "todo" }] },
+    { id: "T2", nodes: [{ id: "implement", state: "todo" }] }] });
+  const one = plain(M.loopStamps(v, mk("t1", "t1")));
+  deep(Object.keys(one).sort(), ["map:implement", "map:retro"]);   // loops only, at any depth
+  assert.strictEqual(one["map:implement"].state, "running");
+  assert.strictEqual(one["map:retro"].state, "done");
+  const two = plain(M.loopStamps(v, mk("t2", "t1")));
+  assert.notStrictEqual(one["map:implement"].stamp, two["map:implement"].stamp, "a reviewer wrote");
+  assert.strictEqual(one["map:retro"].stamp, two["map:retro"].stamp, "another loop did not");
+  assert.notStrictEqual(two["map:implement"].stamp, plain(M.loopStamps(v, mk("t2", "t3")))["map:implement"].stamp, "the other reviewer wrote");
+  deep(M.loopStamps(undefined, mk("t1", "t1")), {});
+  deep(M.loopStamps(v, undefined), {});
+}
 console.log("ok");

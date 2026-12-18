@@ -412,5 +412,27 @@ var YggMap = (function () {
   function hide(hidden, side) { return canHide(hidden, side) ? side : hidden; }
   function show() { return ''; }
 
-  return { stateOf: stateOf, gateBox: gateBox, fit: fit, zoom: zoom, centreOn: centreOn, atGate: atGate, percent: percent, detail: detail, topFrames: topFrames, words: function (state) { return WORDS[state] || state; }, stack: stack, stackWide: stackWide, choose: choose, reveal: reveal, collapsible: collapsible, aggregate: aggregate, stageState: stageState, allShut: allShut, overviewClosed: overviewClosed, toggle: toggle, collapseAll: collapseAll, wheel: wheel, fitText: fitText, labelTiers: labelTiers, canHide: canHide, hide: hide, show: show, hidden: '' };
+  // loopStamps gives, for each loop of the view at any depth, what its serpent on the map depends on: the stamp of its node and its
+  // reviewers' (at the run's graph level and in every task) and the loop's state. The key is "map:" and the loop's id. The
+  // serpent of a loop turns when the stamp changes while the loop runs.
+  function loopStamps(view, doc) {
+    const out = {};
+    if (!view || !doc) return out;
+    const lists = [doc.nodes || []].concat((doc.tasks || []).map((t) => t.nodes || []));
+    function walk(list) {
+      for (const n of list || []) {
+        if (n.kind === 'loop') {
+          const ids = [n.id].concat((n.reviewers || []).map((r) => n.id + '-' + r.id));
+          const held = [];
+          for (const l of lists) for (const x of l) if (ids.includes(x.id)) held.push(x.id + ':' + x.state + ':' + (x.last || '') + (x.loop ? ':' + x.loop.phase + x.loop.attempt : ''));
+          out['map:' + n.id] = { stamp: held.join('|'), state: stateOf(doc, n.id) };
+        }
+        walk(n.body);
+      }
+    }
+    walk(view.nodes);
+    return out;
+  }
+
+  return { loopStamps: loopStamps, stateOf: stateOf, gateBox: gateBox, fit: fit, zoom: zoom, centreOn: centreOn, atGate: atGate, percent: percent, detail: detail, topFrames: topFrames, words: function (state) { return WORDS[state] || state; }, stack: stack, stackWide: stackWide, choose: choose, reveal: reveal, collapsible: collapsible, aggregate: aggregate, stageState: stageState, allShut: allShut, overviewClosed: overviewClosed, toggle: toggle, collapseAll: collapseAll, wheel: wheel, fitText: fitText, labelTiers: labelTiers, canHide: canHide, hide: hide, show: show, hidden: '' };
 })();

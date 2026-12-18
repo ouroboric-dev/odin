@@ -7,7 +7,8 @@
 // to its own edge, one at a time. The overview's button opens the full map in the place of the lower part.
 //
 //   YggDetail.open(id)      picks a run: fetches it and draws it; an empty id leaves the panel with a line of help
-//   YggDetail.refresh()     fetches the run picked again, as the page's tick does
+//   YggDetail.refresh()     fetches the run picked again; open and refresh say (a promise of true or false) whether the read
+//                           gave the run, so the page keeps its old key when it did not and asks again
 (function () {
   'use strict';
   var NO_STORE = { cache: 'no-store' };
@@ -17,6 +18,8 @@
   var problem = '';      // why the run could not be read, when it could not
   var folds = {};        // row key -> open, once a person folded or opened it
   var answered = false;  // the person pressed Approve or Reject: the notice shows
+  var prevStamps = null; // what each row and each loop of the map depended on at the last read of this run: null before the first
+  var turning = [];      // the keys whose ring turns in the draw of the read that just came; empty in any other draw
   var asked = 0;         // the number of the last fetch, so an old answer never draws over a newer one
   var drawn = Date.now();
   var hidden = YggMap.hidden; // the half hidden to its edge: "", "map" or "stages"; it stays when another run is picked
@@ -83,10 +86,10 @@
   }
 
   // ring is the serpent ring of the run list: a mark of { color, closed }.
-  function ring(mark) {
+  function ring(mark, turn) {
     var NS = 'http://www.w3.org/2000/svg';
     var svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('class', 'ring ' + mark.color);
+    svg.setAttribute('class', 'ring ' + mark.color + (turn ? ' turn' : ''));
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
     var c = document.createElementNS(NS, 'circle');
@@ -193,7 +196,8 @@
     span.title = row.stateWords;
     span.setAttribute('role', 'img');
     span.setAttribute('aria-label', row.stateWords);
-    span.append(ring(YggRun.mark(row.state)));
+    // An open row gives its ring to the rows under it: the ring is gone, and the state stays in the tooltip and the name.
+    if (YggRun.ringShown(row, folds)) span.append(ring(YggRun.mark(row.state), turning.indexOf(row.key) >= 0));
     cell.append(span);
     return cell;
   }
@@ -251,6 +255,8 @@
 
   // ---- The map: the overview, and the full map
 
+  function turnsOnMap(id) { return turning.indexOf('map:' + id) >= 0; }
+
   // The overview draws every loop closed but the one at work; the full map starts so, and the person opens and closes.
   // stageList: the stages of the view, which fold like loops; worked out once for each view that comes.
   function stageList() {
@@ -285,7 +291,7 @@
         layoutNow = next;
         drawnWith = next;
         frame.setAttribute('data-arrangement', next);
-        frame.replaceChildren(YggMapView.svg(plans[next], doc, { words: false, pick: null, toggle: null }));
+        frame.replaceChildren(YggMapView.svg(plans[next], doc, { words: false, pick: null, toggle: null, turn: turnsOnMap }));
       };
       arrange();
       wrap.arrange = arrange;
@@ -373,7 +379,7 @@
       level);
     pressed();
 
-    sheet.append(YggMapView.svg(p, doc, { words: true, pick: function (id) { onBox = id; draw(); }, toggle: function (id) { shut = YggMap.toggle(shut, id); draw(); } }));
+    sheet.append(YggMapView.svg(p, doc, { words: true, turn: turnsOnMap, pick: function (id) { onBox = id; draw(); }, toggle: function (id) { shut = YggMap.toggle(shut, id); draw(); } }));
     canvas.append(sheet);
     // A press on the map's ground and a drag moves it; a press on a box picks the box and leaves the view alone.
     var from = null;
@@ -458,7 +464,7 @@
 
   async function load() {
     var id = picked, n = ++asked;
-    if (id === '') { draw(); return; }
+    if (id === '') { draw(); return false; }
     var run, pack = null;
     try {
       var both = await Promise.all([
@@ -468,30 +474,37 @@
       run = both[0];
       pack = both[1];
     } catch (e) {
-      if (n !== asked) return;
+      if (n !== asked) return false;
       problem = 'The run could not be read. ' + e.message;
       draw();
-      return;
+      return false;
     }
-    if (n !== asked) return;
+    if (n !== asked) return false;
     if (run.status !== 200 || !run.json) {
       problem = 'The run could not be read. ' + (run.json && run.json.error ? run.json.error : 'The server answered ' + run.status + '.');
       doc = null;
       draw();
-      return;
+      return false;
     }
     problem = '';
     doc = run.json;
     // The stages come from the graph the run pinned; when it does not come, the table has no stages.
     view = pack && pack.status === 200 && pack.json ? pack.json : null;
     if (!doc.waiting) answered = false;
+    // Each row and each loop on the map has a stamp of what it holds: a ring turns once when its stamp is new while it runs. The
+    // panel is drawn again whole, so a ring made now turns once and a later draw (a fold, a zoom) does not turn it again.
+    var now = Object.assign(YggRun.stamps(YggRun.rows(doc, view, Date.now()).rows), YggMap.loopStamps(view, doc));
+    turning = YggMotion.on() ? YggRun.changed(prevStamps, now) : [];
+    prevStamps = now;
     draw();
+    turning = [];
+    return true;
   }
 
   window.YggDetail = {
     ring: ring,
     open: function (id) {
-      if (id !== picked) { picked = id; doc = null; view = null; problem = ''; folds = {}; answered = false; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
+      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; folds = {}; answered = false; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
       draw();
       return load();
     },

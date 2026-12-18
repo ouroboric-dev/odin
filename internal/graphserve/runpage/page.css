@@ -84,6 +84,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .item.later { color: var(--color-muted); border-color: var(--color-border); }
 .label { font: var(--weight-ui) 12px/1.4 var(--font-ui); color: var(--color-muted); }
 .modes { display: flex; gap: var(--space-1); }
+/* The Motion switch: a 32 x 16 track with a knob, then its word. */
+.switch { display: flex; align-items: center; gap: var(--space-1); height: var(--target); font: var(--weight-ui) var(--text-small) var(--font-ui); cursor: pointer; }
+.switch input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.switch .track { position: relative; width: 32px; height: 16px; border: 1px solid var(--color-muted); border-radius: 8px; flex: none; }
+.switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-muted); transition: transform var(--motion-duration) var(--motion-easing); }
+.switch input:checked + .track { background: var(--color-text); border-color: var(--color-text); }
+.switch input:checked + .track::after { background: var(--color-bg); transform: translateX(16px); }
+.switch input:focus-visible + .track { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+.switch input:disabled ~ * { color: var(--color-muted); }
+.switch:has(input:disabled) { cursor: default; }
+.settings .note { padding: 0; max-width: 24ch; }
 
 /* The work: the list at the left at 320 px, the panel the rest of the width, whatever it is. */
 .work { display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 0; }
@@ -138,6 +149,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ring.text { color: var(--color-text); }
 .ring.muted { color: var(--color-muted); }
 .ring.ok { color: var(--color-ok); }
+/* A run writes a new line: its ring makes one turn of 700 ms and stops. Nothing else on the page moves on its own. */
+.ring.turn { animation: turn 700ms var(--motion-easing) 1; }
+@keyframes turn { to { transform: rotate(360deg); } }
+/* A loop's serpent on the map: the same ring, drawn in the svg, turning on its own centre. */
+.mapring { fill: none; stroke: currentColor; stroke-width: 5; transform-box: fill-box; transform-origin: center; }
+.mapring.accent { color: var(--color-accent-text); }
+.mapring.crit { color: var(--color-crit); }
+.mapring.text { color: var(--color-text); }
+.mapring.muted { color: var(--color-muted); }
+.mapring.ok { color: var(--color-ok); }
+.mapring.turn { animation: turn 700ms var(--motion-easing) 1; }
 
 /* The panel of a run: the top, the decide box, a rule, the table. */
 .pad { padding: var(--space-4); }
@@ -261,6 +283,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .stages tr.row-sub td.name { font-weight: 400; }
 .stages .name[data-depth="1"] { padding-left: var(--space-4); }
 .stages .name[data-depth="2"] { padding-left: calc(var(--space-4) + var(--space-5)); }
+.stages .name[data-depth="3"] { padding-left: calc(var(--space-4) + 2 * var(--space-5)); }
+.stages .name[data-depth="4"] { padding-left: calc(var(--space-4) + 3 * var(--space-5)); }
 .lead { display: inline-flex; width: var(--target); justify-content: center; vertical-align: middle; }
 .stages .name[data-depth="0"] .lead:empty, .stages .name .lead:empty { width: var(--target); }
 .tg { display: inline-flex; align-items: center; justify-content: center; width: var(--target); height: var(--target); border-radius: var(--radius-button); }
@@ -300,6 +324,9 @@ dialog.modal::backdrop { background: var(--color-surface); }
 .file { max-height: 60vh; overflow: auto; padding: var(--space-2); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); font: var(--weight-mono) 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .modal-actions { display: flex; justify-content: flex-end; gap: var(--space-1); margin-top: var(--space-3); }
 
+/* Motion off, chosen in the settings or asked for by the system (motion.js sets data-motion): nothing moves. */
+html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .head .icon { transition: none; }
+  *, *::before, *::after { animation: none; }
 }

@@ -4,7 +4,8 @@
 //
 //   YggMapView.plan(view, closed)              ->  the layout of a view with the loops of closed drawn closed, or null
 //   YggMapView.stages(view)                    ->  the stages the layout works out, which fold like loops
-//   YggMapView.svg(plan, doc, opts)            ->  an <svg>; opts: { words: boolean, pick: function(id) | null, toggle: function(id) | null }
+//   YggMapView.svg(plan, doc, opts)            ->  an <svg>; opts: { words: boolean, pick: function(id) | null, toggle: function(id) | null,
+//                                                  turn: function(id) | null }; turn says whether a loop's serpent ring turns now
 //   YggMapView.size(plan), .origin             ->  the svg's size in pixels, and where the map's 0, 0 is in it
 //
 // The svg's groups: <g class="arrows"> then <g class="boxes">; a box is <g class="box state-X" data-id>, the gate's
@@ -78,6 +79,19 @@ var YggMapView = (function () {
     return g;
   }
 
+  // ring is a loop's serpent, 14 px, in the colour of its state and closed when the loop is done (The Serpent Rule). It stands in
+  // the 16 px padding under what an open loop holds, and at the top right of a closed one. It turns once when turns is true.
+  function ring(x, y, state, turns) {
+    var mark = YggRun.mark(state);
+    var outer = el('g', { transform: 'translate(' + x + ' ' + y + ') scale(' + (14 / 24).toFixed(4) + ')', 'aria-hidden': 'true' });
+    var inner = el('g', { 'class': 'mapring ' + mark.color + (turns ? ' turn' : '') });
+    var c = el('circle', { cx: 12, cy: 12, r: 8 });
+    if (!mark.closed) c.setAttribute('stroke-dasharray', '41.9 8.4');
+    inner.append(c);
+    outer.append(inner);
+    return outer;
+  }
+
   function drawBox(box, holders, doc, gate, opts, tiers, byStage) {
     var info = byStage.get(box.id); // a closed stage's box has the stage's name and state
     var state = info ? YggMap.stageState(doc, info.nodes) : YggMap.stateOf(doc, box.id);
@@ -99,9 +113,11 @@ var YggMapView = (function () {
       g.append(el('rect', { 'class': 'shape', x: box.x, y: box.y, width: box.w - 6, height: box.h - 6, rx: 6 }));
       g.append(words('name', info ? info.name : box.id, box.x + 12, box.y + 22, inside - 24, 13, 9));
       g.append(words('words', box.kind + ' · ' + YggMap.words(state), box.x + 12, box.y + 42, inside - 6, 11, 8));
+      if (box.kind === 'loop' && !info) g.append(ring(box.x + box.w - 6 - 12 - 14, box.y + 8, state, !!(opts.turn && opts.turn(box.id))));
     } else if (frame) {
       g.append(el('rect', { 'class': 'shape', x: box.x, y: box.y, width: box.w, height: box.h, rx: 6 }));
       g.append(words('name', label(box), box.x + 12, box.y + 18, box.w - 48, 13, 9));
+      if (box.kind === 'loop') g.append(ring(box.x + 12, box.y + box.h - 15, state, !!(opts.turn && opts.turn(box.id))));
     } else {
       g.append(el('rect', { 'class': 'shape', x: box.x, y: box.y, width: box.w, height: box.h, rx: 4 }));
       g.append(words('name', label(box), box.x + 12, box.y + 20, inside, 13, 9));

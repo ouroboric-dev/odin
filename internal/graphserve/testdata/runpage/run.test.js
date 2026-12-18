@@ -134,7 +134,41 @@ deep(out.rows.filter((x) => x.parent === "tasks").map((x) => [x.label, x.stateWo
   ["T3 · docs", "to do", "-", "-", "-", true, 1],
   ["T4 · cli", "blocked", "-", "-", "1", true, 1],
 ]);
-deep(out.rows.filter((x) => x.parent === "task:T1").map((x) => [x.label, x.depth, x.fold]), [["implement · loop", 2, false], ["feature-gate", 2, false]]);
+// A loop's row folds, and its reviewers are the breakdown under it (they are not steps of the task).
+deep(out.rows.filter((x) => x.parent === "task:T1").map((x) => [x.label, x.depth, x.fold]), [["implement · loop", 2, true], ["feature-gate", 2, false]]);
+// Its parts are the implementer, the checks and then the reviewers, as the map's three inner boxes are. The run has no node, no
+// time and no cost for the first two (only the loop's own), so they have a dash for time, and their state is worked out.
+deep(out.rows.filter((x) => x.parent === "task:T1/implement").map((x) => [x.key, x.label, x.depth, x.fold, x.stateWords, x.time, x.rounds]),
+  [["task:T1/implement/implementer", "implementer", 3, false, "done", "-", "2"],
+   ["task:T1/implement/checks", "checks", 3, false, "done", "-", "2"],
+   ["task:T1/implement/spec-compliance", "spec-compliance", 3, false, "done", "5m", "1"]]);
+// A loop with no reviewer in the run (T4 has none) still has its implementer and its checks.
+deep(out.rows.filter((x) => x.parent === "task:T4").map((x) => [x.label, x.fold]), [["implement · loop", true], ["feature-gate", false]]);
+deep(out.rows.filter((x) => x.parent === "task:T4/implement").map((x) => [x.label, x.stateWords]), [["implementer", "failed"], ["checks", "to do"]]);
+// What the loop's phase says. implement: the implementer's session has not finished; ladder: it has, and the checks and reviewers judge.
+{
+  const loop = (state, phase, extra) => n("implement", state, 1, { loop: Object.assign({ attempt: 1, limit: 3, phase: phase, open: 0, passed: false }, extra) });
+  const parts = (l, revs) => plain(R.loopParts(l, revs.map((s) => n("r", s, 1))));
+  deep(parts(n("implement", "todo", 0), []), { implementer: "todo", checks: "todo" });
+  deep(parts(loop("running", "implement"), ["todo"]), { implementer: "running", checks: "todo" });
+  deep(parts(loop("running", "ladder"), ["todo", "todo"]), { implementer: "done", checks: "running" });
+  deep(parts(loop("running", "ladder"), ["running", "todo"]), { implementer: "done", checks: "done" });   // a reviewer has begun
+  deep(parts(loop("running", "ladder"), []), { implementer: "done", checks: "running" });                  // no reviewer rows at all
+  deep(parts(loop("done", "ladder", { passed: true }), ["done"]), { implementer: "done", checks: "done" });
+  deep(parts(loop("failed", "implement"), []), { implementer: "failed", checks: "todo" });                 // it stopped where it was
+  deep(parts(loop("failed", "ladder"), ["todo"]), { implementer: "done", checks: "failed" });
+  deep(parts(loop("failed", "ladder"), ["failed"]), { implementer: "done", checks: "done" });
+  deep(parts(loop("interrupted", "implement"), []), { implementer: "interrupted", checks: "todo" });
+  deep(parts(n("implement", "failed", 0), []), { implementer: "failed", checks: "todo" });                  // no loop figures: the phase is unknown
+  deep(parts(n("implement", "skipped", 0), []), { implementer: "skipped", checks: "skipped" });
+}
+// Folded away, the reviewers are out of the table; opened, they are in, under their loop.
+{
+  const shut = R.visible(out.rows, { "task:T1": true, "task:T1/implement": false }).map((x) => x.key);
+  assert.ok(shut.includes("task:T1/implement") && !shut.includes("task:T1/implement/spec-compliance"));
+  const open = R.visible(out.rows, { "task:T1": true, "task:T1/implement": true }).map((x) => x.key);
+  deep(open.slice(open.indexOf("task:T1/implement") + 1, open.indexOf("task:T1/implement") + 4), ["task:T1/implement/implementer", "task:T1/implement/checks", "task:T1/implement/spec-compliance"]);
+}
 assert.strictEqual(plain(out.rows.find((x) => x.parent === "task:T1" && x.label === "implement · loop")).rounds, "2", "a loop's rounds are its attempt");
 // Cost is a dash in every row.
 assert.ok(out.rows.every((x) => x.cost === "-"), "no row but the total has a cost");
@@ -207,4 +241,58 @@ deep(R.mark("paused"), { color: "muted", closed: false });
 deep(R.mark("todo"), { color: "muted", closed: false });
 deep(R.mark("skipped"), { color: "muted", closed: true });
 deep(R.mark("odd"), { color: "muted", closed: false });
+
+// ---- The serpent of a row. A row that is open gives its ring to the rows under it; a row that is shut keeps it, and its
+// ring turns when anything under it changes. The loop's reviewers run side by side, so each has a ring of its own.
+{
+  const rv = (id, state, last) => n(id, state, 1, { last });
+  const taskOf = (a, b, c, loopState) => ({ run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [
+    n("implement", loopState || "running", 1, { last: "2026-12-18T10:00:00Z", loop: { attempt: 1, limit: 3, phase: "ladder", open: 0, passed: false } }),
+    rv("implement-spec-compliance", a[0], a[1]), rv("implement-simplicity", b[0], b[1]), rv("implement-quality", c[0], c[1]), n("feature-gate", "todo", 0)], 1)] });
+  const loopView = { nodes: [node("tasks", "foreach", { body: [node("implement", "loop", { reviewers: [node("spec-compliance", "reviewer"), node("simplicity", "reviewer"), node("quality", "reviewer")] }), node("feature-gate", "gate")] })] };
+  const A = taskOf(["running", "t1"], ["running", "t1"], ["running", "t1"]);
+  const rowsA = R.rows(A, loopView, NOW).rows;
+  deep(rowsA.filter((x) => x.parent === "task:T1/implement").map((x) => x.label), ["implementer", "checks", "spec-compliance", "simplicity", "quality"]);
+  assert.ok(rowsA.every((x) => typeof x.stamp === "string"), "every row has a stamp");
+  const before = R.stamps(rowsA);
+  // The first read has nothing to compare: nothing turns.
+  deep(R.changed(null, before), []);
+  deep(R.changed(before, before), []);
+  // One reviewer writes: its own ring turns, and the loop's, and the task's, and the foreach's (they hold it); no other reviewer's.
+  const B = taskOf(["running", "t2"], ["running", "t1"], ["running", "t1"]);
+  deep(R.changed(before, R.stamps(R.rows(B, loopView, NOW).rows)).sort(),
+    ["task:T1", "task:T1/implement", "task:T1/implement/spec-compliance", "tasks"]);
+  // Two reviewers write: both turn, and the third does not (they are not tied to one another).
+  const C = taskOf(["running", "t2"], ["running", "t3"], ["running", "t1"]);
+  deep(R.changed(before, R.stamps(R.rows(C, loopView, NOW).rows)).filter((k) => k.includes("/implement/")).sort(),
+    ["task:T1/implement/simplicity", "task:T1/implement/spec-compliance"]);
+  // A reviewer that changes state while the others run turns the shut loop's ring, though no line of the loop's own came.
+  const D = taskOf(["done", "t1"], ["running", "t1"], ["running", "t1"]);
+  assert.ok(R.changed(before, R.stamps(R.rows(D, loopView, NOW).rows)).includes("task:T1/implement"));
+  // A reviewer that ends does not turn its own ring: only a row that is running turns.
+  assert.ok(!R.changed(before, R.stamps(R.rows(D, loopView, NOW).rows)).includes("task:T1/implement/spec-compliance"));
+  // A row that is waiting, failed, paused or done stays still though it wrote.
+  const E = taskOf(["failed", "t2"], ["running", "t1"], ["running", "t1"], "failed");
+  assert.ok(!R.changed(before, R.stamps(R.rows(E, loopView, NOW).rows)).includes("task:T1/implement"));
+  // While the implementer works, its ring turns with the loop's own line; the checks and reviewers wait and stay still.
+  const impl = (last) => ({ run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [
+    n("implement", "running", 1, { last, loop: { attempt: 1, limit: 3, phase: "implement", open: 0, passed: false } }),
+    rv("implement-spec-compliance", "todo", ""), rv("implement-simplicity", "todo", ""), rv("implement-quality", "todo", ""), n("feature-gate", "todo", 0)], 1)] });
+  const i1 = R.stamps(R.rows(impl("t1"), loopView, NOW).rows), i2 = R.stamps(R.rows(impl("t2"), loopView, NOW).rows);
+  deep(R.changed(i1, i2).filter((k) => k.includes("/implement")).sort(), ["task:T1/implement", "task:T1/implement/implementer"]);
+  // A row that is new (a task met after the first read) does not turn.
+  deep(R.changed({}, before), []);
+
+  // The ring is shown on a row that is shut, or has nothing to fold; an open row gives it to the rows under it.
+  const loopRow = rowsA.find((x) => x.key === "task:T1/implement"), leaf = rowsA.find((x) => x.key === "task:T1/implement/simplicity");
+  assert.strictEqual(R.ringShown(loopRow, { "task:T1/implement": false }), true);
+  assert.strictEqual(R.ringShown(loopRow, { "task:T1/implement": true }), false);
+  assert.strictEqual(R.ringShown(loopRow, {}), false, "a loop that is running starts open, so it has no ring of its own");
+  assert.strictEqual(R.ringShown(leaf, {}), true);
+  assert.strictEqual(R.ringShown(leaf, { "task:T1/implement": true }), true);
+  // Every foldable row follows the rule, a stage's too.
+  const stage = R.rows(runDoc, view, NOW).rows.find((x) => x.key === "ui-gate#stage");
+  assert.strictEqual(R.ringShown(stage, { "ui-gate#stage": true }), false);
+  assert.strictEqual(R.ringShown(stage, { "ui-gate#stage": false }), true);
+}
 console.log("ok");
