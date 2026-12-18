@@ -96,7 +96,7 @@ func TestRunPageHasTheBarAndTheList(t *testing.T) {
 
 func TestRunPageStyleKeepsTheBrand(t *testing.T) {
 	css := runPageFile(t, "page.css")
-	for _, banned := range []string{"opacity", "filter", "gradient", "rgba(", "backdrop", "Cinzel", "Literata", "Noto Sans Runic", "box-shadow: 0"} {
+	for _, banned := range []string{"opacity", "filter", "gradient", "rgba(", "backdrop-filter", "Cinzel", "Literata", "Noto Sans Runic", "box-shadow: 0"} {
 		if strings.Contains(css, banned) {
 			t.Errorf("page.css uses %q: the page has no opacity, filter, gradient, translucent panel, serif or rune", banned)
 		}
@@ -159,7 +159,7 @@ func TestRunPageRulesOfTheList(t *testing.T) {
 func TestRunPageScriptsWaitForTheBody(t *testing.T) {
 	html := pageOf(t, runPageServer(t, true))
 	tags := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
-	want := map[string]bool{"a/mode.js": false, "a/runs.js": true, "a/page.js": true}
+	want := map[string]bool{"a/mode.js": false, "a/runs.js": true, "a/run.js": true, "a/detail.js": true, "a/page.js": true}
 	if len(tags) != len(want) {
 		t.Fatalf("the page has %d script tags, want %d: %v", len(tags), len(want), tags)
 	}

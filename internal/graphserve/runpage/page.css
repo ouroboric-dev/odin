@@ -90,7 +90,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .list { background: var(--color-surface); border-right: 1px solid var(--color-border); overflow-y: auto; }
 .note { padding: var(--space-3); font: var(--weight-ui) 12px/1.4 var(--font-ui); color: var(--color-muted); }
 .note[hidden] { display: none; }
-#detail { min-width: 0; min-height: 0; }
+#detail { min-width: 0; min-height: 0; overflow-y: auto; }
 
 /* A group of runs: its head folds it. */
 .head {
@@ -136,6 +136,99 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ring.text { color: var(--color-text); }
 .ring.muted { color: var(--color-muted); }
 .ring.ok { color: var(--color-ok); }
+
+/* The panel of a run: the top, the decide box, a rule, the table. */
+.pad { padding: var(--space-4); }
+.help { font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4) var(--space-1); }
+.word { font: var(--weight-ui-strong) var(--text-h3)/var(--leading-heading) var(--font-ui); }
+.word.need { color: var(--color-accent-text); }
+.word.failed, .word.interrupted, .word.unknown { color: var(--color-crit); }
+.word.done { color: var(--color-ok); }
+.line { font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); overflow-wrap: anywhere; }
+
+/* The decide box: only when the run waits at a gate. The one orange of the panel. */
+.decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-1) var(--space-4) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-accent);
+  border-radius: var(--radius-md);
+}
+.ask { flex: 1 1 auto; min-width: 0; font: var(--weight-ui) var(--text-small) var(--font-ui); overflow-wrap: anywhere; }
+.actions { display: flex; align-items: center; gap: var(--space-1); }
+.answer { flex: 1 1 100%; font: var(--weight-body) var(--text-small)/var(--leading-body) var(--font-body); }
+.answer[hidden], .cmd[hidden] { display: none; }
+.cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--target);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-button);
+  font: var(--weight-ui) var(--text-small) var(--font-ui);
+}
+.cmd:hover { border-color: var(--color-text); }
+.cmd.go { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
+.cmd.invert { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
+.cmd.go:focus-visible { outline-color: var(--focus-color-on-accent); }
+
+.rule { border: 0; border-top: 1px solid var(--color-border); }
+
+/* Stages and tasks. Numbers are tabular and right-aligned; a dash is a figure the engine has not given. */
+.stages { padding: var(--space-3) var(--space-4) var(--space-4); }
+.stages-head { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); }
+.stages-head h2 { flex: 1 1 auto; font: var(--weight-ui-strong) var(--text-small) var(--font-ui); }
+.stages table { width: 100%; border-collapse: collapse; font: var(--weight-mono) 13px/1.4 var(--font-mono); }
+.stages th { padding: 0 var(--space-1) var(--space-1) 0; text-align: left; font-weight: 400; font-size: 12px; color: var(--color-muted); white-space: nowrap; }
+.stages td, .stages tfoot th { vertical-align: middle; padding: 4px var(--space-1) 4px 0; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.stages .n { text-align: right; font-variant-numeric: tabular-nums; padding-left: var(--space-2); padding-right: 0; }
+.stages .name { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.stages tr.row-sub td.name { font-weight: 400; }
+.stages .name[data-depth="1"] { padding-left: var(--space-4); }
+.stages .name[data-depth="2"] { padding-left: calc(var(--space-4) + var(--space-5)); }
+.lead { display: inline-flex; width: var(--target); justify-content: center; vertical-align: middle; }
+.stages .name[data-depth="0"] .lead:empty, .stages .name .lead:empty { width: var(--target); }
+.tg { display: inline-flex; align-items: center; justify-content: center; width: var(--target); height: var(--target); border-radius: var(--radius-button); }
+.tg:hover { background: var(--color-surface); }
+.stages .tg .icon { width: 16px; height: 16px; }
+.st { display: inline-flex; align-items: center; gap: var(--space-1); }
+.st .icon { width: 16px; height: 16px; }
+.st.waiting { color: var(--color-accent-text); }
+.st.failed, .st.blocked, .st.interrupted { color: var(--color-crit); }
+.st.todo, .st.skipped { color: var(--color-muted); }
+.stages tfoot th, .stages tfoot td { border-bottom: 0; font-weight: 800; }
+
+/* The pop-ups: a reason for a rejection, the gate's file. Flat, with a rule. */
+dialog.modal {
+  margin: auto; /* the reset above takes the dialog's own */
+  width: min(480px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-3);
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-text);
+  border-radius: var(--radius-md);
+}
+dialog.modal.wide { width: min(880px, calc(100vw - 2 * var(--space-4))); }
+dialog.modal::backdrop { background: var(--color-surface); }
+.modal-title { margin-bottom: var(--space-1); font: var(--weight-ui-strong) var(--text-small) var(--font-ui); overflow-wrap: anywhere; }
+.modal .help { margin-bottom: var(--space-1); }
+.reason {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-md);
+  font: var(--weight-mono) var(--text-small)/var(--leading-body) var(--font-mono);
+  resize: vertical;
+}
+.file { max-height: 60vh; overflow: auto; padding: var(--space-2); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); font: var(--weight-mono) 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--space-1); margin-top: var(--space-3); }
 
 @media (prefers-reduced-motion: reduce) {
   .head .icon { transition: none; }

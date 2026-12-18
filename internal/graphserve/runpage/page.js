@@ -1,12 +1,12 @@
-// The new run view: the bar and the run list. It reads api/runs and nothing else, writes nothing but text and the
-// choice of a mode, and draws what YggRuns (runs.js) says.
+// The new run view: the bar, the run list, and the picking of a run. It reads api/runs, writes nothing but text and the
+// choice of a mode, and draws what YggRuns (runs.js) says; the panel of the run picked is detail.js's.
 //
 //   #menu-button, #menu         the menu: Runs, and Packs, which is for later
 //   #counts                     the bar's counts: "2 need you · 1 failed"
 //   #settings-button, #settings the settings: the mode, light, dark or system
 //   #run-groups                 the five groups of runs; each head folds its group, Done starts folded
 //   #runs-note                  why the list is not there, when it is not
-//   #detail                     the panel of the run picked: empty in this slice
+//   #detail                     the panel of the run picked: detail.js draws it (the top, the decide box, the table)
 (function () {
   'use strict';
   var NO_STORE = { cache: 'no-store' };
@@ -115,6 +115,7 @@
     picked = id;
     if (location.hash !== '#run=' + id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
     if (last) show(last);
+    YggDetail.open(id);
   }
 
   async function list() {
@@ -142,6 +143,7 @@
 
   async function tick() {
     try { await list(); } catch (e) { note('The runs could not be listed. ' + e); }
+    try { await YggDetail.refresh(); } catch (e) { /* the panel says why it could not be read */ }
     setTimeout(tick, RUNS_PACE);
   }
 
@@ -158,6 +160,7 @@
     });
     var named = /^#run=(.+)$/.exec(location.hash);
     if (named) { try { picked = decodeURIComponent(named[1]); } catch (e) { picked = named[1]; } }
+    if (picked) YggDetail.open(picked);
     tick();
   }
   start();
