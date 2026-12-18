@@ -1,0 +1,312 @@
+package graphserve
+
+import (
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The second slice of the new run view: for the run picked, the top (the state word and the run's line), the decide
+// box when the run waits at a gate, and the table of stages and tasks. Its rules are in runpage/run.js (cases in
+// testdata/runpage/run.test.js); runpage/detail.js draws them.
+
+func TestRunPageRulesOfTheRun(t *testing.T) {
+	node := nodeOrSkip(t)
+	out, err := exec.Command(node, "testdata/runpage/run.test.js", "runpage/run.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// The rules hold to what the server really gives for a run of each fixture that has a graph: api/run and api/view?run=.
+func TestRunPageRulesHoldToRealRuns(t *testing.T) {
+	node := nodeOrSkip(t)
+	for _, name := range []string{"Gate", "Tasks", "Done", "Loop", "Fanout"} {
+		t.Run(name, func(t *testing.T) {
+			f := fixture(t, name)
+			project := t.TempDir()
+			id := filepath.Base(copyRun(t, f, project, runID(1), nil))
+			s := runsServer(t, project)
+			dir := t.TempDir()
+			var paths []string
+			for _, route := range []string{"api/run?id=", "api/view?run="} {
+				w := ask(s, http.MethodGet, base(s)+route+url.QueryEscape(id), nil)
+				if w.Code != http.StatusOK {
+					t.Skipf("%s%s = %d: %s", route, id, w.Code, w.Body)
+				}
+				p := filepath.Join(dir, strings.NewReplacer("/", "-", "?", "-", "=", "").Replace(route)+".json")
+				if err := os.WriteFile(p, w.Body.Bytes(), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				paths = append(paths, p)
+			}
+			args := append([]string{"testdata/runpage/run-real.test.js", "runpage/run.js"}, paths...)
+			if out, err := exec.Command(node, args...).CombinedOutput(); err != nil {
+				t.Fatalf("node: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// The page sends nothing: no write route exists, so no script of the page makes a request but a plain GET of the
+// routes that read.
+func TestRunPageSendsNothing(t *testing.T) {
+	for _, name := range []string{"page.js", "detail.js", "run.js", "runs.js", "map.js", "mapview.js"} {
+		src := runPageFile(t, name)
+		for _, banned := range []string{"POST", "PUT", "DELETE", "PATCH", "method:", "sendBeacon", "XMLHttpRequest", "WebSocket", "FormData", "body:"} {
+			if strings.Contains(src, banned) {
+				t.Errorf("%s holds %q: the page cannot write yet", name, banned)
+			}
+		}
+		for _, m := range regexp.MustCompile(`fetch\(([^)]*)\)`).FindAllStringSubmatch(src, -1) {
+			if !strings.Contains(m[1], "api/") {
+				t.Errorf("%s fetches %s, which is no route of the server's reading", name, m[1])
+			}
+		}
+	}
+}
+
+// detail.js draws the panel's words.
+func TestRunPageDetailHasItsParts(t *testing.T) {
+	src := runPageFile(t, "detail.js") + runPageFile(t, "run.js")
+	for _, want := range []string{
+		"Approve", "Reject", "Expand all", "Collapse all", "Stages and tasks", "Total",
+		"State", "Time", "Cost", "Rounds", // the columns
+		"Read the gate",        // the file button's name
+		"run?id=", "view?run=", // the two routes it reads, as api/<route><id>
+		"file-text", // the icon of the gate's file
+		"showModal", // the reject pop-up and the gate's file are dialogs
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("detail.js and run.js lack %q", want)
+		}
+	}
+}
+
+// The page's rules for the panel: the table has a rule above it, the numbers are tabular, nothing but a dash is in the
+// cost column, and the page keeps to the brand.
+func TestRunPageDetailStyle(t *testing.T) {
+	css := runPageFile(t, "page.css")
+	for _, want := range []string{".decide", ".stages", "tabular-nums", "dialog"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("page.css lacks %q", want)
+		}
+	}
+}
+
+// ---- The third slice: the map overview, the full map, and the halves that hide to their edge.
+
+func TestRunPageRulesOfTheMap(t *testing.T) {
+	node := nodeOrSkip(t)
+	out, err := exec.Command(node, "testdata/runpage/map.test.js", "runpage/map.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// The map's rules hold to a real run and its view, laid out by the layout file the old page uses.
+func TestRunPageMapHoldsToRealRuns(t *testing.T) {
+	node := nodeOrSkip(t)
+	layout := filepath.Join(t.TempDir(), "layout.js")
+	if err := os.WriteFile(layout, []byte(runPageFile(t, "layout.js")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Gate", "Tasks", "Done", "Loop", "Fanout"} {
+		t.Run(name, func(t *testing.T) {
+			f := fixture(t, name)
+			project := t.TempDir()
+			id := filepath.Base(copyRun(t, f, project, runID(1), nil))
+			s := runsServer(t, project)
+			dir := t.TempDir()
+			paths := []string{layout, "runpage/map.js"}
+			for _, route := range []string{"api/run?id=", "api/view?run="} {
+				w := ask(s, http.MethodGet, base(s)+route+url.QueryEscape(id), nil)
+				if w.Code != http.StatusOK {
+					t.Skipf("%s%s = %d: %s", route, id, w.Code, w.Body)
+				}
+				p := filepath.Join(dir, strings.NewReplacer("/", "-", "?", "-", "=", "").Replace(route)+".json")
+				if err := os.WriteFile(p, w.Body.Bytes(), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				paths = append(paths, p)
+			}
+			args := append([]string{"testdata/runpage/map-real.test.js"}, paths...)
+			if out, err := exec.Command(node, args...).CombinedOutput(); err != nil {
+				t.Fatalf("node: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// One layout file serves both pages: the new page reads the old page's layout.js, it keeps no copy, and the old page's
+// other files stay the old page's.
+func TestRunPageSharesTheLayoutFile(t *testing.T) {
+	if _, err := fs.Stat(pageFS, "runpage/layout.js"); err == nil {
+		t.Error("runpage/ holds a copy of layout.js: the new page must use page/layout.js")
+	}
+	old, err := fs.ReadFile(Assets(), "layout.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runPageFile(t, "layout.js"); got != string(old) {
+		t.Error("the new page's layout.js is not the old page's")
+	}
+	s := runPageServer(t, true)
+	if w := get(t, s, "/g/"+s.key+"/a/layout.js"); w.Body.String() != string(old) {
+		t.Error("a/layout.js on the new page is not page/layout.js")
+	}
+	if w := ask(s, "GET", "/g/"+s.key+"/a/pick.js", nil); w.Code != 404 {
+		t.Errorf("a/pick.js on the new page = %d, want 404", w.Code)
+	}
+	html := pageOf(t, s)
+	iLayout, iMap, iDetail := strings.Index(html, "a/layout.js"), strings.Index(html, "a/map.js"), strings.Index(html, "a/detail.js")
+	if iLayout < 0 || iMap < 0 || iDetail < 0 || !(iLayout < iDetail && iMap < iDetail) {
+		t.Errorf("page.html loads layout.js and map.js before detail.js, which uses them: %d %d %d", iLayout, iMap, iDetail)
+	}
+}
+
+// detail.js draws the map's words and the edge buttons.
+func TestRunPageMapHasItsParts(t *testing.T) {
+	src := runPageFile(t, "detail.js") + runPageFile(t, "map.js") + runPageFile(t, "mapview.js")
+	for _, want := range []string{
+		"Map overview", "Open the full map", // the overview and its icon-only button
+		"Back", "Zoom out", "Zoom in", "Fit", "Go to the gate", // the full map's bar
+		"YggLayout.layout", "YggMap.stateOf", // laid out by the shared file, coloured by the run
+		"Hide the map", "Hide stages and tasks", "Show the map", "Show stages and tasks", // the edges
+		"data-hidden",                // the state of the halves, which the stylesheet reads
+		"Collapse all", "Expand all", // the full map's loops, all at once, on one button
+		"YggMap.stack",                                                                        // the overview stands the closed boxes in rows above and under the open part
+		"YggMap.stackWide", "YggMap.choose", "ResizeObserver", "'resize'", "data-arrangement", // the overview has two arrangements and picks by the frame
+		"YggMap.atGate", // Go to the gate is at 100%
+		"YggMap.reveal", // Go to the gate opens what hides the gate
+		"function shutTo(list) { shut = list; fitted = true", // Collapse all and Expand all fit the map again
+		"YggMap.allShut", "aria-pressed", // which of the two it shows; and Fit is a toggle
+		"Collapse ", "Expand ", // and each on its own: "Collapse tasks"
+		"wheel", "shiftKey", // the wheel zooms, with shift it moves across
+		"YggMap.overviewClosed", // the overview keeps only the loop at work open
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("detail.js and map.js lack %q", want)
+		}
+	}
+}
+
+func TestRunPageMapStyle(t *testing.T) {
+	css := runPageFile(t, "page.css")
+	// Orange is the gate's alone: a frame whose node waits is not filled with it.
+	if !regexp.MustCompile(`\.mapsvg \.frame \.shape \{[^}]*fill: none`).MatchString(css) {
+		t.Error("a frame of the map must have no fill")
+	}
+	if i, j := strings.Index(css, ".mapsvg .state-waiting .shape"), strings.Index(css, ".mapsvg .frame .shape"); i < 0 || j < i {
+		t.Error("the frame rule must come after the waiting rule, so a waiting frame is not filled")
+	}
+	if regexp.MustCompile(`\.state-waiting \.shape \{[^}]*fill`).MatchString(css) {
+		t.Error("a waiting box is not filled; only the gate is orange")
+	}
+	if !regexp.MustCompile(`\.canvas \{[^}]*user-select: none`).MatchString(css) {
+		t.Error("the full map's canvas must not select text when dragged")
+	}
+	for _, want := range []string{".toggle", ".closed", ".tier", ".halves", ".overview", ".fullmap", `[data-hidden="map"]`, `[data-hidden="stages"]`, ".edge", ".gate-box", "--color-accent"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("page.css lacks %q", want)
+		}
+	}
+}
+
+// The two halves' hide arrows face their edges: the map's is the first thing of its head, at the left, and the table's the
+// last, at the right.
+func TestRunPageHideArrowsFaceTheirEdges(t *testing.T) {
+	src := runPageFile(t, "detail.js")
+	i, j := strings.Index(src, "foldButton('left', 'Hide the map'"), strings.Index(src, "make('h2', '', 'Map overview')")
+	if i < 0 || j < 0 || i > j {
+		t.Errorf("the map's hide arrow comes before its title: %d %d", i, j)
+	}
+	k, l := strings.Index(src, "make('h2', '', 'Stages and tasks')"), strings.Index(src, "foldButton('right', 'Hide stages and tasks'")
+	if k < 0 || l < 0 || k > l {
+		t.Errorf("the table's hide arrow comes after its title: %d %d", k, l)
+	}
+	if strings.Contains(src, "tool('plus', 'Expand all'") || strings.Contains(src, "tool('minus', 'Collapse all'") {
+		t.Error("the table has one button for Expand all and Collapse all, as the map does")
+	}
+	if !strings.Contains(src, "YggRun.allShut") {
+		t.Error("the table's one button must follow YggRun.allShut")
+	}
+}
+
+// The state column uses the run list's serpent ring, with the words as a tooltip and as the accessible name; no clock,
+// no word beside it.
+func TestRunPageStateColumnIsTheSerpent(t *testing.T) {
+	src := runPageFile(t, "detail.js")
+	i := strings.Index(src, "function stateCell(")
+	if i < 0 {
+		t.Fatal("no stateCell")
+	}
+	cell := src[i : i+strings.Index(src[i:], "\n  }\n")]
+	for _, want := range []string{"YggRun.mark(", "ring(", ".title", "aria-label"} {
+		if !strings.Contains(cell, want) {
+			t.Errorf("stateCell lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"OF_STATE", "createTextNode"} {
+		if strings.Contains(cell, banned) {
+			t.Errorf("stateCell still writes the state as an icon or text: %q", banned)
+		}
+	}
+	// One ring for the list and the table.
+	if strings.Contains(runPageFile(t, "page.js"), "createElementNS") {
+		t.Error("page.js draws its own ring: it should use YggDetail.ring, as the table does")
+	}
+}
+
+// The hide arrow is sticky: the button that brings a half back stands where the one that hid it was, so a person who
+// hid it can show it again without moving the pointer. Both are made by one function and placed by one rule.
+func TestRunPageHideArrowIsSticky(t *testing.T) {
+	src := runPageFile(t, "detail.js")
+	if n := strings.Count(src, "foldButton("); n < 4 { // its definition, the map's arrow, the table's, and the edge's two
+		t.Errorf("foldButton( appears %d times: the two arrows and the two edge buttons must come from it", n)
+	}
+	css := runPageFile(t, "page.css")
+	for _, want := range []string{"--edge-gap", ".fold", "position: absolute", "calc(var(--target) + 2 * var(--edge-gap))"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("page.css lacks %q", want)
+		}
+	}
+	if strings.Count(css, "calc(var(--target) + 2 * var(--edge-gap))") < 2 {
+		t.Error("both hidden columns must be as wide as the arrow and its gaps")
+	}
+}
+
+// The overview is always fitted to the space it has: the lower part takes what is left of the panel's height, the map's
+// frame takes the height of its half, and the drawing is as large as fits both ways, larger or smaller than it is: no
+// cap on its size, and no script that fits it, so a resize of the window fits it again.
+func TestRunPageOverviewFitsItsSpace(t *testing.T) {
+	css := runPageFile(t, "page.css")
+	for name, re := range map[string]string{
+		"the lower part fills the panel":   `\.halves \{[^}]*flex: 1 1 auto`,
+		"the panel is a column":            `#detail \{[^}]*flex-direction: column`,
+		"the halves scroll on their own":   `\.pane \{[^}]*overflow-y: auto`,
+		"the overview fills its half":      `\.overview \{[^}]*flex-direction: column`,
+		"the frame takes what is left":     `\.miniature \{[^}]*flex: 1 1 auto`,
+		"the drawing fills the frame":      `\.miniature \.mapsvg \{[^}]*height: 100%`,
+		"the drawing fills the frame wide": `\.miniature \.mapsvg \{[^}]*width: 100%`,
+	} {
+		if !regexp.MustCompile(re).MatchString(css) {
+			t.Errorf("page.css: %s (%s)", name, re)
+		}
+	}
+	if regexp.MustCompile(`\.miniature \.mapsvg \{[^}]*max-(width|height)`).MatchString(css) {
+		t.Error("the overview's drawing has a cap on its size")
+	}
+	js := runPageFile(t, "detail.js")
+	for _, banned := range []string{"maxWidth", "maxHeight"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("detail.js caps the overview's drawing with %s", banned)
+		}
+	}
+}

@@ -19,11 +19,13 @@ import (
 func (c *command) graph(args []string) int {
 	var port int
 	var config, project, runID string
+	var newPage bool
 	fs := flag.NewFlagSet("ygg graph", flag.ContinueOnError)
 	fs.SetOutput(c.err)
 	fs.StringVar(&config, "config", "factory.yaml", "the factory config")
 	fs.IntVar(&port, "port", 0, "the port on 127.0.0.1 to serve the page on; 0 takes a free one")
 	fs.StringVar(&project, "project", ".", "the project whose runs the page lists")
+	fs.BoolVar(&newPage, "new-page", false, "serve the new run view in place of the old page (in progress)")
 	fs.StringVar(&runID, "run", "", "a run of the project for the page to open on")
 	// As c.parse does: flags may come before, between or after the argument, which is at most one.
 	var pos []string
@@ -96,7 +98,7 @@ func (c *command) graph(args []string) int {
 			return c.refuse(fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", pack.Name))
 		}
 	}
-	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project})
+	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, RunPage: newPage})
 	if err != nil {
 		return c.refuse(err)
 	}

@@ -1,0 +1,109 @@
+/* Copy of ouroboric docs/7-branding/identity/tokens.css at 829bff7a5642275daf19676b7531f2b5105ba5dc, sha256 11a7d045915ecad733df913cd21a73c638f7f19b9df9337f8a4204d74afe1137. Written by scripts/tokens-copy.sh: do not edit. */
+/* Generated from tokens.json: do not edit. The light palette is the default; the dark palette applies
+   under prefers-color-scheme: dark and under data-theme="dark". */
+:root {
+  --color-bg: #FFFFFF;
+  --color-surface: #F4F5F7;
+  --color-border: #D8DCE3;
+  --color-text: #0B0D12;
+  --color-muted: #4F5868;
+  --color-accent: #FF4F00;
+  --color-accent-text: #B83A00;
+  --color-on-accent: #0B0D12;
+  --color-ok: #197B35;
+  --color-warn: #916100;
+  --color-crit: #CF222E;
+  --font-wordmark: "Cinzel", Georgia, 'Times New Roman', serif;
+  --weight-wordmark: 600;
+  --weight-wordmark-strong: 400;
+  --font-display: "Cinzel", Georgia, 'Times New Roman', serif;
+  --weight-display: 400;
+  --weight-display-strong: 400;
+  --font-heading: "Literata", Georgia, 'Times New Roman', serif;
+  --weight-heading: 400;
+  --weight-heading-strong: 600;
+  --font-body: "Inter", Helvetica, Arial, sans-serif;
+  --weight-body: 300;
+  --weight-body-strong: 600;
+  --font-ui: "JetBrains Mono", ui-monospace, monospace;
+  --weight-ui: 600;
+  --weight-ui-strong: 800;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --weight-mono: 600;
+  --weight-mono-strong: 800;
+  --font-ornament: "Noto Sans Runic", cursive;
+  --weight-ornament: 400;
+  --weight-ornament-strong: 400;
+  --font-initial: "Cinzel", Georgia, serif;
+  --weight-initial: 800;
+  --weight-initial-strong: 800;
+  --text-small: 14px;
+  --text-body: 16px;
+  --text-h3: 21.3px;
+  --text-h2: 28.4px;
+  --text-h1: 37.9px;
+  --text-display: 50.5px;
+  --text-display-xl: 67.3px;
+  --leading-body: 1.5;
+  --leading-heading: 1.2;
+  --leading-display: 1.1;
+  --space-1: 8px;
+  --space-2: 12px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  --space-6: 48px;
+  --space-7: 64px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-button: 4px;
+  --shadow-card: 0 2px 4px rgba(0, 0, 0, .08), 0 10px 28px rgba(0, 0, 0, .12);
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, .24);
+  --motion-distance: 4px;
+  --motion-duration: 150ms;
+  --motion-easing: cubic-bezier(.2, 0, 0, 1);
+  --focus-color: var(--color-text);
+  --focus-color-on-accent: var(--color-on-accent);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --target: 32px;
+  --target-touch: 44px;
+  --bp-1: 640px;
+  --bp-2: 960px;
+  --bp-3: 1280px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-bg: #0B0D12;
+    --color-surface: #14171F;
+    --color-border: #2A303C;
+    --color-text: #EDEFF3;
+    --color-muted: #9AA3B2;
+    --color-accent: #FF4F00;
+    --color-accent-text: #F24B00;
+    --color-on-accent: #0B0D12;
+    --color-ok: #1E9540;
+    --color-warn: #B07600;
+    --color-crit: #F5313F;
+  }
+}
+:root[data-theme="dark"] {
+  --color-bg: #0B0D12;
+  --color-surface: #14171F;
+  --color-border: #2A303C;
+  --color-text: #EDEFF3;
+  --color-muted: #9AA3B2;
+  --color-accent: #FF4F00;
+  --color-accent-text: #F24B00;
+  --color-on-accent: #0B0D12;
+  --color-ok: #1E9540;
+  --color-warn: #B07600;
+  --color-crit: #F5313F;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-distance: 0px;
+    --motion-duration: 0ms;
+  }
+}

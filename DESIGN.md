@@ -627,15 +627,18 @@ nowhere else:
 1. **The loop's return.** The arrow from a loop's reviewers back to its implementer (kind `findings`, whose words give
    the attempts) ends in a serpent's head in place of the triangle. Every other arrow keeps the plain triangle.
 
-2. **The run's serpent.** In run mode, a serpent ring of about 20 px stands before the run's state word in the run's
-   top line. It is the run's pulse, and the place to look at a glance: the top line keeps its size, where a mark on a
-   map zoomed out to Fit is a few pixels.
+2. **The run's serpent.** In the runs list, a serpent ring of 20 px stands in each run's row, in place of a state icon
+   (agreed with the founder on 2026-12-18). It is the run's pulse, and the place to look at a glance, for every run at
+   once. The focused run's top line has no serpent of its own: its row in the list is beside it, and the state word
+   says the same in text. If the list ever collapses, the top line takes the serpent back.
 
 3. **The loop's serpent.** On the map, the mark of a loop in a run is the same ring, 14 px, in place of the icon of its
    state: an open loop's mark stands in the 16 px padding under what it holds, where a ring of 16 px touched the frame's
    edge. It takes the colour of its state, and it turns with the run's serpent while the run works in that loop.
 
-**What the serpent says.** It moves only when the run does. Each time the page asks for the run (every 3 s while it
+**What the serpent says.** It moves only when its own run does: each run's serpent turns when that run writes, so
+several can turn at once, and a waiting, failed, paused or done run's serpent never turns. The settings' Motion switch
+(one switch, for all motion) stops them all. Each time the page asks for the run (every 3 s while it
 runs) and the run has written a new ledger line since the last answer, the serpent makes one turn of 700 ms and
 stops. A serpent that is still while the state says running tells the operator that nothing has happened for a while,
 and the words beside it say how long (the time since the last line). The serpent never turns on a timer: a spinner
@@ -839,7 +842,10 @@ across), with a clear gap to the serpent. Each state is a file of its own beside
 and the like), and the page sets the icon's `href` to it: the page's policy loads images from its own folder only, so
 there is no drawing on a canvas and no `data:` address. Each file keeps the favicon's own `prefers-color-scheme` rule,
 with the light and dark values of its token, because a browser draws the tab in the system's mode, not the page's.
-The icon never moves. A browser that shows only `favicon.ico` shows no dot, and the title still says the state.
+The ring and the snake never move. The dot may flash while the page is in a background tab: the page swaps the
+icon's `href` between the dotted file and the plain `favicon.svg` about once a second, and each file is a still
+drawing. The dot is steady in view, with Motion off in the settings, and when the system asks for reduced motion, which
+wins (the logo README's rule 7 records the exception, decided 2026-12-18). A browser that shows only `favicon.ico` shows no dot, and the title still says the state.
 
 **The trademark.** The favicon is the founder's trademark. The founder agreed on 2026-12-12 that this page may show
 it with a state dot. The dot is added in new files beside the favicon, and `favicon.svg` and the other logo files stay

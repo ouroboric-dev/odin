@@ -1,0 +1,332 @@
+/* The new run view: the bar and the run list. Every colour, size and font is a token of tokens.css; a colour is never
+   written here. The fonts are the page's own files. */
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/Inter-Regular.woff2) format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 600; font-display: swap; src: url(fonts/Inter-SemiBold.woff2) format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/JetBrainsMono-Regular.woff2) format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 600; font-display: swap; src: url(fonts/JetBrainsMono-SemiBold.woff2) format('woff2'); }
+
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: var(--weight-body) var(--text-small)/var(--leading-body) var(--font-body);
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+
+/* The logo of the mode: the light one on the light page, the dark one on the dark. */
+.logo[data-logo="dark"] { display: none; }
+:root[data-theme="dark"] .logo[data-logo="light"] { display: none; }
+:root[data-theme="dark"] .logo[data-logo="dark"] { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo[data-logo="light"] { display: none; }
+  :root:not([data-theme="light"]) .logo[data-logo="dark"] { display: block; }
+}
+
+/* The bar */
+.bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+.counts { margin-left: auto; font: var(--weight-ui) 12px/1.4 var(--font-ui); color: var(--color-muted); }
+.icon { width: 20px; height: 20px; flex: none; }
+
+/* An icon button: the brand's target, a 1 px border, the icon in the text colour. */
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--target);
+  height: var(--target);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-button);
+}
+.tool:hover { border-color: var(--color-text); }
+.tool[aria-expanded="true"], .tool:has(input:checked) { background: var(--color-text); color: var(--color-bg); border-color: var(--color-text); }
+.tool input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tool:has(input:focus-visible) { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+
+/* The menu and the settings: a flat panel with a rule, no translucency. */
+.pop {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  z-index: 5;
+  min-width: 200px;
+  padding: var(--space-1);
+  background: var(--color-bg);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+}
+.pop[hidden] { display: none; }
+.menu { left: var(--space-3); display: grid; gap: var(--space-1); }
+.settings { right: var(--space-3); display: grid; gap: var(--space-1); }
+.item {
+  display: flex;
+  align-items: center;
+  height: var(--target);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-button);
+  color: inherit;
+  text-decoration: none;
+  font: var(--weight-ui) var(--text-small) var(--font-ui);
+}
+.item.on { background: var(--color-text); color: var(--color-bg); border-color: var(--color-text); }
+.item.later { color: var(--color-muted); border-color: var(--color-border); }
+.label { font: var(--weight-ui) 12px/1.4 var(--font-ui); color: var(--color-muted); }
+.modes { display: flex; gap: var(--space-1); }
+/* The Motion switch: a 32 x 16 track with a knob, then its word. */
+.switch { display: flex; align-items: center; gap: var(--space-1); height: var(--target); font: var(--weight-ui) var(--text-small) var(--font-ui); cursor: pointer; }
+.switch input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.switch .track { position: relative; width: 32px; height: 16px; border: 1px solid var(--color-muted); border-radius: 8px; flex: none; }
+.switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-muted); transition: transform var(--motion-duration) var(--motion-easing); }
+.switch input:checked + .track { background: var(--color-text); border-color: var(--color-text); }
+.switch input:checked + .track::after { background: var(--color-bg); transform: translateX(16px); }
+.switch input:focus-visible + .track { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+.switch input:disabled ~ * { color: var(--color-muted); }
+.switch:has(input:disabled) { cursor: default; }
+.settings .note { padding: 0; max-width: 24ch; }
+
+/* The work: the list at the left at 320 px, the panel the rest of the width, whatever it is. */
+.work { display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 0; }
+.list { background: var(--color-surface); border-right: 1px solid var(--color-border); overflow-y: auto; }
+.note { padding: var(--space-3); font: var(--weight-ui) 12px/1.4 var(--font-ui); color: var(--color-muted); }
+.note[hidden] { display: none; }
+/* The panel is a column: the top and the decide box as high as they are, the lower part what is left. */
+#detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
+.top, .decide, .rule { flex: none; }
+
+/* A group of runs: its head folds it. */
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  font: var(--weight-ui-strong) var(--text-small) var(--font-ui);
+  text-align: left;
+}
+.head .icon { transition: transform var(--motion-duration) var(--motion-easing); }
+.head[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+.head .count { margin-left: auto; font: var(--weight-ui) 12px/1.4 var(--font-ui); }
+.head.need { color: var(--color-accent-text); }
+.runs { list-style: none; padding: 0; }
+.runs[hidden] { display: none; }
+
+/* A run: its mark, its id and graph, its words. */
+.run {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3) var(--space-2) calc(var(--space-3) - 3px);
+  border-top: 1px solid var(--color-border);
+  border-left: 3px solid transparent;
+  text-align: left;
+}
+.run:hover { background: var(--color-bg); }
+.run[aria-current="true"] { background: var(--color-bg); border-left-color: var(--color-text); }
+.run .id { font: var(--weight-ui) var(--text-small) var(--font-ui); overflow-wrap: anywhere; }
+.run .graph, .run .words { font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); overflow-wrap: anywhere; }
+.run .graph { margin-left: var(--space-1); }
+.run .words.need { color: var(--color-accent-text); }
+.run .words.failed { color: var(--color-crit); }
+.run .words.done { color: var(--color-ok); }
+
+/* The serpent ring, in the colour of the run's state; closed when done. */
+.ring { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 5; }
+.ring.accent { color: var(--color-accent); }
+.ring.crit { color: var(--color-crit); }
+.ring.text { color: var(--color-text); }
+.ring.muted { color: var(--color-muted); }
+.ring.ok { color: var(--color-ok); }
+/* A run writes a new line: its ring makes one turn of 700 ms and stops. Nothing else on the page moves on its own. */
+.ring.turn { animation: turn 700ms var(--motion-easing) 1; }
+@keyframes turn { to { transform: rotate(360deg); } }
+/* A loop's serpent on the map: the same ring, drawn in the svg, turning on its own centre. */
+.mapring { fill: none; stroke: currentColor; stroke-width: 5; transform-box: fill-box; transform-origin: center; }
+.mapring.accent { color: var(--color-accent-text); }
+.mapring.crit { color: var(--color-crit); }
+.mapring.text { color: var(--color-text); }
+.mapring.muted { color: var(--color-muted); }
+.mapring.ok { color: var(--color-ok); }
+.mapring.turn { animation: turn 700ms var(--motion-easing) 1; }
+
+/* The panel of a run: the top, the decide box, a rule, the table. */
+.pad { padding: var(--space-4); }
+.help { font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4) var(--space-1); }
+.word { font: var(--weight-ui-strong) var(--text-h3)/var(--leading-heading) var(--font-ui); }
+.word.need { color: var(--color-accent-text); }
+.word.failed, .word.interrupted, .word.unknown { color: var(--color-crit); }
+.word.done { color: var(--color-ok); }
+.line { font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); overflow-wrap: anywhere; }
+
+/* The decide box: only when the run waits at a gate. The one orange of the panel. */
+.decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-1) var(--space-4) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-accent);
+  border-radius: var(--radius-md);
+}
+.ask { flex: 1 1 auto; min-width: 0; font: var(--weight-ui) var(--text-small) var(--font-ui); overflow-wrap: anywhere; }
+.actions { display: flex; align-items: center; gap: var(--space-1); }
+.answer { flex: 1 1 100%; font: var(--weight-body) var(--text-small)/var(--leading-body) var(--font-body); }
+.answer[hidden], .cmd[hidden] { display: none; }
+.cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--target);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-button);
+  font: var(--weight-ui) var(--text-small) var(--font-ui);
+}
+.cmd:hover { border-color: var(--color-text); }
+.cmd[aria-pressed="true"] { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
+.cmd.go { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
+.cmd.invert { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
+.cmd.go:focus-visible { outline-color: var(--focus-color-on-accent); }
+
+.rule { border: 0; border-top: 1px solid var(--color-border); }
+
+/* The lower part: two halves under a vertical rule. A half hides to its own edge and the other takes all the width; the
+   edge is one button wide. Only one half is hidden at a time. */
+.halves { display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr); flex: 1 1 auto; min-height: 320px; } /* what is left of the panel; each half scrolls on its own */
+.halves { --edge-gap: var(--space-1); }
+.halves[data-hidden="map"] { grid-template-columns: calc(var(--target) + 2 * var(--edge-gap)) 1px minmax(0, 1fr); }
+.halves[data-hidden="stages"] { grid-template-columns: minmax(0, 1fr) 1px calc(var(--target) + 2 * var(--edge-gap)); }
+.halves .vr { align-self: stretch; background: var(--color-border); }
+/* The hide arrow is sticky: it and the button at the edge that brings the half back are placed by one rule, at the edge gap from
+   the outside edge and the top gap from the rule, so a person who hid a half finds the button under the pointer. */
+.pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
+.fold { position: absolute; top: var(--space-3); z-index: 1; }
+.fold-left { left: var(--edge-gap); }
+.fold-right { right: var(--edge-gap); }
+.overview .stages-head { padding-left: calc(var(--target) + 2 * var(--edge-gap) - var(--space-4)); }
+.stages .stages-head { padding-right: calc(var(--target) + 2 * var(--edge-gap) - var(--space-4)); }
+.edge { display: flex; flex-direction: column; align-items: center; padding-top: calc(var(--space-3) + var(--target) + var(--space-2)); }
+.edge-name { writing-mode: vertical-rl; font: var(--weight-ui-strong) var(--text-small) var(--font-ui); color: var(--color-muted); }
+
+/* The Map overview: the run's map, scaled down to fit the half, never up. */
+.overview { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: var(--space-3) var(--space-4) var(--space-4); }
+.miniature { position: relative; flex: 1 1 auto; min-height: 160px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); overflow: hidden; }
+/* The drawing fills its frame and keeps its proportions: as large as fits, in both ways, whatever the window. */
+.miniature .mapsvg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+
+/* The full map: its bar, the canvas that holds the map and moves it, and the detail of a box at the right. */
+#detail:has(.fullmap) { overflow: hidden; }
+.fullmap { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.mapbar { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-4); }
+.level { margin-left: auto; font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.canvas { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.canvas:active { cursor: grabbing; }
+.mapsvg text { user-select: none; pointer-events: none; }
+.sheet { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.boxdetail { position: absolute; top: 0; right: 0; bottom: 0; width: 320px; padding: var(--space-3); background: var(--color-surface); border-left: 1px solid var(--color-border); overflow-y: auto; }
+
+/* The map's drawing: flat boxes, 1 px lines, the colour of a box its state's. The gate is the one orange. */
+.mapsvg .shape { fill: var(--color-bg); stroke: var(--color-text); stroke-width: 1.5; }
+.mapsvg .name { fill: var(--color-text); font-family: var(--font-mono); font-weight: var(--weight-ui-strong); } /* the size is each text's own: it is made to fit its box */
+.mapsvg .words { fill: var(--color-muted); font-family: var(--font-mono); font-weight: var(--weight-mono); }
+.mapsvg .state-todo .shape, .mapsvg .state-skipped .shape { stroke: var(--color-muted); }
+.mapsvg .state-todo .name, .mapsvg .state-skipped .name { fill: var(--color-muted); }
+.mapsvg .state-running .shape { stroke-width: 4; }
+.mapsvg .state-done .shape { stroke: var(--color-ok); }
+.mapsvg .state-failed .shape, .mapsvg .state-interrupted .shape { stroke: var(--color-crit); }
+.mapsvg .state-paused .shape { stroke-dasharray: 4 3; }
+.mapsvg .state-waiting .shape { stroke: var(--color-accent-text); }
+.mapsvg .gate-box .shape { fill: var(--color-accent); stroke: var(--color-accent); }
+/* A frame only holds boxes: no fill, whatever its node's state; it keeps the state's line. */
+.mapsvg .frame .shape { fill: none; stroke-dasharray: 6 4; }
+.mapsvg .frame.state-todo .shape, .mapsvg .frame.state-done .shape { stroke: var(--color-muted); }
+.mapsvg .waits { fill: var(--color-accent-text); font: var(--weight-ui-strong) 11px var(--font-mono); }
+.mapsvg .arrow { fill: none; stroke: var(--color-muted); stroke-width: 1.5; }
+.mapsvg .arrow.order { stroke-width: 1; }
+.mapsvg .arrow.implied { stroke-dasharray: 2 4; }
+.mapsvg .gate-box .tier { fill: var(--color-accent-text); }
+.mapsvg .leader { stroke: var(--color-muted); stroke-width: 1; }
+.mapsvg .stagemark .column { fill: none; stroke: var(--color-muted); stroke-dasharray: 2 4; }
+.mapsvg .closed .shape.back { fill: var(--color-bg); stroke: var(--color-muted); }
+.mapsvg .toggle { cursor: pointer; }
+.mapsvg .toggle .hit { fill: var(--color-bg); stroke: var(--color-muted); stroke-width: 1; }
+.mapsvg .toggle:hover .hit { stroke: var(--color-text); }
+.mapsvg .toggle .chev { fill: none; stroke: var(--color-text); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.mapsvg .toggle:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+.mapsvg .head { fill: var(--color-muted); }
+.mapsvg .box[role="button"] { cursor: pointer; }
+.mapsvg .box:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+
+/* Stages and tasks. Numbers are tabular and right-aligned; a dash is a figure the engine has not given. */
+.stages { flex: none; padding: var(--space-3) var(--space-4) var(--space-4); }
+.stages-head { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); }
+.stages-head h2 { flex: 1 1 auto; font: var(--weight-ui-strong) var(--text-small) var(--font-ui); }
+.stages table { width: 100%; border-collapse: collapse; font: var(--weight-mono) 13px/1.4 var(--font-mono); }
+.stages th { padding: 0 var(--space-1) var(--space-1) 0; text-align: left; font-weight: 400; font-size: 12px; color: var(--color-muted); white-space: nowrap; }
+.stages td, .stages tfoot th { vertical-align: middle; padding: 4px var(--space-1) 4px 0; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.stages .n { text-align: right; font-variant-numeric: tabular-nums; padding-left: var(--space-2); padding-right: 0; }
+.stages .name { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.stages tr.row-sub td.name { font-weight: 400; }
+.stages .name[data-depth="1"] { padding-left: var(--space-4); }
+.stages .name[data-depth="2"] { padding-left: calc(var(--space-4) + var(--space-5)); }
+.stages .name[data-depth="3"] { padding-left: calc(var(--space-4) + 2 * var(--space-5)); }
+.stages .name[data-depth="4"] { padding-left: calc(var(--space-4) + 3 * var(--space-5)); }
+.lead { display: inline-flex; width: var(--target); justify-content: center; vertical-align: middle; }
+.stages .name[data-depth="0"] .lead:empty, .stages .name .lead:empty { width: var(--target); }
+.tg { display: inline-flex; align-items: center; justify-content: center; width: var(--target); height: var(--target); border-radius: var(--radius-button); }
+.tg:hover { background: var(--color-surface); }
+.stages .tg .icon { width: 16px; height: 16px; }
+.st { display: inline-flex; align-items: center; gap: var(--space-1); }
+.st .icon { width: 16px; height: 16px; }
+.st.waiting { color: var(--color-accent-text); }
+.st.failed, .st.blocked, .st.interrupted { color: var(--color-crit); }
+.st.todo, .st.skipped { color: var(--color-muted); }
+.stages tfoot th, .stages tfoot td { border-bottom: 0; font-weight: 800; }
+
+/* The pop-ups: a reason for a rejection, the gate's file. Flat, with a rule. */
+dialog.modal {
+  margin: auto; /* the reset above takes the dialog's own */
+  width: min(480px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-3);
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-text);
+  border-radius: var(--radius-md);
+}
+dialog.modal.wide { width: min(880px, calc(100vw - 2 * var(--space-4))); }
+dialog.modal::backdrop { background: var(--color-surface); }
+.modal-title { margin-bottom: var(--space-1); font: var(--weight-ui-strong) var(--text-small) var(--font-ui); overflow-wrap: anywhere; }
+.modal .help { margin-bottom: var(--space-1); }
+.reason {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-md);
+  font: var(--weight-mono) var(--text-small)/var(--leading-body) var(--font-mono);
+  resize: vertical;
+}
+.file { max-height: 60vh; overflow: auto; padding: var(--space-2); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); font: var(--weight-mono) 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--space-1); margin-top: var(--space-3); }
+
+/* Motion off, chosen in the settings or asked for by the system (motion.js sets data-motion): nothing moves. */
+html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .head .icon { transition: none; }
+  *, *::before, *::after { animation: none; }
+}

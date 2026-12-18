@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ouroboric</title>
+<link rel="icon" href="a/logo/favicon.ico" sizes="48x48">
+<link rel="icon" id="tab-icon" href="a/logo/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="a/tokens.css">
+<link rel="stylesheet" href="a/page.css">
+<script src="a/mode.js"></script>
+<script src="a/motion.js"></script>
+<script src="a/runs.js" defer></script>
+<script src="a/run.js" defer></script>
+<script src="a/layout.js" defer></script>
+<script src="a/map.js" defer></script>
+<script src="a/mapview.js" defer></script>
+<script src="a/detail.js" defer></script>
+<script src="a/page.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <button type="button" class="tool" id="menu-button" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="menu"><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg></button>
+  <img class="logo" data-logo="light" src="a/logo/logo.svg" alt="Ouroboric" height="40">
+  <img class="logo" data-logo="dark" src="a/logo/logo-dark.svg" alt="Ouroboric" height="40">
+  <p class="counts" id="counts" role="status"></p>
+  <button type="button" class="tool" id="settings-button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settings"><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></button>
+  <nav class="pop menu" id="menu" aria-label="Views" hidden>
+    <a class="item on" href="#" aria-current="page">Runs</a>
+    <span class="item later" aria-disabled="true">Packs</span>
+  </nav>
+  <section class="pop settings" id="settings" aria-label="Settings" hidden>
+    <p class="label" id="mode-label">Mode</p>
+    <div class="modes" role="radiogroup" aria-labelledby="mode-label">
+      <label class="tool" title="Light"><input type="radio" name="mode" value="light" aria-label="Light"><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></label>
+      <label class="tool" title="Dark"><input type="radio" name="mode" value="dark" aria-label="Dark"><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></label>
+      <label class="tool" title="System"><input type="radio" name="mode" value="system" aria-label="System" checked><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg></label>
+    </div>
+    <p class="label" id="motion-label">Motion</p>
+    <label class="switch" for="motion-switch">
+      <input type="checkbox" role="switch" id="motion-switch" name="motion" aria-labelledby="motion-label" aria-describedby="motion-note" checked>
+      <span class="track" aria-hidden="true"></span>
+      <span id="motion-state">On</span>
+    </label>
+    <p class="note" id="motion-note" hidden>Your system asks for reduced motion, so nothing moves.</p>
+  </section>
+</header>
+<div class="work">
+  <nav class="list" aria-label="Runs">
+    <p class="note" id="runs-note" role="status" hidden></p>
+    <div id="run-groups"></div>
+  </nav>
+  <main id="detail" aria-label="Run"></main>
+</div>
+<template id="chevron"><svg class="icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></template>
+</body>
+</html>
