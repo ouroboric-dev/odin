@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-12T00:22:31.069Z",
+  "generatedAt": "2026-12-18T09:21:46.000Z",
   "title": "Design System: Graph editor",
   "extensions": {
-    "source": "ouroboric docs/7-branding/identity/README.md (tokens.css, tokens.json); internal/graphserve/page/tokens.css is a generated copy (scripts/tokens-copy.sh).",
+    "source": "ouroboric docs/7-branding (DESIGN.md, identity/tokens.json, identity/icons), copied into DESIGN.md by brand-copy; the page's tokens.css is a generated copy (scripts/tokens-copy.sh).",
     "colorMeta": {
       "bg": {
         "role": "neutral",
@@ -11,7 +11,7 @@
         "canonical": "#0B0D12",
         "light": "#FFFFFF",
         "oklch": "oklch(15.9% 0.011 268.0)",
-        "cssVar": "--bg",
+        "cssVar": "--color-bg",
         "tonalRamp": [
           "#0A0B0D",
           "#232529",
@@ -29,7 +29,7 @@
         "canonical": "#14171F",
         "light": "#F4F5F7",
         "oklch": "oklch(20.5% 0.017 268.8)",
-        "cssVar": "--surface",
+        "cssVar": "--color-surface",
         "tonalRamp": [
           "#0A0B0E",
           "#23252A",
@@ -47,7 +47,7 @@
         "canonical": "#2A303C",
         "light": "#D8DCE3",
         "oklch": "oklch(30.9% 0.023 264.1)",
-        "cssVar": "--border",
+        "cssVar": "--color-border",
         "tonalRamp": [
           "#090B0F",
           "#21252D",
@@ -65,7 +65,7 @@
         "canonical": "#EDEFF3",
         "light": "#0B0D12",
         "oklch": "oklch(95.2% 0.006 264.5)",
-        "cssVar": "--text",
+        "cssVar": "--color-text",
         "tonalRamp": [
           "#0B0B0C",
           "#242527",
@@ -83,7 +83,7 @@
         "canonical": "#9AA3B2",
         "light": "#4F5868",
         "oklch": "oklch(71.3% 0.024 260.7)",
-        "cssVar": "--muted",
+        "cssVar": "--color-muted",
         "tonalRamp": [
           "#090B0F",
           "#21252D",
@@ -101,7 +101,7 @@
         "canonical": "#FF4F00",
         "light": "#FF4F00",
         "oklch": "oklch(67.0% 0.222 37.4)",
-        "cssVar": "--accent",
+        "cssVar": "--color-accent",
         "tonalRamp": [
           "#1C0300",
           "#460F00",
@@ -116,19 +116,19 @@
       "accent-text": {
         "role": "primary",
         "displayName": "International Orange (text)",
-        "canonical": "#FF4F00",
+        "canonical": "#F24B00",
         "light": "#B83A00",
-        "oklch": "oklch(67.0% 0.222 37.4)",
-        "cssVar": "--accent-text",
+        "oklch": "oklch(64.4% 0.213 37.5)",
+        "cssVar": "--color-accent-text",
         "tonalRamp": [
-          "#1C0300",
-          "#460F00",
-          "#762000",
-          "#A93202",
-          "#DF4503",
-          "#FE764D",
+          "#1B0300",
+          "#461000",
+          "#742204",
+          "#A7350B",
+          "#DC4913",
+          "#FD774E",
           "#FEB59F",
-          "#FEE9E3"
+          "#FFE9E3"
         ]
       },
       "on-accent": {
@@ -137,7 +137,7 @@
         "canonical": "#0B0D12",
         "light": "#0B0D12",
         "oklch": "oklch(15.9% 0.011 268.0)",
-        "cssVar": "--on-accent",
+        "cssVar": "--color-on-accent",
         "tonalRamp": [
           "#0A0B0D",
           "#232529",
@@ -152,86 +152,96 @@
       "ok": {
         "role": "status",
         "displayName": "Passed",
-        "canonical": "#3FB950",
-        "light": "#1A7F37",
-        "oklch": "oklch(69.5% 0.181 145.6)",
-        "cssVar": "--ok",
+        "canonical": "#1E9540",
+        "light": "#197B35",
+        "oklch": "oklch(58.8% 0.159 147.8)",
+        "cssVar": "--color-ok",
         "tonalRamp": [
-          "#001001",
-          "#002F08",
-          "#005114",
-          "#037622",
-          "#159D33",
-          "#51C05E",
-          "#97DE9A",
-          "#D5FBD5"
+          "#001002",
+          "#012E0D",
+          "#07501D",
+          "#10752F",
+          "#279B46",
+          "#53BF68",
+          "#82E391",
+          "#D6F9DA"
         ]
       },
       "warn": {
         "role": "status",
         "displayName": "Warning",
-        "canonical": "#D29922",
-        "light": "#9A6700",
-        "oklch": "oklch(72.0% 0.140 79.9)",
-        "cssVar": "--warn",
+        "canonical": "#B07600",
+        "light": "#916100",
+        "oklch": "oklch(61.1% 0.129 74.8)",
+        "cssVar": "--color-warn",
         "tonalRamp": [
-          "#120900",
-          "#332100",
-          "#583C00",
-          "#7F5900",
-          "#A97807",
-          "#D09B32",
-          "#E8C384",
-          "#FFECCD"
+          "#130900",
+          "#342001",
+          "#5A3B04",
+          "#82580B",
+          "#AD7614",
+          "#D4983A",
+          "#F7BE6C",
+          "#FEEBD3"
         ]
       },
       "crit": {
         "role": "status",
         "displayName": "Failed",
-        "canonical": "#F85149",
+        "canonical": "#F5313F",
         "light": "#CF222E",
-        "oklch": "oklch(66.5% 0.205 27.0)",
-        "cssVar": "--crit",
+        "oklch": "oklch(63.1% 0.228 23.7)",
+        "cssVar": "--color-crit",
         "tonalRamp": [
           "#1F0001",
-          "#4D0104",
-          "#80010A",
-          "#B80112",
-          "#E33C37",
-          "#FE7468",
-          "#FFB3AA",
-          "#FEE9E6"
+          "#4B0309",
+          "#800215",
+          "#B60823",
+          "#EC2538",
+          "#FD7471",
+          "#FEB3AE",
+          "#FFE9E7"
         ]
       }
     },
     "typographyMeta": {
       "ui": {
         "displayName": "UI",
-        "purpose": "The page's own sentences, buttons, refusals."
+        "purpose": "Buttons, controls, table heads and labels (JetBrains Mono 600)."
       },
       "ui-strong": {
         "displayName": "UI Strong",
-        "purpose": "Title, section headings, verdict part names, run id and state, kind words on the map, legend names."
+        "purpose": "Title, section headings, verdict part names, run id and state, kind words on the map, legend names (JetBrains Mono 800)."
+      },
+      "small": {
+        "displayName": "Body",
+        "purpose": "The page's own sentences: refusals, help lines, the sentence under a key, the sentence of the state (Inter 300, 14 px)."
       },
       "caption": {
         "displayName": "Caption",
-        "purpose": "Help lines, scale, key sentences, table heads, map notes, run-mark words."
+        "purpose": "The scale, notes under a map box, run-mark words (JetBrains Mono 400, 12 px)."
       },
       "mono": {
         "displayName": "Mono",
-        "purpose": "What a file holds: paths, versions, values, file lines, line numbers, step ids."
+        "purpose": "What a file holds: paths, versions, values, file lines, line numbers, step ids (JetBrains Mono 600)."
       },
       "mono-strong": {
         "displayName": "Mono Strong",
-        "purpose": "Ids: pack names, agent, frame and stage ids, the picked node."
+        "purpose": "Ids: pack names, agent, frame and stage ids, the picked node (JetBrains Mono 800)."
       }
     },
-    "shadows": [],
+    "shadows": [
+      {
+        "name": "overlay",
+        "value": "0 16px 48px rgba(0, 0, 0, .24)",
+        "purpose": "The legend and the edge cues, which lie over the map. Nothing else takes a shadow; there is no card."
+      }
+    ],
     "motion": [
       {
         "name": "serpent-turn",
         "value": "rotate(1turn) 700ms cubic-bezier(0.65, 0, 0.35, 1), once",
-        "purpose": "The Serpent Rule: one clockwise turn of the run's serpent, and of the serpent of each running loop on the map, for each answer of a running run that brings a new ledger line; rest to rest, about the centre of the ring, by the Web Animations API in page.js. Never on a timer, never over a turn under way. Off under prefers-reduced-motion, and with Motion off in the bar, which cancels a turn under way."
+        "purpose": "The Serpent Rule: one clockwise turn of the run's serpent, and of the serpent of each running loop on the map, for each answer of a running run that brings a new ledger line; rest to rest, about the centre of the ring. Never on a timer, never over a turn under way. Off under prefers-reduced-motion, and with Motion off in the bar. Outside the brand's motion scale (one duration, 150 ms): a standing exception, see DESIGN.md."
       },
       {
         "name": "everything-else",
@@ -243,27 +253,27 @@
     "strokes": [
       {
         "name": "agent",
-        "value": "1.5px solid var(--text)"
+        "value": "1.5px solid var(--color-text)"
       },
       {
         "name": "step",
-        "value": "1px solid var(--muted)"
+        "value": "1px solid var(--color-muted)"
       },
       {
         "name": "loop",
-        "value": "1px solid var(--muted)"
+        "value": "1px solid var(--color-muted)"
       },
       {
         "name": "foreach-fanout",
-        "value": "1px var(--muted), dasharray 6 4"
+        "value": "1px var(--color-muted), dasharray 6 4"
       },
       {
         "name": "stage",
-        "value": "1px var(--muted), dasharray 12 3 2 3"
+        "value": "1px var(--color-muted), dasharray 12 3 2 3"
       },
       {
         "name": "arrow",
-        "value": "1.5px var(--muted)"
+        "value": "1.5px var(--color-muted)"
       },
       {
         "name": "arrow-back",
@@ -275,11 +285,11 @@
       },
       {
         "name": "picked",
-        "value": "4px solid var(--text)"
+        "value": "4px solid var(--color-text)"
       },
       {
         "name": "focus",
-        "value": "2px solid var(--text) outline, offset 2px (4px on map boxes, -2px inside side panels)"
+        "value": "2px solid var(--color-text) outline, offset 2px (-2px inside side panels); on the waiting band var(--color-on-accent)"
       }
     ],
     "mapGeometry": {
@@ -291,17 +301,126 @@
       "caption": "24",
       "gap": "32",
       "lane": "16",
-      "stack": "4"
-    }
+      "stack": "8"
+    },
+    "targets": {
+      "pointer": "32",
+      "touch": "44",
+      "note": "The brand's floor for a pointer: controls, value buttons, edge cues and the fold sign's hit area are 32 px high at the least."
+    },
+    "icons": {
+      "set": "Lucide 1.89.0, outline, 2px stroke on a 24px canvas (ouroboric docs/7-branding/identity/icons)",
+      "size": 16,
+      "uses": [
+        {
+          "where": "verdict and chip: accepted",
+          "icon": "check"
+        },
+        {
+          "where": "verdict and chip: refused",
+          "icon": "close"
+        },
+        {
+          "where": "zoom out",
+          "icon": "minus"
+        },
+        {
+          "where": "zoom in",
+          "icon": "plus"
+        },
+        {
+          "where": "fit",
+          "icon": "maximize"
+        },
+        {
+          "where": "fold sign: open",
+          "icon": "minus"
+        },
+        {
+          "where": "fold sign: closed",
+          "icon": "plus"
+        },
+        {
+          "where": "edge cue",
+          "icon": "chevron-left | chevron-right | chevron-down (turned for up)"
+        },
+        {
+          "where": "file panel tab",
+          "icon": "file-text"
+        },
+        {
+          "where": "mode: light",
+          "icon": "sun"
+        },
+        {
+          "where": "mode: dark",
+          "icon": "moon"
+        }
+      ]
+    },
+    "runMarks": [
+      {
+        "state": "to do",
+        "icon": "circle",
+        "colour": "muted"
+      },
+      {
+        "state": "skipped",
+        "icon": "minus",
+        "colour": "muted"
+      },
+      {
+        "state": "running",
+        "icon": "play",
+        "colour": "text"
+      },
+      {
+        "state": "done",
+        "icon": "check",
+        "colour": "text"
+      },
+      {
+        "state": "paused",
+        "icon": "pause",
+        "colour": "text"
+      },
+      {
+        "state": "failed",
+        "icon": "close",
+        "colour": "crit"
+      },
+      {
+        "state": "interrupted",
+        "icon": "alert",
+        "colour": "crit"
+      },
+      {
+        "state": "waiting at a gate",
+        "icon": "clock",
+        "colour": "on-accent on an accent badge; words in accent-text"
+      }
+    ],
+    "standingExceptions": [
+      {
+        "name": "serpent-turn",
+        "what": "700 ms, the brand's motion scale has one duration of 150 ms",
+        "status": "request to the brand"
+      },
+      {
+        "name": "serpent, gate, favicon state dot",
+        "what": "marks the founder agreed on 2026-12-12; drawn for the page, never cut from the logo",
+        "status": "agreed"
+      }
+    ]
   },
   "components": [
     {
       "name": "Button",
       "kind": "button",
       "refersTo": "button",
-      "description": "Every control of the bar, the map tools and the file panel: outlined, quiet, the edge tells it is a control.",
-      "html": "<button class=\"ds-btn\" type=\"button\">Packs and runs</button>",
-      "css": ".ds-btn { font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); cursor: pointer; } .ds-btn:hover { border-color: var(--text, #EDEFF3); } .ds-btn:focus-visible { outline: 2px solid var(--text, #EDEFF3); outline-offset: 2px; } .ds-btn:active { border-color: var(--text, #EDEFF3); }"
+      "description": "Every control of the bar, the map tools and the file panel: outlined, quiet, 32 px high; the edge tells it is a control. An icon sits beside the label, 16 px.",
+      "html": "<button class=\"ds-btn\" type=\"button\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/></svg>Packs and runs</button>",
+      "css": ".ds-btn { font: 600 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; min-height: 32px; padding: 0 12px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; } .ds-btn:hover { border-color: var(--color-text, #EDEFF3); } .ds-btn:focus-visible { outline: 2px solid var(--color-text, #EDEFF3); outline-offset: 2px; } .ds-btn:active { border-color: var(--color-text, #EDEFF3); }"
     },
     {
       "name": "Toggle (on)",
@@ -309,63 +428,71 @@
       "refersTo": "button-on",
       "description": "A toggle that is on (Fit, Motion), the chosen mode, the text the file panel shows: the page's colours turned over, never orange.",
       "html": "<button class=\"ds-btn-on\" type=\"button\" aria-pressed=\"true\">Fit</button>",
-      "css": ".ds-btn-on { font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); cursor: pointer; background: var(--text, #EDEFF3); color: var(--bg, #0B0D12); } .ds-btn-on:hover { border-color: var(--text, #EDEFF3); } .ds-btn-on:focus-visible { outline: 2px solid var(--text, #EDEFF3); outline-offset: 2px; } .ds-btn-on:active { border-color: var(--text, #EDEFF3); }"
+      "css": ".ds-btn-on { font: 600 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; min-height: 32px; padding: 0 12px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; background: var(--color-text, #EDEFF3); color: var(--color-bg, #0B0D12); } .ds-btn-on:hover { border-color: var(--color-text, #EDEFF3); } .ds-btn-on:focus-visible { outline: 2px solid var(--color-text, #EDEFF3); outline-offset: 2px; } .ds-btn-on:active { border-color: var(--color-text, #EDEFF3); }"
     },
     {
       "name": "Mode switch",
       "kind": "nav",
       "refersTo": "button",
-      "description": "Light, Dark, System: a radiogroup whose labels are drawn as buttons.",
-      "html": "<div class=\"ds-mode\" role=\"radiogroup\" aria-label=\"Mode\"><label><input type=\"radio\" name=\"ds-mode\"><span>Light</span></label><label><input type=\"radio\" name=\"ds-mode\"><span>Dark</span></label><label><input type=\"radio\" name=\"ds-mode\" checked><span>System</span></label></div>",
-      "css": ".ds-mode { display: flex; gap: 4px; } .ds-mode label { display: flex; } .ds-mode input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; } .ds-mode span { font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); cursor: pointer; display: flex; align-items: center; } .ds-mode span:hover { border-color: var(--text, #EDEFF3); } .ds-mode input:checked + span { background: var(--text, #EDEFF3); color: var(--bg, #0B0D12); } .ds-mode input:focus-visible + span { outline: 2px solid var(--text, #EDEFF3); outline-offset: 2px; } .ds-mode span:active { border-color: var(--text, #EDEFF3); }"
+      "description": "Light, Dark, System: a radiogroup whose labels are drawn as buttons, with the sun and the moon beside the first two.",
+      "html": "<div class=\"ds-mode\" role=\"radiogroup\" aria-label=\"Mode\"><label><input type=\"radio\" name=\"ds-mode\"><span><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/></svg>Light</span></label><label><input type=\"radio\" name=\"ds-mode\"><span><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\"/></svg>Dark</span></label><label><input type=\"radio\" name=\"ds-mode\" checked><span>System</span></label></div>",
+      "css": ".ds-mode { display: flex; gap: 8px; } .ds-mode label { display: flex; } .ds-mode input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; } .ds-mode span { font: 600 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; min-height: 32px; padding: 0 12px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; } .ds-mode span:hover { border-color: var(--color-text, #EDEFF3); } .ds-mode input:checked + span { background: var(--color-text, #EDEFF3); color: var(--color-bg, #0B0D12); } .ds-mode input:focus-visible + span { outline: 2px solid var(--color-text, #EDEFF3); outline-offset: 2px; }"
     },
     {
       "name": "Value button",
       "kind": "button",
       "refersTo": "value-button",
-      "description": "A value of the fields or of a run table that does something: in mono, so it reads as the value itself.",
+      "description": "A value of the fields or of a run table that does something: in mono, so it reads as the value itself; 32 px high.",
       "html": "<button class=\"ds-value\" type=\"button\">\"prompts/design.md\"</button>",
-      "css": ".ds-value { font: 400 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; min-height: 24px; padding: 0 8px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); text-align: left; cursor: pointer; } .ds-value:hover { border-color: var(--text, #EDEFF3); } .ds-value:focus-visible { outline: 2px solid var(--text, #EDEFF3); outline-offset: 2px; } .ds-value:active, .ds-value[aria-pressed=\"true\"] { background: var(--text, #EDEFF3); color: var(--bg, #0B0D12); }"
+      "css": ".ds-value { font: 600 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; min-height: 32px; padding: 0 8px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); text-align: left; cursor: pointer; } .ds-value:hover { border-color: var(--color-text, #EDEFF3); } .ds-value:focus-visible { outline: 2px solid var(--color-text, #EDEFF3); outline-offset: 2px; } .ds-value:active, .ds-value[aria-pressed=\"true\"] { background: var(--color-text, #EDEFF3); color: var(--color-bg, #0B0D12); }"
     },
     {
       "name": "Pack in the list",
       "kind": "nav",
       "refersTo": "packs-panel",
-      "description": "One pack of the packs panel on surface: id in mono strong, version muted, the current one edged in text at the left.",
-      "html": "<div class=\"ds-packs\"><button class=\"ds-pack\" aria-current=\"true\"><span class=\"ds-id\">software</span> <span class=\"ds-ver\">0.1.0</span></button><button class=\"ds-pack\"><span class=\"ds-id\">broken</span> <span class=\"ds-ver\">0.1.0</span><span class=\"ds-problem\">× pack.yaml: additional properties not allowed</span></button></div>",
-      "css": ".ds-packs { width: 288px; padding: 16px 0; background: var(--surface, #14171F); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-pack { display: block; width: 100%; padding: 8px 16px 8px 13px; border: 0; border-left: 3px solid transparent; background: transparent; color: var(--text, #EDEFF3); font: inherit; text-align: left; cursor: pointer; } .ds-pack[aria-current=\"true\"] { border-left-color: var(--text, #EDEFF3); } .ds-pack:hover .ds-id { text-decoration: underline; } .ds-pack:focus-visible { outline: 2px solid var(--text, #EDEFF3); outline-offset: -2px; } .ds-pack:active .ds-id { text-decoration: underline; } .ds-id { font: 600 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; } .ds-ver { font: 400 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; color: var(--muted, #9AA3B2); } .ds-problem { display: block; font-size: 0.75rem; line-height: 1.4; color: var(--crit, #F85149); }"
+      "description": "One pack of the packs panel on surface: id in mono strong, version muted, the current one edged in text at the left; a problem in crit with its icon.",
+      "html": "<div class=\"ds-packs\"><button class=\"ds-pack\" aria-current=\"true\"><span class=\"ds-id\">software</span> <span class=\"ds-ver\">0.1.0</span></button><button class=\"ds-pack\"><span class=\"ds-id\">broken</span> <span class=\"ds-ver\">0.1.0</span><span class=\"ds-problem\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg>pack.yaml: additional properties not allowed</span></button></div>",
+      "css": ".ds-packs { width: 288px; padding: 16px 0; background: var(--color-surface, #14171F); color: var(--color-text, #EDEFF3); font: 300 0.875rem/1.5 Inter, Helvetica, Arial, sans-serif; } .ds-pack { display: block; width: 100%; padding: 8px 16px 8px 13px; border: 0; border-left: 3px solid transparent; background: transparent; color: var(--color-text, #EDEFF3); font: inherit; text-align: left; cursor: pointer; } .ds-pack[aria-current=\"true\"] { border-left-color: var(--color-text, #EDEFF3); } .ds-pack:hover .ds-id { text-decoration: underline; } .ds-pack:focus-visible { outline: 2px solid var(--color-text, #EDEFF3); outline-offset: -2px; } .ds-id { font: 800 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; } .ds-ver { font: 600 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; color: var(--color-muted, #9AA3B2); } .ds-problem { display: flex; gap: 8px; align-items: center; margin-top: 8px; font: 400 0.75rem/1.4 'JetBrains Mono', ui-monospace, monospace; color: var(--color-crit, #F5313F); }"
     },
     {
       "name": "Verdict",
       "kind": "card",
       "refersTo": "verdict",
-      "description": "Two parts, each with a sign, a strong name and a state word; a refusal in the words of its check, with the pack's paths short, its node as a value button, and how to fix it when the page knows.",
-      "html": "<div class=\"ds-verdict\"><p class=\"ds-part\"><span class=\"ds-sign ds-ok\">✓</span><b>Contract</b> <span class=\"ds-ok\">accepted</span></p><p class=\"ds-part\"><span class=\"ds-sign ds-crit\">×</span><b>This machine</b> <span class=\"ds-crit\">refused</span></p><p class=\"ds-refusal\">graph.yaml: node <button class=\"ds-node\" type=\"button\">ui-screen</button> uses role designer, which factory.yaml doesn't define</p><p class=\"ds-refusal\">To fix it: Add the role designer under roles: in factory.yaml, with its agent and its model, or give the node a role the file defines.</p></div>",
-      "css": ".ds-verdict { padding: 12px 16px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-part { display: flex; gap: 8px; align-items: baseline; margin: 0; } .ds-part b { font-weight: 600; } .ds-sign { width: 16px; text-align: center; } .ds-ok { color: var(--ok, #3FB950); } .ds-crit { color: var(--crit, #F85149); } .ds-refusal { margin: 0 0 4px 24px; white-space: pre-wrap; } .ds-node { min-height: 24px; padding: 0 8px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875em/1.5 'JetBrains Mono', ui-monospace, monospace; }"
+      "description": "Two parts, each with an icon, a strong name and a state word; a refusal in the words of its check, with the pack's paths short, its node as a value button, and how to fix it when the page knows.",
+      "html": "<div class=\"ds-verdict\"><p class=\"ds-part\"><span class=\"ds-ok\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg></span><b>Contract</b> <span class=\"ds-ok\">accepted</span></p><p class=\"ds-part\"><span class=\"ds-crit\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg></span><b>This machine</b> <span class=\"ds-crit\">refused</span></p><p class=\"ds-refusal\">graph.yaml: node <button class=\"ds-node\" type=\"button\">ui-screen</button> uses role designer, which factory.yaml doesn't define</p><p class=\"ds-refusal\">To fix it: Add the role designer under roles: in factory.yaml, with its agent and its model, or give the node a role the file defines.</p></div>",
+      "css": ".ds-verdict { padding: 12px 16px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); font: 300 0.875rem/1.5 Inter, Helvetica, Arial, sans-serif; } .ds-part { display: flex; gap: 8px; align-items: center; margin: 0; } .ds-part b { font: 800 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; } .ds-part > span:first-child { display: inline-flex; } .ds-ok { color: var(--color-ok, #1E9540); } .ds-crit { color: var(--color-crit, #F5313F); } .ds-refusal { margin: 0 0 8px 24px; white-space: pre-wrap; } .ds-node { font: 600 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; min-height: 32px; padding: 0 8px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); }"
     },
     {
       "name": "Verdict chip",
       "kind": "button",
       "refersTo": "verdict-chip",
-      "description": "In the bar, after the pack's name, out of run mode: the verdict in a sign and a few words, in ok or crit on bg. A press goes to the verdict.",
-      "html": "<button class=\"ds-chip ds-crit\" type=\"button\" aria-label=\"Verdict: refused on this machine. Go to the verdict\"><span aria-hidden=\"true\">×</span> Refused on this machine</button>",
-      "css": ".ds-chip { display: inline-flex; gap: 4px; align-items: baseline; min-height: 32px; padding: 4px 12px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; cursor: pointer; } .ds-chip:hover { border-color: var(--text, #EDEFF3); } .ds-ok { color: var(--ok, #3FB950); } .ds-crit { color: var(--crit, #F85149); }"
+      "description": "In the bar, after the pack's name, out of run mode: the verdict in an icon and a few words, in ok or crit on bg. A press goes to the verdict.",
+      "html": "<button class=\"ds-chip ds-crit\" type=\"button\" aria-label=\"Verdict: refused on this machine. Go to the verdict\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg>Refused on this machine</button>",
+      "css": ".ds-chip { font: 600 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; min-height: 32px; padding: 0 12px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; } .ds-chip:hover { border-color: var(--color-text, #EDEFF3); } .ds-chip:focus-visible { outline: 2px solid var(--color-text, #EDEFF3); outline-offset: 2px; } .ds-ok { color: var(--color-ok, #1E9540); } .ds-crit { color: var(--color-crit, #F5313F); }"
     },
     {
       "name": "Edge cue",
       "kind": "button",
       "refersTo": "edge-cue",
-      "description": "At an edge of the map past which boxes lie: how many, beside an arrow that points past the edge, and the boxes it lies over. A press moves the map that way. A box brought into view stops clear of it.",
-      "html": "<button class=\"ds-edge\" type=\"button\" aria-label=\"3 more boxes to the right\"><span>3 more</span><svg viewBox=\"0 0 12 12\" width=\"12\" height=\"12\" aria-hidden=\"true\"><path d=\"M2,6 H10 M6.5,2.5 L10,6 L6.5,9.5\"/></svg></button>",
-      "css": ".ds-edge { display: inline-flex; gap: 4px; align-items: center; min-height: 24px; padding: 0 8px; border: 1px solid var(--muted, #9AA3B2); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; cursor: pointer; } .ds-edge:hover { border-color: var(--text, #EDEFF3); } .ds-edge:focus-visible { outline: 2px solid var(--text, #EDEFF3); outline-offset: 2px; } .ds-edge svg { fill: none; stroke: var(--text, #EDEFF3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }"
+      "description": "At an edge of the map past which boxes lie: how many, beside a chevron that points past the edge, and the boxes it lies over. It floats over the map: muted edge and the overlay shadow. A press moves the map that way.",
+      "html": "<button class=\"ds-edge\" type=\"button\" aria-label=\"3 more boxes to the right\"><span>3 more</span><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"/></svg></button>",
+      "css": ".ds-edge { font: 600 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; min-height: 32px; padding: 0 12px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; padding: 0 8px; box-shadow: 0 16px 48px rgba(0, 0, 0, .24); } .ds-edge:hover { border-color: var(--color-text, #EDEFF3); } .ds-edge:focus-visible { outline: 2px solid var(--color-text, #EDEFF3); outline-offset: 2px; }"
+    },
+    {
+      "name": "Legend",
+      "kind": "card",
+      "refersTo": "legend",
+      "description": "A panel of 320 px over the map's top left corner, on bg with a muted edge and the overlay shadow: one entry per kind, a sample drawn with the map's own classes, a name in UI Strong and a sentence.",
+      "html": "<div class=\"ds-legend\"><p class=\"ds-entry\"><b>Agent</b></p><p class=\"ds-sentence\">A solid 1.5 px line in text: an implementer or a reviewer.</p><p class=\"ds-entry\"><b>Step</b></p><p class=\"ds-sentence\">A solid 1 px line in muted: what Odin runs.</p></div>",
+      "css": ".ds-legend { width: 320px; padding: 12px; border: 1px solid var(--color-muted, #9AA3B2); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); box-shadow: 0 16px 48px rgba(0, 0, 0, .24); font: 300 0.875rem/1.5 Inter, Helvetica, Arial, sans-serif; } .ds-legend p { margin: 0; } .ds-entry b { font: 800 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; } .ds-sentence { margin-bottom: 8px; color: var(--color-muted, #9AA3B2); }"
     },
     {
       "name": "Waiting band",
       "kind": "banner",
       "refersTo": "waiting-band",
-      "description": "While a run waits at a gate: where it waits, why, what the person decides on (the verdict of the gate file's own sections, else what ran, made short), and the commands that answer it with what each does, in on-accent on accent; the commands on bg. Focus on it is outlined in on-accent.",
+      "description": "While a run waits at a gate: where it waits, why, what the person decides on, and the commands that answer it with what each does, in on-accent on accent; the commands on bg, 32 px high. Focus on it is outlined in on-accent.",
       "html": "<div class=\"ds-waits\"><p class=\"ds-waits-words\">Waiting for you at design-gate. <button class=\"ds-read\" type=\"button\">Read the gate's file</button></p><p>Why: the run is in step-by-step mode, which stops at the design gate for a person.</p><p>It decides on: Open questions of the design: None.</p><div class=\"ds-answers\"><span>Answer in a terminal:</span><p><code class=\"ds-answer\">ygg approve 2 design-gate</code> lets the run go on.</p><p><code class=\"ds-answer\">ygg reject 2 design-gate --reason \"...\"</code> runs design again, with your reason.</p></div></div>",
-      "css": ".ds-waits { display: grid; gap: 4px; padding: 8px 16px 12px; background: var(--accent, #FF4F00); color: var(--on-accent, #0B0D12); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-waits p { margin: 0; } .ds-waits-words { font-weight: 600; display: flex; gap: 16px; align-items: baseline; } .ds-read { min-height: 24px; padding: 0 8px; border: 1px solid var(--bg, #0B0D12); border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875rem/1.45 Inter, system-ui, sans-serif; } .ds-answers { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 8px; align-items: baseline; margin-top: 4px; } .ds-answers p { grid-column: 2; } .ds-answer { padding: 2px 8px; border-radius: 4px; background: var(--bg, #0B0D12); color: var(--text, #EDEFF3); font: 400 0.875em/1.5 'JetBrains Mono', ui-monospace, monospace; user-select: all; } .ds-waits :focus-visible { outline: 2px solid var(--on-accent, #0B0D12); outline-offset: 2px; }"
+      "css": ".ds-waits { display: grid; gap: 8px; padding: 8px 16px 12px; background: var(--color-accent, #FF4F00); color: var(--color-on-accent, #0B0D12); font: 300 0.875rem/1.5 Inter, Helvetica, Arial, sans-serif; } .ds-waits p { margin: 0; } .ds-waits-words { font: 800 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; display: flex; gap: 16px; align-items: center; } .ds-read { min-height: 32px; padding: 0 12px; border: 1px solid var(--color-bg, #0B0D12); border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); font: 600 0.875rem/1.45 'JetBrains Mono', ui-monospace, monospace; } .ds-answers { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 8px; } .ds-answers p { grid-column: 2; } .ds-answer { display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; border-radius: 4px; background: var(--color-bg, #0B0D12); color: var(--color-text, #EDEFF3); font: 600 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; user-select: all; } .ds-waits :focus-visible { outline: 2px solid var(--color-on-accent, #0B0D12); outline-offset: 2px; }"
     },
     {
       "name": "File lines",
@@ -373,7 +500,15 @@
       "refersTo": "file-panel",
       "description": "The graph file on surface: muted tabular line numbers, no syntax colour; the picked node's lines on bg with a text edge.",
       "html": "<div class=\"ds-lines\"><div class=\"ds-line\"><span class=\"ds-no\">30</span><span>    timeout: 20m</span></div><div class=\"ds-line ds-picked\"><span class=\"ds-no\">31</span><span>  - id: design-gate</span></div><div class=\"ds-line ds-picked\"><span class=\"ds-no\">32</span><span>    kind: gate</span></div><div class=\"ds-line\"><span class=\"ds-no\">33</span><span>    gate: design</span></div></div>",
-      "css": ".ds-lines { padding: 8px 0; background: var(--surface, #14171F); color: var(--text, #EDEFF3); font: 400 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; } .ds-line { display: grid; grid-template-columns: 40px 1fr; border-left: 3px solid transparent; white-space: pre; } .ds-no { padding: 0 12px 0 13px; color: var(--muted, #9AA3B2); text-align: right; font-variant-numeric: tabular-nums; } .ds-picked { background: var(--bg, #0B0D12); border-left-color: var(--text, #EDEFF3); }"
+      "css": ".ds-lines { padding: 8px 0; background: var(--color-surface, #14171F); color: var(--color-text, #EDEFF3); font: 600 0.765625rem/1.5 'JetBrains Mono', ui-monospace, monospace; } .ds-line { display: grid; grid-template-columns: 40px 1fr; border-left: 3px solid transparent; white-space: pre; } .ds-no { padding: 0 12px 0 13px; color: var(--color-muted, #9AA3B2); text-align: right; font-variant-numeric: tabular-nums; } .ds-picked { background: var(--color-bg, #0B0D12); border-left-color: var(--color-text, #EDEFF3); }"
+    },
+    {
+      "name": "Run marks",
+      "kind": "custom",
+      "refersTo": "map-box",
+      "description": "In run mode, each box gets a 16 px brand icon and the words of its state: icon, word and colour each tell the state. Waiting is the clock in on-accent on an accent badge with 2 px corners.",
+      "html": "<ul class=\"ds-marks\"><li class=\"ds-mark\" style=\"color: var(--color-muted, #9AA3B2)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/></svg><span class=\"ds-state\">to do</span><span class=\"ds-words\"></span></li><li class=\"ds-mark\" style=\"color: var(--color-text, #EDEFF3)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/></svg><span class=\"ds-state\">running</span><span class=\"ds-words\">2m</span></li><li class=\"ds-mark\" style=\"color: var(--color-text, #EDEFF3)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg><span class=\"ds-state\">done</span><span class=\"ds-words\">4m</span></li><li class=\"ds-mark\" style=\"color: var(--color-text, #EDEFF3)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/></svg><span class=\"ds-state\">paused</span><span class=\"ds-words\"></span></li><li class=\"ds-mark\" style=\"color: var(--color-muted, #9AA3B2)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/></svg><span class=\"ds-state\">skipped</span><span class=\"ds-words\"></span></li><li class=\"ds-mark\" style=\"color: var(--color-crit, #F5313F)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg><span class=\"ds-state\">failed</span><span class=\"ds-words\">build, 3 of 3</span></li><li class=\"ds-mark\" style=\"color: var(--color-crit, #F5313F)\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg><span class=\"ds-state\">interrupted</span><span class=\"ds-words\"></span></li><li class=\"ds-mark\"><span class=\"ds-badge\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg></span><span class=\"ds-state\" style=\"color: var(--color-accent-text, #F24B00)\">waiting for you</span><span class=\"ds-words\">at design-gate</span></li></ul>",
+      "css": ".ds-marks { display: grid; gap: 8px; margin: 0; padding: 12px; list-style: none; background: var(--color-bg, #0B0D12); font: 400 0.75rem/1.4 'JetBrains Mono', ui-monospace, monospace; } .ds-mark { display: flex; align-items: center; gap: 8px; } .ds-state { color: inherit; } .ds-words { color: var(--color-muted, #9AA3B2); } .ds-badge { display: inline-flex; padding: 4px; border-radius: 2px; background: var(--color-accent, #FF4F00); color: var(--color-on-accent, #0B0D12); }"
     },
     {
       "name": "Map: agent, step, gate",
@@ -381,38 +516,39 @@
       "refersTo": "map-box",
       "description": "The signature: an agent edged 1.5 px in text, a step 1 px in muted, an arrow in muted, and the orange diamond where a person decides.",
       "html": "<svg class=\"ds-map\" width=\"520\" height=\"80\" viewBox=\"0 0 520 80\" role=\"img\" aria-label=\"An agent, an arrow, a gate, an arrow, a step\"><rect class=\"ds-agent\" x=\"8\" y=\"16\" width=\"176\" height=\"48\" rx=\"4\"/><text class=\"ds-name ds-strong\" x=\"20\" y=\"36\">design</text><text class=\"ds-note\" x=\"20\" y=\"54\">role planner</text><path class=\"ds-arrow\" d=\"M184 40H232\"/><path class=\"ds-head\" d=\"M240 40l-8 -4v8z\"/><path class=\"ds-gate\" d=\"M260 26l14 14 -14 14 -14 -14z\"/><text class=\"ds-name\" x=\"232\" y=\"74\">design-gate</text><path class=\"ds-arrow\" d=\"M274 40H328\"/><path class=\"ds-head\" d=\"M336 40l-8 -4v8z\"/><rect class=\"ds-step\" x=\"336\" y=\"16\" width=\"176\" height=\"48\" rx=\"4\"/><text class=\"ds-name\" x=\"348\" y=\"36\">design-docs</text><text class=\"ds-note\" x=\"348\" y=\"54\">publish</text></svg>",
-      "css": ".ds-map { display: block; background: var(--bg, #0B0D12); } .ds-agent { fill: var(--bg, #0B0D12); stroke: var(--text, #EDEFF3); stroke-width: 1.5px; } .ds-step { fill: var(--bg, #0B0D12); stroke: var(--muted, #9AA3B2); stroke-width: 1px; } .ds-arrow { fill: none; stroke: var(--muted, #9AA3B2); stroke-width: 1.5px; } .ds-head { fill: var(--muted, #9AA3B2); } .ds-gate { fill: var(--accent, #FF4F00); } .ds-name { fill: var(--text, #EDEFF3); font: 400 12.25px 'JetBrains Mono', ui-monospace, monospace; } .ds-strong { font-weight: 600; } .ds-note { fill: var(--muted, #9AA3B2); font: 400 12px Inter, system-ui, sans-serif; }"
+      "css": ".ds-map { display: block; background: var(--color-bg, #0B0D12); } .ds-agent { fill: var(--color-bg, #0B0D12); stroke: var(--color-text, #EDEFF3); stroke-width: 1.5px; } .ds-step { fill: var(--color-bg, #0B0D12); stroke: var(--color-muted, #9AA3B2); stroke-width: 1px; } .ds-arrow { fill: none; stroke: var(--color-muted, #9AA3B2); stroke-width: 1.5px; } .ds-head { fill: var(--color-muted, #9AA3B2); } .ds-gate { fill: var(--color-accent, #FF4F00); } .ds-name { fill: var(--color-text, #EDEFF3); font: 600 12.25px 'JetBrains Mono', ui-monospace, monospace; } .ds-strong { font-weight: 800; } .ds-note { fill: var(--color-muted, #9AA3B2); font: 400 12px 'JetBrains Mono', ui-monospace, monospace; }"
     },
     {
       "name": "Map: frames",
       "kind": "custom",
       "refersTo": "map-closed-frame",
-      "description": "The line says the kind: a closed stage (two boxes, dash-dot), a foreach (dashed), a loop (solid); a fold sign in text.",
-      "html": "<svg class=\"ds-frames\" width=\"560\" height=\"84\" viewBox=\"0 0 560 84\" role=\"img\" aria-label=\"A closed stage, a closed foreach and a closed loop\"><g><rect class=\"ds-f ds-dd\" x=\"12\" y=\"12\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-f ds-dd\" x=\"8\" y=\"8\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-fold\" x=\"18\" y=\"16\" width=\"12\" height=\"12\" rx=\"2\"/><path class=\"ds-fold\" d=\"M21 22h6M24 19v6\"/><text class=\"ds-n\" x=\"36\" y=\"27\">design</text><text class=\"ds-c\" x=\"20\" y=\"46\">stage</text><text class=\"ds-c\" x=\"20\" y=\"61\">3 nodes: 1 gate</text></g><g><rect class=\"ds-f ds-da\" x=\"200\" y=\"12\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-f ds-da\" x=\"196\" y=\"8\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-fold\" x=\"206\" y=\"16\" width=\"12\" height=\"12\" rx=\"2\"/><path class=\"ds-fold\" d=\"M209 22h6M212 19v6\"/><text class=\"ds-n\" x=\"224\" y=\"27\">tasks</text><text class=\"ds-c\" x=\"208\" y=\"46\">foreach over tasks</text><text class=\"ds-c\" x=\"208\" y=\"61\">7 nodes: 1 loop, 4 gates</text></g><g><rect class=\"ds-f\" x=\"388\" y=\"12\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-f\" x=\"384\" y=\"8\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-fold\" x=\"394\" y=\"16\" width=\"12\" height=\"12\" rx=\"2\"/><path class=\"ds-fold\" d=\"M397 22h6M400 19v6\"/><text class=\"ds-n\" x=\"412\" y=\"27\">build</text><text class=\"ds-c\" x=\"396\" y=\"46\">loop</text><text class=\"ds-c\" x=\"396\" y=\"61\">5 nodes</text></g></svg>",
-      "css": ".ds-frames { display: block; background: var(--bg, #0B0D12); } .ds-f { fill: var(--bg, #0B0D12); stroke: var(--muted, #9AA3B2); stroke-width: 1px; } .ds-dd { stroke-dasharray: 12 3 2 3; } .ds-da { stroke-dasharray: 6 4; } .ds-fold { fill: none; stroke: var(--text, #EDEFF3); stroke-width: 1.5px; } .ds-n { fill: var(--text, #EDEFF3); font: 600 12.25px 'JetBrains Mono', ui-monospace, monospace; } .ds-c { fill: var(--muted, #9AA3B2); font: 400 12px Inter, system-ui, sans-serif; }"
+      "description": "The line says the kind: a closed stage (two boxes 8 px apart, dash-dot), a foreach (dashed), a loop (solid); a fold sign that is the brand's plus icon, in text.",
+      "html": "<svg class=\"ds-frames\" width=\"580\" height=\"88\" viewBox=\"0 0 580 88\" role=\"img\" aria-label=\"A closed stage, a closed foreach and a closed loop\"><g><rect class=\"ds-f ds-dd\" x=\"16\" y=\"16\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-f ds-dd\" x=\"8\" y=\"8\" width=\"172\" height=\"60\" rx=\"6\"/><g class=\"ds-fold\" transform=\"translate(14 14) scale(.6667)\"><path d=\"M5 12h14M12 5v14\"/></g><text class=\"ds-n\" x=\"38\" y=\"27\">design</text><text class=\"ds-c\" x=\"20\" y=\"46\">stage</text><text class=\"ds-c\" x=\"20\" y=\"61\">3 nodes: 1 gate</text></g><g><rect class=\"ds-f ds-da\" x=\"204\" y=\"16\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-f ds-da\" x=\"196\" y=\"8\" width=\"172\" height=\"60\" rx=\"6\"/><g class=\"ds-fold\" transform=\"translate(202 14) scale(.6667)\"><path d=\"M5 12h14M12 5v14\"/></g><text class=\"ds-n\" x=\"226\" y=\"27\">tasks</text><text class=\"ds-c\" x=\"208\" y=\"46\">foreach over tasks</text><text class=\"ds-c\" x=\"208\" y=\"61\">7 nodes: 1 loop, 4 gates</text></g><g><rect class=\"ds-f \" x=\"392\" y=\"16\" width=\"172\" height=\"60\" rx=\"6\"/><rect class=\"ds-f \" x=\"384\" y=\"8\" width=\"172\" height=\"60\" rx=\"6\"/><g class=\"ds-fold\" transform=\"translate(390 14) scale(.6667)\"><path d=\"M5 12h14M12 5v14\"/></g><text class=\"ds-n\" x=\"414\" y=\"27\">build</text><text class=\"ds-c\" x=\"396\" y=\"46\">loop</text><text class=\"ds-c\" x=\"396\" y=\"61\">5 nodes</text></g></svg>",
+      "css": ".ds-frames { display: block; background: var(--color-bg, #0B0D12); } .ds-f { fill: var(--color-bg, #0B0D12); stroke: var(--color-muted, #9AA3B2); stroke-width: 1px; } .ds-dd { stroke-dasharray: 12 3 2 3; } .ds-da { stroke-dasharray: 6 4; } .ds-fold { fill: none; stroke: var(--color-text, #EDEFF3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } .ds-n { fill: var(--color-text, #EDEFF3); font: 800 12.25px 'JetBrains Mono', ui-monospace, monospace; } .ds-c { fill: var(--color-muted, #9AA3B2); font: 400 12px 'JetBrains Mono', ui-monospace, monospace; }"
     }
   ],
   "narrative": {
     "northStar": "Hlidskjalf, the High Seat",
-    "overview": "In the Ouroboric brand story (`ouroboric/docs/7-branding/story/naming-and-mythology.md`) the graph editor has a name:\nHlidskjalf, the high seat from which Odin sees all nine worlds before he directs the work. The page is a seat to look\nfrom, not a thing to look at. Its chrome is plain and quiet, and what you see is the map: stages, loops, frames and\nthe arrows between them, drawn in two greys on a plain ground. From the seat the whole order of the work shows at\nonce, and the operator opens what they need.\n\nThe only orange on the map is at a gate, where a person approves or rejects. It is the orange of the logo's tail,\nwhich carries a gate. In a run each box shows its state with a glyph and a word, so the operator can be away and see\nat a glance, when they come back, where the run is and what waits for them. Jormungandr, the serpent that bites its\nown tail, is the loop: build, check, fix, again. The serpent shows on loops and runs only: where a loop turns back on\nitself, and as the pulse of a run, which moves only when the run does (The Serpent Rule, under Shapes).\n\nThe myth lives in the names and in that one rare mark. The page draws no mythological ornament: no runes, no\nknotwork, no carved textures, no Cinzel. A tool that the operator must trust gets its character from exactness, and\nthe brand from the colour, the logo and the names.\n\nThe mood is **exact, quiet, accountable**. Exact: the page shows the pack in the contract's own terms, and draws\nnothing that a run would not do. Quiet: nearly all of the page is `text` and `muted` on `bg` or `surface`, and nothing\nmoves by itself but the run's serpent, and that only when the run does. Accountable: each verdict and each refusal\nsays which check made it and why. Colour never gives a state alone.\n\nThe rejected look is the **neon IDE dark theme**: syntax-rainbow colours, glow, translucent glass panels. In dark\nmode this page has the same token colours as in light mode, at full strength. The file panel shows YAML as plain text\nwith no syntax colours.",
+    "overview": "In the Ouroboric brand story (`ouroboric/docs/7-branding/story/naming-and-mythology.md`) the graph editor has a name: Hlidskjalf, the high seat from which Odin sees all nine worlds before he directs the work. The page is a seat to look from, not a thing to look at. Its chrome is plain and quiet, and what you see is the map: stages, loops, frames and the arrows between them, drawn in two greys on a plain ground. From the seat the whole order of the work shows at once, and the operator opens what they need.\n\nThe only orange on the map is at a gate, where a person approves or rejects. It is the orange of the logo's tail, which carries a gate. In a run each box shows its state with an icon and a word, so the operator can be away and see at a glance, when they come back, where the run is and what waits for them. Jormungandr, the serpent that bites its own tail, is the loop: build, check, fix, again. The serpent shows on loops and runs only: where a loop turns back on itself, and as the pulse of a run, which moves only when the run does (The Serpent Rule, under Shapes).\n\nThe myth lives in the names and in that one rare mark. The page draws no mythological ornament: no runes, no knotwork, no carved textures, no Cinzel. A tool that the operator must trust gets its character from exactness, and the brand from the colour, the logo and the names.\n\nThe mood is **exact, quiet, accountable**. Exact: the page shows the pack in the contract's own terms, and draws nothing that a run would not do. Quiet: nearly all of the page is `text` and `muted` on `bg` or `surface`, and nothing moves by itself but the run's serpent, and that only when the run does. Accountable: each verdict and each refusal says which check made it and why. Colour never gives a state alone.\n\nThe rejected look is the **neon IDE dark theme**: syntax-rainbow colours, glow, translucent glass panels. In dark mode this page has the same token colours as in light mode, at full strength. The file panel shows YAML as plain text with no syntax colours.",
     "keyCharacteristics": [
       "Two greys carry the map. Line style (solid, dashed, dash-dot, dotted) and line weight tell the kinds apart.",
       "One accent: International Orange marks the places where a person decides.",
       "The myth is in the names and in one rare mark, the serpent on a loop, never in ornament.",
-      "Flat surfaces. There are no shadows, no translucency and no gradients.",
-      "Two faces: Inter for the page's own words, JetBrains Mono for what the files hold.",
+      "Flat surfaces. Only what floats over the map (the legend and the cues at its edges) takes the brand's overlay shadow; there is no translucency and there are no gradients.",
+      "Two faces: Inter for the page's own sentences, JetBrains Mono for the interface and for what the files hold.",
+      "Brand icons only, from Lucide, never a character in place of one.",
       "Glyph, word and colour tell each status, so the colour is never alone.",
       "Dark and light modes are equal. Each colour pair passes WCAG AA in both."
     ],
     "rules": [
       {
         "name": "The One Lever Rule",
-        "body": "Orange means one thing: a person decides here. On this page that is a gate, and a run that waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the waiting band of the run's top lines (Components, The run's top lines). In a run, a gate that a person has decided is an outline diamond in `text`, and one the run skipped an outline in `muted`: only the gate that waits and the gates still to come keep the orange fill. It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned over, not orange. Text on orange is Midnight, never white.",
+        "body": "Orange means one thing: a person decides here. On this page that is a gate, and a run that waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the waiting band of the run's top lines (Components, The run's top lines). In a run, a gate that a person has decided is no longer such a place: it is an outline diamond in `text`, and one the run skipped an outline in `muted`. Only the gate that waits and the gates still to come keep the orange fill (agreed with the founder on 2026-12-12). It is never an error, a selection, a hover or a link. A toggle that is on uses `text` and `bg` turned over, not orange. Text on orange is Midnight, never white.",
         "section": "colors"
       },
       {
         "name": "The Named Ground Rule",
-        "body": "Each rule in `page.css` that sets a colour also names the ground under it with `--on: var(--token)`. A fill that paints a shape and not letters also says `--as: shape`. `style_test.go` computes the WCAG ratio of each pair from `tokens.css` in both modes. It requires 4.5:1 for text and 3:1 for a shape that carries meaning. A pair that does not pass does not ship.",
+        "body": "Each rule in the page's stylesheet that sets a colour also names the ground under it with `--on: var(--token)`. A fill that paints a shape and not letters also says `--as: shape`. A style test (the current page's is `style_test.go`) computes the WCAG ratio of each pair from `tokens.css` in both modes. It requires 4.5:1 for text and 3:1 for a shape that carries meaning. A pair that does not pass does not ship.",
         "section": "colors"
       },
       {
@@ -421,13 +557,13 @@
         "section": "colors"
       },
       {
-        "name": "The Status-on-bg Rule",
-        "body": "`ok`, `warn` and `crit` reach 4.5:1 on `bg` in both modes. On `surface`, `crit` passes but `warn` does not (4.46:1 in light mode). Put status words on `bg`. Never put `warn` on `surface`. The one `warn` on the page is in the run's top line, which is on `bg`.",
+        "name": "The Status Contrast Rule",
+        "body": "`ok`, `warn` and `crit` reach 4.5:1 on both `bg` and `surface`, in both modes, so a status word may stand on either ground. Never use one as a fill under text, and never dim one.",
         "section": "colors"
       },
       {
         "name": "The File Speaks Mono Rule",
-        "body": "Mono is for what the file holds: ids, keys' values, paths, versions, the text of a file. The page's own words are in Inter, also inside the mono areas. An example is a `.remark` that says \"factory.yaml defines no role named reviewer\". Every value must show which of the two said it: the file or the page.",
+        "body": "The interface and the files share one family now, so the voice is told apart by place and by role. Inter is the page's voice, and it is always a sentence: a refusal, a help line, a note, a `.remark` that says \"factory.yaml defines no role named reviewer\". Mono is for labels, ids, values and paths, and for the text of a file, which lives in the file panel and in the value cells of the fields and the run tables, on its own ground (`surface`, or a row of the grid). A sentence is never set in mono, and a file's text is never set in Inter. A value must show which of the two said it: the file or the page.",
         "section": "typography"
       },
       {
@@ -437,46 +573,48 @@
       },
       {
         "name": "The Overview First Rule",
-        "body": "A pack opens as its stages and top-level frames, closed. The operator opens what they need. When a pack is open, the legend, the packs panel and the file panel start closed. A run opens with the file panel closed too: the waiting band says why the run stopped and what each answer does, and its \"Read the gate's file\" opens the panel. The page remembers the mode, Fit and the legend in `localStorage`, and when the operator last looked at each run. A run's map keeps this rule: it moves to show where the run is, and opens nothing for it (Components, The map: the run's place).",
+        "body": "A pack opens as its stages and top-level frames, closed. The operator opens what they need. When a pack is open, the legend, the packs panel and the file panel start closed. A run opens with the file panel closed too, on the run's text: the waiting band says why the run stopped and what each answer does, and its \"Read the gate's file\" opens the panel at the gate's file (agreed with the founder on 2026-12-12). The page remembers the mode, Fit and the legend in `localStorage`, and when the operator last looked at each run (The run's top lines). A run's map keeps this rule: it moves to show where the run is, and opens nothing for it (Components, The map: the run's place).",
         "section": "layout"
       },
       {
         "name": "The Line Says the Kind Rule",
-        "body": "The kind of a thing is told by its line, not by colour:\n\n| Thing | Line |\n| --- | --- |\n| Agent (implementer, reviewer) | solid, 1.5 px, `text` |\n| Step that Odin runs (exec, checks, publish, grade) | solid, 1 px, `muted`; id in the regular weight |\n| Loop | solid frame, 1 px, `muted` |\n| Foreach, fanout | dashed frame, `6 4` |\n| Stage | dash-dot frame, `12 3 2 3` |\n| Arrow | 1.5 px `muted` with a filled head |\n| Loop's return (`findings`, reviewers to implementer) | solid, 1.5 px `muted`, ending in a serpent's head in place of the triangle; its words give the attempts (The Serpent Rule) |\n| Way back (`back_to`, reruns) | dashed, `6 4` |\n| Implied by the contract | dotted, `2 4`; its words say \"(implied)\" |\n| Gate | a diamond filled with `accent`, its id under it |\n| Picked | the box's edge at 4 px solid `text` |",
+        "body": "The kind of a thing is told by its line, not by colour:\n\n| Thing | Line | | --- | --- | | Agent (implementer, reviewer) | solid, 1.5 px, `text` | | Step that Odin runs (exec, checks, publish, grade) | solid, 1 px, `muted`; id in the regular weight | | Loop | solid frame, 1 px, `muted` | | Foreach, fanout | dashed frame, `6 4` | | Stage | dash-dot frame, `12 3 2 3` | | Arrow | 1.5 px `muted` with a filled head | | Loop's return (`findings`, reviewers to implementer) | solid, 1.5 px `muted`, ending in a serpent's head in place of the triangle; its words give the attempts (The Serpent Rule) | | Way back (`back_to`, reruns) | dashed, `6 4` | | Implied by the contract | dotted, `2 4`; its words say \"(implied)\" | | Gate | a diamond filled with `accent`, its id under it; in a run, decided: an outline in `text`, skipped: in `muted` | | Picked | the box's edge at 4 px solid `text` |",
         "section": "shapes"
       },
       {
         "name": "The Serpent Rule",
-        "body": "Agreed with the founder on 2026-12-12, and built the same day. Jormungandr, the serpent that bites its own tail, is the loop, and the emblem of the brand. The page shows it in three places, all about loops and runs, and nowhere else:\n\n1. **The loop's return.** The arrow from a loop's reviewers back to its implementer (kind `findings`, whose words give the attempts) ends in a serpent's head in place of the triangle. Every other arrow keeps the plain triangle.\n\n2. **The run's serpent.** In run mode, a serpent ring of about 20 px stands before the run's state word in the run's top line. It is the run's pulse, and the place to look at a glance: the top line keeps its size, where a mark on a map zoomed out to Fit is a few pixels.\n\n3. **The loop's serpent.** On the map, the mark of a loop in a run is the same ring, 14 px, in place of the glyph of its state: an open loop's mark stands in the 16 px padding under what it holds, where a ring of 16 px touched the frame's edge. It takes the colour of its state, and it turns with the run's serpent while the run works in that loop.\n\n**What the serpent says.** It moves only when the run does. Each time the page asks for the run (every 3 s while it runs) and the run has written a new ledger line since the last answer, the serpent makes one turn of 700 ms and stops. A serpent that is still while the state says running tells the operator that nothing has happened for a while, and the words beside it say how long (the time since the last line). The serpent never turns on a timer: a spinner that turns by itself keeps turning when the process has died, and this one must not.\n\n| The run | The serpent |\n| --- | --- |\n| running, with new lines | open ring, `text`, one turn for each answer that brings new lines |\n| running, no new line | open ring, `text`, still |\n| waiting for a person (at a gate) | open ring, `accent`, still: a person decides here, so the serpent takes the gate's orange |\n| failed, interrupted | open ring, `crit`, still: `ygg resume` can still go on with it |\n| paused, unknown | open ring, `muted`, still |\n| done | closed ring, the head biting the tail, `ok`, still |\n\n**Open and closed.** Until a run is done, the serpent is an open ring: its head chases its tail, with a clear gap between them (about a sixth of the ring). When the run is done, the head bites the tail and the ring closes: the ouroboros of the logo, the work come full circle. The shape tells \"done\" from every other state at a glance, also without colour and without motion, and it tells a finished run from one that is still but may go on. A failed run stays open, because `ygg resume` can restart it; only a run with nothing more to do closes. On the map, a loop that is done closes its ring too, in `text`, as the map's done marks are.\n\nOrange means that a person decides, so the serpent is orange only when the run waits for one, never for every stop. A failed run is `crit`, as every failed state is, a paused one is `muted`, and a done one is `ok`, as \"accepted\" is in the verdict. The words of the state stay beside the serpent in every case, so neither the colour nor the motion is ever the only teller.\n\nThe identity says of type that the rarer the job, the more character a face can carry; the same holds here. A serpent on the run and on each loop is a mark, and a serpent on every arrow or box would be noise that hides the direction of the work. The serpent is the only thing on the page that moves.\n\n**How it is drawn.** All three are glyphs drawn new for the page, in the manner of the logo's serpent. They are never cut from the logo files, which are trademarks used only as they are, and the logo is not legible at these sizes (its least size is 48 px). The serpent has no orange tail of its own: it is orange all over when a person must decide, and in one colour otherwise. The gap of the open ring is wide enough to see at 14 px. As built, the ring is thick and filled, with a blunt head at the top that chases, clockwise, a tail thinning to a point; the head of a loop's return is a viper's, wide at the jaw and narrowing to the snout, 10 px long against the triangle's 8. The eye of the logo's serpent is left out: it cannot be seen at these sizes. The head points along its arrow and reads as an arrowhead at 100% zoom, about the size of the triangle it replaces. Each is filled or stroked in a token with `--as: shape` and 3:1 or more on its ground, and the legend gets an entry for each. With `prefers-reduced-motion: reduce` the serpent never turns, and the time since the last line still says whether the run works. Over a long run the turns come again and again, beside words a person reads: WCAG 2.2.2 (Pause, Stop, Hide) counts that as moving content, so Motion in the bar stops it (Mode switch, realm picker and Motion). As built, a turn is one whole turn clockwise about the centre of the ring, the way the head chases the tail, from rest to rest, so it ends where it began; a new turn never starts over one under way.",
+        "body": "Agreed with the founder on 2026-12-12, and built the same day. Jormungandr, the serpent that bites its own tail, is the loop, and the emblem of the brand. The page shows it in three places, all about loops and runs, and nowhere else:\n\n1. **The loop's return.** The arrow from a loop's reviewers back to its implementer (kind `findings`, whose words give the attempts) ends in a serpent's head in place of the triangle. Every other arrow keeps the plain triangle.\n\n2. **The run's serpent.** In run mode, a serpent ring of about 20 px stands before the run's state word in the run's top line. It is the run's pulse, and the place to look at a glance: the top line keeps its size, where a mark on a map zoomed out to Fit is a few pixels.\n\n3. **The loop's serpent.** On the map, the mark of a loop in a run is the same ring, 14 px, in place of the icon of its state: an open loop's mark stands in the 16 px padding under what it holds, where a ring of 16 px touched the frame's edge. It takes the colour of its state, and it turns with the run's serpent while the run works in that loop.\n\n**What the serpent says.** It moves only when the run does. Each time the page asks for the run (every 3 s while it runs) and the run has written a new ledger line since the last answer, the serpent makes one turn of 700 ms and stops. A serpent that is still while the state says running tells the operator that nothing has happened for a while, and the words beside it say how long (the time since the last line). The serpent never turns on a timer: a spinner that turns by itself keeps turning when the process has died, and this one must not.\n\n| The run | The serpent | | --- | --- | | running, with new lines | open ring, `text`, one turn for each answer that brings new lines | | running, no new line | open ring, `text`, still | | waiting for a person (at a gate) | open ring, `accent`, still: a person decides here, so the serpent takes the gate's orange | | failed, interrupted | open ring, `crit`, still: `ygg resume` can still go on with it | | paused, unknown | open ring, `muted`, still | | done | closed ring, the head biting the tail, `ok`, still |\n\n**Open and closed.** Until a run is done, the serpent is an open ring: its head chases its tail, with a clear gap between them (about a sixth of the ring). When the run is done, the head bites the tail and the ring closes: the ouroboros of the logo, the work come full circle. The shape tells \"done\" from every other state at a glance, also without colour and without motion, and it tells a finished run from one that is still but may go on. A failed run stays open, because `ygg resume` can restart it; only a run with nothing more to do closes. On the map, a loop that is done closes its ring too, in `text`, as the map's done marks are.\n\nOrange means that a person decides, so the serpent is orange only when the run waits for one, never for every stop. A failed run is `crit`, as every failed state is, a paused one is `muted`, and a done one is `ok`, as \"accepted\" is in the verdict. The words of the state stay beside the serpent in every case, so neither the colour nor the motion is ever the only teller.\n\nThe identity says of type that the rarer the job, the more character a face can carry; the same holds here. A serpent on the run and on each loop is a mark, and a serpent on every arrow or box would be noise that hides the direction of the work. The serpent is the only thing on the page that moves.\n\n**How it is drawn.** All three are glyphs drawn new for the page, in the manner of the logo's serpent. They are never cut from the logo files, which are trademarks used only as they are, and the logo is not legible at these sizes (its least size is 48 px). The serpent has no orange tail of its own: it is orange all over when a person must decide, and in one colour otherwise. The gap of the open ring is wide enough to see at 14 px. As built, the ring is thick and filled, with a blunt head at the top that chases, clockwise, a tail thinning to a point; the head of a loop's return is a viper's, wide at the jaw and narrowing to the snout, 10 px long against the triangle's 8. The eye of the logo's serpent is left out: it cannot be seen at these sizes. The head points along its arrow and reads as an arrowhead at 100% zoom, about the size of the triangle it replaces. Each is filled or stroked in a token with `--as: shape` and 3:1 or more on its ground, and the legend gets an entry for each. With `prefers-reduced-motion: reduce` the serpent never turns, and the time since the last line still says whether the run works. Over a long run the turns come again and again, beside words a person reads: WCAG 2.2.2 (Pause, Stop, Hide) counts that as moving content, so Motion in the bar stops it (Mode switch, realm picker and Motion). As built, a turn is one whole turn clockwise about the centre of the ring, the way the head chases the tail, from rest to rest, so it ends where it began; a new turn never starts over one under way. The three drawings are kept as SVG files in `docs/serpent`, and `docs/serpent/serpent.md` says how to draw them again and put them in the page.",
         "section": "shapes"
       }
     ],
     "dos": [
       "**Do** take every colour and size from `tokens.css` custom properties. Change the identity, then write the copy again with `tokens-copy.sh`.",
-      "**Do** name the ground of each colour with `--on`, and mark a shape fill with `--as: shape`, so `style_test.go` can check the pair in both modes.",
-      "**Do** tell each state with a sign or glyph and a word as well as a colour.",
-      "**Do** use `muted` (`#9AA3B2` dark, `#4F5868` light) to make something quieter.",
-      "**Do** keep orange (`#FF4F00`) for gates and runs that wait at a gate, with Midnight (`#0B0D12`) on it.",
+      "**Do** name the ground of each colour with `--on`, and mark a shape fill with `--as: shape`, so the style test can check the pair in both modes.",
+      "**Do** tell each state with an icon and a word as well as a colour.",
+      "**Do** use `muted` to make something quieter.",
+      "**Do** keep orange (`accent`) for gates and runs that wait at a gate, with Midnight (`on-accent`) on it.",
       "**Do** start the tab's title with the run's state in run mode, so a cut title still says it.",
       "**Do** keep the brand's myth in the names and in the serpent: a loop's return arrow, the run's pulse, a loop's mark.",
-      "**Do** use Mono for what a file holds and Inter for what the page says.",
-      "**Do** keep spacing on the 4 px grid, and controls 32 px high (24 px for value buttons).",
+      "**Do** use Inter for the sentences the page says, and Mono for labels, ids, values and what a file holds.",
+      "**Do** use the brand's icons, 16 px beside UI text, with an accessible name on an icon-only control.",
+      "**Do** keep spacing on the brand's scale (8, 12, 16, 24, 32, 48, 64 px), and every control 32 px high at the least, value buttons and cues too.",
       "**Do** keep a live region in the DOM when it is empty: no height, no rule, never `display: none`.",
       "**Do** say at each edge of the map what lies past it, since the map shows no scrollbar.",
-      "**Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline."
+      "**Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline (`on-accent` on the waiting band). <!-- markdownlint-disable-next-line MD026 -->"
     ],
     "donts": [
-      "**Don't** edit `internal/graphserve/page/tokens.css`. It is generated.",
-      "**Don't** write a hex value, a colour function, a named colour or a font family in `page.css`.",
+      "**Don't** edit the page's `tokens.css`. It is generated.",
+      "**Don't** write a hex value, a colour function, a named colour or a font family in the page's stylesheet.",
       "**Don't** use orange for errors, selection, hover, links or a toggle that is on. Errors use `crit`.",
       "**Don't** put white text on orange.",
       "**Don't** use `opacity` between 0 and 1, `filter`, `backdrop-filter` or `mix-blend-mode`.",
       "**Don't** draw Norse ornament on the page (runes, knotwork, carved textures), and don't cut shapes from the logo files.",
-      "**Don't** add shadows, gradients, glow or translucent panels. The neon IDE dark theme is the look this page rejects.",
+      "**Don't** add a shadow other than `--shadow-overlay` on what floats over the map, and no gradient, glow or translucent panel. The neon IDE dark theme is the look this page rejects.",
       "**Don't** colour YAML or prompt text by syntax.",
       "**Don't** fill map boxes with a status colour or colour them by kind. Line style and weight tell the kind.",
-      "**Don't** put `warn` on `surface` (4.46:1 in light mode).",
-      "**Don't** use Cinzel, Fjalla One, Literata or the runes on this page.",
+      "**Don't** put a character or an emoji in place of an icon (\"✓\", \"×\", \"+\", \"−\", \"→\"), mix in another icon set or draw an icon of your own.",
+      "**Don't** use a spacing, corner, duration or icon size that is not on the brand's scale.",
+      "**Don't** use Cinzel, Literata or the runes on this page.",
       "**Don't** draw over the favicon's serpent or animate the favicon: a run's state is a still dot in the ring's centre (The tab).",
       "**Don't** animate anything but the serpent (The Serpent Rule), and never turn it on a timer: it turns only when the run writes a new line. `prefers-reduced-motion` turns all motion off, and so does Motion in the bar."
     ]
