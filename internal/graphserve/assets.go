@@ -8,7 +8,7 @@ import (
 	"slices"
 )
 
-//go:embed page
+//go:embed page runpage
 var pageFS embed.FS
 
 // Assets are the page's files, by the name the a/ route serves them under (page.html is not one of them).
@@ -65,4 +65,14 @@ func (r *root) ReadDir(n int) ([]fs.DirEntry, error) {
 	out := r.entries[:n]
 	r.entries = r.entries[n:]
 	return out, nil
+}
+
+// RunPageAssets are the files of the new run view (runpage/), by the name the a/ route serves them under; its page.html
+// is not one of them.
+func RunPageAssets() fs.FS {
+	sub, err := fs.Sub(pageFS, "runpage")
+	if err != nil {
+		panic(err) // the folder is embedded above
+	}
+	return hide(sub, "page.html")
 }
