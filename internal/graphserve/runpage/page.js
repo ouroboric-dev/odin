@@ -41,17 +41,8 @@
   function closePops() { pops.forEach(function (show) { show(false); }); }
 
   // ---- The list
-  function ring(mark) {
-    var svg = document.createElementNS(SVG, 'svg');
-    svg.setAttribute('class', 'ring ' + mark.color);
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('aria-hidden', 'true');
-    var c = document.createElementNS(SVG, 'circle');
-    c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '8');
-    if (!mark.closed) c.setAttribute('stroke-dasharray', '41.9 8.4'); // the ring is open
-    svg.append(c);
-    return svg;
-  }
+  // The serpent ring is drawn by detail.js, which the table's state column uses too.
+  function ring(mark) { return YggDetail.ring(mark); }
 
   function runItem(entry, key, now) {
     var item = make('li'), button = make('button', 'run');

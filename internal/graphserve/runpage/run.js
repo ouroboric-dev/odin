@@ -8,6 +8,8 @@
 //   YggRun.visible(rows, folds)       ->  the rows to show: those with every parent above open
 //   YggRun.isOpen(row, folds)         ->  whether a row is open: a person's choice, else the row's own start
 //   YggRun.setAll(rows, open)         ->  the folds that Expand all and Collapse all set
+//   YggRun.mark(state)                ->  the serpent ring of a state: { color, closed }, as the run list has it
+//   YggRun.allShut(rows, folds)       ->  whether every fold is closed: the one button then expands, else it collapses
 //   YggRun.canReject(reason), notice(), fileText(waiting)   ->  the words of the decision
 //   YggRun.stages(view)               ->  the stages of the view, by the rule below
 //
@@ -256,6 +258,23 @@ var YggRun = (function () {
     return folds;
   }
 
+  // allShut: every fold of the table is closed, so its one button offers to expand; else it offers to collapse. A table
+  // with no fold has nothing shut.
+  function allShut(all, folds) {
+    const foldable = all.filter((r) => r.fold);
+    return foldable.length > 0 && foldable.every((r) => !isOpen(r, folds));
+  }
+
+  // mark is the serpent ring of a row's state, as the run list draws it: a colour token, and closed when there is no more to
+  // do. The words of the state are its tooltip.
+  const RING = {
+    done: { color: 'ok', closed: true }, waiting: { color: 'accent', closed: false }, running: { color: 'text', closed: false },
+    failed: { color: 'crit', closed: false }, blocked: { color: 'crit', closed: false }, interrupted: { color: 'crit', closed: false },
+    paused: { color: 'muted', closed: false }, todo: { color: 'muted', closed: false }, skipped: { color: 'muted', closed: true },
+  };
+
+  function mark(state) { return Object.assign({}, RING[state] || RING.todo); }
+
   // ---- The decision
 
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
@@ -271,5 +290,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, canReject: canReject, notice: notice, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, canReject: canReject, notice: notice, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();

@@ -81,7 +81,7 @@ func TestRunPageHasTheBarAndTheList(t *testing.T) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
-	for _, later := range []string{"decide", "map", "<table", "reject", "approve"} {
+	for _, later := range []string{"decide", "<table", "reject", "approve"} {
 		if strings.Contains(strings.ToLower(html), later) {
 			t.Errorf("the page holds %q, which is not in this slice", later)
 		}
@@ -159,7 +159,7 @@ func TestRunPageRulesOfTheList(t *testing.T) {
 func TestRunPageScriptsWaitForTheBody(t *testing.T) {
 	html := pageOf(t, runPageServer(t, true))
 	tags := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
-	want := map[string]bool{"a/mode.js": false, "a/runs.js": true, "a/run.js": true, "a/detail.js": true, "a/page.js": true}
+	want := map[string]bool{"a/mode.js": false, "a/runs.js": true, "a/run.js": true, "a/layout.js": true, "a/map.js": true, "a/mapview.js": true, "a/detail.js": true, "a/page.js": true}
 	if len(tags) != len(want) {
 		t.Fatalf("the page has %d script tags, want %d: %v", len(tags), len(want), tags)
 	}

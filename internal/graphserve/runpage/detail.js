@@ -2,6 +2,10 @@
 // of stages and tasks. It reads api/run and api/view?run= and nothing else, and draws what YggRun (run.js) says. It
 // writes nothing: the server has no route that takes an answer, so Approve and Reject say so.
 //
+// Under the decide box the lower part has two halves: the Map overview (the run's map, laid out by YggLayout from
+// page/layout.js and coloured by the node states of api/run, see map.js and mapview.js) and the table. Each half hides
+// to its own edge, one at a time. The overview's button opens the full map in the place of the lower part.
+//
 //   YggDetail.open(id)      picks a run: fetches it and draws it; an empty id leaves the panel with a line of help
 //   YggDetail.refresh()     fetches the run picked again, as the page's tick does
 (function () {
@@ -15,12 +19,29 @@
   var answered = false;  // the person pressed Approve or Reject: the notice shows
   var asked = 0;         // the number of the last fetch, so an old answer never draws over a newer one
   var drawn = Date.now();
+  var hidden = YggMap.hidden; // the half hidden to its edge: "", "map" or "stages"; it stays when another run is picked
+  var fullOpen = false;  // the full map is open, in the place of the decide box and the halves
+  var mv = null;         // the full map's view { scale, x, y }; null until it was fitted
+  var onBox = '';        // the box of the full map the detail panel is open for
+  var shut = [];         // the stages and loops the full map shows closed
+  var fitted = true;     // the full map is fitted to its pane: zooming or moving it, and Go to the gate, end that
+  var stageFor = null, stageCache = [];
+  var layoutNow = 'tall'; // the overview's arrangement, 'tall' or 'wide'; it stays through the page's refreshes
+  var resizing = null;    // the window's resize listener of the overview drawn now
+  var watcher = null;     // watches the overview's frame, to choose the arrangement again when it changes
+  var goGate = false;    // Go to the gate opened a fold: once the map is drawn again, the gate is put in the middle
 
   var ICONS = {
     check: '<path d="M20 6 9 17l-5-5"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    'chevrons-down-up': '<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>',
+    'chevrons-up-down': '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+    'chevron-left': '<path d="m15 18-6-6 6-6"/>',
+    'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+    'maximize-2': '<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>',
     minus: '<path d="M5 12h14"/>',
     'chevron-right': '<path d="m9 18 6-6-6-6"/>',
     'chevron-down': '<path d="m6 9 6 6 6-6"/>',
@@ -53,6 +74,28 @@
     b.addEventListener('click', onclick);
     return b;
   }
+  // foldButton is the arrow that hides a half to its edge, and the button at the edge that brings it back: one function,
+  // so both are the same size, and page.css puts both at the same place (see .fold), the pointer stays where it is.
+  function foldButton(side, words, name, onclick) {
+    var b = tool(name, words, onclick);
+    b.classList.add('fold', 'fold-' + side);
+    return b;
+  }
+
+  // ring is the serpent ring of the run list: a mark of { color, closed }.
+  function ring(mark) {
+    var NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'ring ' + mark.color);
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    var c = document.createElementNS(NS, 'circle');
+    c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '8');
+    if (!mark.closed) c.setAttribute('stroke-dasharray', '41.9 8.4'); // the ring is open
+    svg.append(c);
+    return svg;
+  }
+
   function command(cls, name, words, onclick) {
     var b = make('button', 'cmd ' + cls);
     b.type = 'button';
@@ -144,9 +187,13 @@
   }
 
   function stateCell(row) {
+    // The serpent ring of the run list in the state's colour; the words are its tooltip and its accessible name.
     var cell = make('td', 'state');
     var span = make('span', 'st ' + row.state);
-    span.append(icon(OF_STATE[row.state] || 'circle'), document.createTextNode(row.stateWords));
+    span.title = row.stateWords;
+    span.setAttribute('role', 'img');
+    span.setAttribute('aria-label', row.stateWords);
+    span.append(ring(YggRun.mark(row.state)));
     cell.append(span);
     return cell;
   }
@@ -175,12 +222,14 @@
   }
 
   function table(model) {
-    var wrap = make('section', 'stages');
-    wrap.setAttribute('aria-label', 'Stages and tasks');
+    var wrap = make('div', 'stages');
     var head = make('div', 'stages-head');
+    // One button for all the folds, as the map has: it expands when every fold is closed, and collapses otherwise.
     head.append(make('h2', '', 'Stages and tasks'),
-      tool('plus', 'Expand all', function () { folds = YggRun.setAll(model.rows, true); draw(); }),
-      tool('minus', 'Collapse all', function () { folds = YggRun.setAll(model.rows, false); draw(); }));
+      YggRun.allShut(model.rows, folds)
+        ? tool('chevrons-up-down', 'Expand all', function () { folds = YggRun.setAll(model.rows, true); draw(); })
+        : tool('chevrons-down-up', 'Collapse all', function () { folds = YggRun.setAll(model.rows, false); draw(); }));
+    if (YggMap.canHide(hidden, 'stages')) head.append(foldButton('right', 'Hide stages and tasks', 'chevron-right', function () { hidden = YggMap.hide(hidden, 'stages'); draw(); }));
     var t = make('table');
     var thead = make('thead'), hr = make('tr');
     ['Stage / task', 'State', 'Time', 'Cost', 'Rounds'].forEach(function (w, i) {
@@ -200,6 +249,169 @@
     return wrap;
   }
 
+  // ---- The map: the overview, and the full map
+
+  // The overview draws every loop closed but the one at work; the full map starts so, and the person opens and closes.
+  // stageList: the stages of the view, which fold like loops; worked out once for each view that comes.
+  function stageList() {
+    if (stageFor !== view) { stageFor = view; stageCache = YggMapView.stages(view); }
+    return stageCache;
+  }
+
+  function mapPlan(closed) { return YggMapView.plan(view, closed); }
+
+  function overview(p) {
+    var wrap = make('div', 'overview');
+    var head = make('div', 'stages-head');
+    // The hide arrow faces the edge it hides to: the map's is at the left, the table's at the right.
+    if (YggMap.canHide(hidden, 'map')) head.append(foldButton('left', 'Hide the map', 'chevron-left', function () { hidden = YggMap.hide(hidden, 'map'); draw(); }));
+    head.append(make('h2', '', 'Map overview'));
+    var open = tool('maximize-2', 'Open the full map', function () { fullOpen = true; mv = null; fitted = true; onBox = ''; shut = YggMap.overviewClosed(view, doc, stageList()); draw(); });
+    open.disabled = !p;
+    head.append(open);
+    wrap.append(head);
+    if (p) {
+      var frame = make('div', 'miniature');
+      // Two arrangements of the same map. The tall one: the loops done in a column above the open one, those to come in a
+      // column under it. The wide one, for a frame that is wide and low: the columns at its left and right. The page draws
+      // the one that comes out larger in the frame, and again when the frame changes (the window, a half hidden).
+      var plans = { tall: YggMap.stack(p, 32, 24), wide: YggMap.stackWide(p, 32, 24) };
+      var sizes = { tall: YggMapView.size(plans.tall), wide: YggMapView.size(plans.wide) };
+      var drawnWith = '';
+      var arrange = function () {
+        var f = frame.getBoundingClientRect();
+        var next = YggMap.choose(sizes, { w: f.width, h: f.height }, layoutNow);
+        if (next === drawnWith && frame.firstChild) return;
+        layoutNow = next;
+        drawnWith = next;
+        frame.setAttribute('data-arrangement', next);
+        frame.replaceChildren(YggMapView.svg(plans[next], doc, { words: false, pick: null, toggle: null }));
+      };
+      arrange();
+      wrap.arrange = arrange;
+      // The frame changes with its half, and with the window: the observer sees both, and the window's own event is a second way
+      // to hear of the second (an observer that does not fire must not leave the drawing as it was).
+      if (resizing) window.removeEventListener('resize', resizing);
+      resizing = arrange;
+      window.addEventListener('resize', resizing);
+      if (typeof ResizeObserver !== 'undefined') {
+        watcher = new ResizeObserver(arrange);
+        watcher.observe(frame);
+      }
+      wrap.append(frame);
+    } else {
+      wrap.append(make('p', 'help', 'This run has no map to show.'));
+    }
+    return wrap;
+  }
+
+  // edge is what a hidden half leaves at its edge: a button that brings it back, and its name written upright.
+  function edge(side, name, words, icon) {
+    var wrap = make('div', 'edge');
+    wrap.append(foldButton(side === 'map' ? 'left' : 'right', words, icon, function () { hidden = YggMap.show(hidden); draw(); }), make('span', 'edge-name', name));
+    return wrap;
+  }
+
+  function halves(model, p) {
+    var wrap = make('div', 'halves');
+    wrap.setAttribute('data-hidden', hidden);
+    var left = make('section', 'pane pane-map');
+    left.setAttribute('aria-label', 'Map');
+    left.append(hidden === 'map' ? edge('map', 'Map', 'Show the map', 'chevron-right') : overview(p));
+    var right = make('section', 'pane pane-stages');
+    right.setAttribute('aria-label', 'Stages and tasks');
+    right.append(hidden === 'stages' ? edge('stages', 'Stages and tasks', 'Show stages and tasks', 'chevron-left') : table(model));
+    wrap.append(left, make('div', 'vr'), right);
+    return wrap;
+  }
+
+  function fullMap(p) {
+    var wrap = make('section', 'fullmap');
+    wrap.setAttribute('aria-label', 'Full map');
+    var bar = make('div', 'mapbar');
+    var canvas = make('div', 'canvas');
+    var sheet = make('div', 'sheet');
+    var level = make('span', 'level');
+    var size = YggMapView.size(p);
+    function pane() { return { w: canvas.clientWidth, h: canvas.clientHeight }; }
+    function apply() {
+      sheet.style.transform = 'translate(' + mv.x + 'px, ' + mv.y + 'px) scale(' + mv.scale + ')';
+      level.textContent = YggMap.percent(mv);
+    }
+    var fitButton;
+    function pressed() { if (fitButton) fitButton.setAttribute('aria-pressed', String(fitted)); }
+    function fitIt() { mv = YggMap.fit(size, pane(), 16); fitted = true; apply(); pressed(); }
+    // unfit: the person moved or zoomed the map, so it is no longer the fitted one and later folds leave it where it is.
+    function unfit() { fitted = false; pressed(); }
+    function centreGate() {
+      var o = YggMapView.origin;
+      var boxes = p.boxes.map(function (b) { return { id: b.id, x: b.x + o.x, y: b.y + o.y, w: b.w, h: b.h }; });
+      mv = YggMap.atGate(boxes, YggMap.gateBox(doc), pane()); // in the middle, at 100%
+      unfit();
+      apply();
+    }
+    // The gate may be inside a loop or stage that is folded, with no box on the map: open what hides it, draw the map
+    // again, and then go to it.
+    function reach() {
+      var open = YggMap.reveal(view, stageList(), shut, YggMap.gateBox(doc));
+      if (open.length !== shut.length) { shut = open; goGate = true; draw(); return; }
+      centreGate();
+    }
+    function shutTo(list) { shut = list; fitted = true; draw(); } // all at once: the map is fitted again
+    bar.append(
+      command('', 'arrow-left', 'Back', function () { fullOpen = false; onBox = ''; draw(); }),
+      tool('minus', 'Zoom out', function () { mv = YggMap.zoom(mv, -1, pane()); unfit(); apply(); }),
+      tool('plus', 'Zoom in', function () { mv = YggMap.zoom(mv, 1, pane()); unfit(); apply(); }),
+      fitButton = command('', 'maximize', 'Fit', fitIt));
+    fitButton.title = 'Fit the whole map';
+    if (YggMap.gateBox(doc) !== '') bar.append(command('', 'clock', 'Go to the gate', reach));
+    bar.append(
+      // One button for all the folds: it expands when every stage and loop is closed, and collapses otherwise.
+      YggMap.allShut(view, stageList(), shut)
+        ? tool('chevrons-up-down', 'Expand all', function () { shutTo([]); })
+        : tool('chevrons-down-up', 'Collapse all', function () { shutTo(YggMap.collapseAll(view, stageList())); }),
+      level);
+    pressed();
+
+    sheet.append(YggMapView.svg(p, doc, { words: true, pick: function (id) { onBox = id; draw(); }, toggle: function (id) { shut = YggMap.toggle(shut, id); draw(); } }));
+    canvas.append(sheet);
+    // A press on the map's ground and a drag moves it; a press on a box picks the box and leaves the view alone.
+    var from = null;
+    canvas.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var r = canvas.getBoundingClientRect();
+      mv = YggMap.wheel(mv, { deltaX: e.deltaX, deltaY: e.deltaY, shiftKey: e.shiftKey }, { x: e.clientX - r.left, y: e.clientY - r.top });
+      unfit();
+      apply();
+    }, { passive: false });
+    canvas.addEventListener('pointerdown', function (e) { if (e.target.closest('.box')) return; e.preventDefault(); from = { x: e.clientX - mv.x, y: e.clientY - mv.y }; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', function (e) { if (from && mv) { mv = { scale: mv.scale, x: e.clientX - from.x, y: e.clientY - from.y }; unfit(); apply(); } });
+    canvas.addEventListener('pointerup', function () { from = null; });
+    canvas.addEventListener('click', function () { if (onBox !== '') { onBox = ''; draw(); } });
+    wrap.append(bar, canvas);
+    if (onBox !== '') wrap.append(boxDetail());
+    // The canvas has its size once it is on the page: the first view is the whole map, fitted.
+    wrap.fit = function () {
+      if (mv && !fitted) apply(); else fitIt();
+      if (goGate) { goGate = false; centreGate(); }
+    };
+    return wrap;
+  }
+
+  function boxDetail() {
+    var d = YggMap.detail(onBox, doc, view);
+    var aside = make('aside', 'boxdetail');
+    aside.setAttribute('aria-label', 'Detail of ' + d.title);
+    var head = make('div', 'stages-head');
+    head.append(make('h2', '', d.title), tool('x', 'Close the detail', function () { onBox = ''; draw(); }));
+    aside.append(head);
+    if (d.kind !== '') aside.append(make('p', 'line', d.kind));
+    var st = make('p', 'st ' + d.state);
+    st.append(icon(OF_STATE[d.state] || 'circle'), document.createTextNode(d.words));
+    aside.append(st);
+    return aside;
+  }
+
   // ---- Drawing
   function area() { return document.getElementById('detail'); }
 
@@ -208,6 +420,8 @@
     if (!el) return;
     var focused = el.contains(document.activeElement) ? document.activeElement : null;
     var again = focused && focused.dataset.fold ? '[data-fold="' + CSS.escape(focused.dataset.fold) + '"]' : '';
+    if (watcher) { watcher.disconnect(); watcher = null; }
+    if (resizing) { window.removeEventListener('resize', resizing); resizing = null; }
     el.replaceChildren();
     if (picked === '') {
       el.append(make('p', 'help pad', 'Pick a run from the list.'));
@@ -216,8 +430,18 @@
     } else if (doc) {
       drawn = Date.now();
       el.append(top(doc.run, doc.waiting));
-      if (doc.waiting) el.append(decide(doc.waiting));
-      el.append(make('hr', 'rule'), table(YggRun.rows(doc, view, drawn)));
+      var p = mapPlan(fullOpen ? shut : YggMap.overviewClosed(view, doc, stageList()));
+      if (fullOpen && p) {
+        var full = fullMap(p);
+        el.append(make('hr', 'rule'), full);
+        full.fit();
+      } else {
+        fullOpen = false;
+        if (doc.waiting) el.append(decide(doc.waiting));
+        el.append(make('hr', 'rule'), halves(YggRun.rows(doc, view, drawn), p));
+        var shown = el.querySelector('.overview'); // its frame has a size now that it is on the page
+        if (shown && shown.arrange) shown.arrange();
+      }
     } else {
       el.append(make('p', 'help pad', 'Reading the run.'));
     }
@@ -265,8 +489,9 @@
   }
 
   window.YggDetail = {
+    ring: ring,
     open: function (id) {
-      if (id !== picked) { picked = id; doc = null; view = null; problem = ''; folds = {}; answered = false; }
+      if (id !== picked) { picked = id; doc = null; view = null; problem = ''; folds = {}; answered = false; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
       draw();
       return load();
     },

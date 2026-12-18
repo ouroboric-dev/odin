@@ -90,7 +90,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .list { background: var(--color-surface); border-right: 1px solid var(--color-border); overflow-y: auto; }
 .note { padding: var(--space-3); font: var(--weight-ui) 12px/1.4 var(--font-ui); color: var(--color-muted); }
 .note[hidden] { display: none; }
-#detail { min-width: 0; min-height: 0; overflow-y: auto; }
+/* The panel is a column: the top and the decide box as high as they are, the lower part what is left. */
+#detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
+.top, .decide, .rule { flex: none; }
 
 /* A group of runs: its head folds it. */
 .head {
@@ -173,14 +175,82 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   font: var(--weight-ui) var(--text-small) var(--font-ui);
 }
 .cmd:hover { border-color: var(--color-text); }
+.cmd[aria-pressed="true"] { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
 .cmd.go { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
 .cmd.invert { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
 .cmd.go:focus-visible { outline-color: var(--focus-color-on-accent); }
 
 .rule { border: 0; border-top: 1px solid var(--color-border); }
 
+/* The lower part: two halves under a vertical rule. A half hides to its own edge and the other takes all the width; the
+   edge is one button wide. Only one half is hidden at a time. */
+.halves { display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr); flex: 1 1 auto; min-height: 320px; } /* what is left of the panel; each half scrolls on its own */
+.halves { --edge-gap: var(--space-1); }
+.halves[data-hidden="map"] { grid-template-columns: calc(var(--target) + 2 * var(--edge-gap)) 1px minmax(0, 1fr); }
+.halves[data-hidden="stages"] { grid-template-columns: minmax(0, 1fr) 1px calc(var(--target) + 2 * var(--edge-gap)); }
+.halves .vr { align-self: stretch; background: var(--color-border); }
+/* The hide arrow is sticky: it and the button at the edge that brings the half back are placed by one rule, at the edge gap from
+   the outside edge and the top gap from the rule, so a person who hid a half finds the button under the pointer. */
+.pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
+.fold { position: absolute; top: var(--space-3); z-index: 1; }
+.fold-left { left: var(--edge-gap); }
+.fold-right { right: var(--edge-gap); }
+.overview .stages-head { padding-left: calc(var(--target) + 2 * var(--edge-gap) - var(--space-4)); }
+.stages .stages-head { padding-right: calc(var(--target) + 2 * var(--edge-gap) - var(--space-4)); }
+.edge { display: flex; flex-direction: column; align-items: center; padding-top: calc(var(--space-3) + var(--target) + var(--space-2)); }
+.edge-name { writing-mode: vertical-rl; font: var(--weight-ui-strong) var(--text-small) var(--font-ui); color: var(--color-muted); }
+
+/* The Map overview: the run's map, scaled down to fit the half, never up. */
+.overview { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: var(--space-3) var(--space-4) var(--space-4); }
+.miniature { position: relative; flex: 1 1 auto; min-height: 160px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); overflow: hidden; }
+/* The drawing fills its frame and keeps its proportions: as large as fits, in both ways, whatever the window. */
+.miniature .mapsvg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+
+/* The full map: its bar, the canvas that holds the map and moves it, and the detail of a box at the right. */
+#detail:has(.fullmap) { overflow: hidden; }
+.fullmap { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.mapbar { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-4); }
+.level { margin-left: auto; font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.canvas { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.canvas:active { cursor: grabbing; }
+.mapsvg text { user-select: none; pointer-events: none; }
+.sheet { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.boxdetail { position: absolute; top: 0; right: 0; bottom: 0; width: 320px; padding: var(--space-3); background: var(--color-surface); border-left: 1px solid var(--color-border); overflow-y: auto; }
+
+/* The map's drawing: flat boxes, 1 px lines, the colour of a box its state's. The gate is the one orange. */
+.mapsvg .shape { fill: var(--color-bg); stroke: var(--color-text); stroke-width: 1.5; }
+.mapsvg .name { fill: var(--color-text); font-family: var(--font-mono); font-weight: var(--weight-ui-strong); } /* the size is each text's own: it is made to fit its box */
+.mapsvg .words { fill: var(--color-muted); font-family: var(--font-mono); font-weight: var(--weight-mono); }
+.mapsvg .state-todo .shape, .mapsvg .state-skipped .shape { stroke: var(--color-muted); }
+.mapsvg .state-todo .name, .mapsvg .state-skipped .name { fill: var(--color-muted); }
+.mapsvg .state-running .shape { stroke-width: 4; }
+.mapsvg .state-done .shape { stroke: var(--color-ok); }
+.mapsvg .state-failed .shape, .mapsvg .state-interrupted .shape { stroke: var(--color-crit); }
+.mapsvg .state-paused .shape { stroke-dasharray: 4 3; }
+.mapsvg .state-waiting .shape { stroke: var(--color-accent-text); }
+.mapsvg .gate-box .shape { fill: var(--color-accent); stroke: var(--color-accent); }
+/* A frame only holds boxes: no fill, whatever its node's state; it keeps the state's line. */
+.mapsvg .frame .shape { fill: none; stroke-dasharray: 6 4; }
+.mapsvg .frame.state-todo .shape, .mapsvg .frame.state-done .shape { stroke: var(--color-muted); }
+.mapsvg .waits { fill: var(--color-accent-text); font: var(--weight-ui-strong) 11px var(--font-mono); }
+.mapsvg .arrow { fill: none; stroke: var(--color-muted); stroke-width: 1.5; }
+.mapsvg .arrow.order { stroke-width: 1; }
+.mapsvg .arrow.implied { stroke-dasharray: 2 4; }
+.mapsvg .gate-box .tier { fill: var(--color-accent-text); }
+.mapsvg .leader { stroke: var(--color-muted); stroke-width: 1; }
+.mapsvg .stagemark .column { fill: none; stroke: var(--color-muted); stroke-dasharray: 2 4; }
+.mapsvg .closed .shape.back { fill: var(--color-bg); stroke: var(--color-muted); }
+.mapsvg .toggle { cursor: pointer; }
+.mapsvg .toggle .hit { fill: var(--color-bg); stroke: var(--color-muted); stroke-width: 1; }
+.mapsvg .toggle:hover .hit { stroke: var(--color-text); }
+.mapsvg .toggle .chev { fill: none; stroke: var(--color-text); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.mapsvg .toggle:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+.mapsvg .head { fill: var(--color-muted); }
+.mapsvg .box[role="button"] { cursor: pointer; }
+.mapsvg .box:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+
 /* Stages and tasks. Numbers are tabular and right-aligned; a dash is a figure the engine has not given. */
-.stages { padding: var(--space-3) var(--space-4) var(--space-4); }
+.stages { flex: none; padding: var(--space-3) var(--space-4) var(--space-4); }
 .stages-head { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); }
 .stages-head h2 { flex: 1 1 auto; font: var(--weight-ui-strong) var(--text-small) var(--font-ui); }
 .stages table { width: 100%; border-collapse: collapse; font: var(--weight-mono) 13px/1.4 var(--font-mono); }

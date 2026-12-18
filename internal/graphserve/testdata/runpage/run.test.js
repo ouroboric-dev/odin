@@ -164,6 +164,12 @@ assert.strictEqual(R.isOpen(row("task:T1"), { "task:T1": true }), true);
 deep(R.setAll(out.rows, true).tasks, true);
 assert.strictEqual(R.setAll(out.rows, false).tasks, false);
 assert.ok(!("grade" in R.setAll(out.rows, true)), "a row with nothing under it has no fold");
+// One button for all the folds, as the map has: it offers Expand only when every fold is closed, and Collapse otherwise.
+assert.strictEqual(R.allShut(out.rows, R.setAll(out.rows, false)), true);
+assert.strictEqual(R.allShut(out.rows, R.setAll(out.rows, true)), false);
+assert.strictEqual(R.allShut(out.rows, {}), false, "the rows that start open make it Collapse");
+assert.strictEqual(R.allShut(out.rows, Object.assign(R.setAll(out.rows, false), { tasks: true })), false, "one open fold is enough");
+assert.strictEqual(R.allShut([{ key: "a", fold: false, open: false }], {}), false, "nothing folds: nothing is shut");
 
 // ---- Without the graph, the rows are the run's nodes in the run's order, and the tasks come last.
 const flat = R.rows(runDoc, undefined, NOW);
@@ -188,4 +194,17 @@ assert.strictEqual(R.fileText({ file: "gates/g.md", text: "# Gate" }), "# Gate")
 assert.ok(/gates\/g\.md/.test(R.fileText({ file: "gates/g.md", error: "cannot read" })));
 assert.ok(/cannot read/.test(R.fileText({ file: "gates/g.md", error: "cannot read" })));
 assert.ok(/gates\/g\.md/.test(R.fileText({ file: "gates/g.md" })));
+
+// ---- The state column draws the serpent ring of the run list, in the state's colour token, closed when there is no more to do;
+// the words are its tooltip.
+deep(R.mark("done"), { color: "ok", closed: true });
+deep(R.mark("waiting"), { color: "accent", closed: false });
+deep(R.mark("running"), { color: "text", closed: false });
+deep(R.mark("failed"), { color: "crit", closed: false });
+deep(R.mark("blocked"), { color: "crit", closed: false });
+deep(R.mark("interrupted"), { color: "crit", closed: false });
+deep(R.mark("paused"), { color: "muted", closed: false });
+deep(R.mark("todo"), { color: "muted", closed: false });
+deep(R.mark("skipped"), { color: "muted", closed: true });
+deep(R.mark("odd"), { color: "muted", closed: false });
 console.log("ok");
