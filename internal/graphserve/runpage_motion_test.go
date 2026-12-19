@@ -206,3 +206,16 @@ func TestRunPageTableIndentsDeepRows(t *testing.T) {
 		}
 	}
 }
+
+// The rings are the founder's serpent drawings (serpent.js), open or closed, not circles.
+func TestRunPageRingsAreTheSerpent(t *testing.T) {
+	for _, f := range []string{"detail.js", "mapview.js"} {
+		js := runPageFile(t, f)
+		if !strings.Contains(js, "SERPENT.closed") || !strings.Contains(js, "SERPENT.open") {
+			t.Errorf("%s does not draw its ring from SERPENT", f)
+		}
+	}
+	if !regexp.MustCompile(`(?s)\nvar SERPENT = \{\n\s+open: '[^']+',\n\s+closed: '[^']+',\n\s+head: '[^']+'\n\};`).MatchString(runPageFile(t, "serpent.js")) {
+		t.Error("serpent.js holds no SERPENT with its three drawings")
+	}
+}

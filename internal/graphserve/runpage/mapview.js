@@ -83,11 +83,9 @@ var YggMapView = (function () {
   // the 16 px padding under what an open loop holds, and at the top right of a closed one. It turns once when turns is true.
   function ring(x, y, state, turns) {
     var mark = YggRun.mark(state);
-    var outer = el('g', { transform: 'translate(' + x + ' ' + y + ') scale(' + (14 / 24).toFixed(4) + ')', 'aria-hidden': 'true' });
+    var outer = el('g', { transform: 'translate(' + x + ' ' + y + ') scale(' + (14 / 20).toFixed(4) + ')', 'aria-hidden': 'true' });
     var inner = el('g', { 'class': 'mapring ' + mark.color + (turns ? ' turn' : '') });
-    var c = el('circle', { cx: 12, cy: 12, r: 8 });
-    if (!mark.closed) c.setAttribute('stroke-dasharray', '41.9 8.4');
-    inner.append(c);
+    inner.append(el('path', { d: mark.closed ? SERPENT.closed : SERPENT.open }));
     outer.append(inner);
     return outer;
   }

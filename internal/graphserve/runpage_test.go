@@ -142,7 +142,7 @@ func TestRunPageRulesOfTheList(t *testing.T) {
 func TestRunPageScriptsWaitForTheBody(t *testing.T) {
 	html := pageOf(t, runPageServer(t))
 	tags := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
-	want := map[string]bool{"a/mode.js": false, "a/motion.js": false, "a/runs.js": true, "a/run.js": true, "a/layout.js": true, "a/map.js": true, "a/mapview.js": true, "a/detail.js": true, "a/page.js": true}
+	want := map[string]bool{"a/mode.js": false, "a/motion.js": false, "a/runs.js": true, "a/serpent.js": true, "a/run.js": true, "a/layout.js": true, "a/map.js": true, "a/mapview.js": true, "a/detail.js": true, "a/page.js": true}
 	if len(tags) != len(want) {
 		t.Fatalf("the page has %d script tags, want %d: %v", len(tags), len(want), tags)
 	}

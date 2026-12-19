@@ -90,11 +90,10 @@
     var NS = 'http://www.w3.org/2000/svg';
     var svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'ring ' + mark.color + (turn ? ' turn' : ''));
-    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('viewBox', '0 0 20 20');
     svg.setAttribute('aria-hidden', 'true');
-    var c = document.createElementNS(NS, 'circle');
-    c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '8');
-    if (!mark.closed) c.setAttribute('stroke-dasharray', '41.9 8.4'); // the ring is open
+    var c = document.createElementNS(NS, 'path');
+    c.setAttribute('d', mark.closed ? SERPENT.closed : SERPENT.open);
     svg.append(c);
     return svg;
   }

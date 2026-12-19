@@ -169,7 +169,7 @@ var previewTemplate = template.Must(template.New("preview").Parse(`<!DOCTYPE htm
 <header>
   <h2>For page.js</h2>
   {{if .Same}}<p>page.js already draws these three: there is nothing to paste.</p>{{else}}
-  <p>Put these three lines in <code>internal/graphserve/serpentart/serpent.js</code>, in place of the lines of
+  <p>Put these three lines in <code>internal/graphserve/runpage/serpent.js</code>, in place of the lines of
   <code>var SERPENT = {</code> that start the same way. Then run <code>go test ./internal/graphserve/...</code>, which
   checks that the page draws what is in <code>docs/serpent</code>.</p>
   <p><button type="button" id="copy">Copy</button> <span id="copied" class="notes"></span></p>
