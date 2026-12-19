@@ -144,6 +144,8 @@ func TestTheViewOpensOnlyItsFiles(t *testing.T) {
 			if name == "Gate" && !slices.Contains(want, runRel(f.ID, "gates/design-gate-1.md")) {
 				t.Errorf("the Gate run waits at %+v; want design-gate's file", v.Waiting)
 			}
+			// The run's folder is opened once, to list its answer logs (DD-T05).
+			want = append(want, strings.TrimSuffix(runRel(f.ID, ""), "/"))
 			if got := rec.paths(); !slices.Equal(got, want) {
 				t.Errorf("the view opens %v; want %v", got, want)
 			}
