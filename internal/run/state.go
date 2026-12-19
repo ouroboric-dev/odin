@@ -93,6 +93,7 @@ type State struct {
 	RulingsGiven    map[string]int           `json:"rulings_given,omitempty"` // loop id: the loop's attempt before which the person gave the note in Rulings; a later attempt reads either text as an earlier ruling
 	Summaries       map[string]string        `json:"summaries,omitempty"`     // node id: its last result
 	Waived          map[string]bool          `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
+	GuardWaived     map[string]bool          `json:"guard_waived,omitempty"`  // merge or pointer node id: guardrail-change approved for its next land or move
 	Judged          map[string]string        `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
 	Skills          skills.Record            `json:"skills"`                  // every skill the graph names, with the set's hash (spec §5.1)
 	PromptSHA256    map[string]string        `json:"prompt_sha256,omitempty"` // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
@@ -485,6 +486,9 @@ func ParseStateToRead(dir string, data []byte) (*State, error) {
 	}
 	if s.Waived == nil {
 		s.Waived = map[string]bool{}
+	}
+	if s.GuardWaived == nil {
+		s.GuardWaived = map[string]bool{}
 	}
 	if s.Judged == nil {
 		s.Judged = map[string]string{}

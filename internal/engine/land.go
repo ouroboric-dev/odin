@@ -11,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/guardrail"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/lock"
@@ -27,6 +28,16 @@ import (
 // runs no check on a head whose loop's checks passed with what they would read now (keptChecks; change
 // checks-run-once). A refusal fails the node: the work goes back to the loop (Phase 4), and a resume starts the gate
 // again from the last checkpoint.
+// leafGit is a leaf as the git that guardrail reads: with the git dir Odin chose, never the leaf's own .git file.
+type leafGit struct{ l *leaf.Leaf }
+
+func (g leafGit) Run(ctx context.Context, args ...string) (string, error) {
+	return g.l.Git(ctx, args...)
+}
+func (g leafGit) Output(ctx context.Context, args ...string) ([]byte, error) {
+	return g.l.Output(ctx, args...)
+}
+
 func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	attempt, err := startAttempt(r, n)
 	if err != nil {
@@ -53,10 +64,21 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 			return ok
 		}
 	}
+	if !r.State.GuardWaived[n.ID] {
+		spec.Guard = func(ctx context.Context, base, head string) error {
+			return guardrail.Check(ctx, leafGit{l}, base, head, nil)
+		}
+	}
 	res, landErr := merge.Land(ctx, spec)
+	// A waiver is for the next land only: whatever came of it, a later land is not waived.
+	delete(r.State.GuardWaived, n.ID)
 	var hs *hardStop
 	if errors.As(landErr, &hs) { // the sandbox broke a hardening rule
 		return hs
+	}
+	var ge *guardrail.Error
+	if errors.As(landErr, &ge) { // the branch changes a path the leaf's guardrails.yaml guards
+		return &hardStop{gate: gungnir.GateGuardrailChange, err: landErr}
 	}
 	if leaf.IsPolicy(landErr) { // a check rewrote the leaf's .git or planted a repository
 		return &hardStop{gate: gungnir.GatePolicyViolation, err: landErr}

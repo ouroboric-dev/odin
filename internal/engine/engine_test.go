@@ -33,6 +33,7 @@ type setup struct {
 	roles                            string // the roles: section, whole; one scripted planner by default
 	journal                          string // the folder of the spend journal; one of the test's own by default
 	hooks                            run.Hooks
+	leafFiles                        map[string]string // files in the commit of every leaf, such as a guardrails.yaml
 }
 
 // startWith makes the realm, the config and a fresh project (see start), and starts a run. It returns
@@ -51,7 +52,7 @@ func startWith(t *testing.T, o setup) *run.Run {
 func startOptions(t *testing.T, o setup) run.Options {
 	t.Helper()
 	realm, cfg := t.TempDir(), t.TempDir()
-	project := treetest.Project(t, "repos/app")
+	project := treetest.ProjectFiles(t, o.leafFiles, "repos/app")
 	if o.mode == "" {
 		o.mode = "key-points"
 	}

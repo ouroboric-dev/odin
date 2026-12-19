@@ -26,6 +26,23 @@ type Hit struct {
 	Why  []string
 }
 
+// Git is the repo that Check reads: a folder (Dir), or a leaf whose git dir Odin chose (a *leaf.Leaf through an
+// adapter), so that the check never reads a .git file a check or an agent could have rewritten.
+type Git interface {
+	Run(ctx context.Context, args ...string) (string, error)
+	Output(ctx context.Context, args ...string) ([]byte, error)
+}
+
+// Dir is the repo of a plain folder.
+type Dir string
+
+func (d Dir) Run(ctx context.Context, args ...string) (string, error) {
+	return git.Run(ctx, string(d), args...)
+}
+func (d Dir) Output(ctx context.Context, args ...string) ([]byte, error) {
+	return git.Output(ctx, string(d), args...)
+}
+
 // Error is a change to guarded paths: the stop guardrail-change.
 type Error struct{ Hits []Hit }
 
@@ -42,12 +59,12 @@ func (e *Error) Error() string {
 // nil when none is guarded, a *Error when some are, and any other error when it could not tell: a list that cannot
 // be read is never a pass. pins holds the commits that Odin made to pin a graph or a library; a commit that
 // touches umbrella.yaml is exempt only when it is one of them and changes nothing but its pin keys.
-func Check(ctx context.Context, dir, start, to string, pins map[string]bool) error {
-	list, err := listAt(ctx, dir, start)
+func Check(ctx context.Context, g Git, start, to string, pins map[string]bool) error {
+	list, err := listAt(ctx, g, start)
 	if err != nil || list == nil {
 		return err
 	}
-	changed, err := changedPaths(ctx, dir, start, to)
+	changed, err := changedPaths(ctx, g, start, to)
 	if err != nil {
 		return err
 	}
@@ -66,7 +83,7 @@ func Check(ctx context.Context, dir, start, to string, pins map[string]bool) err
 			continue
 		}
 		if p == schema.UmbrellaFile {
-			if ok, err := onlyPins(ctx, dir, start, to, pins); err != nil {
+			if ok, err := onlyPins(ctx, g, start, to, pins); err != nil {
 				return err
 			} else if ok {
 				continue
@@ -81,11 +98,11 @@ func Check(ctx context.Context, dir, start, to string, pins map[string]bool) err
 }
 
 // listAt reads guardrails.yaml as it stood at commit. A repo with none guards nothing: it returns nil, nil.
-func listAt(ctx context.Context, dir, commit string) (*schema.Guardrails, error) {
-	if _, err := git.Run(ctx, dir, "cat-file", "-e", commit+":"+schema.GuardrailsFile); err != nil {
+func listAt(ctx context.Context, g Git, commit string) (*schema.Guardrails, error) {
+	if _, err := g.Run(ctx, "cat-file", "-e", commit+":"+schema.GuardrailsFile); err != nil {
 		return nil, nil
 	}
-	data, err := git.Output(ctx, dir, "show", commit+":"+schema.GuardrailsFile)
+	data, err := g.Output(ctx, "show", commit+":"+schema.GuardrailsFile)
 	if err != nil {
 		return nil, err
 	}
@@ -102,8 +119,8 @@ func listAt(ctx context.Context, dir, commit string) (*schema.Guardrails, error)
 
 // changedPaths lists the paths that differ between start and to: added, changed and deleted ones, and both sides of
 // a rename or a copy.
-func changedPaths(ctx context.Context, dir, start, to string) ([]string, error) {
-	out, err := git.Output(ctx, dir, "diff", "--name-status", "-z", "-M", "-C", start, to)
+func changedPaths(ctx context.Context, g Git, start, to string) ([]string, error) {
+	out, err := g.Output(ctx, "diff", "--name-status", "-z", "-M", "-C", start, to)
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +153,8 @@ func changedPaths(ctx context.Context, dir, start, to string) ([]string, error) 
 
 // onlyPins reports whether every commit in start..to that touches umbrella.yaml is one of Odin's pins, and each
 // changes that file alone and only its pin keys.
-func onlyPins(ctx context.Context, dir, start, to string, pins map[string]bool) (bool, error) {
-	out, err := git.Run(ctx, dir, "rev-list", start+".."+to, "--", schema.UmbrellaFile)
+func onlyPins(ctx context.Context, g Git, start, to string, pins map[string]bool) (bool, error) {
+	out, err := g.Run(ctx, "rev-list", start+".."+to, "--", schema.UmbrellaFile)
 	if err != nil {
 		return false, err
 	}
@@ -148,7 +165,7 @@ func onlyPins(ctx context.Context, dir, start, to string, pins map[string]bool) 
 		if !pins[c] {
 			return false, nil
 		}
-		ok, err := isPinShape(ctx, dir, c)
+		ok, err := isPinShape(ctx, g, c)
 		if err != nil || !ok {
 			return false, err
 		}
@@ -158,19 +175,19 @@ func onlyPins(ctx context.Context, dir, start, to string, pins map[string]bool) 
 
 // isPinShape reports whether commit changes umbrella.yaml alone, and in it only the graph, the graph version and the
 // library pins. It compares the parsed files, so a change of layout or comments is not a change.
-func isPinShape(ctx context.Context, dir, commit string) (bool, error) {
-	names, err := git.Run(ctx, dir, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit+"^", commit)
+func isPinShape(ctx context.Context, g Git, commit string) (bool, error) {
+	names, err := g.Run(ctx, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit+"^", commit)
 	if err != nil {
 		return false, nil // a root commit has no parent: not a pin
 	}
 	if strings.TrimSuffix(names, "\x00") != schema.UmbrellaFile {
 		return false, nil
 	}
-	before, err := parseAt(ctx, dir, commit+"^")
+	before, err := parseAt(ctx, g, commit+"^")
 	if err != nil {
 		return false, nil
 	}
-	after, err := parseAt(ctx, dir, commit)
+	after, err := parseAt(ctx, g, commit)
 	if err != nil {
 		return false, nil
 	}
@@ -180,8 +197,8 @@ func isPinShape(ctx context.Context, dir, commit string) (bool, error) {
 	return reflect.DeepEqual(before, after), nil
 }
 
-func parseAt(ctx context.Context, dir, rev string) (*schema.Umbrella, error) {
-	data, err := git.Output(ctx, dir, "show", rev+":"+schema.UmbrellaFile)
+func parseAt(ctx context.Context, g Git, rev string) (*schema.Umbrella, error) {
+	data, err := g.Output(ctx, "show", rev+":"+schema.UmbrellaFile)
 	if err != nil {
 		return nil, err
 	}

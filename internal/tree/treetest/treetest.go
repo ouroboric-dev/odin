@@ -57,11 +57,14 @@ func Deep() Node {
 
 // Project builds a project umbrella that is its own tree's root, with the given leaves (path from
 // the project), and returns its fresh clone. The leaves stay unchecked-out, as in a fresh clone.
-func Project(t testing.TB, leaves ...string) string {
+func Project(t testing.TB, leaves ...string) string { return ProjectFiles(t, nil, leaves...) }
+
+// ProjectFiles is Project with files (by path) in the commit of every leaf, beside its README.
+func ProjectFiles(t testing.TB, files map[string]string, leaves ...string) string {
 	t.Helper()
 	project := Node{Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPrivate, Children: map[string]Node{}}
 	for _, l := range leaves {
-		project.Children[l] = Node{Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPrivate, Leaf: true}
+		project.Children[l] = Node{Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPrivate, Leaf: true, Files: files}
 	}
 	return Build(t, project)
 }

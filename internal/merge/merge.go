@@ -21,6 +21,10 @@ type Spec struct {
 	Base   string                          // the branch it lands on, such as main
 	Lock   string                          // the target's lock file, in <L1>/.factory/locks/
 	Check  func(ctx context.Context) error // runs the checks on the commit the leaf has checked out
+	// Guard, when set, is asked once the base is merged into the branch and before any check: base is the commit the
+	// base branch points at, head the branch's, so base..head is what would land. An error stops the gate with that
+	// error as it is, never a *Refused: it is a stop for a person (guardrail-change), not work for the loop.
+	Guard func(ctx context.Context, base, head string) error
 	// Kept, when set, is asked after the merge and before the checks, and only when the merge made no new commit: may
 	// the checks be skipped on head, the branch's head, merged with base? True means they passed on that commit
 	// with that base, and the gate runs none (change checks-run-once). The gate still lands only head, on base.
@@ -80,6 +84,11 @@ func Land(ctx context.Context, s Spec) (Result, error) {
 	}
 	if res.Checked, err = l.Head(ctx); err != nil {
 		return res, err
+	}
+	if s.Guard != nil {
+		if err := s.Guard(ctx, res.Base, res.Checked); err != nil {
+			return res, err
+		}
 	}
 	// A merge that made a new commit lands a commit no check has judged yet: only an unchanged head can be kept.
 	res.Kept = s.Kept != nil && res.Checked == before && s.Kept(ctx, res.Checked, res.Base)
