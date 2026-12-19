@@ -1090,7 +1090,7 @@ the reader's words. Each answer is held to its schema before it is sent, and a r
 that breaks its contract is a 500. The routes are in `internal/graphserve/runs.go`, behind the same guard of the host,
 the key and the method.
 
-`ygg graph` (`internal/cli/graph.go`) starts the server. It writes nothing. `--project` names the project, `.` by
+`ygg graph` (`internal/cli/graph.go`) starts the server. The server writes only by starting a process: `POST api/approve?run=ID` (body `{gate, note?}`) and `POST api/reject?run=ID` (body `{gate, reason}`) start `ygg approve` or `ygg reject` for the pending gate, detached, and answer `202 {run, gate, started}`. They refuse another origin or a body that is not `application/json` (403), an unknown run (404), a rejection with no reason (422), and a gate that is not the pending one, a run with no gate waiting, a run another process holds the lock of or one this server is already answering (409). The process is started through an injectable `Starter`, and prints to a file of an injectable `OutputSink` (`internal/graphserve/write.go`). The command itself writes nothing. `--project` names the project, `.` by
 default, and the command makes it absolute. `--run <run id>` names a run of the project. The command refuses a value
 that is not a run id in the words of `ygg status`, `"ID" is not a run id`. It refuses a run that is not there, or
 that is neither a folder nor a symbolic link, with `no run ID in DIR`; the server refuses the link. The address it
