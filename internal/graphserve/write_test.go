@@ -200,7 +200,7 @@ func TestOutputSinkIsGiven(t *testing.T) {
 	copyRun(t, fixture(t, "Gate"), project, id, nil)
 	f := &fakeStarter{}
 	var gotVerb string
-	sink := func(p, r, verb string) (*os.File, error) { gotVerb = verb; return os.Open(os.DevNull) }
+	sink := func(p, r, g, verb string) (*os.File, error) { gotVerb = verb; return os.Open(os.DevNull) }
 	s := newServer(t, Options{Config: &schema.Factory{}, ConfigPath: "factory.yaml", Project: project, Start: f.start, Output: sink})
 	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
