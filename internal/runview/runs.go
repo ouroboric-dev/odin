@@ -60,6 +60,7 @@ type runs struct {
 	rejections map[string]int     // gate_rejected lines, by name
 	returns    map[string]int     // node_returned lines, by name
 	checks     map[string]string  // the result of the last check_result, by name
+	check      map[string][]*span // a loop's check_result lines, each a run that ends at its line, by the loop's name
 }
 
 // stopLines end every session, loop and fanout run open when they come.
@@ -75,7 +76,7 @@ var notLoopLines = []gungnir.EventName{gungnir.EventGatePending, gungnir.EventGa
 // run.json. The runs still open at the end are closed by close.
 func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf func(string) (string, int)) *runs {
 	r := &runs{session: map[string][]*span{}, wait: map[string][]*span{}, loop: map[string][]*span{}, fanout: map[string][]*span{},
-		rejections: map[string]int{}, returns: map[string]int{}, checks: map[string]string{}}
+		rejections: map[string]int{}, returns: map[string]int{}, checks: map[string]string{}, check: map[string][]*span{}}
 	session, wait, loop, fanout := map[string]*span{}, map[string]*span{}, map[string]*span{}, map[string]*span{}
 	lastAttempt := map[string]int{} // the attempt of each loop's last loop_attempt line so far
 	end := func(open map[string]*span, name string, e gungnir.Event, result, note string) {
@@ -172,6 +173,15 @@ func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf 
 			r.returns[name]++
 		case gungnir.EventCheckResult:
 			r.checks[name] = e.Result
+			// A check of the loop itself (not of a fanout, an item or a reviewer) is a run of the loop's checks.
+			if l, _ := loopOf(name); l == name {
+				result := resFailed
+				if strings.HasSuffix(e.Result, ": exit 0") {
+					result = resFinished
+				}
+				d := time.Duration(e.DurationMS) * time.Millisecond
+				r.check[name] = append(r.check[name], &span{attempt: e.Attempt, at: i, start: e.Time.Add(-d), end: e.Time, result: result, note: e.Result})
+			}
 		}
 		// A shell's line joins the fanout's run that is open, and begins none: the node of the outline draws the shells
 		// inside its own session, before ui-recipes and before the fanout runs (engine verifyOutline).

@@ -277,6 +277,10 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 		if l := lastOf(b.runs.session[name]); l != nil && (l.result == resRunning || l.result == resInterrupted) {
 			members = append(members, l.result)
 		}
+		// The implementer and the checks: the loop's own session lines and check_result lines. Place says that both names
+		// are the loop's (KindNode), so no prefix is read.
+		impl, chk := b.loopParts(name, n, under)
+		after = append(after, impl, chk)
 		for _, rv := range n.Reviewers {
 			rname := name + "-" + rv.ID
 			rp := runmap.Place{Kind: runmap.KindReviewer, Node: n.ID, Reviewer: rv.ID, Task: slug}
@@ -328,6 +332,72 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 		}
 	}
 	return out
+}
+
+// loopParts gives the view's nodes of a loop's implementer and checks. under is the index of the first line of the
+// attempt under way's run (-1 with none). The implementer is done when its session finished in the attempt under way. The
+// checks are failed when a check of that attempt failed, done once a reviewer has begun in it or the loop passed, and running
+// while the run counts on and the implementer is done; with no line that says more, a run that does not count on leaves
+// them interrupted, never failed by guess.
+func (b *builder) loopParts(name string, n schema.Node, under int) (schema.RunViewNode, schema.RunViewNode) {
+	impl, chk := name+"-implementer", name+"-checks"
+	if n.ID != name { // a task's copy keeps the ids of the graph: the reviewers do
+		impl, chk = n.ID+"-implementer", n.ID+"-checks"
+	}
+	rec := b.st.Loops[name]
+	passed := rec != nil && rec.State.Passed
+	ispans, cspans := b.runs.session[name], b.runs.check[name]
+	// the reader's own: a loop that is only skipped has neither
+	skipped := len(b.runs.loop[name]) == 0 && len(ispans) == 0 && b.st.Status == run.StatusDone
+
+	is := stTodo
+	last := lastOf(ispans)
+	switch {
+	case skipped:
+		is = stSkipped
+	case last == nil:
+	case last.result == resRunning || last.result == resInterrupted:
+		is = last.result
+	case last.result == resFailed:
+		is = stFailed
+	case last.result == resFinished && last.at >= under || passed:
+		is = stDone
+	}
+	if passed && last != nil && is == stTodo {
+		is = stDone
+	}
+
+	cs := stTodo
+	failed, begun := false, false
+	for _, s := range cspans {
+		failed = failed || s.at >= under && s.result == resFailed
+	}
+	for _, rv := range n.Reviewers {
+		for _, s := range b.runs.session[name+"-"+rv.ID] {
+			begun = begun || s.at >= under
+		}
+	}
+	switch {
+	case skipped:
+		cs = stSkipped
+	case passed:
+		cs = stDone
+	case failed:
+		cs = stFailed
+	case is != stDone:
+	case begun:
+		cs = stDone
+	case b.live():
+		cs = stRunning
+	default:
+		cs = resInterrupted
+	}
+	node := func(id string, spans []*span, state string) schema.RunViewNode {
+		v := schema.RunViewNode{ID: id, Runs: viewRuns(spans, b.on, b.last), Time: sum(spans, b.on, b.last), State: state}
+		v.First, v.Last = firstLast(spans, b.on)
+		return v
+	}
+	return node(impl, ispans, is), node(chk, cspans, cs)
 }
 
 // leaf is the view's node of a reviewer, or of a body node of a fanout (whose state is fixed): its runs are spans.

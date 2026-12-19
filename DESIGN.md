@@ -976,7 +976,7 @@ A table under the heading "Stages and tasks", in the right half of the lower par
 button and, at the right, the hide arrow (Hide to the edge). The fold button is one for all rows: it says "Expand all"
 (`chevrons-up-down`) when every row is folded, and "Collapse all" (`chevrons-down-up`) otherwise. Columns: Stage / task,
 State, Time, Cost, Rounds; the head in Caption `muted`; one row per stage, task, loop, and the parts of a loop
-(implementer, checks, and each reviewer on its own row, side by side in the run); a Total row at the foot in the heavier
+(implementer, checks, and each reviewer on its own row, side by side in the run; each reads its own node of the run, `<loop>-implementer`, `<loop>-checks` and `<loop>-<reviewer>`, for its state and time); a Total row at the foot in the heavier
 weight with the run's time and cost. Rows are 1 px `border` rules apart. A row that holds others starts with a fold
 toggle (a 32 px tool, `chevron-down` open, `chevron-right` closed, named "Breakdown of `<row>`"), and indents by 24 px, then by 32 px for each deeper level. A row opens
 by itself when its state is running, waiting, failed, paused or interrupted; a person's folds win.
