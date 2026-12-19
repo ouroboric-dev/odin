@@ -449,6 +449,8 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 		}
 	case s.PendingGate == gungnir.GateShrinkGuard:
 		s.Waived[n.ID] = true
+	case s.PendingGate == gungnir.GateGuardrailChange:
+		s.GuardWaived[n.ID] = true // for the next land or move of this node, and nothing after it
 	}
 	s.Pending, s.PendingGate, s.Reviewing, s.Status = "", "", "", run.StatusRunning
 	return r.Save()

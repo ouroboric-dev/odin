@@ -194,3 +194,46 @@ func TestMergeGateWaitsForNoOne(t *testing.T) {
 		t.Error("main moved without the lock")
 	}
 }
+
+// The guard runs after the base is merged in and before the checks: a refusal of it is not a failure of the checks,
+// no check runs, and main does not move.
+func TestMergeGateStopsAtTheGuardBeforeTheChecks(t *testing.T) {
+	l, spec := setup(t, nil)
+	base, _ := l.Rev(ctx, "main")
+	stop := errors.New("guarded path feature.txt")
+	var guardedBase, guardedHead string
+	spec.Guard = func(_ context.Context, base, head string) error {
+		guardedBase, guardedHead = base, head
+		return stop
+	}
+	spec.Check = func(context.Context) error {
+		t.Error("the checks ran although the guard refused")
+		return nil
+	}
+	_, err := Land(ctx, spec)
+	if !errors.Is(err, stop) {
+		t.Fatalf("Land() = %v, want the guard's own error", err)
+	}
+	var r *Refused
+	if errors.As(err, &r) {
+		t.Errorf("Land() = %v; a guard is not a Refused: the work does not go back to the loop", err)
+	}
+	if main, _ := l.Rev(ctx, "main"); main != base {
+		t.Errorf("main = %s, want it unmoved at %s", main, base)
+	}
+	if head, _ := l.Head(ctx); guardedBase != base || guardedHead != head {
+		t.Errorf("the guard got %s..%s, want main %s and the branch head %s", guardedBase, guardedHead, base, head)
+	}
+}
+
+func TestMergeGateLandsWhenTheGuardPasses(t *testing.T) {
+	l, spec := setup(t, func(context.Context) error { return nil })
+	spec.Guard = func(context.Context, string, string) error { return nil }
+	res, err := Land(ctx, spec)
+	if err != nil {
+		t.Fatalf("Land() = %v", err)
+	}
+	if main, _ := l.Rev(ctx, "main"); main != res.Merged {
+		t.Errorf("main = %s, want the landed %s", main, res.Merged)
+	}
+}
