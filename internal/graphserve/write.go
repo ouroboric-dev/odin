@@ -1,0 +1,190 @@
+package graphserve
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"unicode"
+
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// The two routes that write (DD-T04): POST api/approve and POST api/reject, each with ?run=<id>. A route never runs the
+// engine in its request: it starts `ygg approve` or `ygg reject`, as the operator would at the command line, in a
+// process of its own (its own process group, so it outlives the server), and answers 202 at once. The run's ledger
+// shows what the process did.
+
+// Command is one process the server asks its Starter to start.
+type Command struct {
+	Args []string // the arguments of ygg: approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT]
+	Out  *os.File // where the process's standard output and error go; never nil (the Output sink, else the null device)
+}
+
+// Starter starts a process and returns at once. The function it returns waits for the process to end. A test gives a
+// fake; the default starts this executable.
+type Starter func(Command) (wait func() error, err error)
+
+// OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project.
+// The server closes the file when the process ends. DD-T05 plugs a file of the run's folder in here.
+type OutputSink func(project, runID, verb string) (*os.File, error)
+
+// startYgg is the default Starter: this executable with the command's arguments, detached in a group of its own.
+func startYgg(c Command) (func() error, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(exe, c.Args...)
+	cmd.Stdout, cmd.Stderr = c.Out, c.Out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return cmd.Wait, nil
+}
+
+// maxAnswerBody is the most a request of these routes may carry.
+const maxAnswerBody = 64 << 10
+
+// answerBody is the body of both routes: Note is the approver's, Reason the rejecter's.
+type answerBody struct {
+	Gate   string `json:"gate"`
+	Note   string `json:"note"`
+	Reason string `json:"reason"`
+}
+
+// serveAnswer answers a POST of approve or reject. The order of the refusals is the order of the cost: the request's
+// own faults first (403, 404, 400, 422), then what the run's files and lock say (409).
+func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string) {
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
+		fail(w, http.StatusForbidden, errors.New("a request from another origin"))
+		return
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		fail(w, http.StatusForbidden, errors.New("a request from another site"))
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		fail(w, http.StatusForbidden, errors.New("the body is application/json"))
+		return
+	}
+	dir, err := s.runDir(r.URL.Query(), "run")
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	id := r.URL.Query().Get("run")
+	var b answerBody
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxAnswerBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&b); err != nil {
+		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, note} or {gate, reason}: %w", err))
+		return
+	}
+	if b.Gate == "" {
+		fail(w, http.StatusUnprocessableEntity, errors.New("name the gate"))
+		return
+	}
+	text, field := b.Note, "note"
+	if verb == "reject" {
+		text, field = b.Reason, "reason"
+		if strings.TrimSpace(text) == "" {
+			fail(w, http.StatusUnprocessableEntity, errors.New("a rejection needs a reason"))
+			return
+		}
+	}
+	if !singleLine(text) {
+		fail(w, http.StatusUnprocessableEntity, fmt.Errorf("the %s is one line of text", field))
+		return
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		fail(w, http.StatusNotFound, fmt.Errorf("no run %s in the project", id))
+		return
+	}
+	st, err := run.LoadState(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		fail(w, http.StatusNotFound, err)
+		return
+	case err != nil:
+		fail(w, http.StatusUnprocessableEntity, err)
+		return
+	case st.Pending == "":
+		fail(w, http.StatusConflict, fmt.Errorf("run %s isn't waiting at an approval point", id))
+		return
+	case st.Pending != b.Gate:
+		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s, not %s", id, st.Pending, b.Gate))
+		return
+	}
+	if !s.reserve(id) {
+		fail(w, http.StatusConflict, fmt.Errorf("run %s is being answered", id))
+		return
+	}
+	if run.Locked(dir) { // another ygg process, not started by this server, holds the run
+		s.release(id)
+		fail(w, http.StatusConflict, fmt.Errorf("run %s is running: another process holds its lock", id))
+		return
+	}
+	args := []string{verb, id, b.Gate, "--project", s.project}
+	if text != "" {
+		args = append(args, "--"+field, text)
+	}
+	out, err := s.openOutput(id, verb)
+	if err != nil {
+		s.release(id)
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	wait, err := s.start(Command{Args: args, Out: out})
+	if err != nil {
+		out.Close()
+		s.release(id)
+		fail(w, http.StatusInternalServerError, fmt.Errorf("could not start ygg %s: %w", verb, err))
+		return
+	}
+	go func() { // the process outlives the request; the run is free for another answer when it ends
+		wait()
+		out.Close()
+		s.release(id)
+	}()
+	answer(w, http.StatusAccepted, map[string]any{"run": id, "gate": b.Gate, "started": true})
+}
+
+// openOutput is the file the process prints to: the sink's, else the null device.
+func (s *Server) openOutput(id, verb string) (*os.File, error) {
+	if s.output != nil {
+		return s.output(s.project, id, verb)
+	}
+	return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+}
+
+// reserve marks the run as being answered, false when it already is. The run's lock covers a process that has taken
+// it; this covers the time before the process does, so two answers to one gate start one process.
+func (s *Server) reserve(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answering[id] {
+		return false
+	}
+	s.answering[id] = true
+	return true
+}
+
+func (s *Server) release(id string) {
+	s.mu.Lock()
+	delete(s.answering, id)
+	s.mu.Unlock()
+}
+
+// singleLine is the rule of the CLI's --note and --reason: no control character, no line or paragraph separator.
+func singleLine(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) }) < 0
+}
