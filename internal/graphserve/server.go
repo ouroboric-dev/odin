@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -28,12 +29,15 @@ import (
 type Options struct {
 	Config     *schema.Factory // parsed factory.yaml
 	ConfigPath string
-	Open       string // the folder of a pack named by path, or empty
-	Project    string // the project whose runs the run routes read, absolute; empty: no project
+	Open       string     // the folder of a pack named by path, or empty
+	Project    string     // the project whose runs the run routes read, absolute; empty: no project
+	Start      Starter    // starts the process of an answer; empty: this executable (write.go)
+	Output     OutputSink // opens the file that process prints to; empty: the null device
 }
 
 // Server serves the graph editor: its page, the page's files and the routes that read, all under a key that is new
-// for every server and that only the operator is told. No route writes.
+// for every server and that only the operator is told. Two routes write, and only by starting a process: api/approve
+// and api/reject (write.go). Every other route is a GET that reads.
 //
 // A request names a pack or a realm by a name the store lists, or the open folder as @open. The server finds the
 // folder from the store's own entry, never from the name of the request, and reads it again for every request. A
@@ -45,6 +49,11 @@ type Server struct {
 	project string
 	runs    *runview.Reader // what the run routes read of each run, kept for the next request
 	key     string
+
+	start     Starter
+	output    OutputSink
+	mu        sync.Mutex
+	answering map[string]bool // runs with an answer's process started and not ended
 }
 
 // NewServer makes a server with a key of its own: 16 random bytes in hex.
@@ -56,8 +65,12 @@ func NewServer(o Options) (*Server, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	return &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
-		key: hex.EncodeToString(b)}, nil
+	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
+		key: hex.EncodeToString(b), start: o.Start, output: o.Output, answering: map[string]bool{}}
+	if srv.start == nil {
+		srv.start = startYgg
+	}
+	return srv, nil
 }
 
 // openName is the name of the pack the command named by folder.
@@ -126,6 +139,14 @@ func (s *Server) Handler(port int) http.Handler {
 		case rest == "api/run":
 			if allow(w, r, http.MethodGet) {
 				s.serveRun(w, r)
+			}
+		case rest == "api/approve":
+			if allow(w, r, http.MethodPost) {
+				s.serveAnswer(w, r, "approve")
+			}
+		case rest == "api/reject":
+			if allow(w, r, http.MethodPost) {
+				s.serveAnswer(w, r, "reject")
 			}
 		default:
 			http.NotFound(w, r)
