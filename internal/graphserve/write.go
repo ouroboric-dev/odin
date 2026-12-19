@@ -32,9 +32,9 @@ type Command struct {
 // fake; the default starts this executable.
 type Starter func(Command) (wait func() error, err error)
 
-// OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project.
-// The server closes the file when the process ends. DD-T05 plugs a file of the run's folder in here.
-type OutputSink func(project, runID, verb string) (*os.File, error)
+// OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project and the gate it answers.
+// The server closes the file when the process ends. AnswerLog is the one the graph editor uses.
+type OutputSink func(project, runID, gate, verb string) (*os.File, error)
 
 // startYgg is the default Starter: this executable with the command's arguments, detached in a group of its own.
 func startYgg(c Command) (func() error, error) {
@@ -137,7 +137,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	if text != "" {
 		args = append(args, "--"+field, text)
 	}
-	out, err := s.openOutput(id, verb)
+	out, err := s.openOutput(id, b.Gate, verb)
 	if err != nil {
 		s.release(id)
 		fail(w, http.StatusInternalServerError, err)
@@ -159,9 +159,9 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 }
 
 // openOutput is the file the process prints to: the sink's, else the null device.
-func (s *Server) openOutput(id, verb string) (*os.File, error) {
+func (s *Server) openOutput(id, gate, verb string) (*os.File, error) {
 	if s.output != nil {
-		return s.output(s.project, id, verb)
+		return s.output(s.project, id, gate, verb)
 	}
 	return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 }

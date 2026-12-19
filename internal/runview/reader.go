@@ -80,6 +80,7 @@ func (r *Reader) View(dir string) (*schema.RunView, error) {
 	if w := v.Waiting; w != nil && w.File != "" {
 		w.Text, w.Error = gateText(at, w.File)
 	}
+	v.Answers = answers(at, in.lock == "held")
 	return v, nil
 }
 
