@@ -53,20 +53,54 @@ func TestRunPageRulesHoldToRealRuns(t *testing.T) {
 	}
 }
 
-// The page sends nothing: no write route exists, so no script of the page makes a request but a plain GET of the
-// routes that read.
-func TestRunPageSendsNothing(t *testing.T) {
-	for _, name := range []string{"page.js", "detail.js", "run.js", "runs.js", "map.js", "mapview.js"} {
+// The page writes in one place: run.js's send, which POSTs JSON to the two answer routes. No other script of the page makes a
+// request but a plain GET of the routes that read, and every fetch names a route of the server's.
+func TestRunPageWritesOnlyThroughSend(t *testing.T) {
+	banned := []string{"POST", "PUT", "DELETE", "PATCH", "method:", "sendBeacon", "XMLHttpRequest", "WebSocket", "FormData", "body:"}
+	for _, name := range []string{"page.js", "detail.js", "runs.js", "map.js", "mapview.js"} {
 		src := runPageFile(t, name)
-		for _, banned := range []string{"POST", "PUT", "DELETE", "PATCH", "method:", "sendBeacon", "XMLHttpRequest", "WebSocket", "FormData", "body:"} {
-			if strings.Contains(src, banned) {
-				t.Errorf("%s holds %q: the page cannot write yet", name, banned)
+		for _, b := range banned {
+			if strings.Contains(src, b) {
+				t.Errorf("%s holds %q: only run.js's send writes", name, b)
 			}
 		}
 		for _, m := range regexp.MustCompile(`fetch\(([^)]*)\)`).FindAllStringSubmatch(src, -1) {
 			if !strings.Contains(m[1], "api/") {
 				t.Errorf("%s fetches %s, which is no route of the server's reading", name, m[1])
 			}
+		}
+	}
+	src := runPageFile(t, "run.js")
+	for _, want := range []string{"'api/' + verb + '?run='", "method: 'POST'", "'Content-Type': 'application/json'"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("run.js lacks %q", want)
+		}
+	}
+	for _, name := range []string{"approve", "reject"} { // the two routes the page may write to
+		if !strings.Contains(src, "'"+name+"'") {
+			t.Errorf("run.js never names the verb %s", name)
+		}
+	}
+	if n := strings.Count(src, "method:"); n != 1 {
+		t.Errorf("run.js makes %d requests with a method, want 1 (send)", n)
+	}
+}
+
+// The design file says what the page does now: the cost of a row is its usage, and the decide box sends its answer.
+func TestDesignSaysTheCostAndTheAnswerRoutes(t *testing.T) {
+	b, err := os.ReadFile("../../DESIGN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	for _, gone := range []string{"is always a dash", "send nothing", "sends nothing", "cannot take your answer yet"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("DESIGN.md still says %q", gone)
+		}
+	}
+	for _, want := range []string{"api/approve", "api/reject"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("DESIGN.md does not name %q", want)
 		}
 	}
 }

@@ -10,7 +10,7 @@
 //   YggRun.setAll(rows, open)         ->  the folds that Expand all and Collapse all set
 //   YggRun.mark(state)                ->  the serpent ring of a state: { color, closed }, as the run list has it
 //   YggRun.allShut(rows, folds)       ->  whether every fold is closed: the one button then expands, else it collapses
-//   YggRun.canReject(reason), notice(), fileText(waiting)   ->  the words of the decision
+//   YggRun.canReject(reason), send(fetch, id, verb, waiting, text), answerLines(doc, now), fileText(waiting)   ->  the decision
 //   YggRun.stages(view)               ->  the stages of the view, by the rule below
 //
 // doc is api/run (ygg.run-view/v1) and view is api/view?run= (ygg.graph-view/v1), which gives the order of the top
@@ -29,8 +29,8 @@
 //     was approved) is in the gate's stage. The last stage ends at its last column: what follows is in no stage.
 //   - Its id is the gate's id and "#stage", its name the gate's id without a "-gate" at its end.
 //
-// Cost is not in the contract per node or task, only for the run (run.usage), so every row has a dash for it and the
-// Total row has the run's.
+// Cost is the usage of a row's own node, item or task (money). A loop and a stage carry none: their row is the sum of the
+// rows it holds, and nothing else; a row with no usage has a dash. The Total row has the run's usage, not the sum.
 var YggRun = (function () {
   'use strict';
 
@@ -75,6 +75,18 @@ var YggRun = (function () {
   }
 
   // ---- The top
+
+  // sumUsage adds usages: the cost of those that have one, estimated when any is; null when none has a cost.
+  function sumUsage(list) {
+    let cost = 0, any = false, est = false;
+    for (const u of list) {
+      if (!u || typeof u.cost_usd !== 'number') continue;
+      any = true;
+      cost += u.cost_usd;
+      est = est || !!u.cost_estimated;
+    }
+    return any ? { cost_usd: cost, cost_estimated: est } : null;
+  }
 
   function stateWord(head, waiting) {
     if (head.state === 'stopped' && waiting) return 'Waiting for you';
@@ -162,7 +174,7 @@ var YggRun = (function () {
     const byId = new Map((doc.nodes || []).map((n) => [n.id, n]));
     const out = [];
     function add(r) {
-      out.push(Object.assign({ cost: '-', fold: false, stamp: '' }, r, { stateWords: stateWords(r.state), open: false }));
+      out.push(Object.assign({ cost: '-', fold: false, stamp: '' }, r, { cost: money(r.usage), stateWords: stateWords(r.state), open: false }));
       const row = out[out.length - 1];
       row.open = row.fold && LOOK.includes(row.state);
       return row;
@@ -171,22 +183,30 @@ var YggRun = (function () {
     function reviewersOf(loopId, list) {
       return (loopReviewers.get(loopId) || []).map((rid) => ({ rid: rid, node: list.find((x) => x.id === loopId + '-' + rid) })).filter((x) => x.node);
     }
+    // usageOf gives a node's usage: its own, else (a loop) the sum of its implementer, checks and reviewers in the list.
+    function usageOf(n, list) {
+      if (!n) return null;
+      if (n.usage) return n.usage;
+      if (!loops.has(n.id)) return null;
+      const parts = ['implementer', 'checks'].concat(loopReviewers.get(n.id) || []).map((x) => (list.find((y) => y.id === n.id + '-' + x) || {}).usage);
+      return sumUsage(parts);
+    }
     // loopRows adds the reviewers of a loop under its row, which then folds: they run side by side, one row each.
     function loopRows(key, depth, loop, revs, list) {
       // The implementer and the checks are nodes of the run, named loop-implementer and loop-checks, as the reviewers are. A view that
       // has none (an older Odin) leaves the row with its dash.
       for (const name of ['implementer', 'checks']) {
         const part = list.find((x) => x.id === key.split('/').pop() + '-' + name);
-        add({ key: key + '/' + name, parent: key, depth: depth, label: name, state: part ? part.state : 'todo', time: part ? span(clock(part.time, now)) : '-', rounds: figure(rounds(loop)), stamp: stampOf([part || loop]) });
+        add({ key: key + '/' + name, parent: key, depth: depth, label: name, state: part ? part.state : 'todo', time: part ? span(clock(part.time, now)) : '-', usage: part && part.usage, rounds: figure(rounds(loop)), stamp: stampOf([part || loop]) });
       }
       for (const x of revs) {
-        add({ key: key + '/' + x.rid, parent: key, depth: depth, label: x.rid, state: x.node.state, time: span(clock(x.node.time, now)), rounds: figure(rounds(x.node)), stamp: stampOf([x.node]) });
+        add({ key: key + '/' + x.rid, parent: key, depth: depth, label: x.rid, state: x.node.state, time: span(clock(x.node.time, now)), usage: x.node.usage, rounds: figure(rounds(x.node)), stamp: stampOf([x.node]) });
       }
     }
     function nodeRow(id, parent, depth, label) {
       const n = byId.get(id);
       const revs = reviewersOf(id, doc.nodes || []), isLoop = loops.has(id);
-      add({ key: id, parent: parent, depth: depth, label: label || id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
+      add({ key: id, parent: parent, depth: depth, label: label || id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), usage: usageOf(n, doc.nodes || []), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
       if (isLoop) loopRows(id, depth + 1, n, revs, doc.nodes || []);
     }
 
@@ -223,11 +243,11 @@ var YggRun = (function () {
       const steps = (t.nodes || []).filter((n) => !reviewerKeys.has(n.id));
       const state = t.status === 'blocked' ? 'blocked' : t.status === 'done' ? 'done' : aggregate(steps.map((n) => n.state));
       const most = Math.max(0, ...steps.map(rounds));
-      add({ key: key, parent: parent, depth: depth, label: t.id + (t.title ? ' · ' + t.title : ''), state: state, time: span(clock(t.time, now)), rounds: figure(most), fold: steps.length > 0, stamp: stampOf(t.nodes || []) });
+      add({ key: key, parent: parent, depth: depth, label: t.id + (t.title ? ' · ' + t.title : ''), state: state, time: span(clock(t.time, now)), usage: t.usage, rounds: figure(most), fold: steps.length > 0, stamp: stampOf(t.nodes || []) });
       for (const n of steps) {
         const revs = reviewersOf(n.id, t.nodes || []);
         const isLoop = loops.has(n.id);
-        add({ key: key + '/' + n.id, parent: key, depth: depth + 1, label: n.id + (isLoop ? ' · loop' : ''), state: n.state, time: span(clock(n.time, now)), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
+        add({ key: key + '/' + n.id, parent: key, depth: depth + 1, label: n.id + (isLoop ? ' · loop' : ''), state: n.state, time: span(clock(n.time, now)), usage: usageOf(n, t.nodes || []), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
         if (isLoop) loopRows(key + '/' + n.id, depth + 2, n, revs, t.nodes || []);
       }
     }
@@ -236,7 +256,7 @@ var YggRun = (function () {
       const mine = under.get(id) || [];
       if (mine.length === 0) { nodeRow(id, '', 0); return; }
       const n = byId.get(id);
-      add({ key: id, parent: '', depth: 0, label: id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), rounds: '-', fold: true, stamp: stampOf([n].concat(...mine.map((t) => t.nodes || []))) });
+      add({ key: id, parent: '', depth: 0, label: id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), usage: (n && n.usage) || sumUsage(mine.map((t) => t.usage)), rounds: '-', fold: true, stamp: stampOf([n].concat(...mine.map((t) => t.nodes || []))) });
       for (const t of mine) taskRows(t, id, 1);
     }
 
@@ -258,7 +278,7 @@ var YggRun = (function () {
         const held = s.nodes.map((id) => byId.get(id));
         const state = aggregate(held.map((x) => (x ? x.state : 'todo')));
         const ms = held.reduce((sum, x) => sum + clock(x && x.time, now), 0);
-        add({ key: s.id, parent: '', depth: 0, label: s.name, state: state, time: span(ms), rounds: figure(Math.max(0, ...held.map(rounds))), fold: true, stamp: stampOf(held) });
+        add({ key: s.id, parent: '', depth: 0, label: s.name, state: state, time: span(ms), usage: sumUsage(held.map((x) => usageOf(x, doc.nodes || []))), rounds: figure(Math.max(0, ...held.map(rounds))), fold: true, stamp: stampOf(held) });
         for (const id of s.nodes) nodeRow(id, s.id, 1);
       }
     }
@@ -330,8 +350,42 @@ var YggRun = (function () {
 
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
 
-  function notice() {
-    return 'This server cannot take your answer yet. Nothing was sent. Answer from the terminal, with ygg approve or ygg reject.';
+  // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON, {gate} or {gate, reason},
+  // where gate is the node that waits. It gives { sent, words }: sent when the server took it (202), else the words to show.
+  async function send(fetchFn, id, verb, waiting, text) {
+    const body = { gate: waiting.node };
+    if (verb === 'reject') {
+      if (!canReject(text)) return { sent: false, words: 'A reason is required.' };
+      body.reason = text.trim();
+    }
+    let res;
+    try {
+      res = await fetchFn('api/' + verb + '?run=' + encodeURIComponent(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (e) {
+      return { sent: false, words: 'The answer could not be sent. ' + e.message };
+    }
+    let json = null;
+    try { json = await res.json(); } catch (e) { json = null; }
+    if (res.status === 202) return { sent: true, words: (verb === 'approve' ? 'Approve' : 'Reject') + ' sent to ' + waiting.node + '.' };
+    return { sent: false, words: json && json.error ? String(json.error) : 'The server answered ' + res.status + '.' };
+  }
+
+  // answerLines gives the plain text of what the answers printed, for under the decide box: the head line and the text, of an
+  // answer that is running, or that ended while its gate still waits. The text is shown as text and never as markup.
+  function answerLines(doc, now) {
+    const out = [];
+    const gate = doc.waiting && doc.waiting.node;
+    for (const a of doc.answers || []) {
+      const running = a.state === 'running';
+      if (!running && !(a.state === 'ended' && gate && a.gate === gate)) continue;
+      const verb = a.verb === 'reject' ? 'Reject' : 'Approve';
+      let head = verb + ' of ' + a.gate + (running ? ' is running' : ' ended, and the gate still waits');
+      const from = a.since ? at(a.since) : NaN;
+      if (!Number.isNaN(from)) head += ' · ' + span(Math.max(Number(now) - from, 0)) + ' ago';
+      out.push(head);
+      if (a.text) out.push(a.text);
+    }
+    return out;
   }
 
   // fileText is what the gate's file dialog shows: the file's text, or why there is none.
@@ -341,5 +395,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, notice: notice, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();
