@@ -903,3 +903,64 @@ func TestALineOfTheLedgerCopiesNoGraph(t *testing.T) {
 		t.Errorf("a line of the ledger allocates %.1f times (%v allocations for 100 lines, %v for 1,100); want none: the graph is indexed once", per, small, large)
 	}
 }
+
+// A loop's implementer and its checks have nodes of their own, as each reviewer has: the implementer's runs are the loop's
+// own session lines, the checks' runs are its check_result lines (each ends at its line and lasts its duration_ms).
+func TestALoopsImplementerAndChecksHaveTheirOwnNodes(t *testing.T) {
+	g := graphOf(loopOf("l", "r"), node("b", schema.KindAgent))
+	check := func(s int, result string, ms int64) gungnir.Event {
+		e := with(line(s, gungnir.EventCheckResult, "l", 1), result, "")
+		e.DurationMS = ms
+		return e
+	}
+	st := func(status run.Status, phase jormungandr.Phase) *run.State {
+		s := stateOf(status, 0)
+		s.Loops = map[string]*run.LoopRecord{"l": {State: jormungandr.State{Attempt: 1, Limit: 3, Phase: phase}}}
+		return s
+	}
+	t.Run("the implementer runs", func(t *testing.T) {
+		v := made(t, g, st(run.StatusRunning, jormungandr.PhaseImplement), "held",
+			line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1))
+		i, c := find(t, v, "", "l-implementer"), find(t, v, "", "l-checks")
+		if i.State != "running" || i.Time.Since == nil || c.State != "todo" || len(c.Runs) != 0 {
+			t.Errorf("implementer %s since %v, checks %s with %d runs; want running and todo", i.State, i.Time.Since, c.State, len(c.Runs))
+		}
+	})
+	t.Run("the checks run in the ladder, their own time", func(t *testing.T) {
+		v := made(t, g, st(run.StatusRunning, jormungandr.PhaseLadder), "held",
+			line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1), line(11, gungnir.EventNodeFinished, "l", 1),
+			check(15, "build: exit 0", 4000))
+		i, c := find(t, v, "", "l-implementer"), find(t, v, "", "l-checks")
+		if i.State != "done" || i.Time.MS != ms(10) {
+			t.Errorf("implementer %s, %d ms; want done, 10 s", i.State, i.Time.MS)
+		}
+		if c.State != "running" || c.Time.MS != ms(4) || !slices.Equal(results(c.Runs), []string{"finished"}) || c.Last == nil {
+			t.Errorf("checks %s, %d ms, runs %v, last %v; want running, 4 s, one finished run", c.State, c.Time.MS, results(c.Runs), c.Last)
+		}
+	})
+	t.Run("a failed check is the checks' own failure", func(t *testing.T) {
+		v := made(t, g, st(run.StatusRunning, jormungandr.PhaseLadder), "held",
+			line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1), line(11, gungnir.EventNodeFinished, "l", 1),
+			check(15, "build: exit status 2", 4000))
+		if c := find(t, v, "", "l-checks"); c.State != "failed" {
+			t.Errorf("checks %s; want failed", c.State)
+		}
+	})
+	t.Run("a reviewer that begins says the checks are past", func(t *testing.T) {
+		v := made(t, g, st(run.StatusRunning, jormungandr.PhaseLadder), "held",
+			line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1), line(11, gungnir.EventNodeFinished, "l", 1),
+			check(15, "build: exit 0", 4000), line(16, gungnir.EventNodeStarted, "l-r", 1))
+		if c := find(t, v, "", "l-checks"); c.State != "done" {
+			t.Errorf("checks %s; want done", c.State)
+		}
+	})
+	t.Run("a loop that fails in the ladder before any reviewer is not read as failed checks", func(t *testing.T) {
+		v := made(t, g, st(run.StatusFailed, jormungandr.PhaseLadder), "held",
+			line(0, gungnir.EventLoopAttempt, "l", 1), line(1, gungnir.EventNodeStarted, "l", 1), line(11, gungnir.EventNodeFinished, "l", 1),
+			line(12, gungnir.EventRunFailed, "", 0))
+		i, c := find(t, v, "", "l-implementer"), find(t, v, "", "l-checks")
+		if i.State != "done" || c.State == "failed" || c.State == "running" {
+			t.Errorf("implementer %s, checks %s; want done, and checks neither failed nor running, as no check said so", i.State, c.State)
+		}
+	})
+}

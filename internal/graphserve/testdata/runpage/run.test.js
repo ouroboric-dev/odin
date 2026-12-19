@@ -104,10 +104,10 @@ const runDoc = {
     n("grade", "todo", 0), n("retro", "todo", 0),
   ],
   tasks: [
-    task("T1", "auth", "done", [n("implement", "done", 28 * MIN, { loop: { attempt: 2, limit: 3, phase: "ladder", open: 0, passed: true } }), n("implement-spec-compliance", "done", 5 * MIN), n("feature-gate", "done", 0)], 28 * MIN),
-    task("T2", "web", "doing", [n("implement", "done", 14 * MIN), n("implement-spec-compliance", "done", 1), n("feature-gate", "waiting", 12 * MIN)], 19 * MIN),
+    task("T1", "auth", "done", [n("implement", "done", 28 * MIN, { loop: { attempt: 2, limit: 3, phase: "ladder", open: 0, passed: true } }), n("implement-implementer", "done", 17 * MIN), n("implement-checks", "done", 3 * MIN), n("implement-spec-compliance", "done", 5 * MIN), n("feature-gate", "done", 0)], 28 * MIN),
+    task("T2", "web", "doing", [n("implement", "done", 14 * MIN), n("implement-implementer", "done", 10 * MIN), n("implement-checks", "done", 2 * MIN), n("implement-spec-compliance", "done", 1), n("feature-gate", "waiting", 12 * MIN)], 19 * MIN),
     task("T3", "docs", "todo", [n("implement", "todo", 0), n("implement-spec-compliance", "todo", 0), n("feature-gate", "todo", 0)], 0),
-    task("T4", "cli", "blocked", [n("implement", "failed", 0), n("feature-gate", "todo", 0)], 0),
+    task("T4", "cli", "blocked", [n("implement", "failed", 0), n("implement-implementer", "failed", 0), n("implement-checks", "todo", 0), n("feature-gate", "todo", 0)], 0),
   ],
   waiting,
 };
@@ -136,31 +136,20 @@ deep(out.rows.filter((x) => x.parent === "tasks").map((x) => [x.label, x.stateWo
 ]);
 // A loop's row folds, and its reviewers are the breakdown under it (they are not steps of the task).
 deep(out.rows.filter((x) => x.parent === "task:T1").map((x) => [x.label, x.depth, x.fold]), [["implement · loop", 2, true], ["feature-gate", 2, false]]);
-// Its parts are the implementer, the checks and then the reviewers, as the map's three inner boxes are. The run has no node, no
-// time and no cost for the first two (only the loop's own), so they have a dash for time, and their state is worked out.
+// Its parts are the implementer, the checks and then the reviewers, as the map's three inner boxes are. Each is a node of the
+// run with its own state and time; the page works nothing out.
 deep(out.rows.filter((x) => x.parent === "task:T1/implement").map((x) => [x.key, x.label, x.depth, x.fold, x.stateWords, x.time, x.rounds]),
-  [["task:T1/implement/implementer", "implementer", 3, false, "done", "-", "2"],
-   ["task:T1/implement/checks", "checks", 3, false, "done", "-", "2"],
+  [["task:T1/implement/implementer", "implementer", 3, false, "done", "17m", "2"],
+   ["task:T1/implement/checks", "checks", 3, false, "done", "3m", "2"],
    ["task:T1/implement/spec-compliance", "spec-compliance", 3, false, "done", "5m", "1"]]);
 // A loop with no reviewer in the run (T4 has none) still has its implementer and its checks.
 deep(out.rows.filter((x) => x.parent === "task:T4").map((x) => [x.label, x.fold]), [["implement · loop", true], ["feature-gate", false]]);
 deep(out.rows.filter((x) => x.parent === "task:T4/implement").map((x) => [x.label, x.stateWords]), [["implementer", "failed"], ["checks", "to do"]]);
-// What the loop's phase says. implement: the implementer's session has not finished; ladder: it has, and the checks and reviewers judge.
+// A run that gives no node for a part (an older Odin) leaves its row to do and with a dash, not a guess from the loop's phase.
 {
-  const loop = (state, phase, extra) => n("implement", state, 1, { loop: Object.assign({ attempt: 1, limit: 3, phase: phase, open: 0, passed: false }, extra) });
-  const parts = (l, revs) => plain(R.loopParts(l, revs.map((s) => n("r", s, 1))));
-  deep(parts(n("implement", "todo", 0), []), { implementer: "todo", checks: "todo" });
-  deep(parts(loop("running", "implement"), ["todo"]), { implementer: "running", checks: "todo" });
-  deep(parts(loop("running", "ladder"), ["todo", "todo"]), { implementer: "done", checks: "running" });
-  deep(parts(loop("running", "ladder"), ["running", "todo"]), { implementer: "done", checks: "done" });   // a reviewer has begun
-  deep(parts(loop("running", "ladder"), []), { implementer: "done", checks: "running" });                  // no reviewer rows at all
-  deep(parts(loop("done", "ladder", { passed: true }), ["done"]), { implementer: "done", checks: "done" });
-  deep(parts(loop("failed", "implement"), []), { implementer: "failed", checks: "todo" });                 // it stopped where it was
-  deep(parts(loop("failed", "ladder"), ["todo"]), { implementer: "done", checks: "failed" });
-  deep(parts(loop("failed", "ladder"), ["failed"]), { implementer: "done", checks: "done" });
-  deep(parts(loop("interrupted", "implement"), []), { implementer: "interrupted", checks: "todo" });
-  deep(parts(n("implement", "failed", 0), []), { implementer: "failed", checks: "todo" });                  // no loop figures: the phase is unknown
-  deep(parts(n("implement", "skipped", 0), []), { implementer: "skipped", checks: "skipped" });
+  const old = { run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [n("implement", "running", 1, { loop: { attempt: 1, limit: 3, phase: "ladder", open: 0, passed: false } }), n("feature-gate", "todo", 0)], 1)] };
+  const lv = { nodes: [node("tasks", "foreach", { body: [node("implement", "loop", { reviewers: [] }), node("feature-gate", "gate")] })] };
+  deep(R.rows(old, lv, NOW).rows.filter((x) => x.parent === "task:T1/implement").map((x) => [x.label, x.stateWords, x.time]), [["implementer", "to do", "-"], ["checks", "to do", "-"]]);
 }
 // Folded away, the reviewers are out of the table; opened, they are in, under their loop.
 {
@@ -248,7 +237,7 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   const rv = (id, state, last) => n(id, state, 1, { last });
   const taskOf = (a, b, c, loopState) => ({ run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [
     n("implement", loopState || "running", 1, { last: "2026-12-18T10:00:00Z", loop: { attempt: 1, limit: 3, phase: "ladder", open: 0, passed: false } }),
-    rv("implement-spec-compliance", a[0], a[1]), rv("implement-simplicity", b[0], b[1]), rv("implement-quality", c[0], c[1]), n("feature-gate", "todo", 0)], 1)] });
+    n("implement-implementer", "done", 1), n("implement-checks", "done", 1), rv("implement-spec-compliance", a[0], a[1]), rv("implement-simplicity", b[0], b[1]), rv("implement-quality", c[0], c[1]), n("feature-gate", "todo", 0)], 1)] });
   const loopView = { nodes: [node("tasks", "foreach", { body: [node("implement", "loop", { reviewers: [node("spec-compliance", "reviewer"), node("simplicity", "reviewer"), node("quality", "reviewer")] }), node("feature-gate", "gate")] })] };
   const A = taskOf(["running", "t1"], ["running", "t1"], ["running", "t1"]);
   const rowsA = R.rows(A, loopView, NOW).rows;
@@ -277,7 +266,7 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   // While the implementer works, its ring turns with the loop's own line; the checks and reviewers wait and stay still.
   const impl = (last) => ({ run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [
     n("implement", "running", 1, { last, loop: { attempt: 1, limit: 3, phase: "implement", open: 0, passed: false } }),
-    rv("implement-spec-compliance", "todo", ""), rv("implement-simplicity", "todo", ""), rv("implement-quality", "todo", ""), n("feature-gate", "todo", 0)], 1)] });
+    n("implement-implementer", "running", 1, { last }), n("implement-checks", "todo", 0), rv("implement-spec-compliance", "todo", ""), rv("implement-simplicity", "todo", ""), rv("implement-quality", "todo", ""), n("feature-gate", "todo", 0)], 1)] });
   const i1 = R.stamps(R.rows(impl("t1"), loopView, NOW).rows), i2 = R.stamps(R.rows(impl("t2"), loopView, NOW).rows);
   deep(R.changed(i1, i2).filter((k) => k.includes("/implement")).sort(), ["task:T1/implement", "task:T1/implement/implementer"]);
   // A row that is new (a task met after the first read) does not turn.
