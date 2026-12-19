@@ -98,7 +98,7 @@ func (c *command) graph(args []string) int {
 			return c.refuse(fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", pack.Name))
 		}
 	}
-	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, RunPage: newPage})
+	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, RunPage: newPage, Output: graphserve.AnswerLog})
 	if err != nil {
 		return c.refuse(err)
 	}
