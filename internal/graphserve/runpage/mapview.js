@@ -1,5 +1,5 @@
-// The drawing of the run's map, in the new run view: one <svg> from the layout YggLayout gives (page/layout.js, the
-// file the old page uses too), each box in the colour of its node's state in api/run, the gate in orange. It reads
+// The drawing of the run's map, in the new run view: one <svg> from the layout YggLayout gives (layout.js,
+// the map's one layout), each box in the colour of its node's state in api/run, the gate in orange. It reads
 // the rules of map.js and writes nothing but the elements it returns. Every colour is a token, set by page.css.
 //
 //   YggMapView.plan(view, closed)              ->  the layout of a view with the loops of closed drawn closed, or null

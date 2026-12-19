@@ -1,8 +1,7 @@
 // The rules of the run's map in the new run view: the colour of a box, the gate, how the map fits its pane, zooms and
 // goes to the gate, the words of a box's detail panel, and which half of the lower part is hidden to its edge. It
 // draws nothing and knows nothing of the browser; detail.js draws from what it gives. The cases are in
-// testdata/runpage/map.test.js. The places of the boxes come from YggLayout (page/layout.js, the file the old page
-// uses too), not from here.
+// testdata/runpage/map.test.js. The places of the boxes come from YggLayout (layout.js), not from here.
 //
 //   YggMap.stateOf(doc, id)                  ->  the state of the box with that id, by api/run: "todo" when it has none
 //   YggMap.gateBox(doc)                      ->  the id of the box the run waits at, or ""

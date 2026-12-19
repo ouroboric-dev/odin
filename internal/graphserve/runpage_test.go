@@ -13,13 +13,12 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
-// The new run view lives in runpage/, beside page/, and is served only when Options.RunPage is set (the flag
-// --new-page of ygg graph). The old page and its tests are not touched. These tests hold the slice: the bar, the run
-// list in five foldable groups, and an empty panel on the right.
+// The run view lives in runpage/. These tests hold its first slice: the bar, the run list in five foldable groups,
+// and an empty panel on the right.
 
-func runPageServer(t *testing.T, on bool) *Server {
+func runPageServer(t *testing.T) *Server {
 	t.Helper()
-	return newServer(t, Options{Config: &schema.Factory{}, RunPage: on})
+	return newServer(t, Options{Config: &schema.Factory{}})
 }
 
 func pageOf(t *testing.T, s *Server) string {
@@ -27,18 +26,11 @@ func pageOf(t *testing.T, s *Server) string {
 	return get(t, s, "/g/"+s.key+"/").Body.String()
 }
 
-func TestRunPageIsOffByDefault(t *testing.T) {
-	body := pageOf(t, runPageServer(t, false))
-	if !strings.Contains(body, "<title>Graph editor</title>") {
-		t.Error("without the flag the old page is served")
-	}
-}
-
-func TestRunPageServedWithTheFlag(t *testing.T) {
-	s := runPageServer(t, true)
+func TestRunPageIsServed(t *testing.T) {
+	s := runPageServer(t)
 	body := pageOf(t, s)
 	if !strings.Contains(body, "<title>Ouroboric</title>") {
-		t.Errorf("with the flag the new page is served: %.200s", body)
+		t.Errorf("the run view is served: %.200s", body)
 	}
 	for _, name := range []string{"runs.js", "mode.js", "page.js", "page.css", "tokens.css", "logo/logo.svg", "fonts/Inter-Regular.woff2"} {
 		w := get(t, s, "/g/"+s.key+"/a/"+name)
@@ -46,7 +38,7 @@ func TestRunPageServedWithTheFlag(t *testing.T) {
 			t.Errorf("a/%s is empty", name)
 		}
 	}
-	// The new page's files are not the old page's: the old page's script is not served by the new.
+	// The old page's script is gone.
 	if w := ask(s, "GET", "/g/"+s.key+"/a/watch.js", nil); w.Code != 404 {
 		t.Errorf("a/watch.js on the new page = %d, want 404", w.Code)
 	}
@@ -58,16 +50,16 @@ func TestRunPageServedWithTheFlag(t *testing.T) {
 
 func runPageFile(t *testing.T, name string) string {
 	t.Helper()
-	b, err := fs.ReadFile(RunPageAssets(), name)
+	b, err := fs.ReadFile(Assets(), name)
 	if err != nil {
-		t.Fatalf("RunPageAssets() has no %s: %v", name, err)
+		t.Fatalf("Assets() has no %s: %v", name, err)
 	}
 	return string(b)
 }
 
 // The page holds the bar and the list, and nothing of the later slices.
 func TestRunPageHasTheBarAndTheList(t *testing.T) {
-	html := pageOf(t, runPageServer(t, true))
+	html := pageOf(t, runPageServer(t))
 	for _, want := range []string{
 		`id="menu-button"`, `aria-label="Menu"`, // the menu icon
 		`logo/logo`,   // the logo
@@ -135,15 +127,6 @@ func TestRunPageTokensAreTheBrandsCopy(t *testing.T) {
 	}
 }
 
-// The page's fonts are the old page's, byte for byte.
-func TestRunPageFontsAreTheOldPagesFonts(t *testing.T) {
-	for _, f := range []string{"Inter-Regular.woff2", "Inter-SemiBold.woff2", "JetBrainsMono-Regular.woff2", "JetBrainsMono-SemiBold.woff2"} {
-		if runPageFile(t, "fonts/"+f) != string(read(t, "fonts/"+f)) {
-			t.Errorf("fonts/%s differs from the old page's", f)
-		}
-	}
-}
-
 // runs.js holds the rules of the list: which group a run is in, the counts of the bar, the tab's title and the words
 // of a row. Its cases are in testdata/runpage/runs.test.js, run by node.
 func TestRunPageRulesOfTheList(t *testing.T) {
@@ -157,7 +140,7 @@ func TestRunPageRulesOfTheList(t *testing.T) {
 // The scripts: mode.js runs at once, in the head, so the page is never drawn in the other mode; the others wait for the
 // body (defer), since they read it.
 func TestRunPageScriptsWaitForTheBody(t *testing.T) {
-	html := pageOf(t, runPageServer(t, true))
+	html := pageOf(t, runPageServer(t))
 	tags := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
 	want := map[string]bool{"a/mode.js": false, "a/motion.js": false, "a/runs.js": true, "a/run.js": true, "a/layout.js": true, "a/map.js": true, "a/mapview.js": true, "a/detail.js": true, "a/page.js": true}
 	if len(tags) != len(want) {

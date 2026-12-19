@@ -1,7 +1,6 @@
 package graphserve
 
 import (
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -141,33 +140,6 @@ func TestRunPageMapHoldsToRealRuns(t *testing.T) {
 				t.Fatalf("node: %v\n%s", err, out)
 			}
 		})
-	}
-}
-
-// One layout file serves both pages: the new page reads the old page's layout.js, it keeps no copy, and the old page's
-// other files stay the old page's.
-func TestRunPageSharesTheLayoutFile(t *testing.T) {
-	if _, err := fs.Stat(pageFS, "runpage/layout.js"); err == nil {
-		t.Error("runpage/ holds a copy of layout.js: the new page must use page/layout.js")
-	}
-	old, err := fs.ReadFile(Assets(), "layout.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := runPageFile(t, "layout.js"); got != string(old) {
-		t.Error("the new page's layout.js is not the old page's")
-	}
-	s := runPageServer(t, true)
-	if w := get(t, s, "/g/"+s.key+"/a/layout.js"); w.Body.String() != string(old) {
-		t.Error("a/layout.js on the new page is not page/layout.js")
-	}
-	if w := ask(s, "GET", "/g/"+s.key+"/a/pick.js", nil); w.Code != 404 {
-		t.Errorf("a/pick.js on the new page = %d, want 404", w.Code)
-	}
-	html := pageOf(t, s)
-	iLayout, iMap, iDetail := strings.Index(html, "a/layout.js"), strings.Index(html, "a/map.js"), strings.Index(html, "a/detail.js")
-	if iLayout < 0 || iMap < 0 || iDetail < 0 || !(iLayout < iDetail && iMap < iDetail) {
-		t.Errorf("page.html loads layout.js and map.js before detail.js, which uses them: %d %d %d", iLayout, iMap, iDetail)
 	}
 }
 

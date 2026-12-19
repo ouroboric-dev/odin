@@ -3,7 +3,7 @@
 // writes nothing: the server has no route that takes an answer, so Approve and Reject say so.
 //
 // Under the decide box the lower part has two halves: the Map overview (the run's map, laid out by YggLayout from
-// page/layout.js and coloured by the node states of api/run, see map.js and mapview.js) and the table. Each half hides
+// layout.js and coloured by the node states of api/run, see map.js and mapview.js) and the table. Each half hides
 // to its own edge, one at a time. The overview's button opens the full map in the place of the lower part.
 //
 //   YggDetail.open(id)      picks a run: fetches it and draws it; an empty id leaves the panel with a line of help

@@ -17,7 +17,7 @@
 // level and what the run view lacks: the kind of a node and what a frame holds. Without the view the rows are the
 // run's nodes, in its order, and the tasks come last.
 //
-// Stages are not in the contract. The rule is the old page's, in page/layout.js ("Stages"), worked out here on the top
+// Stages are not in the contract. The rule is in layout.js ("Stages"), worked out here on the top
 // level of the view alone:
 //   - A cell that reviews a cell before it in the row joins that cell's column; every other cell starts one.
 //   - Each top-level gate, in the view's order, looks back to the node its first reruns ref names. When that node is

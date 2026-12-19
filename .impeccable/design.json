@@ -456,7 +456,7 @@
       }
     ],
     "newPage": {
-      "scope": "internal/graphserve/runpage, served behind --new-page; the old page (internal/graphserve/page) is still what ygg graph serves",
+      "scope": "internal/graphserve/runpage, what ygg graph serves; the old page (internal/graphserve/page) is retired",
       "layout": {
         "bar": "menu, logo 40px, counts, settings",
         "list": "320px, surface",

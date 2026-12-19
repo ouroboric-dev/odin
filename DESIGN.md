@@ -251,14 +251,13 @@ components:
 
 # Design System: Graph editor
 
-Scope: the page that `ygg graph` serves. Two pages exist today. The **old page** (`internal/graphserve/page`, the
-editor and viewer) is still what `ygg graph` serves, and stays until the new one replaces it. The **new page**
-(`internal/graphserve/runpage`, the new run view, slices 1 to 4) is served only behind `--new-page`: a read-only inbox
-of runs, with a bar, a run list, and for the run picked its top, a decide box, a map overview and a table of stages
-and tasks, with the full map one press away. This file records both. Sections and components marked **(old page)**
-describe the old page and are kept while it ships; everything not marked is shared or is the new page, and is written
-from what the new page's code does, not from what was planned. The new page has no editor, no packs panel, no realm
-picker and no file panel; its title is "Ouroboric", not "Graph editor". The UI review page of `ygg review` and the
+Scope: the page that `ygg graph` serves: the run view (`internal/graphserve/runpage`), a read-only inbox of runs, with
+a bar, a run list, and for the run picked its top, a decide box, a map overview and a table of stages and tasks, with
+the full map one press away. The **old page** (the graph editor and viewer, `internal/graphserve/page`) is retired:
+`ygg graph` serves only the run view, and `--new-page` is refused. Sections and components marked **(old page)**
+describe the retired page and are kept as the record of what it did, until a later pass folds them away; everything
+not marked is shared or is the run view, and is written from what its code does, not from what was planned. The run
+view has no editor, no packs panel, no realm picker and no file panel; its title is "Ouroboric", not "Graph editor". The UI review page of `ygg review` and the
 terminal output of `ygg` are not in scope. PRODUCT.md says who uses the page and why.
 
 **Source of truth.** The brand is the Ouroboric identity: `ouroboric/docs/7-branding/identity/README.md`, with

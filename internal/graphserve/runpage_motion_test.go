@@ -21,7 +21,7 @@ func TestRunPageRulesOfTheMotionSwitch(t *testing.T) {
 
 // The Motion switch is in the settings, under Mode, and is a switch of its own: one for all motion.
 func TestRunPageSettingsHaveTheMotionSwitch(t *testing.T) {
-	html := pageOf(t, runPageServer(t, true))
+	html := pageOf(t, runPageServer(t))
 	mode, motion := strings.Index(html, `id="mode-label"`), strings.Index(html, `id="motion-label"`)
 	if mode < 0 || motion < 0 || motion < mode {
 		t.Fatalf("the Motion switch must come after Mode in the settings (Mode at %d, Motion at %d)", mode, motion)
@@ -107,7 +107,7 @@ func TestRunPageFaviconDots(t *testing.T) {
 			t.Errorf("logo/%s differs from the old page's", f)
 		}
 	}
-	if _, err := fs.Stat(RunPageAssets(), "logo/favicon-paused.svg"); err == nil {
+	if _, err := fs.Stat(Assets(), "logo/favicon-paused.svg"); err == nil {
 		t.Error("a paused run has no dot, so it has no file")
 	}
 }
@@ -120,7 +120,7 @@ func TestRunPageSwapsTheIcon(t *testing.T) {
 			t.Errorf("page.js does not use %s", want)
 		}
 	}
-	if !strings.Contains(pageOf(t, runPageServer(t, true)), `id="tab-icon"`) {
+	if !strings.Contains(pageOf(t, runPageServer(t)), `id="tab-icon"`) {
 		t.Error("the svg icon link has no id the page can swap")
 	}
 }
