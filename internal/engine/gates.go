@@ -765,6 +765,14 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 	case h.gate == gungnir.GateBudgetCap:
 		fmt.Fprintf(&b, "Nothing is lost: the work so far is committed and the run can go on. Approving does not lift a cap that is still reached. "+
 			"Raise the cap in factory.yaml (budget: per_run or per_day), or wait until the day's spend starts over, and then approve: the run goes on with %s.\n", n.ID)
+	case h.gate == gungnir.GateGuardrailChange:
+		what := "land"
+		if n.Kind == schema.KindPointer {
+			what = "move"
+		}
+		fmt.Fprintf(&b, "The paths above are guarded by a guardrails.yaml, and the change would %s them. Nothing has %s yet. "+
+			"Approving lets this %s go through, as the work stands, for this one only: a later %s of this node is checked again. "+
+			"Read the paths and what each guards before you approve.\n", what, map[string]string{"land": "landed", "move": "moved"}[what], what, what)
 	default:
 		b.WriteString("Approving lands this move with the generated files as they are.\n")
 	}
