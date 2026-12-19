@@ -157,20 +157,6 @@ var YggRun = (function () {
     return nodes.filter(Boolean).map((n) => n.id + ':' + n.state + ':' + (n.last || '') + (n.loop ? ':' + n.loop.phase + n.loop.attempt : '')).join('|');
   }
 
-  // loopParts works out the state of the two parts of a loop that the run has no node for: the implementer and the checks. The
-  // loop's phase says where an attempt stands: "implement" while the implementer's session has not finished, "ladder" once it has and the
-  // checks and the reviewers judge its work. The reviewers have nodes, so a reviewer that has begun says the checks are past. A loop
-  // that stopped (failed, waiting, paused, interrupted) stopped in the part that was at work. Without the loop's figures the phase is
-  // unknown and the implementer is taken to be at work.
-  function loopParts(loop, reviewers) {
-    const s = loop ? loop.state : 'todo', phase = loop && loop.loop ? loop.loop.phase : 'implement', passed = !!(loop && loop.loop && loop.loop.passed);
-    if (s === 'done' || passed) return { implementer: 'done', checks: 'done' };
-    if (s === 'todo' || s === 'skipped') return { implementer: s, checks: s };
-    if (phase !== 'ladder') return { implementer: s, checks: 'todo' };
-    const begun = (reviewers || []).some((x) => x.state !== 'todo');
-    return { implementer: 'done', checks: begun ? 'done' : s };
-  }
-
   // rows gives the table. A row is { key, parent, depth, label, state, stateWords, time, cost, rounds, fold, open, stamp }.
   function rows(doc, view, now) {
     const byId = new Map((doc.nodes || []).map((n) => [n.id, n]));
@@ -186,10 +172,12 @@ var YggRun = (function () {
       return (loopReviewers.get(loopId) || []).map((rid) => ({ rid: rid, node: list.find((x) => x.id === loopId + '-' + rid) })).filter((x) => x.node);
     }
     // loopRows adds the reviewers of a loop under its row, which then folds: they run side by side, one row each.
-    function loopRows(key, depth, loop, revs) {
-      const parts = loopParts(loop, revs.map((x) => x.node));
+    function loopRows(key, depth, loop, revs, list) {
+      // The implementer and the checks are nodes of the run, named loop-implementer and loop-checks, as the reviewers are. A view that
+      // has none (an older Odin) leaves the row with its dash.
       for (const name of ['implementer', 'checks']) {
-        add({ key: key + '/' + name, parent: key, depth: depth, label: name, state: parts[name], time: '-', rounds: figure(rounds(loop)), stamp: stampOf([loop]) });
+        const part = list.find((x) => x.id === key.split('/').pop() + '-' + name);
+        add({ key: key + '/' + name, parent: key, depth: depth, label: name, state: part ? part.state : 'todo', time: part ? span(clock(part.time, now)) : '-', rounds: figure(rounds(loop)), stamp: stampOf([part || loop]) });
       }
       for (const x of revs) {
         add({ key: key + '/' + x.rid, parent: key, depth: depth, label: x.rid, state: x.node.state, time: span(clock(x.node.time, now)), rounds: figure(rounds(x.node)), stamp: stampOf([x.node]) });
@@ -199,7 +187,7 @@ var YggRun = (function () {
       const n = byId.get(id);
       const revs = reviewersOf(id, doc.nodes || []), isLoop = loops.has(id);
       add({ key: id, parent: parent, depth: depth, label: label || id, state: n ? n.state : 'todo', time: span(clock(n && n.time, now)), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
-      if (isLoop) loopRows(id, depth + 1, n, revs);
+      if (isLoop) loopRows(id, depth + 1, n, revs, doc.nodes || []);
     }
 
     const viewNodes = (view && view.nodes) || [];
@@ -211,6 +199,7 @@ var YggRun = (function () {
         if (n.kind === 'loop') loops.add(n.id);
         if ((n.reviewers || []).length > 0) loopReviewers.set(n.id, n.reviewers.map((r) => r.id));
         for (const r of n.reviewers || []) reviewerKeys.add(n.id + '-' + r.id);
+        if (n.kind === 'loop') { reviewerKeys.add(n.id + '-implementer'); reviewerKeys.add(n.id + '-checks'); }
         walk(n.body);
       }
     }
@@ -239,7 +228,7 @@ var YggRun = (function () {
         const revs = reviewersOf(n.id, t.nodes || []);
         const isLoop = loops.has(n.id);
         add({ key: key + '/' + n.id, parent: key, depth: depth + 1, label: n.id + (isLoop ? ' · loop' : ''), state: n.state, time: span(clock(n.time, now)), rounds: figure(rounds(n)), fold: isLoop, stamp: stampOf([n].concat(revs.map((x) => x.node))) });
-        if (isLoop) loopRows(key + '/' + n.id, depth + 2, n, revs);
+        if (isLoop) loopRows(key + '/' + n.id, depth + 2, n, revs, t.nodes || []);
       }
     }
 
@@ -352,5 +341,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, loopParts: loopParts, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, notice: notice, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, notice: notice, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();
