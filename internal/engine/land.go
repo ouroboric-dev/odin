@@ -11,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/guardrail"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -211,7 +212,17 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 		check, kept = nil, landedNote(rec)
 	}
 	began := time.Now()
-	res, moveErr := pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: l, To: to,
+	var guard func(context.Context, []string) error
+	if !s.GuardWaived[n.ID] {
+		guard = func(ctx context.Context, changed []string) error {
+			at, err := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
+			if err != nil {
+				return err
+			}
+			return guardrail.CheckPaths(ctx, guardrail.Dir(parent.Dir), at, changed)
+		}
+	}
+	res, moveErr := pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: l, To: to, Guard: guard,
 		Lock:  r.LockFile(parentRepo),
 		Check: check,
 		Acceptance: func(ctx context.Context) error {
@@ -225,6 +236,11 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 	// A waiver is for the next move only: whatever came of it, a later move is not waived (backlog B-010).
 	delete(s.Waived, n.ID)
+	delete(s.GuardWaived, n.ID)
+	var ge *guardrail.Error
+	if errors.As(moveErr, &ge) { // the move commits a path the parent's guardrails.yaml guards
+		return &hardStop{gate: gungnir.GateGuardrailChange, err: moveErr}
+	}
 	var se *shrink.Error
 	if errors.As(moveErr, &se) {
 		// The attempt the node_started line opened closes in the ledger (backlog B-010).

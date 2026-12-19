@@ -29,7 +29,11 @@ type Spec struct {
 	Acceptance func(ctx context.Context) error // the parent's acceptance tests, with the leaf at To
 	Generated  []string                        // generated files of the parent, committed with the move
 	SkipShrink bool                            // the operator approved shrink-guard for this move
-	Message    string                          // the commit message
+	// Guard, when set, is asked before the checks, with the paths the move would commit: Child, then the Generated
+	// files. An error stops the move with that error as it is, never a *Refused: it is a stop for a person
+	// (guardrail-change), not work for a loop.
+	Guard   func(ctx context.Context, changed []string) error
+	Message string // the commit message
 }
 
 // Result is the move made.
@@ -70,6 +74,11 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 		return res, err
 	} else if staged != "" {
 		return res, fmt.Errorf("the umbrella %s has staged changes Odin didn't make (%s); commit or unstage them first", p, strings.ReplaceAll(staged, "\n", ", "))
+	}
+	if s.Guard != nil {
+		if err := s.Guard(ctx, append([]string{s.Child}, s.Generated...)); err != nil {
+			return res, err
+		}
 	}
 	if s.Check != nil {
 		if err := s.Check(ctx); err != nil {

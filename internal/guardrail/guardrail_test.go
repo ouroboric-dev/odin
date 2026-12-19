@@ -257,3 +257,28 @@ func TestTwoOdinPinsPass(t *testing.T) {
 		t.Fatalf("Odin's own pins must pass, got %v", err)
 	}
 }
+
+func TestCheckPathsReadsTheListAtTheCommit(t *testing.T) {
+	dir, at := repo(t, map[string]string{"guardrails.yaml": "version: 1\nguarded:\n  - path: products/yggdrasil\n    why: the release\n", "a.txt": "a\n"})
+	h := hits(t, CheckPaths(ctx, Dir(dir), at, []string{"a.txt", "products/yggdrasil"}))
+	if len(h) != 1 || h[0].Path != "products/yggdrasil" || h[0].Why[0] != "the release" {
+		t.Fatalf("want the one guarded path with its why, got %+v", h)
+	}
+	if err := CheckPaths(ctx, Dir(dir), at, []string{"a.txt"}); err != nil {
+		t.Fatalf("an unguarded path must pass, got %v", err)
+	}
+	if err := CheckPaths(ctx, Dir(dir), at, nil); err != nil {
+		t.Fatalf("no path must pass, got %v", err)
+	}
+}
+
+func TestCheckPathsGuardsTheListAndGuardsNothingWithNoList(t *testing.T) {
+	dir, at := repo(t, map[string]string{"guardrails.yaml": list})
+	if h := hits(t, CheckPaths(ctx, Dir(dir), at, []string{"guardrails.yaml"})); len(h) != 1 {
+		t.Fatalf("the list guards itself, got %+v", h)
+	}
+	bare, at2 := repo(t, map[string]string{"a.txt": "a\n"})
+	if err := CheckPaths(ctx, Dir(bare), at2, []string{"guardrails.yaml", "a.txt"}); err != nil {
+		t.Fatalf("a repo with no list guards nothing, got %v", err)
+	}
+}
