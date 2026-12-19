@@ -467,7 +467,7 @@ the brand from the colour, the logo and the names.
 The page keeps the seat but changes what is in front of it. It opens on the list of runs, not on a pack: the bar
 says how many runs need the person, the list groups the runs by what they need, and for the run picked the page leads
 with its state word, the one orange box when a gate waits, and the map and the table side by side. It reads and
-shows; it sends nothing (the decide box says so in words). The same exact, quiet look holds: two greys, one orange,
+shows; it sends only the answer of the decide box (Approve and Reject, to the server's two routes). The same exact, quiet look holds: two greys, one orange,
 the serpent ring as the mark of state, and no ornament.
 
 The mood is **exact, quiet, accountable**. Exact: the page shows a run in the contract's own terms, and draws
@@ -867,16 +867,20 @@ Shown only while the run waits at a gate, under the top, and nowhere else. It is
 three controls, each 32 px high: **Approve** (`check`, `accent` fill with `on-accent` words), **Reject** (`close`, the
 colours turned over: `bg` on a `text` fill, never orange) and a tool button "Read the gate's file" (`file-text`).
 
-**Reject** opens a modal dialog (Components, Dialogs): the title "Reject `<node>`", a help line "A reason is required.", a
-multi-line field (placeholder "What should change?", Mono, `bg`, a 1 px `muted` edge, 4 px corners, it grows downward
-only), and the buttons Cancel and "Reject with this reason", which stays hidden until the reason has a letter in it.
+**Reject** opens a modal dialog (Components, Dialogs): the title "Reject `<node>`", a help line "A reason is required, in
+one line.", a one-line field (placeholder "What should change?", Mono, `bg`, a 1 px `muted` edge, 4 px corners; Enter
+confirms), and the buttons Cancel and "Reject with this reason", which stays hidden until the reason has a letter in it.
+The reason is one line because the server, like `ygg reject --reason`, refuses a line break.
 **Read the gate's file** opens a wide dialog (880 px at most) with the file's text, as it is, in Mono on `surface`, or the
 words that say why there is none.
 
-Today the server has no route that takes an answer. Approve, and the confirmed Reject, send nothing: a status line in
-the box says "This server cannot take your answer yet. Nothing was sent. Answer from the terminal, with ygg approve or ygg
-reject." The orange of the box and of Approve therefore promises an action the page cannot yet carry out; that stays as
-built until the answer route exists, and is not a rule for other surfaces.
+Approve and the confirmed Reject send the answer: `POST api/approve?run=<id>` or `POST api/reject?run=<id>`, as
+`application/json`, with `{gate}` or `{gate, reason}`, where `gate` is the node the box names. A reason with no letter in it
+is not sent. The server answers 202 when it started the answer; the page then reads the run again as it does while it
+waits. A refusal (a gate that is no longer the one waiting, a run another process holds) shows the server's own words in the
+status line of the box, and nothing else changes. Under that line the box shows, as plain text in the same style and never as
+markup, what the answer printed (`answers` of the run): while it runs, and after it ended while its gate still waits. The
+orange of the box and of Approve promises an action, and the action is carried out; that is not a rule for other surfaces.
 
 ### Stages and tasks
 
@@ -885,14 +889,14 @@ button and, at the right, the hide arrow (Hide to the edge). The fold button is 
 (`chevrons-up-down`) when every row is folded, and "Collapse all" (`chevrons-down-up`) otherwise. Columns: Stage / task,
 State, Time, Cost, Rounds; the head in Caption `muted`; one row per stage, task, loop, and the parts of a loop
 (implementer, checks, and each reviewer on its own row, side by side in the run; each reads its own node of the run, `<loop>-implementer`, `<loop>-checks` and `<loop>-<reviewer>`, for its state and time); a Total row at the foot in the heavier
-weight with the run's time and cost. Rows are 1 px `border` rules apart. A row that holds others starts with a fold
+weight with the run's time and cost (the run's own usage, not the sum of the rows). Rows are 1 px `border` rules apart. A row that holds others starts with a fold
 toggle (a 32 px tool, `chevron-down` open, `chevron-right` closed, named "Breakdown of `<row>`"), and indents by 24 px, then by 32 px for each deeper level. A row opens
 by itself when its state is running, waiting, failed, paused or interrupted; a person's folds win.
 
 The **State** column is the serpent ring and nothing else: its colour and shape say the state (Serpent Rule), and the
 words are its tooltip and its `aria-label`. An open row gives its ring to the rows under it. Numbers are tabular and
-right-aligned; a dash is a figure the engine has not given (the cost of a node or a task is always a dash: only the
-run's total is known). The name column takes the rest of the width and is cut with an ellipsis. The table uses 13 px
+right-aligned; a dash is a figure the engine has not given (the cost of a row is the usage of its node, item or task, `~$` when the
+engine estimated it; a loop and a stage have none of their own, so their cost is the sum of the rows they hold; a row with no usage has a dash). The name column takes the rest of the width and is cut with an ellipsis. The table uses 13 px
 Mono as a literal and 4 px of cell padding, which are off the brand's scale (Typography, Layout; not canonized).
 
 ### Map overview
