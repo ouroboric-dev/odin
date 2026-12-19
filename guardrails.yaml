@@ -6,5 +6,11 @@ guarded:
     why: what may land, and the hard stops
   - path: internal/{gate,ledger,lock,shrink,testguard}/**
     why: the gate store, the ledger, locks, the shrink guard, the test guard
+  - path: internal/guardrail/**
+    why: the check that stops a change to a guarded path
+  - path: internal/{merge,pointer}/**
+    why: the gates that land a branch and move a pointer, where the guardrail check is asked
+  - path: internal/leaf/**
+    why: the leaf's hardening, which refuses a rewritten .git or a planted repository
   - path: .github/workflows/**
     why: the required checks

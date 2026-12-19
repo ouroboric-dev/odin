@@ -70,15 +70,7 @@ func Check(ctx context.Context, g Git, start, to string, pins map[string]bool) e
 	}
 	var hits []Hit
 	for _, p := range changed {
-		var why []string
-		for _, g := range list.Guarded {
-			if schema.MatchGlob(g.Path, p) {
-				why = append(why, g.Why)
-			}
-		}
-		if p == schema.GuardrailsFile && len(why) == 0 {
-			why = append(why, selfWhy)
-		}
+		why := whyGuarded(list, p)
 		if len(why) == 0 {
 			continue
 		}
@@ -95,6 +87,40 @@ func Check(ctx context.Context, g Git, start, to string, pins map[string]bool) e
 		return &Error{Hits: hits}
 	}
 	return nil
+}
+
+// CheckPaths is Check for a change that is not a commit yet: the paths a pointer move is about to commit. It reads
+// the list at the commit at, and applies the same rules; it has no pins, since a move changes no umbrella.yaml.
+func CheckPaths(ctx context.Context, g Git, at string, paths []string) error {
+	list, err := listAt(ctx, g, at)
+	if err != nil || list == nil {
+		return err
+	}
+	var hits []Hit
+	for _, p := range paths {
+		if why := whyGuarded(list, p); len(why) > 0 {
+			hits = append(hits, Hit{Path: p, Why: why})
+		}
+	}
+	if len(hits) > 0 {
+		return &Error{Hits: hits}
+	}
+	return nil
+}
+
+// whyGuarded is the reason of each entry of the list that matches p, and the list's own for guardrails.yaml, which
+// is guarded whether or not an entry names it.
+func whyGuarded(list *schema.Guardrails, p string) []string {
+	var why []string
+	for _, g := range list.Guarded {
+		if schema.MatchGlob(g.Path, p) {
+			why = append(why, g.Why)
+		}
+	}
+	if p == schema.GuardrailsFile && len(why) == 0 {
+		why = append(why, selfWhy)
+	}
+	return why
 }
 
 // listAt reads guardrails.yaml as it stood at commit. A repo with none guards nothing: it returns nil, nil.

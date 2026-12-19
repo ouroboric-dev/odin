@@ -176,3 +176,41 @@ func TestMoveRefusesARewrittenGitFile(t *testing.T) {
 		t.Error("the pointer moved although the leaf's .git was rewritten")
 	}
 }
+
+func TestMoveStopsAtTheGuardBeforeTheChecksAndTheCommit(t *testing.T) {
+	_, parent, spec := landed(t)
+	before, _ := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
+	stop := errors.New("guarded path repos/api")
+	var got []string
+	spec.Guard = func(_ context.Context, changed []string) error { got = changed; return stop }
+	spec.Generated = []string{"INDEX.md"}
+	spec.Check = func(context.Context) error { t.Error("the leaf's checks ran although the guard refused"); return nil }
+	spec.Acceptance = func(context.Context) error {
+		t.Error("the acceptance tests ran although the guard refused")
+		return nil
+	}
+	if _, err := Move(ctx, spec); !errors.Is(err, stop) {
+		t.Fatalf("Move() = %v, want the guard's own error", err)
+	}
+	var r *Refused
+	if _, err := Move(ctx, spec); errors.As(err, &r) {
+		t.Errorf("Move() = %v; a guard is not a Refused", err)
+	}
+	if after, _ := git.Run(ctx, parent.Dir, "rev-parse", "HEAD"); after != before {
+		t.Errorf("the parent moved from %s to %s although the guard refused", before, after)
+	}
+	if strings.Join(got, ",") != "repos/api,INDEX.md" {
+		t.Errorf("the guard was asked about %v, want the child's path and the generated files", got)
+	}
+}
+
+func TestMoveCommitsWhenTheGuardPasses(t *testing.T) {
+	_, parent, spec := landed(t)
+	spec.Guard = func(context.Context, []string) error { return nil }
+	if _, err := Move(ctx, spec); err != nil {
+		t.Fatalf("Move() = %v", err)
+	}
+	if gitlink(t, parent.Dir, "repos/api") != spec.To {
+		t.Error("the pointer did not move")
+	}
+}
