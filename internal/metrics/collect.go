@@ -151,6 +151,10 @@ func readEvents(path string) ([]gungnir.Event, error) {
 	return out, sc.Err()
 }
 
+// SessionUsage is the usage of a ledger line that records one session, and whether it records one: the same rule
+// that adds a run's usage up, for the run view to place by session.
+func SessionUsage(e gungnir.Event) (Usage, bool) { return sessionUsage(e) }
+
 // sessionUsage is the usage of a ledger line that records one session. The run's own totals (run_finished,
 // run_paused, run_failed) repeat the sessions and are left out.
 func sessionUsage(e gungnir.Event) (Usage, bool) {

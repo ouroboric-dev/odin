@@ -56,6 +56,13 @@ type input struct {
 
 // view makes the run's view from what the Reader read. It reads nothing.
 func view(in input) *schema.RunView {
+	v, _ := makeView(in)
+	return v
+}
+
+// makeView is view, with the builder that made it: the usage of the sessions the view places nowhere is its
+// unplacedUse.
+func makeView(in input) (*schema.RunView, *builder) {
 	st := in.state
 	g := in.graph
 	if g == nil {
@@ -107,7 +114,8 @@ func view(in input) *schema.RunView {
 	v.Sessions = b.sessions()
 	v.Waiting = b.waiting()
 	v.Unplaced = b.unplaced()
-	return v
+	b.unplacedUse = b.unplacedUsage()
+	return v, b
 }
 
 // builder holds what the rules read while the view is made.
@@ -123,6 +131,10 @@ type builder struct {
 	on       bool                   // the run counts on
 	last     time.Time              // the time of the ledger's last line
 	states   map[runmap.Place]string
+
+	// unplacedUse is the usage of the sessions the view shows on no row: the lines of a name runmap places nowhere,
+	// and of a name with a usage line but no session run. Placed usage plus this is the ledger's.
+	unplacedUse *schema.RunViewUsage
 }
 
 // runState is the run's state: its status, and for a running run whether a process holds its lock.
@@ -319,6 +331,7 @@ func (b *builder) nodes(n schema.Node, slug string, tasks []schema.RunViewTask) 
 		spans = merged(b.runs.session[name], b.runs.wait[name])
 	}
 	v.Runs = viewRuns(spans, b.on, b.last)
+	v.Usage = usageOfRuns(spans) // a loop's, a fanout's and a foreach's runs hold no session: theirs are on the rows below
 	v.Time = timeOf()
 	v.First, v.Last = firstLast(spans, b.on)
 	v.State = frame(members, func() string { return b.own(p, lastOf(spans), steps, false) })
@@ -393,7 +406,7 @@ func (b *builder) loopParts(name string, n schema.Node, under int) (schema.RunVi
 		cs = resInterrupted
 	}
 	node := func(id string, spans []*span, state string) schema.RunViewNode {
-		v := schema.RunViewNode{ID: id, Runs: viewRuns(spans, b.on, b.last), Time: sum(spans, b.on, b.last), State: state}
+		v := schema.RunViewNode{ID: id, Runs: viewRuns(spans, b.on, b.last), Time: sum(spans, b.on, b.last), State: state, Usage: usageOfRuns(spans)}
 		v.First, v.Last = firstLast(spans, b.on)
 		return v
 	}
@@ -402,7 +415,7 @@ func (b *builder) loopParts(name string, n schema.Node, under int) (schema.RunVi
 
 // leaf is the view's node of a reviewer, or of a body node of a fanout (whose state is fixed): its runs are spans.
 func (b *builder) leaf(id string, p runmap.Place, spans []*span, steps []int, ran bool, fixed *string) schema.RunViewNode {
-	v := schema.RunViewNode{ID: id, Runs: viewRuns(spans, b.on, b.last), Time: sum(spans, b.on, b.last)}
+	v := schema.RunViewNode{ID: id, Runs: viewRuns(spans, b.on, b.last), Time: sum(spans, b.on, b.last), Usage: usageOfRuns(spans)}
 	v.First, v.Last = firstLast(spans, b.on)
 	if fixed != nil {
 		v.State = *fixed
@@ -506,7 +519,7 @@ func (b *builder) items(n schema.Node) []schema.RunViewItem {
 		p := runmap.Place{Kind: runmap.KindItem, Node: n.ID, Item: x}
 		spans := b.runs.session[name]
 		it := schema.RunViewItem{ID: metrics.Clean(x), State: b.itemState(n.ID, x, p, lastOf(spans)), Attempt: b.st.Attempts[name],
-			Time: sum(spans, b.on, b.last), Runs: viewRuns(spans, b.on, b.last)}
+			Time: sum(spans, b.on, b.last), Runs: viewRuns(spans, b.on, b.last), Usage: usageOfRuns(spans)}
 		if l := lastOf(spans); l != nil {
 			it.Note = note(l.note)
 		}
@@ -564,6 +577,10 @@ func (b *builder) task(f schema.FeatureRecord) schema.RunViewTask {
 		for _, bn := range fe.Body {
 			t.Nodes = append(t.Nodes, b.nodes(bn, slug, nil)...)
 		}
+	}
+	// A task's usage is its nodes' (a task's copies hold no items): the names are placed by runmap, never by a prefix.
+	for _, n := range t.Nodes {
+		t.Usage = addUse(t.Usage, n.Usage)
 	}
 	return t
 }
@@ -658,6 +675,18 @@ func (b *builder) unplaced() []schema.RunViewUnplaced {
 		}
 	}
 	return out
+}
+
+// unplacedUsage is the usage of the session lines the view shows on no row: of a name runmap places nowhere, and of a
+// line that has no run of its name to join. The placed usage plus this is the ledger's.
+func (b *builder) unplacedUsage() *schema.RunViewUsage {
+	var u *schema.RunViewUsage
+	for _, l := range b.runs.spent {
+		if !l.placed || b.m.Place(l.name).Kind == runmap.KindNone {
+			u = addUse(u, l.usage)
+		}
+	}
+	return u
 }
 
 // note is text from the run on one line, cleaned with metrics.Clean and cut at 2,000 bytes.
