@@ -20,7 +20,7 @@ assert.strictEqual(R.span(26 * HOUR), "1d 2h");
 assert.strictEqual(R.clock({ ms: 5000 }, NOW), 5000);
 assert.strictEqual(R.clock({ ms: 5000, since: "2026-12-18T11:59:00.123456789Z" }, NOW), 5000 + 59877);
 assert.strictEqual(R.clock(undefined, NOW), 0);
-// Cost: only the run's usage has it. Estimated costs carry a tilde.
+// Cost: a usage gives it, in a row as in the total. Estimated costs carry a tilde.
 assert.strictEqual(R.money({ cost_usd: 37.624, cost_estimated: false }), "$37.62");
 assert.strictEqual(R.money({ cost_usd: 1.5, cost_estimated: true }), "~$1.50");
 assert.strictEqual(R.money({ cost_usd: 0 }), "$0.00");
@@ -93,21 +93,21 @@ deep(R.stages({ nodes: [node("a", "agent"), node("g1", "gate"), node("g2", "gate
 
 // ---- The rows.
 const n = (id, state, ms, extra) => Object.assign({ id, state, time: { ms }, runs: ms || state !== "todo" ? [{ attempt: 0, start: "2026-12-18T10:00:00Z", time: { ms }, result: "finished" }] : [], rejections: 0, returns: 0 }, extra);
-const task = (id, title, status, nodes, ms) => ({ id, slug: id.toLowerCase(), title, leaf: "repos/x", status, time: { ms }, nodes });
+const task = (id, title, status, nodes, ms, extra) => Object.assign({ id, slug: id.toLowerCase(), title, leaf: "repos/x", status, time: { ms }, nodes }, extra);
 const runDoc = {
   run: head("stopped", { usage: { cost_usd: 37.62, cost_estimated: false }, time: { ms: 5 * HOUR + 2 * MIN } }),
   nodes: [
-    n("design", "done", 101 * MIN), n("design-gate", "done", 0), n("design-docs", "done", 11 * MIN),
+    n("design", "done", 101 * MIN, { usage: { cost_usd: 4.2, cost_estimated: false } }), n("design-gate", "done", 0), n("design-docs", "done", 11 * MIN, { usage: { cost_usd: 1.1, cost_estimated: true } }),
     n("spec", "done", 14 * MIN), n("conformance", "done", 4 * MIN), n("spec-gate", "done", 0),
     n("ui-outline", "done", 9 * MIN), n("ui-design", "done", 20 * MIN, { runs: [1, 2].map((a) => ({ attempt: a, start: "2026-12-18T10:00:00Z", time: { ms: 1 }, result: "finished" })) }), n("ui-gate", "done", 0),
     n("tasks", "waiting", 109 * MIN),
     n("grade", "todo", 0), n("retro", "todo", 0),
   ],
   tasks: [
-    task("T1", "auth", "done", [n("implement", "done", 28 * MIN, { loop: { attempt: 2, limit: 3, phase: "ladder", open: 0, passed: true } }), n("implement-spec-compliance", "done", 5 * MIN), n("feature-gate", "done", 0)], 28 * MIN),
-    task("T2", "web", "doing", [n("implement", "done", 14 * MIN), n("implement-spec-compliance", "done", 1), n("feature-gate", "waiting", 12 * MIN)], 19 * MIN),
+    task("T1", "auth", "done", [n("implement", "done", 28 * MIN, { loop: { attempt: 2, limit: 3, phase: "ladder", open: 0, passed: true } }), n("implement-implementer", "done", 17 * MIN, { usage: { cost_usd: 2, cost_estimated: false } }), n("implement-checks", "done", 3 * MIN), n("implement-spec-compliance", "done", 5 * MIN, { usage: { cost_usd: 0.5, cost_estimated: false } }), n("feature-gate", "done", 0)], 28 * MIN, { usage: { cost_usd: 2.5, cost_estimated: false } }),
+    task("T2", "web", "doing", [n("implement", "done", 14 * MIN), n("implement-implementer", "done", 10 * MIN), n("implement-checks", "done", 2 * MIN), n("implement-spec-compliance", "done", 1), n("feature-gate", "waiting", 12 * MIN)], 19 * MIN),
     task("T3", "docs", "todo", [n("implement", "todo", 0), n("implement-spec-compliance", "todo", 0), n("feature-gate", "todo", 0)], 0),
-    task("T4", "cli", "blocked", [n("implement", "failed", 0), n("feature-gate", "todo", 0)], 0),
+    task("T4", "cli", "blocked", [n("implement", "failed", 0), n("implement-implementer", "failed", 0), n("implement-checks", "todo", 0), n("feature-gate", "todo", 0)], 0),
   ],
   waiting,
 };
@@ -116,11 +116,12 @@ const byKey = new Map(out.rows.map((r) => [r.key, r]));
 const row = (key) => { const r = byKey.get(key); assert.ok(r, "no row " + key); return plain(r); };
 // Top level, in the view's order: three stages, then tasks, grade and retro, each a row of its own.
 deep(out.rows.filter((r) => r.parent === "").map((r) => r.label), ["design", "spec", "ui", "tasks", "grade", "retro"]);
-// A stage: the state of what it holds, the sum of the times, the most rounds, a dash for the cost, and a fold.
+// A stage: the state of what it holds, the sum of the times, the most rounds, the sum of the costs (an estimate makes the sum
+// one), and a fold.
 let r = row("design-gate#stage");
-assert.deepStrictEqual([r.depth, r.state, r.stateWords, r.time, r.cost, r.rounds, r.fold], [0, "done", "done", "1h 52m", "-", "1", true]);
+assert.deepStrictEqual([r.depth, r.state, r.stateWords, r.time, r.cost, r.rounds, r.fold], [0, "done", "done", "1h 52m", "~$5.30", "1", true]);
 deep(out.rows.filter((x) => x.parent === "design-gate#stage").map((x) => [x.label, x.time, x.cost, x.rounds, x.fold]),
-  [["design", "1h 41m", "-", "1", false], ["design-gate", "-", "-", "1", false], ["design-docs", "11m", "-", "1", false]]);
+  [["design", "1h 41m", "$4.20", "1", false], ["design-gate", "-", "-", "1", false], ["design-docs", "11m", "~$1.10", "1", false]]);
 assert.strictEqual(row("ui-gate#stage").rounds, "2", "a stage has the most rounds of its nodes");
 // What follows the last gate has no stage: a row of its own. A node with no run has a dash for time and rounds.
 r = row("grade");
@@ -129,38 +130,27 @@ assert.deepStrictEqual([r.depth, r.stateWords, r.time, r.cost, r.rounds, r.fold]
 r = row("tasks");
 assert.deepStrictEqual([r.stateWords, r.fold, r.time], ["waiting for you", true, "1h 49m"]);
 deep(out.rows.filter((x) => x.parent === "tasks").map((x) => [x.label, x.stateWords, x.time, x.cost, x.rounds, x.fold, x.depth]), [
-  ["T1 · auth", "done", "28m", "-", "2", true, 1],
+  ["T1 · auth", "done", "28m", "$2.50", "2", true, 1],
   ["T2 · web", "waiting for you", "19m", "-", "1", true, 1],
   ["T3 · docs", "to do", "-", "-", "-", true, 1],
   ["T4 · cli", "blocked", "-", "-", "1", true, 1],
 ]);
 // A loop's row folds, and its reviewers are the breakdown under it (they are not steps of the task).
 deep(out.rows.filter((x) => x.parent === "task:T1").map((x) => [x.label, x.depth, x.fold]), [["implement · loop", 2, true], ["feature-gate", 2, false]]);
-// Its parts are the implementer, the checks and then the reviewers, as the map's three inner boxes are. The run has no node, no
-// time and no cost for the first two (only the loop's own), so they have a dash for time, and their state is worked out.
+// Its parts are the implementer, the checks and then the reviewers, as the map's three inner boxes are. Each is a node of the
+// run with its own state and time; the page works nothing out.
 deep(out.rows.filter((x) => x.parent === "task:T1/implement").map((x) => [x.key, x.label, x.depth, x.fold, x.stateWords, x.time, x.rounds]),
-  [["task:T1/implement/implementer", "implementer", 3, false, "done", "-", "2"],
-   ["task:T1/implement/checks", "checks", 3, false, "done", "-", "2"],
+  [["task:T1/implement/implementer", "implementer", 3, false, "done", "17m", "2"],
+   ["task:T1/implement/checks", "checks", 3, false, "done", "3m", "2"],
    ["task:T1/implement/spec-compliance", "spec-compliance", 3, false, "done", "5m", "1"]]);
 // A loop with no reviewer in the run (T4 has none) still has its implementer and its checks.
 deep(out.rows.filter((x) => x.parent === "task:T4").map((x) => [x.label, x.fold]), [["implement · loop", true], ["feature-gate", false]]);
 deep(out.rows.filter((x) => x.parent === "task:T4/implement").map((x) => [x.label, x.stateWords]), [["implementer", "failed"], ["checks", "to do"]]);
-// What the loop's phase says. implement: the implementer's session has not finished; ladder: it has, and the checks and reviewers judge.
+// A run that gives no node for a part (an older Odin) leaves its row to do and with a dash, not a guess from the loop's phase.
 {
-  const loop = (state, phase, extra) => n("implement", state, 1, { loop: Object.assign({ attempt: 1, limit: 3, phase: phase, open: 0, passed: false }, extra) });
-  const parts = (l, revs) => plain(R.loopParts(l, revs.map((s) => n("r", s, 1))));
-  deep(parts(n("implement", "todo", 0), []), { implementer: "todo", checks: "todo" });
-  deep(parts(loop("running", "implement"), ["todo"]), { implementer: "running", checks: "todo" });
-  deep(parts(loop("running", "ladder"), ["todo", "todo"]), { implementer: "done", checks: "running" });
-  deep(parts(loop("running", "ladder"), ["running", "todo"]), { implementer: "done", checks: "done" });   // a reviewer has begun
-  deep(parts(loop("running", "ladder"), []), { implementer: "done", checks: "running" });                  // no reviewer rows at all
-  deep(parts(loop("done", "ladder", { passed: true }), ["done"]), { implementer: "done", checks: "done" });
-  deep(parts(loop("failed", "implement"), []), { implementer: "failed", checks: "todo" });                 // it stopped where it was
-  deep(parts(loop("failed", "ladder"), ["todo"]), { implementer: "done", checks: "failed" });
-  deep(parts(loop("failed", "ladder"), ["failed"]), { implementer: "done", checks: "done" });
-  deep(parts(loop("interrupted", "implement"), []), { implementer: "interrupted", checks: "todo" });
-  deep(parts(n("implement", "failed", 0), []), { implementer: "failed", checks: "todo" });                  // no loop figures: the phase is unknown
-  deep(parts(n("implement", "skipped", 0), []), { implementer: "skipped", checks: "skipped" });
+  const old = { run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [n("implement", "running", 1, { loop: { attempt: 1, limit: 3, phase: "ladder", open: 0, passed: false } }), n("feature-gate", "todo", 0)], 1)] };
+  const lv = { nodes: [node("tasks", "foreach", { body: [node("implement", "loop", { reviewers: [] }), node("feature-gate", "gate")] })] };
+  deep(R.rows(old, lv, NOW).rows.filter((x) => x.parent === "task:T1/implement").map((x) => [x.label, x.stateWords, x.time]), [["implementer", "to do", "-"], ["checks", "to do", "-"]]);
 }
 // Folded away, the reviewers are out of the table; opened, they are in, under their loop.
 {
@@ -170,15 +160,24 @@ deep(out.rows.filter((x) => x.parent === "task:T4/implement").map((x) => [x.labe
   deep(open.slice(open.indexOf("task:T1/implement") + 1, open.indexOf("task:T1/implement") + 4), ["task:T1/implement/implementer", "task:T1/implement/checks", "task:T1/implement/spec-compliance"]);
 }
 assert.strictEqual(plain(out.rows.find((x) => x.parent === "task:T1" && x.label === "implement · loop")).rounds, "2", "a loop's rounds are its attempt");
-// Cost is a dash in every row.
-assert.ok(out.rows.every((x) => x.cost === "-"), "no row but the total has a cost");
+// A loop's row sums its parts (it carries none of its own); a part reads its own node; a row with none has a dash.
+deep(out.rows.filter((x) => x.parent === "task:T1" ).map((x) => [x.label, x.cost]), [["implement · loop", "$2.50"], ["feature-gate", "-"]]);
+deep(out.rows.filter((x) => x.parent === "task:T1/implement").map((x) => [x.label, x.cost]), [["implementer", "$2.00"], ["checks", "-"], ["spec-compliance", "$0.50"]]);
+assert.ok(out.rows.filter((x) => x.key.startsWith("task:T2") || x.key.startsWith("task:T3") || x.key.startsWith("task:T4")).every((x) => x.cost === "-"), "a task with no usage has dashes");
+// An older view (no usage anywhere) draws as it did: a dash in every row, the total's dash too.
+{
+  const strip = (v) => JSON.parse(JSON.stringify(v), (k, x) => (k === "usage" ? undefined : x));
+  const o = R.rows(strip(runDoc), view, NOW);
+  assert.ok(o.rows.every((x) => x.cost === "-"), "no usage, no cost in a row");
+  assert.strictEqual(o.total.cost, "-");
+}
 // A row opens at the start when it needs a look or runs; a done or a waiting-to-start one is folded.
 assert.strictEqual(row("design-gate#stage").open, false);
 assert.strictEqual(row("tasks").open, true);
 assert.strictEqual(row("task:T2").open, true);
 assert.strictEqual(row("task:T1").open, false);
 assert.strictEqual(row("task:T3").open, false);
-// The total: the run's time and its usage; the only cost.
+// The total: the run's time and its usage, not the sum of the rows.
 deep(out.total, { time: "5h 02m", cost: "$37.62" });
 
 // The folding of rows: a row is shown when every parent above it is open.
@@ -215,14 +214,53 @@ const bare = R.rows({ run: head("done", { usage: { cost_usd: 0 } }), nodes: [], 
 deep(bare.rows, []);
 deep(bare.total, { time: "5h 02m", cost: "$0.00" });
 
-// ---- The decision: Approve asks for nothing; Reject needs a reason that has text. Nothing is sent: the server has no
-// route that takes an answer, so the page says so.
+// ---- The decision: Approve asks for nothing; Reject needs a reason that has text. The answer goes to the server's two routes.
 assert.strictEqual(R.canReject(""), false);
 assert.strictEqual(R.canReject("  \n\t"), false);
 assert.strictEqual(R.canReject(undefined), false);
 assert.strictEqual(R.canReject("the contract is wrong"), true);
-assert.ok(/cannot take your answer yet/.test(R.notice()), R.notice());
-assert.ok(/nothing was sent/i.test(R.notice()), R.notice());
+(async () => {
+  const calls = [];
+  const fake = (status, json) => async (url, init) => { calls.push([url, init]); return { status, json: async () => { if (json === undefined) throw new Error("no body"); return json; } }; };
+  const w = { node: "design-gate", gate: "design-gate" };
+  // Approve: POST api/approve?run=<id>, JSON, {gate}; a 202 is sent.
+  let res = await R.send(fake(202, { run: "r 1", gate: "design-gate", started: true }), "r 1", "approve", w);
+  assert.deepStrictEqual(plain(res), { sent: true, words: "Approve sent to design-gate." });
+  assert.strictEqual(calls[0][0], "api/approve?run=r%201");
+  assert.strictEqual(calls[0][1].method, "POST");
+  assert.strictEqual(calls[0][1].headers["Content-Type"], "application/json");
+  assert.deepStrictEqual(JSON.parse(calls[0][1].body), { gate: "design-gate" });
+  // Reject: {gate, reason}, the reason as the person wrote it, trimmed.
+  res = await R.send(fake(202, {}), "r1", "reject", w, "  the contract is wrong \n");
+  assert.strictEqual(res.sent, true);
+  assert.strictEqual(calls[1][0], "api/reject?run=r1");
+  assert.deepStrictEqual(JSON.parse(calls[1][1].body), { gate: "design-gate", reason: "the contract is wrong" });
+  // A reject with a blank reason sends nothing.
+  const before = calls.length;
+  for (const bad of ["", "  \n", undefined]) {
+    res = await R.send(fake(202, {}), "r1", "reject", w, bad);
+    assert.deepStrictEqual(plain(res), { sent: false, words: "A reason is required." });
+  }
+  assert.strictEqual(calls.length, before, "nothing was sent");
+  // A refusal shows the server's words; with no words, its status; a failed request says so.
+  res = await R.send(fake(409, { error: "run r1 is waiting at other-gate, not design-gate" }), "r1", "approve", w);
+  assert.deepStrictEqual(plain(res), { sent: false, words: "run r1 is waiting at other-gate, not design-gate" });
+  res = await R.send(fake(500), "r1", "approve", w);
+  assert.deepStrictEqual(plain(res), { sent: false, words: "The server answered 500." });
+  res = await R.send(async () => { throw new Error("offline"); }, "r1", "approve", w);
+  assert.strictEqual(res.sent, false);
+  assert.ok(/offline/.test(res.words), res.words);
+  // What the answers print: only a running one, or an ended one whose gate is still the one waited at.
+  const ans = (gate, verb, state, text) => ({ gate, verb, state, since: "2026-12-18T11:59:00Z", text });
+  deep(R.answerLines({ waiting: w, answers: [ans("design-gate", "approve", "running", "approving\nline 2")] }, NOW),
+    ["Approve of design-gate is running · 1m ago", "approving\nline 2"]);
+  deep(R.answerLines({ waiting: w, answers: [ans("design-gate", "reject", "ended", "no good <b>x</b>")] }, NOW),
+    ["Reject of design-gate ended, and the gate still waits · 1m ago", "no good <b>x</b>"]);
+  deep(R.answerLines({ waiting: w, answers: [ans("other-gate", "approve", "ended", "done")] }, NOW), []);
+  deep(R.answerLines({ waiting: w, answers: [{ gate: "design-gate", verb: "approve", state: "running" }] }, NOW), ["Approve of design-gate is running"]);
+  deep(R.answerLines({ waiting: w }, NOW), []);
+  deep(R.answerLines({ waiting: w, answers: [] }, NOW), []);
+})().then(() => {}, (e) => { console.error(e); process.exit(1); });
 // The gate's file: its text, or why there is none.
 assert.strictEqual(R.fileText({ file: "gates/g.md", text: "# Gate" }), "# Gate");
 assert.ok(/gates\/g\.md/.test(R.fileText({ file: "gates/g.md", error: "cannot read" })));
@@ -248,7 +286,7 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   const rv = (id, state, last) => n(id, state, 1, { last });
   const taskOf = (a, b, c, loopState) => ({ run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [
     n("implement", loopState || "running", 1, { last: "2026-12-18T10:00:00Z", loop: { attempt: 1, limit: 3, phase: "ladder", open: 0, passed: false } }),
-    rv("implement-spec-compliance", a[0], a[1]), rv("implement-simplicity", b[0], b[1]), rv("implement-quality", c[0], c[1]), n("feature-gate", "todo", 0)], 1)] });
+    n("implement-implementer", "done", 1), n("implement-checks", "done", 1), rv("implement-spec-compliance", a[0], a[1]), rv("implement-simplicity", b[0], b[1]), rv("implement-quality", c[0], c[1]), n("feature-gate", "todo", 0)], 1)] });
   const loopView = { nodes: [node("tasks", "foreach", { body: [node("implement", "loop", { reviewers: [node("spec-compliance", "reviewer"), node("simplicity", "reviewer"), node("quality", "reviewer")] }), node("feature-gate", "gate")] })] };
   const A = taskOf(["running", "t1"], ["running", "t1"], ["running", "t1"]);
   const rowsA = R.rows(A, loopView, NOW).rows;
@@ -277,7 +315,7 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   // While the implementer works, its ring turns with the loop's own line; the checks and reviewers wait and stay still.
   const impl = (last) => ({ run: head("running", {}), nodes: [n("tasks", "running", 1)], tasks: [task("T1", "auth", "doing", [
     n("implement", "running", 1, { last, loop: { attempt: 1, limit: 3, phase: "implement", open: 0, passed: false } }),
-    rv("implement-spec-compliance", "todo", ""), rv("implement-simplicity", "todo", ""), rv("implement-quality", "todo", ""), n("feature-gate", "todo", 0)], 1)] });
+    n("implement-implementer", "running", 1, { last }), n("implement-checks", "todo", 0), rv("implement-spec-compliance", "todo", ""), rv("implement-simplicity", "todo", ""), rv("implement-quality", "todo", ""), n("feature-gate", "todo", 0)], 1)] });
   const i1 = R.stamps(R.rows(impl("t1"), loopView, NOW).rows), i2 = R.stamps(R.rows(impl("t2"), loopView, NOW).rows);
   deep(R.changed(i1, i2).filter((k) => k.includes("/implement")).sort(), ["task:T1/implement", "task:T1/implement/implementer"]);
   // A row that is new (a task met after the first read) does not turn.

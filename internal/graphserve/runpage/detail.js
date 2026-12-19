@@ -17,7 +17,8 @@
   var view = null;       // its api/view?run=, or null when that did not come
   var problem = '';      // why the run could not be read, when it could not
   var folds = {};        // row key -> open, once a person folded or opened it
-  var answered = false;  // the person pressed Approve or Reject: the notice shows
+  var said = '';         // the words the box says of the person's last answer: that it was sent, or why it was not
+  var sending = false;   // an answer is on its way: a second press waits
   var prevStamps = null; // what each row and each loop of the map depended on at the last read of this run: null before the first
   var turning = [];      // the keys whose ring turns in the draw of the read that just came; empty in any other draw
   var asked = 0;         // the number of the last fetch, so an old answer never draws over a newer one
@@ -124,9 +125,9 @@
     var cancel = command('', 'x', 'Cancel', function () { rejectDialog.close(); });
     rejectConfirm = command('invert', 'x', 'Reject with this reason', function () {
       if (!YggRun.canReject(reasonBox.value)) return;
+      var reason = reasonBox.value;
       rejectDialog.close();
-      reasonBox.value = '';
-      answer();
+      answer('reject', reason).then(function (sent) { if (sent) reasonBox.value = ''; });
     });
     rejectConfirm.id = 'reject-confirm';
     rejectConfirm.hidden = true;
@@ -147,9 +148,17 @@
     document.body.append(rejectDialog, fileDialog);
   }
 
-  function answer() {
-    answered = true;
+  // answer sends the person's answer to the gate the box shows, then says so in the box. It gives whether the server took it;
+  // the next poll shows what it did.
+  async function answer(verb, text) {
+    if (sending || !doc || !doc.waiting) return false;
+    sending = true;
+    var res = await YggRun.send(fetch, picked, verb, doc.waiting, text);
+    sending = false;
+    said = res.words;
     draw();
+    if (res.sent) load();
+    return res.sent;
   }
 
   // ---- The pieces
@@ -168,7 +177,7 @@
     box.append(make('p', 'ask', waiting.node + ' waits for you' + how));
     var actions = make('div', 'actions');
     actions.append(
-      command('go', 'check', 'Approve', answer),
+      command('go', 'check', 'Approve', function () { answer('approve'); }),
       command('invert', 'x', 'Reject', function () {
         rejectTitle.textContent = 'Reject ' + waiting.node;
         rejectConfirm.hidden = !YggRun.canReject(reasonBox.value);
@@ -182,10 +191,15 @@
       })
     );
     box.append(actions);
-    var note = make('p', 'answer', YggRun.notice());
+    var note = make('p', 'answer', said);
     note.setAttribute('role', 'status');
-    note.hidden = !answered;
+    note.hidden = said === '';
     box.append(note);
+    // what the answers printed (ygg approve and ygg reject), as text: the head line, then the text as it came
+    YggRun.answerLines(doc, Date.now()).forEach(function (words) {
+      var p = make('p', 'answer', words);
+      box.append(p);
+    });
     return box;
   }
 
@@ -490,7 +504,7 @@
     doc = run.json;
     // The stages come from the graph the run pinned; when it does not come, the table has no stages.
     view = pack && pack.status === 200 && pack.json ? pack.json : null;
-    if (!doc.waiting) answered = false;
+    if (!doc.waiting) said = '';
     // Each row and each loop on the map has a stamp of what it holds: a ring turns once when its stamp is new while it runs. The
     // panel is drawn again whole, so a ring made now turns once and a later draw (a fold, a zoom) does not turn it again.
     var now = Object.assign(YggRun.stamps(YggRun.rows(doc, view, Date.now()).rows), YggMap.loopStamps(view, doc));
@@ -504,7 +518,7 @@
   window.YggDetail = {
     ring: ring,
     open: function (id) {
-      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; folds = {}; answered = false; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
+      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; folds = {}; said = ''; sending = false; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
       draw();
       return load();
     },

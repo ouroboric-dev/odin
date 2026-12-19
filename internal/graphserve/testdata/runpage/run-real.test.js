@@ -20,7 +20,7 @@ for (const task of doc.tasks) {
   assert.ok(row, "no row for task " + task.id);
   assert.ok(out.rows.some((r) => r.parent === row.key), "no steps under " + task.id);
 }
-assert.ok(out.rows.every((r) => r.cost === "-"), "a row has a cost");
+assert.ok(out.rows.every((r) => /^(-|~?\$\d+\.\d\d)$/.test(r.cost)), "a row has a dash or a cost");
 assert.ok(/^~?\$\d+\.\d\d$/.test(out.total.cost), out.total.cost);
 assert.ok(out.total.time !== "", "the total has a time");
 // A row that is under another names a row that is there.

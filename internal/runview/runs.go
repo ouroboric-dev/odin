@@ -8,6 +8,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -38,7 +39,8 @@ type span struct {
 	open    bool
 	result  string
 	note    string
-	role    string // the role of a session's node_started
+	role    string               // the role of a session's node_started
+	usage   *schema.RunViewUsage // what the run's session used; nil when its lines carry none
 }
 
 // time is the span's time up to the run's last line: on says whether the run counts on, and last is its last line.
@@ -60,6 +62,15 @@ type runs struct {
 	rejections map[string]int     // gate_rejected lines, by name
 	returns    map[string]int     // node_returned lines, by name
 	checks     map[string]string  // the result of the last check_result, by name
+	check      map[string][]*span // a loop's check_result lines, each a run that ends at its line, by the loop's name
+	spent      []spentLine        // the ledger's session lines that carry usage, each once
+}
+
+// spentLine is a session line that carries usage, and whether it was added to the usage of a run of its name.
+type spentLine struct {
+	name   string
+	usage  *schema.RunViewUsage
+	placed bool
 }
 
 // stopLines end every session, loop and fanout run open when they come.
@@ -75,7 +86,7 @@ var notLoopLines = []gungnir.EventName{gungnir.EventGatePending, gungnir.EventGa
 // run.json. The runs still open at the end are closed by close.
 func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf func(string) (string, int)) *runs {
 	r := &runs{session: map[string][]*span{}, wait: map[string][]*span{}, loop: map[string][]*span{}, fanout: map[string][]*span{},
-		rejections: map[string]int{}, returns: map[string]int{}, checks: map[string]string{}}
+		rejections: map[string]int{}, returns: map[string]int{}, checks: map[string]string{}, check: map[string][]*span{}}
 	session, wait, loop, fanout := map[string]*span{}, map[string]*span{}, map[string]*span{}, map[string]*span{}
 	lastAttempt := map[string]int{} // the attempt of each loop's last loop_attempt line so far
 	end := func(open map[string]*span, name string, e gungnir.Event, result, note string) {
@@ -96,8 +107,21 @@ func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf 
 		all[name] = append(all[name], &span{attempt: e.Attempt, at: i, start: e.Time, end: e.Time, result: result, note: note})
 	}
 
+	seen := map[int64]bool{} // the seq of each line that carried usage: a line the reader gets again counts once
 	for i, e := range events {
 		name := e.Node
+		if u := usageOf(e); u != nil && !(e.Seq > 0 && seen[e.Seq]) {
+			seen[e.Seq] = true
+			// The session's run is the one open at its end line, or the last of the name when a stop line ended it.
+			s := session[name]
+			if s == nil {
+				s = lastOf(r.session[name])
+			}
+			if s != nil {
+				s.usage = addUse(s.usage, u)
+			}
+			r.spent = append(r.spent, spentLine{name: name, usage: u, placed: s != nil})
+		}
 		if slices.Contains(stopLines, e.Name) {
 			if e.Name == gungnir.EventRunFailed && name != "" {
 				end(fanout, name, e, resFailed, e.Result) // a run_failed that names a fanout
@@ -172,6 +196,15 @@ func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf 
 			r.returns[name]++
 		case gungnir.EventCheckResult:
 			r.checks[name] = e.Result
+			// A check of the loop itself (not of a fanout, an item or a reviewer) is a run of the loop's checks.
+			if l, _ := loopOf(name); l == name {
+				result := resFailed
+				if strings.HasSuffix(e.Result, ": exit 0") {
+					result = resFinished
+				}
+				d := time.Duration(e.DurationMS) * time.Millisecond
+				r.check[name] = append(r.check[name], &span{attempt: e.Attempt, at: i, start: e.Time.Add(-d), end: e.Time, result: result, note: e.Result})
+			}
 		}
 		// A shell's line joins the fanout's run that is open, and begins none: the node of the outline draws the shells
 		// inside its own session, before ui-recipes and before the fanout runs (engine verifyOutline).
@@ -330,13 +363,59 @@ func sum(spans []*span, on bool, last time.Time) schema.RunViewTime {
 	return t
 }
 
-// viewRuns gives the runs as the view writes them, each note cleaned and cut.
+// viewRuns gives the runs as the view writes them, each note cleaned and cut, each with the usage of its session.
 func viewRuns(spans []*span, on bool, last time.Time) []schema.RunViewRun {
 	out := []schema.RunViewRun{}
 	for _, s := range spans {
-		out = append(out, schema.RunViewRun{Attempt: s.attempt, Start: s.start, Time: s.time(on, last), Result: s.result, Note: note(s.note)})
+		out = append(out, schema.RunViewRun{Attempt: s.attempt, Start: s.start, Time: s.time(on, last), Result: s.result, Note: note(s.note),
+			Usage: copyUse(s.usage)})
 	}
 	return out
+}
+
+// usageOf is the usage of a ledger line that records one session, or nil. It is metrics' rule (SessionUsage), so a
+// run's lines add up to what ygg metrics says; the run's own totals (run_finished, run_paused, run_failed) repeat the
+// sessions and carry none. A session of a local model bills nothing, and says so in local_sessions. A session
+// that spent nothing writes no usage fields: it is no usage. Metrics' unpriced sessions have no field in the view.
+func usageOf(e gungnir.Event) *schema.RunViewUsage {
+	m, ok := metrics.SessionUsage(e)
+	if !ok {
+		return nil
+	}
+	return &schema.RunViewUsage{
+		Usage: gungnir.Usage{InTok: m.InTok, OutTok: m.OutTok, CacheTok: m.CacheTok, Turns: m.Turns, Compactions: m.Compactions,
+			CostUSD: m.CostUSD, CostEstimated: e.CostEstimated, BilledUSD: m.BilledUSD},
+		Sessions: m.Sessions, LocalSessions: m.LocalSessions,
+	}
+}
+
+// addUse is the sum of two usages, nil when both are nil. The sum is estimated when either part is.
+func addUse(a, b *schema.RunViewUsage) *schema.RunViewUsage {
+	switch {
+	case a == nil:
+		return copyUse(b)
+	case b == nil:
+		return copyUse(a)
+	}
+	return &schema.RunViewUsage{Usage: a.Usage.Add(b.Usage), Sessions: a.Sessions + b.Sessions, LocalSessions: a.LocalSessions + b.LocalSessions}
+}
+
+// copyUse is a copy of u, so that no two rows of the view share one.
+func copyUse(u *schema.RunViewUsage) *schema.RunViewUsage {
+	if u == nil {
+		return nil
+	}
+	c := *u
+	return &c
+}
+
+// usageOfRuns is the usage of several runs: the sum of their sessions', nil when none has one.
+func usageOfRuns(spans []*span) *schema.RunViewUsage {
+	var u *schema.RunViewUsage
+	for _, s := range spans {
+		u = addUse(u, s.usage)
+	}
+	return u
 }
 
 // firstLast is the start of the first run, and the end of the last run when it has ended.
