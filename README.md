@@ -81,12 +81,10 @@ overrides them. For an owner
 on another device, `--export <file>` writes the page as one file; she downloads her decisions file from it, and the
 operator gives it with `--decisions`.
 
-`ygg graph` serves the graph editor: a page that shows a graph pack as a map, with the text of its `graph.yaml` beside
-it, and says whether a run on this machine would accept the pack. Start it in one of three ways. With no argument, the
-page opens on the list of the packs in `graphs.dir` of `factory.yaml`, and on the runs of the project; this needs a
-`graphs` section or a project with runs. With a name, such as `ygg graph software`, it opens that pack from `graphs.dir`.
-With a folder, such as `ygg graph ./my-pack`, it opens the pack in that folder. A pack with no graph is refused.
-`--config` names the `factory.yaml` to read, `factory.yaml` in the current folder by default. `--project` names the
+`ygg graph` serves the run view: a read-only page that lists the runs of the project, and shows the run you pick as
+its top, the decision it waits on, a map and a table of stages and tasks. It needs a `graphs` section in `factory.yaml`
+or a project with runs. The page no longer shows a graph pack on its own: the graph editor it replaced is retired, so a
+name or a folder that you give is checked (a pack with no graph is refused) and opens nothing. `--config` names the `factory.yaml` to read, `factory.yaml` in the current folder by default. `--project` names the
 project whose runs the page lists, the current folder by default: the runs are the folders of `.factory/runs`.
 `--run <run-id>` names one of them, and the page opens on that run, on the map of the pack it pinned. A value that is
 not a run id is refused in the words of `ygg status`, `"ID" is not a run id`; a run the project does not have is

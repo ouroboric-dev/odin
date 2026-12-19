@@ -56,7 +56,7 @@ assert.strictEqual(R.aggregate(["todo", "todo"]), "todo");
 assert.strictEqual(R.aggregate(["done", "todo"]), "running");
 assert.strictEqual(R.aggregate([]), "todo");
 
-// ---- The stages. The rule is the old page's (page/layout.js, "Stages"): each top-level gate looks back to the node
+// ---- The stages. The rule is in layout.js ("Stages"): each top-level gate looks back to the node
 // its first reruns ref names; that node starts a stage at its column, the gate ends it; a stage holds its columns up to
 // the next stage's; what follows the last gate is in no stage.
 const node = (id, kind, extra) => Object.assign({ id, kind }, extra);

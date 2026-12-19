@@ -26,30 +26,6 @@ func read(t *testing.T, name string) []byte {
 	return b
 }
 
-// The first line of tokens.css names the source's SHA-256; the text between that line and the first generated rule
-// is the source, and must hash to it.
-func TestTokensCopyWhole(t *testing.T) {
-	text := string(read(t, "tokens.css"))
-	first, rest, ok := strings.Cut(text, "\n")
-	if !ok {
-		t.Fatal("tokens.css has one line")
-	}
-	m := regexp.MustCompile(`sha256 ([0-9a-f]{64})\.`).FindStringSubmatch(first)
-	if m == nil {
-		t.Fatalf("the first line names no sha256: %q", first)
-	}
-	end := strings.Index(rest, `:root[data-theme="light"]`)
-	if end < 0 {
-		t.Fatal("tokens.css has no generated light rule")
-	}
-	if got := sum([]byte(rest[:end])); got != m[1] {
-		t.Errorf("the source text hashes to %s, the first line names %s", got, m[1])
-	}
-	if !strings.Contains(rest[end:], `:root[data-theme="dark"]`) {
-		t.Error("tokens.css has no generated dark rule")
-	}
-}
-
 // Each font file in fonts/ has a row in fonts/SOURCES.md, and hashes to the value on that row.
 func TestFontsMatchSources(t *testing.T) {
 	sources := string(read(t, "fonts/SOURCES.md"))
@@ -130,10 +106,8 @@ func TestAssetsFS(t *testing.T) {
 // The logo files are the ouroboric repo's, at commit 1712f7525fd0227caa995aff3f8348c9e3c15ce2, unchanged.
 func TestLogoUnchanged(t *testing.T) {
 	want := map[string]string{
-		"logo/ouroboric-icon.svg":      "3698baec3832e33fcca4c4e71c502c806ecd5edd262c50459b2abac142e20c69",
-		"logo/ouroboric-icon-dark.svg": "c6d26f27d836ece1dc85af39cfcd0166f377d7e79e5e7ef28bf8338477d6b2bb",
-		"logo/favicon.svg":             "3d4ff67d588a98c3abbf98b59580234ec41ca2eada30be2eb9025af55d3f599e",
-		"logo/favicon.ico":             "bad1ebf661e711797e8f1ea5e16890afe2a34f24c6a067d047148b0e16ae1c52",
+		"logo/favicon.svg": "3d4ff67d588a98c3abbf98b59580234ec41ca2eada30be2eb9025af55d3f599e",
+		"logo/favicon.ico": "bad1ebf661e711797e8f1ea5e16890afe2a34f24c6a067d047148b0e16ae1c52",
 	}
 	for name, h := range want {
 		if got := sum(read(t, name)); got != h {

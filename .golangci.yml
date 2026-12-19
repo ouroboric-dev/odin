@@ -358,7 +358,6 @@ linters:
           internal/engine/prompt_test|\
           internal/engine/sidebyside_test|\
           internal/engine/symlinks_test|\
-          internal/graphserve/page_test|\
           internal/graphserve/serpentart/path|\
           internal/ledger/ledger|\
           internal/run/prepare|\

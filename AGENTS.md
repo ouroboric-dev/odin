@@ -12,7 +12,7 @@ This file only adds rules for this repo.
 - One test (OU-WI-10): `go test -run '^TestName$' ./pkg/` (add `/Sub$` after the test name for one subtest); the full run stays the CI verdict.
 - Interfaces live in `gungnir`, never here (spec §1).
 - Architecture: `docs/architecture.md`.
-- `PRODUCT.md` and `DESIGN.md` are the graph editor's (`ygg graph`, `internal/graphserve/page`), not all of
+- `PRODUCT.md` and `DESIGN.md` are the graph editor's (`ygg graph`, `internal/graphserve/runpage`), not all of
   Odin's. They are Impeccable's context files, in its formats, so they carry no docs front matter: DESIGN.md's
   front matter is its design tokens, and `.impeccable/design.json` follows it (exception `EX-2026-002`, in
   Ouroboric's `standards/urd/exceptions.yaml`).

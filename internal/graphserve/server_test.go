@@ -425,8 +425,10 @@ func TestPolicy(t *testing.T) {
 		t.Error("the policy allows something unsafe")
 	}
 	page := w.Body.String()
+	// The XML namespace of an inline icon names no address that is loaded.
+	bare := strings.ReplaceAll(page, `xmlns="http://www.w3.org/2000/svg"`, "")
 	for _, bad := range []string{"<style", "style=", "<iframe", "http://", "https://", s.key} {
-		if strings.Contains(strings.ToLower(page), bad) {
+		if strings.Contains(strings.ToLower(bare), bad) {
 			t.Errorf("the page holds %q", bad)
 		}
 	}
@@ -437,7 +439,7 @@ func TestPolicy(t *testing.T) {
 	for _, f := range inlineFaults(page) {
 		t.Error("the page: " + f)
 	}
-	for _, want := range []string{"<!doctype html>", "<title>Graph editor</title>", "<main>"} {
+	for _, want := range []string{"<!doctype html>", "<title>Ouroboric</title>"} {
 		if !strings.Contains(strings.ToLower(page), strings.ToLower(want)) {
 			t.Errorf("the page lacks %q", want)
 		}

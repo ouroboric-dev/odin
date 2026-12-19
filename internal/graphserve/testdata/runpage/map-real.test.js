@@ -1,4 +1,4 @@
-// Holds the map's rules (runpage/map.js) and the shared layout (page/layout.js) to a real run.
+// Holds the map's rules (runpage/map.js) and the shared layout (layout.js) to a real run.
 // Run: node map-real.test.js <layout.js> <map.js> <api/run answer> <api/view?run= answer>
 const assert = require("assert"), fs = require("fs"), vm = require("vm");
 const ctx = { console, globalThis: null };
