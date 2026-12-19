@@ -354,8 +354,14 @@ func TestOnlyAGateBeforeTheSpecSaysTheSpecMustCiteItsDecisions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(b), cite) != want || !strings.Contains(string(b), "The decisions hold for every later stage") {
-			t.Errorf("%s says %q: %v, want %v:\n%s", file, cite, !want, want, b)
+		// The design gate has later stages that read decisions; the spec gate here is the last stage, so its note is
+		// only a record, and its gate file says so instead of promising the decisions to a later stage.
+		tail := "The decisions hold for every later stage"
+		if file == "spec-gate-1.md" {
+			tail = "recorded in the ledger and read by no stage"
+		}
+		if strings.Contains(string(b), cite) != want || !strings.Contains(string(b), tail) {
+			t.Errorf("%s says %q: %v, want %v, and %q:\n%s", file, cite, strings.Contains(string(b), cite), want, tail, b)
 		}
 	}
 }

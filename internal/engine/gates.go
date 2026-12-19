@@ -239,13 +239,29 @@ func writeGateFile(r *run.Run, n schema.Node, attempt int, action gate.Action, v
 			cite = ", and the spec must cite each."
 		}
 		approve := fmt.Sprintf("    ygg approve %s %s [--note \"...\" | --decisions <file>]\n", s.ID, n.ID)
+		noNote := takesNoNote(r, n) && s.Dispute == nil
+		if noNote {
+			approve = fmt.Sprintf("    ygg approve %s %s\n", s.ID, n.ID)
+		}
 		if s.Dispute != nil && s.Dispute.Unready != "" {
 			approve = "" // a ruling the kept plan does not fit takes no approval (contractdispute.go)
 		}
-		fmt.Fprintf(&b, "\n## Decide\n\n%s    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n"+
-			"A rejection re-runs %s with the reason. Either takes a decisions file instead (--decisions FILE, ygg.decisions/v1): "+
-			"decisions under ids of your own, answers to the design's open questions by their ids, and for a rejection the reason. "+
-			"The decisions hold for every later stage%s\n", approve, s.ID, n.ID, rerunsOf(r, n), cite)
+		if recordsOnly(r, n) && s.Dispute == nil {
+			fmt.Fprintf(&b, "\n## Decide\n\n%s    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n"+
+				"A note given with an approval is recorded in the ledger and read by no stage: nothing after this gate reads decisions. "+
+				"A rejection re-runs %s with the reason, which is how to change the work. It takes a decisions file instead (--decisions FILE, "+
+				"ygg.decisions/v1): the reason, and answers to the design's open questions by their ids.\n", approve, s.ID, n.ID, rerunsOf(r, n))
+		} else if noNote {
+			fmt.Fprintf(&b, "\n## Decide\n\n%s    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n"+
+				"Approving takes no note here: nothing after this gate reads decisions, so the work stands as it is. "+
+				"A rejection re-runs %s with the reason, which is how to change it. It takes a decisions file instead (--decisions FILE, "+
+				"ygg.decisions/v1): the reason, and answers to the design's open questions by their ids.\n", approve, s.ID, n.ID, rerunsOf(r, n))
+		} else {
+			fmt.Fprintf(&b, "\n## Decide\n\n%s    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n"+
+				"A rejection re-runs %s with the reason. Either takes a decisions file instead (--decisions FILE, ygg.decisions/v1): "+
+				"decisions under ids of your own, answers to the design's open questions by their ids, and for a rejection the reason. "+
+				"The decisions hold for every later stage%s\n", approve, s.ID, n.ID, rerunsOf(r, n), cite)
+		}
 		if i := indexOf(r.Nodes(), n.Reruns); i >= 0 && r.Nodes()[i].Kind == schema.KindLoop {
 			b.WriteString("\n" + overruleText)
 		}
@@ -342,6 +358,10 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	}
 	s := r.State
 	n := r.Nodes()[s.Position]
+	if takesNoNote(r, n) && (len(d.Decisions) > 0 || len(d.Answers) > 0) {
+		return fmt.Errorf("gate %s: nothing after it reads decisions, so a note or decisions given with an approval change nothing, "+
+			"and %s stands as it is. To change it, reject with a reason: ygg reject %s %s --reason \"...\"", n.ID, n.Reruns, s.ID, n.ID)
+	}
 	if rulingStop(r) {
 		return approveRuling(r, gateID, d) // a ruling's stop at its loop, in a graph with no scenarios gate
 	}
@@ -875,4 +895,38 @@ func personRulings(r *run.Run, target string) (schema.Node, map[string]*jormunga
 		kept[f.ID] = &f
 	}
 	return nodes[i], kept
+}
+
+// readsDecisions reports whether a node's own input, one of its loop reviewers' or one in the body of a foreach lists
+// decisions.
+func readsDecisions(n schema.Node) bool {
+	if slices.Contains(n.Input, schema.SourceDecisions) {
+		return true
+	}
+	for _, rv := range n.Reviewers {
+		if slices.Contains(rv.Input, schema.SourceDecisions) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(n.Body, readsDecisions)
+}
+
+// decisionsReadAfter reports whether a node after position from reads decisions.
+func decisionsReadAfter(nodes []schema.Node, from int) bool {
+	return from+1 < len(nodes) && slices.ContainsFunc(nodes[from+1:], readsDecisions)
+}
+
+// takesNoNote reports whether approving the gate n can carry nothing: n is the plan gate, which a rejection sends back,
+// and no node after it reads decisions, so a note or decisions given with the approval reach no stage and the plan
+// stands as it is. Only a rejection changes it. The design and spec gates, whose later stages read decisions, take
+// notes; any other gate keeps one as a record: see recordsOnly.
+func takesNoNote(r *run.Run, n schema.Node) bool {
+	return n.Kind == schema.KindGate && n.Gate == gungnir.GatePlan && n.Reruns != "" && !decisionsReadAfter(r.Nodes(), r.State.Position)
+}
+
+// recordsOnly reports whether a note given with the approval of the gate n is only kept in the ledger: n is not the
+// plan, ui or scenarios gate, and no node after it reads decisions.
+func recordsOnly(r *run.Run, n schema.Node) bool {
+	return n.Kind == schema.KindGate && n.Gate != gungnir.GateUI && n.Gate != gungnir.GateScenarios && !takesNoNote(r, n) &&
+		!decisionsReadAfter(r.Nodes(), r.State.Position)
 }

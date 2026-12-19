@@ -675,7 +675,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and an approval may not hold. `--note TEXT` is shorthand for a file with one decision under the next free id, `note-<gate>`, then
   `note-<gate>-2` and on (ruling R47, so a gate met again can take a new note), and
   `--reason TEXT` for a file with only the reason; each is one line (the rule of `ygg-proof-run.sh`), and a file
-  with a shorthand is refused. `Approve` and `Reject` check what is given before anything is recorded: the contract
+  with a shorthand is refused. A note or decisions reach only the stages whose input lists `decisions`, so `Approve` at the
+  plan gate refuses them when no node after the gate reads decisions (the plan stands as written; a rejection with a
+  reason is what changes it), and the gate file says so before the person decides; at the other gates with no such
+  reader a note is kept in the ledger and read by no stage. `Approve` and `Reject` check what is given before anything is recorded: the contract
   (unique decision ids, a note of at most 4 KiB); each answer names an open question of a design the run kept,
   once (ruling R45); and a decision id already kept, at any gate, is given with its text or not at all ("decision X
   was already given as …; give a new id", ruling R46(3)). The `gate_approved` or `gate_rejected` event carries the
