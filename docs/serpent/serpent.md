@@ -121,7 +121,7 @@ tool again and reload the preview.
 
 ## 5. Put it in the page
 
-When you like what you see, put the three lines the tool printed into `internal/graphserve/page/page.js`, in place
+When you like what you see, put the three lines the tool printed into `internal/graphserve/runpage/serpent.js`, in place
 of the three lines in `var SERPENT = {` that start the same way (`open:`, `closed:` and `head:`). The preview has the
 same lines, with a **Copy** button. If you prefer, ask Claude: "put the serpent in docs/serpent into the page".
 

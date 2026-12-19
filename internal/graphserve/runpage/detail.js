@@ -3,7 +3,7 @@
 // writes nothing: the server has no route that takes an answer, so Approve and Reject say so.
 //
 // Under the decide box the lower part has two halves: the Map overview (the run's map, laid out by YggLayout from
-// page/layout.js and coloured by the node states of api/run, see map.js and mapview.js) and the table. Each half hides
+// layout.js and coloured by the node states of api/run, see map.js and mapview.js) and the table. Each half hides
 // to its own edge, one at a time. The overview's button opens the full map in the place of the lower part.
 //
 //   YggDetail.open(id)      picks a run: fetches it and draws it; an empty id leaves the panel with a line of help
@@ -90,11 +90,10 @@
     var NS = 'http://www.w3.org/2000/svg';
     var svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'ring ' + mark.color + (turn ? ' turn' : ''));
-    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('viewBox', '0 0 20 20');
     svg.setAttribute('aria-hidden', 'true');
-    var c = document.createElementNS(NS, 'circle');
-    c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '8');
-    if (!mark.closed) c.setAttribute('stroke-dasharray', '41.9 8.4'); // the ring is open
+    var c = document.createElementNS(NS, 'path');
+    c.setAttribute('d', mark.closed ? SERPENT.closed : SERPENT.open);
     svg.append(c);
     return svg;
   }

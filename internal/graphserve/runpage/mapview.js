@@ -1,5 +1,5 @@
-// The drawing of the run's map, in the new run view: one <svg> from the layout YggLayout gives (page/layout.js, the
-// file the old page uses too), each box in the colour of its node's state in api/run, the gate in orange. It reads
+// The drawing of the run's map, in the new run view: one <svg> from the layout YggLayout gives (layout.js,
+// the map's one layout), each box in the colour of its node's state in api/run, the gate in orange. It reads
 // the rules of map.js and writes nothing but the elements it returns. Every colour is a token, set by page.css.
 //
 //   YggMapView.plan(view, closed)              ->  the layout of a view with the loops of closed drawn closed, or null
@@ -83,11 +83,9 @@ var YggMapView = (function () {
   // the 16 px padding under what an open loop holds, and at the top right of a closed one. It turns once when turns is true.
   function ring(x, y, state, turns) {
     var mark = YggRun.mark(state);
-    var outer = el('g', { transform: 'translate(' + x + ' ' + y + ') scale(' + (14 / 24).toFixed(4) + ')', 'aria-hidden': 'true' });
+    var outer = el('g', { transform: 'translate(' + x + ' ' + y + ') scale(' + (14 / 20).toFixed(4) + ')', 'aria-hidden': 'true' });
     var inner = el('g', { 'class': 'mapring ' + mark.color + (turns ? ' turn' : '') });
-    var c = el('circle', { cx: 12, cy: 12, r: 8 });
-    if (!mark.closed) c.setAttribute('stroke-dasharray', '41.9 8.4');
-    inner.append(c);
+    inner.append(el('path', { d: mark.closed ? SERPENT.closed : SERPENT.open }));
     outer.append(inner);
     return outer;
   }

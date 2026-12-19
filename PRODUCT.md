@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-Scope: the graph editor that `ygg graph` serves (`internal/graphserve/page`). The UI review page of
+Scope: the graph editor that `ygg graph` serves (`internal/graphserve/runpage`). The UI review page of
 `ygg review` (`internal/gate/uireview`) and the terminal output of `ygg` are out of scope for now.
 
 ## Platform

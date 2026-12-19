@@ -30,7 +30,6 @@ type Options struct {
 	ConfigPath string
 	Open       string // the folder of a pack named by path, or empty
 	Project    string // the project whose runs the run routes read, absolute; empty: no project
-	RunPage    bool   // serve the new run view (runpage/) in place of the old page (page/)
 }
 
 // Server serves the graph editor: its page, the page's files and the routes that read, all under a key that is new
@@ -46,7 +45,6 @@ type Server struct {
 	project string
 	runs    *runview.Reader // what the run routes read of each run, kept for the next request
 	key     string
-	runPage bool // the new run view is served, with its own files
 }
 
 // NewServer makes a server with a key of its own: 16 random bytes in hex.
@@ -59,7 +57,7 @@ func NewServer(o Options) (*Server, error) {
 		return nil, err
 	}
 	return &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
-		key: hex.EncodeToString(b), runPage: o.RunPage}, nil
+		key: hex.EncodeToString(b)}, nil
 }
 
 // openName is the name of the pack the command named by folder.
@@ -83,9 +81,6 @@ func kindOf(name string) string {
 func (s *Server) Handler(port int) http.Handler {
 	hosts := []string{fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("localhost:%d", port)}
 	assets := Assets()
-	if s.runPage {
-		assets = RunPageAssets()
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -178,11 +173,7 @@ func answerValid(w http.ResponseWriter, c schema.Contract, v any) {
 
 // The page is served with a policy that lets it run its own script and read its own files and routes, and nothing else.
 func (s *Server) servePage(w http.ResponseWriter, host string) {
-	file := "page/page.html"
-	if s.runPage {
-		file = "runpage/page.html"
-	}
-	page, err := fs.ReadFile(pageFS, file)
+	page, err := fs.ReadFile(pageFS, "runpage/page.html")
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

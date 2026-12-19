@@ -84,7 +84,7 @@ func TestSecondClient(t *testing.T) {
 		t.Helper()
 		return request(t, http.MethodGet, page+route, "")
 	}
-	if code, b := call(""); code != http.StatusOK || !strings.Contains(string(b), "Graph editor") {
+	if code, b := call(""); code != http.StatusOK || !strings.Contains(string(b), "<title>Ouroboric</title>") {
 		t.Fatalf("the page = %d: %s", code, b)
 	}
 

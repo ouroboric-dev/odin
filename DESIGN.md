@@ -110,11 +110,6 @@ spacing:
   space-7: "64px"
 # brand:end
 components:
-  top-bar:
-    backgroundColor: "{colors.bg}"
-    textColor: "{colors.text}"
-    height: "72px"
-    padding: "12px"
   button:
     backgroundColor: "{colors.bg}"
     textColor: "{colors.text}"
@@ -135,34 +130,6 @@ components:
   value-button-on:
     backgroundColor: "{colors.text}"
     textColor: "{colors.bg}"
-  packs-panel:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.text}"
-    width: "288px"
-    padding: "16px 0"
-  file-panel:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.text}"
-    typography: "{typography.mono}"
-    width: "40vw"
-  legend:
-    backgroundColor: "{colors.bg}"
-    textColor: "{colors.text}"
-    rounded: "{rounded.md}"
-    padding: "12px"
-    width: "320px"
-  edge-cue:
-    backgroundColor: "{colors.bg}"
-    textColor: "{colors.text}"
-    typography: "{typography.ui}"
-    rounded: "{rounded.button}"
-    padding: "0 8px"
-    height: "32px"
-  waiting-band:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.on-accent}"
-    typography: "{typography.ui-strong}"
-    padding: "8px 16px"
   map-box:
     backgroundColor: "{colors.bg}"
     textColor: "{colors.text}"
@@ -251,14 +218,11 @@ components:
 
 # Design System: Graph editor
 
-Scope: the page that `ygg graph` serves. Two pages exist today. The **old page** (`internal/graphserve/page`, the
-editor and viewer) is still what `ygg graph` serves, and stays until the new one replaces it. The **new page**
-(`internal/graphserve/runpage`, the new run view, slices 1 to 4) is served only behind `--new-page`: a read-only inbox
-of runs, with a bar, a run list, and for the run picked its top, a decide box, a map overview and a table of stages
-and tasks, with the full map one press away. This file records both. Sections and components marked **(old page)**
-describe the old page and are kept while it ships; everything not marked is shared or is the new page, and is written
-from what the new page's code does, not from what was planned. The new page has no editor, no packs panel, no realm
-picker and no file panel; its title is "Ouroboric", not "Graph editor". The UI review page of `ygg review` and the
+Scope: the page that `ygg graph` serves: the run view (`internal/graphserve/runpage`), a read-only inbox of runs, with
+a bar, a run list, and for the run picked its top, a decide box, a map overview and a table of stages and tasks, with
+the full map one press away. The graph editor that this page replaced is gone: `ygg graph` serves only the run view, and `--new-page` is refused. The run
+view has no editor, no packs panel, no realm picker and no file panel; its title is "Ouroboric", not "Graph editor". This
+file is written from what the run view's code does, not from what was planned. The UI review page of `ygg review` and the
 terminal output of `ygg` are not in scope. PRODUCT.md says who uses the page and why.
 
 **Source of truth.** The brand is the Ouroboric identity: `ouroboric/docs/7-branding/identity/README.md`, with
@@ -500,28 +464,27 @@ The myth lives in the names and in that one rare mark. The page draws no mytholo
 knotwork, no carved textures, no Cinzel. A tool that the operator must trust gets its character from exactness, and
 the brand from the colour, the logo and the names.
 
-The new page keeps the seat but changes what is in front of it. It opens on the list of runs, not on a pack: the bar
+The page keeps the seat but changes what is in front of it. It opens on the list of runs, not on a pack: the bar
 says how many runs need the person, the list groups the runs by what they need, and for the run picked the page leads
 with its state word, the one orange box when a gate waits, and the map and the table side by side. It reads and
 shows; it sends nothing (the decide box says so in words). The same exact, quiet look holds: two greys, one orange,
 the serpent ring as the mark of state, and no ornament.
 
-The mood is **exact, quiet, accountable**. Exact: the page shows the pack in the contract's own terms, and draws
+The mood is **exact, quiet, accountable**. Exact: the page shows a run in the contract's own terms, and draws
 nothing that a run would not do. Quiet: nearly all of the page is `text` and `muted` on `bg` or `surface`, and nothing
-moves by itself but the run's serpent, and that only when the run does. Accountable: each verdict and each refusal
-says which check made it and why. Colour never gives a state alone.
+moves by itself but the run's serpent, and that only when the run does. Accountable: each state and each refusal
+says why. Colour never gives a state alone.
 
 The rejected look is the **neon IDE dark theme**: syntax-rainbow colours, glow, translucent glass panels. In dark
-mode this page has the same token colours as in light mode, at full strength. The file panel shows YAML as plain text
-with no syntax colours.
+mode this page has the same token colours as in light mode, at full strength.
 
 **Key Characteristics:**
 
 - Two greys carry the map. Line style (solid, dashed, dash-dot, dotted) and line weight tell the kinds apart.
 - One accent: International Orange marks the places where a person decides.
 - The myth is in the names and in one rare mark, the serpent on a loop, never in ornament.
-- Flat surfaces. Only what floats (the legend and the cues at the old map's edges, the menu and the settings of the
-  new page) takes the brand's overlay shadow; there is no translucency and there are no gradients.
+- Flat surfaces. Only what floats (the menu and the settings of the
+  page) takes the brand's overlay shadow; there is no translucency and there are no gradients.
 - The serpent ring is the mark of a run's state, in the list, in the table and on a loop of the map: open while the run
   can go on, closed when it is done, in the colour of its state, and turning only when the run writes.
 - The page leaves a half or a map fold out of the way and keeps the way back in the same place (hide to the edge, one
@@ -538,21 +501,21 @@ brand's (the front matter, and `## Brand: Ouroboric` below); this table says wha
 
 | Token | Role on this page |
 | --- | --- |
-| `bg` | The page, the map, the legend, the verdict. The ground of each control, and of the commands on the waiting band. |
-| `surface` | The two side panels: packs and runs, and the file. |
+| `bg` | The page and the map. The ground of each control, and of the commands of the decide box. |
+| `surface` | The run list and the box detail. |
 | `border` | Dividers between regions and table rules. Decoration only. |
 | `text` | Words, an agent's edge, the focus outline, the edge of a picked box, a toggle that is on. |
 | `muted` | Captions, versions, paths, line numbers, a control's edge, a step's edge, frames, arrows. |
-| `accent` | The gate diamond where a person decides or will, the badge of a run mark that waits at a gate (on the map and in the tasks table), and the waiting band of a run that waits at one. |
+| `accent` | The gate diamond where a person decides or will, the badge of a run mark that waits at a gate (on the map and in the tasks table), and the decide box of a run that waits at one. |
 | `accent-text` | The words of a run mark that waits, and the status of the task that waits in the tasks table. |
-| `on-accent` | The icon on the waiting badge, the words of the waiting band, and the focus outline on it. |
-| `ok` | "accepted" in the verdict and its chip, and the sign of a run that is done. |
+| `on-accent` | The icon on the waiting badge and the focus outline on it. |
+| `ok` | The sign of a run that is done. |
 | `warn` | A running run with no new event for 10 minutes or more, in its top line. |
-| `crit` | "refused" in the verdict and its chip, a pack's error, a failed or interrupted run mark, a problem notice. |
+| `crit` | A failed or interrupted run mark, a problem notice. |
 
-**On the new page** the same tokens do this:
+The tokens do this:
 
-| Token | Role on the new page |
+| Token | Role |
 | --- | --- |
 | `bg` | The page, the bar, the popovers, the decide box, the dialogs, the map and its miniature, the open row of the run list. |
 | `surface` | The run list, the table's hover, the full map's detail panel, the backdrop of a dialog, the gate's file. |
@@ -564,7 +527,7 @@ brand's (the front matter, and `## Brand: Ouroboric` below); this table says wha
 | `on-accent` | The words of Approve, and its focus outline. |
 | `ok` | The words and the closed ring of a run that is done, the edge of a done box. |
 | `crit` | The words and the ring of a failed, interrupted or unreadable run, the edge of a failed box. |
-| `warn` | Not used by the new page yet (the "no new event" line of the old page has no counterpart). |
+| `warn` | Not used by the page yet. |
 
 ### Primary
 
@@ -581,20 +544,19 @@ brand's (the front matter, and `## Brand: Ouroboric` below); this table says wha
 ### Named Rules
 
 **The One Lever Rule.** Orange means one thing: a person decides here. On this page that is a gate, and a run that
-waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the waiting band of the run's top
-lines (Components, The run's top lines). In a run, a gate that a person has decided is no longer such a place: it is
+waits at one: the gate's diamond on the map, the badge of a waiting run mark, and the decide box of the run
+(Components, The decide box). In a run, a gate that a person has decided is no longer such a place: it is
 an outline diamond in `text`, and one the run skipped an outline in `muted`. Only the gate that waits and the gates
-still to come keep the orange fill (agreed with the founder on 2026-12-12). On the new page the lever is the decide box
+still to come keep the orange fill (agreed with the founder on 2026-12-12). The lever is the decide box
 (its edge and the Approve button) and the diamond of the gate the run waits at; every other gate is a diamond with a
 state edge and no orange fill, and the ring of a waiting run is orange. It is never an error, a selection, a
 hover or a link. A toggle that is on uses `text` and `bg` turned
 over, not orange. Text on orange is Midnight, never white.
 
 **The Named Ground Rule.** Each rule in the page's stylesheet that sets a colour also names the ground under it with
-`--on: var(--token)`. A fill that paints a shape and not letters also says `--as: shape`. A style test (the current
-page's is `style_test.go`) computes the WCAG ratio of each pair from `tokens.css` in both modes. It requires 4.5:1 for text and 3:1 for a shape that carries meaning. A pair that does not pass does not ship. The new
-page's stylesheet does not yet write `--on` or `--as`, so this rule is the old page's; on the new page it is a drift
-(not canonized here, not repaired).
+`--on: var(--token)`. A fill that paints a shape and not letters also says `--as: shape`. A style test is to compute the WCAG ratio of each pair from `tokens.css` in both modes. It requires 4.5:1 for text and 3:1 for a shape that carries meaning. A pair that does not pass does not ship. The
+page's stylesheet does not yet write `--on` or `--as`, and no style test holds the pairs (the old page's went with it): a drift (not canonized here, not
+repaired).
 
 **The Full Strength Rule.** No `opacity` other than 0 or 1, no `filter`, no `backdrop-filter`, no `mix-blend-mode`,
 on the element or on a parent of it. To make something quieter, use the quieter token, `muted`. Never dim a token.
@@ -610,15 +572,13 @@ status word may stand on either ground. Never use one as a fill under text, and 
 
 The faces are the brand's, self-hosted from its `fonts.css` and woff2 files. This is a tool, so it uses only the roles
 the brand gives to the interface, to sentences and to code. The brand's wordmark, display, heading and ornament roles
-(Cinzel, Literata and the runes) are not used here, and the page sets no size above the 14 px of `ui`. A style test
-refuses any font family other than `var(--font-body)`, `var(--font-ui)` or `var(--font-mono)`. `font-synthesis: none`
+(Cinzel, Literata and the runes) are not used here, and the page sets no size above the 14 px of `ui`. The rule is: no font family other than `var(--font-body)`, `var(--font-ui)` or `var(--font-mono)`. `font-synthesis: none`
 is set, so the browser never makes a fake bold or italic.
 
 ### Hierarchy
 
 - **UI Strong** (`ui-strong`, JetBrains Mono 800, 0.875rem/14 px, 1.45): the title, section headings (`h1`, `h2` are
-  this size, not larger), the part names of the verdict, a run's id and state, the kind words on the map, legend
-  names.
+  this size, not larger), a run's id and state, the kind words on the map.
 - **UI** (`ui`, JetBrains Mono 600, 0.875rem/14 px, 1.45): buttons, controls, table heads and labels.
 - **Body** (`small`, Inter 300, 0.875rem/14 px, 1.5): the page's own sentences, refusals, help lines, the sentences
   under a key, the sentence of the state. The strong weight is 600.
@@ -632,12 +592,12 @@ is set, so the browser never makes a fake bold or italic.
 
 The page has no display size. The hierarchy uses weight, colour and place, not size.
 
-**On the new page** the roles are the same, with these as built: the run's state word is the one larger line, UI Strong
+The roles are, as built: the run's state word is the one larger line, UI Strong
 at `--text-h3` (21.3 px) in the interface face; the run list, the table and the map use Caption-sized Mono (12 px, 13 px
 in the table, 11 px and 13 px on the map's words) as literal pixel values, because the brand's CSS tokens carry no
 caption size. The state word above 14 px, and the literal sizes, are not canonized: they are defects the build carries
-(the page's own rule above says no size above 14 px and only the brand's steps). The new page loads the same four font
-files as the old page (Inter and JetBrains Mono at 400 and 600) while the tokens ask for 300 and 800, and it does not
+(the page's own rule above says no size above 14 px and only the brand's steps). The page loads four font
+files (Inter and JetBrains Mono at 400 and 600) while the tokens ask for 300 and 800, and it does not
 set `font-synthesis: none`; what the browser draws for 300 and 800 was not checked.
 
 ### Named Rules
@@ -645,15 +605,15 @@ set `font-synthesis: none`; what the browser draws for 300 and 800 was not check
 **The File Speaks Mono Rule.** The interface and the files share one family now, so the voice is told apart by place
 and by role. Inter is the page's voice, and it is always a sentence: a refusal, a help line, a note, a `.remark` that
 says "factory.yaml defines no role named reviewer". Mono is for labels, ids, values and paths, and for the text of a
-file, which lives in the file panel and in the value cells of the fields and the run tables, on its own ground
-(`surface`, or a row of the grid). A sentence is never set in mono, and a file's text is never set in Inter. A value
+file, which lives in the gate's file dialog, on its own ground
+(`surface`). A sentence is never set in mono, and a file's text is never set in Inter. A value
 must show which of the two said it: the file or the page.
 
 **The Tabular Rule.** Numbers that line up use `font-variant-numeric: tabular-nums`: line numbers and the zoom scale.
 
 ## Layout
 
-### The new page
+### The page
 
 One screen with no page scroll. The body is two rows: the bar (its height is the 40 px logo and 12 px above and below,
 with a 1 px `border` rule under it) and the work area, which takes the rest. The bar is one row: menu button, logo,
@@ -669,86 +629,45 @@ its own. A half can hide to its edge (Components, Hide to the edge), when the ed
 box and the two halves: its bar, then the canvas, and over the canvas's right side the box detail at 320 px.
 
 Spacing is the brand's scale. Offscale values in the build, not canonized: 4 px of padding in the table's cells and
-rows, and the 3 px edge of the list's current row (a 3 px `text` edge, the same as the old packs panel's). The target of a
-control is the brand's 32 px (`--target`). The new page has no breakpoints either: the overview chooses its own
+rows, and the 3 px edge of the list's current row (a 3 px `text` edge). The target of a
+control is the brand's 32 px (`--target`). The page has no breakpoints either: the overview chooses its own
 arrangement from the room it has (Components, Map overview).
-
-### The old page
-
-One screen with no page scroll. The body is a grid of rows: the 72 px top bar, the realm help line, the realm
-notice, the run's top lines, the run's notice, then the work area, which fills what is left (`minmax(0, 1fr)`). A
-notice with no words takes no height and has no rule. It stays in the DOM, so its live region still speaks.
-
-The work area is one row of three: the packs panel (288 px), `main` (the map's controls, the map, then the fields, the
-run's unplaced names and the verdict under it), and the file panel (40vw, closed at the start, also in a run). The packs panel is
-open at the start only when no pack is open, or when the packs could not be listed. A closed panel takes no room. The
-map takes the height that is left, and never less than 16 lines of the UI size (224 px). If the window is too short,
-`main` scrolls. The fields and the verdict each stop at 40vh. The notices stop at 25vh.
-
-The top bar is one row that never wraps. The name of the open pack has room first, and the verdict's chip follows it
-(Components, Verdict). When the window is narrow, the
-title gives way before the name (flex-shrink 1 000 000 against 1). A sentence never goes in the bar. It goes on a
-line under the bar instead, as the realm help line does.
-
-Spacing comes from the brand's scale of 8, 12, 16, 24, 32, 48 and 64 px, and has no 4 px step: 8 between items in
-a group, 12 inside regions, 16 at the edges of a region, 24 between sections of a panel. The map has its own grid,
-which uses the same steps: 176 × 48 boxes, 32 px between siblings, 16 px inside a frame with a 24 px caption above,
-16 px between lanes of arrows. A pointer target is 32 px high at the least, 44 px on a touch screen; this page is made
-for a desktop browser, so it uses 32.
-
-There are no breakpoints. The page is made for a desktop browser next to a terminal.
 
 ### Named Rules
 
-**The Overview First Rule (new page).** The list opens with every group unfolded but Done, and a run is picked from it
+**The Overview First Rule.** The list opens with every group unfolded but Done, and a run is picked from it
 (the address keeps it as `#run=<id>`). A run's map opens in the overview with only the loop at work open; the other
 loops and stages are closed boxes, and the operator opens what they need, with one fold at a time or with the one
 fold-all button. In the full map a single fold keeps the zoom, and a fold-all fits the map again. The hidden half stays hidden when
 another run is picked, and the overview's arrangement stays through the page's refreshes.
-
-**The Overview First Rule (old page).** A pack opens as its stages and top-level frames, closed. The operator opens what they
-need. When a pack is open, the legend, the packs panel and the file panel start closed. A run opens with the file
-panel closed too, on the run's text: the waiting band says why the run stopped and what each answer does, and its
-"Read the gate's file" opens the panel at the gate's file (agreed with the founder on 2026-12-12). The page remembers
-the mode, Fit and the legend in `localStorage`, and when the operator last looked at each run (The run's top lines). A
-run's map keeps this rule: it moves to show where the run is, and opens nothing for it (Components, The map: the
-run's place).
 
 ## Elevation & Depth
 
 The page is flat, and a region is told from the next by a ground change (`bg` or `surface`) and a 1 px `border` rule.
 It has no card, so it has no `--shadow-card`. It has no translucency, no blur and no gradient.
 
-On the new page, what floats takes the brand's overlay too: the menu and the settings popover (`bg`, a 1 px `muted`
+what floats takes the brand's overlay too: the menu and the settings popover (`bg`, a 1 px `muted`
 edge, `--shadow-overlay`, 8 px under the bar). The full map's box detail is a `surface` panel with a 1 px `border`
 rule at its left and no shadow. A dialog (the reason for a rejection, the gate's file) is flat: `bg`, a 1 px `text`
 edge, 4 px corners, no shadow, over a backdrop of plain `surface` (no dimming, no blur). A closed loop or stage of the
-new map is two boxes, the back one 6 px down and to the right, as in the old map.
-
-(Old page) What floats takes the brand's overlay: the legend and the cues at the map's edges lie over the map, so each keeps
-its 1 px `muted` edge (the brand asks a floating thing for a border) and takes `--shadow-overlay`. The legend sits over the top left corner of the map, on `bg`. While it is open, the
-map adds padding of the legend's width at its left, so the start of the map is not under it. A cue at an edge is a
-small control on `bg`, 8 px in from the edge it names (Components, The map: the edges).
+new map is two boxes, the back one 6 px down and to the right, as on the map.
 
 On the map, depth is drawn as lines, not as light, and the map takes no shadow. A closed frame or a closed stage is
 two boxes, one 8 px behind the other, to say "there is more inside". A `.ground` patch of `bg` goes behind each box and
 each label, so an arrow that passes under it does not cross the words.
 
-**Shadow Vocabulary:** `--shadow-overlay` for the legend and the edge cues (old page) and for the menu and settings
-popovers (new page), and nothing else. Do not add another.
+**Shadow Vocabulary:** `--shadow-overlay` for the menu and settings
+popovers, and nothing else. Do not add another.
 
 ## Shapes
 
-Corners come from the brand's three steps and have one meaning each: 2 px for the run badge (`sm`), 4 px for controls,
-the legend and map boxes (`button`, `md`), and 6 px for frames and closed frames (`lg`). Nothing is a pill and nothing
+Corners come from the brand's three steps and have one meaning each: 2 px for the run badge (`sm`), 4 px for controls
+and map boxes (`button`, `md`), and 6 px for frames and closed frames (`lg`). Nothing is a pill and nothing
 is a circle.
 
-Lines on the map do not scale with zoom (`vector-effect: non-scaling-stroke`), so a pack zoomed out to Fit still
-shows its boxes.
-
-**On the new page** the corners are the same three: 4 px on the map's boxes, the bar's tool buttons, the popovers, the
+The corners are the same three: 4 px on the map's boxes, the bar's tool buttons, the popovers, the
 decide box and the dialogs; 6 px on a frame, a closed box and a stage's column; the gate is a square turned 45 degrees,
-with no corner. The new page's lines do scale with the map's zoom (no `vector-effect` is set). Two shapes break the
+with no corner. The lines do scale with the map's zoom (no `vector-effect` is set). Two shapes break the
 rule above and are not canonized: the Motion switch's track (32 x 16 px, 8 px corners, a pill) and its knob (a circle).
 The serpent ring is a circle by design (The Serpent Rule).
 
@@ -770,8 +689,8 @@ The serpent ring is a circle by design (The Serpent Rule).
 | Gate | a diamond filled with `accent`, its id under it; in a run, decided: an outline in `text`, skipped: in `muted` |
 | Picked | the box's edge at 4 px solid `text` |
 
-**The new map and this rule.** The new page's map draws a run, so its edges carry the box's state (Components, The new
-map), and the table above is the old map's. As built, a box is a rounded rectangle with a 1.5 px edge, a gate is a
+**The new map and this rule.** The page's map draws a run, so its edges carry the box's state (Components, The new
+map). As built, a box is a rounded rectangle with a 1.5 px edge, a gate is a
 diamond, and a frame (loop, foreach, fanout) is a dashed frame `6 4` for every kind, so the new map does not tell a loop
 from a foreach by line, and it has no dash-dot stage frame (a stage is a dotted `2 4` column). It also has no serpent's
 head on a loop's return arrow: every arrow ends in the plain triangle. These are differences from the rule, recorded as
@@ -819,8 +738,7 @@ stays open, because `ygg resume` can restart it; only a run with nothing more to
 done closes its ring too, in `text`, as the map's done marks are.
 
 Orange means that a person decides, so the serpent is orange only when the run waits for one, never for every stop. A
-failed run is `crit`, as every failed state is, a paused one is `muted`, and a done one is `ok`, as "accepted" is in
-the verdict. The words of the state stay beside the
+failed run is `crit`, as every failed state is, a paused one is `muted`, and a done one is `ok`. The words of the state stay beside the
 serpent in every case, so neither the colour nor the motion is ever the only teller.
 
 The identity says of type that the rarer the job, the more character a face can carry; the same holds here. A serpent
@@ -835,19 +753,18 @@ with a blunt head at the top that chases, clockwise, a tail thinning to a point;
 viper's, wide at the jaw and narrowing to the snout, 10 px long against the triangle's 8. The eye of the logo's serpent
 is left out: it cannot be seen at these sizes. The head points along its arrow and reads as an arrowhead at 100% zoom,
 about the size of the triangle it replaces. Each is filled or stroked in a token with `--as: shape` and 3:1 or more on
-its ground, and the legend gets an entry for each. With `prefers-reduced-motion: reduce` the serpent never turns, and
+its ground. With `prefers-reduced-motion: reduce` the serpent never turns, and
 the time since the last line still says whether the run works. Over a long run the turns come again and again, beside
-words a person reads: WCAG 2.2.2 (Pause, Stop, Hide) counts that as moving content, so Motion in the bar stops it (Mode
-switch, realm picker and Motion). As built, a turn is one whole turn clockwise about the centre of the ring, the way the
+words a person reads: WCAG 2.2.2 (Pause, Stop, Hide) counts that as moving content, so Motion in the bar stops it (the settings popover). As built, a turn is one whole turn clockwise about the centre of the ring, the way the
 head chases the tail, from rest to rest, so it ends where it began; a new turn never starts over one under way.
 The three drawings are kept as SVG files in `docs/serpent`, and `docs/serpent/serpent.md` says how to draw them
 again and put them in the page.
 
-**As built on the new page.** The ring is one simple glyph, not the three drawings of `docs/serpent`: a circle of
-radius 8 in a 24 unit box, stroked 5 units with no fill. Open, it has a gap of 8.4 units in a 50.3 unit circumference
-(a sixth), made with `stroke-dasharray`; closed (done), the ring is whole. It is drawn at 20 px in each row of the run
-list and in the state column of the table, and at 14 px on a loop of the map (in the 16 px padding under an open loop,
-at the top right of a closed one). It takes the colour of its state: `accent` for a run that waits (`accent-text` on
+**As built.** The ring is the founder's drawing from `docs/serpent`, in `runpage/serpent.js` (`SERPENT.open` and
+`SERPENT.closed`, each in a 20 unit box, filled, no stroke): open, a blunt head chases a tail thinning to a point;
+closed (done), the head bites the tail. `SERPENT.head` is kept and not drawn: the map has no loop-return arrows. It is
+drawn at 20 px in each row of the run list and in the state column of the table, and at 14 px on a loop of the map (in
+the 16 px padding under an open loop, at the top right of a closed one). It takes the colour of its state: `accent` for a run that waits (`accent-text` on
 the map), `crit` for failed, interrupted and unknown, `text` for running, `muted` for paused, `ok` for done. A loop's
 return has no serpent head; the run's top has no serpent (the list's row beside it has). In the table a row that is
 open hands its ring to the rows under it, and says its state in the name and the tooltip. The ring's words are its
@@ -858,7 +775,7 @@ run is running and the list brings a new `updated` for it; a run met for the fir
 and on the map a row's or a loop's ring turns when what it depends on changes while it runs. The list is asked every 3 s
 while any run runs and every 15 s otherwise, so the turn follows a write by 3 s at the most. With Motion off (the
 settings) or with `prefers-reduced-motion: reduce`, nothing turns (Components, The settings popover). The 700 ms is the
-same standing exception as on the old page (Standing exceptions).
+standing exception (Standing exceptions).
 
 ## Components
 
@@ -870,13 +787,13 @@ Quiet and outlined. A button looks like a control because of its edge, not becau
   label is 16 px, 8 px from it.
 - **Color:** `text` on `bg`, also inside the panels.
 - **Hover:** the edge turns to `text`. Nothing else changes.
-- **On** (`aria-pressed` or `aria-expanded` is true, the chosen mode, the text the file panel shows): the colours
+- **On** (`aria-pressed` or `aria-expanded` is true, the chosen mode): the colours
   turn over, with `bg` on a `text` fill.
 - **Focus:** a 2 px solid `text` outline, 2 px out. Inside the side panels it is 2 px in, except on the panel's text
   buttons.
-- The page has no disabled state. A control that does not apply is hidden. (As built, the new page has two: the Motion
+- The page has no disabled state. A control that does not apply is hidden. (As built, the page has two: the Motion
   switch while the system asks for reduced motion, which says why, and the menu's placeholder "Packs".)
-- On the new page Approve, Reject, Cancel and the other commands are this button (32 px, `0 8px`, an icon beside the
+- On the page Approve, Reject, Cancel and the other commands are this button (32 px, `0 8px`, an icon beside the
   label); Approve is filled with `accent` and Reject turned over (The decide box).
 
 ### Value buttons
@@ -885,15 +802,7 @@ A value in the fields or in a run table that does something: open a prompt, pick
 button's edge and hover, 32 px high (the brand's floor for a pointer), `0 8px` padding, in Mono, so it reads as the
 value itself. A `.remark` button uses Body (Inter 300). A picked task turns over, as a toggle that is on does.
 
-### Mode switch, realm picker and Motion (old page)
-
-The mode is a `radiogroup` of three labels: Light, Dark, System. The radio is hidden, and its label is drawn as a button
-and takes the focus outline. The realm picker is a native `select` with the button's style. Its help line is its
-`aria-describedby`, and it sits under the bar. Motion, after the mode, is a toggle button (`aria-pressed`), pressed by
-default: off, the serpent never turns, and a turn under way stops. The page keeps the choice as it keeps the mode, and a
-system that asks for less motion stops the turn whatever the button says.
-
-### The bar, the menu and the counts (new page)
+### The bar, the menu and the counts
 
 One row, never wrapping, 16 px between its parts: the menu button, the logo, the counts, the settings button. The
 tool buttons are the button's edge in a square: 32 x 32 px, a 1 px `muted` edge, 4 px corners, a 20 px icon in `text`;
@@ -908,7 +817,7 @@ you are on, turned over, `aria-current`) and "Packs", which is not built yet (`a
 `border` edge, no link). The "Packs" item is a placeholder and is not a rule of the system: the page otherwise has no
 disabled state (Buttons).
 
-### The settings popover and the Motion switch (new page)
+### The settings popover and the Motion switch
 
 A popover under the gear: `bg`, a 1 px `muted` edge, 4 px corners, 8 px padding, `--shadow-overlay`, 200 px at the
 least. The menu and the settings are never open together; Escape or a press outside closes them. It holds two things,
@@ -927,7 +836,7 @@ knob, the chevron of a group head) and the favicon's flash. When the system asks
 switch is off and disabled and a note says "Your system asks for reduced motion, so nothing moves." The knob's slide and
 the group chevron's turn use the brand's 150 ms and easing.
 
-### The run list (new page)
+### The run list
 
 The list is a `nav` of five groups on `surface`, 320 px wide, in this order: Needs you, Failed, Running, Paused, Done.
 A run that waits at a gate is in Needs you; failed, interrupted, unknown and unreadable runs are in Failed (an unreadable
@@ -944,15 +853,14 @@ Failed, `ok` for Done and `muted` otherwise. The time counts every second, in pl
 picks the run and puts `#run=<id>` in the address. The focus stays on the row or head that had it when the list is
 drawn again.
 
-### The run's top (new page)
+### The run's top
 
 The state word as a heading: "Waiting for you" (`accent-text`), "Running", "Paused" (`text`), "Failed", "Interrupted",
 "Unknown" (`crit`) and "Done" (`ok`), then one Caption line in `muted`: the run's id, the graph and its version, the
 mode, the time the run has counted, and the run's error when it has one. It has no serpent: the row in the list is the
-serpent's place. The old page's "no new event" line, the outcome line, "Since you last looked" and the waiting band are
-not built on the new page.
+serpent's place. There is no "no new event" line, outcome line, "Since you last looked" or waiting band.
 
-### The decide box (new page)
+### The decide box
 
 Shown only while the run waits at a gate, under the top, and nowhere else. It is the one orange box of the panel: a 2 px
 `accent` edge on `bg`, 4 px corners, 8 px by 16 px of padding. It says "`<node>` waits for you · 12m ago" in UI, then
@@ -970,7 +878,7 @@ the box says "This server cannot take your answer yet. Nothing was sent. Answer 
 reject." The orange of the box and of Approve therefore promises an action the page cannot yet carry out; that stays as
 built until the answer route exists, and is not a rule for other surfaces.
 
-### Stages and tasks (new page)
+### Stages and tasks
 
 A table under the heading "Stages and tasks", in the right half of the lower part. The head has the heading, one fold
 button and, at the right, the hide arrow (Hide to the edge). The fold button is one for all rows: it says "Expand all"
@@ -987,7 +895,7 @@ right-aligned; a dash is a figure the engine has not given (the cost of a node o
 run's total is known). The name column takes the rest of the width and is cut with an ellipsis. The table uses 13 px
 Mono as a literal and 4 px of cell padding, which are off the brand's scale (Typography, Layout; not canonized).
 
-### Map overview (new page)
+### Map overview
 
 The left half of the lower part. Its head has the hide arrow (left), the heading "Map overview" and a button "Open the
 full map" (`maximize-2`). Under it, the **miniature**: a frame with a 1 px `border`, 4 px corners, `bg`, at least 160 px
@@ -1002,7 +910,7 @@ aligned, arrows leaving and arriving in the same way) and **wide** (the closed b
 right of the current loop, the loop centred, for a wide and low frame, such as an ultra-wide screen). The arrangement
 stays through the page's refreshes.
 
-### Hide to the edge (new page)
+### Hide to the edge
 
 The lower part is two halves, and one of them can be put away at a time, so the other takes the width. Each half has a
 hide arrow in its head: a 32 px tool button, `chevron-left` for the overview's half ("Hide the map"), `chevron-right`
@@ -1013,7 +921,7 @@ that brings it back, in the same place as the hide arrow was and with the arrow 
 a person who hides a half finds the button to bring it back under the pointer. While a half is hidden, the other has no
 hide arrow. The hidden half stays hidden when another run is picked, and is not kept when the page is closed.
 
-### The new map (new page)
+### The new map
 
 The full map takes the place of the decide box and the two halves; "Back" (`arrow-left`) returns. It has a bar, a
 canvas and, when a box is picked, a detail panel.
@@ -1043,123 +951,23 @@ its left, a heading, a Close tool button, the box's kind, and its state as a 16 
 its words. A box takes the page's 2 px `text` focus outline
 and presses with Enter or Space.
 
-### Dialogs (new page)
+### Dialogs
 
 A native modal dialog, made once so a refresh does not close an open one: 480 px at most (880 px for the gate's file),
 `bg`, a 1 px `text` edge, 4 px corners, 16 px of padding, a title in UI Strong, and its buttons right-aligned. The
 backdrop is plain `surface`. The buttons are the page's command buttons (32 px, the button's edge; the confirm turned
 over).
 
-### Side panels (old page)
-
-`surface` ground, a 1 px `border` rule toward `main`. The packs panel lists one full-width button for each pack: id
-in Mono Strong, version in `muted`, a note or an error in Body under it. The current pack has a 3 px `text` edge
-at its left. The file panel has a row of text buttons (Graph file, the prompt, The run) over a path line and the
-lines. Each line has a right-aligned `muted` number. Graph file lines do not wrap, so a page line is a file line.
-Prompt and gate text wrap under their number. The lines of the picked node get `bg` and a 3 px `text` edge at the
-left. Each line keeps room for that edge, so nothing moves when it is marked.
-
-### Fields (old page)
-
-What is picked: the id, the kind and the lines in a heading, the sentence of the kind under it, then a two-column
-grid of rows. The key is in caption, the value in Mono as JSON, and the sentence that says what the key does is in
-Body, `muted`, under the value (max 80ch). Rows under a key are indented behind a 1 px `border` rule.
-
-### Verdict (old page)
-
-Two lines, Contract and This machine. Each has an icon (`check` or `close`, 16 px), the part name in UI Strong, and a state word in
-`ok` or `crit`. A refusal follows in the words of the check that made it, indented 24 px, and keeps its line breaks. The
-page changes only two things in those words: a path inside the pack's folder is written from it (`graph.yaml`, not
-its whole path), and `node <id>` of a node of the pack is a value button that picks the node. Under the refusal, "To
-fix it:" and a sentence, for the refusals of odin's own checks that the page knows (a role or a check that is not
-defined, a node with no repo, a grader with no sandbox, a key the pack's schema does not know or misses); for any other
-refusal the page adds nothing. The verdict is `aria-live` and is never `display: none`.
-
-**The chip.** Out of run mode, the verdict also stands in the bar, after the pack's name: a button with the button's
-edge, an icon and two or three words, "Accepted" with `check`, "Refused by the contract" or "Refused on this machine"
-with `close`, in `ok` or `crit` on `bg`. A press gives the verdict the focus and brings it into view. A run's pack has no chip: the run
-checked it when it started.
-
-### Run tables (old page)
-
-A caption in UI Strong, heads in caption `muted`, a 1 px `border` rule under each row. Values keep their line breaks
-and wrap at any letter, so a long path never makes the panel scroll sideways.
-
-The run's text has, in this order: the gate that waits, Running now, Tasks, Gates and the items of each fanout. In
-Tasks, the task whose gate the run waits at says "waiting for you", not "running", in `accent-text` and UI Strong,
-after the waiting badge of the map (16 px), and does not wrap. Picking a task shows it on the map: the page picks the
-node of its body that its step is at, which opens the stage or the frame that holds it, and the focus stays on the
-table. Gates lists each answer a person gave or owes at a gate, the gates of the tasks too, in the order they came:
-the gate, its task, the answer (approved, sent back, waiting for you), when, and the note.
-
-### The run's top lines (old page)
-
-In run mode the run's top lines are under the bar, in place of the realm help line. The first line leads with the run's
-state: its word in UI Strong ("Waiting for you", "Running", "Done": the words of the tab's title), then the run's id,
-the graph, the times, the spend and the time since the last line, with Leave the run at the right. While the run runs
-and its last line is 10 minutes old or more, that time reads "no new event for 2h 10m" in `warn` and UI Strong: the
-process may be stuck. It says in words what the serpent's stillness shows. The word has a place of its own (`.run-now`),
-apart from the rest of the line, which the page writes again each second. The run's serpent stands in that place before
-the word, 8 px from it (The Serpent Rule): the line is 20 px high, so a serpent of 20 px keeps its height, and a turn of
-it is not cut short by the next second's line. The second line gives the stage, the tasks ("1 waiting for you" apart
-from those running) and, in caption, "Updated 12:04:31": when the view on screen came. Under it come, each when it has
-words: the outcome of a run that is done, "Finished at 12:04:31. 6 gates approved, 1 sent back. 2 of 2 tasks done."
-with a `check` icon in `ok` and the words in UI Strong; the sentence of the state; what changed since the operator last
-looked; and the error of an answer that failed.
-
-**Since you last looked.** The page keeps, for each run, when the operator last looked at it and its state then: the
-moment the page was hidden or left (`localStorage`). When they come back, a line says what changed since: "Since you
-last looked at 12:04:31: spec-gate and plan-gate approved; plan, dor, build and 1 more done. It was waiting for a
-person, and is now done." With no such time, it counts from when the run was opened, "Since you opened the run at
-…", so an answer given in the terminal shows as taken. The line is absent while nothing changed.
-
-**Asking again.** The page asks for the run every 3 s while it runs and every 15 s while it stops, as before, and at
-once when the page is shown again or its window takes the focus, so it never shows a gate already answered. After the
-run moves (a new line or a new state), and after a press on a command of the band, it asks every 3 s for a minute.
-
-**The waiting band.** While the run waits at a gate, and never else, the top lines end in a band of `accent` from
-edge to edge, with `on-accent` words. Its lines, each when the gate's file says it:
-
-1. `Waiting for you at <gate>.` in UI Strong, and "Read the gate's file", a 32 px button (`text` on `bg`) that opens
-   the file panel at the gate's file and gives it the focus.
-2. "Why:" and the file's own reasons (its "Why:" and "Reason:" lines); with none, from its mode and the gate's kind:
-   "the run is in step-by-step mode, which stops at the design gate for a person".
-3. What the person decides on (agreed with the founder on 2026-12-12): "It decides on:" and each section the file
-   has of its own after "What happened", by its name and what it concludes, its verdict line or else its first line:
-   "Reuse review: Nothing to remove", "Design conformance: The spec does not deviate from the design", "Open questions
-   of the design: None", "Contract evidence: escalate". The sections of the cost, the answer, a blocked task and the
-   command that serves the screens say nothing of it, and are left out. A file with no such section, as at a feature
-   gate, says "What happened:" and its first three items made short, the node and what it did, with no paths:
-   "ui-docs: 15 file(s) under docs". Past three, either ends in "and N more".
-4. "Answer in a terminal:", and beside it, one under the other, the commands of README.md with the run's id and the
-   gate filled in, each followed by what it does: `ygg approve <run-id> <gate>` "lets the run go on.", and
-   `ygg reject <run-id> <gate> --reason "..."` "runs `<node>` again, with your reason." (the node the file names).
-
-The page reads these from the gate's file, which odin's engine writes (`internal/engine/gates.go`), and cuts each line
-at 200 letters. What has the focus on the band is outlined in `on-accent`, as its words are: the page's `text`
-outline is 2.86:1 on `accent` in dark mode. Each command is in Mono, `text` on a patch of `bg` with 4 px corners, 32 px high, and one click selects all of
-it. The band is the last of the top lines, so the state word above it does not move when the
-band comes or goes. While the band shows, the sentence of the state leaves out the gate, which the band says.
-
-**What a screen reader hears.** A status (`role="status"`), in the page but out of sight, says the state when it
-changes, and only then: `Run <id>: waiting for you at <gate>.`, `Run <id>: done.`. It holds no time, so a second that
-passes says nothing.
-
-### Legend (old page)
-
-A panel of 320 px over the map, with one entry per kind. Each entry has a sample drawn with the map's own classes, a
-name in UI Strong, and a sentence. The legend draws no shape of its own.
-
 ### The tab
 
 A run goes on for hours, and the operator follows it from another tab. The tab is where they see it without looking at
-the page, so the new page says the state of all the runs twice: in the tab's title and in its icon.
+the page, so the page says the state of all the runs twice: in the tab's title and in its icon.
 
-**The title (new page)** counts, and starts with what needs a person, since a browser cuts a title from the end:
+**The title** counts, and starts with what needs a person, since a browser cuts a title from the end:
 `Failed 1 · Needs you 2 · Ouroboric`. Each part is left out when its count is 0, so with nothing to do the title is
 `Ouroboric`. The page sets it each time the list comes. It is one title for all the runs, not one for the run picked.
 
-**The icon (new page)** is the favicon with one dot in the centre of the ring, the gap in the middle of the serpent. The
+**The icon** is the favicon with one dot in the centre of the ring, the gap in the middle of the serpent. The
 ring keeps its whole shape. There is one dot for all the runs, chosen in this order:
 
 | The runs | The dot |
@@ -1172,14 +980,9 @@ ring keeps its whole shape. There is one dot for all the runs, chosen in this or
 "Last looked at" is the moment the page was last hidden or left, kept in `localStorage` (`ygg-graph-looked`); the first
 visit has none, so nothing is "since" yet. Each state is a file of its own beside the favicon, and the page sets the
 icon's `href` to it (the page's policy loads images from its own folder only, so there is no drawing on a canvas and no
-`data:` address). A browser that shows only `favicon.ico` shows no dot, and the title still says it. The old page's
-plan of a muted dot for paused and unknown runs, and of a dot for each single run, is not what was built.
+`data:` address). A browser that shows only `favicon.ico` shows no dot, and the title still says it. The plan of a muted dot for paused and unknown runs, and of a dot for each single run, is not what was built.
 
-**The flash (new page).** Recorded in the brand repo as part of logo rule 7 (decided 2026-12-18, `ouroboric/docs/7-branding/identity/logo/README.md`, brand #211): "the dot may flash, and nothing else may move". While the page is in a background tab, it swaps the icon's `href` between the dotted file and the plain `favicon.svg` about once a second (two still drawings; the ring and the snake never move, no file is animated; the rate stays under three a second). The dot is steady while the page is in view, with Motion off in the settings, and when the system asks for reduced motion, which wins. A page that flashes the dot must give the person the Motion switch.
-
-**The title (old page).** `Running · Run <id> · Graph editor`, `Waiting for you · Run <id> · Graph editor`, "Failed",
-"Interrupted", "Paused", "Unknown", "Done", set each time the state changes; before the run's first view, `Run <id> ·
-Graph editor`; out of run mode, "Graph editor". The old page builds the title only; its icon is the plain favicon.
+**The flash.** Recorded in the brand repo as part of logo rule 7 (decided 2026-12-18, `ouroboric/docs/7-branding/identity/logo/README.md`, brand #211): "the dot may flash, and nothing else may move". While the page is in a background tab, it swaps the icon's `href` between the dotted file and the plain `favicon.svg` about once a second (two still drawings; the ring and the snake never move, no file is animated; the rate stays under three a second). The dot is steady while the page is in view, with Motion off in the settings, and when the system asks for reduced motion, which wins. A page that flashes the dot must give the person the Motion switch.
 
 **The trademark.** The favicon is the founder's trademark. The founder agreed on 2026-12-12 that this page may show it
 with a state dot. The dot is added in new files beside the favicon, and `favicon.svg` and the other logo files stay as
@@ -1199,17 +1002,13 @@ that carries a meaning alone reaches 3:1 against its ground.
 | Verdict and chip: accepted, refused | `check`, `close` |
 | Zoom out, zoom in, Fit | `minus`, `plus`, `maximize` |
 | Fold sign of a frame or a stage: open, closed | `minus`, `plus`, 16 px in a 32 px target |
-| Edge cue | `chevron-left`, `chevron-right`, `chevron-down` (turned for up) |
-| The file panel's tabs | `file-text` |
-| Run marks | `circle`, `minus`, `play`, `check`, `pause`, `close`, `alert`, `clock` (Run marks) |
-| Mode: light, dark (old page) | `sun`, `moon` |
-| New page, bar: menu, settings, mode light / dark / system | `menu`, `settings`, `sun`, `moon`, `monitor` (20 px in the 32 px tool button) |
-| New page, run list group head | `chevron-down` (turned a quarter when folded) |
-| New page, table fold toggle; hide arrows | `chevron-down`, `chevron-right`; `chevron-left`, `chevron-right` |
-| New page, fold-all (map and table) | `chevrons-up-down` (expand), `chevrons-down-up` (collapse) |
-| New page, full map: back, open the full map, go to the gate | `arrow-left`, `maximize-2`, `clock` |
-| New page, decide box and dialogs | `check` (Approve), `x` (Reject, Cancel, Close), `file-text` |
-| New page, state in the box detail | `circle`, `play`, `check`, `clock`, `pause`, `triangle-alert`, `x`, `minus` |
+| bar: menu, settings, mode light / dark / system | `menu`, `settings`, `sun`, `moon`, `monitor` (20 px in the 32 px tool button) |
+| run list group head | `chevron-down` (turned a quarter when folded) |
+| table fold toggle; hide arrows | `chevron-down`, `chevron-right`; `chevron-left`, `chevron-right` |
+| fold-all (map and table) | `chevrons-up-down` (expand), `chevrons-down-up` (collapse) |
+| full map: back, open the full map, go to the gate | `arrow-left`, `maximize-2`, `clock` |
+| decide box and dialogs | `check` (Approve), `x` (Reject, Cancel, Close), `file-text` |
+| state in the box detail | `circle`, `play`, `check`, `clock`, `pause`, `triangle-alert`, `x`, `minus` |
 
 An icon-only control has an accessible name (`aria-label`) and a tooltip with the same words, and an icon beside a
 visible label is `aria-hidden`. A character never stands in for an icon: no "✓", "×", "+", "−" or "→" in the page's
@@ -1225,63 +1024,11 @@ Things of this page are outside what the brand's tokens give. The first and the 
   thing on the page that moves, and it moves to tell that a run wrote a line, which a 150 ms move cannot say. It stays
   while the brand decides whether the scale gains a longer step (a request to the brand, not a product's own value).
   With reduced motion, and with Motion off in the bar, it never turns.
-- **The tab icon's flash (new page).** In a background tab the dot swaps between two still files once a second. The brand records it in logo rule 7 (decided 2026-12-18, brand #211), on the conditions that Motion off and reduced motion hold it steady and the rate stays under three a second (The tab).
+- **The tab icon's flash.** In a background tab the dot swaps between two still files once a second. The brand records it in logo rule 7 (decided 2026-12-18, brand #211), on the conditions that Motion off and reduced motion hold it steady and the rate stays under three a second (The tab).
 - **The Motion switch** is a new-page control; its pill track and round knob are off the brand's shapes (Shapes) and are
   not agreed.
 - **The serpent, the gate and the favicon's state dot** are marks the founder agreed on 2026-12-12; they are drawn for
   the page and never cut from the logo files (The Serpent Rule, The tab).
-
-### The map (signature component, old page)
-
-One SVG, drawn from the layout of the contract's graph. A box is 176 × 48 with an `INSET` of 12 px. It holds two
-lines: the id (Mono) and the kind or role (caption `muted`). A frame of the top level has a fold sign, a 16 px
-`plus` or `minus` icon (Components, Icons). A closed frame is 176 × 64 and says what it holds ("7 nodes: 1 loop, 4 gates").
-Controls above the map: Legend at the left, zoom −, +, Fit, the level toggle, "Go to the gate" in a run, and the
-scale in the middle, File at the right. You drag to move the map, and the wheel zooms. The map hides its scrollbars,
-so cues at its edges say what lies past them.
-
-**The edges.** A map is larger than its area more often than not, and it opens at its start, at 100%. At each edge
-past which a box of the map lies, all or in part, a cue says how many: `3 more` beside an arrow that points past the
-edge, and to a screen reader "3 more boxes to the right". The boxes counted are those the operator reads: nodes,
-gates, closed frames and stages, and the boxes inside an open frame, not the open frame around them. A press moves the
-map that way by three quarters of what is seen, at once. The cue is a control: the button's edge and hover, 32 px high
-as a value button is, since it lies over the map, `0 8px` padding, UI type, `text` on `bg`, with its `muted` edge and
-`--shadow-overlay`. Its arrow is a 16 px `chevron-left`, `chevron-right` or `chevron-down` icon, turned for up. It stands in the middle of its edge, 8 px in; with the
-legend open, the left cue stands at the legend's right. It lies over the map, and what it lies over is not seen: its
-number counts too the boxes under it, and a box the page brings into view (a pick, the keyboard's focus, the run's
-place) stops clear of it, unless the box is too large for the room the cue leaves. A cue with nothing past its edge
-is hidden, so a map that is fitted, or that fits, has none. A cue that had the focus and is hidden by its own press
-gives the focus to the cue of the other side.
-
-**The run's place.** In a run, the operator who comes back looks for where the run is: the gate it waits at, or the
-node it runs. When the run's map is drawn, it moves to put that box, or the closed stage or frame that holds it, in the
-middle of what is seen, as far as the map goes (agreed with the founder on 2026-12-12): found at a look, with its
-neighbours around it and clear of the cues. It keeps its scale, Fit stays as the operator set it, and nothing opens (The
-Overview First Rule). When the run moves on to another place, the map follows it only if the place it left was in
-view: a map the operator moved elsewhere stays where they put it. In the map's row, "Go to the gate" (while the run
-waits at one) or "Go to the node" (while it has any other place) goes back: it opens the fold that holds the place,
-picks the node, gives its box the focus and puts it in the middle of what is seen. A run that is done has no place, and no button.
-
-**Run marks.** In run mode, each box gets a 16 px brand icon and the words of its state, time and note in caption.
-Icon, word and colour each tell the state:
-
-| State | Icon | Colour |
-| --- | --- | --- |
-| to do | `circle` | `muted` |
-| skipped | `minus` | `muted` |
-| running | `play` | `text` |
-| done | `check` | `text` |
-| paused | `pause` | `text` |
-| failed | `close` | `crit` |
-| interrupted | `alert` | `crit` |
-| waiting at a gate | `clock`, in `on-accent` on an `accent` badge (2 px corners) | words in `accent-text` |
-
-A loop's mark is the serpent ring in place of the icon, filled in the colour of its state (`accent` itself while it
-waits, with no badge), and closed when the loop is done (The Serpent Rule). On a loop the ring does not tell to do,
-running, paused and skipped apart: its colour and its words do, and the words are never cut.
-
-**Focus and picked.** Focus is the page's 2 px `text` outline, 2 px off the box's shape. Picked is a 4 px `text`
-edge. Both can show on one box.
 
 ## Do's and Don'ts
 
@@ -1302,14 +1049,13 @@ edge. Both can show on one box.
 - **Do** keep spacing on the brand's scale (8, 12, 16, 24, 32, 48, 64 px), and every control 32 px high at the least,
   value buttons and cues too.
 - **Do** keep a live region in the DOM when it is empty: no height, no rule, never `display: none`.
-- **Do** say at each edge of the old map what lies past it, since the map shows no scrollbar.
-- **Do** (new page) tell a run's state with the serpent ring and its words, group the list by what needs the person,
+- **Do** tell a run's state with the serpent ring and its words, group the list by what needs the person,
   and sort runs by id so a run that writes does not jump.
-- **Do** (new page) keep the way back to a hidden half or a folded map where the hide arrow was, so a person finds it
+- **Do** keep the way back to a hidden half or a folded map where the hide arrow was, so a person finds it
   under the pointer.
-- **Do** (new page) keep one fold-all button, and Fit as a toggle that turns off when the person zooms or moves.
+- **Do** keep one fold-all button, and Fit as a toggle that turns off when the person zooms or moves.
 - **Do** make every control work from the keyboard, and show its focus with the 2 px `text` outline (`on-accent` on
-  the waiting band).
+  an orange fill).
 
 <!-- markdownlint-disable-next-line MD026 -->
 ### Don't:
@@ -1330,8 +1076,8 @@ edge. Both can show on one box.
 - **Don't** use a spacing, corner, duration or icon size that is not on the brand's scale.
 - **Don't** use Cinzel, Literata or the runes on this page.
 - **Don't** draw over the favicon's serpent or animate the favicon: a run's state is a still dot in the ring's
-  centre (The tab). The one exception is the new page's background-tab flash of the dot, recorded in logo rule 7 (brand #211); nothing else
+  centre (The tab). The one exception is the page's background-tab flash of the dot, recorded in logo rule 7 (brand #211); nothing else
   about the icon moves.
-- **Don't** animate anything but the serpent (The Serpent Rule; the new page's switch knob and group chevrons move at
+- **Don't** animate anything but the serpent (The Serpent Rule; the page's switch knob and group chevrons move at
   the brand's 150 ms and stop with Motion off), and never turn it on a timer: it turns only when the
   run writes a new line. `prefers-reduced-motion` turns all motion off, and so does Motion in the bar.
