@@ -105,6 +105,27 @@ func TestDesignSaysTheCostAndTheAnswerRoutes(t *testing.T) {
 	}
 }
 
+// The server takes a reject reason of one line (the CLI's rule), so the dialog's field is one line: a text input that
+// Enter confirms, never a textarea that lets a person type the line break the server refuses.
+func TestRejectReasonFieldIsOneLine(t *testing.T) {
+	src := runPageFile(t, "detail.js")
+	if strings.Contains(src, "'textarea'") {
+		t.Error("detail.js makes a textarea: the reject reason is one line")
+	}
+	for _, want := range []string{"make('input', 'reason')", "reasonBox.type = 'text'", "'Enter'"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("detail.js lacks %q", want)
+		}
+	}
+	b, err := os.ReadFile("../../DESIGN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "a multi-line field (placeholder") {
+		t.Error("DESIGN.md still describes the reject reason as a multi-line field")
+	}
+}
+
 // detail.js draws the panel's words.
 func TestRunPageDetailHasItsParts(t *testing.T) {
 	src := runPageFile(t, "detail.js") + runPageFile(t, "run.js")

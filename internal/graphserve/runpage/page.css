@@ -319,7 +319,6 @@ dialog.modal::backdrop { background: var(--color-surface); }
   border: 1px solid var(--color-muted);
   border-radius: var(--radius-md);
   font: var(--weight-mono) var(--text-small)/var(--leading-body) var(--font-mono);
-  resize: vertical;
 }
 .file { max-height: 60vh; overflow: auto; padding: var(--space-2); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); font: var(--weight-mono) 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .modal-actions { display: flex; justify-content: flex-end; gap: var(--space-1); margin-top: var(--space-3); }

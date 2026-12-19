@@ -867,9 +867,10 @@ Shown only while the run waits at a gate, under the top, and nowhere else. It is
 three controls, each 32 px high: **Approve** (`check`, `accent` fill with `on-accent` words), **Reject** (`close`, the
 colours turned over: `bg` on a `text` fill, never orange) and a tool button "Read the gate's file" (`file-text`).
 
-**Reject** opens a modal dialog (Components, Dialogs): the title "Reject `<node>`", a help line "A reason is required.", a
-multi-line field (placeholder "What should change?", Mono, `bg`, a 1 px `muted` edge, 4 px corners, it grows downward
-only), and the buttons Cancel and "Reject with this reason", which stays hidden until the reason has a letter in it.
+**Reject** opens a modal dialog (Components, Dialogs): the title "Reject `<node>`", a help line "A reason is required, in
+one line.", a one-line field (placeholder "What should change?", Mono, `bg`, a 1 px `muted` edge, 4 px corners; Enter
+confirms), and the buttons Cancel and "Reject with this reason", which stays hidden until the reason has a letter in it.
+The reason is one line because the server, like `ygg reject --reason`, refuses a line break.
 **Read the gate's file** opens a wide dialog (880 px at most) with the file's text, as it is, in Mono on `surface`, or the
 words that say why there is none.
 

@@ -115,12 +115,13 @@
     rejectDialog.setAttribute('aria-labelledby', 'reject-title');
     rejectTitle = make('h2', 'modal-title');
     rejectTitle.id = 'reject-title';
-    reasonBox = make('textarea', 'reason');
+    reasonBox = make('input', 'reason');
+    reasonBox.type = 'text';
     reasonBox.id = 'reject-reason';
-    reasonBox.rows = 5;
+    reasonBox.autocomplete = 'off';
     reasonBox.placeholder = 'What should change?';
     reasonBox.setAttribute('aria-label', 'Reason');
-    var help = make('p', 'help', 'A reason is required.');
+    var help = make('p', 'help', 'A reason is required, in one line.');
     var cancel = command('', 'x', 'Cancel', function () { rejectDialog.close(); });
     rejectConfirm = command('invert', 'x', 'Reject with this reason', function () {
       if (!YggRun.canReject(reasonBox.value)) return;
@@ -131,6 +132,7 @@
     rejectConfirm.id = 'reject-confirm';
     rejectConfirm.hidden = true;
     reasonBox.addEventListener('input', function () { rejectConfirm.hidden = !YggRun.canReject(reasonBox.value); });
+    reasonBox.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); rejectConfirm.click(); } }); // one line: Enter confirms
     var row = make('div', 'modal-actions');
     row.append(cancel, rejectConfirm);
     rejectDialog.append(rejectTitle, help, reasonBox, row);
