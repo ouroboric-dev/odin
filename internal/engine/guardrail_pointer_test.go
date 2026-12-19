@@ -44,6 +44,10 @@ func TestAGuardedPointerStopsTheMoveAtGuardrailChange(t *testing.T) {
 			if b, err := os.ReadFile(filepath.Join(r.Dir, "gates", "move-1.md")); err != nil || !strings.Contains(string(b), "repos/app") || !strings.Contains(string(b), "the release of the app") {
 				t.Errorf("gate file = %q, %v; want the path and its why", b, err)
 			}
+			if b, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "move-1.md")); strings.Contains(string(b), "generated files") ||
+				!strings.Contains(string(b), "Approving lets this move go through") {
+				t.Errorf("gate file = %q; want what approving does, in words about the move", b)
+			}
 			if err := Approve(bg, r, "move", Note(r, "move", "the release is meant")); err != nil {
 				t.Fatal(err)
 			}

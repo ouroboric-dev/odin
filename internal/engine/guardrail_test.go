@@ -35,6 +35,12 @@ func TestAGuardedPathStopsTheMergeAtGuardrailChangeInEveryMode(t *testing.T) {
 			if err != nil || !strings.Contains(string(b), "out.txt") || !strings.Contains(string(b), "the file the tests guard") {
 				t.Errorf("gate file = %q, %v; want the path and its why", b, err)
 			}
+			if strings.Contains(string(b), "generated files") {
+				t.Errorf("gate file = %q; it speaks of generated files, which is the shrink guard's text", b)
+			}
+			if !strings.Contains(string(b), "Approving lets this land go through") || !strings.Contains(string(b), "for this one only") {
+				t.Errorf("gate file = %q; want what approving does, and that it is for this land only", b)
+			}
 			if strings.Contains(ledgerText(t, r), `"ygg.node.id":"merge","event":"node_finished"`) {
 				t.Error("the ledger says the merge node finished")
 			}
