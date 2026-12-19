@@ -36,7 +36,7 @@ var drawings = []drawing{
 // The places in the repository this tool reads and writes, from its root.
 const (
 	artDir    = "docs/serpent"
-	pageJS    = "internal/graphserve/page/page.js"
+	pageJS    = "internal/graphserve/serpentart/serpent.js"
 	tokensCSS = "internal/graphserve/serpentart/tokens.css"
 	preview   = "docs/serpent/preview.html"
 )
