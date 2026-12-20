@@ -1,0 +1,129 @@
+package runclean
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
+)
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := git.Run(context.Background(), dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The real probe: the run's lock, the leaves it landed in run.json with their git dirs, prs.txt and origin/main.
+func TestRealProbe(t *testing.T) {
+	t.Parallel()
+	project := treetest.Project(t, "repos/app", "repos/web")
+	gitIn(t, project, "submodule", "update", "--init", "-q", "--", "repos/app", "repos/web")
+	app := filepath.Join(project, "repos", "app")
+	onMain := gitIn(t, app, "rev-parse", "HEAD")
+	write(t, filepath.Join(app, "main.go"), "package main\n")
+	gitIn(t, app, "add", "main.go")
+	gitIn(t, app, "commit", "-q", "-m", "the run's change")
+	landed := gitIn(t, app, "rev-parse", "HEAD")
+	web := gitIn(t, filepath.Join(project, "repos", "web"), "rev-parse", "HEAD")
+
+	dir := run.Dir(project, idA)
+	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"done","leaves":{`+
+		`"repos/app":{"branch":"ygg/`+idA+`","base":"`+onMain+`","landed":"`+landed+`"},`+
+		`"repos/web":{"branch":"ygg/`+idA+`","base":"`+web+`","landed":"`+web+`"}}}`)
+	p := NewProbe()
+
+	if running, known := p.Running(dir); running || !known {
+		t.Errorf("Running of a run no process holds: %v %v", running, known)
+	}
+	release, err := lock.Take(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running, _ := p.Running(dir); !running {
+		t.Error("Running of a held lock: false")
+	}
+	release()
+
+	ls, err := p.Landed(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantGit := filepath.Join(project, ".git", "modules", "repos", "app")
+	if len(ls) != 1 || ls[0].Leaf != "repos/app" || ls[0].Commit != landed || ls[0].GitDir != wantGit || ls[0].Dir != app {
+		t.Fatalf("Landed = %+v; want repos/app at %s, git dir %s (a leaf whose landed is its base landed nothing)", ls, landed, wantGit)
+	}
+	l := ls[0]
+	work := filepath.Dir(project)
+	if held, err := p.Held(work, l); err != nil || held {
+		t.Errorf("Held with no prs.txt, not on origin/main: %v %v", held, err)
+	}
+	prs := filepath.Join(work, "prs.txt")
+	write(t, prs, "repos/web example-studio https://example.com/pr/1 backlog/B-001-x "+onMain+"\n")
+	if held, err := p.Held(work, l); err != nil || held {
+		t.Errorf("Held with a prs.txt naming another commit: %v %v", held, err)
+	}
+	write(t, prs, "\nrepos/app example-studio https://example.com/pr/2 backlog/B-001-x "+landed+"\n")
+	if held, err := p.Held(work, l); err != nil || !held {
+		t.Errorf("Held with a prs.txt naming it: %v %v", held, err)
+	}
+	if held, err := p.Held("", l); err != nil || held {
+		t.Errorf("Held with no work folder reads prs.txt: %v %v", held, err)
+	}
+	if busy, known := p.Busy(project); busy || !known {
+		t.Errorf("Busy of a project no ygg advances: %v %v", busy, known)
+	}
+	releaseRuns, err := lock.Take(run.RunsLock(project))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if busy, _ := p.Busy(project); !busy {
+		t.Error("Busy with the runs lock held: false")
+	}
+	releaseRuns()
+	if err := os.Remove(prs); err != nil {
+		t.Fatal(err)
+	}
+	// On origin/main, as after a fast-forward merge.
+	if held, err := p.Held(work, Landed{Leaf: l.Leaf, Commit: onMain, GitDir: l.GitDir, Dir: l.Dir}); err != nil || !held {
+		t.Errorf("Held of a commit on origin/main: %v %v", held, err)
+	}
+	// A commit the leaf does not have, and a leaf whose git dir is not known, cannot be told.
+	if _, err := p.Held(work, Landed{Leaf: l.Leaf, Commit: "2222222222222222222222222222222222222222", GitDir: l.GitDir, Dir: l.Dir}); err == nil {
+		t.Error("Held of an unknown commit: no error")
+	}
+	if _, err := p.Held(work, Landed{Leaf: l.Leaf, Commit: landed}); err == nil {
+		t.Error("Held with no git dir: no error")
+	}
+	if _, err := p.Held(work, Landed{Leaf: l.Leaf, Commit: "--output=x", GitDir: l.GitDir, Dir: l.Dir}); err == nil {
+		t.Error("Held of a commit that is not a hex id: no error")
+	}
+}
+
+// When the lock cannot be read, run.json decides: running is running, anything else is not.
+func TestRunningWhenTheLockCannotBeRead(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), ".factory", "runs", idA)
+	p := probe{locked: func(string) (bool, bool) { return false, false }}
+	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"running"}`)
+	if running, known := p.Running(dir); !running || known {
+		t.Errorf("unknown lock, running: %v %v", running, known)
+	}
+	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"done"}`)
+	if running, known := p.Running(dir); running || known {
+		t.Errorf("unknown lock, done: %v %v", running, known)
+	}
+	if err := os.Remove(filepath.Join(dir, "run.json")); err != nil {
+		t.Fatal(err)
+	}
+	if running, _ := p.Running(dir); !running {
+		t.Error("unknown lock, no run.json: not running; want it taken as running")
+	}
+}
