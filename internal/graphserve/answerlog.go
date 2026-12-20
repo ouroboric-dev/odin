@@ -38,7 +38,7 @@ func AnswerLog(project, id, gate, verb string) (*os.File, error) {
 	at := project
 	for _, part := range []string{".factory", "runs", id} {
 		at = filepath.Join(at, part)
-		info, err := os.Lstat(at)
+		info, err := os.Lstat(at) //nolint:gosec // at is the project joined with .factory, runs and an id that run.ValidID accepted
 		if err != nil {
 			return nil, err
 		}
@@ -46,7 +46,7 @@ func AnswerLog(project, id, gate, verb string) (*os.File, error) {
 			return nil, fmt.Errorf("%s is not a folder: the answer log is made in a run's own folder only", part)
 		}
 	}
-	root, err := os.OpenRoot(dir)
+	root, err := os.OpenRoot(dir) //nolint:gosec // dir is the run folder of an id that run.ValidID accepted, and each part of it was checked to be a folder, not a link, above
 	if err != nil {
 		return nil, err
 	}
@@ -68,12 +68,12 @@ func AnswerLog(project, id, gate, verb string) (*os.File, error) {
 		return nil, err
 	}
 	if _, err := fmt.Fprintf(f, "--- %s %s\n", verb, time.Now().UTC().Format(time.RFC3339)); err != nil {
-		f.Close()
+		_ = f.Close() // the first error is the one to report
 		return nil, err
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
-		f.Close()
+		_ = f.Close() // the first error is the one to report
 		return nil, err
 	}
 	go func() {
