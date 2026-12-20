@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,5 +29,22 @@ func TestConfigDir(t *testing.T) {
 		if _, err := ConfigDir(env(nil), h); err == nil || !strings.Contains(err.Error(), "HOME") {
 			t.Errorf("%s HOME: want an error naming HOME, got %v", name, err)
 		}
+	}
+}
+
+// The config folder holds the dashboard's key and the run index: writeAtomic makes it for its owner alone, as the
+// index does (0700).
+func TestWriteAtomicMakesThePrivateFolder(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "made", "ygg")
+	if err := writeAtomic(dir, "key", []byte("k\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o700 {
+		t.Errorf("the config folder's mode is %v, want 0700", st.Mode().Perm())
 	}
 }
