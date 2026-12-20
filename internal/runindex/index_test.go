@@ -495,3 +495,43 @@ func TestReindexLooksUpEachProjectOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestDisposableFolds(t *testing.T) {
+	t.Parallel()
+	i := Open(t.TempDir())
+	start := line("start", id1, "es")
+	start.Disposable = true
+	end := start // the end line copies the last line of the run's folder
+	end.Event = "end"
+	plain := line("start", id2, "es")
+	other := line("start", id1, "es") // the same id in another folder, not disposable
+	other.Dir = "/w/q/.factory/runs/" + id1
+	for _, l := range []Line{start, plain, other, end} {
+		if err := i.Append(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs, err := i.Runs("es")
+	if err != nil || len(refs) != 3 {
+		t.Fatalf("runs: %v, %v; want 3", refs, err)
+	}
+	for _, r := range refs {
+		want := r.Dir == start.Dir
+		if r.Disposable != want {
+			t.Errorf("%s: disposable %v, want %v", r.Dir, r.Disposable, want)
+		}
+	}
+	if b, _ := json.Marshal(plain); strings.Contains(string(b), "disposable") {
+		t.Errorf("a line without the marker holds the field: %s", b)
+	}
+	// Reindex never writes it.
+	root, cfg := t.TempDir(), t.TempDir()
+	writeRun(t, filepath.Join(root, "p"), id3, `{"schema":"ygg.run/v3","id":"`+id3+`","status":"done","graph":"software"}`)
+	j := Open(cfg)
+	if added, err := j.Reindex("es", root); err != nil || added != 1 {
+		t.Fatalf("reindex: %d, %v", added, err)
+	}
+	if l, ok := j.Last(filepath.Join(root, "p", ".factory", "runs", id3)); !ok || l.Disposable {
+		t.Errorf("reindexed line %+v, want it not disposable", l)
+	}
+}

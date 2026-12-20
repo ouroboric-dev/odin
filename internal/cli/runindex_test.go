@@ -328,3 +328,32 @@ func TestIndexEndChecksTheConfigsWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// serial: sets XDG_CONFIG_HOME.
+func TestRunDisposableClone(t *testing.T) {
+	for _, flag := range []bool{true, false} {
+		cfg := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfg)
+		dir, config := project(t, "script.yaml", "mode: unattended\ngates: { design: auto }\n")
+		args := []string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended"}
+		if flag {
+			args = append(args, "--disposable-clone")
+		}
+		if code, out, errOut := ygg(t, args...); code != ExitDone {
+			t.Fatalf("flag %v: exit %d:\n%s%s", flag, code, out, errOut)
+		}
+		ls := indexLines(t, cfg, runID(t, dir))
+		if indexEvents(ls) != "start,end" {
+			t.Fatalf("flag %v: lines %+v", flag, ls)
+		}
+		for _, l := range ls {
+			if l.Disposable != flag {
+				t.Errorf("flag %v: %s line has disposable %v", flag, l.Event, l.Disposable)
+			}
+		}
+		raw, _ := os.ReadFile(filepath.Join(cfg, "ygg", "index.jsonl"))
+		if has := strings.Contains(string(raw), `"disposable":true`); has != flag {
+			t.Errorf("flag %v: file holds the marker: %v", flag, has)
+		}
+	}
+}
