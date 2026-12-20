@@ -50,10 +50,15 @@ type Server struct {
 	runs    *runview.Reader // what the run routes read of each run, kept for the next request
 	key     string
 
-	start     Starter
-	output    OutputSink
-	mu        sync.Mutex
-	answering map[string]bool // runs with an answer's process started and not ended
+	start   Starter
+	output  OutputSink
+	answers *answers // the runs being answered, shared with every server of a dashboard (dashboard.go)
+}
+
+// answers are the runs with an answer's process started and not ended, by run id.
+type answers struct {
+	mu      sync.Mutex
+	running map[string]bool
 }
 
 // NewServer makes a server with a key of its own: 16 random bytes in hex.
@@ -66,7 +71,7 @@ func NewServer(o Options) (*Server, error) {
 		return nil, err
 	}
 	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
-		key: hex.EncodeToString(b), start: o.Start, output: o.Output, answering: map[string]bool{}}
+		key: hex.EncodeToString(b), start: o.Start, output: o.Output, answers: &answers{running: map[string]bool{}}}
 	if srv.start == nil {
 		srv.start = startYgg
 	}
@@ -92,29 +97,12 @@ func kindOf(name string) string {
 
 // Handler answers requests for the graph editor, on the port the server listens on.
 func (s *Server) Handler(port int) http.Handler {
-	hosts := []string{fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("localhost:%d", port)}
 	assets := Assets()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cache-Control", "no-store")
-		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		// A web page elsewhere can point a name of its own at this address: only this server's names are answered.
-		if r.Host != hosts[0] && r.Host != hosts[1] {
-			http.Error(w, "not a name of this server", http.StatusForbidden)
-			return
-		}
-		parts := strings.SplitN(r.URL.Path, "/", 4) // "", g, a key, the rest
-		if len(parts) != 4 || parts[1] != "g" || !same(parts[2], s.key) {
-			http.NotFound(w, r)
-			return
-		}
-		rest := parts[3]
+	return guard(port, s.key, func(w http.ResponseWriter, r *http.Request, rest string) {
 		switch {
 		case rest == "":
 			if allow(w, r, http.MethodGet) {
-				s.servePage(w, r.Host)
+				s.servePage(w, r.Host, keyPath(s.key))
 			}
 		case strings.HasPrefix(rest, "a/"):
 			if allow(w, r, http.MethodGet) {
@@ -151,6 +139,33 @@ func (s *Server) Handler(port int) http.Handler {
 		default:
 			http.NotFound(w, r)
 		}
+	})
+}
+
+// keyPath is the path every route of a server of key starts with.
+func keyPath(key string) string { return "/g/" + key + "/" }
+
+// guard sets the headers of every answer, refuses a Host that is not a name of this server on port (403) and a path
+// that does not start with /g/<key>/ (404, as any unknown path), and gives route the rest of the path.
+func guard(port int, key string, route func(w http.ResponseWriter, r *http.Request, rest string)) http.Handler {
+	hosts := []string{fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("localhost:%d", port)}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		// A web page elsewhere can point a name of its own at this address: only this server's names are answered.
+		if r.Host != hosts[0] && r.Host != hosts[1] {
+			http.Error(w, "not a name of this server", http.StatusForbidden)
+			return
+		}
+		parts := strings.SplitN(r.URL.Path, "/", 4) // "", g, a key, the rest
+		if len(parts) != 4 || parts[1] != "g" || !same(parts[2], key) {
+			http.NotFound(w, r)
+			return
+		}
+		route(w, r, parts[3])
 	})
 }
 
@@ -193,17 +208,19 @@ func answerValid(w http.ResponseWriter, c schema.Contract, v any) {
 }
 
 // The page is served with a policy that lets it run its own script and read its own files and routes, and nothing else.
-func (s *Server) servePage(w http.ResponseWriter, host string) {
+// base is the path the page is served at, which its files (a/) and routes (api/) are under: /g/<key>/ for the graph
+// editor, /g/<key>/<workspace>/runs/ for a workspace of the dashboard.
+func (s *Server) servePage(w http.ResponseWriter, host, base string) {
 	page, err := fs.ReadFile(pageFS, "runpage/page.html")
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	at := "http://" + host + "/g/" + s.key + "/a/"
+	at := "http://" + host + base + "a/"
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src "+at+"; style-src "+at+"; font-src "+at+"; img-src "+at+
-		"; connect-src http://"+host+"/g/"+s.key+"/api/; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		"; connect-src http://"+host+base+"api/; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	w.Write(page)
@@ -351,16 +368,22 @@ func (s *Server) previewRealm(name string) (*realm.Realm, int, error) {
 // Serve listens on 127.0.0.1, on port or on a free one for 0, tells ready the address of the page, which holds its key,
 // and serves until ctx ends.
 func (s *Server) Serve(ctx context.Context, port int, ready func(address string)) error {
+	return serve(ctx, port, s.key, s.Handler, ready)
+}
+
+// serve listens on 127.0.0.1, on port or on a free one for 0, serves the handler made for the port it took, tells ready
+// the address /g/<key>/ and serves until ctx ends.
+func serve(ctx context.Context, port int, key string, handler func(port int) http.Handler, ready func(address string)) error {
 	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return err
 	}
 	port = l.Addr().(*net.TCPAddr).Port
-	srv := &http.Server{Handler: s.Handler(port), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
+	srv := &http.Server{Handler: handler(port), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: time.Minute, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(l) }()
-	ready(fmt.Sprintf("http://127.0.0.1:%d/g/%s/", port, s.key))
+	ready(fmt.Sprintf("http://127.0.0.1:%d%s", port, keyPath(key)))
 	select {
 	case err := <-failed:
 		return err
