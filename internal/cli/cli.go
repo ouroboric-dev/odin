@@ -34,7 +34,7 @@ const (
 )
 
 const usage = `usage:
-  ygg run     --graph <library/graph|name|dir> [--set <name>=<value>]... [--library <name>=<dir>]... [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>]
+  ygg run     --graph <library/graph|name|dir> [--set <name>=<value>]... [--library <name>=<dir>]... [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
@@ -103,9 +103,10 @@ type flags struct {
 	well, wrong                                                                                     string          // score: --well, --wrong
 	set                                                                                             map[string]bool // the flags given
 
-	sets      []string          // run: every --set given, as written
-	libraries map[string]string // run: every --library given, by name
-	workspace string            // run: --workspace, the run dashboard's workspace of the run
+	sets       []string          // run: every --set given, as written
+	libraries  map[string]string // run: every --library given, by name
+	workspace  string            // run: --workspace, the run dashboard's workspace of the run
+	disposable bool              // run: --disposable-clone, the run's project is a clone made for the run
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -164,6 +165,7 @@ func (c *command) run(args []string) int {
 		fs.StringVar(&f.brief, "brief", "", "the brief")
 		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
 		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg workspace list; default the config's workspace:")
+		fs.BoolVar(&f.disposable, "disposable-clone", false, "mark the run's project as a clone made for this run, which the dashboard's delete may remove with the run")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
 			return nil
@@ -213,7 +215,7 @@ func (c *command) run(args []string) int {
 		return c.refuse(err)
 	}
 	defer r.Close()
-	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves)
+	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves, f.disposable)
 	fmt.Fprintf(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
 	for _, n := range r.Notes {
 		fmt.Fprintln(c.out, n)

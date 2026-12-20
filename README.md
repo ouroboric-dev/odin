@@ -16,7 +16,7 @@ go vet ./...
 ## Usage
 
 ```text
-ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>]
+ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
 ygg resume  <run-id> [--project <dir>] [--mode <mode>]
 ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
 ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
@@ -214,7 +214,9 @@ stop at an approval point; the command that takes it on from there adds the end 
 folder, its workspace, its graph, the first line of its brief, the project's `owner`, the base names of the project's
 and its parent umbrella's git `origin` (each empty when it cannot be read) and the one leaf the run changed. The
 workspace of a run is `--workspace <name>`, else the config's `workspace:`, else none; a name that is not in
-`ygg workspace list`, or `unassigned`, is refused (exit 2) before the run starts. A line that cannot be written, or whose lock another process holds for more than 2 seconds,
+`ygg workspace list`, or `unassigned`, is refused (exit 2) before the run starts. `--disposable-clone` says the run's
+project is a clone made for the run (a script that makes one passes it): the lines of the run carry `"disposable": true`, and
+`workspace reindex` never writes it. A line that cannot be written, or whose lock another process holds for more than 2 seconds,
 is a warning on standard error and changes no exit code. `ygg workspace reindex <name> [--root <dir>]` scans the folder (default the
 workspace's) to a depth of 4 for `.factory/runs/<id>/run.json` and adds a start line, in that workspace, for each run
 the index does not hold; it deletes and marks nothing, and prints how many it added.

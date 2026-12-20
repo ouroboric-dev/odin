@@ -52,13 +52,13 @@ func index() (*runindex.Index, error) {
 }
 
 // indexStart appends the start line of a run that run.Start began: dir is its folder, graph its graph and brief the
-// file --brief named. A write that fails is a warning, and changes nothing else.
-func (c *command) indexStart(ws, dir, graph, brief string, leaves map[string]run.LeafRecord) {
+// file --brief named, disposable whether --disposable-clone was given. A write that fails is a warning, and changes nothing else.
+func (c *command) indexStart(ws, dir, graph, brief string, leaves map[string]run.LeafRecord, disposable bool) {
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
 	l := runindex.Line{Event: runindex.EventStart, Run: filepath.Base(dir), Workspace: ws, Dir: dir, Time: time.Now().UTC(),
-		Graph: graph, Leaf: runindex.OneLeaf(leaves)}
+		Graph: graph, Leaf: runindex.OneLeaf(leaves), Disposable: disposable}
 	if brief != "" {
 		l.Brief = runindex.BriefLine(brief)
 	}
@@ -79,7 +79,7 @@ func (c *command) indexFailedStart(ws string, f *flags, id string) {
 	if s, err := run.LoadStateToRead(dir); err == nil {
 		graph, leaves = s.Graph, s.Leaves
 	}
-	c.indexStart(ws, dir, graph, f.brief, leaves)
+	c.indexStart(ws, dir, graph, f.brief, leaves, f.disposable)
 }
 
 // indexEnd appends the end line of a run that is done, failed or paused (never one that stops at a gate). It carries
