@@ -1,21 +1,35 @@
-# An example factory.yaml for a workspace of the run dashboard. `ygg workspace add NAME DIR` writes it as DIR/factory.yaml
-# with the workspace's name below. Every value is a placeholder: set the roles, the caps, the sandbox engine and the
-# folders for your machine before the first run. It holds no credential.
+# An example factory.yaml for a workspace of the run dashboard. `ygg workspace add NAME DIR` writes it as
+# DIR/factory.yaml with the workspace's name below. Every value is a placeholder: set the roles, the caps, the
+# sandbox engine and the folders for your machine before the first run. It holds no credential.
 workspace: NAME
 mode: unattended
 privacy: strict
 roles:
-  planner: { agent: claude-code, model: sonnet }
-  implementer: { agent: claude-code, model: sonnet }
-  reviewer: { agent: claude-code, model: sonnet }
+  planner:
+    agent: claude-code
+    model: sonnet
+  implementer:
+    agent: claude-code
+    model: sonnet
+  reviewer:
+    agent: claude-code
+    model: sonnet
 budget:
-  per_run: { tokens: 1000000, turns: 500, usd: 5 }
-  per_day: { tokens: 4000000, turns: 2000, usd: 20 }
+  per_run:
+    tokens: 1000000
+    turns: 500
+    usd: 5
+  per_day:
+    tokens: 4000000
+    turns: 2000
+    usd: 20
 sandbox:
   engine: unix:///run/user/1000/podman/podman.sock
   mounts:
-    - { host: /home/example/ygg, engine: /home/example/ygg }
+    - host: /home/example/ygg
+      engine: /home/example/ygg
 realms:
   dir: /home/example/yggdrasil/realms
 libraries:
-  voluspa: { dir: /home/example/yggdrasil/libraries/voluspa }
+  voluspa:
+    dir: /home/example/yggdrasil/libraries/voluspa
