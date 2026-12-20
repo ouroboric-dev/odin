@@ -16,7 +16,7 @@ go vet ./...
 ## Usage
 
 ```text
-ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>]
+ygg run     --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
 ygg resume  <run-id> [--project <dir>] [--mode <mode>]
 ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
 ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
@@ -33,6 +33,8 @@ ygg starter [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
 ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
 ygg report  <run-id> [--commit] [--project <dir>]
 ygg board   [--project <dir>] | --all [--projects <file>]
+ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
+ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
 ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]
 ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
 ygg doctor  [--project <dir>] [--config <factory.yaml>] [--root <dir>]
@@ -195,6 +197,39 @@ and Done, in the plan's order, each with its leaf and, for a blocked task or one
 in the operator's local list, `$XDG_CONFIG_HOME/ouroboric/projects.yaml` (or `~/.config/ouroboric/projects.yaml`, or the file
 `--projects` names): `projects:` and a list of absolute paths. A path that is not a project umbrella, or one project whose board cannot be read, refuses the whole list.
 `--projects` without `--all` is refused.
+
+`ygg workspace` keeps the operator's list of workspaces of the run dashboard, `$XDG_CONFIG_HOME/ygg/workspaces.yaml` (or
+`~/.config/ygg/workspaces.yaml`): `workspaces:` and a list of `name` and absolute `dir`. `add <name> <dir>` makes the folder,
+adds the entry and writes `<dir>/factory.yaml` from an example with `workspace: <name>` (placeholder roles and caps, no
+credential); when the folder already holds a `factory.yaml` it is left as it is, and the command prints the line `workspace: <name>`
+to add to it. A name is lower case letters, digits and `-`, starting with a letter, 32 characters at most, never `a` or `api`,
+and never `unassigned`, the dashboard's name for the runs of no workspace.
+`list` prints `NAME<TAB>DIR`; `remove` drops the entry and the workspace's lines of the run index, and deletes no folder.
+A refusal exits 2 and writes nothing. When `remove` has dropped the entry but cannot rewrite the index, it warns on
+standard error and exits 0: the lines stay, and no page shows them while the list holds no workspace of that name.
+
+`ygg run` adds the run to the run index, `index.jsonl` in the same folder: one JSON line when the run starts (also when it
+fails after it started, never when it is refused) and one when it ends done, failed or paused by the quota (never at a
+stop at an approval point; the command that takes it on from there adds the end line). Each line names the run, its
+folder, its workspace, its graph, the first line of its brief, the project's `owner`, the base names of the project's
+and its parent umbrella's git `origin` (each empty when it cannot be read) and the one leaf the run changed. The
+workspace of a run is `--workspace <name>`, else the config's `workspace:`, else none; a name that is not in
+`ygg workspace list`, or `unassigned`, is refused (exit 2) before the run starts. `--disposable-clone` says the run's
+project is a clone made for the run (a script that makes one passes it): the lines of the run carry `"disposable": true`, and
+`workspace reindex` never writes it. A line that cannot be written, or whose lock another process holds for more than 2 seconds,
+is a warning on standard error and changes no exit code. `ygg workspace reindex <name> [--root <dir>]` scans the folder (default the
+workspace's) to a depth of 4 for `.factory/runs/<id>/run.json` and adds a start line, in that workspace, for each run
+the index does not hold; it deletes and marks nothing, and prints how many it added.
+
+`ygg dashboard` serves the run dashboard on 127.0.0.1, port 8787 by default (`--port 0` takes a free one), until it is
+interrupted, and prints its address once it serves: `http://127.0.0.1:<port>/g/<key>/`. The key is
+`dashboard.key` in the same folder, 32 hex characters made when the file is missing, so the address is the same after
+a restart; give it to nobody. The landing page lists the workspaces, each with its running and total runs, and leads to
+`<workspace>/runs/`, the run page of `ygg graph` over the runs the index holds for that workspace, with Approve and
+Reject; `unassigned/runs/` lists the runs of no workspace. The pages read the list and the index again for each
+request. A port that is in use exits 1 with the reason. `ygg dashboard url` prints the address without serving, and
+`ygg dashboard rotate-key` writes a new key and prints the new address; a dashboard that is running keeps the old key
+until it restarts.
 
 `ygg bridge` is the factory's side of the Harbor bridge (`bench/harbor`). The Harbor adapter starts it and sends the brief
 on standard input as one JSON line. It makes a scratch project (and names its folder on standard error), runs the graph on the brief, reports the cost

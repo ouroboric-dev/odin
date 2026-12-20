@@ -8,12 +8,22 @@ import (
 	"slices"
 )
 
-//go:embed runpage
+//go:embed runpage dashboardpage
 var pageFS embed.FS
 
 // Assets are the page's files, by the name the a/ route serves them under (page.html is not one of them).
 func Assets() fs.FS {
 	sub, err := fs.Sub(pageFS, "runpage")
+	if err != nil {
+		panic(err) // the folder is embedded above
+	}
+	return hide(sub, "page.html")
+}
+
+// DashboardAssets are the files of the dashboard's landing page, by the name its a/ route serves them under (its
+// page.html is not one of them).
+func DashboardAssets() fs.FS {
+	sub, err := fs.Sub(pageFS, "dashboardpage")
 	if err != nil {
 		panic(err) // the folder is embedded above
 	}

@@ -65,16 +65,7 @@ type answerBody struct {
 // serveAnswer answers a POST of approve or reject. The order of the refusals is the order of the cost: the request's
 // own faults first (403, 404, 400, 422), then what the run's files and lock say (409).
 func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string) {
-	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
-		fail(w, http.StatusForbidden, errors.New("a request from another origin"))
-		return
-	}
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		fail(w, http.StatusForbidden, errors.New("a request from another site"))
-		return
-	}
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		fail(w, http.StatusForbidden, errors.New("the body is application/json"))
+	if !sameOrigin(w, r) {
 		return
 	}
 	dir, err := s.runDir(r.URL.Query(), "run")
@@ -125,12 +116,12 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s, not %s", id, st.Pending, b.Gate))
 		return
 	}
-	if !s.reserve(id) {
+	if !s.reserve(dir) {
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is being answered", id))
 		return
 	}
 	if run.Locked(dir) { // another ygg process, not started by this server, holds the run
-		s.release(id)
+		s.release(dir)
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is running: another process holds its lock", id))
 		return
 	}
@@ -140,23 +131,41 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	}
 	out, err := s.openOutput(id, b.Gate, verb)
 	if err != nil {
-		s.release(id)
+		s.release(dir)
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	wait, err := s.start(Command{Args: args, Out: out})
 	if err != nil {
 		_ = out.Close() // the process is not running: nothing was written to lose
-		s.release(id)
+		s.release(dir)
 		fail(w, http.StatusInternalServerError, fmt.Errorf("could not start ygg %s: %w", verb, err))
 		return
 	}
 	go func() { // the process outlives the request; the run is free for another answer when it ends
 		_ = wait() // the process reports its result in the answer log, which the run view reads
 		_ = out.Close()
-		s.release(id)
+		s.release(dir)
 	}()
 	answer(w, http.StatusAccepted, map[string]any{"run": id, "gate": b.Gate, "started": true})
+}
+
+// sameOrigin refuses (403) an answer that another origin or site could have sent: an Origin that is not this server's,
+// a fetch the browser marks cross-site, or a body that is not application/json, which a form cannot send.
+func sameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
+		fail(w, http.StatusForbidden, errors.New("a request from another origin"))
+		return false
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		fail(w, http.StatusForbidden, errors.New("a request from another site"))
+		return false
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		fail(w, http.StatusForbidden, errors.New("the body is application/json"))
+		return false
+	}
+	return true
 }
 
 // openOutput is the file the process prints to: the sink's, else the null device.
@@ -167,22 +176,23 @@ func (s *Server) openOutput(id, gate, verb string) (*os.File, error) {
 	return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 }
 
-// reserve marks the run as being answered, false when it already is. The run's lock covers a process that has taken
-// it; this covers the time before the process does, so two answers to one gate start one process.
-func (s *Server) reserve(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.answering[id] {
+// reserve marks the run of folder dir as being answered, false when it already is. The run's lock covers a process
+// that has taken it; this covers the time before the process does, so two answers to one gate start one process. The
+// key is the folder, not the id: a run of the same id in another project is another run.
+func (s *Server) reserve(dir string) bool {
+	s.answers.mu.Lock()
+	defer s.answers.mu.Unlock()
+	if s.answers.running[dir] {
 		return false
 	}
-	s.answering[id] = true
+	s.answers.running[dir] = true
 	return true
 }
 
-func (s *Server) release(id string) {
-	s.mu.Lock()
-	delete(s.answering, id)
-	s.mu.Unlock()
+func (s *Server) release(dir string) {
+	s.answers.mu.Lock()
+	delete(s.answers.running, dir)
+	s.answers.mu.Unlock()
 }
 
 // singleLine is the rule of the CLI's --note and --reason: no control character, no line or paragraph separator.

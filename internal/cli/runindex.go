@@ -1,0 +1,129 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/workspace"
+)
+
+// runWorkspace is the workspace of a new run (spec run-dashboard-workspaces §3.3): --workspace when given, else the
+// config's workspace:, else "". A name the operator's list does not hold, and the reserved word unassigned, are
+// refused, before the run starts. A config
+// that cannot be read gives no name here: run.Start refuses it with its own message.
+func (c *command) runWorkspace(f *flags) (string, error) {
+	name, from := f.workspace, "--workspace"
+	if !f.set["workspace"] {
+		cfg, err := schema.LoadFactory(f.config)
+		if err != nil || cfg.Workspace == "" {
+			return "", nil
+		}
+		name, from = cfg.Workspace, "the workspace: of "+f.config
+	}
+	if err := workspace.CheckName(name); err != nil { // unassigned, which the schema takes, is the dashboard's own
+		return "", fmt.Errorf("%s: %w", from, err)
+	}
+	dir, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return "", err
+	}
+	if _, err := workspace.OpenList(dir).Lookup(name); err != nil {
+		if errors.Is(err, workspace.ErrUnknown) {
+			return "", fmt.Errorf("%s names the workspace %q, which is not in the list of workspaces: ygg workspace list shows them, ygg workspace add <name> <dir> adds one", from, name)
+		}
+		return "", err
+	}
+	return name, nil
+}
+
+// index returns the operator's run index, or an error when there is no config folder.
+func index() (*runindex.Index, error) {
+	dir, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return nil, err
+	}
+	return runindex.Open(dir), nil
+}
+
+// indexStart appends the start line of a run that run.Start began: dir is its folder, graph its graph and brief the
+// file --brief named, disposable whether --disposable-clone was given. A write that fails is a warning, and changes nothing else.
+func (c *command) indexStart(ws, dir, graph, brief string, leaves map[string]run.LeafRecord, disposable bool) {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	l := runindex.Line{Event: runindex.EventStart, Run: filepath.Base(dir), Workspace: ws, Dir: dir, Time: time.Now().UTC(),
+		Graph: graph, Leaf: runindex.OneLeaf(leaves), Disposable: disposable}
+	if brief != "" {
+		l.Brief = runindex.BriefLine(brief)
+	}
+	l.Org, l.Umbrella, l.Product = runindex.Chain(runindex.ProjectOf(dir))
+	c.indexAppend(l)
+}
+
+// indexFailedStart appends the start line of a run that run.Start began and that failed (a *run.Failed): its folder
+// exists, and run.json says what it can.
+func (c *command) indexFailedStart(ws string, f *flags, id string) {
+	project, err := filepath.Abs(f.project)
+	if err != nil {
+		c.indexWarn(err)
+		return
+	}
+	dir := run.Dir(project, id)
+	graph, leaves := f.graph, map[string]run.LeafRecord(nil)
+	if s, err := run.LoadStateToRead(dir); err == nil {
+		graph, leaves = s.Graph, s.Leaves
+	}
+	c.indexStart(ws, dir, graph, f.brief, leaves, f.disposable)
+}
+
+// indexEnd appends the end line of a run that is done, failed or paused (never one that stops at a gate). It carries
+// the fields of the last line of the run's folder, so a run keeps the workspace its start gave it, with the leaf the
+// run changed; another project's run of the same id is another folder. A run the index does not hold yet gets the
+// config's workspace, when it is a name a workspace may have, else none.
+func (c *command) indexEnd(r *run.Run) {
+	idx, err := index()
+	if err != nil {
+		c.indexWarn(err)
+		return
+	}
+	dir := r.Dir
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	l, ok := idx.Last(dir)
+	if !ok {
+		l = runindex.Line{Run: r.State.ID, Graph: r.State.Graph}
+		if r.Setup != nil && r.Setup.Config != nil && workspace.CheckName(r.Setup.Config.Workspace) == nil {
+			l.Workspace = r.Setup.Config.Workspace
+		}
+		if r.State.Brief != "" {
+			l.Brief = runindex.BriefLine(r.State.Brief)
+		}
+		l.Org, l.Umbrella, l.Product = runindex.Chain(runindex.ProjectOf(dir))
+	}
+	l.Event, l.Dir, l.Time, l.Leaf = runindex.EventEnd, dir, time.Now().UTC(), runindex.OneLeaf(r.State.Leaves)
+	if err := idx.Append(l); err != nil {
+		c.indexWarn(err)
+	}
+}
+
+func (c *command) indexAppend(l runindex.Line) {
+	idx, err := index()
+	if err == nil {
+		err = idx.Append(l)
+	}
+	if err != nil {
+		c.indexWarn(err)
+	}
+}
+
+func (c *command) indexWarn(err error) {
+	fmt.Fprintf(c.err, "ygg: warning: the run index was not written (%v). The run goes on as it was; "+
+		"ygg workspace reindex <name> adds its runs to the index later.\n", err)
+}

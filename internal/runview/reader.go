@@ -31,7 +31,8 @@ type Reader struct {
 	max    int
 	tick   uint64
 	runs   map[string]*runRead           // by the run's folder, absolute
-	listed map[string]map[string]*listed // by the project, then the run's id
+	listed map[string]map[string]*listed // by the project, then the run's id; List's
+	byDir  map[string]*listed            // by the run's folder, absolute; ListRuns's
 }
 
 // runRead is what the Reader keeps of one run.
@@ -49,7 +50,7 @@ func NewReader(max int) *Reader {
 	if max < 1 {
 		max = 1
 	}
-	return &Reader{max: max, runs: map[string]*runRead{}, listed: map[string]map[string]*listed{}}
+	return &Reader{max: max, runs: map[string]*runRead{}, listed: map[string]map[string]*listed{}, byDir: map[string]*listed{}}
 }
 
 // View is Build, reading only the ledger's lines that are new since the last View of the same run.

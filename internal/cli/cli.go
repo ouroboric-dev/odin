@@ -34,7 +34,7 @@ const (
 )
 
 const usage = `usage:
-  ygg run     --graph <library/graph|name|dir> [--set <name>=<value>]... [--library <name>=<dir>]... [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>]
+  ygg run     --graph <library/graph|name|dir> [--set <name>=<value>]... [--library <name>=<dir>]... [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
@@ -51,6 +51,8 @@ const usage = `usage:
   ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
   ygg report  <run-id> [--commit] [--project <dir>]
   ygg board   [--project <dir>] | --all [--projects <file>]
+  ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]   (the run dashboard's workspaces; add writes <dir>/factory.yaml when it has none)
+  ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]   (the run dashboard of every workspace, on 127.0.0.1, port 8787 by default)
   ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]   (started by the Harbor adapter)
   ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg doctor  [--project <dir>] [--config <factory.yaml>] [--root <dir>]
@@ -74,7 +76,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
 		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
-		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge,
+		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboard,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
@@ -101,8 +103,10 @@ type flags struct {
 	well, wrong                                                                                     string          // score: --well, --wrong
 	set                                                                                             map[string]bool // the flags given
 
-	sets      []string          // run: every --set given, as written
-	libraries map[string]string // run: every --library given, by name
+	sets       []string          // run: every --set given, as written
+	libraries  map[string]string // run: every --library given, by name
+	workspace  string            // run: --workspace, the run dashboard's workspace of the run
+	disposable bool              // run: --disposable-clone, the run's project is a clone made for the run
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -160,6 +164,8 @@ func (c *command) run(args []string) int {
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
 		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
+		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg workspace list; default the config's workspace:")
+		fs.BoolVar(&f.disposable, "disposable-clone", false, "mark the run's project as a clone made for this run, which the dashboard's delete may remove with the run")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
 			return nil
@@ -193,10 +199,15 @@ func (c *command) run(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	ws, err := c.runWorkspace(f) // before Start, which makes the run's folder
+	if err != nil {
+		return c.refuse(err)
+	}
 	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Mode: mode,
 		Set: f.sets, Libraries: f.libraries})
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
+		c.indexFailedStart(ws, f, failed.ID)
 		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(failed.ID))
 		return ExitFailed
 	}
@@ -204,6 +215,7 @@ func (c *command) run(args []string) int {
 		return c.refuse(err)
 	}
 	defer r.Close()
+	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves, f.disposable)
 	fmt.Fprintf(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
 	for _, n := range r.Notes {
 		fmt.Fprintln(c.out, n)
@@ -407,7 +419,8 @@ func (c *command) retry(args []string) int {
 	return c.advance(r)
 }
 
-// advance walks the run and reports where it stopped.
+// advance walks the run and reports where it stopped. A run that is done, failed or paused gets its end line in the
+// run index; one that stops at a gate does not.
 func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
@@ -417,6 +430,9 @@ func (c *command) advance(r *run.Run) int {
 	id := r.State.ID
 	for _, w := range out.Warn { // each warning ends with its own next step
 		fmt.Fprintf(c.err, "ygg: warning: %s.\n", w)
+	}
+	if out.Status != run.StatusStopped {
+		c.indexEnd(r)
 	}
 	switch out.Status {
 	case run.StatusDone:

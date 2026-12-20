@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspaces · Ouroboric</title>
+<link rel="icon" href="a/logo/favicon.ico" sizes="48x48">
+<link rel="icon" href="a/logo/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="a/tokens.css">
+<link rel="stylesheet" href="a/page.css">
+<script src="a/mode.js"></script>
+<script src="a/workspaces.js" defer></script>
+<script src="a/page.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <img class="logo" data-logo="light" src="a/logo/logo.svg" alt="Ouroboric" height="40">
+  <img class="logo" data-logo="dark" src="a/logo/logo-dark.svg" alt="Ouroboric" height="40">
+  <p class="counts" id="counts" role="status"></p>
+</header>
+<main class="page" aria-labelledby="title">
+  <h1 class="title" id="title">Workspaces</h1>
+  <p class="note" id="note" role="status" hidden></p>
+  <ul class="workspaces" id="workspaces" aria-labelledby="title"></ul>
+  <div class="empty" id="empty" hidden>
+    <p>No workspace yet. Make one with the folder of its runs and its config:</p>
+    <p><code>ygg workspace add NAME DIR</code></p>
+    <p>A run started with <code>--workspace NAME</code>, or from a config that says <code>workspace: NAME</code>, is then listed here.</p>
+  </div>
+</main>
+<template id="chevron"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></template>
+</body>
+</html>
