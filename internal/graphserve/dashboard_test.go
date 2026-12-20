@@ -708,3 +708,64 @@ func TestDashboardServes(t *testing.T) {
 		t.Error("Serve did not stop")
 	}
 }
+
+// TestDashboardTheSameIDInTwoWorkspaces: two projects hold a run of one id (the loop experiments resume one frozen run
+// in a copy of the project per cell), each in its own workspace. Each opens its own folder, and an answer to one does
+// not hold up an answer to the other: the runs being answered are folders, not ids.
+func TestDashboardTheSameIDInTwoWorkspaces(t *testing.T) {
+	x := newDashboard(t)
+	twin := runID(1301)
+	cellA, cellB := filepath.Join(t.TempDir(), "cell-a"), filepath.Join(t.TempDir(), "cell-b")
+	x.src.add("example-studio", copyRun(t, fixture(t, "Gate"), cellA, twin, nil), "alpha")
+	x.src.add("other", copyRun(t, fixture(t, "Gate"), cellB, twin, nil), "beta")
+	for _, ws := range []string{"example-studio", "other"} {
+		if v := runViewAnswer(t, dget(t, x.d, x.runs(ws)+"api/run?id="+twin)); v.Run.ID != twin {
+			t.Errorf("%s: the view is of %s", ws, v.Run.ID)
+		}
+	}
+	if w := dpost(x, "example-studio", "approve", twin, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		t.Fatalf("approve in cell-a = %d: %s", w.Code, w.Body)
+	}
+	if w := dpost(x, "other", "approve", twin, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		t.Fatalf("approve in cell-b while cell-a's answer runs = %d: %s", w.Code, w.Body)
+	}
+	if x.start.count() != 2 {
+		t.Fatalf("started %d processes, want 2", x.start.count())
+	}
+	for i, project := range []string{cellA, cellB} {
+		if g := x.start.started[i].Args; !slices.Equal(g, []string{"approve", twin, "design-gate", "--project", project}) {
+			t.Errorf("args %q, want the project %s", g, project)
+		}
+	}
+	// One answer at a time for each folder still.
+	if w := dpost(x, "other", "approve", twin, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+		t.Errorf("a second answer in cell-b = %d, want 409", w.Code)
+	}
+}
+
+// TestDashboardRefusesAnIDTwoFoldersOfAWorkspaceShare: the routes name a run by its id alone, so when two folders of
+// one workspace hold the same id the dashboard cannot tell which is meant. It lists both, and refuses (409) to open or
+// answer either, naming both projects: it never guesses.
+func TestDashboardRefusesAnIDTwoFoldersOfAWorkspaceShare(t *testing.T) {
+	x := newDashboard(t)
+	twin := runID(1302)
+	cellA, cellB := filepath.Join(t.TempDir(), "cell-a"), filepath.Join(t.TempDir(), "cell-b")
+	x.src.add("example-studio", copyRun(t, fixture(t, "Gate"), cellA, twin, nil), "alpha")
+	x.src.add("example-studio", copyRun(t, fixture(t, "Gate"), cellB, twin, nil), "alpha")
+	ids := listIDs(runListAnswer(t, dget(t, x.d, x.runs("example-studio")+"api/runs")))
+	if n := strings.Count(strings.Join(ids, " "), twin); n != 2 {
+		t.Errorf("the list holds %s %d times, want 2: %v", twin, n, ids)
+	}
+	for _, w := range []*httptest.ResponseRecorder{
+		dask(x.d, http.MethodGet, x.runs("example-studio")+"api/run?id="+twin, nil),
+		dask(x.d, http.MethodGet, x.runs("example-studio")+"api/view?run="+twin, nil),
+		dpost(x, "example-studio", "approve", twin, `{"gate":"design-gate"}`, nil),
+	} {
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "cell-a") || !strings.Contains(w.Body.String(), "cell-b") {
+			t.Errorf("= %d: %.200s; want 409 naming cell-a and cell-b", w.Code, w.Body)
+		}
+	}
+	if x.start.count() != 0 {
+		t.Errorf("started %d processes, want none", x.start.count())
+	}
+}

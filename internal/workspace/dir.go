@@ -24,9 +24,9 @@ func ConfigDir(getenv func(string) string, home func() (string, error)) (string,
 }
 
 // writeAtomic writes data as dir/name through a temporary file in dir, synced and renamed, so a reader never sees a
-// half-written file. It makes dir when it is missing.
+// half-written file. It makes dir when it is missing, for its owner alone (0700), as the run index does.
 func writeAtomic(dir, name string, data []byte, perm os.FileMode) error {
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, name+".tmp-*")

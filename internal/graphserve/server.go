@@ -55,7 +55,8 @@ type Server struct {
 	answers *answers // the runs being answered, shared with every server of a dashboard (dashboard.go)
 }
 
-// answers are the runs with an answer's process started and not ended, by run id.
+// answers are the runs with an answer's process started and not ended, by run folder: two projects can hold a run of
+// one id, and an answer to one never holds up the other.
 type answers struct {
 	mu      sync.Mutex
 	running map[string]bool

@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 	"github.com/ouroboric-dev/odin/internal/tree"
@@ -267,5 +269,62 @@ func TestWorkspaceRemoveWarnsWhenTheIndexCannotBeRewritten(t *testing.T) {
 	}
 	if _, out, _ := ygg(t, "workspace", "list"); out != "" {
 		t.Errorf("list after remove: %q", out)
+	}
+}
+
+// endOf runs indexEnd for a run of id in project, with the config's workspace: ws, and returns what it warned.
+func endOf(t *testing.T, project, id, ws string) string {
+	t.Helper()
+	var errOut bytes.Buffer
+	c := &command{ctx: context.Background(), out: &bytes.Buffer{}, err: &errOut}
+	c.indexEnd(&run.Run{Project: project, Dir: run.Dir(project, id), State: &run.State{ID: id, Graph: "toy"},
+		Setup: &run.Setup{Config: &schema.Factory{Workspace: ws}}})
+	return errOut.String()
+}
+
+// serial: sets XDG_CONFIG_HOME. Two projects hold a run of one id (the loop experiments resume one frozen run in a copy
+// of the project per cell): the end line of each takes the last line of its own folder, never the other's.
+func TestIndexEndTakesTheLineOfItsOwnFolder(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	const id = "20261220-090000-a1b2c3"
+	a, b := filepath.Join(t.TempDir(), "project"), filepath.Join(t.TempDir(), "project")
+	idx := runindex.Open(filepath.Join(cfg, "ygg"))
+	for _, l := range []runindex.Line{
+		{Event: runindex.EventStart, Run: id, Workspace: "cell-b", Dir: run.Dir(b, id), Brief: "the b brief"},
+		{Event: runindex.EventStart, Run: id, Workspace: "cell-a", Dir: run.Dir(a, id), Brief: "the a brief"},
+	} {
+		if err := idx.Append(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if warned := endOf(t, b, id, ""); warned != "" {
+		t.Fatalf("warned: %s", warned)
+	}
+	ls := indexLines(t, cfg, id)
+	end := ls[len(ls)-1]
+	if end.Event != runindex.EventEnd || end.Dir != run.Dir(b, id) || end.Workspace != "cell-b" || end.Brief != "the b brief" {
+		t.Errorf("the end line of b is %+v; want b's folder, workspace and brief", end)
+	}
+	refs, err := idx.Runs("cell-a")
+	if err != nil || len(refs) != 1 || refs[0].Dir != run.Dir(a, id) || refs[0].Ended {
+		t.Errorf("cell-a holds %+v, %v; want a's run, still running", refs, err)
+	}
+}
+
+// serial: sets XDG_CONFIG_HOME. A run the index does not hold takes the config's workspace: only when it is a name a
+// workspace may have; the reserved word unassigned, or a name of another shape, gives none.
+func TestIndexEndChecksTheConfigsWorkspace(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	for n, c := range []struct{ ws, want string }{{"es", "es"}, {"unassigned", ""}, {"Not A Name", ""}, {"api", ""}} {
+		id := "20261220-09000" + string(rune('0'+n)) + "-a1b2c3"
+		if warned := endOf(t, t.TempDir(), id, c.ws); warned != "" {
+			t.Fatalf("warned: %s", warned)
+		}
+		ls := indexLines(t, cfg, id)
+		if len(ls) != 1 || ls[0].Event != runindex.EventEnd || ls[0].Workspace != c.want {
+			t.Errorf("workspace: %q gives %+v; want one end line of workspace %q", c.ws, ls, c.want)
+		}
 	}
 }
