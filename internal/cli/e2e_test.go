@@ -25,15 +25,22 @@ func TestMain(m *testing.M) {
 	os.Exit(withStateFolder(m))
 }
 
-// withStateFolder points the operator's state folder, where the spend journal defaults to, at a
-// folder of the test's own, so no test writes under the real HOME. A ygg the tests start inherits it.
+// withStateFolder points the operator's state folder, where the spend journal defaults to, and config folder, where
+// the run index is, at folders of the test's own, so no test writes under the real HOME. A ygg the tests start
+// inherits them. The go command keeps reading the operator's own go env file.
 func withStateFolder(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "ygg-state-")
 	if err != nil {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
+	if os.Getenv("GOENV") == "" {
+		if user, err := os.UserConfigDir(); err == nil {
+			os.Setenv("GOENV", filepath.Join(user, "go", "env"))
+		}
+	}
 	os.Setenv("XDG_STATE_HOME", dir)
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	return m.Run()
 }
 
