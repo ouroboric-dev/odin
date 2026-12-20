@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -61,14 +63,7 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 		}
 	}
 	if len(todo) > 0 && todo[0].Level == Forget {
-		dirs := make([]string, 0, len(todo))
-		for _, d := range todo {
-			dirs = append(dirs, d.Dir)
-		}
-		if err := ix.RemoveDirs(dirs); err != nil {
-			return nil, fmt.Errorf("the index: %w", err)
-		}
-		return dirs, nil
+		return forget(todo, ix, probe)
 	}
 	if doctor == nil {
 		return nil, errors.New("no doctor to remove the runs' containers")
@@ -93,6 +88,10 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 
 // applyProject removes the runs ds of project, and at level clone the clone, as Apply says.
 func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe, doctor Doctor, discard bool) (gone []string, err error) {
+	marks := map[string]mark{}
+	for _, d := range ds {
+		marks[d.Dir] = markOf(d.Dir)
+	}
 	if err := doctor(project); err != nil {
 		return nil, fmt.Errorf("the containers of %s: %w: nothing of it removed", project, err)
 	}
@@ -105,6 +104,9 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 		l, err := check(d, ix, probe, true)
 		if err != nil {
 			return nil, err
+		}
+		if markOf(d.Dir) != marks[d.Dir] {
+			return nil, fmt.Errorf("run %s moved while ygg cleaned it: nothing of %s removed; run again", d.Run, project)
 		}
 		if !discard {
 			if reason := unpushed(runindex.Ref{Run: d.Run, Dir: d.Dir, Disposable: l.Disposable}, probe); reason != "" {
@@ -132,38 +134,146 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 	return gone, removeClone(project)
 }
 
-// lockAll takes project's runs lock, then the lock of each run of ds, as a run takes its locks (run.takeLocks), and
-// never waits: a lock another process holds refuses the project. It returns the function that releases them all.
-func lockAll(project string, ds []Decision) (func(), error) {
-	locks := filepath.Join(project, ".factory", "locks")
-	if st, err := os.Lstat(locks); err == nil && (!st.IsDir() || st.Mode()&fs.ModeSymlink != 0) {
-		return nil, fmt.Errorf("%s is not a folder: nothing of %s removed", locks, project)
-	}
-	releaseProject, err := lock.Take(run.RunsLock(project))
-	if errors.Is(err, lock.ErrHeld) {
-		return nil, fmt.Errorf("a ygg process is advancing a run of %s: nothing of it removed; wait for it", project)
-	}
+// forget takes the lock of each run of ds, looks at each again, and takes their lines out of the index. A run whose
+// folder is gone has no lock to take: nothing can run there.
+func forget(ds []Decision, ix *runindex.Index, probe Probe) ([]string, error) {
+	release, err := lockRuns("", ds, true)
 	if err != nil {
 		return nil, err
 	}
-	releases := []func(){releaseProject}
+	defer release()
+	dirs := make([]string, 0, len(ds))
+	for _, d := range ds {
+		if _, err := check(d, ix, probe, true); err != nil {
+			return nil, err
+		}
+		dirs = append(dirs, d.Dir)
+	}
+	if err := ix.RemoveDirs(dirs); err != nil {
+		return nil, fmt.Errorf("the index: %w", err)
+	}
+	return dirs, nil
+}
+
+// mark is what changes in a run folder when a run moves: run.json's size and time, and the ledger's size.
+type mark struct {
+	stateSize, ledgerSize int64
+	stateTime             int64
+}
+
+// markOf is the mark of the run folder dir; what cannot be read is -1.
+func markOf(dir string) mark {
+	m := mark{stateSize: -1, ledgerSize: -1, stateTime: -1}
+	if st, err := os.Lstat(filepath.Join(dir, "run.json")); err == nil {
+		m.stateSize, m.stateTime = st.Size(), st.ModTime().UnixNano()
+	}
+	if st, err := os.Lstat(filepath.Join(dir, "ledger.jsonl")); err == nil {
+		m.ledgerSize = st.Size()
+	}
+	return m
+}
+
+// lockAll takes the lock of each run of ds, then at level clone project's runs lock, in the order a run takes its
+// own (run.takeLocks), and never waits: a lock another process holds refuses the project. Levels forget and run take
+// no runs lock: a sibling that advances walks the shared leaves, never a stopped run's folder. It returns the
+// function that releases them all.
+func lockAll(project string, ds []Decision) (func(), error) {
+	releaseRuns, err := lockRuns(project, ds, false)
+	if err != nil {
+		return nil, err
+	}
+	if ds[0].Level != Clone {
+		return releaseRuns, nil
+	}
+	releaseProject, err := takeLock(run.RunsLock(project))
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // no .factory/locks: no run ever advanced here, there is nothing to lock
+		return releaseRuns, nil
+	case errors.Is(err, lock.ErrHeld):
+		releaseRuns()
+		return nil, fmt.Errorf("a ygg process is advancing a run of %s: nothing of it removed; wait for it", project)
+	case err != nil:
+		releaseRuns()
+		return nil, fmt.Errorf("%w: nothing of %s removed", err, project)
+	}
+	return func() { releaseProject(); releaseRuns() }, nil
+}
+
+// lockRuns takes the lock of each run of ds, never waiting. A run folder that is gone refuses them, unless goneOK.
+func lockRuns(project string, ds []Decision, goneOK bool) (func(), error) {
+	var releases []func()
 	releaseAll := func() {
 		for _, r := range slices.Backward(releases) {
 			r()
 		}
 	}
 	for _, d := range ds {
-		r, err := run.Lock(d.Dir)
-		if err != nil {
-			releaseAll()
-			if errors.Is(err, run.ErrInUse) {
-				return nil, fmt.Errorf("run %s: %w: nothing of %s removed; ygg status %s --project %s shows it", d.Run, err, project, d.Run, project)
-			}
-			return nil, err
+		where := project
+		if where == "" {
+			where = d.Project
 		}
-		releases = append(releases, r)
+		r, err := takeLock(filepath.Join(d.Dir, "lock"))
+		switch {
+		case err == nil:
+			releases = append(releases, r)
+			continue
+		case errors.Is(err, fs.ErrNotExist) && goneOK:
+			continue
+		}
+		releaseAll()
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, fmt.Errorf("the folder of run %s is gone: another clean may have removed it; nothing of %s removed", d.Run, where)
+		case errors.Is(err, lock.ErrHeld):
+			return nil, fmt.Errorf("run %s is in use by another ygg process: nothing of %s removed; ygg status %s --project %s shows it",
+				d.Run, where, d.Run, d.Project)
+		}
+		return nil, fmt.Errorf("run %s: %w: nothing of %s removed", d.Run, err, where)
 	}
 	return releaseAll, nil
+}
+
+// takeLock takes the flock of the lock file at path, as lock.Take does, so it excludes a ygg that takes the same
+// lock, and never waits: a held lock is lock.ErrHeld. Unlike lock.Take it makes no folder, so it never brings back a
+// run folder another clean removed (a missing folder is fs.ErrNotExist), and it never follows a symlink: a lock file
+// is created only in a real folder, and only when it is not there.
+func takeLock(path string) (func(), error) {
+	path = filepath.Clean(path)
+	if reason := realDir(filepath.Dir(path)); reason != "" {
+		if _, err := os.Lstat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%s: %w", reason, fs.ErrNotExist)
+		}
+		return nil, errors.New(reason)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			f, err = os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+		}
+	}
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, errors.New(symlink(path, path))
+	}
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	if now, err := os.Lstat(path); err != nil || !opened.Mode().IsRegular() || !os.SameFile(opened, now) {
+		return nil, errors.Join(fmt.Errorf("%s is not the lock file ygg opened", path), err, f.Close())
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			err = fmt.Errorf("%s: %w", path, lock.ErrHeld)
+		}
+		return nil, errors.Join(err, f.Close())
+	}
+	// Unlock before closing, as lock.Take's release does; a lock that cannot be released is dropped by the close, and
+	// at the latest by the kernel when the process ends.
+	return func() { _ = errors.Join(syscall.Flock(int(f.Fd()), syscall.LOCK_UN), f.Close()) }, nil
 }
 
 // check is why d's run cannot go now, or nil, and the index's last line of it: the index no longer holds it as it
@@ -240,10 +350,13 @@ func removeRun(project, id string) error {
 // user may own files in it.
 func removeError(path string, err error) error {
 	if errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("remove %s: %w; it may hold files that a container's user owns: podman unshare rm -rf %s removes them", path, err, path)
+		return fmt.Errorf("remove %s: %w; it may hold files that a container's user owns: podman unshare rm -rf %s removes them", path, err, shellQuote(path))
 	}
 	return fmt.Errorf("remove %s: %w", path, err)
 }
+
+// shellQuote is s in single quotes for a shell, a single quote in it written '\”.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // openRoot opens dir as an os.Root and refuses it when it is not the folder Lstat sees at dir: a symlink swapped in.
 func openRoot(dir string) (*os.Root, error) {

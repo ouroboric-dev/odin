@@ -34,6 +34,7 @@ type fakeProbe struct {
 	busyUnk   map[string]bool // project: its runs lock cannot be read
 	works     []string        // the work folder of each Held call
 	onLanded  func(dir string)
+	onRunning func(dir string)
 }
 
 func newProbe() *fakeProbe {
@@ -41,7 +42,12 @@ func newProbe() *fakeProbe {
 		landedErr: map[string]error{}, held: map[string]bool{}, busy: map[string]bool{}, busyUnk: map[string]bool{}}
 }
 
-func (p *fakeProbe) Running(dir string) (bool, bool) { return p.running[dir], !p.unknown[dir] }
+func (p *fakeProbe) Running(dir string) (bool, bool) {
+	if p.onRunning != nil {
+		p.onRunning(dir)
+	}
+	return p.running[dir], !p.unknown[dir]
+}
 
 func (p *fakeProbe) Busy(project string) (bool, bool) { return p.busy[project], !p.busyUnk[project] }
 
@@ -97,14 +103,15 @@ func work(t *testing.T, name string) string {
 	return project
 }
 
-// addRun writes a run folder of project with a run.json and a file in a subfolder, and the project's runs lock, and
-// returns its ref.
+// addRun writes a run folder of project with a run.json, a file in a subfolder and its lock, and the project's runs
+// lock, as ygg run leaves them, and returns its ref.
 func addRun(t *testing.T, project, id string, disposable bool) runindex.Ref {
 	t.Helper()
 	dir := run.Dir(project, id)
 	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+id+`","status":"done"}`)
 	write(t, filepath.Join(dir, "outputs", "plan.json"), "{}")
-	write(t, run.RunsLock(project), "") // a project where ygg ran has its runs lock
+	write(t, run.RunsLock(project), "")      // a project where ygg ran has its runs lock
+	write(t, filepath.Join(dir, "lock"), "") // and a run its lock
 	return runindex.Ref{Run: id, Workspace: "es", Dir: dir, Ended: true, Disposable: disposable}
 }
 
