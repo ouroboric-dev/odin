@@ -83,8 +83,9 @@ func (c *command) indexFailedStart(ws string, f *flags, id string) {
 }
 
 // indexEnd appends the end line of a run that is done, failed or paused (never one that stops at a gate). It carries
-// the fields of the run's last line, so a run keeps the workspace its start gave it, with the leaf the run changed.
-// A run the index does not hold yet gets the config's workspace.
+// the fields of the last line of the run's folder, so a run keeps the workspace its start gave it, with the leaf the
+// run changed; another project's run of the same id is another folder. A run the index does not hold yet gets the
+// config's workspace, when it is a name a workspace may have, else none.
 func (c *command) indexEnd(r *run.Run) {
 	idx, err := index()
 	if err != nil {
@@ -95,10 +96,10 @@ func (c *command) indexEnd(r *run.Run) {
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
-	l, ok := idx.Last(r.State.ID)
+	l, ok := idx.Last(dir)
 	if !ok {
 		l = runindex.Line{Run: r.State.ID, Graph: r.State.Graph}
-		if r.Setup != nil && r.Setup.Config != nil {
+		if r.Setup != nil && r.Setup.Config != nil && workspace.CheckName(r.Setup.Config.Workspace) == nil {
 			l.Workspace = r.Setup.Config.Workspace
 		}
 		if r.State.Brief != "" {

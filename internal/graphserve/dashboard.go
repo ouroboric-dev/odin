@@ -63,7 +63,7 @@ type Dashboard struct {
 	runs    *runview.Reader
 	start   Starter
 	output  OutputSink
-	answers *answers // one answer at a time for a run, across every workspace
+	answers *answers // one answer at a time for a run folder, across every workspace
 }
 
 var dashboardKey = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -204,7 +204,10 @@ func (d *Dashboard) server(project string) *Server {
 
 // runServer is the Server of the project of the run that the request's one value of key names, when the index holds
 // that run for ws and its line names the run's own folder; else it answers 404, or 500 when the index cannot be read,
-// and is nil. The id is checked with run.ValidID before it is looked up, and the folder is the index's.
+// and is nil. The id is checked with run.ValidID before it is looked up, and the folder is the index's. The routes name
+// a run by its id alone, and two projects can hold a run of one id (the loop experiments resume one frozen run in a
+// copy of the project per cell): when two folders of ws hold the id, it answers 409 naming their projects, and never
+// picks one.
 func (d *Dashboard) runServer(w http.ResponseWriter, ws workspace.Entry, q url.Values, key string) *Server {
 	ids := q[key]
 	if len(ids) != 1 {
@@ -221,21 +224,35 @@ func (d *Dashboard) runServer(w http.ResponseWriter, ws workspace.Entry, q url.V
 		fail(w, http.StatusInternalServerError, err)
 		return nil
 	}
+	var found []runindex.Ref
 	for _, ref := range refs {
-		if ref.Run != id {
-			continue
+		if ref.Run == id {
+			found = append(found, ref)
 		}
-		// The line's folder must be <project>/.factory/runs/<id>, absolute and clean: the routes open the run by its
-		// project and id, and that must be the folder the index holds, not another.
-		project := runindex.ProjectOf(ref.Dir)
-		if !filepath.IsAbs(ref.Dir) || run.Dir(project, id) != ref.Dir {
-			fail(w, http.StatusNotFound, fmt.Errorf("the index holds no run folder for %s", id))
-			return nil
-		}
-		return d.server(project)
 	}
-	fail(w, http.StatusNotFound, fmt.Errorf("no run %s in the workspace", id))
-	return nil
+	switch {
+	case len(found) == 0:
+		fail(w, http.StatusNotFound, fmt.Errorf("no run %s in the workspace", id))
+		return nil
+	case len(found) > 1:
+		projects := make([]string, 0, len(found))
+		for _, ref := range found {
+			projects = append(projects, filepath.Base(runindex.ProjectOf(ref.Dir)))
+		}
+		fail(w, http.StatusConflict, fmt.Errorf("%d runs of the workspace have the id %s, in the projects %s: "+
+			"the dashboard cannot tell which one you mean; open it with ygg graph in its project",
+			len(found), id, strings.Join(projects, ", ")))
+		return nil
+	}
+	// The line's folder must be <project>/.factory/runs/<id>, absolute and clean: the routes open the run by its
+	// project and id, and that must be the folder the index holds, not another.
+	ref := found[0]
+	project := runindex.ProjectOf(ref.Dir)
+	if !filepath.IsAbs(ref.Dir) || run.Dir(project, id) != ref.Dir {
+		fail(w, http.StatusNotFound, fmt.Errorf("the index holds no run folder for %s", id))
+		return nil
+	}
+	return d.server(project)
 }
 
 // refsOf are the index's runs of ws as ListRuns takes them.

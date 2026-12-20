@@ -100,10 +100,10 @@ func TestAppendAndFold(t *testing.T) {
 			t.Error("the run moved to another workspace is still listed under es")
 		}
 	}
-	if l, ok := i.Last(id2); !ok || l.Workspace != "other" {
+	if l, ok := i.Last("/w/p/.factory/runs/" + id2); !ok || l.Workspace != "other" {
 		t.Errorf("Last: %+v %v", l, ok)
 	}
-	if _, ok := i.Last("20261220-235959-ffffff"); ok {
+	if _, ok := i.Last("/w/p/.factory/runs/20261220-235959-ffffff"); ok {
 		t.Error("Last found a run the index does not hold")
 	}
 }
@@ -277,9 +277,11 @@ func TestReindex(t *testing.T) {
 	if refs[0].Dir != filepath.Join(a, ".factory", "runs", id1) || refs[0].Graph != "software" || refs[0].Leaf != "repos/app" || refs[0].Ended {
 		t.Errorf("reindexed line: %+v", refs[0])
 	}
-	// A run indexed under another workspace is held already.
+	// A run folder indexed under another workspace is held already.
 	other := Open(t.TempDir())
-	if err := other.Append(line("start", id1, "x")); err != nil {
+	held := line("start", id1, "x")
+	held.Dir = filepath.Join(a, ".factory", "runs", id1)
+	if err := other.Append(held); err != nil {
 		t.Fatal(err)
 	}
 	if added, _ := other.Reindex("es", root); added != 1 {
@@ -365,7 +367,9 @@ func TestReindexSeesALineAppendedWhileItScans(t *testing.T) {
 	writeRun(t, filepath.Join(root, "p"), id2, `{}`)
 	i := Open(t.TempDir())
 	i.afterScan = func() {
-		if err := Open(i.dir).Append(line("start", id1, "other")); err != nil {
+		l := line("start", id1, "other")
+		l.Dir = filepath.Join(root, "p", ".factory", "runs", id1)
+		if err := Open(i.dir).Append(l); err != nil {
 			t.Error(err)
 		}
 	}
@@ -375,5 +379,119 @@ func TestReindexSeesALineAppendedWhileItScans(t *testing.T) {
 	}
 	if refs, _ := i.Runs("other"); len(refs) != 1 || refs[0].Run != id1 {
 		t.Errorf("the other line was overwritten: other holds %+v", refs)
+	}
+}
+
+// Two projects can hold a run of one id: the loop experiments copy a frozen project into each cell and resume the
+// same run in each. The index keeps them apart by folder: each is listed, each line folds into its own folder, and
+// Last of one folder never gives the other's line.
+func TestTheSameIDInTwoProjects(t *testing.T) {
+	t.Parallel()
+	i := Open(t.TempDir())
+	a, b := line("start", id1, "es"), line("start", id1, "es")
+	a.Dir, b.Dir = "/w/cell-a/project/.factory/runs/"+id1, "/w/cell-b/project/.factory/runs/"+id1
+	endA := a
+	endA.Event = EventEnd
+	for _, l := range []Line{a, b, endA} {
+		if err := i.Append(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs, err := i.Runs("es")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 2 || refs[0].Dir != a.Dir || !refs[0].Ended || refs[1].Dir != b.Dir || refs[1].Ended {
+		t.Fatalf("refs %+v; want %s ended, then %s running", refs, a.Dir, b.Dir)
+	}
+	other := b
+	other.Workspace = "other"
+	if err := i.Append(other); err != nil {
+		t.Fatal(err)
+	}
+	if l, ok := i.Last(a.Dir); !ok || l.Dir != a.Dir || l.Workspace != "es" || l.Event != EventEnd {
+		t.Errorf("Last of %s: %+v %v", a.Dir, l, ok)
+	}
+	if l, ok := i.Last(b.Dir); !ok || l.Dir != b.Dir || l.Workspace != "other" {
+		t.Errorf("Last of %s: %+v %v", b.Dir, l, ok)
+	}
+	if refs, _ := i.Runs("es"); len(refs) != 1 || refs[0].Dir != a.Dir {
+		t.Errorf("es after the move of one folder: %+v", refs)
+	}
+}
+
+// Reindex adds a run of each folder, when two projects hold the same id.
+func TestReindexTheSameIDInTwoProjects(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, cell := range []string{"cell-a", "cell-b"} {
+		writeRun(t, filepath.Join(root, cell, "project"), id1, `{}`)
+	}
+	i := Open(t.TempDir())
+	if added, err := i.Reindex("es", root); err != nil || added != 2 {
+		t.Fatalf("reindex: %d, %v; want 2", added, err)
+	}
+	refs, _ := i.Runs("es")
+	if len(refs) != 2 || refs[0].Dir == refs[1].Dir {
+		t.Errorf("refs %+v; want one per folder", refs)
+	}
+	if added, err := i.Reindex("es", root); err != nil || added != 0 {
+		t.Errorf("second reindex: %d, %v; want 0", added, err)
+	}
+}
+
+// Reindex reads each run and looks up each project's chain before it takes the lock: an Append made while those slow
+// reads go on does not wait for them, so it never gives up.
+func TestReindexHoldsTheLockOnlyToWrite(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const n = 30
+	for k := range n {
+		writeRun(t, filepath.Join(root, fmt.Sprintf("p%02d", k)), fmt.Sprintf("20261220-100000-%06x", k), `{}`)
+	}
+	i := Open(t.TempDir())
+	var once sync.Once
+	appended := make(chan error, 1)
+	i.chain = func(string) (string, string, string) {
+		once.Do(func() { go func() { appended <- Open(i.dir).Append(line("start", id2, "other")) }() })
+		time.Sleep(100 * time.Millisecond) // n of these is longer than lockWait
+		return "", "", ""
+	}
+	if added, err := i.Reindex("es", root); err != nil || added != n {
+		t.Fatalf("reindex: %d, %v; want %d", added, err, n)
+	}
+	if err := <-appended; err != nil {
+		t.Errorf("an Append during the reindex failed: %v", err)
+	}
+}
+
+// Reindex looks up the chain of a project once, however many runs it holds.
+func TestReindexLooksUpEachProjectOnce(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, id := range []string{id1, id2, id3} {
+		writeRun(t, filepath.Join(root, "a"), id, `{}`)
+	}
+	writeRun(t, filepath.Join(root, "b"), "20261220-090300-abcdef", `{}`)
+	i := Open(t.TempDir())
+	var mu sync.Mutex
+	calls := map[string]int{}
+	i.chain = func(project string) (string, string, string) {
+		mu.Lock()
+		calls[project]++
+		mu.Unlock()
+		return "example-org", "", filepath.Base(project)
+	}
+	if added, err := i.Reindex("es", root); err != nil || added != 4 {
+		t.Fatalf("reindex: %d, %v; want 4", added, err)
+	}
+	if len(calls) != 2 || calls[filepath.Join(root, "a")] != 1 || calls[filepath.Join(root, "b")] != 1 {
+		t.Errorf("chain lookups %v; want one per project", calls)
+	}
+	refs, _ := i.Runs("es")
+	for _, r := range refs {
+		if r.Org != "example-org" || r.Product != filepath.Base(ProjectOf(r.Dir)) {
+			t.Errorf("ref %+v does not carry its project's chain", r)
+		}
 	}
 }

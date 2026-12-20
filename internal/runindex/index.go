@@ -49,7 +49,7 @@ type Line struct {
 	Leaf      string    `json:"leaf"`
 }
 
-// Ref is the folded view of one run: its last line, and whether that line is an end.
+// Ref is the folded view of one run folder: its last line, and whether that line is an end.
 type Ref struct {
 	Run, Workspace, Dir, Graph, Brief, Org, Umbrella, Product, Leaf string
 	Ended                                                           bool
@@ -58,7 +58,10 @@ type Ref struct {
 // Index is the file index.jsonl of a config folder.
 type Index struct {
 	dir, path string
-	afterScan func() // tests only: runs after Reindex scanned the root, before it takes the lock
+	// Tests only: afterScan runs after Reindex scanned the root and read its runs, before it takes the lock; chain
+	// stands for Chain when it is not nil.
+	afterScan func()
+	chain     func(project string) (org, umbrella, product string)
 }
 
 // Open returns the index of the config folder. It reads nothing until a method is called.
@@ -197,17 +200,18 @@ func (i *Index) lines() ([]Line, error) {
 	return ParseLines(data), nil
 }
 
-// fold returns the last line of each run, by run id.
+// fold returns the last line of each run, by its folder. A run is its folder, not its id: two projects can hold a
+// run of one id, as the loop experiments copy a frozen project into each cell and resume the same run in each.
 func fold(ls []Line) map[string]Line {
 	last := map[string]Line{}
 	for _, l := range ls {
-		last[l.Run] = l
+		last[filepath.Clean(l.Dir)] = l
 	}
 	return last
 }
 
-// Runs returns the runs whose last line names workspace ("" for the runs of no workspace), sorted by run id. A line
-// that cannot be read is skipped; a missing file is no run.
+// Runs returns the runs whose last line names workspace ("" for the runs of no workspace), one for each run folder,
+// sorted by run id and then by folder. A line that cannot be read is skipped; a missing file is no run.
 func (i *Index) Runs(workspace string) ([]Ref, error) {
 	ls, err := i.lines()
 	if err != nil {
@@ -220,17 +224,23 @@ func (i *Index) Runs(workspace string) ([]Ref, error) {
 				Org: l.Org, Umbrella: l.Umbrella, Product: l.Product, Leaf: l.Leaf, Ended: l.Event == EventEnd})
 		}
 	}
-	sort.Slice(out, func(a, b int) bool { return out[a].Run < out[b].Run })
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].Run != out[b].Run {
+			return out[a].Run < out[b].Run
+		}
+		return out[a].Dir < out[b].Dir
+	})
 	return out, nil
 }
 
-// Last returns the last line of a run, and false when the index holds none or cannot be read.
-func (i *Index) Last(id string) (Line, bool) {
+// Last returns the last line of the run whose absolute folder is dir, and false when the index holds none or cannot
+// be read.
+func (i *Index) Last(dir string) (Line, bool) {
 	ls, err := i.lines()
 	if err != nil {
 		return Line{}, false
 	}
-	l, ok := fold(ls)[id]
+	l, ok := fold(ls)[filepath.Clean(dir)]
 	return l, ok
 }
 
@@ -287,8 +297,8 @@ func replace(dir, path string, data []byte) error {
 const maxDepth = 4
 
 // Reindex scans root to a depth of 4 for <project>/.factory/runs/<valid id>/run.json, and appends a start line, with
-// workspace, for each run the index does not hold yet (under any workspace). It writes nothing under root, deletes
-// nothing and marks nothing. It returns how many lines it added.
+// workspace, for each run folder the index does not hold yet (under any workspace). It writes nothing under root,
+// deletes nothing and marks nothing. It returns how many lines it added.
 func (i *Index) Reindex(workspace, root string) (int, error) {
 	root, err := filepath.Abs(root) // the lines hold absolute folders
 	if err != nil {
@@ -330,11 +340,13 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 		return 0, err
 	}
 	sort.Strings(found)
+	// The scan, the reads of each run.json and the git calls of each project's chain hold no lock, as they may be
+	// long and an Append gives up after lockWait; what the index holds is read, and the lines appended, under one
+	// lock, so a line another process appends in between is seen and never followed by one of another workspace.
+	candidates := i.linesOf(workspace, found)
 	if i.afterScan != nil {
 		i.afterScan()
 	}
-	// The scan holds no lock, as it may be long; what the index holds is read, and the lines appended, under one
-	// lock, so a line another process appends in between is seen and never followed by one of another workspace.
 	if err := os.MkdirAll(i.dir, 0o700); err != nil {
 		return 0, err
 	}
@@ -342,27 +354,50 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	added, err := i.appendMissing(f, workspace, found)
+	added, err := appendMissing(f, candidates)
 	return added, errors.Join(err, unlock(f))
 }
 
-// appendMissing appends to f, whose lock the caller holds, a start line for each run folder the index does not hold.
-func (i *Index) appendMissing(f *os.File, workspace string, found []string) (int, error) {
+// linesOf is the start line of each run folder of found, with the chain of each project looked up once.
+func (i *Index) linesOf(workspace string, found []string) []Line {
+	chain := i.chain
+	if chain == nil {
+		chain = Chain
+	}
+	type names struct{ org, umbrella, product string }
+	chains := map[string]names{}
+	out := make([]Line, 0, len(found))
+	for _, dir := range found {
+		project := ProjectOf(dir)
+		n, ok := chains[project]
+		if !ok {
+			n.org, n.umbrella, n.product = chain(project)
+			chains[project] = n
+		}
+		l := lineOf(workspace, dir, filepath.Base(dir))
+		l.Org, l.Umbrella, l.Product = n.org, n.umbrella, n.product
+		out = append(out, l)
+	}
+	return out
+}
+
+// appendMissing appends to f, whose lock the caller holds, each line of candidates whose run folder the index does
+// not hold.
+func appendMissing(f *os.File, candidates []Line) (int, error) {
 	data, err := io.ReadAll(f) // a new file reads from its start; O_APPEND moves only the writes
 	if err != nil {
 		return 0, err
 	}
 	held := fold(ParseLines(data))
 	added := 0
-	for _, dir := range found {
-		id := filepath.Base(dir)
-		if _, ok := held[id]; ok {
+	for _, l := range candidates {
+		if _, ok := held[l.Dir]; ok {
 			continue
 		}
-		if err := appendLocked(f, lineOf(workspace, dir, id)); err != nil {
+		if err := appendLocked(f, l); err != nil {
 			return added, err
 		}
-		held[id] = Line{}
+		held[l.Dir] = l
 		added++
 	}
 	return added, nil
@@ -388,11 +423,10 @@ func runsOf(project string) []string {
 	return out
 }
 
-// lineOf is the start line of a run found on disk: what its run.json says, when it can be read, and the time its id
-// gives.
+// lineOf is the start line of a run found on disk, without its project's chain: what its run.json says, when it can
+// be read, and the time its id gives.
 func lineOf(workspace, dir, id string) Line {
 	l := Line{Event: EventStart, Run: id, Workspace: workspace, Dir: dir, Time: IDTime(id)}
-	l.Org, l.Umbrella, l.Product = Chain(ProjectOf(dir))
 	if s, err := run.LoadStateToRead(dir); err == nil {
 		l.Graph, l.Leaf = s.Graph, OneLeaf(s.Leaves)
 		if s.Brief != "" {

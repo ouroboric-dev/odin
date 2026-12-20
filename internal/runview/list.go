@@ -96,10 +96,11 @@ var maxListedRuns = 4096
 
 // ListRuns gives the runs of refs as a list of workspaceDir (spec §3.4): each entry is what List makes of the run, with
 // the product, leaf and brief of its ref when they are not empty, ranked as List ranks. A ref whose folder is gone, or
-// whose folder is no run folder, has an entry with an error. A folder named twice has one entry, the first ref's. The
-// same id from two different projects is not folded: ids are a time and six random hex digits. The cache has one entry
-// per run folder, apart from List's, shared by every workspace; an entry goes when its folder is gone, and past
-// maxListedRuns the entries this call did not name go first.
+// whose folder is no run folder, has an entry with an error. A run is its folder: a folder named twice has one entry,
+// the first ref's, and the same id in two projects is two entries, one per folder, as the index keeps them (the loop
+// experiments resume one frozen run in a copy of the project per cell). The cache has one entry per run folder, apart
+// from List's, shared by every workspace; an entry goes when its folder is gone, and past maxListedRuns the entries
+// this call did not name go first.
 func (r *Reader) ListRuns(workspaceDir string, refs []RunRef) *schema.RunList {
 	out := &schema.RunList{Project: workspaceDir, Runs: []schema.RunListEntry{}}
 	r.mu.Lock()
