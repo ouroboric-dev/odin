@@ -715,7 +715,7 @@ func TestDashboardServes(t *testing.T) {
 func TestDashboardTheSameIDInTwoWorkspaces(t *testing.T) {
 	x := newDashboard(t)
 	twin := runID(1301)
-	cellA, cellB := filepath.Join(t.TempDir(), "cell-a"), filepath.Join(t.TempDir(), "cell-b")
+	cellA, cellB := filepath.Join(x.studio, "cell-a", "project"), filepath.Join(x.studio, "cell-b", "project")
 	x.src.add("example-studio", copyRun(t, fixture(t, "Gate"), cellA, twin, nil), "alpha")
 	x.src.add("other", copyRun(t, fixture(t, "Gate"), cellB, twin, nil), "beta")
 	for _, ws := range []string{"example-studio", "other"} {
@@ -749,7 +749,7 @@ func TestDashboardTheSameIDInTwoWorkspaces(t *testing.T) {
 func TestDashboardRefusesAnIDTwoFoldersOfAWorkspaceShare(t *testing.T) {
 	x := newDashboard(t)
 	twin := runID(1302)
-	cellA, cellB := filepath.Join(t.TempDir(), "cell-a"), filepath.Join(t.TempDir(), "cell-b")
+	cellA, cellB := filepath.Join(x.studio, "cell-a", "project"), filepath.Join(x.studio, "cell-b", "project")
 	x.src.add("example-studio", copyRun(t, fixture(t, "Gate"), cellA, twin, nil), "alpha")
 	x.src.add("example-studio", copyRun(t, fixture(t, "Gate"), cellB, twin, nil), "alpha")
 	ids := listIDs(runListAnswer(t, dget(t, x.d, x.runs("example-studio")+"api/runs")))
@@ -761,8 +761,8 @@ func TestDashboardRefusesAnIDTwoFoldersOfAWorkspaceShare(t *testing.T) {
 		dask(x.d, http.MethodGet, x.runs("example-studio")+"api/view?run="+twin, nil),
 		dpost(x, "example-studio", "approve", twin, `{"gate":"design-gate"}`, nil),
 	} {
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "cell-a") || !strings.Contains(w.Body.String(), "cell-b") {
-			t.Errorf("= %d: %.200s; want 409 naming cell-a and cell-b", w.Code, w.Body)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "cell-a/project") || !strings.Contains(w.Body.String(), "cell-b/project") {
+			t.Errorf("= %d: %.300s; want 409 naming cell-a/project and cell-b/project", w.Code, w.Body)
 		}
 	}
 	if x.start.count() != 0 {
