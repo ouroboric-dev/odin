@@ -87,12 +87,8 @@ func (s *Setup) prepareLocal() error {
 				return fmt.Errorf("role %s names local/%s, and %s names no model list (models: file:)", role, name, s.ConfigPath)
 			}
 			if s.Models == nil { // read for the first local role only: a config with no local role needs no list
-				m := s.Config.Models
-				data, err := os.ReadFile(m.File)
-				if err != nil {
-					return fmt.Errorf("the model list: %w", err)
-				}
-				if s.Models, err = schema.ParseModels(m.File, data); err != nil {
+				var err error
+				if s.Models, err = agents.LoadModels(s.Config.Models); err != nil {
 					return err
 				}
 			}
