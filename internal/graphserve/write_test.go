@@ -14,12 +14,14 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// fakeStarter records each command it is given and never starts a process. A process "ends" when its release is called.
+// fakeStarter records each command it is given and never starts a process. A process "ends" when its release is
+// closed, with the error waitErr holds then.
 type fakeStarter struct {
 	mu      sync.Mutex
 	started []Command
 	release []chan struct{}
 	err     error
+	waitErr error
 }
 
 func (f *fakeStarter) start(c Command) (func() error, error) {
@@ -31,7 +33,12 @@ func (f *fakeStarter) start(c Command) (func() error, error) {
 	f.started = append(f.started, c)
 	ch := make(chan struct{})
 	f.release = append(f.release, ch)
-	return func() error { <-ch; return nil }, nil
+	return func() error {
+		<-ch
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.waitErr
+	}, nil
 }
 
 func (f *fakeStarter) count() int {

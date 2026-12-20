@@ -32,6 +32,7 @@ import (
 //	<ws>/runs/api/approve, reject   POST, as in write.go, in the project of the run
 //	<ws>/runs/api/clean-plan?id=&level=  the cleaning engine's plan of one run, which changes nothing (clean.go)
 //	<ws>/runs/api/clean             POST {id, level, discard_unpushed}: starts ygg runs rm of the run (clean.go)
+//	<ws>/runs/api/clean-log?id=     the end of the log of the run's last clean from this workspace (clean.go)
 //
 //	""                              the landing page: the workspaces, each with its running and total runs
 //	a/...                           the landing page's files
@@ -56,6 +57,9 @@ type DashboardOptions struct {
 	Key    string     // 32 hex characters; empty: a new random key
 	Start  Starter    // as Options.Start
 	Output OutputSink // as Options.Output
+	// ConfigDir is the operator's config folder: the logs of the dashboard's cleans are in its clean-logs/, outside
+	// anything a clean removes. "": the dashboard starts no clean.
+	ConfigDir string
 }
 
 // Dashboard serves the run dashboard. Every run route is answered by a Server of the run's project, made for the
@@ -68,6 +72,7 @@ type Dashboard struct {
 	output  OutputSink
 	answers *answers // one answer or clean at a time for a run folder, across every workspace
 	probe   runclean.Probe
+	config  string // DashboardOptions.ConfigDir
 }
 
 var dashboardKey = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -89,7 +94,8 @@ func NewDashboard(o DashboardOptions) (*Dashboard, error) {
 		return nil, errors.New("the dashboard's key is 32 lower case hex characters")
 	}
 	d := &Dashboard{src: o.Source, key: key, runs: runview.NewReader(16), start: o.Start, output: o.Output,
-		answers: &answers{running: map[string]bool{}}, probe: runclean.NewProbe()}
+		answers: &answers{running: map[string]bool{}}, probe: runclean.NewProbe(),
+		config: o.ConfigDir}
 	if d.start == nil {
 		d.start = startYgg
 	}
@@ -108,7 +114,7 @@ func (d *Dashboard) Serve(ctx context.Context, port int, ready func(address stri
 var runRoutes = map[string]string{
 	"": http.MethodGet, "a/": http.MethodGet, "api/runs": http.MethodGet, "api/run": http.MethodGet,
 	"api/view": http.MethodGet, "api/approve": http.MethodPost, "api/reject": http.MethodPost,
-	"api/clean-plan": http.MethodGet, "api/clean": http.MethodPost,
+	"api/clean-plan": http.MethodGet, "api/clean": http.MethodPost, "api/clean-log": http.MethodGet,
 }
 
 // Handler answers requests for the dashboard, on the port the server listens on, with graphserve's rules: only its own
@@ -183,6 +189,8 @@ func (d *Dashboard) Handler(port int) http.Handler {
 			d.serveCleanPlan(w, r, ws)
 		case "api/clean":
 			d.serveClean(w, r, ws)
+		case "api/clean-log":
+			d.serveCleanLog(w, r, ws)
 		}
 	})
 }

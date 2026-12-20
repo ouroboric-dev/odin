@@ -71,6 +71,7 @@ type dashboard struct {
 	a, b, c                 string    // the projects
 	gate, done, live, loose string    // run ids
 	otherGate               string
+	cfg                     string // the operator's config folder of a clean test (clean_test.go), else ""
 	mu                      sync.Mutex
 }
 

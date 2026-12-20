@@ -190,33 +190,3 @@ func TestAnAnswerThatFailsLeavesItsWordsInTheRunView(t *testing.T) {
 		t.Errorf("answer = %+v", a)
 	}
 }
-
-// TestAnswerLogOfAClean: the process of a clean (RC-T05) prints to clean.log of the run's folder, which no gate's log
-// can be; a clean names no gate, and a verb that is none of approve, reject and clean is refused.
-func TestAnswerLogOfAClean(t *testing.T) {
-	project := t.TempDir()
-	id := runID(914)
-	dir := copyRun(t, fixture(t, "Gate"), project, id, nil)
-	before := snapshot(t, dir)
-	for _, c := range [][2]string{{"design-gate", "clean"}, {"", "delete"}, {"", "rm"}, {"design-gate", "Clean"}} {
-		if out, err := AnswerLog(project, id, c[0], c[1]); err == nil {
-			out.Close()
-			t.Errorf("AnswerLog(gate %q, verb %q) opened a log", c[0], c[1])
-		}
-	}
-	if snapshot(t, dir) != before {
-		t.Error("a refused log changed the run's folder")
-	}
-	out, err := AnswerLog(project, id, "", "clean")
-	if err != nil {
-		t.Fatal(err)
-	}
-	printAndClose(t, out, "removed run "+id+"\n")
-	waitFor(t, "the words", func() bool {
-		b, _ := os.ReadFile(filepath.Join(dir, "clean.log"))
-		return strings.Contains(string(b), "removed run")
-	})
-	if got := logOf(t, project, id, "clean.log"); !strings.HasPrefix(got, "--- clean 20") {
-		t.Errorf("clean.log = %q", got)
-	}
-}

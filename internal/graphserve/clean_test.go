@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,10 +32,16 @@ const sandboxFactory = "roles:\n  planner: { agent: scripted, model: none, scrip
 // sinkCall is one call of a recording OutputSink.
 type sinkCall struct{ project, id, gate, verb string }
 
-// cleanDashboard is newDashboard's, with a sink that records each call in full.
+// cleanDashboard is newDashboard's, with a sink that records each call in full, and an operator's config folder
+// (x.cfg) that holds the clean logs. Each run of example-studio says in its run.json that it ran with the factory.yaml
+// of the workspace's folder, which is not there until withFactory writes it.
 func cleanDashboard(t *testing.T) (*dashboard, func() []sinkCall) {
 	t.Helper()
 	x := newDashboard(t)
+	x.cfg = t.TempDir()
+	for _, ref := range x.src.runs["example-studio"] {
+		recordConfig(t, ref.Dir, filepath.Join(x.studio, "factory.yaml"))
+	}
 	var mu sync.Mutex
 	var calls []sinkCall
 	sink := func(project, id, gate, verb string) (*os.File, error) {
@@ -42,7 +50,7 @@ func cleanDashboard(t *testing.T) (*dashboard, func() []sinkCall) {
 		mu.Unlock()
 		return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	}
-	d, err := NewDashboard(DashboardOptions{Source: x.src, Start: x.start.start, Output: sink})
+	d, err := NewDashboard(DashboardOptions{Source: x.src, Start: x.start.start, Output: sink, ConfigDir: x.cfg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +60,25 @@ func cleanDashboard(t *testing.T) (*dashboard, func() []sinkCall) {
 		defer mu.Unlock()
 		return slices.Clone(calls)
 	}
+}
+
+// recordConfig sets the config_path of the run.json of the run of dir, as ygg run records the config it ran with.
+func recordConfig(t *testing.T, dir, config string) {
+	t.Helper()
+	st, err := run.LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.ConfigPath = config
+	if err := st.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// cleanLog is the clean log of run id in x's config folder, "" when there is none.
+func (x *dashboard) cleanLog(id string) string {
+	b, _ := os.ReadFile(filepath.Join(x.cfg, "clean-logs", id+".log"))
+	return string(b)
 }
 
 // withFactory writes a factory.yaml with a sandbox section into the folder of workspace example-studio.
@@ -248,8 +275,11 @@ func TestCleanStartsYggRunsRm(t *testing.T) {
 	if x.start.started[0].Out == nil {
 		t.Error("the process has no output")
 	}
-	if g := sinks(); !slices.Equal(g, []sinkCall{{x.b, x.done, "", "clean"}}) {
-		t.Errorf("the output was opened as %+v", g)
+	if out := x.start.started[0].Out; out == nil || out.Name() != filepath.Join(x.cfg, "clean-logs", x.done+".log") {
+		t.Errorf("the process prints to %v, want its clean log", out)
+	}
+	if g := sinks(); len(g) != 0 {
+		t.Errorf("a clean opened the answers' sink: %+v", g)
 	}
 
 	// One process at a time for a run: a second clean, or an answer, waits for the first to end.
@@ -438,40 +468,190 @@ func TestCleanStarterFailureFreesTheRun(t *testing.T) {
 	}
 }
 
-// TestCleanLog: with the editor's AnswerLog, what the clean's process prints is kept in clean.log of the run's folder;
-// a run whose folder is gone (its lines are all that is left to forget) prints to the null device.
+// TestCleanLog: what the clean's process prints, and how it ended, is kept in clean-logs/<id>.log of the operator's
+// config folder, outside anything a clean removes: the log survives the run's folder, a new clean of the run begins it
+// again, and api/clean-log gives its end to the run page of the workspace the clean was started from.
 func TestCleanLog(t *testing.T) {
-	x := newDashboard(t)
-	d, err := NewDashboard(DashboardOptions{Source: x.src, Start: x.start.start, Output: AnswerLog})
-	if err != nil {
-		t.Fatal(err)
+	x, _ := cleanDashboard(t)
+	cleanLogOf := func(ws, id string) *httptest.ResponseRecorder {
+		return dask(x.d, http.MethodGet, x.runs(ws)+"api/clean-log?id="+url.QueryEscape(id), nil)
 	}
-	x.d = d
+	if w := cleanLogOf("example-studio", x.done); w.Code != http.StatusNotFound {
+		t.Errorf("the log of a run never cleaned = %d, want 404", w.Code)
+	}
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil); w.Code != http.StatusAccepted {
 		t.Fatalf("clean = %d: %s", w.Code, w.Body)
 	}
-	printAndClose(t, x.start.started[0].Out, "forgot run "+x.done+"\n")
-	waitFor(t, "the log", func() bool {
-		b, _ := os.ReadFile(filepath.Join(run.Dir(x.b, x.done), "clean.log"))
-		return strings.Contains(string(b), "forgot run")
-	})
-	if got := logOf(t, x.b, x.done, "clean.log"); !strings.HasPrefix(got, "--- clean 20") {
-		t.Errorf("clean.log = %q", got)
+	if _, err := x.start.started[0].Out.WriteString("ygg: the lock of run " + x.done + " is held\n"); err != nil {
+		t.Fatal(err)
+	}
+	// The run's folder goes (a delete that failed half way): the log is not in it.
+	if err := os.RemoveAll(run.Dir(x.b, x.done)); err != nil {
+		t.Fatal(err)
+	}
+	x.start.mu.Lock()
+	x.start.waitErr = exec.Command("sh", "-c", "exit 3").Run()
+	x.start.mu.Unlock()
+	close(x.start.release[0])
+	waitFor(t, "the exit line", func() bool { return strings.HasSuffix(x.cleanLog(x.done), "exit 3\n") })
+	got := x.cleanLog(x.done)
+	if !strings.HasPrefix(got, "--- clean "+x.done+" level forget workspace example-studio 20") || !strings.Contains(got, "is held") {
+		t.Errorf("the log is %q", got)
+	}
+	info, err := os.Stat(filepath.Join(x.cfg, "clean-logs"))
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("the logs' folder: %v %v", info, err)
+	}
+	if info, err := os.Stat(filepath.Join(x.cfg, "clean-logs", x.done+".log")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the log file: %v %v", info, err)
+	}
+	w := cleanLogOf("example-studio", x.done)
+	var l struct{ Log string }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &l) != nil || l.Log != got {
+		t.Errorf("api/clean-log = %d %s", w.Code, w.Body)
+	}
+	// Only through the workspace the clean was started from, and under the plan route's checks.
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"another workspace": cleanLogOf("other", x.done),
+		"not a run id":      cleanLogOf("example-studio", "../clean-logs/"+x.done),
+		"another origin": dask(x.d, http.MethodGet, x.runs("example-studio")+"api/clean-log?id="+x.done,
+			map[string]string{"Origin": "http://evil.example"}),
+		"a POST": dask(x.d, http.MethodPost, x.runs("example-studio")+"api/clean-log?id="+x.done, nil),
+	} {
+		if w.Code == http.StatusOK {
+			t.Errorf("%s = 200", name)
+		}
 	}
 
-	gone := runID(1501)
-	dir := run.Dir(x.c, gone)
-	x.src.mu.Lock()
-	x.src.runs["example-studio"] = append(x.src.runs["example-studio"], runindex.Ref{Run: gone, Workspace: "example-studio", Dir: dir})
-	x.src.mu.Unlock()
-	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(gone, "forget", false), nil); w.Code != http.StatusAccepted {
-		t.Fatalf("forget a run whose folder is gone = %d: %s", w.Code, w.Body)
+	// A new clean of a run begins its log again; a process that ends well says exit 0.
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.gate, "forget", false), nil); w.Code != http.StatusAccepted {
+		t.Fatalf("clean = %d: %s", w.Code, w.Body)
 	}
-	if out := x.start.started[1].Out; out == nil || out.Name() != os.DevNull {
-		t.Errorf("the output of a gone run's clean is %v, want the null device", out)
+	x.start.mu.Lock()
+	x.start.waitErr = nil
+	x.start.mu.Unlock()
+	close(x.start.release[1])
+	waitFor(t, "the exit line", func() bool { return strings.HasSuffix(x.cleanLog(x.gate), "exit 0\n") })
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.gate, "forget", false), nil); w.Code != http.StatusAccepted {
+		t.Fatalf("a second clean = %d: %s", w.Code, w.Body)
 	}
-	if _, err := os.Lstat(dir); err == nil {
-		t.Error("the clean made the gone run's folder")
+	if got := x.cleanLog(x.gate); strings.Count(got, "--- clean") != 1 || strings.Contains(got, "exit 0") {
+		t.Errorf("the second clean's log is %q, want its own lines alone", got)
+	}
+
+	// A process that cannot start says so.
+	x.start.mu.Lock()
+	x.start.err = os.ErrPermission
+	x.start.mu.Unlock()
+	if w := cleanPost(x, "unassigned", "api/clean", cleanBodyOf(x.loose, "forget", false), nil); w.Code != http.StatusInternalServerError {
+		t.Fatalf("= %d, want 500", w.Code)
+	}
+	if got := x.cleanLog(x.loose); !strings.Contains(got, "start failed: ") {
+		t.Errorf("the log of a clean that did not start is %q", got)
+	}
+}
+
+// TestCleanLogNeverFollowsALink: a link planted as a clean log, or as the logs' folder, is not followed: the clean is
+// refused, starts nothing and writes nothing behind the link.
+func TestCleanLogNeverFollowsALink(t *testing.T) {
+	x, _ := cleanDashboard(t)
+	outside := filepath.Join(t.TempDir(), "victim.txt")
+	writeTo(t, outside, "keep")
+	if err := os.Mkdir(filepath.Join(x.cfg, "clean-logs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(x.cfg, "clean-logs", x.done+".log")); err != nil {
+		t.Fatal(err)
+	}
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil); w.Code != http.StatusInternalServerError {
+		t.Errorf("a clean whose log is a link = %d: %s; want 500", w.Code, w.Body)
+	}
+	if w := dask(x.d, http.MethodGet, x.runs("example-studio")+"api/clean-log?id="+x.done, nil); w.Code == http.StatusOK {
+		t.Errorf("api/clean-log read through a link: %s", w.Body)
+	}
+
+	// The logs' folder itself a link.
+	elsewhere := t.TempDir()
+	if err := os.RemoveAll(filepath.Join(x.cfg, "clean-logs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(x.cfg, "clean-logs")); err != nil {
+		t.Fatal(err)
+	}
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil); w.Code != http.StatusInternalServerError {
+		t.Errorf("a clean whose logs' folder is a link = %d: %s; want 500", w.Code, w.Body)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "keep" {
+		t.Errorf("the file behind the link is %q", b)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("a file was made behind the link: %v", entries)
+	}
+	if x.start.count() != 0 {
+		t.Errorf("started %d processes", x.start.count())
+	}
+}
+
+// TestCleanUsesTheConfigTheRunRan: at levels run and clone the clean's process stops the run's containers with the
+// workspace's factory.yaml only when run.json says the run ran with that file; another config, or none recorded, is
+// refused with the command that cleans it in a shell. Level forget needs no config.
+func TestCleanUsesTheConfigTheRunRan(t *testing.T) {
+	x, _ := cleanDashboard(t)
+	x.withFactory(t)
+	const discard = "&discard_unpushed=true"
+	if p := getPlan(t, x, "example-studio", x.done, "run", discard); p.Decision != "ok" {
+		t.Errorf("the run ran with the workspace's factory.yaml: %+v", p)
+	}
+	// The same file, named another way.
+	recordConfig(t, run.Dir(x.b, x.done), x.studio+"/./sub/../factory.yaml")
+	if p := getPlan(t, x, "example-studio", x.done, "run", discard); p.Decision != "ok" {
+		t.Errorf("the same path, not clean: %+v", p)
+	}
+	other := filepath.Join(t.TempDir(), "with\nnewline", "factory.yaml")
+	recordConfig(t, run.Dir(x.b, x.done), other)
+	p := getPlan(t, x, "example-studio", x.done, "run", discard)
+	if p.Decision != "refused" || !strings.Contains(p.Reason, "ygg runs rm "+x.done+" --level run") ||
+		!strings.Contains(p.Reason, strconv.Quote(other)) || strings.Contains(p.Reason, "\n") {
+		t.Errorf("another config: %+v", p)
+	}
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "run", true), nil); w.Code != http.StatusConflict {
+		t.Errorf("clean with another config = %d: %s; want 409", w.Code, w.Body)
+	}
+	recordConfig(t, run.Dir(x.b, x.done), "")
+	if p := getPlan(t, x, "example-studio", x.done, "clone", discard); p.Decision != "refused" {
+		t.Errorf("no config recorded, clone: %+v", p)
+	}
+	p = getPlan(t, x, "example-studio", x.done, "run", discard)
+	if p.Decision != "refused" || !strings.Contains(p.Reason, "records no config") || !strings.Contains(p.Reason, "--config") {
+		t.Errorf("no config recorded: %+v", p)
+	}
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "run", true), nil); w.Code != http.StatusConflict {
+		t.Errorf("clean with no config recorded = %d: %s; want 409", w.Code, w.Body)
+	}
+	if x.start.count() != 0 {
+		t.Errorf("started %d processes", x.start.count())
+	}
+	if p := getPlan(t, x, "example-studio", x.done, "forget"); p.Decision != "ok" {
+		t.Errorf("forget needs no config: %+v", p)
+	}
+}
+
+// TestCleanBodyLimitAndAnAnswerFirst: a body over the limit is a 400; a clean of a run that an answer's process holds
+// is a 409.
+func TestCleanBodyLimitAndAnAnswerFirst(t *testing.T) {
+	x, _ := cleanDashboard(t)
+	big := `{"id":"` + x.gate + `","level":"forget","discard_unpushed":false` + strings.Repeat(" ", maxAnswerBody) + `}`
+	if w := cleanPost(x, "example-studio", "api/clean", big, nil); w.Code != http.StatusBadRequest {
+		t.Errorf("a body over 64 KiB = %d: %s; want 400", w.Code, w.Body)
+	}
+	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		t.Fatalf("approve = %d: %s", w.Code, w.Body)
+	}
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.gate, "forget", false), nil); w.Code != http.StatusConflict {
+		t.Errorf("a clean while an approve runs = %d: %s; want 409", w.Code, w.Body)
+	}
+	if x.start.count() != 1 {
+		t.Errorf("started %d processes, want the approve's alone", x.start.count())
 	}
 }
 
@@ -482,7 +662,7 @@ func TestCleanOfADisposableClone(t *testing.T) {
 	work := t.TempDir()
 	project := filepath.Join(work, "project")
 	id := runID(1601)
-	dir := copyRun(t, fixture(t, "Done"), project, id, nil)
+	dir := copyRun(t, fixture(t, "Done"), project, id, func(st *run.State) { st.ConfigPath = filepath.Join(x.studio, "factory.yaml") })
 	x.src.mu.Lock()
 	x.src.runs["example-studio"] = append(x.src.runs["example-studio"], runindex.Ref{Run: id, Workspace: "example-studio", Dir: dir, Disposable: true})
 	x.src.mu.Unlock()

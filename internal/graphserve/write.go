@@ -20,12 +20,14 @@ import (
 
 // The two routes that write (DD-T04): POST api/approve and POST api/reject, each with ?run=<id>. A route never runs the
 // engine in its request: it starts `ygg approve` or `ygg reject`, as the operator would at the command line, in a
-// process of its own (its own process group, so it outlives the server), and answers 202 at once. The run's ledger
-// shows what the process did.
+// process of its own, and answers 202 at once. The run's ledger shows what the process did. The process is in a group
+// of its own, so a Ctrl-C to the server does not reach it; but its output is a pipe the server reads (AnswerLog), so
+// when the server exits first the process ends at its next print, as a command does whose terminal closed. The
+// dashboard's clean (clean.go) prints to a file instead, and so goes on to its end.
 
 // Command is one process the server asks its Starter to start.
 type Command struct {
-	Args []string // the arguments of ygg: approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT]
+	Args []string // the arguments of ygg: approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT], or runs rm (clean.go)
 	Out  *os.File // where the process's standard output and error go; never nil (the Output sink, else the null device)
 }
 
@@ -33,9 +35,8 @@ type Command struct {
 // fake; the default starts this executable.
 type Starter func(Command) (wait func() error, err error)
 
-// OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project and the gate it answers,
-// or of the verb "clean" (the dashboard's clean, clean.go), with no gate. The server closes the file when the process
-// ends. AnswerLog is the one the graph editor and the dashboard use.
+// OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project and the gate it answers.
+// The server closes the file when the process ends. AnswerLog is the one the graph editor uses.
 type OutputSink func(project, runID, gate, verb string) (*os.File, error)
 
 // startYgg is the default Starter: this executable with the command's arguments, detached in a group of its own.

@@ -68,7 +68,7 @@ func (c *command) dashboard(args []string) int {
 	}
 	d, err := graphserve.NewDashboard(graphserve.DashboardOptions{
 		Source: dashboardSource{list: workspace.OpenList(cfg), index: runindex.Open(cfg)},
-		Key:    key, Output: graphserve.AnswerLog,
+		Key:    key, Output: graphserve.AnswerLog, ConfigDir: cfg,
 	})
 	if err != nil {
 		return c.refuse(err)
