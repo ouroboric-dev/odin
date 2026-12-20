@@ -626,14 +626,87 @@ func TestASymlinkedLockIsRefused(t *testing.T) {
 		}
 		doc := func(string) error { plant(); return nil }
 		removed, err := Apply(p, ix, probe, doc)
-		if err == nil || len(removed) != 0 {
-			t.Errorf("%v: Apply = %v, %v; want the symlinked lock refused", lvl, removed, err)
-		}
 		if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%v: the lock's target was made: %v", lvl, err)
 		}
+		if lvl == Forget { // forget removes no folder: a lock it cannot take is nothing to lock
+			if err != nil || len(removed) != 1 || len(dirsOf(t, ix)) != 0 {
+				t.Errorf("forget: Apply = %v, %v, index %v; want the lines gone", removed, err, dirsOf(t, ix))
+			}
+			continue
+		}
+		if err == nil || len(removed) != 0 {
+			t.Errorf("%v: Apply = %v, %v; want the symlinked lock refused", lvl, removed, err)
+		}
 		if got := dirsOf(t, ix); len(got) != 1 {
 			t.Errorf("%v: index %v", lvl, got)
+		}
+	}
+}
+
+// Level forget takes the lines of a run whose folder is a symlink, or no folder, and touches nothing at the link's
+// target; levels run and clone refuse it (TestSymlinkIsNeverFollowed).
+func TestForgetARunFolderThatIsNoFolder(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"symlink", "file"} {
+		project := work(t, "w")
+		a := addRun(t, project, idA, true)
+		elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+		addRun(t, elsewhere, idA, true)
+		if err := os.Remove(filepath.Join(run.Dir(elsewhere, idA), "lock")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(a.Dir); err != nil {
+			t.Fatal(err)
+		}
+		if kind == "symlink" {
+			if err := os.Symlink(run.Dir(elsewhere, idA), a.Dir); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			write(t, a.Dir, "not a folder")
+		}
+		ix := index(t, a)
+		before := snapshot(t, filepath.Dir(elsewhere))
+		beforeProject := snapshot(t, project)
+		removed, err := Apply(mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Forget}, newProbe()), ix, newProbe(), nil)
+		if err != nil || !slices.Equal(removed, []string{a.Dir}) || len(dirsOf(t, ix)) != 0 {
+			t.Errorf("%s: Apply = %v, %v, index %v; want the lines gone", kind, removed, err, dirsOf(t, ix))
+		}
+		sameSnap(t, kind+": the link's target", snapshot(t, filepath.Dir(elsewhere)), before)
+		sameSnap(t, kind+": the project", snapshot(t, project), beforeProject)
+	}
+}
+
+// A project where no lock was ever taken (no <run>/lock, no .factory/locks) is cleaned at every level; level forget
+// makes no lock file in the folder it keeps.
+func TestApplyWithNoLockFiles(t *testing.T) {
+	t.Parallel()
+	for _, lvl := range levels {
+		project := work(t, "w")
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		for _, p := range []string{filepath.Join(a.Dir, "lock"), filepath.Join(b.Dir, "lock"), filepath.Dir(run.RunsLock(project))} {
+			if err := os.RemoveAll(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ix := index(t, a, b)
+		before := snapshot(t, filepath.Dir(project))
+		var doc doctor
+		removed, err := Apply(mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: lvl}, newProbe()), ix, newProbe(), doc.run)
+		if err != nil || len(removed) != 2 || len(dirsOf(t, ix)) != 0 {
+			t.Errorf("%v: Apply = %v, %v, index %v; want both gone", lvl, removed, err, dirsOf(t, ix))
+		}
+		after := snapshot(t, filepath.Dir(filepath.Dir(project)))
+		switch lvl {
+		case Forget:
+			sameSnap(t, "forget", snapshot(t, filepath.Dir(project)), before)
+		case Run:
+			sameSnap(t, "run", snapshot(t, filepath.Dir(project)), without(before, a.Dir, b.Dir))
+		case Clone:
+			if _, ok := after[filepath.Dir(project)]; ok {
+				t.Errorf("clone: %s is still there", filepath.Dir(project))
+			}
 		}
 	}
 }
@@ -643,14 +716,31 @@ func TestTakeLock(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "lock")
-	release, err := takeLock(path)
+	if _, err := takeLock(path, false); !errors.Is(err, errNoLock) {
+		t.Errorf("takeLock of a missing lock, not to create: %v, want errNoLock", err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("takeLock not to create made the file: %v", err)
+	}
+	release, err := takeLock(path, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "by-lock-take")
+	r0, err := lock.Take(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r0()
+	mine, _ := os.Stat(path)
+	theirs, _ := os.Stat(other)
+	if mine.Mode().Perm() != theirs.Mode().Perm() {
+		t.Errorf("takeLock made the lock %v, lock.Take makes %v", mine.Mode().Perm(), theirs.Mode().Perm())
 	}
 	if _, err := lock.Take(path); !errors.Is(err, lock.ErrHeld) {
 		t.Errorf("lock.Take while takeLock holds it: %v, want ErrHeld", err)
 	}
-	if _, err := takeLock(path); !errors.Is(err, lock.ErrHeld) {
+	if _, err := takeLock(path, true); !errors.Is(err, lock.ErrHeld) {
 		t.Errorf("takeLock twice: %v, want ErrHeld", err)
 	}
 	release()
@@ -658,12 +748,12 @@ func TestTakeLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lock.Take after release: %v", err)
 	}
-	if _, err := takeLock(path); !errors.Is(err, lock.ErrHeld) {
+	if _, err := takeLock(path, true); !errors.Is(err, lock.ErrHeld) {
 		t.Errorf("takeLock while lock.Take holds it: %v, want ErrHeld", err)
 	}
 	r()
 	missing := filepath.Join(dir, "gone", "lock")
-	if _, err := takeLock(missing); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := takeLock(missing, true); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("takeLock in a missing folder: %v, want not exist", err)
 	}
 	if _, err := os.Lstat(filepath.Dir(missing)); !errors.Is(err, fs.ErrNotExist) {

@@ -185,7 +185,7 @@ func lockAll(project string, ds []Decision) (func(), error) {
 	if ds[0].Level != Clone {
 		return releaseRuns, nil
 	}
-	releaseProject, err := takeLock(run.RunsLock(project))
+	releaseProject, err := takeLock(run.RunsLock(project), true)
 	switch {
 	case errors.Is(err, fs.ErrNotExist): // no .factory/locks: no run ever advanced here, there is nothing to lock
 		return releaseRuns, nil
@@ -199,8 +199,10 @@ func lockAll(project string, ds []Decision) (func(), error) {
 	return func() { releaseProject(); releaseRuns() }, nil
 }
 
-// lockRuns takes the lock of each run of ds, never waiting. A run folder that is gone refuses them, unless goneOK.
-func lockRuns(project string, ds []Decision, goneOK bool) (func(), error) {
+// lockRuns takes the lock of each run of ds, never waiting. For forget, which removes no folder, a run with no lock
+// to take (its folder gone, a symlink or no folder, its lock file missing or a symlink) is nothing to lock, and no
+// lock file is made; otherwise such a run refuses them.
+func lockRuns(project string, ds []Decision, forget bool) (func(), error) {
 	var releases []func()
 	releaseAll := func() {
 		for _, r := range slices.Backward(releases) {
@@ -212,12 +214,12 @@ func lockRuns(project string, ds []Decision, goneOK bool) (func(), error) {
 		if where == "" {
 			where = d.Project
 		}
-		r, err := takeLock(filepath.Join(d.Dir, "lock"))
+		r, err := takeLock(filepath.Join(d.Dir, "lock"), !forget)
 		switch {
 		case err == nil:
 			releases = append(releases, r)
 			continue
-		case errors.Is(err, fs.ErrNotExist) && goneOK:
+		case errors.Is(err, errNoLock) && forget:
 			continue
 		}
 		releaseAll()
@@ -233,27 +235,38 @@ func lockRuns(project string, ds []Decision, goneOK bool) (func(), error) {
 	return releaseAll, nil
 }
 
+// errNoLock is why takeLock found no lock it may take: no real folder holds it, or the lock file is missing (and not
+// to be made), a symlink or not a regular file.
+var errNoLock = errors.New("no lock to take")
+
+// lockMode is the mode lock.Take makes a lock file with.
+const lockMode fs.FileMode = 0o644
+
 // takeLock takes the flock of the lock file at path, as lock.Take does, so it excludes a ygg that takes the same
 // lock, and never waits: a held lock is lock.ErrHeld. Unlike lock.Take it makes no folder, so it never brings back a
-// run folder another clean removed (a missing folder is fs.ErrNotExist), and it never follows a symlink: a lock file
-// is created only in a real folder, and only when it is not there.
-func takeLock(path string) (func(), error) {
+// run folder another clean removed (a missing folder is fs.ErrNotExist and errNoLock), and it never follows a
+// symlink: a lock file is made, when create is set, only in a real folder and only when it is not there. Every other
+// lock it cannot take is errNoLock.
+func takeLock(path string, create bool) (func(), error) {
 	path = filepath.Clean(path)
 	if reason := realDir(filepath.Dir(path)); reason != "" {
 		if _, err := os.Lstat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%s: %w", reason, fs.ErrNotExist)
+			return nil, fmt.Errorf("%s: %w %w", reason, errNoLock, fs.ErrNotExist)
 		}
-		return nil, errors.New(reason)
+		return nil, fmt.Errorf("%s: %w", reason, errNoLock)
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if !create {
+			return nil, fmt.Errorf("%s: %w", path, errNoLock)
+		}
+		f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, lockMode)
 		if errors.Is(err, fs.ErrExist) {
 			f, err = os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 		}
 	}
 	if errors.Is(err, syscall.ELOOP) {
-		return nil, errors.New(symlink(path, path))
+		return nil, fmt.Errorf("%s: %w", symlink(path, path), errNoLock)
 	}
 	if err != nil {
 		return nil, err
@@ -263,7 +276,7 @@ func takeLock(path string) (func(), error) {
 		return nil, errors.Join(err, f.Close())
 	}
 	if now, err := os.Lstat(path); err != nil || !opened.Mode().IsRegular() || !os.SameFile(opened, now) {
-		return nil, errors.Join(fmt.Errorf("%s is not the lock file ygg opened", path), err, f.Close())
+		return nil, errors.Join(fmt.Errorf("%s is not the lock file ygg opened: %w", path, errNoLock), err, f.Close())
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
