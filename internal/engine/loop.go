@@ -339,9 +339,6 @@ func (l *loopSteps) recordCheck(ctx context.Context, rl *realm.Realm, attempt in
 	defer func() { r.State.Leaves[n.Repo] = rec }()
 	if passed {
 		if c, ok := l.passedRecord(ctx, rl, attempt, name); ok {
-			// Until the engine records forms, every record it writes is full: the records of an earlier commit go here,
-			// as they did before a full record stayed with its commit.
-			rec.Checked = slices.DeleteFunc(rec.Checked, func(k run.CheckRecord) bool { return k.Commit != c.Commit })
 			rec.KeepPassed(c)
 			return
 		}

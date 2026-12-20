@@ -19,10 +19,18 @@ import (
 // The change checks-run-once (CO-T01): Odin keeps a record of each check of a loop's ladder that passed, in the
 // leaf's run record, with what the check read. Nothing reads the records yet.
 
-// checkedNames is the names of the checks the leaf repo has records of, in the order they were written.
+// checkedNames is the names of the checks the leaf repo has records of on its commit now, in the order they were
+// written. A full record of an earlier commit stays and is not counted.
 func checkedNames(r *run.Run, repo string) []string {
 	var names []string
+	head := ""
+	if l, err := r.Leaf(repo); err == nil {
+		head, _ = l.Head(context.Background())
+	}
 	for _, c := range r.State.Leaves[repo].Checked {
+		if c.Commit != head {
+			continue
+		}
 		names = append(names, c.Check)
 	}
 	return names
@@ -53,7 +61,10 @@ func wantRecords(t *testing.T, r *run.Run, repo, loop string, attempt int, contr
 		t.Fatalf("the leaf is at %.12s, and attempt %d committed %.12s", head, attempt, c)
 	}
 	for _, c := range r.State.Leaves[repo].Checked {
-		if c.Commit != head || c.Main != main || c.RealmSHA256 != rl.Hash || rl.Hash == "" || c.DesignSHA256 != r.State.DesignSHA256 ||
+		if c.Commit != head {
+			continue // a full record of an earlier commit stays with its commit
+		}
+		if c.Main != main || c.RealmSHA256 != rl.Hash || rl.Hash == "" || c.DesignSHA256 != r.State.DesignSHA256 ||
 			c.Contract != contract || c.Loop != loop || c.Attempt != attempt || c.Ended.Before(began) || c.Ended.After(time.Now()) {
 			t.Errorf("record %+v; want commit %.12s, main %.12s, realm %.12s, design %q, contract %q, loop %s, attempt %d, ended since %s",
 				c, head, main, rl.Hash, r.State.DesignSHA256, contract, loop, attempt, began)
@@ -71,7 +82,7 @@ func wantRecords(t *testing.T, r *run.Run, repo, loop string, attempt int, contr
 }
 
 // After a loop passes, each check of its last attempt has a record on that attempt's commit. lint passed in the first
-// attempt too, on another commit: that record is gone.
+// attempt too, on another commit: that full record stays with its commit and is not counted here.
 func TestAfterALoopPassesEachCheckOfItsLastAttemptHasARecordOnItsCommit(t *testing.T) {
 	t.Parallel()
 	script := "steps:\n  build:\n" +
