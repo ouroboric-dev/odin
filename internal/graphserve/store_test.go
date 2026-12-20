@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -81,7 +82,7 @@ func factory(t *testing.T, roles ...string) (*schema.Factory, string) {
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := schema.LoadFactory(path)
+	cfg, err := schema.LoadFactory(path, adapters.All)
 	if err != nil {
 		t.Fatal(err)
 	}

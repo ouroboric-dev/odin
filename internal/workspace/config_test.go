@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
@@ -21,7 +22,7 @@ func TestWriteConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := schema.ParseFactory(file, data)
+	f, err := schema.ParseFactory(file, data, adapters.All)
 	if err != nil {
 		t.Fatalf("the example does not parse: %v", err)
 	}

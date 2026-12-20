@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
@@ -345,7 +346,7 @@ func warnBudget(r *run.Run, node string) error {
 // A local model bills nothing. A subscription's session has a cost figure, what it would cost on the API, and bills
 // nothing either.
 func billed(adapter, model string, u gungnir.Usage) gungnir.Usage {
-	if schema.PaidModel(adapter, model) {
+	if schema.PaidModel(adapters.All, adapter, model) {
 		u.BilledUSD = u.CostUSD
 	}
 	return u

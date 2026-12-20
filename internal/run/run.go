@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gleipnir/skills"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -130,7 +131,7 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 			return nil, err
 		}
 	}
-	if s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData); err != nil {
+	if s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData, adapters.All); err != nil {
 		return nil, err
 	}
 	s.ConfigSHA256 = sum(cfgData)
@@ -929,7 +930,7 @@ func realmRecipe(r *realm.Realm) plan.Recipe {
 
 // Meter returns the budget of this run: its caps against its own usage and the day's journal.
 func (r *Run) Meter() *budget.Meter {
-	return &budget.Meter{Run: &r.State.Usage, Caps: r.Setup.Config.Budget, USD: r.Setup.Config.PaysPerToken(), Journal: r.Setup.Journal}
+	return &budget.Meter{Run: &r.State.Usage, Caps: r.Setup.Config.Budget, USD: r.Setup.Config.PaysPerToken(adapters.All), Journal: r.Setup.Journal}
 }
 
 // Spend counts what a session used, whether or not it succeeded: in the day's journal first, so a

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
+
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -35,16 +37,12 @@ func readsImages(r *run.Run, role string) bool {
 	return ok && a.ReadsImages()
 }
 
-// ReadsImages says whether the adapter that factory.yaml names for role reads images, without the adapter: claude-code
-// does, opencode when the role sets images: true, and no other does. It is what ygg doctor asks.
+// ReadsImages says whether the adapter that factory.yaml names for role reads images, without the adapter, as the
+// registry's spec for it says: claude-code does, opencode when the role sets images: true, and no other does. An
+// agent the registry does not hold reads none. It is what ygg doctor asks.
 func ReadsImages(role schema.Role) bool {
-	switch role.Agent {
-	case "claude-code":
-		return true
-	case "opencode":
-		return role.Images
-	}
-	return false
+	spec, ok := adapters.All.Find(role.Agent)
+	return ok && spec.ReadsImages != nil && spec.ReadsImages(role)
 }
 
 // ScreenRoles lists the roles of g whose sessions declare the input screens, each once, in the graph's order. It reads

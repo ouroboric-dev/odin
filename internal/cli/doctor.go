@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -155,7 +157,7 @@ func exit(bad bool) int {
 }
 
 func checkConfig(path string, report func(level, what, msg string)) *schema.Factory {
-	f, err := schema.LoadFactory(path)
+	f, err := loadFactory(path)
 	if err != nil {
 		var ce *schema.CapsError
 		if errors.As(err, &ce) {
@@ -292,14 +294,49 @@ func checkBudget(f *schema.Factory, report func(level, what, msg string)) {
 	report("OK", "budget", describeCaps(f, gungnir.Usage{}, day)+" (journal "+j.Dir+")")
 }
 
-// checkPrices warns of an OpenCode role on a Claude model through OpenRouter that has no price. OpenRouter
-// reports a cost of 0 for those models, so the session adds no dollars to per_run.usd or per_day.usd, and
-// gleipnir refuses it after the tokens are spent. A warning, not an error: the factory may not use the role.
-func checkPrices(f *schema.Factory, report func(level, what, msg string)) {
+// adapterWarnings asks the adapter of each role, in the roles' sorted order, for its warnings (agent.Spec.Doctor): each
+// is "<what>: <message>", with {role} where the role's name goes. It returns each with its role's name put in.
+func adapterWarnings(f *schema.Factory) (whats, msgs []string) {
+	env := agent.Env{Privacy: f.Privacy, Getenv: os.Getenv}
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
 		r := f.Roles[name]
-		if r.Agent == "opencode" && r.Price == nil && strings.HasPrefix(r.Model, "openrouter/anthropic/") {
-			report("WARN", "price", fmt.Sprintf("role %s uses %s, which OpenRouter reports at cost 0; set roles.%s.price in factory.yaml or its sessions are refused and the dollar caps cannot count them", name, r.Model, name))
+		spec, ok := adapters.All.Find(r.Agent)
+		if !ok || spec.Doctor == nil {
+			continue
+		}
+		for _, w := range spec.Doctor(r, env) {
+			what, msg, found := strings.Cut(w, ": ")
+			if !found {
+				what, msg = "adapter", w
+			}
+			whats = append(whats, what)
+			msgs = append(msgs, strings.ReplaceAll(msg, "{role}", name))
+		}
+	}
+	return whats, msgs
+}
+
+// checkPrices reports what the adapters warn of before the sandbox is checked: every warning that is not about the
+// environment. The OpenCode adapter warns of a role on a Claude model through OpenRouter that has no price: OpenRouter
+// reports a cost of 0 for those models, so the session adds no dollars to per_run.usd or per_day.usd, and gleipnir
+// refuses it after the tokens are spent. A warning, not an error: the factory may not use the role.
+func checkPrices(f *schema.Factory, report func(level, what, msg string)) {
+	whats, msgs := adapterWarnings(f)
+	for i, what := range whats {
+		if what != "env" {
+			report("WARN", what, msgs[i])
+		}
+	}
+}
+
+// checkEnv reports the adapters' warnings about this shell's environment, each text once.
+func checkEnv(f *schema.Factory, report func(level, what, msg string)) {
+	whats, msgs := adapterWarnings(f)
+	var seen []string
+	for i, what := range whats {
+		if what == "env" && !slices.Contains(seen, msgs[i]) {
+			seen = append(seen, msgs[i])
+			report("WARN", what, msgs[i])
 		}
 	}
 }
@@ -309,12 +346,7 @@ func checkPrices(f *schema.Factory, report func(level, what, msg string)) {
 // and no container a killed ygg left is still running. It stops what it finds, because a run that no
 // process holds will never stop it.
 func (c *command) checkSandbox(project string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
-	for _, r := range f.Roles {
-		if r.Agent == "claude-code" && os.Getenv("ANTHROPIC_API_KEY") != "" {
-			report("WARN", "env", "ANTHROPIC_API_KEY is set in this shell; claude-code sessions never receive it, and bill the subscription")
-			break
-		}
-	}
+	checkEnv(f, report)
 	if f.Sandbox == nil {
 		report("WARN", "sandbox", "no sandbox section: leaf commands run on the host, and checkpoints aren't scanned for secrets (only scripted roles can run)")
 		return true // no container of a bump can hold a product

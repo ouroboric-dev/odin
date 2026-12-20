@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -162,7 +163,7 @@ func hexSum(b []byte) string {
 func TestGraphNamesAPackALibraryGraphOrAFolder(t *testing.T) {
 	flow, parts := libraryPair(t)
 	cfg := libraryConfig(t, flow, parts)
-	parsed, err := schema.ParseFactory(cfg, mustRead(t, cfg))
+	parsed, err := schema.ParseFactory(cfg, mustRead(t, cfg), adapters.All)
 	if err != nil {
 		t.Fatal(err)
 	}

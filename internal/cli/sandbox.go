@@ -36,7 +36,7 @@ func (c *command) sandbox(args []string) int {
 	if len(f.realms) == 0 && !f.all || len(f.realms) > 0 && f.all {
 		return c.refuse(errors.New("sandbox build needs --realm (once for each realm) or --all, not both"))
 	}
-	cfg, err := schema.LoadFactory(f.config)
+	cfg, err := loadFactory(f.config)
 	if err != nil {
 		return c.refuse(err)
 	}

@@ -13,7 +13,8 @@ var updateDoctorGolden = flag.Bool("update-doctor-golden", false, "rewrite testd
 // ygg doctor's text is the same before and after the adapters answer for themselves (agent-adapters spec §4.2): a
 // config with a claude-code role, an opencode role on an unpriced Claude model through OpenRouter and a scripted role,
 // with ANTHROPIC_API_KEY set, prints the golden file byte for byte (the folders of the test are named {PROJECT}, {TMP} and
-// {STATE}, and the host engine's own error text is {ENGINE}). Serial: it sets the process environment.
+// {STATE}, and the host engine's own error text is {ENGINE}).
+// serial: it sets the process environment.
 func TestDoctorOutputIsUnchanged(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "dummy-not-a-key")
 	state := t.TempDir()

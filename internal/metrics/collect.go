@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -169,7 +170,7 @@ func sessionUsage(e gungnir.Event) (Usage, bool) {
 	if e.CostEstimated {
 		u.EstimatedUSD = e.CostUSD
 	}
-	if schema.PaidModel(e.Adapter, e.Model) {
+	if schema.PaidModel(adapters.All, e.Adapter, e.Model) {
 		u.BilledUSD = e.CostUSD
 	}
 	if _, local := schema.LocalModel(e.Model); local || e.Provider == "local" {

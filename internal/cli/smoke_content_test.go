@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gleipnir/scripted"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/process"
@@ -164,7 +165,7 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 	}
 	// The run is unattended: the design and the UI gates pass by themselves. The libraries let the same config run
 	// the library graph voluspa/software, whose steps and loops are jormungandr's.
-	cfg, err := schema.LoadFactory(filepath.Join(smokeContentDir, "factory.example.yaml"))
+	cfg, err := schema.LoadFactory(filepath.Join(smokeContentDir, "factory.example.yaml"), adapters.All)
 	if err != nil {
 		t.Fatalf("factory.example.yaml: %v", err)
 	}
@@ -280,7 +281,7 @@ func TestTheContentSmokeAnswersEverySessionOfTheSoftwareGraph(t *testing.T) {
 
 	// A reviewer that declares the input screens is refused before the UI design when its adapter reads no images
 	// (engine.checkScreenReaders): the scripted adapter reads them when its script says images: true.
-	cfg, err := schema.LoadFactory(filepath.Join(smokeContentDir, "factory.example.yaml"))
+	cfg, err := schema.LoadFactory(filepath.Join(smokeContentDir, "factory.example.yaml"), adapters.All)
 	if err != nil {
 		t.Fatalf("factory.example.yaml: %v", err)
 	}

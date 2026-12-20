@@ -123,7 +123,7 @@ func (c *command) enginePaths(config string, paths [][2]string) ([]string, error
 	if config == "" {
 		return nil, nil
 	}
-	cfg, err := schema.LoadFactory(config)
+	cfg, err := loadFactory(config)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (c *command) modelsBuild(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	cfg, err := schema.LoadFactory(f.config)
+	cfg, err := loadFactory(f.config)
 	if err != nil {
 		return c.refuse(err)
 	}

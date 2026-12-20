@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/task/tasktest"
@@ -39,7 +40,7 @@ func leadPack(t *testing.T, change func(graph string) string) string {
 // loadForChecks loads what GraphChecks reads, as Prepare loads it: factory.yaml, the graph pack and its graph.
 func loadForChecks(t *testing.T, cfgPath, packDir string) (*schema.Factory, *realm.Realm, *schema.Graph) {
 	t.Helper()
-	cfg, err := schema.LoadFactory(cfgPath)
+	cfg, err := schema.LoadFactory(cfgPath, adapters.All)
 	if err != nil {
 		t.Fatal(err)
 	}

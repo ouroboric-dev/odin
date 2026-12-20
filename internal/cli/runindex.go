@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 	"github.com/ouroboric-dev/odin/internal/workspace"
@@ -20,7 +19,7 @@ import (
 func (c *command) runWorkspace(f *flags) (string, error) {
 	name, from := f.workspace, "--workspace"
 	if !f.set["workspace"] {
-		cfg, err := schema.LoadFactory(f.config)
+		cfg, err := loadFactory(f.config)
 		if err != nil || cfg.Workspace == "" {
 			return "", nil
 		}

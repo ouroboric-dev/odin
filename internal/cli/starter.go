@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/starter"
 )
@@ -43,7 +42,7 @@ func (c *command) starter(args []string) int {
 		fmt.Fprintf(c.err, "ygg starter: %s\n", strings.TrimPrefix(err.Error(), "starter: ")) // Gungnir's renderer says starter: too
 		return starterRefused
 	}
-	cfg, err := schema.LoadFactory(f.config)
+	cfg, err := loadFactory(f.config)
 	if err != nil {
 		return refuse(err)
 	}

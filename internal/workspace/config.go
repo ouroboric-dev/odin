@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
@@ -25,7 +26,7 @@ func WriteConfig(dir, name string) error {
 	}
 	text := strings.Replace(exampleFactory, "workspace: NAME\n", "workspace: "+name+"\n", 1)
 	file := filepath.Join(dir, "factory.yaml")
-	if _, err := schema.ParseFactory(file, []byte(text)); err != nil {
+	if _, err := schema.ParseFactory(file, []byte(text), adapters.All); err != nil {
 		return fmt.Errorf("the example config does not parse: %w", err)
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
