@@ -26,7 +26,12 @@ func LoadKey(configDir string) (string, error) {
 	}
 	k := strings.TrimSpace(string(data))
 	if !keyRe.MatchString(k) {
-		return "", fmt.Errorf("%s does not hold a key of 32 hex characters; delete it or run ygg dashboard rotate-key", path)
+		return "", fmt.Errorf("%s does not hold a key of 32 hex characters; delete the file to make a new key", path)
+	}
+	if st, err := os.Stat(filepath.Clean(path)); err == nil && st.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(filepath.Clean(path), 0o600); err != nil {
+			return "", err
+		}
 	}
 	return k, nil
 }

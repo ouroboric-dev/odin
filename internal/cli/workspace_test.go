@@ -86,3 +86,19 @@ func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
 		t.Errorf("entry not added: %q", out)
 	}
 }
+
+// serial: sets XDG_CONFIG_HOME.
+func TestWorkspaceAddRollsBackWhenTheConfigFails(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := wsMain(t, "workspace", "add", "example-studio", filepath.Join(blocker, "es"))
+	if code == 0 {
+		t.Fatal("add should fail")
+	}
+	if _, out, _ := wsMain(t, "workspace", "list"); out != "" {
+		t.Errorf("the entry was not rolled back: %q", out)
+	}
+}

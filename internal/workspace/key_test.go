@@ -44,3 +44,24 @@ func TestLoadKeyRefusesABadFile(t *testing.T) {
 		t.Error("a malformed key file should be refused")
 	}
 }
+
+func TestLoadKeyTightensTheMode(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	path := filepath.Join(cfg, "dashboard.key")
+	const k = "0123456789abcdef0123456789abcdef"
+	if err := os.WriteFile(path, []byte(k+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	open := os.FileMode(0o644)
+	if err := os.Chmod(path, open); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadKey(cfg)
+	if err != nil || got != k {
+		t.Fatalf("%q, %v", got, err)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", st.Mode().Perm())
+	}
+}

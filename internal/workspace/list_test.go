@@ -72,3 +72,14 @@ func TestListRefusesUnknownKey(t *testing.T) {
 		}
 	}
 }
+
+func TestListFileIsPrivate(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	if err := OpenList(cfg).Add("example-studio", "/w/es"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(filepath.Join(cfg, "workspaces.yaml")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("mode: %v, %v", st, err)
+	}
+}

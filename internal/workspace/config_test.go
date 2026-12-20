@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,5 +49,46 @@ func TestAddNeverTouchesFactoryYaml(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "factory.yaml")); !os.IsNotExist(err) {
 		t.Errorf("List.Add made factory.yaml: %v", err)
+	}
+}
+
+func noTemp(t *testing.T, dir string) {
+	t.Helper()
+	m, _ := filepath.Glob(filepath.Join(dir, "*.tmp-*"))
+	if len(m) != 0 {
+		t.Errorf("temporary files left: %v", m)
+	}
+}
+
+func TestWriteConfigLeavesNoTempFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := WriteConfig(dir, "example-studio"); err != nil {
+		t.Fatal(err)
+	}
+	noTemp(t, dir)
+	if err := WriteConfig(dir, "example-studio"); !errors.Is(err, ErrConfigExists) {
+		t.Fatalf("second call: %v", err)
+	}
+	noTemp(t, dir)
+	if st, _ := os.Stat(filepath.Join(dir, "factory.yaml")); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", st.Mode())
+	}
+}
+
+func TestWriteConfigFailureLeavesNothing(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	blocker := filepath.Join(root, "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// a folder under a regular file can't be made: the write fails
+	if err := WriteConfig(filepath.Join(blocker, "es"), "example-studio"); err == nil || errors.Is(err, ErrConfigExists) {
+		t.Fatalf("want a write error, got %v", err)
+	}
+	noTemp(t, root)
+	if m, _ := filepath.Glob(filepath.Join(root, "*", "*")); len(m) != 0 {
+		t.Errorf("left: %v", m)
 	}
 }

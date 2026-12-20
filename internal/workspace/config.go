@@ -31,13 +31,23 @@ func WriteConfig(dir, name string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Clean(file), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("%w: %s is left as it is", ErrConfigExists, file)
-	}
+	tmp, err := os.CreateTemp(dir, "factory.yaml.tmp-*")
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(text)
-	return errors.Join(err, f.Close())
+	defer os.Remove(tmp.Name())
+	if err := writeSynced(tmp, []byte(text), 0o600); err != nil {
+		return errors.Join(err, tmp.Close())
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// A hard link fails when the file exists, so an existing config is never replaced, and a file that appears is whole.
+	if err := os.Link(tmp.Name(), filepath.Clean(file)); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w: %s is left as it is", ErrConfigExists, file)
+		}
+		return err
+	}
+	return nil
 }
