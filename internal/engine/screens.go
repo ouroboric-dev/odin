@@ -10,7 +10,6 @@ import (
 	"strconv"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
-
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
