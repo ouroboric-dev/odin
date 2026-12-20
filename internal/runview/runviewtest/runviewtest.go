@@ -333,7 +333,7 @@ func config(t testing.TB, body string) string {
 func roles(script string, names ...string) string {
 	s := "roles:\n"
 	for _, n := range names {
-		s += "  " + n + ": { agent: scripted, model: none, script: " + script + " }\n"
+		s += "  " + n + ": { agent: scripted, model: none, options: { script: " + script + " } }\n"
 	}
 	return s
 }

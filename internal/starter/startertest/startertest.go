@@ -91,7 +91,7 @@ func Build(t testing.TB, umbrella string) Fixture {
 	if err := os.CopyFS(f.Store, os.DirFS(filepath.Join(Testdata(), "realms"))); err != nil {
 		t.Fatal(err)
 	}
-	Write(t, f.Config, "roles:\n  planner: { agent: scripted, model: none, script: none }\n"+
+	Write(t, f.Config, "roles:\n  planner: { agent: scripted, model: none, options: { script: none } }\n"+
 		"budget:\n  per_run: { tokens: 1, turns: 1 }\n  per_day: { tokens: 1, turns: 1 }\n"+
 		"realms:\n  dir: "+f.Store+"\n")
 	Repo(t, f.Umbrella, map[string]string{"umbrella.yaml": umbrella, "README.md": "# Example Studio\n"})

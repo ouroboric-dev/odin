@@ -37,7 +37,7 @@ func givenUpGallery(t *testing.T) (dir, id, runDir, store, brief string) {
 	if err := os.CopyFS(store, os.DirFS(realmsDir(t))); err != nil {
 		t.Fatal(err)
 	}
-	body := "mode: unattended\ngates:\n  design: auto\nroles:\n  planner: { agent: scripted, model: none, script: " + path + " }\n  implementer: { agent: scripted, model: none, script: " + path + " }\n" +
+	body := "mode: unattended\ngates:\n  design: auto\nroles:\n  planner: { agent: scripted, model: none, options: { script: " + path + " } }\n  implementer: { agent: scripted, model: none, options: { script: " + path + " } }\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + store + "\ngraphs:\n  dir: " + store + "\n"
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
 	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {

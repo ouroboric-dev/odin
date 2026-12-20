@@ -33,7 +33,7 @@ func TestApprovingALoopWhoseCheckDidNotRunIsRefusedAtTheCommandLine(t *testing.T
 		filepath.Join(realm, "graph.yaml"):   "name: test\nversion: 1.0.0\nschema: 2\nnodes:\n" + loop,
 		filepath.Join(realm, "p.md"):         "Do the work.\n",
 		filepath.Join(cfgDir, "script.yaml"): "steps:\n  build:\n    - actions: [ { write: { path: build.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n",
-		filepath.Join(cfgDir, "factory.yaml"): "mode: key-points\nroles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n" +
+		filepath.Join(cfgDir, "factory.yaml"): "mode: key-points\nroles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n" +
 			"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\nsandbox:\n  engine: unix:///run/ygg-test.sock\n",
 	} {
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {

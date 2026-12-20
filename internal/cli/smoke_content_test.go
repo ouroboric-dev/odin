@@ -153,7 +153,7 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"planner", "designer", "implementer", "reviewer", "retrospective"} {
-		if !strings.Contains(string(example), role+": { agent: scripted, model: none, script: ") {
+		if !strings.Contains(string(example), role+": { agent: scripted, model: none, options: { script: ") {
 			t.Errorf("factory.example.yaml gives the %s no script", role)
 		}
 	}

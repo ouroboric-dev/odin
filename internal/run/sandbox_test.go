@@ -22,7 +22,7 @@ func startSandboxed(t *testing.T) (*Run, *sandboxfake.Sandbox, string, Hooks) {
 	project := treetest.Project(t, "repos/app")
 	fake := &sandboxfake.Sandbox{}
 	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }}
-	script := "{ agent: scripted, model: none, script: " + filepath.Join(toySandbox(t), "script.yaml") + " }"
+	script := "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
 	r, err := Start(ctx, Options{Project: project, Config: sandboxConfig(t, script, ""), Graph: toySandbox(t), Hooks: h})
 	if err != nil {
 		t.Fatal(err)

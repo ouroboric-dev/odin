@@ -60,7 +60,7 @@ func startOptions(t *testing.T, o setup) run.Options {
 		o.budget = "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	}
 	if o.roles == "" {
-		o.roles = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n"
+		o.roles = "roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n"
 	}
 	if o.journal == "" {
 		o.journal = filepath.Join(cfg, "spend")

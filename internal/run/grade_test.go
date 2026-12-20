@@ -47,7 +47,7 @@ func TestAGradeNodeWithAGraderNeedsTheSandboxSection(t *testing.T) {
 	t.Parallel()
 	tk := tasktest.New(t)
 	script := filepath.Join(toySandbox(t), "script.yaml")
-	head := "roles:\n  planner: { agent: scripted, model: none, script: " + script + " }\n  implementer: { agent: scripted, model: none, script: " + script + " }\n" + fullCaps
+	head := "roles:\n  planner: { agent: scripted, model: none, options: { script: " + script + " } }\n  implementer: { agent: scripted, model: none, options: { script: " + script + " } }\n" + fullCaps
 	for name, c := range map[string]struct {
 		body    string
 		refused bool
@@ -83,7 +83,7 @@ func TestTheRunHoldsAGraderOnlyWithBothSections(t *testing.T) {
 				NewGrader:  func(*SandboxSetup, string) (Grader, error) { made++; return noGrader{}, nil },
 			}
 			realm := toySandbox(t)
-			r, err := Start(ctx, Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, "{ agent: scripted, model: none, script: "+filepath.Join(realm, "script.yaml")+" }", c.extra), Graph: realm, Hooks: h})
+			r, err := Start(ctx, Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, "{ agent: scripted, model: none, options: { script: "+filepath.Join(realm, "script.yaml")+" } }", c.extra), Graph: realm, Hooks: h})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +99,7 @@ func TestExportAppIsTheProjectAsCommittedAndNothingMore(t *testing.T) {
 	t.Parallel()
 	realm := toySandbox(t)
 	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}
-	r, err := Start(ctx, Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, "{ agent: scripted, model: none, script: "+filepath.Join(realm, "script.yaml")+" }", ""), Graph: realm, Hooks: h})
+	r, err := Start(ctx, Options{Project: treetest.Project(t, "repos/app"), Config: sandboxConfig(t, "{ agent: scripted, model: none, options: { script: "+filepath.Join(realm, "script.yaml")+" } }", ""), Graph: realm, Hooks: h})
 	if err != nil {
 		t.Fatal(err)
 	}

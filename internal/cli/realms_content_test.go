@@ -354,7 +354,7 @@ func newRealRealms(t *testing.T) *realRealms {
 	if err := os.WriteFile(path, []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	roles := "{ agent: scripted, model: none, script: " + path + " }"
+	roles := "{ agent: scripted, model: none, options: { script: " + path + " } }"
 	// No grader section: the graph's grade is skipped, and the retrospective reads a record with no grade (ruling R63).
 	// The sandbox section names no real engine: the stub engine plays the sandboxes, so the run draws the screens'
 	// prototype pages and photographs a task's screens as the graph and the web realm ask.

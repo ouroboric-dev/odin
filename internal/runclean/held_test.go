@@ -138,7 +138,7 @@ func TestRealProbeEngine(t *testing.T) {
 	state := func(configPath string) {
 		write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"done","config_path":"`+configPath+`"}`)
 	}
-	const base = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n" +
+	const base = "roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n" +
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	state(config)
 	write(t, config, base+"sandbox:\n  engine: unix:///run/es.sock\n")

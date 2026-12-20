@@ -2,6 +2,8 @@ package agents
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -163,5 +165,19 @@ func TestARoleInactivityOutOfRangeIsRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "inactivity") {
 			t.Errorf("inactivity %q: err = %v, want a refusal that names inactivity", v, err)
 		}
+	}
+}
+
+func TestAScriptedRoleTakesItsScriptFromOptions(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "replay.yaml"), []byte("steps: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(schema.Role{Agent: "scripted", Model: "none", Options: map[string]any{"script": "replay.yaml"}}, dir, Options{})
+	if err != nil || a == nil || a.Name() != "scripted" {
+		t.Fatalf("New with options.script relative to the config folder = %v, %v", a, err)
+	}
+	if _, err := New(schema.Role{Agent: "scripted", Model: "none"}, dir, Options{}); err == nil {
+		t.Error("a scripted role with no options.script was accepted")
 	}
 }

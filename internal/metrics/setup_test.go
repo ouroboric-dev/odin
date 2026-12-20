@@ -25,8 +25,8 @@ func sum(b []byte) string {
 func setupFake(t *testing.T) *fake {
 	t.Helper()
 	config := filepath.Join(t.TempDir(), "factory.yaml")
-	body := "roles:\n  planner: { agent: scripted, model: none, script: s.yaml, reasoning: low }\n" +
-		"  implementer: { agent: scripted, model: none, script: s.yaml }\n" +
+	body := "roles:\n  planner: { agent: scripted, model: none, options: { script: s.yaml }, reasoning: low }\n" +
+		"  implementer: { agent: scripted, model: none, options: { script: s.yaml } }\n" +
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	if err := os.WriteFile(config, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

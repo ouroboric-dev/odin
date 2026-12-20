@@ -1,0 +1,8 @@
+{"title": "Gallery version", "slug": "version",
+ "summary": "The gallery tells anyone who asks which version is running, and its web page shows it.",
+ "goals": "A person or a program can ask the server its version; the home page shows it.",
+ "non_goals": "No login, no galleries, no other pages.",
+ "success_criteria": "GET /api/version answers the version, and the home page shows API version: 0.1.0.",
+ "context": "The gallery has an API and a web app; the web app already shows whether the API is up.",
+ "product_at_user_level": "A person opens the home page and reads the version of the API below the health line.",
+ "decisions": [], "open_questions": []}

@@ -45,7 +45,7 @@ func needsProject(t *testing.T, consumes, pin, init bool) (Options, *sandboxfake
 	}
 	fake := &sandboxfake.Sandbox{}
 	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }}
-	script := "{ agent: scripted, model: none, script: " + filepath.Join(toySandbox(t), "script.yaml") + " }"
+	script := "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
 	cfg := sandboxConfig(t, script, "realms:\n  dir: "+store+"\ngraphs:\n  dir: "+store+"\n")
 	return Options{Project: treetest.Build(t, root), Config: cfg, Graph: "midgard-react", Hooks: h}, fake
 }

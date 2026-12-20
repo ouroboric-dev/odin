@@ -59,7 +59,7 @@ func gradedRunOf(t *testing.T, withGrader bool, more string) (dir, config, id st
 	realm, cfgDir := t.TempDir(), t.TempDir()
 	os.MkdirAll(filepath.Join(realm, "t"), 0o755)
 	script := "steps:\n  a:\n    - actions: [ { write: { path: build.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: built, output: '{\"summary\": \"done\"}' }\n"
-	cfg := "mode: unattended\nroles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n" +
+	cfg := "mode: unattended\nroles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n" +
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\nsandbox:\n  engine: unix:///run/ygg-test.sock\n"
 	if withGrader {
 		cfg += "grader:\n  tasks_dir: " + tk.TasksDir + "\n  suite_dir: " + tk.SuiteDir + "\n  timeout: 30m\n  memory: 4g\n  cpus: 4\n"

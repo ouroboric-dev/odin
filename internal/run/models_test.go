@@ -88,7 +88,7 @@ func (l *localSetup) config(t *testing.T, planner, implementer, extra string) st
 }
 
 func scriptedRole(t *testing.T) string {
-	return "{ agent: scripted, model: none, script: " + filepath.Join(toySandbox(t), "script.yaml") + " }"
+	return "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
 }
 
 func noRunFolder(t *testing.T, project string) {

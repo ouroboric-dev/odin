@@ -196,7 +196,7 @@ func TestAScratchSandboxStartsOnTheFactoryLayerWithTheModelAPIsAsItsOnlyEgress(t
 	t.Parallel()
 	fake := &sandboxfake.Sandbox{}
 	r := startRealms(t, realmsSetup{
-		roles:  "roles:\n  planner: { agent: claude-code, model: sonnet }\n  implementer: { agent: scripted, model: none, script: script.yaml }\n",
+		roles:  "roles:\n  planner: { agent: claude-code, model: sonnet }\n  implementer: { agent: scripted, model: none, options: { script: script.yaml } }\n",
 		nodes:  scratchNode + build, // build names the leaf, so the run has one
 		script: "steps: {}\n",
 		realms: []realmFiles{

@@ -54,7 +54,7 @@ func TestTheProjectCopyHoldsOnlyCommittedFilesOfListedLeaves(t *testing.T) {
 	mustGit(t, project, "commit", "-q", "-m", "a readme")
 	realm := toySandbox(t)
 	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}
-	r, err := Start(ctx, Options{Project: project, Config: sandboxConfig(t, "{ agent: scripted, model: none, script: "+filepath.Join(realm, "script.yaml")+" }", ""), Graph: realm, Hooks: h})
+	r, err := Start(ctx, Options{Project: project, Config: sandboxConfig(t, "{ agent: scripted, model: none, options: { script: "+filepath.Join(realm, "script.yaml")+" } }", ""), Graph: realm, Hooks: h})
 	if err != nil {
 		t.Fatal(err)
 	}

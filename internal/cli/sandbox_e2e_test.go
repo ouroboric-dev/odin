@@ -56,8 +56,8 @@ func TestSandboxEscapes(t *testing.T) {
 	script := filepath.Join(cfgDir, "script.yaml")
 	os.WriteFile(script, []byte(hostile), 0o644)
 	config := filepath.Join(cfgDir, "factory.yaml")
-	os.WriteFile(config, []byte("mode: unattended\ngates: { design: auto }\nroles:\n  planner: { agent: scripted, model: none, script: "+script+" }\n"+
-		"  implementer: { agent: scripted, model: none, script: "+script+" }\n"+
+	os.WriteFile(config, []byte("mode: unattended\ngates: { design: auto }\nroles:\n  planner: { agent: scripted, model: none, options: { script: "+script+" } }\n"+
+		"  implementer: { agent: scripted, model: none, options: { script: "+script+" } }\n"+
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"+
 		"sandbox:\n  engine: "+socket+"\n  mounts: [ { host: "+tree+", engine: "+engineTree+" } ]\n"), 0o644)
 

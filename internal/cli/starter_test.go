@@ -123,7 +123,7 @@ func TestStarterRefusalsAndUsage(t *testing.T) {
 
 	f := startertest.Build(t, startertest.Umbrella)
 	noRealms := filepath.Join(t.TempDir(), "factory.yaml")
-	startertest.Write(t, noRealms, "roles:\n  planner: { agent: scripted, model: none, script: none }\n"+
+	startertest.Write(t, noRealms, "roles:\n  planner: { agent: scripted, model: none, options: { script: none } }\n"+
 		"budget:\n  per_run: { tokens: 1, turns: 1 }\n  per_day: { tokens: 1, turns: 1 }\n")
 	if code, _, errOut = ygg(t, "starter", "--config", noRealms, f.Umbrella); code != 1 || !strings.Contains(errOut, "realms") {
 		t.Errorf("no realms section: exit %d: %s", code, errOut)

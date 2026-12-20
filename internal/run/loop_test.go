@@ -42,7 +42,7 @@ func loopConfig(t *testing.T, roles string) string {
 	return writeConfig(t, t.TempDir(), body)
 }
 
-const loopRoles = "roles:\n  implementer: { agent: scripted, model: none, script: SCRIPT }\n  reviewer: { agent: scripted, model: none, script: SCRIPT }\n"
+const loopRoles = "roles:\n  implementer: { agent: scripted, model: none, options: { script: SCRIPT } }\n  reviewer: { agent: scripted, model: none, options: { script: SCRIPT } }\n"
 
 func TestPrepareAcceptsALoopAndBuildsTheRolesOfItsReviewers(t *testing.T) {
 	t.Parallel()
@@ -67,8 +67,8 @@ func TestPrepareRefusesALoopThatCouldNotRun(t *testing.T) {
 		edit  map[string]func(string) string
 		want  string
 	}{
-		"a reviewer role factory.yaml lacks": {"roles:\n  implementer: { agent: scripted, model: none, script: SCRIPT }\n", nil, "uses role reviewer"},
-		"an implementer role it lacks":       {"roles:\n  reviewer: { agent: scripted, model: none, script: SCRIPT }\n", nil, "uses role implementer"},
+		"a reviewer role factory.yaml lacks": {"roles:\n  implementer: { agent: scripted, model: none, options: { script: SCRIPT } }\n", nil, "uses role reviewer"},
+		"an implementer role it lacks":       {"roles:\n  reviewer: { agent: scripted, model: none, options: { script: SCRIPT } }\n", nil, "uses role implementer"},
 		"a reviewer prompt that is missing": {loopRoles, map[string]func(string) string{"graph.yaml": func(s string) string {
 			return strings.Replace(s, "prompts/review-quality.md", "prompts/nope.md", 1)
 		}}, "nope.md"},

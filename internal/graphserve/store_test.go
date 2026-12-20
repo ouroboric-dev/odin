@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -75,7 +74,7 @@ func factory(t *testing.T, roles ...string) (*schema.Factory, string) {
 	script := filepath.Join(repoTestdata(t, "toy"), "script.yaml")
 	text := "roles:\n"
 	for _, r := range roles {
-		text += "  " + r + ": { agent: scripted, model: none, script: " + script + " }\n"
+		text += "  " + r + ": { agent: scripted, model: none, options: { script: " + script + " } }\n"
 	}
 	text += "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	path := filepath.Join(t.TempDir(), "factory.yaml")
@@ -389,7 +388,7 @@ func TestStoreRolesAndRealms(t *testing.T) {
 		t.Fatalf("roles = %+v, want %+v", s.Roles, wantRoles)
 	}
 	for i, r := range wantRoles {
-		if s.Roles[i] != r {
+		if !reflect.DeepEqual(s.Roles[i], r) {
 			t.Errorf("roles[%d] = %+v, want %+v", i, s.Roles[i], r)
 		}
 	}
@@ -502,7 +501,7 @@ func TestStoreHoldsTheWordsAndTheRoles(t *testing.T) {
 		{Name: "plain", Agent: "claude", Model: "opus"},
 		{Name: "some", Agent: "opencode", Model: "openrouter/qwen", Reasoning: "off"},
 	}
-	if !slices.Equal(s.Roles, want) {
+	if !reflect.DeepEqual(s.Roles, want) {
 		t.Errorf("roles = %+v, want %+v", s.Roles, want)
 	}
 	if !reflect.DeepEqual(s.About, schema.About()) {
@@ -535,5 +534,28 @@ func TestStoreHoldsTheWordsAndTheRoles(t *testing.T) {
 	valid(t, schema.ContractGraphStore, empty)
 	if !reflect.DeepEqual(empty.About, schema.About()) {
 		t.Error("an empty factory's store has no words")
+	}
+}
+
+func TestTheEditorShowsOptionsAsAMap(t *testing.T) {
+	cfg := storeConfig(t)
+	opts := map[string]any{"script": "replay.yaml"}
+	cfg.Roles["builder"] = schema.Role{Agent: "scripted", Model: "none", Options: opts}
+	s, err := Store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid(t, schema.ContractGraphStore, s)
+	for _, r := range s.Roles {
+		switch r.Name {
+		case "builder":
+			if !reflect.DeepEqual(r.Options, opts) {
+				t.Errorf("builder options = %v, want %v", r.Options, opts)
+			}
+		default:
+			if r.Options != nil {
+				t.Errorf("%s options = %v, want none", r.Name, r.Options)
+			}
+		}
 	}
 }

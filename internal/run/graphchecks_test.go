@@ -68,7 +68,7 @@ func TestGraphChecksSameWords(t *testing.T) {
 	}{
 		"a role factory.yaml lacks": {
 			pack: leadPack(t, nil),
-			cfg:  writeConfig(t, t.TempDir(), "roles:\n  planner: { agent: scripted, model: none, script: SCRIPT }\n"+fullCaps),
+			cfg:  writeConfig(t, t.TempDir(), "roles:\n  planner: { agent: scripted, model: none, options: { script: SCRIPT } }\n"+fullCaps),
 			says: "node implement uses role implementer",
 		},
 		"a missing prompt file": {
@@ -96,7 +96,7 @@ func TestGraphChecksSameWords(t *testing.T) {
 		},
 		"a grade node with a grader and no sandbox section": {
 			pack: gradeRealm(t),
-			cfg: writeConfig(t, t.TempDir(), "roles:\n  planner: { agent: scripted, model: none, script: "+sandboxScript+" }\n  implementer: { agent: scripted, model: none, script: "+sandboxScript+" }\n"+
+			cfg: writeConfig(t, t.TempDir(), "roles:\n  planner: { agent: scripted, model: none, options: { script: "+sandboxScript+" } }\n  implementer: { agent: scripted, model: none, options: { script: "+sandboxScript+" } }\n"+
 				fullCaps+graderBlock(tk)),
 			leaves: []string{"repos/app"},
 			says:   "node score grades the run with the grader of",

@@ -49,7 +49,7 @@ func uiToy(t *testing.T) (dir, id string) {
 	design := "    - result: { status: ok, summary: designed the screens, usage: { in: 1000, out: 100, turns: 2 }, output: '" + galleryUIDesign + "' }\n"
 	steps := strings.Replace(string(script), "steps:\n", "steps:\n  ui-design:\n"+design+design, 1)
 	s := writeFile(t, "script.yaml", steps)
-	config := writeFile(t, "factory.yaml", withJournal(t, "mode: key-points\nroles:\n  planner: { agent: scripted, model: none, script: "+s+" }\n  implementer: { agent: scripted, model: none, script: "+s+" }\n"+
+	config := writeFile(t, "factory.yaml", withJournal(t, "mode: key-points\nroles:\n  planner: { agent: scripted, model: none, options: { script: "+s+" } }\n  implementer: { agent: scripted, model: none, options: { script: "+s+" } }\n"+
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: "+realms+"\ngraphs:\n  dir: "+realms+"\n"))
 	input, err := filepath.Abs("../../testdata/design-input")
 	if err != nil {

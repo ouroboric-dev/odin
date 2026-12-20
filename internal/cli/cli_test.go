@@ -48,8 +48,8 @@ func projectWith(t *testing.T, script, extra string, journal bool) (dir, config 
 	dir = treetest.Project(t) // the toy realm creates its leaf, repos/app
 	config = filepath.Join(t.TempDir(), "factory.yaml")
 	s := filepath.Join(toy, script)
-	body := extra + "roles:\n  planner: { agent: scripted, model: none, script: " + s + " }\n" +
-		"  implementer: { agent: scripted, model: none, script: " + s + " }\n"
+	body := extra + "roles:\n  planner: { agent: scripted, model: none, options: { script: " + s + " } }\n" +
+		"  implementer: { agent: scripted, model: none, options: { script: " + s + " } }\n"
 	if !strings.Contains(extra, "budget:") {
 		body += "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	}

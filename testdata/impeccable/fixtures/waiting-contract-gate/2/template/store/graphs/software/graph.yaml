@@ -1,0 +1,244 @@
+# The software graph, held by Voluspa (spec §4.2): the stages that write documents in scratch workspaces, Odin
+# publishing them after the approval points, the plan read into tasks, the leaves created from their realms'
+# templates, and then, for every task, a loop of the implementer with the check ladder and three reviewers, the
+# merge gate, the pointer-contract gate (it judges the move after it: a contract change is a person's decision,
+# spec §3.4) and the pointer move with the acceptance run, which ships the routing indexes (spec §8). The roles
+# are the operator's factory.yaml roles: planner, designer (the UI screens), implementer, reviewer and retrospective.
+#
+# Schema 2 (change typed-boundaries): each agent, loop and reviewer declares the inputs its prompt is built from and
+# the one contract it returns. A node a gate or the secret scan re-runs (the planners, and the reuse review, which
+# reuse-docs publishes) declares `rejection`, and a node a back_to names declares `refusal`.
+#
+# The implementer and the spec-compliance and quality reviewers declare ui-design: in a leaf of a UI realm Odin gives
+# them ui.md and the screens' prototypes there for the session (spec §9.4, §9.5). The two reviewers also declare
+# screens: the built and prototype pictures that Odin keeps for the attempt, attached to their sessions (spec §9.5).
+#
+# The spec and the plan declare realm_rules (change given-up-tasks, spec §4.2): Odin gives their authors each realm's
+# rules file, the AGENTS.md its leaves hold, so a requirement or a task agrees with what its builder is told there.
+name: software
+version: 0.1.0
+schema: 2
+nodes:
+  - id: design
+    kind: agent
+    role: planner
+    prompt: prompts/design.md
+    scratch: true
+    input: [brief, decisions, rejection, date]
+    output: ygg.design/v1
+    max_turns: 30
+    timeout: 20m
+  - id: design-gate
+    kind: gate
+    gate: design
+  - id: design-docs
+    kind: publish
+    from: design
+    to: docs
+  - id: spec
+    kind: agent
+    role: planner
+    prompt: prompts/spec.md
+    scratch: true
+    input: [design, decisions, brief, realm_rules, rejection, refusal, date]
+    output: ygg.spec/v1
+    max_turns: 40
+    timeout: 30m
+  - id: conformance
+    kind: agent
+    role: reviewer
+    prompt: prompts/conformance.md
+    scratch: true
+    reviews: spec
+    input: [spec, design, decisions]
+    output: ygg.conformance/v1
+    max_turns: 15
+    # F2: the rehearsal's conformance reviewer ran out its 10-minute session on a ~62 KB review.
+    timeout: 20m
+  - id: spec-gate
+    kind: gate
+    gate: spec
+    reruns: spec
+    deviation_from: conformance
+  - id: spec-docs
+    kind: publish
+    from: spec
+    to: docs
+  # The UI design runs only when the spec names a leaf of a UI realm (spec §4.2); a run with none skips all of it, and
+  # its publication. It is three stages (change ui-design-per-screen): an outline of the screens, the recipes of the
+  # product's own components, and one session for each screen, which Odin joins into the one ygg.ui/v1 that the node
+  # ui-design holds, so the plan, the implementer and the reviewers read it as before. No session is given the whole
+  # design: the one-session design of 2026-12-06 reasoned for ~30k tokens before it wrote anything.
+  # The first two are given the project's earlier UI designs whole (earlier_ui); a screen session is given only its own
+  # earlier screen and the outline's components' recipes. A rejection at the UI gate reaches the outline only, and
+  # everything after it is asked again. Each session sets its tokens and turns, and the screens' role, designer, sets
+  # their reasoning apart from the planner's in factory.yaml. One screen at a time (parallel 1) until a run shows that
+  # more is safe.
+  - id: ui-outline
+    kind: agent
+    role: planner
+    prompt: prompts/ui-outline.md
+    scratch: true
+    when: ui-realm
+    input: [spec, design_input, earlier_ui, decisions, rejection, date]
+    output: ygg.ui-outline/v1
+    max_tokens: 200000
+    max_turns: 25
+    timeout: 15m
+  - id: ui-recipes
+    kind: agent
+    role: planner
+    prompt: prompts/ui-recipes.md
+    scratch: true
+    when: ui-realm
+    input: [spec, design_input, earlier_ui, ui-outline, rejection]
+    output: ygg.ui-recipes/v1
+    max_tokens: 200000
+    max_turns: 25
+    timeout: 15m
+  - id: ui-design
+    kind: fanout
+    over: ui-outline
+    assemble: ygg.ui/v1
+    parallel: 1
+    attempts: 3
+    nodes:
+      - id: ui-screen
+        kind: agent
+        role: designer
+        prompt: prompts/ui-screen.md
+        scratch: true
+        input: [design_input, ui-outline, ui-recipes, earlier_ui, rejection, date]
+        output: ygg.ui-screen/v1
+        max_tokens: 300000
+        max_turns: 30
+        timeout: 15m
+  # The founder approves the screens from their prototypes before planning starts (spec §7.1): ygg review shows them.
+  # A run that skipped the UI design skips this approval point too. What is chosen here reaches ui.md. A rejection
+  # designs again from the outline.
+  - id: ui-gate
+    kind: gate
+    gate: ui
+    reruns: ui-outline
+  - id: ui-docs
+    kind: publish
+    from: ui-design
+    to: docs
+  - id: plan
+    kind: agent
+    role: planner
+    prompt: prompts/plan.md
+    scratch: true
+    input: [spec, design, decisions, ui-design, realm_rules, rejection, refusal, date]
+    output: ygg.plan/v1
+    max_turns: 40
+    timeout: 30m
+  - id: reuse-review
+    kind: agent
+    role: reviewer
+    prompt: prompts/reuse-review.md
+    scratch: true
+    reviews: plan
+    input: [plan, spec, rejection]
+    output: ygg.reuse-review/v1
+    skills: [ponytail-review]
+    max_turns: 15
+    timeout: 10m
+  - id: plan-docs
+    kind: publish
+    from: plan
+    to: docs
+  - id: reuse-docs
+    kind: publish
+    from: reuse-review
+    to: docs
+  - id: ready
+    kind: tasks
+    from: plan
+    leaves: docs/leaves.yaml
+    back_to: plan
+  - id: leaves
+    kind: init
+    from: docs/leaves.yaml
+  - id: plan-gate
+    kind: gate
+    gate: plan
+    reruns: plan
+  - id: tasks
+    kind: foreach
+    over: tasks
+    nodes:
+      - id: implement
+        kind: loop
+        realm: leaf
+        role: implementer
+        # api_contract: the consumed API leaf's contract, as the project records it, in a web leaf's input folder
+        # (change contract-input); a leaf whose realm keeps no copy is told it has none.
+        input: [task, ui-design, api_contract, open_findings, check_results, rejection, refusal]
+        output: ygg.implement/v1
+        attempts: 3
+        max_turns: 60
+        timeout: 30m
+        reviewers:
+          - id: spec-compliance
+            role: reviewer
+            prompt: prompts/reviewer-spec.md
+            input: [task, ui-design, change, open_findings, check_results, screens, rejection]
+            output: ygg.review/v1
+            max_turns: 30
+            timeout: 15m
+          - id: simplicity
+            role: reviewer
+            prompt: prompts/reviewer-simplicity.md
+            input: [task, change, open_findings, check_results, rejection]
+            output: ygg.review/v1
+            skills: [ponytail-review]
+            max_turns: 30
+            timeout: 15m
+          - id: quality
+            role: reviewer
+            prompt: prompts/reviewer-quality.md
+            input: [task, ui-design, change, open_findings, check_results, screens, rejection]
+            output: ygg.review/v1
+            max_turns: 30
+            timeout: 15m
+      - id: feature-gate
+        kind: gate
+        gate: feature
+      - id: merge-gate
+        kind: gate
+        gate: merge
+      - id: land
+        kind: merge
+        realm: leaf
+        back_to: implement
+      - id: pointer-gate
+        kind: gate
+        gate: pointer
+      - id: contract-gate
+        kind: gate
+        gate: pointer-contract
+      - id: move
+        kind: pointer
+        realm: leaf
+        acceptance: [accept]
+        generated: [REPOS.md, .ygg/impact.json]
+        timeout: 25m
+        back_to: implement
+  # The grade stops the sandboxes and grades the product; Odin skips it when factory.yaml has no grader. The
+  # retrospective runs after it, reads the record (the grade as totals only, if any), the ledger copy and the
+  # transcripts, and returns the retro. Its role, retrospective, is the operator's factory.yaml role, so the judge
+  # stays fixed across compared runs.
+  - id: grade
+    kind: grade
+  - id: retro
+    kind: agent
+    role: retrospective
+    prompt: prompts/retro.md
+    # Not read_only: gungnir refuses that on a scratch agent, whose workspace is its own and holds the answer's drafts.
+    scratch: true
+    skills: [retro]
+    input: [record]
+    output: ygg.retro/v1
+    max_turns: 40
+    timeout: 30m

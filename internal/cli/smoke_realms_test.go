@@ -63,7 +63,7 @@ func TestTheSmokeRealmsRunWithScriptedAgentsThatWriteWhatThePromptsAsk(t *testin
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(t.TempDir(), "factory.yaml")
-	body := "mode: unattended\ngates:\n  design: auto\nroles:\n  planner: { agent: scripted, model: none, script: " + scriptPath + " }\n  implementer: { agent: scripted, model: none, script: " + scriptPath + " }\n" +
+	body := "mode: unattended\ngates:\n  design: auto\nroles:\n  planner: { agent: scripted, model: none, options: { script: " + scriptPath + " } }\n  implementer: { agent: scripted, model: none, options: { script: " + scriptPath + " } }\n" +
 		"budget:\n  per_run: { tokens: 600000, turns: 80 }\n  per_day: { tokens: 1500000, turns: 200 }\nrealms:\n  dir: " + smokeRealms(t) + "\ngraphs:\n  dir: " + smokeRealms(t) + "\n"
 	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)

@@ -28,7 +28,7 @@ func loopProject(t *testing.T, script, caps string) (dir, config, realm string) 
 	if caps == "" {
 		caps = "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	}
-	body := "roles:\n  implementer: { agent: scripted, model: none, script: " + scriptPath + " }\n  reviewer: { agent: scripted, model: none, script: " + scriptPath + " }\n" + caps
+	body := "roles:\n  implementer: { agent: scripted, model: none, options: { script: " + scriptPath + " } }\n  reviewer: { agent: scripted, model: none, options: { script: " + scriptPath + " } }\n" + caps
 	if err := os.WriteFile(config, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
 	}

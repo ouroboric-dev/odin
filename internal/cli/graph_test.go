@@ -30,7 +30,7 @@ func graphConfig(t *testing.T, graphs bool) string {
 	if err := os.WriteFile(s, []byte("steps: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	body := "roles:\n  planner: { agent: scripted, model: none, script: " + s + " }\n  implementer: { agent: scripted, model: none, script: " + s + " }\n" +
+	body := "roles:\n  planner: { agent: scripted, model: none, options: { script: " + s + " } }\n  implementer: { agent: scripted, model: none, options: { script: " + s + " } }\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + realmsDir(t) + "\n"
 	if graphs {
 		body += "graphs:\n  dir: " + realmsDir(t) + "\n"
@@ -459,7 +459,7 @@ func gitPackStore(t *testing.T) (config, graphs, pack string) {
 	if err := os.WriteFile(s, []byte("steps: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	body := "roles:\n  planner: { agent: scripted, model: none, script: " + s + " }\n  implementer: { agent: scripted, model: none, script: " + s + " }\n" +
+	body := "roles:\n  planner: { agent: scripted, model: none, options: { script: " + s + " } }\n  implementer: { agent: scripted, model: none, options: { script: " + s + " } }\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\n" +
 		"realms:\n  dir: " + realmsDir(t) + "\ngraphs:\n  dir: " + graphs + "\n"
 	return writeFile(t, "factory.yaml", withJournal(t, body)), graphs, pack
