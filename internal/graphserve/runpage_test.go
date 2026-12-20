@@ -136,6 +136,16 @@ func TestRunPageRulesOfTheList(t *testing.T) {
 	}
 }
 
+// page.js writes the words of each row again every second, from the row's own list entry, also when two entries
+// share an id. Its case is in testdata/runpage/page.test.js, run by node.
+func TestRunPageRowsKeepTheirOwnEntry(t *testing.T) {
+	node := nodeOrSkip(t)
+	out, err := exec.Command(node, "testdata/runpage/page.test.js", "runpage/page.js", "runpage/runs.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
 // The scripts: mode.js runs at once, in the head, so the page is never drawn in the other mode; the others wait for the
 // body (defer), since they read it.
 func TestRunPageScriptsWaitForTheBody(t *testing.T) {

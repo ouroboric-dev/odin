@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -366,6 +367,12 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 	// long and an Append gives up after lockWait; what the index holds is read, and the lines appended, under one
 	// lock, so a line another process appends in between is seen and never followed by one of another workspace.
 	candidates := i.linesOf(workspace, found)
+	infos := make([]os.FileInfo, len(candidates)) // the identity of each candidate's folder, nil when it cannot be read
+	for n, l := range candidates {
+		if st, err := os.Stat(l.Dir); err == nil {
+			infos[n] = st
+		}
+	}
 	if i.afterScan != nil {
 		i.afterScan()
 	}
@@ -376,7 +383,7 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	added, err := appendMissing(f, candidates)
+	added, err := appendMissing(f, candidates, infos)
 	return added, errors.Join(err, unlock(f))
 }
 
@@ -403,23 +410,45 @@ func (i *Index) linesOf(workspace string, found []string) []Line {
 	return out
 }
 
+// maxSameFileHeld is how many held folders appendMissing stats, under the lock, to find the candidates that are held
+// under another path (a symlink): with more, it compares the folder strings alone, so the lock is never held for
+// thousands of stats.
+const maxSameFileHeld = 2000
+
 // appendMissing appends to f, whose lock the caller holds, each line of candidates whose run folder the index does
-// not hold.
-func appendMissing(f *os.File, candidates []Line) (int, error) {
+// not hold. A folder is held when a line has the same Dir, or, when the index holds fewer than maxSameFileHeld
+// folders, a folder that os.SameFile says is the same one (a workspace added through a symlinked path). infos[n] is
+// the stat of candidates[n].Dir, made before the lock; the index's content is readable only under it, so the held
+// folders are stat'ed here. A folder that cannot be stat'ed is compared by its string alone.
+func appendMissing(f *os.File, candidates []Line, infos []os.FileInfo) (int, error) {
 	data, err := io.ReadAll(f) // a new file reads from its start; O_APPEND moves only the writes
 	if err != nil {
 		return 0, err
 	}
 	held := fold(ParseLines(data))
+	var heldInfos []os.FileInfo
+	if len(held) < maxSameFileHeld {
+		for dir := range held {
+			if st, err := os.Stat(dir); err == nil {
+				heldInfos = append(heldInfos, st)
+			}
+		}
+	}
 	added := 0
-	for _, l := range candidates {
+	for n, l := range candidates {
 		if _, ok := held[l.Dir]; ok {
+			continue
+		}
+		if infos[n] != nil && slices.ContainsFunc(heldInfos, func(h os.FileInfo) bool { return os.SameFile(h, infos[n]) }) {
 			continue
 		}
 		if err := appendLocked(f, l); err != nil {
 			return added, err
 		}
 		held[l.Dir] = l
+		if infos[n] != nil {
+			heldInfos = append(heldInfos, infos[n])
+		}
 		added++
 	}
 	return added, nil

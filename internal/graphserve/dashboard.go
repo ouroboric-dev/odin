@@ -237,7 +237,7 @@ func (d *Dashboard) runServer(w http.ResponseWriter, ws workspace.Entry, q url.V
 	case len(found) > 1:
 		projects := make([]string, 0, len(found))
 		for _, ref := range found {
-			projects = append(projects, filepath.Base(runindex.ProjectOf(ref.Dir)))
+			projects = append(projects, projectName(ws.Dir, runindex.ProjectOf(ref.Dir)))
 		}
 		fail(w, http.StatusConflict, fmt.Errorf("%d runs of the workspace have the id %s, in the projects %s: "+
 			"the dashboard cannot tell which one you mean; open it with ygg graph in its project",
@@ -253,6 +253,16 @@ func (d *Dashboard) runServer(w http.ResponseWriter, ws workspace.Entry, q url.V
 		return nil
 	}
 	return d.server(project)
+}
+
+// projectName names a project by its path relative to the workspace folder (an experiment's cells are laid out
+// <cell>/project, so the base name alone would not tell them apart), or by its absolute folder when it lies outside.
+func projectName(wsDir, project string) string {
+	rel, err := filepath.Rel(wsDir, project)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return project
+	}
+	return rel
 }
 
 // refsOf are the index's runs of ws as ListRuns takes them.

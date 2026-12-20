@@ -60,6 +60,7 @@
     var item = make('li'), button = make('button', 'run');
     button.type = 'button';
     button.dataset.run = entry.id;
+    button.entry = entry; // the row's own list entry: two entries can share an id, so tickWords must not look it up
     if (entry.id === picked) button.setAttribute('aria-current', 'true');
     var text = make('span');
     var top = make('span', 'id', entry.id);
@@ -103,7 +104,7 @@
     if (!last) return;
     var now = Date.now();
     byId('run-groups').querySelectorAll('button.run').forEach(function (button) {
-      var entry = last.runs.find(function (e) { return e.id === button.dataset.run; });
+      var entry = button.entry;
       var el = button.querySelector('.words');
       if (!entry || !el) return;
       var text = YggRuns.words(entry, now, clock[entry.id] && clock[entry.id].from);
