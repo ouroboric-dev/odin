@@ -87,6 +87,24 @@ func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
 	}
 }
 
+// serial: sets XDG_CONFIG_HOME. unassigned is the dashboard's name for the runs of no workspace: add refuses it, and
+// writes nothing.
+func TestWorkspaceAddRefusesUnassigned(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	dir := filepath.Join(t.TempDir(), "u")
+	code, _, e := wsMain(t, "workspace", "add", "unassigned", dir)
+	if code != ExitRefused || !strings.Contains(e, "unassigned") || !strings.Contains(e, "reserved") {
+		t.Errorf("add unassigned: exit %d, %q; want 2 naming the reserved word", code, e)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the refusal made the folder")
+	}
+	if _, err := os.Stat(filepath.Join(cfg, "ygg", "workspaces.yaml")); !os.IsNotExist(err) {
+		t.Error("the refusal wrote the list")
+	}
+}
+
 // serial: sets XDG_CONFIG_HOME.
 func TestWorkspaceAddRollsBackWhenTheConfigFails(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())

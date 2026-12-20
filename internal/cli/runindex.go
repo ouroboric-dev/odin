@@ -14,7 +14,8 @@ import (
 )
 
 // runWorkspace is the workspace of a new run (spec run-dashboard-workspaces §3.3): --workspace when given, else the
-// config's workspace:, else "". A name the operator's list does not hold is refused, before the run starts. A config
+// config's workspace:, else "". A name the operator's list does not hold, and the reserved word unassigned, are
+// refused, before the run starts. A config
 // that cannot be read gives no name here: run.Start refuses it with its own message.
 func (c *command) runWorkspace(f *flags) (string, error) {
 	name, from := f.workspace, "--workspace"
@@ -24,6 +25,9 @@ func (c *command) runWorkspace(f *flags) (string, error) {
 			return "", nil
 		}
 		name, from = cfg.Workspace, "the workspace: of "+f.config
+	}
+	if err := workspace.CheckName(name); err != nil { // unassigned, which the schema takes, is the dashboard's own
+		return "", fmt.Errorf("%s: %w", from, err)
 	}
 	dir, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
 	if err != nil {

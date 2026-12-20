@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/ouroboric-dev/gungnir/schema"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -69,8 +68,8 @@ func (l *List) All() ([]Entry, error) {
 }
 
 func check(name, dir string) error {
-	if !schema.ValidWorkspace(name) {
-		return fmt.Errorf("%q is not a workspace name: lower case letters, digits and -, starting with a letter, 32 characters at most, and never a or api", name)
+	if err := CheckName(name); err != nil {
+		return err
 	}
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("the folder %q of workspace %q is not an absolute path", dir, name)
