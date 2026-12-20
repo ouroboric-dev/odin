@@ -91,44 +91,56 @@ func (r *Reader) List(project string) (*schema.RunList, error) {
 // when it holds none.
 type RunRef struct{ Dir, Product, Leaf, Brief string }
 
+// maxListedRuns is the most run folders ListRuns keeps a read of.
+var maxListedRuns = 4096
+
 // ListRuns gives the runs of refs as a list of workspaceDir (spec §3.4): each entry is what List makes of the run, with
 // the product, leaf and brief of its ref when they are not empty, ranked as List ranks. A ref whose folder is gone, or
-// whose folder is no run folder, has an entry with an error. The cache has one entry per run folder, under the run's own
-// project.
+// whose folder is no run folder, has an entry with an error. A folder named twice has one entry, the first ref's. The
+// same id from two different projects is not folded: ids are a time and six random hex digits. The cache has one entry
+// per run folder, apart from List's, shared by every workspace; an entry goes when its folder is gone, and past
+// maxListedRuns the entries this call did not name go first.
 func (r *Reader) ListRuns(workspaceDir string, refs []RunRef) *schema.RunList {
 	out := &schema.RunList{Project: workspaceDir, Runs: []schema.RunListEntry{}}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := map[string]map[string]*listed{}
+	named := map[string]bool{}
 	var runs, broken []schema.RunListEntry
 	for _, ref := range refs {
+		if ref.Dir == "" {
+			continue
+		}
 		var e schema.RunListEntry
 		at, err := locate(ref.Dir)
-		switch {
-		case ref.Dir == "":
-			continue
-		case err != nil:
-			e = schema.RunListEntry{ID: metrics.Clean(filepath.Base(ref.Dir)), Error: metrics.Clean(err.Error())}
-		default:
-			if _, serr := os.Lstat(at.dir); errors.Is(serr, fs.ErrNotExist) {
-				e = schema.RunListEntry{ID: at.id, Error: "the run's folder is gone"}
-				break
+		if err != nil {
+			abs, aerr := filepath.Abs(ref.Dir)
+			if aerr != nil {
+				continue
 			}
-			l := readListed(at.project, at.id, r.listed[at.project][at.id])
-			if l.err != "" {
-				e = schema.RunListEntry{ID: at.id, Error: l.err}
-				break
+			if named[abs] {
+				continue
 			}
-			if now[at.project] == nil {
-				now[at.project] = map[string]*listed{}
-			}
-			now[at.project][at.id] = l
-			e = listEntry(at.id, l.rec, filepath.Join(at.dir, "lock"))
-		}
-		if e.Error != "" { // the schema's error entry holds the id and the error only
-			broken = append(broken, e)
+			named[abs] = true
+			broken = append(broken, schema.RunListEntry{ID: metrics.Clean(filepath.Base(abs)), Error: metrics.Clean(err.Error())})
 			continue
 		}
+		if named[at.dir] {
+			continue
+		}
+		named[at.dir] = true
+		if _, serr := os.Lstat(at.dir); errors.Is(serr, fs.ErrNotExist) {
+			delete(r.byDir, at.dir)
+			broken = append(broken, schema.RunListEntry{ID: at.id, Error: "the run's folder is gone"})
+			continue
+		}
+		l := readListed(at.project, at.id, r.byDir[at.dir])
+		if l.err != "" {
+			delete(r.byDir, at.dir)
+			broken = append(broken, schema.RunListEntry{ID: at.id, Error: l.err})
+			continue
+		}
+		r.byDir[at.dir] = l
+		e = listEntry(at.id, l.rec, filepath.Join(at.dir, "lock"))
 		for _, f := range []struct {
 			from string
 			to   **string
@@ -140,13 +152,25 @@ func (r *Reader) ListRuns(workspaceDir string, refs []RunRef) *schema.RunList {
 		}
 		runs = append(runs, e)
 	}
-	for project, m := range now {
-		r.listed[project] = m
-	}
+	r.trimListed(named)
 	sortRuns(runs)
 	slices.SortFunc(broken, func(a, b schema.RunListEntry) int { return strings.Compare(a.ID, b.ID) })
 	out.Runs = append(append(out.Runs, runs...), broken...)
 	return out
+}
+
+// trimListed brings byDir to at most maxListedRuns entries, dropping first those whose folder is not in named.
+func (r *Reader) trimListed(named map[string]bool) {
+	for pass := 0; pass < 2 && len(r.byDir) > maxListedRuns; pass++ {
+		for dir := range r.byDir {
+			if len(r.byDir) <= maxListedRuns {
+				break
+			}
+			if pass == 1 || !named[dir] {
+				delete(r.byDir, dir)
+			}
+		}
+	}
 }
 
 // sortRuns ranks the entries of runs as the list does.

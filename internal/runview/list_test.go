@@ -333,15 +333,118 @@ func TestListRunsNamesAFolderThatIsGone(t *testing.T) {
 	}
 }
 
-func TestListRunsKeepsOneCacheEntryPerRunFolder(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
-	da := place(t, fixture(t, "Done"), a, "20261209-090000-000001", nil)
-	db := place(t, fixture(t, "Done"), b, "20261209-090000-000001", nil)
+func TestListRunsKeepsTheReadsOfEveryWorkspace(t *testing.T) {
+	project := t.TempDir()
+	one := place(t, fixture(t, "Done"), project, "20261209-090000-000001", nil)
+	two := place(t, fixture(t, "Done"), project, "20261209-090000-000002", nil)
 	r := NewReader(16)
-	r.ListRuns(t.TempDir(), []RunRef{{Dir: da}, {Dir: db}})
-	for _, p := range []string{a, b} {
-		if len(r.listed[p]) != 1 {
-			t.Errorf("cache of %s = %v; want one entry", p, r.listed[p])
+	rec := record(t)
+	r.ListRuns("w1", []RunRef{{Dir: one}})
+	r.ListRuns("w2", []RunRef{{Dir: two}})
+	rec.reset()
+	r.ListRuns("w1", []RunRef{{Dir: one}})
+	r.ListRuns("w2", []RunRef{{Dir: two}})
+	for _, p := range rec.paths() {
+		if filepath.Base(p) == "run.json" {
+			t.Errorf("a second call opened %s; the read was kept", p)
 		}
+	}
+	if len(r.byDir) != 2 {
+		t.Errorf("cache = %d entries; want 2", len(r.byDir))
+	}
+	if len(r.listed) != 0 {
+		t.Errorf("ListRuns touched List's cache: %v", r.listed)
+	}
+}
+
+func TestListRunsDropsTheEntryOfAGoneFolder(t *testing.T) {
+	project := t.TempDir()
+	one := place(t, fixture(t, "Done"), project, "20261209-090000-000001", nil)
+	r := NewReader(16)
+	r.ListRuns("w", []RunRef{{Dir: one}})
+	if err := os.RemoveAll(one); err != nil {
+		t.Fatal(err)
+	}
+	r.ListRuns("w", []RunRef{{Dir: one}})
+	if len(r.byDir) != 0 {
+		t.Errorf("cache = %v; want empty", r.byDir)
+	}
+}
+
+func TestListRunsCapsItsCache(t *testing.T) {
+	was := maxListedRuns
+	maxListedRuns = 2
+	t.Cleanup(func() { maxListedRuns = was })
+	project := t.TempDir()
+	var dirs []string
+	for i := 1; i <= 4; i++ {
+		dirs = append(dirs, place(t, fixture(t, "Done"), project, "20261209-090000-00000"+string(rune('0'+i)), nil))
+	}
+	r := NewReader(16)
+	r.ListRuns("w", []RunRef{{Dir: dirs[0]}, {Dir: dirs[1]}})
+	l := r.ListRuns("w", []RunRef{{Dir: dirs[2]}, {Dir: dirs[3]}})
+	if len(r.byDir) > 2 || r.byDir[dirs[2]] == nil || r.byDir[dirs[3]] == nil {
+		t.Errorf("cache = %d entries, want the two named by the last call", len(r.byDir))
+	}
+	if len(l.Runs) != 2 {
+		t.Errorf("runs = %d; want 2", len(l.Runs))
+	}
+	// A call that names more than the cap still answers whole.
+	r.ListRuns("w", dirsRefs(dirs))
+	if len(r.byDir) > 2 {
+		t.Errorf("cache = %d entries; the cap is 2", len(r.byDir))
+	}
+}
+
+func dirsRefs(dirs []string) []RunRef {
+	var out []RunRef
+	for _, d := range dirs {
+		out = append(out, RunRef{Dir: d})
+	}
+	return out
+}
+
+func TestListRunsFoldsARefNamedTwice(t *testing.T) {
+	project := t.TempDir()
+	one := place(t, fixture(t, "Done"), project, "20261209-090000-000001", nil)
+	got := NewReader(16).ListRuns("w", []RunRef{
+		{Dir: one, Product: "first"}, {Dir: one + "/../000001/../20261209-090000-000001", Product: "second"},
+		{Dir: "nowhere/x"}, {Dir: "nowhere/x"},
+	})
+	validList(t, got)
+	if len(got.Runs) != 2 {
+		t.Fatalf("runs = %+v; want the run once and one error", got.Runs)
+	}
+	if e := entryOf(t, got, "20261209-090000-000001"); *e.Product != "first" {
+		t.Errorf("product = %q; want the first ref's", *e.Product)
+	}
+}
+
+func TestListRunsRefusesWhatIsNoRunFolder(t *testing.T) {
+	project := t.TempDir()
+	one := place(t, fixture(t, "Done"), project, "20261209-090000-000001", nil)
+	for name, dir := range map[string]string{
+		"relative":   filepath.Join(".factory", "runs", "20261209-090000-000001"),
+		"escape":     filepath.Join(one, "..", "..", "..", "etc"),
+		"escape-run": filepath.Join(project, ".factory", "runs", "..", "runs", "..", "x"),
+		"bad id":     filepath.Join(project, ".factory", "runs", "not-an-id"),
+		"dots":       "..",
+		"root":       "/",
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := record(t)
+			got := NewReader(16).ListRuns("w", []RunRef{{Dir: dir, Product: "p"}})
+			validList(t, got)
+			for _, e := range got.Runs {
+				if e.Error == "" {
+					t.Errorf("entry without an error: %+v", e)
+				}
+			}
+			for _, p := range rec.paths() {
+				if strings.HasSuffix(p, "run.json") {
+					t.Errorf("read %s", p)
+				}
+			}
+		})
 	}
 }
