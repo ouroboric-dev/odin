@@ -16,6 +16,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -63,10 +64,10 @@ func (c *command) doctor(args []string) int {
 		checkRealms(factory, report)
 		checkGraphs(factory, report)
 		checkBudget(factory, report)
-		checkPrices(factory, report)
+		checkPrices(factory, f.config, report)
 		checkGrader(factory, report)
 		c.checkModels(factory, report)
-		settled = c.checkSandbox(f.project, factory, report)
+		settled = c.checkSandbox(f.project, f.config, factory, report)
 	}
 	runs := filepath.Join(f.project, ".factory", "runs")
 	entries, err := os.ReadDir(runs)
@@ -296,11 +297,14 @@ func checkBudget(f *schema.Factory, report func(level, what, msg string)) {
 
 // adapterWarnings asks the adapter of each role, in the roles' sorted order, for its warnings (agent.Spec.Doctor): each
 // is "<what>: <message>", with {role} where the role's name goes. It returns each with its role's name put in.
-func adapterWarnings(f *schema.Factory) (whats, msgs []string) {
-	env := agent.Env{Privacy: f.Privacy, Getenv: os.Getenv}
+func adapterWarnings(reg agent.Registry, f *schema.Factory, configPath string) (whats, msgs []string) {
+	// A list that cannot be read stays nil here: checkModels reports why, once.
+	models, _ := agents.LoadModels(f.Models)
+	env := agents.EnvFor(agents.Options{Privacy: f.Privacy, Models: models}, agents.ConfigDir(configPath))
+	env.Getenv = os.Getenv
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
 		r := f.Roles[name]
-		spec, ok := adapters.All.Find(r.Agent)
+		spec, ok := reg.Find(r.Agent)
 		if !ok || spec.Doctor == nil {
 			continue
 		}
@@ -320,8 +324,8 @@ func adapterWarnings(f *schema.Factory) (whats, msgs []string) {
 // environment. The OpenCode adapter warns of a role on a Claude model through OpenRouter that has no price: OpenRouter
 // reports a cost of 0 for those models, so the session adds no dollars to per_run.usd or per_day.usd, and gleipnir
 // refuses it after the tokens are spent. A warning, not an error: the factory may not use the role.
-func checkPrices(f *schema.Factory, report func(level, what, msg string)) {
-	whats, msgs := adapterWarnings(f)
+func checkPrices(f *schema.Factory, configPath string, report func(level, what, msg string)) {
+	whats, msgs := adapterWarnings(adapters.All, f, configPath)
 	for i, what := range whats {
 		if what != "env" {
 			report("WARN", what, msgs[i])
@@ -330,8 +334,8 @@ func checkPrices(f *schema.Factory, report func(level, what, msg string)) {
 }
 
 // checkEnv reports the adapters' warnings about this shell's environment, each text once.
-func checkEnv(f *schema.Factory, report func(level, what, msg string)) {
-	whats, msgs := adapterWarnings(f)
+func checkEnv(f *schema.Factory, configPath string, report func(level, what, msg string)) {
+	whats, msgs := adapterWarnings(adapters.All, f, configPath)
 	var seen []string
 	for i, what := range whats {
 		if what == "env" && !slices.Contains(seen, msgs[i]) {
@@ -345,8 +349,8 @@ func checkEnv(f *schema.Factory, report func(level, what, msg string)) {
 // engine answers and is rootless, the devcontainer CLI is the version the factory was tested with,
 // and no container a killed ygg left is still running. It stops what it finds, because a run that no
 // process holds will never stop it.
-func (c *command) checkSandbox(project string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
-	checkEnv(f, report)
+func (c *command) checkSandbox(project, configPath string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
+	checkEnv(f, configPath, report)
 	if f.Sandbox == nil {
 		report("WARN", "sandbox", "no sandbox section: leaf commands run on the host, and checkpoints aren't scanned for secrets (only scripted roles can run)")
 		return true // no container of a bump can hold a product

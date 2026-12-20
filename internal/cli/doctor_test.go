@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -136,8 +137,40 @@ func TestDoctorWarnsOfAClaudeRoleOnOpenRouterWithoutAPrice(t *testing.T) {
 		"fixer":       {Agent: "scripted", Model: "none"},
 	}}
 	var got []string
-	checkPrices(f, func(level, what, msg string) { got = append(got, level+" "+what+": "+msg) })
+	checkPrices(f, "", func(level, what, msg string) { got = append(got, level+" "+what+": "+msg) })
 	if len(got) != 1 || !strings.HasPrefix(got[0], "WARN price: role reviewer") || !strings.Contains(got[0], "price") {
 		t.Errorf("checkPrices: %q; want one warning, for the unpriced Claude role only", got)
+	}
+}
+
+// PI-T02: doctor gives an adapter's Doctor the same Env a run gives its New: the model list, when the config has one,
+// and the folder of the config file.
+func TestDoctorGivesAdaptersTheModelList(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	list := filepath.Join(dir, "models.yaml")
+	data, err := os.ReadFile("testdata/models/models.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(list, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []agent.Env
+	reg := agent.Registry{{Name: "fake", Doctor: func(_ schema.Role, env agent.Env) []string {
+		got = append(got, env)
+		return nil
+	}}}
+	roles := map[string]schema.Role{"implementer": {Agent: "fake", Model: "local/qwen"}}
+	config := filepath.Join(dir, "factory.yaml")
+
+	adapterWarnings(reg, &schema.Factory{Roles: roles, Models: &schema.Models{File: list}}, config)
+	if len(got) != 1 || got[0].Models == nil || got[0].ConfigDir != dir {
+		t.Fatalf("with models: file: the Doctor got %+v; want a non-nil Models and ConfigDir %s", got, dir)
+	}
+	got = nil
+	adapterWarnings(reg, &schema.Factory{Roles: roles}, config)
+	if len(got) != 1 || got[0].Models != nil || got[0].ConfigDir != dir {
+		t.Fatalf("with no list: the Doctor got %+v; want a nil Models and ConfigDir %s", got, dir)
 	}
 }

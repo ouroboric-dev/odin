@@ -3,6 +3,8 @@ package agents
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
@@ -25,7 +27,28 @@ func New(role schema.Role, configDir string, o Options) (gungnir.Agent, error) {
 	if !ok {
 		return nil, fmt.Errorf("agent %q isn't in this build of ygg", role.Agent)
 	}
-	return spec.New(role, agent.Env{Privacy: o.Privacy, Models: o.Models, ConfigDir: configDir})
+	return spec.New(role, EnvFor(o, configDir))
+}
+
+// EnvFor is what the engine gives an adapter: the options and the folder of the config file. A run's New and ygg
+// doctor's adapter checks both build it here, so an adapter sees the same Env in each.
+func EnvFor(o Options, configDir string) agent.Env {
+	return agent.Env{Privacy: o.Privacy, Models: o.Models, ConfigDir: configDir}
+}
+
+// ConfigDir is the folder of the config file at configPath.
+func ConfigDir(configPath string) string { return filepath.Dir(configPath) }
+
+// LoadModels reads and parses the model list m names. A config with no list (m nil) has none: it returns nil, nil.
+func LoadModels(m *schema.Models) (*schema.ModelList, error) {
+	if m == nil {
+		return nil, nil
+	}
+	data, err := os.ReadFile(m.File)
+	if err != nil {
+		return nil, fmt.Errorf("the model list: %w", err)
+	}
+	return schema.ParseModels(m.File, data)
 }
 
 // Hosts returns the hosts a sandbox must open for a role's adapter: the model's API. A local model has none:
