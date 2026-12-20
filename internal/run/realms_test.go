@@ -286,7 +286,7 @@ func TestARunWhoseGraphIsNotTheProjectsPinStopsBeforeAnythingStarts(t *testing.T
 	sandboxedPack(t, store, "midgard-react", "0.2.0")
 	sandboxedPack(t, store, "midgard-vue", "0.1.0")
 	byPath := func(name, version string) string { return sandboxedPack(t, t.TempDir(), name, version) }
-	script := "{ agent: scripted, model: none, script: " + filepath.Join(toySandbox(t), "script.yaml") + " }"
+	script := "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
 	cfg := sandboxConfig(t, script, "realms:\n  dir: "+store+"\ngraphs:\n  dir: "+store+"\n")
 	cases := map[string]struct {
 		realm string

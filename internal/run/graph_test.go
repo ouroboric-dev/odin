@@ -141,7 +141,7 @@ func TestAResumeOfARunLedByARealmIsRefusedAndTouchesNothing(t *testing.T) {
 	project := treetest.Project(t, "repos/app")
 	fake := &sandboxfake.Sandbox{}
 	h := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }}
-	script := "{ agent: scripted, model: none, script: " + filepath.Join(toySandbox(t), "script.yaml") + " }"
+	script := "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
 	cfg := sandboxConfig(t, script, "")
 	r, err := Start(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t), Hooks: h})
 	if err != nil {

@@ -13,10 +13,10 @@ privacy: strict
 gates:
   design: auto
 roles:
-  planner: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
-  implementer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
-  reviewer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
-  retrospective: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }
+  planner: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml } }
+  implementer: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml } }
+  reviewer: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml } }
+  retrospective: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml } }
 budget:
   per_run: { tokens: 1000000, turns: 1000 }
   per_day: { tokens: 2000000, turns: 2000 }

@@ -111,7 +111,7 @@ func TestTheGoOnlyContentSmokeFilesLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"planner", "designer", "implementer", "reviewer", "retrospective"} {
-		want := role + ": { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml"
+		want := role + ": { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml"
 		if !strings.Contains(string(example), want) {
 			t.Errorf("factory.example.yaml does not give the %s the Go-only script", role)
 		}

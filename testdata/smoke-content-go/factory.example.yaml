@@ -11,11 +11,11 @@ gates:
   design: auto
   ui: auto
 roles:
-  planner: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
-  designer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml, reasoning: low }
-  implementer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
-  reviewer: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
-  retrospective: { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }
+  planner: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml } }
+  designer: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml }, reasoning: low }
+  implementer: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml } }
+  reviewer: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml } }
+  retrospective: { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-content-go/script.yaml } }
 budget:
   per_run: { tokens: 1000000, turns: 1000 }
   per_day: { tokens: 2000000, turns: 2000 }

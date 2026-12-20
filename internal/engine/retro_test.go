@@ -25,7 +25,7 @@ import (
 // run record and returns the retro.
 const retroNode = "  - { id: retro, kind: agent, role: retrospective, prompt: p.md, scratch: true, input: [record], output: ygg.retro/v1 }\n"
 
-const retroRoles = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n  retrospective: { agent: scripted, model: none, script: script.yaml }\n"
+const retroRoles = "roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n  retrospective: { agent: scripted, model: none, options: { script: script.yaml } }\n"
 
 const retroOutput = `{"went_well": [{"category": "navigation", "severity": "low", "text": "the design came first time", "block": "design", "evidence": ["ledger:3"]}], "went_wrong": [], "suggestions": []}`
 

@@ -28,7 +28,7 @@ func toySandbox(t *testing.T) string {
 func sandboxConfig(t *testing.T, implementer, extra string) string {
 	t.Helper()
 	script := filepath.Join(toySandbox(t), "script.yaml")
-	body := "roles:\n  planner: { agent: scripted, model: none, script: " + script + " }\n  implementer: " + implementer + "\n" + fullCaps + sandboxSection + extra
+	body := "roles:\n  planner: { agent: scripted, model: none, options: { script: " + script + " } }\n  implementer: " + implementer + "\n" + fullCaps + sandboxSection + extra
 	p := filepath.Join(t.TempDir(), "factory.yaml")
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func variant(t *testing.T, file string, change func(string) string) string {
 func TestPrepareRefusesWhatWouldRunOutsideTheSandbox(t *testing.T) {
 	t.Parallel()
 	project := treetest.Project(t, "repos/app")
-	script := "{ agent: scripted, model: none, script: " + filepath.Join(toySandbox(t), "script.yaml") + " }"
+	script := "{ agent: scripted, model: none, options: { script: " + filepath.Join(toySandbox(t), "script.yaml") + " } }"
 	cfg := sandboxConfig(t, script, "")
 	// Acceptance checks run in the project umbrella, over several leaves: no sandbox holds them.
 	acceptance := variant(t, "graph.yaml", func(g string) string {

@@ -1,6 +1,6 @@
 mode: step-by-step
 roles:
-  planner: { agent: scripted, model: none, script: "@@ROOT@@/store/script.yaml" }
+  planner: { agent: scripted, model: none, options: { script: "@@ROOT@@/store/script.yaml" } }
 graphs:
   dir: "@@ROOT@@/store/graphs"
 budget:

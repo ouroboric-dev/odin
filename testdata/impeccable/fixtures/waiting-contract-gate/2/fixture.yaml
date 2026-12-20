@@ -1,0 +1,23 @@
+id: waiting-contract-gate
+version: 2
+run: 20261211-020655-265c40
+description: A software run of a web and an API leaf, waiting at version-t001-contract-gate
+states:
+  waiting:
+    since: 1d15h
+    last_visit: at-plan-gate
+    adds: ""
+  moved-on-gate:
+    since: 1d15h
+    last_visit: at-plan-gate
+    adds: moved-on-gate.jsonl
+  stalled-2h:
+    since: 2h
+    last_visit: at-plan-gate
+    adds: stalled-2h.jsonl
+last_visits:
+  at-plan-gate: 1m13s755ms
+golden:
+  waiting: 1a70cf6284e045fdd419d4607ca6b6f9fbb32e328f631462e16171742120439f
+  moved-on-gate: 738e9fa53443b385b8dc9523e6e52408ecf9285be67d78d346c3f349ad4ea444
+  stalled-2h: 80ced28fcba49039f60af751889c94ab930648ab71f3551950592bb08cc0e844

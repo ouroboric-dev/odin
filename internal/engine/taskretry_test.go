@@ -357,7 +357,7 @@ func TestARetryOfARunThatEndedKeepsWhatItsGradeAndRetroWroteBesideTheNew(t *test
 		"    - actions: [ { write: { path: web.txt, content: \"done\\n\" } } ]\n      result: { status: ok, summary: wrote web.txt, output: '{\"summary\": \"wrote web.txt\"}' }\n" +
 		"  retro:\n    - result: { status: ok, summary: looked back, output: '" + first + "' }\n    - result: { status: ok, summary: looked back again, output: '" + retroOutput + "' }\n"
 	nodes := taskShape + "  - { id: grade, kind: grade }\n" + retroNode
-	r := startRealms(t, realmsSetup{mode: "unattended", nodes: nodes, script: withPlan(plan, "steps:\n"+script), roles: defaultRoles + "  retrospective: { agent: scripted, model: none, script: script.yaml }\n",
+	r := startRealms(t, realmsSetup{mode: "unattended", nodes: nodes, script: withPlan(plan, "steps:\n"+script), roles: defaultRoles + "  retrospective: { agent: scripted, model: none, options: { script: script.yaml } }\n",
 		realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web implementer prompt.")}, leaves: map[string]string{"repos/web": "midgard-react"}})
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v, %v", out, err)

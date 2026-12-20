@@ -17,8 +17,8 @@ import (
 var ctx = context.Background()
 
 const (
-	scriptedRoles = "roles:\n  planner: { agent: scripted, model: none, script: SCRIPT }\n  implementer: { agent: scripted, model: none, script: SCRIPT }\n"
-	paidRoles     = "roles:\n  planner: { agent: opencode, model: openrouter/qwen }\n  implementer: { agent: scripted, model: none, script: SCRIPT }\n"
+	scriptedRoles = "roles:\n  planner: { agent: scripted, model: none, options: { script: SCRIPT } }\n  implementer: { agent: scripted, model: none, options: { script: SCRIPT } }\n"
+	paidRoles     = "roles:\n  planner: { agent: opencode, model: openrouter/qwen }\n  implementer: { agent: scripted, model: none, options: { script: SCRIPT } }\n"
 	fullCaps      = "budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 )
 

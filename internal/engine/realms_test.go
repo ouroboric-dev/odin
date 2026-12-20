@@ -36,7 +36,7 @@ type realmsSetup struct {
 	sandbox                            *sandboxfake.Sandbox // when set, the config has a sandbox section and the fake runs the leaves' commands
 }
 
-const defaultRoles = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n  implementer: { agent: scripted, model: none, script: script.yaml }\n  reviewer: { agent: scripted, model: none, script: script.yaml }\n"
+const defaultRoles = "roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n  implementer: { agent: scripted, model: none, options: { script: script.yaml } }\n  reviewer: { agent: scripted, model: none, options: { script: script.yaml } }\n"
 
 // startRealms writes a realm store, a project pinned to those realms and a factory.yaml, and starts a run.
 func startRealms(t *testing.T, o realmsSetup) *run.Run {

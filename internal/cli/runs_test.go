@@ -183,7 +183,7 @@ func wants(t *testing.T, what, text string, words ...string) {
 func noConfig(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "factory.yaml")
-	rmWrite(t, p, "roles:\n  planner: { agent: scripted, model: none, script: "+filepath.Join(t.TempDir(), "script.yaml")+" }\n"+
+	rmWrite(t, p, "roles:\n  planner: { agent: scripted, model: none, options: { script: "+filepath.Join(t.TempDir(), "script.yaml")+" } }\n"+
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n")
 	return p
 }

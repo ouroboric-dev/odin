@@ -25,7 +25,7 @@ import (
 
 // sandboxFactory is a factory.yaml that loads and has a sandbox section: what the clean's process needs to stop a
 // run's containers.
-const sandboxFactory = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n" +
+const sandboxFactory = "roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n" +
 	"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n" +
 	"sandbox:\n  engine: unix:///run/ygg-test.sock\n"
 

@@ -119,7 +119,7 @@ func TestTheChangeSmokeFilesLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"planner", "implementer", "reviewer", "retrospective"} {
-		if !strings.Contains(string(example), role+": { agent: scripted, model: none, script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml }") {
+		if !strings.Contains(string(example), role+": { agent: scripted, model: none, options: { script: /home/OPERATOR/yggdrasil/engine/odin/testdata/smoke-change/script.yaml } }") {
 			t.Errorf("factory.example.yaml gives the %s no script", role)
 		}
 	}

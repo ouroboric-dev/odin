@@ -37,7 +37,7 @@ func galleryConfig(t *testing.T, mode, gates, script string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := "mode: " + mode + "\n" + gates + "roles:\n  planner: { agent: scripted, model: none, script: " + abs + " }\n  implementer: { agent: scripted, model: none, script: " + abs + " }\n" +
+	body := "mode: " + mode + "\n" + gates + "roles:\n  planner: { agent: scripted, model: none, options: { script: " + abs + " } }\n  implementer: { agent: scripted, model: none, options: { script: " + abs + " } }\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + realmsDir(t) + "\ngraphs:\n  dir: " + realmsDir(t) + "\n"
 	p := filepath.Join(t.TempDir(), "factory.yaml")
 	if err := os.WriteFile(p, []byte(withJournal(t, body)), 0o644); err != nil {

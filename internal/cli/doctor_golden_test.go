@@ -24,7 +24,7 @@ func TestDoctorOutputIsUnchanged(t *testing.T) {
 	text := "sandbox:\n  engine: unix:///run/ygg-golden.sock\n" +
 		"roles:\n  reviewer: { agent: claude-code, model: opus }\n" +
 		"  planner: { agent: opencode, model: openrouter/anthropic/claude-sonnet-5.5 }\n" +
-		"  implementer: { agent: scripted, model: none, script: " + script + " }\n" +
+		"  implementer: { agent: scripted, model: none, options: { script: " + script + " } }\n" +
 		"budget:\n  per_run: { tokens: 100000, turns: 100, usd: 5 }\n  per_day: { tokens: 200000, turns: 200, usd: 10 }\n"
 	if err := os.WriteFile(config, []byte(text), 0o644); err != nil {
 		t.Fatal(err)

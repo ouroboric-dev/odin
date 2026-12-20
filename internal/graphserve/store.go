@@ -38,7 +38,7 @@ func Store(cfg *schema.Factory) (*schema.GraphStore, error) {
 	}
 	for name, r := range cfg.Roles {
 		s.Roles = append(s.Roles, schema.GraphStoreRole{Name: name, Agent: r.Agent, Model: r.Model,
-			Reasoning: r.Reasoning, Images: r.Images, Inactivity: r.Inactivity})
+			Reasoning: r.Reasoning, Images: r.Images, Inactivity: r.Inactivity, Options: r.Options})
 	}
 	slices.SortFunc(s.Roles, func(a, b schema.GraphStoreRole) int { return strings.Compare(a.Name, b.Name) })
 	if cfg.Realms != nil {

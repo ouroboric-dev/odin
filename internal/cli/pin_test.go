@@ -34,8 +34,8 @@ func newLibProject(t *testing.T) libProject {
 	}
 	script := filepath.Join(toyRealm(t), "script.yaml")
 	p.config = filepath.Join(base, "factory.yaml")
-	body := withJournal(t, "roles:\n  planner: { agent: scripted, model: none, script: "+script+" }\n"+
-		"  implementer: { agent: scripted, model: none, script: "+script+" }\n"+
+	body := withJournal(t, "roles:\n  planner: { agent: scripted, model: none, options: { script: "+script+" } }\n"+
+		"  implementer: { agent: scripted, model: none, options: { script: "+script+" } }\n"+
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"+
 		"realms:\n  dir: "+store+"\nlibraries:\n  flow: { dir: "+p.flow+" }\n  parts: { dir: "+p.parts+" }\n")
 	if err := os.WriteFile(p.config, []byte(body), 0o644); err != nil {

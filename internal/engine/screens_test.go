@@ -366,7 +366,7 @@ func TestScreenRolesReadsTheBodyOfAForeach(t *testing.T) {
 // own role. It is not left to the first review, after the design, the plan and the implementer are paid for.
 func TestARoleInAForeachBodyWithoutImagesRefusesAUIRun(t *testing.T) {
 	t.Parallel()
-	roles := defaultRoles + "  critic: { agent: scripted, model: none, script: script.yaml }\n"
+	roles := defaultRoles + "  critic: { agent: scripted, model: none, options: { script: script.yaml } }\n"
 	for _, tc := range []struct {
 		name, nodes string
 		reads       string // the role whose adapter is made to read images; "" leaves the scripted adapters

@@ -123,7 +123,7 @@ func startGradedWith(t *testing.T, o gradedRun) (*graded, error) {
 		o.script = gradedScript
 	}
 	if o.roles == "" {
-		o.roles = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n"
+		o.roles = "roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n"
 	}
 	if o.limits == "" {
 		o.limits = gradedLimits

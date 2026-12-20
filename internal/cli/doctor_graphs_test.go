@@ -371,8 +371,8 @@ func TestDoctorWarnsOfAScreenReviewerThatReadsNoImages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			roles := "roles:\n  blind: { agent: scripted, model: none, script: " + filepath.Join(t.TempDir(), "s.yaml") + " }\n" +
-				"  seer: { agent: scripted, model: opus, script: " + filepath.Join(t.TempDir(), "s.yaml") + " }\n"
+			roles := "roles:\n  blind: { agent: scripted, model: none, options: { script: " + filepath.Join(t.TempDir(), "s.yaml") + " } }\n" +
+				"  seer: { agent: scripted, model: opus, options: { script: " + filepath.Join(t.TempDir(), "s.yaml") + " } }\n"
 			config = filepath.Join(t.TempDir(), "factory.yaml")
 			body := strings.Replace(string(b), "roles:\n", roles, 1)
 			body += "graphs:\n  dir: " + store + "\n"
