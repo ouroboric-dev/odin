@@ -652,7 +652,9 @@ func TestDashboardWritesNothingButAnswers(t *testing.T) {
 	for _, ws := range []string{"example-studio", "other", "unassigned", "nope"} {
 		for _, route := range []string{"", "a/page.css", "api/runs", "api/run?id=" + x.gate, "api/view?run=" + x.gate,
 			"api/run?id=" + x.otherGate, "api/view?run=" + x.otherGate, "api/run?id=" + x.loose, "api/run?id=" + x.done,
-			"api/approve?run=" + x.gate, "api/reject?run=" + x.otherGate} {
+			"api/approve?run=" + x.gate, "api/reject?run=" + x.otherGate,
+			"api/clean-plan?id=" + x.done + "&level=run&discard_unpushed=true", "api/clean-plan?id=" + x.loose + "&level=forget",
+			"api/clean-plan?id=" + x.live + "&level=clone", "api/clean"} {
 			dask(x.d, http.MethodGet, x.runs(ws)+route, nil)
 			dask(x.d, http.MethodPost, x.runs(ws)+route, map[string]string{"Origin": "http://evil.example"})
 		}

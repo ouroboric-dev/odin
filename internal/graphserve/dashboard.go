@@ -14,6 +14,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 	"github.com/ouroboric-dev/odin/internal/runview"
 	"github.com/ouroboric-dev/odin/internal/workspace"
@@ -29,6 +30,8 @@ import (
 //	<ws>/runs/api/run?id=           ygg.run-view/v1 of one run
 //	<ws>/runs/api/view?run=         the map of the pack the run pinned
 //	<ws>/runs/api/approve, reject   POST, as in write.go, in the project of the run
+//	<ws>/runs/api/clean-plan?id=&level=  the cleaning engine's plan of one run, which changes nothing (clean.go)
+//	<ws>/runs/api/clean             POST {id, level, discard_unpushed}: starts ygg runs rm of the run (clean.go)
 //
 //	""                              the landing page: the workspaces, each with its running and total runs
 //	a/...                           the landing page's files
@@ -63,7 +66,8 @@ type Dashboard struct {
 	runs    *runview.Reader
 	start   Starter
 	output  OutputSink
-	answers *answers // one answer at a time for a run folder, across every workspace
+	answers *answers // one answer or clean at a time for a run folder, across every workspace
+	probe   runclean.Probe
 }
 
 var dashboardKey = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -85,7 +89,7 @@ func NewDashboard(o DashboardOptions) (*Dashboard, error) {
 		return nil, errors.New("the dashboard's key is 32 lower case hex characters")
 	}
 	d := &Dashboard{src: o.Source, key: key, runs: runview.NewReader(16), start: o.Start, output: o.Output,
-		answers: &answers{running: map[string]bool{}}}
+		answers: &answers{running: map[string]bool{}}, probe: runclean.NewProbe()}
 	if d.start == nil {
 		d.start = startYgg
 	}
@@ -104,6 +108,7 @@ func (d *Dashboard) Serve(ctx context.Context, port int, ready func(address stri
 var runRoutes = map[string]string{
 	"": http.MethodGet, "a/": http.MethodGet, "api/runs": http.MethodGet, "api/run": http.MethodGet,
 	"api/view": http.MethodGet, "api/approve": http.MethodPost, "api/reject": http.MethodPost,
+	"api/clean-plan": http.MethodGet, "api/clean": http.MethodPost,
 }
 
 // Handler answers requests for the dashboard, on the port the server listens on, with graphserve's rules: only its own
@@ -174,6 +179,10 @@ func (d *Dashboard) Handler(port int) http.Handler {
 			if s := d.runServer(w, ws, r.URL.Query(), "run"); s != nil {
 				s.serveAnswer(w, r, strings.TrimPrefix(route, "api/"))
 			}
+		case "api/clean-plan":
+			d.serveCleanPlan(w, r, ws)
+		case "api/clean":
+			d.serveClean(w, r, ws)
 		}
 	})
 }
@@ -202,27 +211,34 @@ func (d *Dashboard) server(project string) *Server {
 		answers: d.answers}
 }
 
-// runServer is the Server of the project of the run that the request's one value of key names, when the index holds
-// that run for ws and its line names the run's own folder; else it answers 404, or 500 when the index cannot be read,
-// and is nil. The id is checked with run.ValidID before it is looked up, and the folder is the index's. The routes name
-// a run by its id alone, and two projects can hold a run of one id (the loop experiments resume one frozen run in a
-// copy of the project per cell): when two folders of ws hold the id, it answers 409 naming their projects, and never
-// picks one.
+// runServer is the Server of the project of the run that the request's one value of key names (runRef); else it
+// answers as runRef says, and is nil.
 func (d *Dashboard) runServer(w http.ResponseWriter, ws workspace.Entry, q url.Values, key string) *Server {
 	ids := q[key]
 	if len(ids) != 1 {
 		fail(w, http.StatusNotFound, fmt.Errorf("name one run, with %s", key))
 		return nil
 	}
-	id := ids[0]
-	if !run.ValidID(id) {
-		fail(w, http.StatusNotFound, fmt.Errorf("%q is not a run id", id))
+	ref, _, code, err := d.runRef(ws, ids[0])
+	if err != nil {
+		fail(w, code, err)
 		return nil
+	}
+	return d.server(runindex.ProjectOf(ref.Dir))
+}
+
+// runRef is the index's line of run id in ws, when the index holds that run for ws and the line names the run's own
+// folder, with all the index's runs of ws; else the status to answer, 404, or 500 when the index cannot be read, and
+// why. The id is checked with run.ValidID before it is looked up, and the folder is the index's. The routes name a run
+// by its id alone, and two projects can hold a run of one id (the loop experiments resume one frozen run in a copy of
+// the project per cell): when two folders of ws hold the id, it is a 409 naming their projects, and never one of them.
+func (d *Dashboard) runRef(ws workspace.Entry, id string) (runindex.Ref, []runindex.Ref, int, error) {
+	if !run.ValidID(id) {
+		return runindex.Ref{}, nil, http.StatusNotFound, fmt.Errorf("%q is not a run id", id)
 	}
 	refs, err := d.src.Runs(ws.Name)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, err)
-		return nil
+		return runindex.Ref{}, nil, http.StatusInternalServerError, err
 	}
 	var found []runindex.Ref
 	for _, ref := range refs {
@@ -232,27 +248,23 @@ func (d *Dashboard) runServer(w http.ResponseWriter, ws workspace.Entry, q url.V
 	}
 	switch {
 	case len(found) == 0:
-		fail(w, http.StatusNotFound, fmt.Errorf("no run %s in the workspace", id))
-		return nil
+		return runindex.Ref{}, nil, http.StatusNotFound, fmt.Errorf("no run %s in the workspace", id)
 	case len(found) > 1:
 		projects := make([]string, 0, len(found))
 		for _, ref := range found {
 			projects = append(projects, projectName(ws.Dir, runindex.ProjectOf(ref.Dir)))
 		}
-		fail(w, http.StatusConflict, fmt.Errorf("%d runs of the workspace have the id %s, in the projects %s: "+
+		return runindex.Ref{}, nil, http.StatusConflict, fmt.Errorf("%d runs of the workspace have the id %s, in the projects %s: "+
 			"the dashboard cannot tell which one you mean; open it with ygg graph in its project",
-			len(found), id, strings.Join(projects, ", ")))
-		return nil
+			len(found), id, strings.Join(projects, ", "))
 	}
 	// The line's folder must be <project>/.factory/runs/<id>, absolute and clean: the routes open the run by its
 	// project and id, and that must be the folder the index holds, not another.
 	ref := found[0]
-	project := runindex.ProjectOf(ref.Dir)
-	if !filepath.IsAbs(ref.Dir) || run.Dir(project, id) != ref.Dir {
-		fail(w, http.StatusNotFound, fmt.Errorf("the index holds no run folder for %s", id))
-		return nil
+	if !filepath.IsAbs(ref.Dir) || run.Dir(runindex.ProjectOf(ref.Dir), id) != ref.Dir {
+		return runindex.Ref{}, nil, http.StatusNotFound, fmt.Errorf("the index holds no run folder for %s", id)
 	}
-	return d.server(project)
+	return ref, refs, 0, nil
 }
 
 // projectName names a project by its path relative to the workspace folder (an experiment's cells are laid out

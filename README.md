@@ -257,6 +257,14 @@ symlink, and nothing makes it run on its own. Exit codes: 0 done, 1 a removal fa
 and the removal (a lock taken, a run that moved; nothing of its project is removed), and a folder a container's user
 owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--yes`.
 
+The dashboard asks the same engine: `<workspace>/runs/api/clean-plan?id=<run>&level=<level>` answers the plan of one
+run of that workspace (`decision`, `reason`, `bytes`, `level`) and changes nothing, and a POST of
+`{id, level, discard_unpushed}` to `<workspace>/runs/api/clean` starts `ygg runs rm <run> --level <level> --yes
+--project <its project>` in a process of its own and answers 202; one process at a time for a run, what it prints is
+kept in `clean.log` of the run's folder. At levels `run` and `clone` the process gets `--config` with the
+`factory.yaml` of the workspace's folder; when that is missing, does not load or has no `sandbox:` section, or the run
+is of no workspace, the dashboard refuses those levels and names the command to run in a shell.
+
 `ygg bridge` is the factory's side of the Harbor bridge (`bench/harbor`). The Harbor adapter starts it and sends the brief
 on standard input as one JSON line. It makes a scratch project (and names its folder on standard error), runs the graph on the brief, reports the cost
 so far (`spend`), copies the committed product to the task environment's working folder through the adapter

@@ -33,8 +33,9 @@ type Command struct {
 // fake; the default starts this executable.
 type Starter func(Command) (wait func() error, err error)
 
-// OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project and the gate it answers.
-// The server closes the file when the process ends. AnswerLog is the one the graph editor uses.
+// OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project and the gate it answers,
+// or of the verb "clean" (the dashboard's clean, clean.go), with no gate. The server closes the file when the process
+// ends. AnswerLog is the one the graph editor and the dashboard use.
 type OutputSink func(project, runID, gate, verb string) (*os.File, error)
 
 // startYgg is the default Starter: this executable with the command's arguments, detached in a group of its own.
@@ -153,16 +154,25 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 // sameOrigin refuses (403) an answer that another origin or site could have sent: an Origin that is not this server's,
 // a fetch the browser marks cross-site, or a body that is not application/json, which a form cannot send.
 func sameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if !sameSite(w, r) {
+		return false
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		fail(w, http.StatusForbidden, errors.New("the body is application/json"))
+		return false
+	}
+	return true
+}
+
+// sameSite refuses (403) a request with an Origin that is not this server's, or a fetch the browser marks cross-site:
+// the checks of sameOrigin that a GET, which has no body, can take.
+func sameSite(w http.ResponseWriter, r *http.Request) bool {
 	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
 		fail(w, http.StatusForbidden, errors.New("a request from another origin"))
 		return false
 	}
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		fail(w, http.StatusForbidden, errors.New("a request from another site"))
-		return false
-	}
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		fail(w, http.StatusForbidden, errors.New("the body is application/json"))
 		return false
 	}
 	return true
@@ -179,20 +189,33 @@ func (s *Server) openOutput(id, gate, verb string) (*os.File, error) {
 // reserve marks the run of folder dir as being answered, false when it already is. The run's lock covers a process
 // that has taken it; this covers the time before the process does, so two answers to one gate start one process. The
 // key is the folder, not the id: a run of the same id in another project is another run.
-func (s *Server) reserve(dir string) bool {
-	s.answers.mu.Lock()
-	defer s.answers.mu.Unlock()
-	if s.answers.running[dir] {
+func (s *Server) reserve(dir string) bool { return s.answers.reserve(dir) }
+
+func (s *Server) release(dir string) { s.answers.release(dir) }
+
+// reserve marks the run of folder dir as having a process of the server's, an answer's or a clean's; false when it
+// already has one.
+func (a *answers) reserve(dir string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running[dir] {
 		return false
 	}
-	s.answers.running[dir] = true
+	a.running[dir] = true
 	return true
 }
 
-func (s *Server) release(dir string) {
-	s.answers.mu.Lock()
-	delete(s.answers.running, dir)
-	s.answers.mu.Unlock()
+func (a *answers) release(dir string) {
+	a.mu.Lock()
+	delete(a.running, dir)
+	a.mu.Unlock()
+}
+
+// busy reports whether the run of folder dir has a process of the server's.
+func (a *answers) busy(dir string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.running[dir]
 }
 
 // singleLine is the rule of the CLI's --note and --reason: no control character, no line or paragraph separator.
