@@ -583,3 +583,28 @@ func TestRemoveDirs(t *testing.T) {
 		t.Errorf("RemoveDirs with no index: %v", err)
 	}
 }
+
+// A workspace added through a symlinked path, while its runs were indexed through the real path, holds the same run
+// folders under other names: reindex must see they are held (os.SameFile) and add nothing.
+func TestReindexThroughASymlinkedPathAddsNothing(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	writeRun(t, filepath.Join(real, "ws", "p"), id1, `{}`)
+	writeRun(t, filepath.Join(real, "ws", "p"), id2, `{}`)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	i := Open(t.TempDir())
+	if added, err := i.Reindex("es", filepath.Join(real, "ws")); err != nil || added != 2 {
+		t.Fatalf("reindex through the real path: %d, %v; want 2", added, err)
+	}
+	added, err := i.Reindex("es", filepath.Join(link, "ws"))
+	if err != nil || added != 0 {
+		t.Fatalf("reindex through the symlink: %d, %v; want 0", added, err)
+	}
+	if refs, _ := i.Runs("es"); len(refs) != 2 {
+		t.Errorf("the index holds %d runs, want 2: %+v", len(refs), refs)
+	}
+}
