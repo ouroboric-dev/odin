@@ -52,6 +52,7 @@ const usage = `usage:
   ygg report  <run-id> [--commit] [--project <dir>]
   ygg board   [--project <dir>] | --all [--projects <file>]
   ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]   (the run dashboard's workspaces; add writes <dir>/factory.yaml when it has none)
+  ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]   (the run dashboard of every workspace, on 127.0.0.1, port 8787 by default)
   ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]   (started by the Harbor adapter)
   ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg doctor  [--project <dir>] [--config <factory.yaml>] [--root <dir>]
@@ -75,7 +76,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
 		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
-		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace,
+		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboard,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {

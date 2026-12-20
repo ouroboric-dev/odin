@@ -30,14 +30,15 @@ import (
 //	<ws>/runs/api/view?run=         the map of the pack the run pinned
 //	<ws>/runs/api/approve, reject   POST, as in write.go, in the project of the run
 //
-// The landing page (the route "" and a/...) is RD-T07's: until then both are a 404.
+//	""                              the landing page: the workspaces, each with its running and total runs
+//	a/...                           the landing page's files
 //
 // <ws> is a workspace of the list, or unassigned for the runs of no workspace. A request names a workspace and a run
 // id; the run's folder is the one the index holds for that workspace, never a path of the request, and the run's
 // project is the folder three levels above it. The list and the index are read again for every request.
 
-// unassigned is the workspace segment of the runs of no workspace.
-const unassigned = "unassigned"
+// unassigned is the workspace segment of the runs of no workspace, a name no workspace may take.
+const unassigned = workspace.Unassigned
 
 // Source is what the dashboard reads for each request: the operator's workspaces, and the runs the index holds for
 // each. Runs("") is the runs of no workspace, which the dashboard serves as unassigned.
@@ -108,7 +109,7 @@ var runRoutes = map[string]string{
 // Handler answers requests for the dashboard, on the port the server listens on, with graphserve's rules: only its own
 // Host names, the key in the path, no-store, and no route outside the table.
 func (d *Dashboard) Handler(port int) http.Handler {
-	assets := Assets()
+	assets, landing := Assets(), DashboardAssets()
 	return guard(port, d.key, func(w http.ResponseWriter, r *http.Request, rest string) {
 		switch {
 		case rest == "api/workspaces":
@@ -116,9 +117,14 @@ func (d *Dashboard) Handler(port int) http.Handler {
 				d.serveWorkspaces(w)
 			}
 			return
-		case rest == "" || strings.HasPrefix(rest, "a/"): // the landing page and its files: RD-T07
+		case rest == "":
 			if allow(w, r, http.MethodGet) {
-				http.NotFound(w, r)
+				servePage(w, "dashboardpage/page.html", r.Host, keyPath(d.key))
+			}
+			return
+		case strings.HasPrefix(rest, "a/"):
+			if allow(w, r, http.MethodGet) {
+				serveAsset(w, r, landing, strings.TrimPrefix(rest, "a/"))
 			}
 			return
 		}
@@ -143,7 +149,7 @@ func (d *Dashboard) Handler(port int) http.Handler {
 		}
 		switch route {
 		case "":
-			d.server("").servePage(w, r.Host, keyPath(d.key)+name+"/runs/")
+			servePage(w, "runpage/page.html", r.Host, keyPath(d.key)+name+"/runs/")
 		case "a/":
 			serveAsset(w, r, assets, strings.TrimPrefix(sub, "a/"))
 		case "api/runs":
