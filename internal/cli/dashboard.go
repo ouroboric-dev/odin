@@ -112,3 +112,5 @@ func (s dashboardSource) Workspaces() ([]workspace.Entry, error) {
 }
 
 func (s dashboardSource) Runs(name string) ([]runindex.Ref, error) { return s.index.Runs(name) }
+
+func (s dashboardSource) All() ([]runindex.Ref, error) { return s.index.All() }

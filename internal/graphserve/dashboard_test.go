@@ -51,6 +51,19 @@ func (f *fakeSource) Runs(name string) ([]runindex.Ref, error) {
 	return slices.Clone(f.runs[name]), nil
 }
 
+func (f *fakeSource) All() ([]runindex.Ref, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	var all []runindex.Ref
+	for _, refs := range f.runs {
+		all = append(all, refs...)
+	}
+	return all, nil
+}
+
 func (f *fakeSource) add(name, dir string, product string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

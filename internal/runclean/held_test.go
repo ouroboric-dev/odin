@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/odin/internal/git"
@@ -125,5 +126,43 @@ func TestRunningWhenTheLockCannotBeRead(t *testing.T) {
 	}
 	if running, _ := p.Running(dir); !running {
 		t.Error("unknown lock, no run.json: not running; want it taken as running")
+	}
+}
+
+// The real probe's engine: run.json's config_path, and the sandbox engine of that config as it loads now.
+func TestRealProbeEngine(t *testing.T) {
+	t.Parallel()
+	project := filepath.Join(t.TempDir(), "p")
+	dir := run.Dir(project, idA)
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	state := func(configPath string) {
+		write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"done","config_path":"`+configPath+`"}`)
+	}
+	const base = "roles:\n  planner: { agent: scripted, model: none, script: script.yaml }\n" +
+		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
+	state(config)
+	write(t, config, base+"sandbox:\n  engine: unix:///run/es.sock\n")
+	if c, e, err := NewProbe().Engine(dir); c != config || e != "unix:///run/es.sock" || err != nil {
+		t.Errorf("Engine = %q, %q, %v; want %s on unix:///run/es.sock", c, e, err, config)
+	}
+	write(t, config, base)
+	if c, _, err := NewProbe().Engine(dir); c != config || err == nil || !strings.Contains(err.Error(), "no sandbox section") {
+		t.Errorf("a config with no sandbox: %q, %v", c, err)
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, err := NewProbe().Engine(dir); c != config || err == nil {
+		t.Errorf("a config that is gone: %q, %v", c, err)
+	}
+	state("")
+	if c, _, err := NewProbe().Engine(dir); c != "" || err == nil || !strings.Contains(err.Error(), "records no config") {
+		t.Errorf("no config recorded: %q, %v", c, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "run.json")); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, err := NewProbe().Engine(dir); c != "" || err == nil {
+		t.Errorf("no run.json: %q, %v", c, err)
 	}
 }

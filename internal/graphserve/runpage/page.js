@@ -35,9 +35,13 @@
   var cleanable = false; // true once the probe said the server has the delete's routes (the graph editor's has none)
   var probed = false;    // the probe answered, or a plan read found the routes absent: it is not asked again
   var probing = false;
-  var cleanNote = { id: '', text: '' }; // the list's line for a delete that ended badly while its dialog was closed
+  // the list's line for a delete that ended badly while its dialog was closed; gone: its run left the list, and the line
+  // stays, as what it left behind does
+  var cleanNote = { id: '', text: '', gone: false };
   var cleaning = {};     // run id -> its level: a delete this page started, until the run leaves the list or the delete ends
-  var cleanLogs = {};    // run id -> the log of its last delete, which ended with the run still listed
+  var trailing = {};     // run id -> reads left: a delete whose run left the list before its log said how it ended
+  var TRAIL = 300;       // reads of such a log, at CLEAN_PACE, before the page stops waiting for its end
+  var cleanLogs = {};    // run id -> the log of its last delete, which ended with the run still listed, or did not end well
   var cleanTimer = 0;
   var del = null;        // the parts of the delete's dialog, made at the first press of a delete
   var target = { id: '', level: '', asked: 0, plan: null, seen: false, phase: '' }; // what the dialog is for, and where it is
@@ -216,7 +220,7 @@
       return false;
     }
     last = doc;
-    if (cleanNote.id !== '' && !listed(cleanNote.id)) cleanNote = { id: '', text: '' }; // the run is gone
+    if (cleanNote.id !== '' && !cleanNote.gone && !listed(cleanNote.id)) cleanNote = { id: '', text: '', gone: false }; // the run is gone
     note(cleanNote.text);
     clock = YggRuns.since(clock, doc.runs, Date.now());
     var moved = YggRuns.turned(seen, doc.runs);
@@ -360,7 +364,7 @@
     del.title.textContent = 'Delete run ' + target.id;
     del.lead.textContent = said.lead;
     del.lead.className = 'plan-lead' + (said.tone ? ' ' + said.tone : '');
-    var log = phase === 'ended' || phase === '' ? cleanLogs[target.id] || '' : '';
+    var log = phase === 'ended' || phase === 'gone-badly' || phase === '' ? cleanLogs[target.id] || '' : '';
     var detail = said.detail === '' && log !== '' ? 'The last delete of this run ended so:' : said.detail;
     del.detail.textContent = detail;
     del.detail.hidden = detail === '';
@@ -383,7 +387,7 @@
   function openDelete(id) {
     if (!del) del = makeDelete();
     target = { id: id, level: '', asked: target.asked + 1, plan: null, seen: false, phase: cleaning[id] ? 'cleaning' : '' };
-    if (cleanNote.id === id) { cleanNote = { id: '', text: '' }; note(''); } // its words are in the dialog now
+    if (cleanNote.id === id) { cleanNote = { id: '', text: '', gone: false }; note(''); } // its words are in the dialog now
     del.radios.forEach(function (r) { r.checked = r.value === cleaning[id]; }); // none, unless it is being deleted
     del.box.checked = false; // never ticked for the person
     drawDelete();
@@ -444,7 +448,7 @@
   }
 
   function watchCleans() {
-    if (!cleanTimer && Object.keys(cleaning).length > 0) cleanTimer = setTimeout(cleanTick, CLEAN_PACE);
+    if (!cleanTimer && Object.keys(cleaning).length + Object.keys(trailing).length > 0) cleanTimer = setTimeout(cleanTick, CLEAN_PACE);
   }
 
   function listed(id) { return last !== null && last.runs.some(function (entry) { return entry.id === id; }); }
@@ -458,13 +462,36 @@
       target.phase = how;
       drawDelete();
     } else if (how === 'ended' && YggClean.endNote(id, cleanLogs[id]) !== '') {
-      cleanNote = { id: id, text: YggClean.endNote(id, cleanLogs[id]) }; // no one sees the dialog: the list says it
+      cleanNote = { id: id, text: YggClean.endNote(id, cleanLogs[id]), gone: false }; // no one sees the dialog: the list says it
       note(cleanNote.text);
     }
   }
 
-  // cleanTick reads the list, then the log of each delete whose run is still listed. The row goes when the list no
-  // longer holds the run; a log that says how the delete ended, with the run still listed, is shown as text.
+  // gone ends the watch of a delete whose run left the list, and goes on reading its log until it ends: a clone may
+  // still be going, and a delete that does not end with exit 0 (files a container's user owns) says so only there.
+  function gone(id) {
+    finish(id, 'deleted');
+    trailing[id] = TRAIL;
+  }
+
+  // goneEnded says how a delete whose run left the list ended, when not with exit 0: a note in the list, which stays,
+  // and the log in its dialog when that is open on it.
+  function goneEnded(id, log) {
+    delete trailing[id];
+    var text = YggClean.goneNote(id, log);
+    if (text === '') return;
+    cleanLogs[id] = log;
+    cleanNote = { id: id, text: text, gone: true };
+    note(text);
+    if (del && target.id === id && del.dialog.open && target.phase === 'deleted') {
+      target.phase = 'gone-badly';
+      drawDelete();
+    }
+  }
+
+  // cleanTick reads the list, then the log of each delete whose run is still listed, and of each whose run left the
+  // list before its delete ended. The row goes when the list no longer holds the run; a log that says how the delete
+  // ended, with the run still listed, is shown as text; one that ended badly after the run left is a note.
   async function cleanTick() {
     cleanTimer = 0;
     var ids = Object.keys(cleaning);
@@ -472,13 +499,19 @@
     try { read = await list(); } catch (e) { read = false; }
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
-      if (read && !listed(id)) { finish(id, 'deleted'); continue; }
+      if (read && !listed(id)) { gone(id); continue; }
       var l = await YggClean.log(fetch, id);
       if (!l.ok || !l.ended) continue;
       try { read = await list(); } catch (e) { read = false; } // it may have left the list as the delete ended
-      if (read && !listed(id)) { finish(id, 'deleted'); continue; }
+      if (read && !listed(id)) { finish(id, 'deleted'); goneEnded(id, l.log); continue; }
       cleanLogs[id] = l.log;
       finish(id, 'ended');
+    }
+    var after = Object.keys(trailing);
+    for (var j = 0; j < after.length; j++) {
+      var t = after[j], tl = await YggClean.log(fetch, t);
+      if (tl.ok && tl.ended) { goneEnded(t, tl.log); continue; }
+      if (--trailing[t] <= 0) delete trailing[t]; // no end in sight (the dashboard restarted?): stop asking
     }
     watchCleans();
   }

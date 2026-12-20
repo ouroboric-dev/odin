@@ -49,9 +49,27 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 	for _, d := range todo {
 		going[d.Dir] = true
 	}
+	// The doctor sweeps the containers at levels run and clone, unless the request said none are: its second look
+	// reads the index's runs now.
+	sweeps := len(todo) > 0 && todo[0].Level != Forget && !p.noContainers
+	var all []runindex.Ref
+	if sweeps {
+		var err error
+		if all, err = ix.All(); err != nil {
+			return nil, fmt.Errorf("the run index: %w: nothing removed", err)
+		}
+	}
 	for _, d := range todo {
 		if _, err := check(d, ix, probe, false); err != nil {
 			return nil, err
+		}
+		if sweeps {
+			if reason := twin(d.Project, d.Run, all); reason != "" {
+				return nil, fmt.Errorf("%s: nothing removed", reason)
+			}
+			if reason := sameEngine(d.Dir, p.engine, probe); reason != "" {
+				return nil, fmt.Errorf("%s: nothing removed", reason)
+			}
 		}
 		if d.Level == Clone {
 			if reason := cloneHolds(d.Project, func(dir string) bool { return going[dir] }, probe, true); reason != "" {
@@ -59,6 +77,11 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 			}
 			if err := noLink(d.Project); err != nil {
 				return nil, err
+			}
+			if !p.discard {
+				if reason := umbrellaWaits(d.Project); reason != "" {
+					return nil, fmt.Errorf("%s: nothing removed", reason)
+				}
 			}
 		}
 	}
@@ -111,6 +134,12 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 		if !discard {
 			if reason := unpushed(runindex.Ref{Run: d.Run, Dir: d.Dir, Disposable: l.Disposable}, probe); reason != "" {
 				return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
+			}
+			// Phase 1 of ygg-run-prs.sh may have pushed while the doctor ran.
+			if d.Level == Clone {
+				if reason := umbrellaWaits(project); reason != "" {
+					return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
+				}
 			}
 		}
 	}
@@ -227,8 +256,8 @@ func lockRuns(project string, ds []Decision, forget bool) (func(), error) {
 		case errors.Is(err, fs.ErrNotExist):
 			return nil, fmt.Errorf("the folder of run %s is gone: another clean may have removed it; nothing of %s removed", d.Run, where)
 		case errors.Is(err, lock.ErrHeld):
-			return nil, fmt.Errorf("run %s is in use by another ygg process: nothing of %s removed; ygg status %s --project %s shows it",
-				d.Run, where, d.Run, d.Project)
+			return nil, fmt.Errorf("run %s is in use by another ygg process: nothing of %s removed; ygg status %s --project %s shows it; %s",
+				d.Run, where, d.Run, d.Project, stopIt)
 		}
 		return nil, fmt.Errorf("run %s: %w: nothing of %s removed", d.Run, err, where)
 	}
@@ -305,7 +334,7 @@ func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.L
 		return l, fmt.Errorf("the folder %s is not <project>/.factory/runs/%s", d.Dir, d.Run)
 	}
 	if !locked {
-		if reason := running(d.Run, d.Dir, probe); reason != "" {
+		if reason := running(d.Run, d.Dir, d.Level, probe); reason != "" {
 			return l, errors.New(reason)
 		}
 	}

@@ -244,21 +244,33 @@ they select the runs that match each. A run those flags cannot judge, whose `run
 update, is listed as skipped and not selected. The command prints the plan first, one line a run with its decision
 and the bytes that would go, and changes nothing unless `--yes` is given: without it, it exits 3; `--dry-run` changes
 nothing, with `--yes` too, and exits 0 when the plan can go, 2 when a run is refused.
-A run that is running, that landed a commit no pull request holds (`prs.txt` of a disposable clone's work folder does
-not name it and it is not on the leaf's `origin/main`; levels `run` and `clone`, unless `--discard-unpushed`), a
-`clone` of a project with no marker or that holds a run not named, and an id the index does not hold are refused with
-the way out, and nothing is removed while one is, unless `--skip-refused`. At levels `run` and `clone` the containers
-are stopped through the sandbox engine of `--config` (default `factory.yaml`), as `ygg doctor` stops them, before the
-folder goes, since the folder is what ties a container to its run. A config that is not there, does not load or has no
-`sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or
-`--no-containers`, which removes the folders and leaves their containers (the plan says so); `--level forget` needs
-neither. Every id and path it prints with a control character in it is quoted. It never follows or removes through a
+A run that is running (ygg has no command that stops one: wait for it to end or stop its process), that landed a
+commit no pull request holds (`prs.txt` of a disposable clone's work folder does not name it and it is not on the
+leaf's `origin/main`; levels `run` and `clone`, unless `--discard-unpushed`), a `clone` of a project with no marker or
+that holds a run not named, a `clone` whose leaves `ygg-run-prs.sh` pushed (`prs.txt` is not empty) before its phase 2
+opened the umbrella's pull request from the clone's documents (`umbrella-pr.txt` missing or empty; unless
+`--discard-unpushed`), and an id the index does not hold are refused with the way out, and nothing is removed while one
+is, unless `--skip-refused`. At levels `run` and `clone` the containers are stopped through the sandbox engine of
+`--config` (default `factory.yaml`), as `ygg doctor` stops them, before the folder goes, since the folder is what ties
+a container to its run. That sweep is the doctor's own: it stops the leftover containers of every stopped run of the
+project, not only those of the runs named. It finds a run's containers by the run's id alone, so a run whose id another
+run folder of the index holds too, in any project (an experiment's cells keep the frozen run's id), could have its
+containers stopped by a clean of the other: until the sandbox's labels name the project, levels `run` and `clone`
+refuse a project that holds a run of such an id (stopping the other run lifts nothing: use `--no-containers`, or
+forget the other folder first with `ygg runs rm <id> --project <its project> --level forget`), and a run whose lock
+cannot be read (no `/proc/locks`: the sweep cannot tell a live run from a stopped one). The config each run recorded (`config_path` of its `run.json`) must name
+the same sandbox engine as `--config`, by another path too; a run whose recorded config is not known, does not load or
+names another engine is refused, naming `--config <the recorded config>`. A config that is not there, does not load or
+has no `sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or
+`--no-containers`, which removes the folders and leaves their containers (the plan says so), and lifts the check of a
+twin id and of the engine, not that of a lock that cannot be read; `--level forget` needs neither. Every id and path it prints with a control character in it is quoted. It never follows or removes through a
 symlink, and nothing makes it run on its own. Exit codes: 0 done, 1 a removal failed, or a run changed between the plan
 and the removal (a lock taken, a run that moved; nothing of its project is removed), and a folder a container's user
 owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--yes`.
 
 The dashboard asks the same engine: `<workspace>/runs/api/clean-plan?id=<run>&level=<level>[&discard_unpushed=true]`
-answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`) and changes nothing, and a POST
+answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`), asked with every run of the
+index so that a run of another workspace with the same id refuses it, and changes nothing, and a POST
 of exactly `{id, level, discard_unpushed}` to `<workspace>/runs/api/clean` starts `ygg runs rm <run> --level <level>
 --yes [--discard-unpushed] --project <its project> [--config <file>]` in a process of its own and answers 202; one
 process at a time for a run. At levels `run` and `clone` the process gets `--config` with the `factory.yaml` of the
@@ -267,7 +279,9 @@ section; otherwise (another config, none recorded, a run of no workspace) the da
 the command to run in a shell, with the config the run recorded. What the process prints goes to
 `clean-logs/<run>.log` of the config folder, outside anything a clean removes, begun again by each clean of the run
 and ended with how the process ended (`exit 0`, `exit <n>`, or `start failed: ...`); `<workspace>/runs/api/clean-log?id=<run>`
-gives its last 16 KiB, `{log}`, to the workspace the clean was started from.
+gives its last 16 KiB, `{log}`, to the workspace the clean was started from. The run page reads it until the clean
+has ended, after the run left the list too (a clone may still be going), and a clean that did not end with `exit 0`
+leaves a note in the list with the error it printed.
 
 `ygg bridge` is the factory's side of the Harbor bridge (`bench/harbor`). The Harbor adapter starts it and sends the brief
 on standard input as one JSON line. It makes a scratch project (and names its folder on standard error), runs the graph on the brief, reports the cost

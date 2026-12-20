@@ -455,6 +455,30 @@ func TestCleanOfAnIDTwoFoldersShare(t *testing.T) {
 	}
 }
 
+// TestCleanOfARunWhoseIDAnotherWorkspaceHolds: the doctor's sweep finds a run's containers by its id alone, so at levels
+// run and clone a run whose id a run folder of another workspace holds too (an experiment's cell) is refused: the
+// dashboard asks the engine with every run of the index, not only its workspace's. Level forget is not refused.
+func TestCleanOfARunWhoseIDAnotherWorkspaceHolds(t *testing.T) {
+	x, _ := cleanDashboard(t)
+	x.withFactory(t)
+	cell := copyRun(t, fixture(t, "Done"), filepath.Join(t.TempDir(), "cell"), x.done, nil)
+	x.src.add("other", cell, "")
+	p := getPlan(t, x, "example-studio", x.done, "run", "&discard_unpushed=true")
+	if p.Decision != "refused" || !strings.Contains(p.Reason, "same run id") || !strings.Contains(p.Reason, cell) {
+		t.Errorf("run level of a run with a twin in another workspace: %+v", p)
+	}
+	if p := getPlan(t, x, "example-studio", x.done, "forget"); p.Decision != "ok" {
+		t.Errorf("forget a run with a twin: %+v", p)
+	}
+	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "run", true), nil); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "same run id") {
+		t.Errorf("clean = %d, want 409 naming the twin: %s", w.Code, w.Body)
+	}
+	if x.start.count() != 0 {
+		t.Errorf("started %d processes", x.start.count())
+	}
+}
+
 // TestCleanStarterFailureFreesTheRun: a process that cannot start is a 500, and the run is free again.
 func TestCleanStarterFailureFreesTheRun(t *testing.T) {
 	x, _ := cleanDashboard(t)

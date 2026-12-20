@@ -61,7 +61,7 @@ func (c *command) runsRm(args []string) int {
 		fs.StringVar(&o.olderThan, "older-than", "", "select the runs whose last update is older than this `duration` (such as 36h or 7d)")
 		fs.StringVar(&o.state, "state", "", "select the runs in this `state` of the run list: "+strings.Join(listStates, ", "))
 		fs.StringVar(&o.workspace, "workspace", "", "select the runs of this `workspace`; unassigned for the runs of none")
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the runs' containers")
+		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the runs' containers: the config each run recorded must name the same engine")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "print the plan and change nothing")
 		fs.BoolVar(&o.yes, "yes", false, "clean: without it the command prints the plan and changes nothing")
 		fs.BoolVar(&o.skipRefused, "skip-refused", false, "clean the runs that may go when others are refused")
@@ -115,7 +115,7 @@ func (c *command) runsRm(args []string) int {
 		return c.refuse(fmt.Errorf("the run index: %w", err))
 	}
 
-	req := runclean.Request{Level: level, DiscardUnpushed: o.discardUnpushed, SkipRefused: o.skipRefused}
+	req := runclean.Request{Level: level, DiscardUnpushed: o.discardUnpushed, SkipRefused: o.skipRefused, NoContainers: o.noContainers}
 	var ambiguous []string // the ids of runs in more than one project, which --project tells apart
 	if len(ids) > 0 {
 		for _, id := range ids {
@@ -147,6 +147,9 @@ func (c *command) runsRm(args []string) int {
 			return c.refuse(err)
 		}
 		fmt.Fprintln(c.out, note)
+		if factory != nil {
+			req.Engine = factory.Sandbox.Engine // each run's recorded config must name it (runclean)
+		}
 	}
 	probe := runclean.NewProbe()
 	plan, err := runclean.Make(all, req, probe)

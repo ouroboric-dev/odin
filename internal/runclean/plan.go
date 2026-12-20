@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -56,6 +58,12 @@ type Request struct {
 	Level           Level
 	DiscardUnpushed bool // let a run go whose landed commits no pull request holds
 	SkipRefused     bool // apply the rest when some runs are refused
+	// NoContainers says that no doctor sweeps the runs' containers (ygg runs rm --no-containers): the checks that keep
+	// the sweep from reaching another run's containers do not apply. The dashboard never sets it.
+	NoContainers bool
+	// Engine is the sandbox engine of the config whose doctor stops the runs' containers. At levels run and clone,
+	// unless NoContainers, the config each run recorded must name the same engine; the paths may differ.
+	Engine string
 }
 
 // Decision is what the plan says of one run.
@@ -64,6 +72,10 @@ type Decision struct {
 	Level             Level
 	Refused           bool
 	Reason            string // set when Refused; names the way out
+	// ByEngine is set when the refusal is the engine's check, made after every other: the config the run recorded
+	// does not name Request.Engine, or cannot be read. A caller that checks the run's config itself, as the dashboard
+	// does, may give its own reason then.
+	ByEngine bool
 	// Bytes is what would go: the regular files of the run's folder, or at level clone of the project and of the work
 	// folder when it goes. Two runs of one clone count the clone once, on the first of them.
 	Bytes int64
@@ -72,9 +84,11 @@ type Decision struct {
 // Plan is the decisions of a request, in the order it named the runs.
 type Plan struct {
 	Decisions []Decision
-	// made is set by Make alone: Apply refuses a plan a caller built, which would skip the rules. discard is the
-	// request's DiscardUnpushed, which Apply's second look at unpushed work keeps to.
-	made, skipRefused, discard bool
+	// made is set by Make alone: Apply refuses a plan a caller built, which would skip the rules. discard,
+	// noContainers and engine are the request's DiscardUnpushed, NoContainers and Engine, which Apply's second look
+	// keeps to.
+	made, skipRefused, discard, noContainers bool
+	engine                                   string
 }
 
 // Blocked reports whether a decision is refused and the request did not say to skip the refused.
@@ -105,6 +119,10 @@ type Probe interface {
 	// Held reports whether a pull request holds l: prs.txt of workFolder names it, or it is on the leaf's
 	// origin/main. workFolder is "" for a project that is not a disposable clone: no prs.txt is read then.
 	Held(workFolder string, l Landed) (bool, error)
+	// Engine is the config the run of runDir ran with (run.json's config_path) and the sandbox engine it names. err is
+	// set when run.json cannot be read or records no config (config is "" then), or when the config does not load or
+	// has no sandbox section.
+	Engine(runDir string) (config, engine string, err error)
 }
 
 // Make decides each run of req. all is the index's runs. It fails only on a request that names no run or no level; a
@@ -116,7 +134,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -156,7 +174,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 		if ref == nil || d.Refused {
 			continue
 		}
-		if reason := decide(d, *ref, req, probe, requested, counted); reason != "" {
+		if reason := decide(d, *ref, all, req, probe, requested, counted); reason != "" {
 			d.Refused, d.Reason, d.Bytes = true, reason, 0
 		}
 	}
@@ -212,16 +230,16 @@ func shaped(ref runindex.Ref) bool {
 		run.Dir(runindex.ProjectOf(ref.Dir), ref.Run) == ref.Dir
 }
 
-// decide fills d from ref and returns why the run cannot go at req's level, or "". requested is the run folders of
-// the request; counted the clones whose bytes an earlier decision carries.
-func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, counted map[string]bool) string {
+// decide fills d from ref and returns why the run cannot go at req's level, or "". all is the index's runs; requested
+// the run folders of the request; counted the clones whose bytes an earlier decision carries.
+func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, probe Probe, requested, counted map[string]bool) string {
 	d.Run, d.Dir = ref.Run, ref.Dir
 	if !shaped(ref) {
 		return fmt.Sprintf("the index names the folder %s for run %s, which is not <project>/.factory/runs/%s: it is refused as unknown",
 			ref.Dir, ref.Run, ref.Run)
 	}
 	d.Project = runindex.ProjectOf(ref.Dir)
-	if reason := running(ref.Run, ref.Dir, probe); reason != "" {
+	if reason := running(ref.Run, ref.Dir, req.Level, probe); reason != "" {
 		return reason
 	}
 	if req.Level == Forget {
@@ -243,14 +261,36 @@ func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, 
 			return reason
 		}
 	}
+	if !req.NoContainers {
+		if reason := twin(d.Project, ref.Run, all); reason != "" {
+			return reason
+		}
+	}
+	// The engine's check comes after every other check that refuses, so a refusal of it says the rest is fine.
+	engine := func() string {
+		if req.NoContainers {
+			return ""
+		}
+		reason := sameEngine(ref.Dir, req.Engine, probe)
+		d.ByEngine = reason != ""
+		return reason
+	}
 	if req.Level != Clone {
-		return ""
+		return engine()
 	}
 	if !ref.Disposable {
 		return fmt.Sprintf("the project %s is not a disposable clone: the index has no marker for run %s; --level run removes the run alone",
 			d.Project, ref.Run)
 	}
 	if reason := cloneHolds(d.Project, func(dir string) bool { return requested[dir] }, probe, true); reason != "" {
+		return reason
+	}
+	if !req.DiscardUnpushed {
+		if reason := umbrellaWaits(d.Project); reason != "" {
+			return reason
+		}
+	}
+	if reason := engine(); reason != "" {
 		return reason
 	}
 	cloneBytes, link, err := scan(d.Project)
@@ -272,17 +312,86 @@ func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, 
 	return ""
 }
 
-// running is why a running run cannot go, or "".
-func running(id, dir string, probe Probe) string {
+// running is why a running run cannot go at level, or "". At levels run and clone a run whose lock cannot be read is
+// refused even when its run.json says it stopped: the doctor's sweep, which tells a live run of the project from a
+// stopped one by its lock, cannot tell either.
+func running(id, dir string, level Level, probe Probe) string {
 	on, known := probe.Running(dir)
 	if !on {
+		if !known && level != Forget {
+			return fmt.Sprintf("the lock of run %s cannot be read, so the container sweep cannot tell a live run of %s from a stopped one: "+
+				"--level forget removes its lines alone", id, runindex.ProjectOf(dir))
+		}
 		return ""
 	}
 	status := fmt.Sprintf("ygg status %s --project %s", id, runindex.ProjectOf(dir))
 	if !known {
-		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s shows it", id, status)
+		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s shows it; %s", id, status, stopIt)
 	}
-	return fmt.Sprintf("run %s is running: %s shows it; it can go once it has stopped", id, status)
+	return fmt.Sprintf("run %s is running: %s shows it; it can go once it has stopped: %s", id, status, stopIt)
+}
+
+// stopIt is the way out of a run that runs: ygg has no command that stops one.
+const stopIt = "wait for it to end or stop its process"
+
+// twin is why the doctor's sweep of project could stop the containers of a run of another folder, or "". The sweep
+// finds a run's containers by the run's id alone (the sandbox's labels name no project) and stops those of every run
+// of the project that no ygg holds, so a run of the project whose id another run folder of the index holds too (an
+// experiment's cell keeps the frozen run's id) is refused. id is the run the request names.
+func twin(project, id string, all []runindex.Ref) string {
+	runs := filepath.Join(project, ".factory", "runs")
+	entries, err := os.ReadDir(runs)
+	if err != nil {
+		return fmt.Sprintf("cannot read %s: %s", quote(runs), quote(err.Error()))
+	}
+	for _, e := range entries {
+		own := filepath.Join(runs, e.Name())
+		for _, r := range all {
+			if r.Run != e.Name() || r.Dir == own {
+				continue
+			}
+			whose := ""
+			if r.Run != id {
+				whose = fmt.Sprintf("the project %s holds the run %s, which the sweep reaches too, and ", quote(project), quote(r.Run))
+			}
+			// Stopping the other run lifts nothing: its folder still holds the id. Forgetting it does.
+			return fmt.Sprintf("%sanother run folder holds the same run id (an experiment cell?), %s: the container sweep cannot tell them apart; "+
+				"use --no-containers, or forget the other folder first (ygg runs rm %s --project %s --level forget)",
+				whose, quote(r.Dir), quote(r.Run), quote(runindex.ProjectOf(r.Dir)))
+		}
+	}
+	return ""
+}
+
+// quote is s as it is when it holds no control or format character, else quoted with those escaped: the dashboard
+// sends a reason as it is, so a path with a newline in it cannot forge a line of what the page or the command shows.
+func quote(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
+}
+
+// sameEngine is why the doctor that stops the containers of the run of dir, on engine, may not be the one the run's
+// containers are on, or "": the config the run recorded must name the same sandbox engine. It compares the engines,
+// not the paths, so a copy of the config elsewhere will do.
+func sameEngine(dir, engine string, probe Probe) string {
+	config, recorded, err := probe.Engine(dir)
+	way := "--config <the run's factory.yaml> names it, or --no-containers removes the folder and leaves its containers"
+	shown := quote(config)
+	if config != "" {
+		way = fmt.Sprintf("--config %s names it, or --no-containers removes the folder and leaves its containers", shown)
+	}
+	switch {
+	case err != nil && config == "":
+		return fmt.Sprintf("the config the run ran with is not known (%s), so the engine that holds its containers is not known: %s", quote(err.Error()), way)
+	case err != nil:
+		return fmt.Sprintf("the config the run ran with, %s, does not load with a sandbox engine (%s): once it does, %s", shown, quote(err.Error()), way)
+	case recorded != engine:
+		return fmt.Sprintf("the config the run ran with, %s, names the sandbox engine %s, not %s, the engine of --config: %s",
+			shown, quote(recorded), quote(engine), way)
+	}
+	return ""
 }
 
 // runFolder is why the folders from project down to the run folder dir are not each a real folder, or "".
@@ -369,6 +478,29 @@ func unpushed(ref runindex.Ref, probe Probe) string {
 	return ""
 }
 
+// umbrellaWaits is why the clone project holds what the umbrella's pull request still needs, or "": phase 1 of
+// ygg-run-prs.sh pushed the run's leaves (prs.txt of the work folder is not empty), and phase 2, which takes the run's
+// documents from the clone's docs/ and opens the umbrella's pull request, has not run (umbrella-pr.txt is missing or
+// empty). A prs.txt or umbrella-pr.txt that is not a regular file cannot tell, and refuses too.
+func umbrellaWaits(project string) string {
+	work := filepath.Dir(project)
+	way := "the clone holds the run's documents for the umbrella's pull request: run scripts/ygg-run-prs.sh --after-merge first, or --discard-unpushed"
+	prs, err := os.Lstat(filepath.Join(work, "prs.txt"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return ""
+	case err != nil:
+		return fmt.Sprintf("cannot read %s: %s; %s", quote(filepath.Join(work, "prs.txt")), quote(err.Error()), way)
+	case prs.Mode().IsRegular() && prs.Size() == 0:
+		return ""
+	}
+	umbrella, err := os.Lstat(filepath.Join(work, "umbrella-pr.txt"))
+	if err == nil && umbrella.Mode().IsRegular() && umbrella.Size() > 0 {
+		return ""
+	}
+	return way
+}
+
 // allowed reports whether name is a file ygg-backlog-run.sh and ygg-run-prs.sh leave beside a clone: brief.md,
 // run.txt, prs.txt, pr-*.md and umbrella-pr.txt.
 func allowed(name string) bool {
@@ -407,8 +539,8 @@ func cloneHolds(project string, going func(dir string) bool, probe Probe, busy b
 			return fmt.Sprintf("the clone %s holds the run %s, which is not in the request: name it too, or use --level run", project, e.Name())
 		}
 		if on, _ := probe.Running(dir); on {
-			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg status %s --project %s shows it",
-				project, e.Name(), e.Name(), project)
+			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg status %s --project %s shows it; %s",
+				project, e.Name(), e.Name(), project, stopIt)
 		}
 	}
 	deps := filepath.Join(project, ".factory", "deps")

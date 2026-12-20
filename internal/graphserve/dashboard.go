@@ -45,10 +45,12 @@ import (
 const unassigned = workspace.Unassigned
 
 // Source is what the dashboard reads for each request: the operator's workspaces, and the runs the index holds for
-// each. Runs("") is the runs of no workspace, which the dashboard serves as unassigned.
+// each. Runs("") is the runs of no workspace, which the dashboard serves as unassigned. All is every run of the index,
+// whatever its workspace: the plan of a clean looks at them for a run of another workspace with the same id.
 type Source interface {
 	Workspaces() ([]workspace.Entry, error)
 	Runs(workspace string) ([]runindex.Ref, error)
+	All() ([]runindex.Ref, error)
 }
 
 // DashboardOptions are what the dashboard reads from and starts.

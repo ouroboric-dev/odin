@@ -137,7 +137,7 @@ func (d *Dashboard) serveCleanPlan(w http.ResponseWriter, r *http.Request, ws wo
 	case len(discards) == 1:
 		discard = discards[0] == "true"
 	}
-	ref, refs, code, err := d.runRef(ws, ids[0])
+	ref, _, code, err := d.runRef(ws, ids[0])
 	if err != nil {
 		fail(w, code, err)
 		return
@@ -145,7 +145,7 @@ func (d *Dashboard) serveCleanPlan(w http.ResponseWriter, r *http.Request, ws wo
 	var dec runclean.Decision
 	if d.answers.busy(ref.Dir) {
 		dec = runclean.Decision{Refused: true, Reason: fmt.Sprintf("the dashboard is cleaning or answering run %s: ask again once that has ended", ref.Run)}
-	} else if dec, _, err = d.cleanDecision(ws, ref, refs, level, discard); err != nil {
+	} else if dec, _, err = d.cleanDecision(ws, ref, level, discard); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -175,7 +175,7 @@ func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws worksp
 		fail(w, http.StatusUnprocessableEntity, err)
 		return
 	}
-	ref, refs, code, err := d.runRef(ws, b.ID)
+	ref, _, code, err := d.runRef(ws, b.ID)
 	if err != nil {
 		fail(w, code, err)
 		return
@@ -199,7 +199,7 @@ func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws worksp
 		d.answers.release(ref.Dir)
 	}
 	// The engine looks at the run again with the run reserved: a run that started running since the plan is refused.
-	dec, config, err := d.cleanDecision(ws, ref, refs, level, b.DiscardUnpushed)
+	dec, config, err := d.cleanDecision(ws, ref, level, b.DiscardUnpushed)
 	if err != nil {
 		free()
 		fail(w, http.StatusInternalServerError, err)
@@ -264,11 +264,23 @@ func segment(ws workspace.Entry) string {
 	return ws.Name
 }
 
-// cleanDecision is the engine's decision for the run of ref at level, made with refs, the index's runs of ws, and the
-// real probe; then, at levels run and clone, the config the process stops the run's containers with, or a refusal
-// when the dashboard cannot be sure of it. It changes nothing.
-func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, refs []runindex.Ref, level runclean.Level, discard bool) (runclean.Decision, string, error) {
-	p, err := runclean.Make(refs, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard}, d.probe)
+// cleanDecision is the engine's decision for the run of ref at level, made with every run of the index (a run of
+// another workspace with the same id is one the containers' sweep cannot tell apart) and the real probe; then, at
+// levels run and clone, the config the process stops the run's containers with, or a refusal when the dashboard cannot
+// be sure of it. It never asks the engine with NoContainers: the process it starts always stops the containers. It
+// changes nothing.
+func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level runclean.Level, discard bool) (runclean.Decision, string, error) {
+	all, err := d.src.All()
+	if err != nil {
+		return runclean.Decision{}, "", err
+	}
+	var config, engine, why, way string
+	if level != runclean.Forget {
+		config, engine, why, way = cleanConfig(ws, ref.Dir)
+	}
+	// The engine checks that the config the run recorded names the engine of the one the process gets; the
+	// dashboard's own check, the same file, is stricter, and when it refuses its reason is the one to give.
+	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard, Engine: engine}, d.probe)
 	if err != nil {
 		return runclean.Decision{}, "", err
 	}
@@ -276,10 +288,9 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, refs []r
 		return runclean.Decision{}, "", fmt.Errorf("the plan of one run holds %d decisions", len(p.Decisions))
 	}
 	dec := p.Decisions[0]
-	if dec.Refused || level == runclean.Forget {
+	if dec.Refused && (!dec.ByEngine || why == "") || level == runclean.Forget {
 		return dec, "", nil
 	}
-	config, why, way := cleanConfig(ws, ref.Dir)
 	if why != "" {
 		dec.Refused, dec.Bytes = true, 0
 		dec.Reason = fmt.Sprintf("the dashboard removes a run's folder only once the sandbox engine of the config the run ran with "+
@@ -289,38 +300,39 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, refs []r
 	return dec, config, nil
 }
 
-// cleanConfig is the config the clean's process stops the run of dir's containers with: the factory.yaml of ws's
-// folder, when the run's run.json says the run ran with that file, and it loads with a sandbox section. Else it is ""
-// with why not, and way, the --config to name in a shell: the recorded config, or <factory.yaml> when none is. The path
-// is built from the operator's list of workspaces, never from a request; the recorded one is only compared and shown.
-func cleanConfig(ws workspace.Entry, dir string) (config, why, way string) {
+// cleanConfig is the config the clean's process stops the run of dir's containers with, and its sandbox engine: the
+// factory.yaml of ws's folder, when the run's run.json says the run ran with that file, and it loads with a sandbox
+// section. Else config is "" with why not, and way, the --config to name in a shell: the recorded config, or
+// <factory.yaml> when none is. The path is built from the operator's list of workspaces, never from a request; the
+// recorded one is only compared and shown.
+func cleanConfig(ws workspace.Entry, dir string) (config, engine, why, way string) {
 	way = "<factory.yaml>"
 	st, err := run.LoadStateToRead(dir)
 	switch {
 	case err != nil:
-		return "", fmt.Sprintf("its run.json cannot be read (%s), so the config it ran with is not known", quoted(err.Error())), way
+		return "", "", fmt.Sprintf("its run.json cannot be read (%s), so the config it ran with is not known", quoted(err.Error())), way
 	case st.ConfigPath == "":
-		return "", "its run.json records no config, so the engine that holds its containers is not known", way
+		return "", "", "its run.json records no config, so the engine that holds its containers is not known", way
 	}
 	recorded := filepath.Clean(st.ConfigPath)
 	way = quoted(recorded)
 	if ws.Name == "" || !filepath.IsAbs(ws.Dir) {
-		return "", fmt.Sprintf("the run ran with the config %s and is of no workspace, so the dashboard has no factory.yaml to match it", way), way
+		return "", "", fmt.Sprintf("the run ran with the config %s and is of no workspace, so the dashboard has no factory.yaml to match it", way), way
 	}
 	p := filepath.Join(ws.Dir, "factory.yaml")
 	if recorded != p {
-		return "", fmt.Sprintf("the run ran with the config %s, not %s, the factory.yaml of the workspace %s", way, quoted(p), ws.Name), way
+		return "", "", fmt.Sprintf("the run ran with the config %s, not %s, the factory.yaml of the workspace %s", way, quoted(p), ws.Name), way
 	}
 	f, err := schema.LoadFactory(p)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "", fmt.Sprintf("the workspace %s has no %s any more", ws.Name, quoted(p)), way
+		return "", "", fmt.Sprintf("the workspace %s has no %s any more", ws.Name, quoted(p)), way
 	case err != nil:
-		return "", fmt.Sprintf("the factory.yaml of the workspace %s does not load (%s)", ws.Name, quoted(err.Error())), way
+		return "", "", fmt.Sprintf("the factory.yaml of the workspace %s does not load (%s)", ws.Name, quoted(err.Error())), way
 	case f.Sandbox == nil:
-		return "", fmt.Sprintf("%s, the factory.yaml of the workspace %s, has no sandbox section", quoted(p), ws.Name), way
+		return "", "", fmt.Sprintf("%s, the factory.yaml of the workspace %s, has no sandbox section", quoted(p), ws.Name), way
 	}
-	return p, "", ""
+	return p, f.Sandbox.Engine, "", ""
 }
 
 // quoted is s as it is when it holds no control or format character, else quoted with those escaped, so a path with a

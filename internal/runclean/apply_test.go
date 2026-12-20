@@ -767,3 +767,108 @@ func TestShellQuote(t *testing.T) {
 		t.Errorf("shellQuote = %s, want %s", got, want)
 	}
 }
+
+// Apply looks again at what the sweep could reach: a twin of a run of the project that the index took after the plan
+// (an experiment's cell made since), or a lock that can no longer be read, removes nothing and calls no doctor; a plan
+// of --no-containers is not held by the twin.
+func TestApplyLooksAgainAtTheSweep(t *testing.T) {
+	t.Parallel()
+	for _, no := range []bool{false, true} {
+		p1, p2 := work(t, "cell-a"), work(t, "cell-b")
+		a1 := addRun(t, p1, idA, true)
+		ix := index(t, a1)
+		plan := mustMake(t, []runindex.Ref{a1}, Request{Dirs: []string{a1.Dir}, Level: Run, NoContainers: no}, newProbe())
+		a2 := addRun(t, p2, idA, true)
+		if err := ix.Append(runindex.Line{Event: runindex.EventStart, Run: idA, Workspace: "lab", Dir: a2.Dir}); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshot(t, filepath.Dir(p1))
+		var doc doctor
+		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		if no {
+			if err != nil || len(removed) != 1 {
+				t.Errorf("--no-containers: Apply %v, %v; want the run removed", removed, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "same run id") || len(removed) != 0 || len(doc.calls) != 0 {
+			t.Errorf("a twin since the plan: Apply %v, %v, doctor %v; want refused, nothing removed", removed, err, doc.calls)
+		}
+		sameSnap(t, "a twin since the plan", snapshot(t, filepath.Dir(p1)), before)
+	}
+
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run, NoContainers: true}, newProbe())
+	probe := newProbe()
+	probe.unknown[a.Dir] = true
+	var doc doctor
+	if removed, err := Apply(plan, ix, probe, doc.run); err == nil || !strings.Contains(err.Error(), "cannot be read") || len(removed) != 0 || len(doc.calls) != 0 {
+		t.Errorf("a lock that cannot be read since the plan: Apply %v, %v, doctor %v; want refused", removed, err, doc.calls)
+	}
+}
+
+// Apply looks again at the umbrella's pull request: a clone whose umbrella-pr.txt went since the plan keeps it all.
+func TestApplyLooksAgainAtTheUmbrellaPR(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
+	if err := os.Remove(filepath.Join(filepath.Dir(project), "umbrella-pr.txt")); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, filepath.Dir(project))
+	var doc doctor
+	removed, err := Apply(plan, ix, newProbe(), doc.run)
+	if err == nil || !strings.Contains(err.Error(), "--after-merge") || len(removed) != 0 || len(doc.calls) != 0 {
+		t.Errorf("Apply %v, %v, doctor %v; want refused, nothing removed", removed, err, doc.calls)
+	}
+	sameSnap(t, "a clone whose umbrella pull request waits", snapshot(t, filepath.Dir(project)), before)
+}
+
+// Apply looks again at the engine: a config the run recorded that names another engine since the plan keeps the run.
+func TestApplyLooksAgainAtTheEngine(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	probe := newProbe()
+	probe.configs[a.Dir], probe.engines[a.Dir] = "/home/es/factory.yaml", "unix:///run/es.sock"
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run, Engine: "unix:///run/es.sock"}, probe)
+	probe.engines[a.Dir] = "unix:///run/other.sock"
+	var doc doctor
+	removed, err := Apply(plan, ix, probe, doc.run)
+	if err == nil || !strings.Contains(err.Error(), "unix:///run/other.sock") || len(removed) != 0 || len(doc.calls) != 0 {
+		t.Errorf("Apply %v, %v, doctor %v; want refused, nothing removed", removed, err, doc.calls)
+	}
+}
+
+// Phase 1 of ygg-run-prs.sh can write prs.txt while the doctor runs: Apply looks at the umbrella's pull request again
+// with the locks held, and a clone whose leaves were pushed meanwhile keeps it all.
+func TestApplyLooksAgainAtTheUmbrellaPRWithTheLocks(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	w := filepath.Dir(project)
+	write(t, filepath.Join(w, "prs.txt"), "") // nothing pushed yet
+	if err := os.Remove(filepath.Join(w, "umbrella-pr.txt")); err != nil {
+		t.Fatal(err)
+	}
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
+	before := snapshot(t, w)
+	pushed := "repos/app example-studio https://example.com/pr/1 backlog/B-001-x " + commit1 + "\n"
+	doctor := func(string) error { // phase 1 pushes while the containers are stopped
+		write(t, filepath.Join(w, "prs.txt"), pushed)
+		return nil
+	}
+	removed, err := Apply(plan, ix, newProbe(), doctor)
+	if err == nil || !strings.Contains(err.Error(), "--after-merge") || len(removed) != 0 {
+		t.Errorf("Apply %v, %v; want refused, nothing removed", removed, err)
+	}
+	want := before
+	want[filepath.Join(w, "prs.txt")] = strings.Replace(before[filepath.Join(w, "prs.txt")], "-rw-r--r-- 0 ", fmt.Sprintf("-rw-r--r-- %d %s", len(pushed), pushed), 1)
+	sameSnap(t, "a clone pushed during the doctor", snapshot(t, w), want)
+}

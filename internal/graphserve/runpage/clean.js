@@ -5,7 +5,9 @@
 //   YggClean.levels                        [{ key, name, words }]: forget, run and clone, in this order
 //   YggClean.size(bytes)                   "1.5 KiB", as ygg runs rm prints a size
 //   YggClean.why(reason)                   the refusal in words of the page: the run runs, unpushed work, the config, the
-//                                          clone not marked disposable, another run of the clone; else a plain refusal
+//                                          clone not marked disposable, another run of the clone, a run folder of the
+//                                          same id, a lock that cannot be read, the documents of the umbrella's pull
+//                                          request; else a plain refusal
 //   YggClean.unpushed(reason)              whether a refusal is for work no pull request holds: the one the person may
 //                                          let go, with a tick of their own
 //   YggClean.plan(fetch, id, level, discard) -> { kind, level, bytes, reason, discard, unpushed }: GET api/clean-plan.
@@ -20,6 +22,8 @@
 //   YggClean.log(fetch, id)                -> { ok, log, ended } or { ok: false, words }: GET api/clean-log
 //   YggClean.ended(log)                    whether the log's last line says how the clean ended
 //   YggClean.endNote(id, log)              the list's line for a delete that ended, but not with exit 0: "" for exit 0
+//   YggClean.goneNote(id, log)             the list's line for a delete whose run left the list, but that did not end with
+//                                          exit 0 (a clone half removed), with the error it printed: "" for exit 0
 //   YggClean.routes(fetch)                 -> true, false or null: whether the server has the delete's routes. One GET of
 //                                          api/clean-log with no id, which walks nothing: the dashboard answers its JSON
 //                                          404, the graph editor's server a plain one; null when the request failed
@@ -48,12 +52,15 @@ var YggClean = (function () {
   // The engine's reasons (internal/runclean), and the dashboard's own, by what they say; the reason itself is shown
   // under these words, with the command that does it in a shell when it has one.
   var WHY = [
+    [/umbrella's pull request/, "The clone holds the run's documents for the umbrella's pull request, which is not open yet."],
     [/--discard-unpushed/, 'The run landed work that no pull request holds.'],
     [/cleaning or answering/, 'The dashboard is already cleaning or answering this run.'],
     [/is running|which is running|says running|advancing a run/, 'The run is running, or a run of its clone is: it can go once it has stopped.'],
     [/config the run ran with/, 'The dashboard cannot tell the config the run ran with, so it cannot stop its containers.'],
     [/not a disposable clone|is not <work>\/project/, 'The clone is not marked disposable: it was not made for this run alone.'],
     [/holds the run .* not in the request|of the same clone .* is refused/, 'Another run needs the clone.'],
+    [/holds the same run id/, 'Another run folder has the same id, and the stop of the containers cannot tell them apart.'],
+    [/container sweep cannot tell a live run/, "The run's lock cannot be read, so the stop of the containers cannot tell a live run from a stopped one."],
     [/symlink/, 'A link is in the way, and a delete never follows one.'],
     [/not in the index|is not a run id|more than one project|have the id/, 'The dashboard cannot tell which run this is.'],
   ];
@@ -96,6 +103,7 @@ var YggClean = (function () {
       case 'cleaning': return { lead: 'Deleting. The run leaves the list once it is done.', detail: '', tone: '' };
       case 'deleted': return { lead: 'Run ' + id + ' is deleted.', detail: '', tone: 'ok' };
       case 'ended': return { lead: 'The delete ended, and the run is still listed.', detail: 'What it printed:', tone: 'refused' };
+      case 'gone-badly': return { lead: 'Run ' + id + ' left the list, but its delete did not end well.', detail: 'What it printed:', tone: 'refused' };
       case 'absent': return { lead: 'This server cannot delete runs.', detail: 'ygg dashboard can, and so can ygg runs rm in a shell.', tone: 'refused' };
     }
     if (!p) return { lead: 'Choose what to delete.', detail: '', tone: '' };
@@ -146,6 +154,13 @@ var YggClean = (function () {
     return 'The delete of run ' + id + ' ended with ' + line + ': open its delete to read why.';
   }
 
+  function goneNote(id, text) {
+    var line = lastLine(text);
+    if (line === 'exit 0') return '';
+    var said = String(text).split('\n').filter(function (l) { return /^ygg: /.test(l); }).pop();
+    return 'Run ' + id + ' left the list, but its delete ended with ' + line + (said ? ': ' + said.slice('ygg: '.length) : '.');
+  }
+
   // absent is a 404 that is not the dashboard's own: no JSON with an error.
   function absent(status, json) { return status === 404 && !(json && typeof json.error === 'string'); }
 
@@ -170,5 +185,5 @@ var YggClean = (function () {
     return { ok: true, log: json.log, ended: ended(json.log) };
   }
 
-  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, words: words, offer: offer, start: start, log: log, ended: ended, endNote: endNote, routes: routes };
+  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, words: words, offer: offer, start: start, log: log, ended: ended, endNote: endNote, goneNote: goneNote, routes: routes };
 })();
