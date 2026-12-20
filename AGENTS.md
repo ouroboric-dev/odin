@@ -10,6 +10,12 @@ This file only adds rules for this repo.
 
 - Build and test: `go test ./...`. Lint: `go vet ./...`.
 - One test (OU-WI-10): `go test -run '^TestName$' ./pkg/` (add `/Sub$` after the test name for one subtest); the full run stays the CI verdict.
+- Parallel tests: in `internal/engine`, `internal/cli` and `internal/run`, every top-level test calls `t.Parallel()` as
+  its first statement, or has a `// serial: <why>` line in its doc comment. These suites run past `go test`'s ten
+  minutes when serial, so `internal/testguard` fails the unit check on a test that does neither. A new test there is
+  written this way from the start.
+- Run the packages you changed, not `./...`: the whole suite takes minutes under `-race` and the factory runs it after
+  every attempt.
 - Interfaces live in `gungnir`, never here (spec §1).
 - Architecture: `docs/architecture.md`.
 - `PRODUCT.md` and `DESIGN.md` are the graph editor's (`ygg graph`, `internal/graphserve/runpage`), not all of
