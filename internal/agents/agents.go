@@ -3,7 +3,6 @@ package agents
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
@@ -26,7 +25,7 @@ func New(role schema.Role, configDir string, o Options) (gungnir.Agent, error) {
 	if !ok {
 		return nil, fmt.Errorf("agent %q isn't in this build of ygg", role.Agent)
 	}
-	return spec.New(role, agent.Env{Privacy: o.Privacy, Models: o.Models, Getenv: os.Getenv, ConfigDir: configDir})
+	return spec.New(role, agent.Env{Privacy: o.Privacy, Models: o.Models, ConfigDir: configDir})
 }
 
 // Hosts returns the hosts a sandbox must open for a role's adapter: the model's API. A local model has none:
