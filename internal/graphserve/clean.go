@@ -137,7 +137,7 @@ func (d *Dashboard) serveCleanPlan(w http.ResponseWriter, r *http.Request, ws wo
 	case len(discards) == 1:
 		discard = discards[0] == "true"
 	}
-	ref, refs, code, err := d.runRef(ws, ids[0])
+	ref, _, code, err := d.runRef(ws, ids[0])
 	if err != nil {
 		fail(w, code, err)
 		return
@@ -145,7 +145,7 @@ func (d *Dashboard) serveCleanPlan(w http.ResponseWriter, r *http.Request, ws wo
 	var dec runclean.Decision
 	if d.answers.busy(ref.Dir) {
 		dec = runclean.Decision{Refused: true, Reason: fmt.Sprintf("the dashboard is cleaning or answering run %s: ask again once that has ended", ref.Run)}
-	} else if dec, _, err = d.cleanDecision(ws, ref, refs, level, discard); err != nil {
+	} else if dec, _, err = d.cleanDecision(ws, ref, level, discard); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -175,7 +175,7 @@ func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws worksp
 		fail(w, http.StatusUnprocessableEntity, err)
 		return
 	}
-	ref, refs, code, err := d.runRef(ws, b.ID)
+	ref, _, code, err := d.runRef(ws, b.ID)
 	if err != nil {
 		fail(w, code, err)
 		return
@@ -199,7 +199,7 @@ func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws worksp
 		d.answers.release(ref.Dir)
 	}
 	// The engine looks at the run again with the run reserved: a run that started running since the plan is refused.
-	dec, config, err := d.cleanDecision(ws, ref, refs, level, b.DiscardUnpushed)
+	dec, config, err := d.cleanDecision(ws, ref, level, b.DiscardUnpushed)
 	if err != nil {
 		free()
 		fail(w, http.StatusInternalServerError, err)
@@ -264,11 +264,17 @@ func segment(ws workspace.Entry) string {
 	return ws.Name
 }
 
-// cleanDecision is the engine's decision for the run of ref at level, made with refs, the index's runs of ws, and the
-// real probe; then, at levels run and clone, the config the process stops the run's containers with, or a refusal
-// when the dashboard cannot be sure of it. It changes nothing.
-func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, refs []runindex.Ref, level runclean.Level, discard bool) (runclean.Decision, string, error) {
-	p, err := runclean.Make(refs, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard}, d.probe)
+// cleanDecision is the engine's decision for the run of ref at level, made with every run of the index (a run of
+// another workspace with the same id is one the containers' sweep cannot tell apart) and the real probe; then, at
+// levels run and clone, the config the process stops the run's containers with, or a refusal when the dashboard cannot
+// be sure of it. It never asks the engine with NoContainers: the process it starts always stops the containers. It
+// changes nothing.
+func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level runclean.Level, discard bool) (runclean.Decision, string, error) {
+	all, err := d.src.All()
+	if err != nil {
+		return runclean.Decision{}, "", err
+	}
+	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard}, d.probe)
 	if err != nil {
 		return runclean.Decision{}, "", err
 	}

@@ -150,7 +150,7 @@ func TestAmbiguousIDIsRefused(t *testing.T) {
 	a1, a2 := addRun(t, p1, idA, true), addRun(t, p2, idA, true)
 	all := []runindex.Ref{a1, a2}
 	refused(t, one(t, all, Request{IDs: []string{idA}, Level: Run}, newProbe()), "more than one", p1, p2)
-	d := one(t, all, Request{Dirs: []string{a2.Dir}, Level: Run}, newProbe())
+	d := one(t, all, Request{Dirs: []string{a2.Dir}, Level: Forget}, newProbe())
 	ok(t, d)
 	if d.Dir != a2.Dir || d.Project != p2 || d.Run != idA {
 		t.Errorf("decision %+v, want the run of %s", d, p2)
@@ -260,5 +260,47 @@ func TestPrsTxtOnlyBesideADisposableClone(t *testing.T) {
 	one(t, []runindex.Ref{b}, Request{IDs: []string{idB}, Level: Run}, probe)
 	if want := []string{"", filepath.Dir(project)}; !slices.Equal(probe.works, want) {
 		t.Errorf("work folders given to Held: %q, want %q", probe.works, want)
+	}
+}
+
+// The doctor's sweep finds a run's containers by the run's id alone, and it sweeps every stopped run of the project:
+// at levels run and clone a project that holds a run whose id another run folder of the index holds too (an
+// experiment's cell keeps the frozen run's id) is refused, since the sweep could stop that other run's containers.
+// --no-containers, which sweeps nothing, lifts it; level forget touches no container.
+func TestTwinRunIDIsRefusedAtRunAndClone(t *testing.T) {
+	t.Parallel()
+	p1, p2 := work(t, "cell-a"), work(t, "cell-b")
+	a1, a2 := addRun(t, p1, idA, true), addRun(t, p2, idA, true)
+	all := []runindex.Ref{a1, a2}
+	ok(t, one(t, all, Request{Dirs: []string{a1.Dir}, Level: Forget}, newProbe()))
+	for _, lvl := range []Level{Run, Clone} {
+		refused(t, one(t, all, Request{Dirs: []string{a1.Dir}, Level: lvl}, newProbe()),
+			"another run folder holds the same run id", a2.Dir, "container sweep cannot tell them apart", "--no-containers")
+		ok(t, one(t, all, Request{Dirs: []string{a1.Dir}, Level: lvl, NoContainers: true}, newProbe()))
+	}
+	// Another run of the same project: its sweep would reach the twin's containers too.
+	b := addRun(t, p1, idB, false)
+	all = append(all, b)
+	refused(t, one(t, all, Request{Dirs: []string{b.Dir}, Level: Run}, newProbe()), idA, a2.Dir, "--no-containers")
+	ok(t, one(t, all, Request{Dirs: []string{b.Dir}, Level: Run, NoContainers: true}, newProbe()))
+	// A twin in another workspace counts the same.
+	a2.Workspace = "lab"
+	refused(t, one(t, []runindex.Ref{a1, a2}, Request{Dirs: []string{a1.Dir}, Level: Run}, newProbe()), "same run id")
+}
+
+// A lock that cannot be read (no /proc/locks) leaves the sweep unable to tell a live run of the project from a stopped
+// one: levels run and clone are refused, with --no-containers too; level forget is not.
+func TestUnreadableLockIsRefusedAtRunAndClone(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	probe := newProbe()
+	probe.unknown[a.Dir] = true // and run.json says it is not running
+	ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Forget}, probe))
+	for _, lvl := range []Level{Run, Clone} {
+		for _, no := range []bool{false, true} {
+			refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl, NoContainers: no}, probe),
+				"cannot be read", "cannot tell", "--level forget")
+		}
 	}
 }

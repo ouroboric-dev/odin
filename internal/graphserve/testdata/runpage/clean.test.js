@@ -24,6 +24,8 @@ const RUNNING = "run r1 is running: ygg status r1 --project /w/p shows it; it ca
 const CONFIG = "the dashboard removes a run's folder only once the sandbox engine of the config the run ran with has stopped the run's containers, and its run.json records no config, so the engine that holds its containers is not known: run ygg runs rm r1 --level run --project /w/p --config <factory.yaml> in a shell, or use --level forget, which removes only the run's lines of the index";
 const MARKER = "the project /w/p is not a disposable clone: the index has no marker for run r1; --level run removes the run alone";
 const SHARED = "the clone /w/p holds the run r2, which is not in the request: name it too, or use --level run";
+const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; stop it first or use --no-containers";
+const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot tell a live run of /w/p from a stopped one: --level forget removes its lines alone";
 
 (async () => {
   // The three levels, in order, with their words.
@@ -43,6 +45,8 @@ const SHARED = "the clone /w/p holds the run r2, which is not in the request: na
   assert.ok(/config/i.test(C.why(CONFIG)), C.why(CONFIG));
   assert.ok(/not marked disposable/i.test(C.why(MARKER)), C.why(MARKER));
   assert.ok(/another run/i.test(C.why(SHARED)), C.why(SHARED));
+  assert.ok(/same id/i.test(C.why(TWIN)), C.why(TWIN));
+  assert.ok(/lock cannot be read/i.test(C.why(NOLOCK)), C.why(NOLOCK));
   assert.ok(C.why("something new") !== "", "an unknown reason still has words");
   assert.strictEqual(C.unpushed(UNPUSHED), true);
   assert.strictEqual(C.unpushed(RUNNING), false);

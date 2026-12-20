@@ -767,3 +767,44 @@ func TestShellQuote(t *testing.T) {
 		t.Errorf("shellQuote = %s, want %s", got, want)
 	}
 }
+
+// Apply looks again at what the sweep could reach: a twin of a run of the project that the index took after the plan
+// (an experiment's cell made since), or a lock that can no longer be read, removes nothing and calls no doctor; a plan
+// of --no-containers is not held by the twin.
+func TestApplyLooksAgainAtTheSweep(t *testing.T) {
+	t.Parallel()
+	for _, no := range []bool{false, true} {
+		p1, p2 := work(t, "cell-a"), work(t, "cell-b")
+		a1 := addRun(t, p1, idA, true)
+		ix := index(t, a1)
+		plan := mustMake(t, []runindex.Ref{a1}, Request{Dirs: []string{a1.Dir}, Level: Run, NoContainers: no}, newProbe())
+		a2 := addRun(t, p2, idA, true)
+		if err := ix.Append(runindex.Line{Event: runindex.EventStart, Run: idA, Workspace: "lab", Dir: a2.Dir}); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshot(t, filepath.Dir(p1))
+		var doc doctor
+		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		if no {
+			if err != nil || len(removed) != 1 {
+				t.Errorf("--no-containers: Apply %v, %v; want the run removed", removed, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "same run id") || len(removed) != 0 || len(doc.calls) != 0 {
+			t.Errorf("a twin since the plan: Apply %v, %v, doctor %v; want refused, nothing removed", removed, err, doc.calls)
+		}
+		sameSnap(t, "a twin since the plan", snapshot(t, filepath.Dir(p1)), before)
+	}
+
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run, NoContainers: true}, newProbe())
+	probe := newProbe()
+	probe.unknown[a.Dir] = true
+	var doc doctor
+	if removed, err := Apply(plan, ix, probe, doc.run); err == nil || !strings.Contains(err.Error(), "cannot be read") || len(removed) != 0 || len(doc.calls) != 0 {
+		t.Errorf("a lock that cannot be read since the plan: Apply %v, %v, doctor %v; want refused", removed, err, doc.calls)
+	}
+}

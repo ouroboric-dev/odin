@@ -184,6 +184,18 @@ func noConfig(t *testing.T) string {
 	return p
 }
 
+// sandboxConfig is a --config with a sandbox section on engine.
+func sandboxConfig(t *testing.T, engine string) string {
+	t.Helper()
+	p := noConfig(t)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rmWrite(t, p, string(b)+"sandbox:\n  engine: "+engine+"\n")
+	return p
+}
+
 // serial: sets XDG_CONFIG_HOME.
 func TestRunsRmDryRunAndYes(t *testing.T) {
 	w := newRmWorld(t)
@@ -415,6 +427,14 @@ func TestRunsRmAmbiguousID(t *testing.T) {
 	}
 	wants(t, "the output", out+errOut, "more than one project", p1, p2, "--project")
 	rmSame(t, "an ambiguous id", before, rmTree(t, p1, p2, w.cfg))
+
+	// The doctor's sweep finds containers by the run id alone: with a config it would sweep, the twin is refused.
+	code, out, errOut = ygg(t, "runs", "rm", rmA, "--project", p2, "--yes", "--config", sandboxConfig(t, "unix:///run/es.sock"))
+	if code != ExitRefused {
+		t.Fatalf("--project with a sandbox config: exit %d, want 2:\n%s%s", code, out, errOut)
+	}
+	wants(t, "the output", out, "another run folder holds the same run id", d1, "--no-containers")
+	rmSame(t, "a twin with a sandbox config", before, rmTree(t, p1, p2, w.cfg))
 
 	code, out, errOut = ygg(t, "runs", "rm", rmA, "--project", p2, "--yes", "--no-containers")
 	if code != ExitDone {

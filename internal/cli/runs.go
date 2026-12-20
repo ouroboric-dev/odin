@@ -115,7 +115,7 @@ func (c *command) runsRm(args []string) int {
 		return c.refuse(fmt.Errorf("the run index: %w", err))
 	}
 
-	req := runclean.Request{Level: level, DiscardUnpushed: o.discardUnpushed, SkipRefused: o.skipRefused}
+	req := runclean.Request{Level: level, DiscardUnpushed: o.discardUnpushed, SkipRefused: o.skipRefused, NoContainers: o.noContainers}
 	var ambiguous []string // the ids of runs in more than one project, which --project tells apart
 	if len(ids) > 0 {
 		for _, id := range ids {

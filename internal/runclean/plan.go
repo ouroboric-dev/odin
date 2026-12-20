@@ -56,6 +56,9 @@ type Request struct {
 	Level           Level
 	DiscardUnpushed bool // let a run go whose landed commits no pull request holds
 	SkipRefused     bool // apply the rest when some runs are refused
+	// NoContainers says that no doctor sweeps the runs' containers (ygg runs rm --no-containers): the checks that keep
+	// the sweep from reaching another run's containers do not apply. The dashboard never sets it.
+	NoContainers bool
 }
 
 // Decision is what the plan says of one run.
@@ -72,9 +75,9 @@ type Decision struct {
 // Plan is the decisions of a request, in the order it named the runs.
 type Plan struct {
 	Decisions []Decision
-	// made is set by Make alone: Apply refuses a plan a caller built, which would skip the rules. discard is the
-	// request's DiscardUnpushed, which Apply's second look at unpushed work keeps to.
-	made, skipRefused, discard bool
+	// made is set by Make alone: Apply refuses a plan a caller built, which would skip the rules. discard and
+	// noContainers are the request's DiscardUnpushed and NoContainers, which Apply's second look keeps to.
+	made, skipRefused, discard, noContainers bool
 }
 
 // Blocked reports whether a decision is refused and the request did not say to skip the refused.
@@ -116,7 +119,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -156,7 +159,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 		if ref == nil || d.Refused {
 			continue
 		}
-		if reason := decide(d, *ref, req, probe, requested, counted); reason != "" {
+		if reason := decide(d, *ref, all, req, probe, requested, counted); reason != "" {
 			d.Refused, d.Reason, d.Bytes = true, reason, 0
 		}
 	}
@@ -212,16 +215,16 @@ func shaped(ref runindex.Ref) bool {
 		run.Dir(runindex.ProjectOf(ref.Dir), ref.Run) == ref.Dir
 }
 
-// decide fills d from ref and returns why the run cannot go at req's level, or "". requested is the run folders of
-// the request; counted the clones whose bytes an earlier decision carries.
-func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, counted map[string]bool) string {
+// decide fills d from ref and returns why the run cannot go at req's level, or "". all is the index's runs; requested
+// the run folders of the request; counted the clones whose bytes an earlier decision carries.
+func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, probe Probe, requested, counted map[string]bool) string {
 	d.Run, d.Dir = ref.Run, ref.Dir
 	if !shaped(ref) {
 		return fmt.Sprintf("the index names the folder %s for run %s, which is not <project>/.factory/runs/%s: it is refused as unknown",
 			ref.Dir, ref.Run, ref.Run)
 	}
 	d.Project = runindex.ProjectOf(ref.Dir)
-	if reason := running(ref.Run, ref.Dir, probe); reason != "" {
+	if reason := running(ref.Run, ref.Dir, req.Level, probe); reason != "" {
 		return reason
 	}
 	if req.Level == Forget {
@@ -240,6 +243,11 @@ func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, 
 	d.Bytes = bytes
 	if !req.DiscardUnpushed {
 		if reason := unpushed(ref, probe); reason != "" {
+			return reason
+		}
+	}
+	if !req.NoContainers {
+		if reason := twin(d.Project, ref.Run, all); reason != "" {
 			return reason
 		}
 	}
@@ -272,10 +280,16 @@ func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, 
 	return ""
 }
 
-// running is why a running run cannot go, or "".
-func running(id, dir string, probe Probe) string {
+// running is why a running run cannot go at level, or "". At levels run and clone a run whose lock cannot be read is
+// refused even when its run.json says it stopped: the doctor's sweep, which tells a live run of the project from a
+// stopped one by its lock, cannot tell either.
+func running(id, dir string, level Level, probe Probe) string {
 	on, known := probe.Running(dir)
 	if !on {
+		if !known && level != Forget {
+			return fmt.Sprintf("the lock of run %s cannot be read, so the container sweep cannot tell a live run of %s from a stopped one: "+
+				"--level forget removes its lines alone", id, runindex.ProjectOf(dir))
+		}
 		return ""
 	}
 	status := fmt.Sprintf("ygg status %s --project %s", id, runindex.ProjectOf(dir))
@@ -287,6 +301,33 @@ func running(id, dir string, probe Probe) string {
 
 // stopIt is the way out of a run that runs: ygg has no command that stops one.
 const stopIt = "wait for it to end or stop its process"
+
+// twin is why the doctor's sweep of project could stop the containers of a run of another folder, or "". The sweep
+// finds a run's containers by the run's id alone (the sandbox's labels name no project) and stops those of every run
+// of the project that no ygg holds, so a run of the project whose id another run folder of the index holds too (an
+// experiment's cell keeps the frozen run's id) is refused. id is the run the request names.
+func twin(project, id string, all []runindex.Ref) string {
+	runs := filepath.Join(project, ".factory", "runs")
+	entries, err := os.ReadDir(runs)
+	if err != nil {
+		return fmt.Sprintf("cannot read %s: %v", runs, err)
+	}
+	for _, e := range entries {
+		own := filepath.Join(runs, e.Name())
+		for _, r := range all {
+			if r.Run != e.Name() || r.Dir == own {
+				continue
+			}
+			whose := ""
+			if r.Run != id {
+				whose = fmt.Sprintf("the project %s holds the run %s, which the sweep reaches too, and ", project, r.Run)
+			}
+			return fmt.Sprintf("%sanother run folder holds the same run id (an experiment cell?), %s: the container sweep cannot tell them apart; "+
+				"stop it first or use --no-containers", whose, r.Dir)
+		}
+	}
+	return ""
+}
 
 // runFolder is why the folders from project down to the run folder dir are not each a real folder, or "".
 func runFolder(project, dir string) string {

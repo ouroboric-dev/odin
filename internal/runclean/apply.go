@@ -49,9 +49,21 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 	for _, d := range todo {
 		going[d.Dir] = true
 	}
+	var all []runindex.Ref // the index's runs now, for the sweep's second look
+	if len(todo) > 0 && todo[0].Level != Forget && !p.noContainers {
+		var err error
+		if all, err = ix.All(); err != nil {
+			return nil, fmt.Errorf("the run index: %w: nothing removed", err)
+		}
+	}
 	for _, d := range todo {
 		if _, err := check(d, ix, probe, false); err != nil {
 			return nil, err
+		}
+		if all != nil {
+			if reason := twin(d.Project, d.Run, all); reason != "" {
+				return nil, fmt.Errorf("%s: nothing removed", reason)
+			}
 		}
 		if d.Level == Clone {
 			if reason := cloneHolds(d.Project, func(dir string) bool { return going[dir] }, probe, true); reason != "" {
@@ -305,7 +317,7 @@ func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.L
 		return l, fmt.Errorf("the folder %s is not <project>/.factory/runs/%s", d.Dir, d.Run)
 	}
 	if !locked {
-		if reason := running(d.Run, d.Dir, probe); reason != "" {
+		if reason := running(d.Run, d.Dir, d.Level, probe); reason != "" {
 			return l, errors.New(reason)
 		}
 	}
