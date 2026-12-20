@@ -274,7 +274,13 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level ru
 	if err != nil {
 		return runclean.Decision{}, "", err
 	}
-	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard}, d.probe)
+	var config, engine, why, way string
+	if level != runclean.Forget {
+		config, engine, why, way = cleanConfig(ws, ref.Dir)
+	}
+	// The engine checks that the config the run recorded names the engine of the one the process gets; the
+	// dashboard's own check, the same file, is stricter, and when it refuses its reason is the one to give.
+	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard, Engine: engine}, d.probe)
 	if err != nil {
 		return runclean.Decision{}, "", err
 	}
@@ -282,10 +288,9 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level ru
 		return runclean.Decision{}, "", fmt.Errorf("the plan of one run holds %d decisions", len(p.Decisions))
 	}
 	dec := p.Decisions[0]
-	if dec.Refused || level == runclean.Forget {
+	if dec.Refused && (!dec.ByEngine || why == "") || level == runclean.Forget {
 		return dec, "", nil
 	}
-	config, why, way := cleanConfig(ws, ref.Dir)
 	if why != "" {
 		dec.Refused, dec.Bytes = true, 0
 		dec.Reason = fmt.Sprintf("the dashboard removes a run's folder only once the sandbox engine of the config the run ran with "+
@@ -295,38 +300,39 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level ru
 	return dec, config, nil
 }
 
-// cleanConfig is the config the clean's process stops the run of dir's containers with: the factory.yaml of ws's
-// folder, when the run's run.json says the run ran with that file, and it loads with a sandbox section. Else it is ""
-// with why not, and way, the --config to name in a shell: the recorded config, or <factory.yaml> when none is. The path
-// is built from the operator's list of workspaces, never from a request; the recorded one is only compared and shown.
-func cleanConfig(ws workspace.Entry, dir string) (config, why, way string) {
+// cleanConfig is the config the clean's process stops the run of dir's containers with, and its sandbox engine: the
+// factory.yaml of ws's folder, when the run's run.json says the run ran with that file, and it loads with a sandbox
+// section. Else config is "" with why not, and way, the --config to name in a shell: the recorded config, or
+// <factory.yaml> when none is. The path is built from the operator's list of workspaces, never from a request; the
+// recorded one is only compared and shown.
+func cleanConfig(ws workspace.Entry, dir string) (config, engine, why, way string) {
 	way = "<factory.yaml>"
 	st, err := run.LoadStateToRead(dir)
 	switch {
 	case err != nil:
-		return "", fmt.Sprintf("its run.json cannot be read (%s), so the config it ran with is not known", quoted(err.Error())), way
+		return "", "", fmt.Sprintf("its run.json cannot be read (%s), so the config it ran with is not known", quoted(err.Error())), way
 	case st.ConfigPath == "":
-		return "", "its run.json records no config, so the engine that holds its containers is not known", way
+		return "", "", "its run.json records no config, so the engine that holds its containers is not known", way
 	}
 	recorded := filepath.Clean(st.ConfigPath)
 	way = quoted(recorded)
 	if ws.Name == "" || !filepath.IsAbs(ws.Dir) {
-		return "", fmt.Sprintf("the run ran with the config %s and is of no workspace, so the dashboard has no factory.yaml to match it", way), way
+		return "", "", fmt.Sprintf("the run ran with the config %s and is of no workspace, so the dashboard has no factory.yaml to match it", way), way
 	}
 	p := filepath.Join(ws.Dir, "factory.yaml")
 	if recorded != p {
-		return "", fmt.Sprintf("the run ran with the config %s, not %s, the factory.yaml of the workspace %s", way, quoted(p), ws.Name), way
+		return "", "", fmt.Sprintf("the run ran with the config %s, not %s, the factory.yaml of the workspace %s", way, quoted(p), ws.Name), way
 	}
 	f, err := schema.LoadFactory(p)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "", fmt.Sprintf("the workspace %s has no %s any more", ws.Name, quoted(p)), way
+		return "", "", fmt.Sprintf("the workspace %s has no %s any more", ws.Name, quoted(p)), way
 	case err != nil:
-		return "", fmt.Sprintf("the factory.yaml of the workspace %s does not load (%s)", ws.Name, quoted(err.Error())), way
+		return "", "", fmt.Sprintf("the factory.yaml of the workspace %s does not load (%s)", ws.Name, quoted(err.Error())), way
 	case f.Sandbox == nil:
-		return "", fmt.Sprintf("%s, the factory.yaml of the workspace %s, has no sandbox section", quoted(p), ws.Name), way
+		return "", "", fmt.Sprintf("%s, the factory.yaml of the workspace %s, has no sandbox section", quoted(p), ws.Name), way
 	}
-	return p, "", ""
+	return p, f.Sandbox.Engine, "", ""
 }
 
 // quoted is s as it is when it holds no control or format character, else quoted with those escaped, so a path with a

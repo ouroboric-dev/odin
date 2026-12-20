@@ -38,11 +38,11 @@ func newRmWorld(t *testing.T) *rmWorld {
 }
 
 // rmRun is a fixture run: its status, its last update (none when zero), the commit it landed (none when ""), its
-// workspace and whether the index marks its project a disposable clone.
+// workspace, the config it ran with (none recorded when "") and whether the index marks its project a disposable clone.
 type rmRun struct {
-	id, ws, status, landed string
-	updated                time.Time
-	disposable             bool
+	id, ws, status, landed, config string
+	updated                        time.Time
+	disposable                     bool
 }
 
 // add writes the run's folder in project, as ygg run leaves it (run.json, an output, its lock and the project's runs
@@ -61,7 +61,11 @@ func (w *rmWorld) add(t *testing.T, project string, r rmRun) string {
 	if r.landed != "" {
 		leaves = `,"leaves":{"repos/app":{"branch":"ygg/` + r.id + `","base":"` + rmBase + `","checkpoint":"` + r.landed + `","landed":"` + r.landed + `"}}`
 	}
-	rmWrite(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+r.id+`","status":"`+r.status+`"`+times+leaves+`}`)
+	config := ""
+	if r.config != "" {
+		config = `,"config_path":"` + r.config + `"`
+	}
+	rmWrite(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+r.id+`","status":"`+r.status+`"`+times+leaves+config+`}`)
 	rmWrite(t, filepath.Join(dir, "outputs", "plan.json"), "{}")
 	rmWrite(t, filepath.Join(dir, "lock"), "")
 	rmWrite(t, run.RunsLock(project), "")
@@ -528,7 +532,7 @@ func TestRunsRmStopsTheContainersFirst(t *testing.T) {
 	_, plain := project(t, "script.yaml", "")
 	config := withSandbox(t, plain)
 	project := rmProject(t, "slotbook")
-	dir := w.add(t, project, rmRun{id: rmA, ws: "es"})
+	dir := w.add(t, project, rmRun{id: rmA, ws: "es", config: config})
 
 	t.Run("an engine that is not rootless keeps everything", func(t *testing.T) {
 		stubSays(t, log, "rootless", "false")
@@ -554,6 +558,54 @@ func TestRunsRmStopsTheContainersFirst(t *testing.T) {
 	wants(t, "the output", out, "left the sandbox of repos/app", "removed run "+rmA)
 	if !gone(t, dir) || w.held(t, dir) {
 		t.Errorf("run: gone %v, in the index %v", gone(t, dir), w.held(t, dir))
+	}
+}
+
+// serial: sets XDG_CONFIG_HOME.
+// At levels run and clone the containers are stopped on the engine of --config, so the config the run recorded must
+// name the same engine: a copy of it elsewhere will do, another engine or a config that is not known refuses the run,
+// and --no-containers lifts that.
+func TestRunsRmTiesTheConfigToTheRunsEngine(t *testing.T) {
+	w := newRmWorld(t)
+	project := rmProject(t, "slotbook")
+	ran := sandboxConfig(t, "unix:///run/es.sock")
+	dir := w.add(t, project, rmRun{id: rmA, ws: "es", config: ran})
+	copyOf := sandboxConfig(t, "unix:///run/es.sock")
+	other := sandboxConfig(t, "unix:///run/other.sock")
+	w.add(t, project, rmRun{id: rmB, ws: "es"}) // no config recorded
+	clone := rmClone(t, "")
+	w.add(t, clone, rmRun{id: rmC, ws: "es", config: ran, disposable: true})
+	before := rmTree(t, project, filepath.Dir(clone), w.cfg)
+	for lvl, id := range map[string]string{"run": rmA, "clone": rmC} {
+		code, out, errOut := ygg(t, "runs", "rm", id, "--level", lvl, "--dry-run", "--config", other)
+		if code != ExitRefused {
+			t.Errorf("%s on another engine: exit %d, want 2:\n%s%s", lvl, code, out, errOut)
+		}
+		wants(t, "the output", out, "unix:///run/other.sock", "unix:///run/es.sock", "--config "+ran, "--no-containers")
+		if code, out, errOut := ygg(t, "runs", "rm", id, "--level", lvl, "--dry-run", "--config", copyOf); code != ExitDone {
+			t.Errorf("%s on the same engine through another file: exit %d, want 0:\n%s%s", lvl, code, out, errOut)
+		}
+	}
+	code, out, errOut := ygg(t, "runs", "rm", rmA, "--dry-run", "--no-containers")
+	if code != ExitDone {
+		t.Errorf("--no-containers: exit %d, want 0:\n%s%s", code, out, errOut)
+	}
+	if err := os.Remove(ran); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = ygg(t, "runs", "rm", rmA, "--dry-run", "--config", copyOf)
+	if code != ExitRefused {
+		t.Errorf("the recorded config is gone: exit %d, want 2:\n%s%s", code, out, errOut)
+	}
+	wants(t, "the output", out, ran, "--no-containers")
+	code, out, errOut = ygg(t, "runs", "rm", rmB, "--dry-run", "--config", copyOf)
+	if code != ExitRefused {
+		t.Errorf("no config recorded: exit %d, want 2:\n%s%s", code, out, errOut)
+	}
+	wants(t, "the output", out, "records no config", "--no-containers")
+	rmSame(t, "a dry run", before, rmTree(t, project, filepath.Dir(clone), w.cfg))
+	if gone(t, dir) {
+		t.Error("the run went")
 	}
 }
 

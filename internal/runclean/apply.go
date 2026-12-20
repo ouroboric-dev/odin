@@ -49,8 +49,11 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 	for _, d := range todo {
 		going[d.Dir] = true
 	}
-	var all []runindex.Ref // the index's runs now, for the sweep's second look
-	if len(todo) > 0 && todo[0].Level != Forget && !p.noContainers {
+	// The doctor sweeps the containers at levels run and clone, unless the request said none are: its second look
+	// reads the index's runs now.
+	sweeps := len(todo) > 0 && todo[0].Level != Forget && !p.noContainers
+	var all []runindex.Ref
+	if sweeps {
 		var err error
 		if all, err = ix.All(); err != nil {
 			return nil, fmt.Errorf("the run index: %w: nothing removed", err)
@@ -60,8 +63,11 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 		if _, err := check(d, ix, probe, false); err != nil {
 			return nil, err
 		}
-		if all != nil {
+		if sweeps {
 			if reason := twin(d.Project, d.Run, all); reason != "" {
+				return nil, fmt.Errorf("%s: nothing removed", reason)
+			}
+			if reason := sameEngine(d.Dir, p.engine, probe); reason != "" {
 				return nil, fmt.Errorf("%s: nothing removed", reason)
 			}
 		}

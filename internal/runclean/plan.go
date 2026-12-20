@@ -59,6 +59,9 @@ type Request struct {
 	// NoContainers says that no doctor sweeps the runs' containers (ygg runs rm --no-containers): the checks that keep
 	// the sweep from reaching another run's containers do not apply. The dashboard never sets it.
 	NoContainers bool
+	// Engine is the sandbox engine of the config whose doctor stops the runs' containers. At levels run and clone,
+	// unless NoContainers, the config each run recorded must name the same engine; the paths may differ.
+	Engine string
 }
 
 // Decision is what the plan says of one run.
@@ -67,6 +70,10 @@ type Decision struct {
 	Level             Level
 	Refused           bool
 	Reason            string // set when Refused; names the way out
+	// ByEngine is set when the refusal is the engine's check, made after every other: the config the run recorded
+	// does not name Request.Engine, or cannot be read. A caller that checks the run's config itself, as the dashboard
+	// does, may give its own reason then.
+	ByEngine bool
 	// Bytes is what would go: the regular files of the run's folder, or at level clone of the project and of the work
 	// folder when it goes. Two runs of one clone count the clone once, on the first of them.
 	Bytes int64
@@ -75,9 +82,11 @@ type Decision struct {
 // Plan is the decisions of a request, in the order it named the runs.
 type Plan struct {
 	Decisions []Decision
-	// made is set by Make alone: Apply refuses a plan a caller built, which would skip the rules. discard and
-	// noContainers are the request's DiscardUnpushed and NoContainers, which Apply's second look keeps to.
+	// made is set by Make alone: Apply refuses a plan a caller built, which would skip the rules. discard,
+	// noContainers and engine are the request's DiscardUnpushed, NoContainers and Engine, which Apply's second look
+	// keeps to.
 	made, skipRefused, discard, noContainers bool
+	engine                                   string
 }
 
 // Blocked reports whether a decision is refused and the request did not say to skip the refused.
@@ -108,6 +117,10 @@ type Probe interface {
 	// Held reports whether a pull request holds l: prs.txt of workFolder names it, or it is on the leaf's
 	// origin/main. workFolder is "" for a project that is not a disposable clone: no prs.txt is read then.
 	Held(workFolder string, l Landed) (bool, error)
+	// Engine is the config the run of runDir ran with (run.json's config_path) and the sandbox engine it names. err is
+	// set when run.json cannot be read or records no config (config is "" then), or when the config does not load or
+	// has no sandbox section.
+	Engine(runDir string) (config, engine string, err error)
 }
 
 // Make decides each run of req. all is the index's runs. It fails only on a request that names no run or no level; a
@@ -119,7 +132,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -251,8 +264,17 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 			return reason
 		}
 	}
+	// The engine's check comes after every other check that refuses, so a refusal of it says the rest is fine.
+	engine := func() string {
+		if req.NoContainers {
+			return ""
+		}
+		reason := sameEngine(ref.Dir, req.Engine, probe)
+		d.ByEngine = reason != ""
+		return reason
+	}
 	if req.Level != Clone {
-		return ""
+		return engine()
 	}
 	if !ref.Disposable {
 		return fmt.Sprintf("the project %s is not a disposable clone: the index has no marker for run %s; --level run removes the run alone",
@@ -265,6 +287,9 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		if reason := umbrellaWaits(d.Project); reason != "" {
 			return reason
 		}
+	}
+	if reason := engine(); reason != "" {
+		return reason
 	}
 	cloneBytes, link, err := scan(d.Project)
 	if err != nil {
@@ -330,6 +355,26 @@ func twin(project, id string, all []runindex.Ref) string {
 			return fmt.Sprintf("%sanother run folder holds the same run id (an experiment cell?), %s: the container sweep cannot tell them apart; "+
 				"stop it first or use --no-containers", whose, r.Dir)
 		}
+	}
+	return ""
+}
+
+// sameEngine is why the doctor that stops the containers of the run of dir, on engine, may not be the one the run's
+// containers are on, or "": the config the run recorded must name the same sandbox engine. It compares the engines,
+// not the paths, so a copy of the config elsewhere will do.
+func sameEngine(dir, engine string, probe Probe) string {
+	config, recorded, err := probe.Engine(dir)
+	way := "--config <the run's factory.yaml> names it, or --no-containers removes the folder and leaves its containers"
+	if config != "" {
+		way = fmt.Sprintf("--config %s names it, or --no-containers removes the folder and leaves its containers", config)
+	}
+	switch {
+	case err != nil && config == "":
+		return fmt.Sprintf("the config the run ran with is not known (%v), so the engine that holds its containers is not known: %s", err, way)
+	case err != nil:
+		return fmt.Sprintf("the config the run ran with, %s, does not load with a sandbox engine (%v): once it does, %s", config, err, way)
+	case recorded != engine:
+		return fmt.Sprintf("the config the run ran with, %s, names the sandbox engine %s, not %s, the engine of --config: %s", config, recorded, engine, way)
 	}
 	return ""
 }

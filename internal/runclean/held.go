@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -149,6 +150,27 @@ func (p probe) Held(workFolder string, l Landed) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("the leaf %s: %w", l.Leaf, err)
+}
+
+// Engine reads the config_path of the run's run.json, as the dashboard reads it, and the sandbox engine of that
+// config as it loads now.
+func (p probe) Engine(runDir string) (string, string, error) {
+	s, err := run.LoadStateToRead(runDir)
+	if err != nil {
+		return "", "", fmt.Errorf("its run.json cannot be read: %w", err)
+	}
+	if s.ConfigPath == "" {
+		return "", "", errors.New("its run.json records no config")
+	}
+	config := filepath.Clean(s.ConfigPath)
+	f, err := schema.LoadFactory(config)
+	switch {
+	case err != nil:
+		return config, "", err
+	case f.Sandbox == nil:
+		return config, "", errors.New("it has no sandbox section")
+	}
+	return config, f.Sandbox.Engine, nil
 }
 
 // namedInPrs reports whether the file prs, when it is there, has a line of l's leaf and commit. A prs.txt that is not

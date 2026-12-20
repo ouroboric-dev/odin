@@ -335,3 +335,45 @@ func TestCloneKeepsTheDocumentsOfTheUmbrellaPR(t *testing.T) {
 	}
 	ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()))
 }
+
+// At levels run and clone the run's containers are stopped on the engine of the request's config: the config the run
+// recorded must name the same engine (the path may differ), and a config that is not known or does not load refuses
+// it. --no-containers lifts it; level forget does not ask.
+func TestTheEngineIsTheOneTheRunRanOn(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	const mine, other = "unix:///run/user/1000/podman/podman.sock", "unix:///run/other.sock"
+	probe := newProbe()
+	probe.configs[a.Dir], probe.engines[a.Dir] = "/home/es/lab/factory.yaml", mine
+	req := func(lvl Level, engine string) Request {
+		return Request{IDs: []string{idA}, Level: lvl, Engine: engine}
+	}
+	for _, lvl := range []Level{Run, Clone} {
+		ok(t, one(t, []runindex.Ref{a}, req(lvl, mine), probe))
+		refused(t, one(t, []runindex.Ref{a}, req(lvl, other), probe),
+			"the config the run ran with", "/home/es/lab/factory.yaml", mine, other, "--config /home/es/lab/factory.yaml", "--no-containers")
+		r := req(lvl, other)
+		r.NoContainers = true
+		ok(t, one(t, []runindex.Ref{a}, r, probe))
+	}
+	ok(t, one(t, []runindex.Ref{a}, req(Forget, other), probe))
+	// The engine's check is the last: a refusal of it says nothing else refuses the run, and only it is marked.
+	if d := one(t, []runindex.Ref{a}, req(Run, other), probe); !d.ByEngine {
+		t.Errorf("the engine's refusal is not marked ByEngine: %+v", d)
+	}
+	probe.landed[a.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+	if d := one(t, []runindex.Ref{a}, req(Run, other), probe); !d.Refused || d.ByEngine || !strings.Contains(d.Reason, "--discard-unpushed") {
+		t.Errorf("unpushed work and another engine: %+v, want the unpushed refusal, not ByEngine", d)
+	}
+	delete(probe.landed, a.Dir)
+
+	probe.engineErr[a.Dir] = errors.New("open /home/es/lab/factory.yaml: no such file or directory")
+	refused(t, one(t, []runindex.Ref{a}, req(Run, mine), probe), "no such file", "--config /home/es/lab/factory.yaml", "--no-containers")
+	probe.configs[a.Dir] = ""
+	probe.engineErr[a.Dir] = errors.New("its run.json records no config")
+	refused(t, one(t, []runindex.Ref{a}, req(Run, mine), probe), "records no config", "--config <the run's factory.yaml>", "--no-containers")
+	r := req(Run, mine)
+	r.NoContainers = true
+	ok(t, one(t, []runindex.Ref{a}, r, probe))
+}

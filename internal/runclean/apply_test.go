@@ -827,3 +827,20 @@ func TestApplyLooksAgainAtTheUmbrellaPR(t *testing.T) {
 	}
 	sameSnap(t, "a clone whose umbrella pull request waits", snapshot(t, filepath.Dir(project)), before)
 }
+
+// Apply looks again at the engine: a config the run recorded that names another engine since the plan keeps the run.
+func TestApplyLooksAgainAtTheEngine(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	probe := newProbe()
+	probe.configs[a.Dir], probe.engines[a.Dir] = "/home/es/factory.yaml", "unix:///run/es.sock"
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run, Engine: "unix:///run/es.sock"}, probe)
+	probe.engines[a.Dir] = "unix:///run/other.sock"
+	var doc doctor
+	removed, err := Apply(plan, ix, probe, doc.run)
+	if err == nil || !strings.Contains(err.Error(), "unix:///run/other.sock") || len(removed) != 0 || len(doc.calls) != 0 {
+		t.Errorf("Apply %v, %v, doctor %v; want refused, nothing removed", removed, err, doc.calls)
+	}
+}

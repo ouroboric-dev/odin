@@ -35,11 +35,20 @@ type fakeProbe struct {
 	works     []string        // the work folder of each Held call
 	onLanded  func(dir string)
 	onRunning func(dir string)
+	// The config each run ran with and its engine; a run it does not name ran with none named, on the engine "".
+	configs   map[string]string
+	engines   map[string]string
+	engineErr map[string]error
 }
 
 func newProbe() *fakeProbe {
 	return &fakeProbe{running: map[string]bool{}, unknown: map[string]bool{}, landed: map[string][]Landed{},
-		landedErr: map[string]error{}, held: map[string]bool{}, busy: map[string]bool{}, busyUnk: map[string]bool{}}
+		landedErr: map[string]error{}, held: map[string]bool{}, busy: map[string]bool{}, busyUnk: map[string]bool{},
+		configs: map[string]string{}, engines: map[string]string{}, engineErr: map[string]error{}}
+}
+
+func (p *fakeProbe) Engine(dir string) (string, string, error) {
+	return p.configs[dir], p.engines[dir], p.engineErr[dir]
 }
 
 func (p *fakeProbe) Running(dir string) (bool, bool) {
