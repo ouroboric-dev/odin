@@ -256,8 +256,9 @@ a container to its run. That sweep is the doctor's own: it stops the leftover co
 project, not only those of the runs named. It finds a run's containers by the run's id alone, so a run whose id another
 run folder of the index holds too, in any project (an experiment's cells keep the frozen run's id), could have its
 containers stopped by a clean of the other: until the sandbox's labels name the project, levels `run` and `clone`
-refuse a project that holds a run of such an id, and a run whose lock cannot be read (no `/proc/locks`: the sweep
-cannot tell a live run from a stopped one). The config each run recorded (`config_path` of its `run.json`) must name
+refuse a project that holds a run of such an id (stopping the other run lifts nothing: use `--no-containers`, or
+forget the other folder first with `ygg runs rm <id> --project <its project> --level forget`), and a run whose lock
+cannot be read (no `/proc/locks`: the sweep cannot tell a live run from a stopped one). The config each run recorded (`config_path` of its `run.json`) must name
 the same sandbox engine as `--config`, by another path too; a run whose recorded config is not known, does not load or
 names another engine is refused, naming `--config <the recorded config>`. A config that is not there, does not load or
 has no `sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or

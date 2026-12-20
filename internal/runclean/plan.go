@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -340,7 +342,7 @@ func twin(project, id string, all []runindex.Ref) string {
 	runs := filepath.Join(project, ".factory", "runs")
 	entries, err := os.ReadDir(runs)
 	if err != nil {
-		return fmt.Sprintf("cannot read %s: %v", runs, err)
+		return fmt.Sprintf("cannot read %s: %s", quote(runs), quote(err.Error()))
 	}
 	for _, e := range entries {
 		own := filepath.Join(runs, e.Name())
@@ -350,13 +352,24 @@ func twin(project, id string, all []runindex.Ref) string {
 			}
 			whose := ""
 			if r.Run != id {
-				whose = fmt.Sprintf("the project %s holds the run %s, which the sweep reaches too, and ", project, r.Run)
+				whose = fmt.Sprintf("the project %s holds the run %s, which the sweep reaches too, and ", quote(project), quote(r.Run))
 			}
+			// Stopping the other run lifts nothing: its folder still holds the id. Forgetting it does.
 			return fmt.Sprintf("%sanother run folder holds the same run id (an experiment cell?), %s: the container sweep cannot tell them apart; "+
-				"stop it first or use --no-containers", whose, r.Dir)
+				"use --no-containers, or forget the other folder first (ygg runs rm %s --project %s --level forget)",
+				whose, quote(r.Dir), quote(r.Run), quote(runindex.ProjectOf(r.Dir)))
 		}
 	}
 	return ""
+}
+
+// quote is s as it is when it holds no control or format character, else quoted with those escaped: the dashboard
+// sends a reason as it is, so a path with a newline in it cannot forge a line of what the page or the command shows.
+func quote(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
 }
 
 // sameEngine is why the doctor that stops the containers of the run of dir, on engine, may not be the one the run's
@@ -365,16 +378,18 @@ func twin(project, id string, all []runindex.Ref) string {
 func sameEngine(dir, engine string, probe Probe) string {
 	config, recorded, err := probe.Engine(dir)
 	way := "--config <the run's factory.yaml> names it, or --no-containers removes the folder and leaves its containers"
+	shown := quote(config)
 	if config != "" {
-		way = fmt.Sprintf("--config %s names it, or --no-containers removes the folder and leaves its containers", config)
+		way = fmt.Sprintf("--config %s names it, or --no-containers removes the folder and leaves its containers", shown)
 	}
 	switch {
 	case err != nil && config == "":
-		return fmt.Sprintf("the config the run ran with is not known (%v), so the engine that holds its containers is not known: %s", err, way)
+		return fmt.Sprintf("the config the run ran with is not known (%s), so the engine that holds its containers is not known: %s", quote(err.Error()), way)
 	case err != nil:
-		return fmt.Sprintf("the config the run ran with, %s, does not load with a sandbox engine (%v): once it does, %s", config, err, way)
+		return fmt.Sprintf("the config the run ran with, %s, does not load with a sandbox engine (%s): once it does, %s", shown, quote(err.Error()), way)
 	case recorded != engine:
-		return fmt.Sprintf("the config the run ran with, %s, names the sandbox engine %s, not %s, the engine of --config: %s", config, recorded, engine, way)
+		return fmt.Sprintf("the config the run ran with, %s, names the sandbox engine %s, not %s, the engine of --config: %s",
+			shown, quote(recorded), quote(engine), way)
 	}
 	return ""
 }
@@ -475,7 +490,7 @@ func umbrellaWaits(project string) string {
 	case errors.Is(err, fs.ErrNotExist):
 		return ""
 	case err != nil:
-		return fmt.Sprintf("cannot read %s: %v; %s", filepath.Join(work, "prs.txt"), err, way)
+		return fmt.Sprintf("cannot read %s: %s; %s", quote(filepath.Join(work, "prs.txt")), quote(err.Error()), way)
 	case prs.Mode().IsRegular() && prs.Size() == 0:
 		return ""
 	}

@@ -844,3 +844,31 @@ func TestApplyLooksAgainAtTheEngine(t *testing.T) {
 		t.Errorf("Apply %v, %v, doctor %v; want refused, nothing removed", removed, err, doc.calls)
 	}
 }
+
+// Phase 1 of ygg-run-prs.sh can write prs.txt while the doctor runs: Apply looks at the umbrella's pull request again
+// with the locks held, and a clone whose leaves were pushed meanwhile keeps it all.
+func TestApplyLooksAgainAtTheUmbrellaPRWithTheLocks(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	w := filepath.Dir(project)
+	write(t, filepath.Join(w, "prs.txt"), "") // nothing pushed yet
+	if err := os.Remove(filepath.Join(w, "umbrella-pr.txt")); err != nil {
+		t.Fatal(err)
+	}
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
+	before := snapshot(t, w)
+	pushed := "repos/app example-studio https://example.com/pr/1 backlog/B-001-x " + commit1 + "\n"
+	doctor := func(string) error { // phase 1 pushes while the containers are stopped
+		write(t, filepath.Join(w, "prs.txt"), pushed)
+		return nil
+	}
+	removed, err := Apply(plan, ix, newProbe(), doctor)
+	if err == nil || !strings.Contains(err.Error(), "--after-merge") || len(removed) != 0 {
+		t.Errorf("Apply %v, %v; want refused, nothing removed", removed, err)
+	}
+	want := before
+	want[filepath.Join(w, "prs.txt")] = strings.Replace(before[filepath.Join(w, "prs.txt")], "-rw-r--r-- 0 ", fmt.Sprintf("-rw-r--r-- %d %s", len(pushed), pushed), 1)
+	sameSnap(t, "a clone pushed during the doctor", snapshot(t, w), want)
+}

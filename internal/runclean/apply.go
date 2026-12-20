@@ -135,6 +135,12 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 			if reason := unpushed(runindex.Ref{Run: d.Run, Dir: d.Dir, Disposable: l.Disposable}, probe); reason != "" {
 				return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
 			}
+			// Phase 1 of ygg-run-prs.sh may have pushed while the doctor ran.
+			if d.Level == Clone {
+				if reason := umbrellaWaits(project); reason != "" {
+					return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
+				}
+			}
 		}
 	}
 	for _, d := range ds {

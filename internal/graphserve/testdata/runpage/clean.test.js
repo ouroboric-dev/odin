@@ -26,7 +26,7 @@ const MARKER = "the project /w/p is not a disposable clone: the index has no mar
 const SHARED = "the clone /w/p holds the run r2, which is not in the request: name it too, or use --level run";
 const UMBRELLA = "the clone holds the run's documents for the umbrella's pull request: run scripts/ygg-run-prs.sh --after-merge first, or --discard-unpushed";
 const HALF = "ygg: remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them\nexit 1\n";
-const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; stop it first or use --no-containers";
+const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; use --no-containers, or forget the other folder first (ygg runs rm r1 --project /w/cell/project --level forget)";
 const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot tell a live run of /w/p from a stopped one: --level forget removes its lines alone";
 
 (async () => {

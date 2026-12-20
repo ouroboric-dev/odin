@@ -275,7 +275,11 @@ func TestTwinRunIDIsRefusedAtRunAndClone(t *testing.T) {
 	ok(t, one(t, all, Request{Dirs: []string{a1.Dir}, Level: Forget}, newProbe()))
 	for _, lvl := range []Level{Run, Clone} {
 		refused(t, one(t, all, Request{Dirs: []string{a1.Dir}, Level: lvl}, newProbe()),
-			"another run folder holds the same run id", a2.Dir, "container sweep cannot tell them apart", "--no-containers")
+			"another run folder holds the same run id", a2.Dir, "container sweep cannot tell them apart", "--no-containers",
+			"or forget the other folder first (ygg runs rm "+idA+" --project "+p2+" --level forget)")
+		if d := one(t, all, Request{Dirs: []string{a1.Dir}, Level: lvl}, newProbe()); strings.Contains(d.Reason, "stop it first") {
+			t.Errorf("the reason says to stop the twin, which lifts nothing: %s", d.Reason)
+		}
 		ok(t, one(t, all, Request{Dirs: []string{a1.Dir}, Level: lvl, NoContainers: true}, newProbe()))
 	}
 	// Another run of the same project: its sweep would reach the twin's containers too.
@@ -376,4 +380,40 @@ func TestTheEngineIsTheOneTheRunRanOn(t *testing.T) {
 	r := req(Run, mine)
 	r.NoContainers = true
 	ok(t, one(t, []runindex.Ref{a}, r, probe))
+}
+
+// The reasons the dashboard sends as they are quote a path that holds a control character, so a newline in a folder's
+// name cannot forge a line of the plan: the twin's folder, the recorded config and its error, the work folder.
+func TestReasonsQuoteAPathWithANewline(t *testing.T) {
+	t.Parallel()
+	odd := filepath.Join(t.TempDir(), "cell\nb")
+	p1, p2 := work(t, "cell-a"), filepath.Join(odd, "project")
+	write(t, filepath.Join(p2, "README.md"), "x\n")
+	a1, a2 := addRun(t, p1, idA, true), addRun(t, p2, idA, true)
+	noNewline := func(what string, d Decision) {
+		t.Helper()
+		if !d.Refused || strings.Contains(d.Reason, "\n") {
+			t.Errorf("%s: refused %v, reason %q holds a newline", what, d.Refused, d.Reason)
+		}
+	}
+	d := one(t, []runindex.Ref{a1, a2}, Request{Dirs: []string{a1.Dir}, Level: Run}, newProbe())
+	noNewline("the twin", d)
+	if !strings.Contains(d.Reason, `cell\nb`) {
+		t.Errorf("the twin's folder is not quoted: %q", d.Reason)
+	}
+
+	probe := newProbe()
+	probe.configs[a1.Dir], probe.engines[a1.Dir] = "/home/es/x\ny/factory.yaml", "unix:///run/es.sock"
+	noNewline("another engine", one(t, []runindex.Ref{a1}, Request{Dirs: []string{a1.Dir}, Level: Run, Engine: "unix:///other"}, probe))
+	probe.engineErr[a1.Dir] = errors.New("open /home/es/x\ny/factory.yaml: no such file")
+	noNewline("a config that does not load", one(t, []runindex.Ref{a1}, Request{Dirs: []string{a1.Dir}, Level: Run, Engine: "unix:///run/es.sock"}, probe))
+	probe.configs[a1.Dir] = ""
+	noNewline("no config", one(t, []runindex.Ref{a1}, Request{Dirs: []string{a1.Dir}, Level: Run, Engine: "unix:///run/es.sock"}, probe))
+
+	// A work "folder" with a newline that is a file: its prs.txt cannot be read.
+	w3 := filepath.Join(odd, "w")
+	write(t, w3, "not a folder\n")
+	if r := umbrellaWaits(filepath.Join(w3, "project")); r == "" || strings.Contains(r, "\n") || !strings.Contains(r, `cell\nb`) {
+		t.Errorf("umbrellaWaits of an unreadable work folder: %q, want a refusal that quotes its path", r)
+	}
 }
