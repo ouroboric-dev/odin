@@ -30,18 +30,30 @@ type fakeProbe struct {
 	landedErr map[string]error
 	held      map[string]bool // commit: a pull request holds it
 	heldErr   error
+	busy      map[string]bool // project: a ygg advances a run of it
+	busyUnk   map[string]bool // project: its runs lock cannot be read
+	works     []string        // the work folder of each Held call
+	onLanded  func(dir string)
 }
 
 func newProbe() *fakeProbe {
 	return &fakeProbe{running: map[string]bool{}, unknown: map[string]bool{}, landed: map[string][]Landed{},
-		landedErr: map[string]error{}, held: map[string]bool{}}
+		landedErr: map[string]error{}, held: map[string]bool{}, busy: map[string]bool{}, busyUnk: map[string]bool{}}
 }
 
 func (p *fakeProbe) Running(dir string) (bool, bool) { return p.running[dir], !p.unknown[dir] }
 
-func (p *fakeProbe) Landed(dir string) ([]Landed, error) { return p.landed[dir], p.landedErr[dir] }
+func (p *fakeProbe) Busy(project string) (bool, bool) { return p.busy[project], !p.busyUnk[project] }
 
-func (p *fakeProbe) Held(_ string, l Landed) (bool, error) {
+func (p *fakeProbe) Landed(dir string) ([]Landed, error) {
+	if p.onLanded != nil {
+		p.onLanded(dir)
+	}
+	return p.landed[dir], p.landedErr[dir]
+}
+
+func (p *fakeProbe) Held(work string, l Landed) (bool, error) {
+	p.works = append(p.works, work)
 	if p.heldErr != nil {
 		return false, p.heldErr
 	}
@@ -72,25 +84,27 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
-// work makes <tmp>/<name>/project, a disposable clone as ygg-backlog-run.sh leaves it: brief.md, run.txt, prs.txt and
-// a pr-*.md beside the project, and a file of the project's own. It returns the project.
+// work makes <tmp>/<name>/project, a disposable clone as ygg-backlog-run.sh and ygg-run-prs.sh leave it: brief.md,
+// run.txt, prs.txt, a pr-*.md and umbrella-pr.txt beside the project, and a file of the project's own. It returns the project.
 func work(t *testing.T, name string) string {
 	t.Helper()
 	w := filepath.Join(t.TempDir(), name)
 	project := filepath.Join(w, "project")
 	write(t, filepath.Join(project, "README.md"), "Example Studio\n")
-	for _, f := range []string{"brief.md", "run.txt", "prs.txt", "pr-app.md"} {
+	for _, f := range []string{"brief.md", "run.txt", "prs.txt", "pr-app.md", "umbrella-pr.txt"} {
 		write(t, filepath.Join(w, f), f+"\n")
 	}
 	return project
 }
 
-// addRun writes a run folder of project with a run.json and a file in a subfolder, and returns its ref.
+// addRun writes a run folder of project with a run.json and a file in a subfolder, and the project's runs lock, and
+// returns its ref.
 func addRun(t *testing.T, project, id string, disposable bool) runindex.Ref {
 	t.Helper()
 	dir := run.Dir(project, id)
 	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+id+`","status":"done"}`)
 	write(t, filepath.Join(dir, "outputs", "plan.json"), "{}")
+	write(t, run.RunsLock(project), "") // a project where ygg ran has its runs lock
 	return runindex.Ref{Run: id, Workspace: "es", Dir: dir, Ended: true, Disposable: disposable}
 }
 

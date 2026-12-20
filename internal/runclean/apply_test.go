@@ -1,12 +1,15 @@
 package runclean
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
@@ -294,6 +297,9 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want %s removed and an error", removed, err, a.Dir)
 		}
+		if !strings.Contains(err.Error(), "podman unshare rm -rf "+b.Dir) || !strings.Contains(err.Error(), "container") {
+			t.Errorf("error %q does not name the way out", err)
+		}
 		if _, err := os.Lstat(b.Dir); err != nil {
 			t.Errorf("%s: %v", b.Dir, err)
 		}
@@ -307,17 +313,13 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		a, b := addRun(t, p1, idA, true), addRun(t, p2, idB, true)
 		ix := index(t, a, b)
 		plan := mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Clone}, newProbe())
-		doc := doctor{fail: map[string]bool{p1: true}}
+		before := snapshot(t, filepath.Dir(p2))
+		doc := doctor{fail: map[string]bool{p2: true}}
 		removed, err := Apply(plan, ix, newProbe(), doc.run)
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want %s removed and an error", removed, err, a.Dir)
 		}
-		if _, err := os.Lstat(p1); err != nil {
-			t.Errorf("the project went though its containers may hold it: %v", err)
-		}
-		if _, err := os.Lstat(b.Dir); err != nil {
-			t.Errorf("%s: %v", b.Dir, err)
-		}
+		sameSnap(t, "the clone whose containers may still hold it", snapshot(t, filepath.Dir(p2)), before)
 		if got := dirsOf(t, ix); !slices.Equal(got, []string{b.Dir}) {
 			t.Errorf("index %v, want %s", got, b.Dir)
 		}
@@ -334,6 +336,9 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		removed, err := Apply(plan, ix, newProbe(), doc.run)
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want the run removed and an error", removed, err)
+		}
+		if !strings.Contains(err.Error(), "podman unshare rm -rf "+project) || !strings.Contains(err.Error(), "container") {
+			t.Errorf("error %q does not name the way out", err)
 		}
 		if got := dirsOf(t, ix); len(got) != 0 {
 			t.Errorf("index %v, want the removed run gone", got)
@@ -356,5 +361,170 @@ func TestApplyLooksAtTheCloneAgain(t *testing.T) {
 	}
 	if _, err := os.Lstat(c.Dir); err != nil {
 		t.Errorf("the new run went: %v", err)
+	}
+}
+
+// The doctor finds a run's containers through its folder and skips a run whose lock is held: Apply calls it once a
+// project, before it takes a lock or removes anything.
+func TestDoctorRunsBeforeAnythingGoes(t *testing.T) {
+	t.Parallel()
+	for _, lvl := range []Level{Run, Clone} {
+		project := work(t, "w")
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		ix := index(t, a, b)
+		calls := 0
+		doc := func(p string) error {
+			calls++
+			if p != project {
+				t.Errorf("%v: doctor of %s, want %s", lvl, p, project)
+			}
+			for _, r := range []runindex.Ref{a, b} {
+				if _, err := os.Stat(filepath.Join(r.Dir, "run.json")); err != nil {
+					t.Errorf("%v: when the doctor runs, %s: %v", lvl, r.Dir, err)
+				}
+				if lock.Held(filepath.Join(r.Dir, "lock")) {
+					t.Errorf("%v: the lock of %s is held when the doctor runs", lvl, r.Run)
+				}
+			}
+			if lock.Held(run.RunsLock(project)) {
+				t.Errorf("%v: the project's runs lock is held when the doctor runs", lvl)
+			}
+			return nil
+		}
+		if _, err := Apply(mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: lvl}, newProbe()), ix, newProbe(), doc); err != nil {
+			t.Fatalf("%v: %v", lvl, err)
+		}
+		if calls != 1 {
+			t.Errorf("%v: %d doctor calls, want 1", lvl, calls)
+		}
+	}
+}
+
+// Apply holds the project's runs lock and each run's lock while it removes: a lock another process holds refuses it
+// with nothing removed, and a resume that starts while Apply works finds the run in use.
+func TestApplyTakesTheLocks(t *testing.T) {
+	t.Parallel()
+	for _, held := range []string{"run", "project"} {
+		project := work(t, "w")
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		ix := index(t, a, b)
+		p := mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Run}, newProbe())
+		path := filepath.Join(b.Dir, "lock")
+		if held == "project" {
+			path = run.RunsLock(project)
+		}
+		release, err := lock.Take(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := snapshot(t, filepath.Dir(project))
+		var doc doctor
+		removed, err := Apply(p, ix, newProbe(), doc.run)
+		release()
+		if err == nil || len(removed) != 0 {
+			t.Errorf("%s lock held: Apply = %v, %v; want an error and nothing removed", held, removed, err)
+		}
+		sameSnap(t, held+" lock held", without(snapshot(t, filepath.Dir(project)), filepath.Join(a.Dir, "lock")), before)
+		if got := dirsOf(t, ix); len(got) != 2 {
+			t.Errorf("%s lock held: index %v", held, got)
+		}
+	}
+
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	probe := newProbe()
+	p := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, probe)
+	var runErr, projectErr error
+	probe.onLanded = func(dir string) { // a resume starts while Apply looks at the run again
+		if release, err := run.Lock(dir); err == nil {
+			release()
+		} else {
+			runErr = err
+		}
+		if release, err := lock.Take(run.RunsLock(project)); err == nil {
+			release()
+		} else {
+			projectErr = err
+		}
+	}
+	var doc doctor
+	if _, err := Apply(p, ix, probe, doc.run); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(runErr, run.ErrInUse) || !errors.Is(projectErr, lock.ErrHeld) {
+		t.Errorf("a resume during Apply: run lock %v, project lock %v; want both in use", runErr, projectErr)
+	}
+}
+
+// Apply looks at unpushed work again, with the locks held: a commit landed since the plan keeps the run.
+func TestApplyChecksUnpushedAgain(t *testing.T) {
+	t.Parallel()
+	for _, discard := range []bool{false, true} {
+		project := work(t, "w")
+		a := addRun(t, project, idA, true)
+		ix := index(t, a)
+		probe := newProbe()
+		p := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run, DiscardUnpushed: discard}, probe)
+		probe.landed[a.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+		before := snapshot(t, project)
+		var doc doctor
+		removed, err := Apply(p, ix, probe, doc.run)
+		if discard {
+			if err != nil || len(removed) != 1 {
+				t.Errorf("discard: Apply = %v, %v; want it removed", removed, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "--discard-unpushed") || len(removed) != 0 {
+			t.Errorf("Apply = %v, %v; want unpushed work refused and nothing removed", removed, err)
+		}
+		sameSnap(t, "unpushed", without(snapshot(t, project), filepath.Join(a.Dir, "lock")), before)
+	}
+}
+
+// Apply takes only a plan Make made: one built by hand skips no rule.
+func TestApplyRefusesAPlanItDidNotMake(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, false)
+	ix := index(t, a)
+	before := snapshot(t, filepath.Dir(project))
+	p := &Plan{Decisions: []Decision{{Run: idA, Dir: a.Dir, Project: project, Level: Run}}}
+	var doc doctor
+	if removed, err := Apply(p, ix, newProbe(), doc.run); err == nil || len(removed) != 0 {
+		t.Errorf("Apply of a hand-made plan: %v, %v", removed, err)
+	}
+	sameSnap(t, "hand-made plan", snapshot(t, filepath.Dir(project)), before)
+	if len(doc.calls) != 0 {
+		t.Errorf("doctor called: %v", doc.calls)
+	}
+}
+
+// The removal of a run folder opens each folder on the way and never goes through one swapped for a symlink, even
+// one that points inside the project.
+func TestRemovalNeverGoesThroughASwappedFolder(t *testing.T) {
+	t.Parallel()
+	for _, swapped := range []string{".factory", filepath.Join(".factory", "runs")} {
+		project := work(t, "w")
+		addRun(t, project, idA, true)
+		other := filepath.Join(project, "elsewhere")
+		addRun(t, other, idA, true)
+		link := filepath.Join(project, swapped)
+		target, err := filepath.Rel(filepath.Dir(link), filepath.Join(other, swapped)) // relative: os.Root follows it
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshot(t, other)
+		if err := removeRun(project, idA); err == nil {
+			t.Errorf("%s swapped: removeRun went through it", swapped)
+		}
+		sameSnap(t, swapped+" swapped", snapshot(t, other), before)
 	}
 }

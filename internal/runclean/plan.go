@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
@@ -72,8 +71,10 @@ type Decision struct {
 
 // Plan is the decisions of a request, in the order it named the runs.
 type Plan struct {
-	Decisions   []Decision
-	skipRefused bool
+	Decisions []Decision
+	// made is set by Make alone: Apply refuses a plan a caller built, which would skip the rules. discard is the
+	// request's DiscardUnpushed, which Apply's second look at unpushed work keeps to.
+	made, skipRefused, discard bool
 }
 
 // Blocked reports whether a decision is refused and the request did not say to skip the refused.
@@ -96,10 +97,13 @@ type Probe interface {
 	// Running reports whether a process runs the run of runDir. known is false when its lock cannot be read; running
 	// is then what the run's run.json says, and true when that cannot be read.
 	Running(runDir string) (running bool, known bool)
+	// Busy reports whether a ygg process advances a run of project (it holds the project's runs lock). known is false
+	// when the lock cannot be read.
+	Busy(project string) (busy bool, known bool)
 	// Landed is the leaves where the run landed a commit beyond the leaf's base, with that commit.
 	Landed(runDir string) ([]Landed, error)
 	// Held reports whether a pull request holds l: prs.txt of workFolder names it, or it is on the leaf's
-	// origin/main.
+	// origin/main. workFolder is "" for a project that is not a disposable clone: no prs.txt is read then.
 	Held(workFolder string, l Landed) (bool, error)
 }
 
@@ -112,7 +116,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{skipRefused: req.SkipRefused}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -235,7 +239,7 @@ func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, 
 	}
 	d.Bytes = bytes
 	if !req.DiscardUnpushed {
-		if reason := unpushed(ref, filepath.Dir(d.Project), probe); reason != "" {
+		if reason := unpushed(ref, probe); reason != "" {
 			return reason
 		}
 	}
@@ -246,7 +250,7 @@ func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, 
 		return fmt.Sprintf("the project %s is not a disposable clone: the index has no marker for run %s; --level run removes the run alone",
 			d.Project, ref.Run)
 	}
-	if reason := cloneHolds(d.Project, func(dir string) bool { return requested[dir] }, probe); reason != "" {
+	if reason := cloneHolds(d.Project, func(dir string) bool { return requested[dir] }, probe, true); reason != "" {
 		return reason
 	}
 	cloneBytes, link, err := scan(d.Project)
@@ -340,8 +344,13 @@ func scan(dir string) (bytes int64, link string, err error) {
 	return bytes, link, err
 }
 
-// unpushed is why the commits ref's run landed are not all held by a pull request, or "".
-func unpushed(ref runindex.Ref, work string, probe Probe) string {
+// unpushed is why the commits ref's run landed are not all held by a pull request, or "". prs.txt is read only in
+// the work folder of a disposable clone: above a project the operator made, a prs.txt is none of the run's.
+func unpushed(ref runindex.Ref, probe Probe) string {
+	work := ""
+	if ref.Disposable {
+		work = filepath.Dir(runindex.ProjectOf(ref.Dir))
+	}
 	ls, err := probe.Landed(ref.Dir)
 	if err != nil {
 		return fmt.Sprintf("cannot read what run %s landed: %v; --discard-unpushed lets it go", ref.Run, err)
@@ -360,9 +369,11 @@ func unpushed(ref runindex.Ref, work string, probe Probe) string {
 	return ""
 }
 
-// allowed reports whether name is a file ygg-backlog-run.sh and ygg-run-prs.sh leave beside a clone.
+// allowed reports whether name is a file ygg-backlog-run.sh and ygg-run-prs.sh leave beside a clone: brief.md,
+// run.txt, prs.txt, pr-*.md and umbrella-pr.txt.
 func allowed(name string) bool {
-	if name == "brief.md" || name == "run.txt" || name == "prs.txt" {
+	switch name {
+	case "brief.md", "run.txt", "prs.txt", "umbrella-pr.txt":
 		return true
 	}
 	ok, _ := filepath.Match("pr-*.md", name)
@@ -379,8 +390,9 @@ func cloneShape(project string) string {
 }
 
 // cloneHolds is why the clone project cannot go with the runs that going says go, or "": it is not of the shape
-// <work>/project, it holds a run that is not going or that is running, a bump, or a ygg advances a run of it.
-func cloneHolds(project string, going func(dir string) bool, probe Probe) string {
+// <work>/project, it holds a run that is not going or that is running, a bump, or, when busy is set, a ygg advances
+// a run of it or its runs lock cannot be read. Apply, which holds that lock itself, does not ask.
+func cloneHolds(project string, going func(dir string) bool, probe Probe, busy bool) string {
 	if reason := cloneShape(project); reason != "" {
 		return reason
 	}
@@ -405,7 +417,13 @@ func cloneHolds(project string, going func(dir string) bool, probe Probe) string
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Sprintf("cannot read %s: %v", deps, err)
 	}
-	if held, _ := lock.HeldOrUnknown(run.RunsLock(project)); held {
+	if !busy {
+		return ""
+	}
+	switch held, known := probe.Busy(project); {
+	case !known:
+		return fmt.Sprintf("the runs lock of the clone %s cannot be read, so a run of it may be advancing: use --level run", project)
+	case held:
 		return fmt.Sprintf("a ygg process is advancing a run of the clone %s: wait for it, or use --level run", project)
 	}
 	return ""

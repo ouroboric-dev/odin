@@ -74,6 +74,20 @@ func TestRealProbe(t *testing.T) {
 	if held, err := p.Held(work, l); err != nil || !held {
 		t.Errorf("Held with a prs.txt naming it: %v %v", held, err)
 	}
+	if held, err := p.Held("", l); err != nil || held {
+		t.Errorf("Held with no work folder reads prs.txt: %v %v", held, err)
+	}
+	if busy, known := p.Busy(project); busy || !known {
+		t.Errorf("Busy of a project no ygg advances: %v %v", busy, known)
+	}
+	releaseRuns, err := lock.Take(run.RunsLock(project))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if busy, _ := p.Busy(project); !busy {
+		t.Error("Busy with the runs lock held: false")
+	}
+	releaseRuns()
 	if err := os.Remove(prs); err != nil {
 		t.Fatal(err)
 	}

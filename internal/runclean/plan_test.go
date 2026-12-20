@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,7 +188,7 @@ func TestBytes(t *testing.T) {
 	if d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe()); d.Bytes != runBytes {
 		t.Errorf("run: %d bytes, want %d", d.Bytes, runBytes)
 	}
-	workBytes := int64(len("brief.md\n") + len("run.txt\n") + len("prs.txt\n") + len("pr-app.md\n"))
+	workBytes := int64(len("brief.md\n") + len("run.txt\n") + len("prs.txt\n") + len("pr-app.md\n") + len("umbrella-pr.txt\n"))
 	cloneBytes := runBytes + int64(len("Example Studio\n")) + workBytes
 	if d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()); d.Bytes != cloneBytes {
 		t.Errorf("clone: %d bytes, want %d", d.Bytes, cloneBytes)
@@ -228,5 +229,36 @@ func TestParseLevel(t *testing.T) {
 	}
 	if _, err := ParseLevel("all"); err == nil {
 		t.Error("ParseLevel(all): no error")
+	}
+}
+
+// A ygg that advances a run of the clone, or a runs lock that cannot be read, keeps the clone.
+func TestBusyCloneIsRefused(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	probe := newProbe()
+	probe.busy[project] = true
+	refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, probe), "advancing", "--level run")
+	probe = newProbe()
+	probe.busyUnk[project] = true
+	refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, probe), "cannot be read")
+}
+
+// prs.txt is read only beside a disposable clone: a project the operator made has no work folder of the backlog
+// script, and a prs.txt above it says nothing of its runs.
+func TestPrsTxtOnlyBesideADisposableClone(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, false)
+	b := addRun(t, project, idB, true)
+	probe := newProbe()
+	probe.landed[a.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+	probe.landed[b.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+	probe.held[commit1] = true
+	one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, probe)
+	one(t, []runindex.Ref{b}, Request{IDs: []string{idB}, Level: Run}, probe)
+	if want := []string{"", filepath.Dir(project)}; !slices.Equal(probe.works, want) {
+		t.Errorf("work folders given to Held: %q, want %q", probe.works, want)
 	}
 }

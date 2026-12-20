@@ -57,6 +57,15 @@ func (p probe) Running(runDir string) (bool, bool) {
 	return s.Status == run.StatusRunning, false
 }
 
+// Busy reads the project's runs lock, which an advancing run holds, without taking it.
+func (p probe) Busy(project string) (bool, bool) {
+	locked := p.locked
+	if locked == nil {
+		locked = lock.HeldOrUnknown
+	}
+	return locked(run.RunsLock(project))
+}
+
 // Landed is each leaf of run.json whose landed commit is not its base, sorted by leaf, with the leaf's git dir and
 // working copy as the project's tree gives them (never the leaf's own .git file); those are "" when the tree cannot
 // be read, and Held then has only prs.txt to go by.
@@ -109,16 +118,18 @@ func leafNodes(project string) map[string]tree.Node {
 }
 
 // Held reports whether a line of workFolder/prs.txt names the leaf and the commit, as ygg-run-prs.sh writes it
-// (<path> <repo> <url> <branch> <landed>), or else whether the commit is an ancestor of the leaf's origin/main, as
+// (<path> <repo> <url> <branch> <landed>), when workFolder is not "", or else whether the commit is an ancestor of the leaf's origin/main, as
 // the leaf's git dir has it now (the probe fetches nothing). A commit that a squash merge rewrote is held only by
 // prs.txt.
 func (p probe) Held(workFolder string, l Landed) (bool, error) {
 	if !commitPattern.MatchString(l.Commit) {
 		return false, fmt.Errorf("%q is not a commit id", l.Commit)
 	}
-	named, err := namedInPrs(filepath.Join(workFolder, "prs.txt"), l)
-	if err != nil || named {
-		return named, err
+	if workFolder != "" {
+		named, err := namedInPrs(filepath.Join(workFolder, "prs.txt"), l)
+		if err != nil || named {
+			return named, err
+		}
 	}
 	if l.GitDir == "" {
 		return false, fmt.Errorf("the leaf %s is not checked out in the project's tree, so its origin/main cannot be read", l.Leaf)
@@ -129,7 +140,7 @@ func (p probe) Held(workFolder string, l Landed) (bool, error) {
 	if _, err := repo.Run(ctx, "cat-file", "-e", l.Commit+"^{commit}"); err != nil {
 		return false, fmt.Errorf("the leaf %s does not have the commit %s", l.Leaf, l.Commit)
 	}
-	_, err = repo.Run(ctx, "merge-base", "--is-ancestor", l.Commit, "refs/remotes/origin/main")
+	_, err := repo.Run(ctx, "merge-base", "--is-ancestor", l.Commit, "refs/remotes/origin/main")
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
