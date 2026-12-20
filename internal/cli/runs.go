@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -19,11 +20,14 @@ import (
 )
 
 const runsUsage = "ygg runs: want rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] " +
-	"[--workspace <name>] [--project <dir>] [--config <factory.yaml>] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]"
+	"[--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]"
 
 // listStates are the state words of the run list (gungnir's run-list.schema.json, runview's runState): what --state
 // takes.
 var listStates = []string{"running", "interrupted", "unknown", "stopped", "failed", "paused", "done"}
+
+// runsNow is the clock --older-than measures by; tests stand a fixed time for it.
+var runsNow = time.Now
 
 // unassigned is the dashboard's name for the runs of no workspace, which --workspace takes for them.
 const unassigned = "unassigned"
@@ -41,8 +45,8 @@ func (c *command) runs(args []string) int {
 
 // rmOptions are the flags of ygg runs rm.
 type rmOptions struct {
-	level, olderThan, state, workspace        string
-	dryRun, yes, skipRefused, discardUnpushed bool
+	level, olderThan, state, workspace                      string
+	dryRun, yes, skipRefused, discardUnpushed, noContainers bool
 }
 
 // runsRm runs ygg runs rm (spec run-cleaning §3.4): it cleans the runs named by id, or selected by --older-than,
@@ -62,12 +66,16 @@ func (c *command) runsRm(args []string) int {
 		fs.BoolVar(&o.yes, "yes", false, "clean: without it the command prints the plan and changes nothing")
 		fs.BoolVar(&o.skipRefused, "skip-refused", false, "clean the runs that may go when others are refused")
 		fs.BoolVar(&o.discardUnpushed, "discard-unpushed", false, "let a run go whose landed commits no pull request holds")
+		fs.BoolVar(&o.noContainers, "no-containers", false, "remove the run folders with no sandbox config: their containers are left, and no doctor can tie them to a run after")
 	})
 	if !ok {
 		return ExitRefused
 	}
 	if f.set["mode"] {
 		return c.refuse(errors.New(runsUsage))
+	}
+	if o.noContainers && f.set["config"] {
+		return c.refuse(errors.New("give --config or --no-containers, not both: --no-containers says no config's engine stops the runs' containers"))
 	}
 	level, err := runclean.ParseLevel(o.level)
 	if err != nil {
@@ -135,7 +143,7 @@ func (c *command) runsRm(args []string) int {
 	var factory *schema.Factory
 	if level != runclean.Forget {
 		var note string
-		if factory, note, err = runsConfig(f.config, f.set["config"]); err != nil {
+		if factory, note, err = runsConfig(f.config, f.set["config"], o.noContainers); err != nil {
 			return c.refuse(err)
 		}
 		fmt.Fprintln(c.out, note)
@@ -147,7 +155,7 @@ func (c *command) runsRm(args []string) int {
 	}
 	okRuns, refused := c.printPlan(plan)
 	for _, id := range ambiguous {
-		fmt.Fprintf(c.out, "Run %s is in more than one project: --project <dir> names the one to clean.\n", id)
+		fmt.Fprintf(c.out, "Run %s is in more than one project: --project <dir> names the one to clean.\n", shown(id))
 	}
 	switch {
 	case okRuns == 0:
@@ -167,10 +175,10 @@ func (c *command) runsRm(args []string) int {
 		verb = "forgot run"
 	}
 	for _, dir := range removed {
-		fmt.Fprintf(c.out, "%s %s (%s)\n", verb, filepath.Base(dir), runindex.ProjectOf(dir))
+		fmt.Fprintf(c.out, "%s %s (%s)\n", verb, shown(filepath.Base(dir)), shown(runindex.ProjectOf(dir)))
 	}
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: %v\n", err)
+		fmt.Fprintf(c.err, "ygg: %s\n", shown(err.Error()))
 		return ExitFailed
 	}
 	if level == runclean.Clone {
@@ -178,7 +186,7 @@ func (c *command) runsRm(args []string) int {
 		for _, d := range plan.Decisions {
 			if !d.Refused && !slices.Contains(clones, d.Project) {
 				clones = append(clones, d.Project)
-				fmt.Fprintf(c.out, "removed the clone %s\n", d.Project)
+				fmt.Fprintf(c.out, "removed the clone %s\n", shown(d.Project))
 			}
 		}
 	}
@@ -194,7 +202,7 @@ func (c *command) selectRuns(all []runindex.Ref, o rmOptions, set map[string]boo
 		ws = ""
 	}
 	reader := runview.NewReader(1)
-	now := time.Now()
+	now := runsNow()
 	for _, ref := range all {
 		if set["workspace"] && ref.Workspace != ws || project != "" && runindex.ProjectOf(ref.Dir) != project {
 			continue
@@ -203,15 +211,15 @@ func (c *command) selectRuns(all []runindex.Ref, o rmOptions, set map[string]boo
 			e := reader.ListRuns(runindex.ProjectOf(ref.Dir), []runview.RunRef{{Dir: ref.Dir}}).Runs
 			switch {
 			case len(e) != 1:
-				skipped = append(skipped, fmt.Sprintf("run %s (%s): skipped: the run list cannot read it", ref.Run, ref.Dir))
+				skipped = append(skipped, fmt.Sprintf("run %s (%s): skipped: the run list cannot read it", shown(ref.Run), shown(ref.Dir)))
 				continue
 			case e[0].Error != "":
-				skipped = append(skipped, fmt.Sprintf("run %s (%s): skipped: %s", ref.Run, ref.Dir, e[0].Error))
+				skipped = append(skipped, fmt.Sprintf("run %s (%s): skipped: %s", shown(ref.Run), shown(ref.Dir), shown(e[0].Error)))
 				continue
 			}
 			if set["older-than"] {
 				if e[0].Updated == nil || e[0].Updated.IsZero() {
-					skipped = append(skipped, fmt.Sprintf("run %s (%s): skipped: its run.json has no last update, so its age is not known", ref.Run, ref.Dir))
+					skipped = append(skipped, fmt.Sprintf("run %s (%s): skipped: its run.json has no last update, so its age is not known", shown(ref.Run), shown(ref.Dir)))
 					continue
 				}
 				if now.Sub(*e[0].Updated) <= age {
@@ -257,21 +265,36 @@ func parseAge(s string) (time.Duration, error) {
 	return d, nil
 }
 
-// runsConfig loads the config whose sandbox engine holds the runs' containers, and the line that says what is done
-// with them. A config that is not there, when --config was not given, or that has no sandbox section, cleans no
-// container, and the line says so; one that cannot be read, or a --config given that is not there, is refused, since
-// a run's folder is how its containers are found: once it is gone, they can no longer be.
-func runsConfig(path string, given bool) (*schema.Factory, string, error) {
+// runsConfig loads the config whose sandbox engine holds the runs' containers, and returns the line that says what is
+// done with them. A run's folder is the one thing that ties its containers to it: once the folder is gone, no doctor
+// can find them. So at levels run and clone a config that does not load, or that has no sandbox section, is refused,
+// unless noContainers says the operator accepts that the containers are not cleaned.
+func runsConfig(path string, given, noContainers bool) (*schema.Factory, string, error) {
+	if noContainers {
+		return nil, "containers: not cleaned: --no-containers says the runs' containers are left as they are", nil
+	}
+	ways := "the runs' containers are found through their folders, so ygg runs rm removes no folder before it can stop them: " +
+		"--config <factory.yaml> names a factory config with a sandbox engine, --no-containers removes the folders and leaves the containers, " +
+		"and --level forget removes only the index's lines"
 	f, err := schema.LoadFactory(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !given:
-		return nil, fmt.Sprintf("containers: not cleaned: there is no %s here; --config names the factory config whose engine runs the sandboxes", path), nil
+		return nil, "", fmt.Errorf("there is no %s here: %s", shown(path), ways)
 	case err != nil:
-		return nil, "", fmt.Errorf("--config %s: %w; the runs' containers are found through their folders, so ygg runs rm refuses to remove a folder before it can stop them", path, err)
+		return nil, "", fmt.Errorf("--config %s: %s; %s", shown(path), shown(err.Error()), ways)
 	case f.Sandbox == nil:
-		return f, fmt.Sprintf("containers: not cleaned: %s has no sandbox section", path), nil
+		return nil, "", fmt.Errorf("%s has no sandbox section: %s", shown(path), ways)
 	}
-	return f, fmt.Sprintf("containers: the leftovers of each project's runs are stopped first, as ygg doctor stops them, on the engine of %s", path), nil
+	return f, fmt.Sprintf("containers: the leftovers of each project's runs are stopped first, as ygg doctor stops them, on the engine of %s", shown(path)), nil
+}
+
+// shown is s as the command prints it: as it is when it holds no control or format character, which a terminal would
+// act on, else quoted with those escaped, so a folder or an id with a newline or an ESC in it can never forge a line.
+func shown(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
 }
 
 // printPlan prints one line a decision of the plan, then a count; it returns how many runs may go and how many are
@@ -281,12 +304,12 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 	for _, d := range p.Decisions {
 		if d.Refused {
 			refused++
-			fmt.Fprintf(c.out, "run %s, level %s: refused: %s\n", d.Run, d.Level, d.Reason)
+			fmt.Fprintf(c.out, "run %s, level %s: refused: %s\n", shown(d.Run), d.Level, shown(d.Reason))
 			continue
 		}
 		ok++
 		bytes += d.Bytes
-		fmt.Fprintf(c.out, "run %s (%s), level %s: ok, %s\n", d.Run, d.Project, d.Level, size(d.Bytes))
+		fmt.Fprintf(c.out, "run %s (%s), level %s: ok, %s\n", shown(d.Run), shown(d.Project), d.Level, size(d.Bytes))
 	}
 	fmt.Fprintf(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
 	return ok, refused

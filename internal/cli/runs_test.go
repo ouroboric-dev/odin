@@ -190,11 +190,10 @@ func TestRunsRmDryRunAndYes(t *testing.T) {
 	project := rmProject(t, "slotbook")
 	a := w.add(t, project, rmRun{id: rmA, ws: "es", updated: time.Now().Add(-48 * time.Hour)})
 	b := w.add(t, project, rmRun{id: rmB, ws: "es", updated: time.Now().Add(-48 * time.Hour)})
-	config := noConfig(t)
 	before := rmTree(t, project, w.cfg)
 
 	t.Run("a dry run prints the plan and changes nothing", func(t *testing.T) {
-		code, out, errOut := ygg(t, "runs", "rm", rmA, "--dry-run", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmA, "--dry-run", "--no-containers")
 		if code != ExitDone {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}
@@ -202,8 +201,17 @@ func TestRunsRmDryRunAndYes(t *testing.T) {
 		rmSame(t, "a dry run", before, rmTree(t, project, w.cfg))
 	})
 
+	t.Run("--dry-run with --yes is still a dry run", func(t *testing.T) {
+		code, out, errOut := ygg(t, "runs", "rm", rmA, "--dry-run", "--yes", "--no-containers")
+		if code != ExitDone {
+			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+		}
+		wants(t, "the plan", out, "dry run")
+		rmSame(t, "--dry-run --yes", before, rmTree(t, project, w.cfg))
+	})
+
 	t.Run("without --yes it prints the plan, exits 3 and changes nothing", func(t *testing.T) {
-		code, out, errOut := ygg(t, "runs", "rm", rmA, "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmA, "--no-containers")
 		if code != ExitStopped {
 			t.Fatalf("exit %d, want 3:\n%s%s", code, out, errOut)
 		}
@@ -212,7 +220,7 @@ func TestRunsRmDryRunAndYes(t *testing.T) {
 	})
 
 	t.Run("with --yes it removes the run and its lines, and nothing else", func(t *testing.T) {
-		code, out, errOut := ygg(t, "runs", "rm", rmA, "--yes", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmA, "--yes", "--no-containers")
 		if code != ExitDone {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}
@@ -232,7 +240,6 @@ func TestRunsRmRefusals(t *testing.T) {
 	project := rmProject(t, "slotbook")
 	a := w.add(t, project, rmRun{id: rmA, ws: "es"})
 	b := w.add(t, project, rmRun{id: rmB, ws: "es"})
-	config := noConfig(t)
 	release, err := lock.Take(filepath.Join(a, "lock")) // a live ygg runs A
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +248,7 @@ func TestRunsRmRefusals(t *testing.T) {
 	before := rmTree(t, project, w.cfg)
 
 	t.Run("a refused run removes nothing, with --yes too", func(t *testing.T) {
-		code, out, errOut := ygg(t, "runs", "rm", rmA, rmB, "--yes", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmA, rmB, "--yes", "--no-containers")
 		if code != ExitRefused {
 			t.Fatalf("exit %d, want 2:\n%s%s", code, out, errOut)
 		}
@@ -249,8 +256,16 @@ func TestRunsRmRefusals(t *testing.T) {
 		rmSame(t, "a refused clean", before, rmTree(t, project, w.cfg))
 	})
 
+	t.Run("a refused dry run exits 2", func(t *testing.T) {
+		code, out, errOut := ygg(t, "runs", "rm", rmA, rmB, "--dry-run", "--no-containers")
+		if code != ExitRefused {
+			t.Fatalf("exit %d, want 2:\n%s%s", code, out, errOut)
+		}
+		rmSame(t, "a refused dry run", before, rmTree(t, project, w.cfg))
+	})
+
 	t.Run("--skip-refused removes the rest", func(t *testing.T) {
-		code, out, errOut := ygg(t, "runs", "rm", rmA, rmB, "--yes", "--skip-refused", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmA, rmB, "--yes", "--skip-refused", "--no-containers")
 		if code != ExitDone {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}
@@ -260,12 +275,12 @@ func TestRunsRmRefusals(t *testing.T) {
 	})
 
 	t.Run("an id the index does not hold", func(t *testing.T) {
-		code, out, errOut := ygg(t, "runs", "rm", rmD, "--yes", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmD, "--yes", "--no-containers")
 		if code != ExitRefused {
 			t.Fatalf("exit %d, want 2:\n%s%s", code, out, errOut)
 		}
 		wants(t, "the output", out+errOut, rmD, "not in the index")
-		code, out, errOut = ygg(t, "runs", "rm", "../etc", "--yes", "--config", config)
+		code, out, errOut = ygg(t, "runs", "rm", "../etc", "--yes", "--no-containers")
 		if code != ExitRefused || !strings.Contains(out, "not a run id") {
 			t.Errorf("a word that is no run id: exit %d\n%s", code, errOut)
 		}
@@ -274,7 +289,7 @@ func TestRunsRmRefusals(t *testing.T) {
 	t.Run("--level clone of a project with no marker", func(t *testing.T) {
 		c := w.add(t, project, rmRun{id: rmC, ws: "es"})
 		snap := rmTree(t, project, w.cfg)
-		code, out, errOut := ygg(t, "runs", "rm", rmC, "--level", "clone", "--yes", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmC, "--level", "clone", "--yes", "--no-containers")
 		if code != ExitRefused {
 			t.Fatalf("exit %d, want 2:\n%s%s", code, out, errOut)
 		}
@@ -335,7 +350,6 @@ func TestRunsRmSelects(t *testing.T) {
 	w.add(t, p1, rmRun{id: rmB, ws: "es", status: "failed", updated: now.Add(-2 * 24 * time.Hour)})
 	w.add(t, p2, rmRun{id: rmC, ws: "other", status: "done", updated: now.Add(-3 * 24 * time.Hour)})
 	w.add(t, p3, rmRun{id: rmD, status: "done", updated: now.Add(-time.Hour)})
-	config := noConfig(t)
 	before := rmTree(t, p1, p2, p3, w.cfg)
 
 	for name, c := range map[string]struct {
@@ -350,7 +364,7 @@ func TestRunsRmSelects(t *testing.T) {
 		"a project":                  {[]string{"--project", p2}, rmC},
 		"the flags together":         {[]string{"--older-than", "24h", "--state", "done", "--workspace", "es"}, rmA},
 	} {
-		args := append([]string{"runs", "rm", "--dry-run", "--config", config}, c.args...)
+		args := append([]string{"runs", "rm", "--dry-run", "--no-containers"}, c.args...)
 		code, out, errOut := ygg(t, args...)
 		if code != ExitDone {
 			t.Errorf("%s: exit %d:\n%s%s", name, code, out, errOut)
@@ -360,7 +374,7 @@ func TestRunsRmSelects(t *testing.T) {
 			t.Errorf("%s: selected %q, want %q:\n%s", name, got, c.want, out)
 		}
 	}
-	code, out, errOut := ygg(t, "runs", "rm", "--older-than", "1000h", "--workspace", "es", "--config", config)
+	code, out, errOut := ygg(t, "runs", "rm", "--older-than", "1000h", "--workspace", "es", "--no-containers")
 	if code != ExitRefused {
 		t.Errorf("a selection of none: exit %d, want 2:\n%s%s", code, out, errOut)
 	}
@@ -375,12 +389,12 @@ func TestRunsRmSelects(t *testing.T) {
 		if err := os.Remove(filepath.Join(fd, "run.json")); err != nil {
 			t.Fatal(err)
 		}
-		code, out, errOut := ygg(t, "runs", "rm", "--workspace", "bare", "--older-than", "1h", "--dry-run", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", "--workspace", "bare", "--older-than", "1h", "--dry-run", "--no-containers")
 		if code != ExitRefused {
 			t.Fatalf("exit %d, want 2 (none selected):\n%s%s", code, out, errOut)
 		}
 		wants(t, "the output", out+errOut, "skipped", e, "no last update", f)
-		code, out, errOut = ygg(t, "runs", "rm", "--workspace", "bare", "--state", "done", "--dry-run", "--config", config)
+		code, out, errOut = ygg(t, "runs", "rm", "--workspace", "bare", "--state", "done", "--dry-run", "--no-containers")
 		if code != ExitDone || strings.Join(planned(out), " ") != e {
 			t.Errorf("--state done of bare: exit %d, selected %q, want %s:\n%s%s", code, planned(out), e, out, errOut)
 		}
@@ -394,23 +408,22 @@ func TestRunsRmAmbiguousID(t *testing.T) {
 	p1, p2 := rmProject(t, "cell-a"), rmProject(t, "cell-b")
 	d1 := w.add(t, p1, rmRun{id: rmA, ws: "lab"})
 	d2 := w.add(t, p2, rmRun{id: rmA, ws: "lab"})
-	config := noConfig(t)
 	before := rmTree(t, p1, p2, w.cfg)
-	code, out, errOut := ygg(t, "runs", "rm", rmA, "--yes", "--config", config)
+	code, out, errOut := ygg(t, "runs", "rm", rmA, "--yes", "--no-containers")
 	if code != ExitRefused {
 		t.Fatalf("exit %d, want 2:\n%s%s", code, out, errOut)
 	}
 	wants(t, "the output", out+errOut, "more than one project", p1, p2, "--project")
 	rmSame(t, "an ambiguous id", before, rmTree(t, p1, p2, w.cfg))
 
-	code, out, errOut = ygg(t, "runs", "rm", rmA, "--project", p2, "--yes", "--config", config)
+	code, out, errOut = ygg(t, "runs", "rm", rmA, "--project", p2, "--yes", "--no-containers")
 	if code != ExitDone {
 		t.Fatalf("--project: exit %d:\n%s%s", code, out, errOut)
 	}
 	if gone(t, d1) || !w.held(t, d1) || !gone(t, d2) || w.held(t, d2) {
 		t.Errorf("--project %s took the wrong run: %s gone %v, %s gone %v", p2, d1, gone(t, d1), d2, gone(t, d2))
 	}
-	code, out, errOut = ygg(t, "runs", "rm", rmA, "--project", p2, "--yes", "--config", config)
+	code, out, errOut = ygg(t, "runs", "rm", rmA, "--project", p2, "--yes", "--no-containers")
 	if code != ExitRefused || !strings.Contains(out, "not in the index") {
 		t.Errorf("a run --project does not hold: exit %d\n%s", code, errOut)
 	}
@@ -422,9 +435,8 @@ func TestRunsRmUnpushedAndClone(t *testing.T) {
 	project := rmClone(t, "")
 	dir := w.add(t, project, rmRun{id: rmA, ws: "es", landed: rmCommit, disposable: true})
 	work := filepath.Dir(project)
-	config := noConfig(t)
 	before := rmTree(t, work, w.cfg)
-	code, out, errOut := ygg(t, "runs", "rm", rmA, "--level", "clone", "--yes", "--config", config)
+	code, out, errOut := ygg(t, "runs", "rm", rmA, "--level", "clone", "--yes", "--no-containers")
 	if code != ExitRefused {
 		t.Fatalf("exit %d, want 2:\n%s%s", code, out, errOut)
 	}
@@ -432,7 +444,7 @@ func TestRunsRmUnpushedAndClone(t *testing.T) {
 	rmSame(t, "an unpushed run", before, rmTree(t, work, w.cfg))
 
 	t.Run("forget does not ask for --discard-unpushed", func(t *testing.T) {
-		code, out, errOut := ygg(t, "runs", "rm", rmA, "--level", "forget", "--dry-run", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmA, "--level", "forget", "--dry-run", "--no-containers")
 		if code != ExitDone || len(planned(out)) != 1 {
 			t.Errorf("exit %d:\n%s%s", code, out, errOut)
 		}
@@ -440,14 +452,14 @@ func TestRunsRmUnpushedAndClone(t *testing.T) {
 
 	t.Run("prs.txt that names the commit holds it", func(t *testing.T) {
 		rmWrite(t, filepath.Join(work, "prs.txt"), "repos/app example-studio https://example.com/pr/1 backlog/B-001-x "+rmCommit+"\n")
-		code, out, errOut := ygg(t, "runs", "rm", rmA, "--level", "clone", "--dry-run", "--config", config)
+		code, out, errOut := ygg(t, "runs", "rm", rmA, "--level", "clone", "--dry-run", "--no-containers")
 		if code != ExitDone || len(planned(out)) != 1 {
 			t.Errorf("exit %d:\n%s%s", code, out, errOut)
 		}
 		rmWrite(t, filepath.Join(work, "prs.txt"), "")
 	})
 
-	code, out, errOut = ygg(t, "runs", "rm", rmA, "--level", "clone", "--discard-unpushed", "--yes", "--config", config)
+	code, out, errOut = ygg(t, "runs", "rm", rmA, "--level", "clone", "--discard-unpushed", "--yes", "--no-containers")
 	if code != ExitDone {
 		t.Fatalf("--discard-unpushed: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -465,7 +477,7 @@ func TestRunsRmForgetsARunWhoseFolderIsGone(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "runs", "rm", rmA, "--config", noConfig(t), "--yes")
+	code, out, errOut := ygg(t, "runs", "rm", rmA, "--no-containers", "--yes")
 	if code != ExitRefused || !strings.Contains(out, "--level forget") {
 		t.Errorf("level run of a gone folder: exit %d, want 2 naming --level forget:\n%s%s", code, out, errOut)
 	}
@@ -511,5 +523,82 @@ func TestRunsRmStopsTheContainersFirst(t *testing.T) {
 	wants(t, "the output", out, "left the sandbox of repos/app", "removed run "+rmA)
 	if !gone(t, dir) || w.held(t, dir) {
 		t.Errorf("run: gone %v, in the index %v", gone(t, dir), w.held(t, dir))
+	}
+}
+
+// serial: sets XDG_CONFIG_HOME and changes the process's folder.
+func TestRunsRmNeedsASandboxConfigOrNoContainers(t *testing.T) {
+	w := newRmWorld(t)
+	t.Chdir(t.TempDir()) // no factory.yaml here
+	project := rmClone(t, "")
+	dir := w.add(t, project, rmRun{id: rmA, ws: "es", disposable: true})
+	bad := filepath.Join(t.TempDir(), "factory.yaml")
+	rmWrite(t, bad, "roles: [ this is not a factory\n")
+	before := rmTree(t, filepath.Dir(project), w.cfg)
+	for name, c := range map[string]struct {
+		args  []string
+		words []string
+	}{
+		"no factory.yaml here":            {[]string{"--yes"}, nil},
+		"no factory.yaml here, clone":     {[]string{"--level", "clone", "--yes"}, nil},
+		"a dry run with no factory.yaml":  {[]string{"--dry-run"}, nil},
+		"a config with no sandbox":        {[]string{"--yes", "--config", noConfig(t)}, []string{"no sandbox section"}},
+		"a config that does not load":     {[]string{"--yes", "--config", bad}, []string{"--level forget"}},
+		"a --config that is not there":    {[]string{"--yes", "--config", filepath.Join(t.TempDir(), "factory.yaml")}, []string{"--level forget"}},
+		"--no-containers with a --config": {[]string{"--yes", "--no-containers", "--config", noConfig(t)}, nil},
+	} {
+		args := append([]string{"runs", "rm", rmA}, c.args...)
+		code, out, errOut := ygg(t, args...)
+		if code != ExitRefused {
+			t.Errorf("%s: exit %d, want 2:\n%s%s", name, code, out, errOut)
+			continue
+		}
+		wants(t, name, errOut, append([]string{"--config", "--no-containers"}, c.words...)...)
+		rmSame(t, name, before, rmTree(t, filepath.Dir(project), w.cfg))
+	}
+	code, out, errOut := ygg(t, "runs", "rm", rmA, "--level", "forget", "--yes")
+	if code != ExitDone || w.held(t, dir) || gone(t, dir) {
+		t.Errorf("forget needs no config: exit %d, in the index %v, folder gone %v:\n%s%s", code, w.held(t, dir), gone(t, dir), out, errOut)
+	}
+}
+
+// serial: sets XDG_CONFIG_HOME and the command's clock.
+func TestRunsRmOlderThanIsStrictlyOlder(t *testing.T) {
+	w := newRmWorld(t)
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	was := runsNow
+	runsNow = func() time.Time { return now }
+	defer func() { runsNow = was }()
+	project := rmProject(t, "slotbook")
+	w.add(t, project, rmRun{id: rmA, ws: "es", updated: now.Add(-48 * time.Hour)})
+	w.add(t, project, rmRun{id: rmB, ws: "es", updated: now.Add(-48*time.Hour - time.Second)})
+	code, out, errOut := ygg(t, "runs", "rm", "--older-than", "48h", "--dry-run", "--no-containers")
+	if code != ExitDone || strings.Join(planned(out), " ") != rmB {
+		t.Errorf("exit %d, selected %q, want only %s (a run exactly 48h old is not older than 48h):\n%s%s", code, planned(out), rmB, out, errOut)
+	}
+}
+
+// serial: sets XDG_CONFIG_HOME.
+func TestRunsRmEscapesWhatItPrints(t *testing.T) {
+	w := newRmWorld(t)
+	forged := "es\nrun " + rmB + " (/x), level run: ok, 0 B\x1b[2J"
+	project := rmProject(t, forged)
+	w.add(t, project, rmRun{id: rmA, ws: "es"})
+	for _, args := range [][]string{
+		{"runs", "rm", rmA, "--dry-run", "--no-containers"},
+		{"runs", "rm", rmA, "bad\x1bid", "--dry-run", "--no-containers"},
+		{"runs", "rm", rmA, "--yes", "--no-containers"},
+	} {
+		_, out, errOut := ygg(t, args...)
+		all := out + errOut
+		if strings.Contains(all, "\x1b") {
+			t.Errorf("%v: an ESC reached the terminal:\n%q", args, all)
+		}
+		for _, l := range strings.Split(all, "\n") {
+			if strings.HasPrefix(l, "run "+rmB) || strings.HasPrefix(l, " (/x)") || strings.HasPrefix(l, "run "+rmA+" (/x)") {
+				t.Errorf("%v: a forged line %q:\n%s", args, l, all)
+			}
+		}
+		wants(t, fmt.Sprint(args), all, `\n`)
 	}
 }

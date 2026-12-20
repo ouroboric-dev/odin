@@ -349,7 +349,7 @@ func (c *command) stopLeftovers(project string, f *schema.Factory) error {
 		case "ERROR":
 			errs = append(errs, what+": "+msg)
 		case "WARN":
-			fmt.Fprintf(c.out, "%-5s %s: %s\n", level, what, msg)
+			fmt.Fprintf(c.out, "%-5s %s: %s\n", level, what, shown(msg))
 		}
 	}
 	if d, done, ok := c.engine(f, report); ok {

@@ -35,7 +35,7 @@ ygg report  <run-id> [--commit] [--project <dir>]
 ygg board   [--project <dir>] | --all [--projects <file>]
 ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
 ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
-ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml>] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]
+ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]
 ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]
 ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
 ygg doctor  [--project <dir>] [--config <factory.yaml>] [--root <dir>]
@@ -242,16 +242,20 @@ is refused until `--project <dir>` names the one. Or they are selected by `--old
 `stopped`, `failed`, `paused` or `done`), `--workspace` (`unassigned` for the runs of none) and `--project`; together
 they select the runs that match each. A run those flags cannot judge, whose `run.json` cannot be read or has no last
 update, is listed as skipped and not selected. The command prints the plan first, one line a run with its decision
-and the bytes that would go, and changes nothing unless `--yes` is given: without it, it exits 3; `--dry-run` exits 0.
+and the bytes that would go, and changes nothing unless `--yes` is given: without it, it exits 3; `--dry-run` changes
+nothing, with `--yes` too, and exits 0 when the plan can go, 2 when a run is refused.
 A run that is running, that landed a commit no pull request holds (`prs.txt` of a disposable clone's work folder does
 not name it and it is not on the leaf's `origin/main`; levels `run` and `clone`, unless `--discard-unpushed`), a
 `clone` of a project with no marker or that holds a run not named, and an id the index does not hold are refused with
-the way out, and nothing is removed while one is, unless `--skip-refused`. The containers are stopped through the
-engine of `--config` (default `factory.yaml`), as `ygg doctor` stops them, before the folder goes; when that file is not
-there, or has no `sandbox:` section, the plan says they are not cleaned; a `--config` given that cannot be read is
-refused. It never follows or removes through a symlink, and nothing makes it run on its own. Exit codes: 0 done, 1 a
-removal failed (a folder a container's user owns names `podman unshare rm -rf`), 2 refused or bad usage, 3 needs
-`--yes`.
+the way out, and nothing is removed while one is, unless `--skip-refused`. At levels `run` and `clone` the containers
+are stopped through the sandbox engine of `--config` (default `factory.yaml`), as `ygg doctor` stops them, before the
+folder goes, since the folder is what ties a container to its run. A config that is not there, does not load or has no
+`sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or
+`--no-containers`, which removes the folders and leaves their containers (the plan says so); `--level forget` needs
+neither. Every id and path it prints with a control character in it is quoted. It never follows or removes through a
+symlink, and nothing makes it run on its own. Exit codes: 0 done, 1 a removal failed, or a run changed between the plan
+and the removal (a lock taken, a run that moved; nothing of its project is removed), and a folder a container's user
+owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--yes`.
 
 `ygg bridge` is the factory's side of the Harbor bridge (`bench/harbor`). The Harbor adapter starts it and sends the brief
 on standard input as one JSON line. It makes a scratch project (and names its folder on standard error), runs the graph on the brief, reports the cost

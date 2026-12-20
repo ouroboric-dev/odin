@@ -53,7 +53,7 @@ const usage = `usage:
   ygg board   [--project <dir>] | --all [--projects <file>]
   ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]   (the run dashboard's workspaces; add writes <dir>/factory.yaml when it has none)
   ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]   (the run dashboard of every workspace, on 127.0.0.1, port 8787 by default)
-  ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml>] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]   (cleans old runs; prints the plan, and changes nothing without --yes: exit 3)
+  ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]   (cleans old runs; prints the plan, and changes nothing without --yes: exit 3)
   ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]   (started by the Harbor adapter)
   ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg doctor  [--project <dir>] [--config <factory.yaml>] [--root <dir>]
