@@ -25,6 +25,7 @@ const CONFIG = "the dashboard removes a run's folder only once the sandbox engin
 const MARKER = "the project /w/p is not a disposable clone: the index has no marker for run r1; --level run removes the run alone";
 const SHARED = "the clone /w/p holds the run r2, which is not in the request: name it too, or use --level run";
 const UMBRELLA = "the clone holds the run's documents for the umbrella's pull request: run scripts/ygg-run-prs.sh --after-merge first, or --discard-unpushed";
+const HALF = "ygg: remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them\nexit 1\n";
 const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; stop it first or use --no-containers";
 const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot tell a live run of /w/p from a stopped one: --level forget removes its lines alone";
 
@@ -111,6 +112,11 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
   assert.strictEqual(C.endNote("r1", "--- clean r1\nexit 0\n"), "");
   assert.strictEqual(C.endNote("r1", "--- clean r1\nexit 1\n"), "The delete of run r1 ended with exit 1: open its delete to read why.");
   assert.ok(/start failed: no ygg/.test(C.endNote("r1", "--- clean r1\nstart failed: no ygg\n")));
+  // The list's line for a delete whose run left the list, but that did not end with exit 0: the error it printed.
+  assert.strictEqual(C.goneNote("r1", "--- clean r1\nremoved run r1 (/w/p)\nexit 0\n"), "");
+  assert.strictEqual(C.goneNote("r1", "--- clean r1\nremoved run r1 (/w/p)\n" + HALF), "Run r1 left the list, but its delete ended with exit 1: " +
+    "remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them");
+  assert.strictEqual(C.goneNote("r1", "--- clean r1\nended: signal: killed\n"), "Run r1 left the list, but its delete ended with ended: signal: killed.");
 
   // The log, and whether the clean ended.
   assert.strictEqual(C.ended("--- clean r1 level run workspace w t\nremoving\n"), false);
@@ -545,6 +551,64 @@ async function pageFlows() {
   page.state.log = async () => reply(200, { log: "--- clean r1\nexit 0\n" });
   await page.later();
   assert.strictEqual(page.note().hidden, true, "exit 0: no note");
+
+  // RC-T07 M3: the run leaves the list before its delete has ended (a clone still being removed): the watch reads the
+  // log until it ends, and a delete that did not end with exit 0 leaves a note in the list, with what it printed.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.confirm().click();
+  await settle();
+  page.dialog().close();
+  page.state.runs = [{ id: "r2", state: "done", graph: "g", updated: "" }];
+  await page.later(); // the log has no end yet
+  assert.strictEqual(page.row("r1"), undefined, "the row is gone");
+  assert.strictEqual(page.note().hidden, true, "no note while the delete runs");
+  page.state.log = async () => reply(200, { log: "--- clean r1 level clone workspace w t\nremoved run r1 (/w/p)\n" + HALF });
+  let logsBefore = page.logs().length;
+  await page.later();
+  assert.ok(page.logs().length > logsBefore, "the log is read after the run left the list");
+  assert.strictEqual(page.note().hidden, false, "a note");
+  assert.ok(/r1 left the list, but its delete ended with exit 1/.test(page.note().textContent), page.note().textContent);
+  assert.ok(/podman unshare rm -rf/.test(page.note().textContent), "the way out it printed: " + page.note().textContent);
+  logsBefore = page.logs().length;
+  await page.later();
+  assert.strictEqual(page.logs().length, logsBefore, "the watch stops once the delete ended");
+  assert.ok(/podman unshare/.test(page.note().textContent), "a list read keeps the note: the run is gone, the files are not");
+  // ... with exit 0, no note.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.confirm().click();
+  await settle();
+  page.dialog().close();
+  page.state.runs = [{ id: "r2", state: "done", graph: "g", updated: "" }];
+  page.state.log = async () => reply(200, { log: "--- clean r1 level run workspace w t\nremoved run r1 (/w/p)\nexit 0\n" });
+  await page.later();
+  assert.strictEqual(page.note().hidden, true, "exit 0: no note");
+  logsBefore = page.logs().length;
+  await page.later();
+  assert.strictEqual(page.logs().length, logsBefore, "nothing more is read");
+  // ... and the dialog, open on it, shows what it printed.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.confirm().click();
+  await settle();
+  page.state.runs = [{ id: "r2", state: "done", graph: "g", updated: "" }];
+  await page.later();
+  assert.ok(/deleted/i.test(page.lead()), page.lead());
+  page.state.log = async () => reply(200, { log: "--- clean r1\n" + HALF });
+  await page.later();
+  assert.ok(/left the list/i.test(page.lead()), "the dialog says it did not end well: " + page.lead());
+  assert.strictEqual(page.log().hidden, false, "the log shows");
+  assert.strictEqual(page.log().textContent, "--- clean r1\n" + HALF);
 
   // M3: the dialog closed and opened again while the POST is on its way: the late answer draws nothing over the new
   // question, and the delete it started is still followed.

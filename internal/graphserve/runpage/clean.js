@@ -22,6 +22,8 @@
 //   YggClean.log(fetch, id)                -> { ok, log, ended } or { ok: false, words }: GET api/clean-log
 //   YggClean.ended(log)                    whether the log's last line says how the clean ended
 //   YggClean.endNote(id, log)              the list's line for a delete that ended, but not with exit 0: "" for exit 0
+//   YggClean.goneNote(id, log)             the list's line for a delete whose run left the list, but that did not end with
+//                                          exit 0 (a clone half removed), with the error it printed: "" for exit 0
 //   YggClean.routes(fetch)                 -> true, false or null: whether the server has the delete's routes. One GET of
 //                                          api/clean-log with no id, which walks nothing: the dashboard answers its JSON
 //                                          404, the graph editor's server a plain one; null when the request failed
@@ -101,6 +103,7 @@ var YggClean = (function () {
       case 'cleaning': return { lead: 'Deleting. The run leaves the list once it is done.', detail: '', tone: '' };
       case 'deleted': return { lead: 'Run ' + id + ' is deleted.', detail: '', tone: 'ok' };
       case 'ended': return { lead: 'The delete ended, and the run is still listed.', detail: 'What it printed:', tone: 'refused' };
+      case 'gone-badly': return { lead: 'Run ' + id + ' left the list, but its delete did not end well.', detail: 'What it printed:', tone: 'refused' };
       case 'absent': return { lead: 'This server cannot delete runs.', detail: 'ygg dashboard can, and so can ygg runs rm in a shell.', tone: 'refused' };
     }
     if (!p) return { lead: 'Choose what to delete.', detail: '', tone: '' };
@@ -151,6 +154,13 @@ var YggClean = (function () {
     return 'The delete of run ' + id + ' ended with ' + line + ': open its delete to read why.';
   }
 
+  function goneNote(id, text) {
+    var line = lastLine(text);
+    if (line === 'exit 0') return '';
+    var said = String(text).split('\n').filter(function (l) { return /^ygg: /.test(l); }).pop();
+    return 'Run ' + id + ' left the list, but its delete ended with ' + line + (said ? ': ' + said.slice('ygg: '.length) : '.');
+  }
+
   // absent is a 404 that is not the dashboard's own: no JSON with an error.
   function absent(status, json) { return status === 404 && !(json && typeof json.error === 'string'); }
 
@@ -175,5 +185,5 @@ var YggClean = (function () {
     return { ok: true, log: json.log, ended: ended(json.log) };
   }
 
-  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, words: words, offer: offer, start: start, log: log, ended: ended, endNote: endNote, routes: routes };
+  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, words: words, offer: offer, start: start, log: log, ended: ended, endNote: endNote, goneNote: goneNote, routes: routes };
 })();
