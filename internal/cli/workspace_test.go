@@ -1,0 +1,86 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func wsMain(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := Main(context.Background(), args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestWorkspaceCommands(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	root := t.TempDir()
+	dir := filepath.Join(root, "made", "es")
+	if code, _, e := wsMain(t, "workspace", "add", "example-studio", dir); code != 0 {
+		t.Fatalf("add: %d %s", code, e)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "factory.yaml")); err != nil {
+		t.Errorf("add did not write factory.yaml: %v", err)
+	}
+	code, out, _ := wsMain(t, "workspace", "list")
+	if code != 0 || out != "example-studio\t"+dir+"\n" {
+		t.Errorf("list: %d %q", code, out)
+	}
+	list := filepath.Join(cfg, "ygg", "workspaces.yaml")
+	before, _ := os.ReadFile(list)
+	for _, args := range [][]string{
+		{"workspace", "add", "example-studio", filepath.Join(root, "x")},
+		{"workspace", "add", "api", filepath.Join(root, "y")},
+		{"workspace", "add", "fine", "relative/dir"},
+		{"workspace", "remove", "nope"},
+		{"workspace", "bogus"},
+		{"workspace"},
+	} {
+		if code, _, _ := wsMain(t, args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "x")); !os.IsNotExist(err) {
+		t.Error("a refusal made a folder")
+	}
+	if after, _ := os.ReadFile(list); string(after) != string(before) {
+		t.Error("a refusal changed the list")
+	}
+	if code, _, e := wsMain(t, "workspace", "remove", "example-studio"); code != 0 {
+		t.Fatalf("remove: %d %s", code, e)
+	}
+	if _, out, _ := wsMain(t, "workspace", "list"); out != "" {
+		t.Errorf("list after remove: %q", out)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Error("remove deleted the folder")
+	}
+}
+
+func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	file := filepath.Join(dir, "factory.yaml")
+	text := []byte("mode: unattended\n")
+	if err := os.WriteFile(file, text, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, e := wsMain(t, "workspace", "add", "example-studio", dir)
+	if code != 0 {
+		t.Fatalf("exit %d %s", code, e)
+	}
+	if !strings.Contains(out, "workspace: example-studio\n") {
+		t.Errorf("output %q lacks the line to add", out)
+	}
+	if got, _ := os.ReadFile(file); !bytes.Equal(got, text) {
+		t.Error("the file changed")
+	}
+	if _, out, _ := wsMain(t, "workspace", "list"); !strings.HasPrefix(out, "example-studio\t") {
+		t.Errorf("entry not added: %q", out)
+	}
+}
