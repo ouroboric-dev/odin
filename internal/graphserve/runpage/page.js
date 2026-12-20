@@ -1,5 +1,6 @@
-// The new run view: the bar, the run list, and the picking of a run. It reads api/runs, writes nothing but text and the
-// choice of a mode, and draws what YggRuns (runs.js) says; the panel of the run picked is detail.js's.
+// The new run view: the bar, the run list, the picking of a run, and the delete of a run. It reads api/runs, writes nothing
+// but text and the choice of a mode, and draws what YggRuns (runs.js) says; the panel of the run picked is detail.js's,
+// and the delete's rules and requests are YggClean's (clean.js).
 //
 //   #menu-button, #menu         the menu: Runs, and Packs, which is for later
 //   #counts                     the bar's counts: "2 need you · 1 failed"
@@ -7,6 +8,8 @@
 //   #run-groups                 the five groups of runs; each head folds its group, Done starts folded
 //   #runs-note                  why the list is not there, when it is not
 //   #detail                     the panel of the run picked: detail.js draws it (the top, the decide box, the table)
+//   button.del                  the delete of the picked row (trash); #clean-dialog, made at the first press, asks for
+//                               the level, reads the plan of that level then, and confirms
 (function () {
   'use strict';
   var NO_STORE = { cache: 'no-store' };
@@ -27,6 +30,13 @@
   var looked = null; // ms: when the page last left view; a run done after it is "finished since you last looked"
   var lit = true;    // the dot's half of a flash
   var flasher = 0;   // the timer of the flash, 0 when the dot is steady
+  var CLEAN_PACE = 2000; // the list and the log, while a delete this page started runs
+  var cleanable = true;  // false once api/clean-plan is not a route of the server (the graph editor's): no delete then
+  var cleaning = {};     // run id -> its level: a delete this page started, until the run leaves the list or the delete ends
+  var cleanLogs = {};    // run id -> the log of its last delete, which ended with the run still listed
+  var cleanTimer = 0;
+  var del = null;        // the parts of the delete's dialog, made at the first press of a delete
+  var target = { id: '', level: '', asked: 0, plan: null, seen: false, phase: '' }; // what the dialog is for, and where it is
 
   function byId(id) { return document.getElementById(id); }
   function make(tag, cls, text) {
@@ -73,6 +83,7 @@
     button.append(mark, text);
     button.addEventListener('click', function () { pick(entry.id); });
     item.append(button);
+    if (cleanable && entry.id === picked) item.append(deleteButton(entry.id));
     return item;
   }
 
@@ -149,7 +160,8 @@
   function show(doc, turning) {
     var area = byId('run-groups');
     var focused = area.contains(document.activeElement) ? document.activeElement : null;
-    var again = focused ? (focused.dataset.run ? '[data-run="' + CSS.escape(focused.dataset.run) + '"]' : '[data-group="' + focused.dataset.group + '"]') : '';
+    var again = !focused ? '' : focused.dataset.del ? '[data-del="' + CSS.escape(focused.dataset.del) + '"]'
+      : focused.dataset.run ? '[data-run="' + CSS.escape(focused.dataset.run) + '"]' : '[data-group="' + focused.dataset.group + '"]';
     var groups = YggRuns.group(doc.runs), now = Date.now();
     area.replaceChildren();
     groups.forEach(function (g) { area.append(groupBlock(g, now, turning || [])); });
@@ -175,7 +187,8 @@
 
   function pick(id) {
     picked = id;
-    if (location.hash !== '#run=' + id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
+    if (id === '') history.replaceState(null, '', location.pathname + location.search);
+    else if (location.hash !== '#run=' + id) history.replaceState(null, '', '#run=' + encodeURIComponent(id));
     if (last) show(last);
     openPanel(id);
   }
@@ -186,17 +199,17 @@
       res = await fetch('api/runs', NO_STORE);
     } catch (e) {
       note('The runs could not be listed. ' + e.message);
-      return;
+      return false;
     }
     if (res.status === 404) {
       note('This server has no project, so it has no runs.');
-      return;
+      return false;
     }
     var doc;
     try { doc = await res.json(); } catch (e) { doc = null; }
     if (res.status !== 200 || !doc || !Array.isArray(doc.runs)) {
       note('The runs could not be listed. ' + (doc && doc.error ? doc.error : 'The server answered ' + res.status + '.'));
-      return;
+      return false;
     }
     note('');
     last = doc;
@@ -206,6 +219,7 @@
     show(doc, YggMotion.on() ? moved.ids : []);
     syncTab();
     syncPanel();
+    return true;
   }
 
   async function listTick() {
@@ -234,6 +248,211 @@
   function backstop() {
     if (picked === '') return;
     YggDetail.refresh().catch(function () { /* the panel says why */ });
+  }
+
+  // ---- The delete of a run (run-cleaning spec §3.5). The picked row has a delete; it opens a dialog, made once so that a
+  // list drawn again does not close it, that asks for the level and only then reads the plan of that level (the plan
+  // walks folders and may run git, so it is never read for a row that was not pressed). A refusal shows in words, with
+  // no confirm; a plan that is ok shows the size and a confirm. Work no pull request holds is let go only by the
+  // person's own tick, and the confirm waits until the plan was read again with it.
+  function icon(name) { return byId(name).content.firstElementChild.cloneNode(true); }
+
+  function deleteButton(id) {
+    var b = make('button', 'tool del');
+    b.type = 'button';
+    b.dataset.del = id;
+    b.title = 'Delete run ' + id;
+    b.setAttribute('aria-label', 'Delete run ' + id);
+    b.append(icon('trash'));
+    b.addEventListener('click', function () { openDelete(id); });
+    return b;
+  }
+
+  function command(cls, name, words, onclick) {
+    var b = make('button', 'cmd' + (cls ? ' ' + cls : ''));
+    b.type = 'button';
+    b.append(icon(name), make('span', '', words));
+    b.addEventListener('click', onclick);
+    return b;
+  }
+
+  function makeDelete() {
+    var d = { dialog: make('dialog', 'modal clean'), title: make('h2', 'modal-title'), radios: [], rows: [] };
+    d.dialog.id = 'clean-dialog';
+    d.dialog.setAttribute('aria-labelledby', 'clean-title');
+    d.title.id = 'clean-title';
+    var levels = make('fieldset', 'levels');
+    levels.append(make('legend', 'label', 'What to delete'));
+    YggClean.levels.forEach(function (level) {
+      var row = make('label', 'choice'), input = make('input'), text = make('span');
+      input.type = 'radio';
+      input.name = 'clean-level';
+      input.value = level.key;
+      input.addEventListener('change', function () { if (input.checked) chooseLevel(level.key); });
+      text.append(make('span', 'choice-name', level.name), make('span', 'choice-words', level.words));
+      row.append(input, text);
+      levels.append(row);
+      d.radios.push(input);
+      d.rows.push(row);
+    });
+    d.lead = make('p', 'plan-lead');
+    d.lead.id = 'clean-plan';
+    d.lead.setAttribute('role', 'status');
+    d.detail = make('p', 'plan-detail');
+    d.detail.id = 'clean-detail';
+    d.boxWrap = make('label', 'discard');
+    d.boxWrap.id = 'clean-discard-wrap';
+    d.box = make('input');
+    d.box.type = 'checkbox';
+    d.box.id = 'clean-discard';
+    d.box.addEventListener('change', readPlan);
+    d.boxWrap.append(d.box, make('span', '', 'Discard work no pull request holds'));
+    d.log = make('pre', 'file clean-log');
+    d.log.id = 'clean-log';
+    d.cancel = command('', 'close', 'Cancel', function () { d.dialog.close(); });
+    d.cancel.id = 'clean-cancel';
+    d.cancelWords = d.cancel.querySelector('span');
+    d.confirm = command('invert', 'trash', 'Delete', confirmDelete);
+    d.confirm.id = 'clean-confirm';
+    var row = make('div', 'modal-actions');
+    row.append(d.cancel, d.confirm);
+    d.dialog.append(d.title, levels, d.lead, d.detail, d.boxWrap, d.log, row);
+    // Closed (Cancel, Escape): an answer still on its way counts for nothing, and the focus goes back to the row.
+    d.dialog.addEventListener('close', function () {
+      var id = target.id;
+      target.asked++;
+      var area = byId('run-groups');
+      var back = area.querySelector('[data-del="' + CSS.escape(id) + '"]') || area.querySelector('[data-run="' + CSS.escape(id) + '"]') ||
+        area.querySelector('button.run') || area.querySelector('button.head'); // the run is gone: the list itself
+      if (back) back.focus();
+    });
+    document.body.append(d.dialog);
+    return d;
+  }
+
+  function drawDelete() {
+    if (!del) return;
+    var f = document.activeElement; // taken first: a browser moves the focus to the body as soon as its control hides
+    var phase = target.phase, busy = phase !== '' && phase !== 'reading';
+    var said = YggClean.words(phase, target.plan, target.id);
+    del.title.textContent = 'Delete run ' + target.id;
+    del.lead.textContent = said.lead;
+    del.lead.className = 'plan-lead' + (said.tone ? ' ' + said.tone : '');
+    var log = phase === 'ended' || phase === '' ? cleanLogs[target.id] || '' : '';
+    var detail = said.detail === '' && log !== '' ? 'The last delete of this run ended so:' : said.detail;
+    del.detail.textContent = detail;
+    del.detail.hidden = detail === '';
+    // Once it is confirmed, the level is no longer a choice: only the level chosen stays on view, so it reads plainly.
+    del.radios.forEach(function (r, i) { r.disabled = busy; del.rows[i].hidden = busy && !r.checked; });
+    var o = YggClean.offer(target.plan, del.box.checked, target.seen);
+    del.box.disabled = busy;
+    del.boxWrap.hidden = busy || !o.box;
+    del.confirm.hidden = busy || o.confirm === 'hidden';
+    del.confirm.disabled = o.confirm !== 'ready';
+    del.log.textContent = log;
+    del.log.hidden = log === '';
+    del.cancelWords.textContent = busy ? 'Close' : 'Cancel';
+    // A control that has the focus and stops applying (the confirm once pressed, a level while it deletes) gives it to
+    // Cancel, which is Close then: the focus never falls out of the dialog.
+    if (del.dialog.open && f && del.dialog.contains(f) && (f.hidden || f.disabled)) del.cancel.focus();
+  }
+
+  function openDelete(id) {
+    if (!del) del = makeDelete();
+    target = { id: id, level: '', asked: target.asked + 1, plan: null, seen: false, phase: cleaning[id] ? 'cleaning' : '' };
+    del.radios.forEach(function (r) { r.checked = r.value === cleaning[id]; }); // none, unless it is being deleted
+    del.box.checked = false; // never ticked for the person
+    drawDelete();
+    del.dialog.showModal();
+    (target.phase === '' ? del.radios[0] : del.cancel).focus();
+  }
+
+  function chooseLevel(level) {
+    target.level = level;
+    target.seen = false;
+    del.box.checked = false; // a tick is for the plan of one level
+    readPlan();
+  }
+
+  async function readPlan() {
+    if (target.level === '' || (target.phase !== '' && target.phase !== 'reading')) return;
+    var n = ++target.asked, id = target.id;
+    target.plan = null;
+    target.phase = 'reading';
+    drawDelete();
+    var p = await YggClean.plan(fetch, id, target.level, del.box.checked);
+    if (n !== target.asked || id !== target.id) return; // a later choice, or the dialog closed: this answer is old
+    if (p.kind === 'absent') {
+      cleanable = false;
+      target.phase = 'absent';
+      drawDelete();
+      if (last) show(last);
+      return;
+    }
+    target.phase = '';
+    if (p.unpushed) target.seen = true;
+    target.plan = p;
+    drawDelete();
+  }
+
+  async function confirmDelete() {
+    var p = target.plan, id = target.id;
+    if (target.phase !== '' || YggClean.offer(p, del.box.checked, target.seen).confirm !== 'ready') return;
+    target.asked++;
+    target.phase = 'sending';
+    drawDelete();
+    var res = await YggClean.start(fetch, id, p.level, p.discard && del.box.checked);
+    if (res.started) {
+      cleaning[id] = p.level;
+      delete cleanLogs[id];
+    }
+    if (id !== target.id) return;
+    if (res.started) {
+      target.phase = 'cleaning';
+    } else {
+      target.phase = '';
+      target.plan = res.plan;
+      if (res.plan.unpushed) target.seen = true;
+    }
+    drawDelete();
+    if (res.started) watchCleans();
+  }
+
+  function watchCleans() {
+    if (!cleanTimer && Object.keys(cleaning).length > 0) cleanTimer = setTimeout(cleanTick, CLEAN_PACE);
+  }
+
+  function listed(id) { return last !== null && last.runs.some(function (entry) { return entry.id === id; }); }
+
+  // finish ends the watch of a delete: the run left the list ("deleted"), or the delete ended with the run still in it
+  // ("ended", its log kept for the dialog).
+  function finish(id, how) {
+    delete cleaning[id];
+    if (how === 'deleted' && picked === id) { pick(''); }
+    if (del && target.id === id && del.dialog.open) {
+      target.phase = how;
+      drawDelete();
+    }
+  }
+
+  // cleanTick reads the list, then the log of each delete whose run is still listed. The row goes when the list no
+  // longer holds the run; a log that says how the delete ended, with the run still listed, is shown as text.
+  async function cleanTick() {
+    cleanTimer = 0;
+    var ids = Object.keys(cleaning);
+    var read = false;
+    try { read = await list(); } catch (e) { read = false; }
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      if (read && !listed(id)) { finish(id, 'deleted'); continue; }
+      var l = await YggClean.log(fetch, id);
+      if (!l.ok || !l.ended) continue;
+      try { read = await list(); } catch (e) { read = false; } // it may have left the list as the delete ended
+      if (read && !listed(id)) { finish(id, 'deleted'); continue; }
+      cleanLogs[id] = l.log;
+      finish(id, 'ended');
+    }
+    watchCleans();
   }
 
   // The Motion switch shows what holds: off and locked when the system asks for reduced motion, which wins.

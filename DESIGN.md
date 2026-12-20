@@ -556,7 +556,7 @@ over, not orange. Text on orange is Midnight, never white.
 **The Named Ground Rule.** Each rule in the page's stylesheet that sets a colour also names the ground under it with
 `--on: var(--token)`. A fill that paints a shape and not letters also says `--as: shape`. A style test is to compute the WCAG ratio of each pair from `tokens.css` in both modes. It requires 4.5:1 for text and 3:1 for a shape that carries meaning. A pair that does not pass does not ship. The
 page's stylesheet does not yet write `--on` or `--as`, and no style test holds the pairs (the old page's went with it): a drift (not canonized here, not
-repaired).
+repaired). The delete's part of it (between `delete:start` and `delete:end`) does, and a style test holds its pairs in both modes.
 
 **The Full Strength Rule.** No `opacity` other than 0 or 1, no `filter`, no `backdrop-filter`, no `mix-blend-mode`,
 on the element or on a parent of it. To make something quieter, use the quieter token, `muted`. Never dim a token.
@@ -791,8 +791,10 @@ Quiet and outlined. A button looks like a control because of its edge, not becau
   turn over, with `bg` on a `text` fill.
 - **Focus:** a 2 px solid `text` outline, 2 px out. Inside the side panels it is 2 px in, except on the panel's text
   buttons.
-- The page has no disabled state. A control that does not apply is hidden. (As built, the page has two: the Motion
-  switch while the system asks for reduced motion, which says why, and the menu's placeholder "Packs".)
+- The page has no disabled state. A control that does not apply is hidden. (As built, the page has three: the Motion
+  switch while the system asks for reduced motion, which says why, the menu's placeholder "Packs", and the delete's
+  confirm while the plan of a tick to discard unpushed work is not read yet (The delete), drawn `muted` on `bg` with a
+  `border` edge.)
 - On the page Approve, Reject, Cancel and the other commands are this button (32 px, `0 8px`, an icon beside the
   label); Approve is filled with `accent` and Reject turned over (The decide box).
 
@@ -852,6 +854,30 @@ Failed, `ok` for Done and `muted` otherwise. The time counts every second, in pl
 `updated` is new. Hover paints the row `bg`; the current run (`aria-current`) is `bg` with a 3 px `text` edge. A press
 picks the run and puts `#run=<id>` in the address. The focus stays on the row or head that had it when the list is
 drawn again.
+
+### The delete
+
+The picked row of the list, and only it, ends with a tool button "Delete run `<id>`" (`trash`). It opens a modal dialog
+(Dialogs) titled "Delete run `<id>`" that asks "What to delete" with three radio rows, none chosen for the person:
+**Forget it** ("Remove from the list only; files stay."), **The run** ("Delete the run's folder and stop its
+containers.") and **The whole clone** ("Delete the whole clone made for this run."), each a 1 px `muted` edge that
+turns `text` when chosen. Only a chosen level reads `GET api/clean-plan?id=<id>&level=<level>`; the list never reads a
+plan, since the plan walks folders and may run git. Under the levels a status line says the plan: an ok plan in UI with
+the size as `ygg runs rm` prints it ("Deletes the run's folder, 1.5 KiB, and stops its containers."), then the
+buttons Cancel and **Delete** (`trash`, turned over); a refusal in `crit`, in the page's words (the run is running,
+work no pull request holds, the config of the run, a clone not marked disposable, another run needs the clone), with
+the server's reason under it in Caption `muted`, and no Delete. A refusal for unpushed work also shows the checkbox
+"Discard work no pull request holds", never ticked for the person; a tick reads the plan again with
+`discard_unpushed=true`, and Delete shows disabled until that plan came back ok with the box still ticked. Delete sends
+`POST api/clean` as `application/json` with exactly `{id, level, discard_unpushed}`, `discard_unpushed` true only then.
+After its 202 the dialog says "Deleting", keeps only the chosen level on view, and Cancel becomes Close, which takes
+the focus; the page reads the list and `GET api/clean-log?id=<id>` every 2 s: the row goes when the list no longer
+holds the run, and a delete that ended (`exit N`, `ended: ...`, `start failed: ...`) with the run still listed shows
+the log as text in a Mono block on `surface`, kept under the levels when the dialog is opened again. Closed, the
+dialog gives the focus back to the row, or to the list when the run is gone. A plan route that answers a 404 that is
+not the dashboard's JSON (the graph editor's server has none) hides the delete for the rest of the page's life. Every
+word of a reason or a log is written as text, never as markup. The delete's rules name their ground (`--on`) and pass
+in both modes.
 
 ### The run's top
 
@@ -1022,6 +1048,7 @@ that carries a meaning alone reaches 3:1 against its ground.
 | fold-all (map and table) | `chevrons-up-down` (expand), `chevrons-down-up` (collapse) |
 | full map: back, open the full map, go to the gate | `arrow-left`, `maximize-2`, `clock` |
 | decide box and dialogs | `check` (Approve), `x` (Reject, Cancel, Close), `file-text` |
+| delete of the picked row, its confirm | `trash` (the brand's `trash.svg`) |
 | state in the box detail | `circle`, `play`, `check`, `clock`, `pause`, `triangle-alert`, `x`, `minus` |
 
 An icon-only control has an accessible name (`aria-label`) and a tooltip with the same words, and an icon beside a

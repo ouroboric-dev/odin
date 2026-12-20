@@ -84,6 +84,22 @@ func TestRunPageWritesOnlyThroughSend(t *testing.T) {
 	if n := strings.Count(src, "method:"); n != 1 {
 		t.Errorf("run.js makes %d requests with a method, want 1 (send)", n)
 	}
+	// The delete writes in one place of its own: clean.js's start, which POSTs JSON to api/clean. Its other requests
+	// are plain GETs of the plan and the log.
+	src = runPageFile(t, "clean.js")
+	for _, want := range []string{"'api/clean'", "method: 'POST'", "'Content-Type': 'application/json'", "'api/clean-plan?id='", "'api/clean-log?id='"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("clean.js lacks %q", want)
+		}
+	}
+	if n := strings.Count(src, "method:"); n != 1 {
+		t.Errorf("clean.js makes %d requests with a method, want 1 (start)", n)
+	}
+	for _, b := range []string{"PUT", "DELETE", "PATCH", "sendBeacon", "XMLHttpRequest", "WebSocket", "FormData"} {
+		if strings.Contains(src, b) {
+			t.Errorf("clean.js holds %q", b)
+		}
+	}
 }
 
 // The design file says what the page does now: the cost of a row is its usage, and the decide box sends its answer.
