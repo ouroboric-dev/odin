@@ -67,6 +67,9 @@ const SHARED = "the clone /w/p holds the run r2, which is not in the request: na
   p = await C.plan(fake(404, { error: "no run r1 in the workspace" }), "r1", "run", false);
   assert.strictEqual(p.kind, "error");
   assert.ok(/no run r1/.test(p.reason));
+  // An answer for another level than the one asked is no plan of it.
+  p = await C.plan(fake(200, { decision: "ok", reason: "", bytes: 1, level: "clone" }), "r1", "run", false);
+  assert.strictEqual(p.kind, "error");
   p = await C.plan(async () => { throw new Error("offline"); }, "r1", "run", false);
   assert.strictEqual(p.kind, "error");
   assert.ok(/offline/.test(p.reason));
@@ -88,6 +91,19 @@ const SHARED = "the clone /w/p holds the run r2, which is not in the request: na
   s = await C.start(fake(500), "r1", "run", false);
   assert.strictEqual(s.started, false);
   assert.strictEqual(s.plan.kind, "error");
+
+  // The probe of the routes: GET api/clean-log with no id walks nothing. The dashboard answers its JSON 404; a server
+  // with no delete answers a plain 404; a request that failed tells nothing (null), so the page asks again.
+  calls.length = 0;
+  assert.strictEqual(await C.routes(fake(404, { error: "name one run, with id" })), true);
+  assert.strictEqual(calls[0][0], "api/clean-log");
+  assert.ok(!calls[0][1] || !calls[0][1].method, "the probe is a plain GET");
+  assert.strictEqual(await C.routes(fake(404)), false);
+  assert.strictEqual(await C.routes(async () => { throw new Error("offline"); }), null);
+  // The line of the list for a delete that ended badly while its dialog was closed; none for exit 0.
+  assert.strictEqual(C.endNote("r1", "--- clean r1\nexit 0\n"), "");
+  assert.strictEqual(C.endNote("r1", "--- clean r1\nexit 1\n"), "The delete of run r1 ended with exit 1: open its delete to read why.");
+  assert.ok(/start failed: no ygg/.test(C.endNote("r1", "--- clean r1\nstart failed: no ygg\n")));
 
   // The log, and whether the clean ended.
   assert.strictEqual(C.ended("--- clean r1 level run workspace w t\nremoving\n"), false);
@@ -121,7 +137,7 @@ const SHARED = "the clone /w/p holds the run r2, which is not in the request: na
 
 // ---- The page: page.js with runs.js and clean.js, the DOM and fetch stubbed.
 
-function boot() {
+function boot(over) {
   const made = [];
   class El {
     constructor(tag) {
@@ -174,6 +190,8 @@ function boot() {
     plan: async () => reply(200, { decision: "ok", reason: "", bytes: 1536, level: "run" }),
     clean: async () => reply(202, { run: "r1", level: "run", started: true }),
     log: async () => reply(200, { log: "--- clean r1 level run workspace w t\nremoving\n" }),
+    probe: async () => reply(404, { error: "name one run, with id" }),
+    ...(over || {}),
   };
   const fetch = async (url, init) => {
     calls.push({ url, init });
@@ -181,6 +199,7 @@ function boot() {
     if (url.startsWith("api/clean-plan?")) return state.plan(url);
     if (url === "api/clean") return state.clean(init);
     if (url.startsWith("api/clean-log?")) return state.log(url);
+    if (url === "api/clean-log") return state.probe(url);
     return reply(404);
   };
   const body = new El("body");
@@ -206,6 +225,9 @@ function boot() {
     plans: () => calls.filter((c) => c.url.startsWith("api/clean-plan?")),
     posts: () => calls.filter((c) => c.url === "api/clean"),
     logs: () => calls.filter((c) => c.url.startsWith("api/clean-log?")),
+    probes: () => calls.filter((c) => c.url === "api/clean-log"),
+    note: () => byId("runs-note"),
+    readAgain: () => byId("clean-again"),
     rows: () => byId("run-groups").querySelectorAll("button.run"),
     dels: () => byId("run-groups").querySelectorAll("button.del"),
     row: (id) => page.rows().find((b) => b.dataset.run === id),
@@ -442,6 +464,182 @@ async function pageFlows() {
   page.dialog().close();
   await page.later();
   assert.strictEqual(page.dels().length, 1, "the delete stays");
+
+  // I1: one probe per load says whether the server has the delete's routes; the trash shows only once it said so.
+  page = boot({ probe: async () => reply(404) });
+  await settle();
+  await page.pick("r1");
+  assert.strictEqual(page.dels().length, 0, "a plain 404 on the probe: no delete, before any press");
+  await page.later();
+  await page.pick("r2");
+  assert.strictEqual(page.dels().length, 0);
+  assert.strictEqual(page.probes().length, 1, "the probe is asked once");
+  assert.strictEqual(page.plans().length, 0, "and no plan is read");
+  let probeAnswer = new Promise(() => {});
+  page = boot({ probe: () => probeAnswer });
+  await settle();
+  await page.pick("r1");
+  assert.strictEqual(page.dels().length, 0, "no delete until the probe answered");
+  page.state.probe = async () => { throw new Error("offline"); };
+  page = boot({ probe: async () => { throw new Error("offline"); } });
+  await settle();
+  await page.pick("r1");
+  assert.strictEqual(page.dels().length, 0, "a probe that failed shows no delete");
+  page.state.probe = async () => reply(404, { error: "name one run, with id" });
+  await page.later();
+  assert.strictEqual(page.probes().length, 2, "a probe that failed is asked again with the next list");
+  assert.strictEqual(page.dels().length, 1, "and the delete shows once it answered");
+  await page.later();
+  assert.strictEqual(page.probes().length, 2, "never again once it answered");
+
+  // M2: a delete that ends badly while its dialog is closed puts one line in the list's note, cleared when its delete
+  // is opened.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.confirm().click();
+  await settle();
+  page.dialog().close();
+  page.state.log = async () => reply(200, { log: "--- clean r1 level run workspace w t\nexit 3\n" });
+  await page.later();
+  assert.strictEqual(page.note().hidden, false, "the note shows");
+  assert.strictEqual(page.note().textContent, "The delete of run r1 ended with exit 3: open its delete to read why.");
+  await page.later();
+  assert.strictEqual(page.note().textContent, "The delete of run r1 ended with exit 3: open its delete to read why.", "a list read keeps it");
+  page.dels()[0].click();
+  await settle();
+  assert.strictEqual(page.note().hidden, true, "opening its delete clears it");
+  assert.strictEqual(page.log().textContent, "--- clean r1 level run workspace w t\nexit 3\n");
+  // ... and the run leaving the list clears it too; an exit 0 with the run still listed puts none.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.confirm().click();
+  await settle();
+  page.dialog().close();
+  page.state.log = async () => reply(200, { log: "--- clean r1\nexit 1\n" });
+  await page.later();
+  assert.ok(/exit 1/.test(page.note().textContent));
+  page.state.runs = [{ id: "r2", state: "done", graph: "g", updated: "" }];
+  await page.later();
+  assert.strictEqual(page.note().hidden, true, "the run is gone: the note goes");
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.confirm().click();
+  await settle();
+  page.dialog().close();
+  page.state.log = async () => reply(200, { log: "--- clean r1\nexit 0\n" });
+  await page.later();
+  assert.strictEqual(page.note().hidden, true, "exit 0: no note");
+
+  // M3: the dialog closed and opened again while the POST is on its way: the late answer draws nothing over the new
+  // question, and the delete it started is still followed.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  let posted;
+  page.state.clean = () => new Promise((resolve) => { posted = resolve; });
+  page.confirm().click();
+  await settle();
+  page.dialog().close();
+  page.dels()[0].click();
+  await settle();
+  assert.ok(/choose/i.test(page.lead()), page.lead());
+  posted(reply(202, {}));
+  await settle();
+  assert.ok(/choose/i.test(page.lead()), "the late 202 draws nothing: " + page.lead());
+  page.state.runs = [{ id: "r2", state: "done", graph: "g", updated: "" }];
+  await page.later();
+  assert.strictEqual(page.row("r1"), undefined, "the delete it started is followed");
+  // ... and a late refusal does not take the place of the new plan.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.state.clean = () => new Promise((resolve) => { posted = resolve; });
+  page.confirm().click();
+  await settle();
+  page.dialog().close();
+  page.dels()[0].click();
+  await settle();
+  page.state.plan = async () => reply(200, { decision: "ok", reason: "", bytes: 0, level: "forget" });
+  page.choose("forget");
+  await settle();
+  posted(reply(409, { error: RUNNING }));
+  await settle();
+  assert.ok(/forgets/i.test(page.lead()), "the late 409 draws nothing: " + page.lead());
+  assert.strictEqual(page.confirm().disabled, false);
+
+  // M4: a second press while the first is on its way sends nothing.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  page.state.clean = () => new Promise(() => {});
+  page.confirm().click();
+  page.confirm().click();
+  await settle();
+  page.confirm().click();
+  await settle();
+  assert.strictEqual(page.posts().length, 1, "one POST for two presses");
+  // M4: a new level forgets the unpushed refusal of the old one: no box, no confirm while its plan is read.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.state.plan = async () => reply(200, { decision: "refused", reason: UNPUSHED, bytes: 0, level: "run" });
+  page.choose("run");
+  await settle();
+  assert.strictEqual(byId(page, "clean-discard-wrap").hidden, false);
+  page.state.plan = () => new Promise(() => {});
+  page.choose("forget");
+  await settle();
+  assert.strictEqual(byId(page, "clean-discard-wrap").hidden, true, "the box was for the other level");
+  assert.strictEqual(page.confirm().hidden, true, "no confirm while the plan of the new level is read");
+
+  // M6: a POST that failed (not a refusal) offers to read the plan again, at the same level, and the delete can be
+  // confirmed then.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.choose("run");
+  await settle();
+  assert.strictEqual(page.readAgain().hidden, true, "no Read again with a plan");
+  page.state.clean = async () => reply(500, { error: "disk full" });
+  page.confirm().click();
+  await settle();
+  assert.ok(/not started/i.test(page.lead()), page.lead());
+  assert.ok(/disk full/.test(page.detail()), page.detail());
+  assert.strictEqual(page.confirm().hidden, true);
+  assert.strictEqual(page.readAgain().hidden, false, "Read again is offered");
+  const plansBefore = page.plans().length;
+  page.state.clean = async () => reply(202, {});
+  page.readAgain().click();
+  await settle();
+  assert.strictEqual(page.plans().length, plansBefore + 1, "the plan is read again");
+  assert.ok(page.plans().at(-1).url.endsWith("level=run"), page.plans().at(-1).url);
+  assert.strictEqual(page.readAgain().hidden, true);
+  page.confirm().click();
+  await settle();
+  assert.strictEqual(page.posts().length, 2, "the second try is sent");
+  // A plan that could not be read offers it too.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  page.state.plan = async () => reply(500, { error: "boom" });
+  page.choose("clone");
+  await settle();
+  assert.strictEqual(page.readAgain().hidden, false);
 }
 
 function byId(page, id) { return page.byId(id); }

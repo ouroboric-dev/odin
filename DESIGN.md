@@ -793,8 +793,9 @@ Quiet and outlined. A button looks like a control because of its edge, not becau
   buttons.
 - The page has no disabled state. A control that does not apply is hidden. (As built, the page has three: the Motion
   switch while the system asks for reduced motion, which says why, the menu's placeholder "Packs", and the delete's
-  confirm while the plan of a tick to discard unpushed work is not read yet (The delete), drawn `muted` on `bg` with a
-  `border` edge.)
+  Delete whenever a plan of the level was refused for unpushed work and no plan read with the box ticked, and still
+  ticked, has come back ok: after that refusal before any tick, while the plan of a tick is read, and after an untick
+  (The delete). It is drawn `muted` on `bg` with a `border` edge.)
 - On the page Approve, Reject, Cancel and the other commands are this button (32 px, `0 8px`, an icon beside the
   label); Approve is filled with `accent` and Reject turned over (The decide box).
 
@@ -857,14 +858,19 @@ drawn again.
 
 ### The delete
 
-The picked row of the list, and only it, ends with a tool button "Delete run `<id>`" (`trash`). It opens a modal dialog
+The picked row of the list, and only it, ends with a tool button "Delete run `<id>`" (`trash`), once the page knows its
+server has the delete: at load it asks `GET api/clean-log` with no id, which walks nothing; the dashboard answers its own
+404 with a JSON error, the graph editor's server a plain 404, and the trash shows only after the first answer (a request
+that failed is asked again with the next list). It opens a modal dialog
 (Dialogs) titled "Delete run `<id>`" that asks "What to delete" with three radio rows, none chosen for the person:
 **Forget it** ("Remove from the list only; files stay."), **The run** ("Delete the run's folder and stop its
 containers.") and **The whole clone** ("Delete the whole clone made for this run."), each a 1 px `muted` edge that
 turns `text` when chosen. Only a chosen level reads `GET api/clean-plan?id=<id>&level=<level>`; the list never reads a
 plan, since the plan walks folders and may run git. Under the levels a status line says the plan: an ok plan in UI with
 the size as `ygg runs rm` prints it ("Deletes the run's folder, 1.5 KiB, and stops its containers."), then the
-buttons Cancel and **Delete** (`trash`, turned over); a refusal in `crit`, in the page's words (the run is running,
+buttons Cancel and **Delete** (`trash`, turned over); a plan that could not be read, or a Delete the server did not
+start (not a refusal), says so with a **Read again** button (no icon) that reads the plan of the same level again; a
+refusal in `crit`, in the page's words (the run is running,
 work no pull request holds, the config of the run, a clone not marked disposable, another run needs the clone), with
 the server's reason under it in Caption `muted`, and no Delete. A refusal for unpushed work also shows the checkbox
 "Discard work no pull request holds", never ticked for the person; a tick reads the plan again with
@@ -873,7 +879,10 @@ the server's reason under it in Caption `muted`, and no Delete. A refusal for un
 After its 202 the dialog says "Deleting", keeps only the chosen level on view, and Cancel becomes Close, which takes
 the focus; the page reads the list and `GET api/clean-log?id=<id>` every 2 s: the row goes when the list no longer
 holds the run, and a delete that ended (`exit N`, `ended: ...`, `start failed: ...`) with the run still listed shows
-the log as text in a Mono block on `surface`, kept under the levels when the dialog is opened again. Closed, the
+the log as text in a Mono block on `surface`, kept under the levels when the dialog is opened again. A delete that ends that way while its dialog is closed, and not
+with `exit 0`, puts one line in the list's note ("The delete of run `<id>` ended with exit N: open its delete to read
+why."), until its delete is opened or the run leaves the list. A late answer to a Delete whose dialog was closed or asked
+again draws nothing, and the page still follows the delete it started. Closed, the
 dialog gives the focus back to the row, or to the list when the run is gone. A plan route that answers a 404 that is
 not the dashboard's JSON (the graph editor's server has none) hides the delete for the rest of the page's life. Every
 word of a reason or a log is written as text, never as markup. The delete's rules name their ground (`--on`) and pass

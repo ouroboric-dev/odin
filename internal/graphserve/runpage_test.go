@@ -1,8 +1,10 @@
 package graphserve
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -195,5 +197,28 @@ func TestRunPageHasTheTrashIcon(t *testing.T) {
 	}
 	if !strings.Contains(m[1], `aria-hidden="true"`) {
 		t.Error("the trash icon is not aria-hidden: the button carries the name")
+	}
+}
+
+// The page asks once whether its server has the delete's routes, with GET api/clean-log and no id, which walks nothing:
+// the graph editor's server, which has none, answers a plain 404 there and for api/clean-plan; the dashboard answers
+// its own 404 with a JSON error, before any lookup. clean.js's routes reads the one from the other.
+func TestRunPageDeleteRoutesProbe(t *testing.T) {
+	s := runPageServer(t)
+	for _, route := range []string{"api/clean-log", "api/clean-log?id=" + runID(1), "api/clean-plan?id=" + runID(1) + "&level=run"} {
+		w := ask(s, http.MethodGet, "/g/"+s.key+"/"+route, nil)
+		var body struct{ Error string }
+		if w.Code != http.StatusNotFound || json.Unmarshal(w.Body.Bytes(), &body) == nil {
+			t.Errorf("the editor's %s = %d %q, want a plain 404", route, w.Code, w.Body)
+		}
+	}
+	x := newDashboard(t)
+	w := dask(x.d, http.MethodGet, x.runs("example-studio")+"api/clean-log", nil)
+	var body struct{ Error string }
+	if w.Code != http.StatusNotFound || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error == "" {
+		t.Errorf("the dashboard's api/clean-log with no id = %d %q, want its JSON 404", w.Code, w.Body)
+	}
+	if !strings.Contains(runPageFile(t, "clean.js"), "'api/clean-log'") {
+		t.Error("clean.js does not probe api/clean-log")
 	}
 }

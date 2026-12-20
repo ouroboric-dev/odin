@@ -19,6 +19,10 @@
 //                                          is the refusal or the error when it did not start
 //   YggClean.log(fetch, id)                -> { ok, log, ended } or { ok: false, words }: GET api/clean-log
 //   YggClean.ended(log)                    whether the log's last line says how the clean ended
+//   YggClean.endNote(id, log)              the list's line for a delete that ended, but not with exit 0: "" for exit 0
+//   YggClean.routes(fetch)                 -> true, false or null: whether the server has the delete's routes. One GET of
+//                                          api/clean-log with no id, which walks nothing: the dashboard answers its JSON
+//                                          404, the graph editor's server a plain one; null when the request failed
 var YggClean = (function () {
   'use strict';
   var NO_STORE = { cache: 'no-store' };
@@ -70,7 +74,7 @@ var YggClean = (function () {
     }
     try { json = await res.json(); } catch (e) { json = null; }
     var said = json && typeof json.error === 'string';
-    if (res.status === 404 && !said) return { kind: 'absent', level: level, bytes: 0, reason: '', discard: ask, unpushed: false };
+    if (absent(res.status, json)) return { kind: 'absent', level: level, bytes: 0, reason: '', discard: ask, unpushed: false };
     if (res.status !== 200 || !json || (json.decision !== 'ok' && json.decision !== 'refused') || json.level !== level) {
       return { kind: 'error', level: level, bytes: 0, reason: said ? json.error : 'The server answered ' + res.status + '.', discard: ask, unpushed: false };
     }
@@ -129,9 +133,27 @@ var YggClean = (function () {
     return { started: false, plan: { kind: 'error', level: level, bytes: 0, reason: reason, discard: false, unpushed: false, lead: 'The delete was not started.' } };
   }
 
-  function ended(text) {
+  function lastLine(text) {
     var lines = String(text).split('\n').filter(function (l) { return l.trim() !== ''; });
-    return lines.length > 0 && /^(exit -?\d+|ended: |start failed: )/.test(lines[lines.length - 1]);
+    return lines.length > 0 ? lines[lines.length - 1] : '';
+  }
+
+  function ended(text) { return /^(exit -?\d+|ended: |start failed: )/.test(lastLine(text)); }
+
+  function endNote(id, text) {
+    var line = lastLine(text);
+    if (line === 'exit 0') return '';
+    return 'The delete of run ' + id + ' ended with ' + line + ': open its delete to read why.';
+  }
+
+  // absent is a 404 that is not the dashboard's own: no JSON with an error.
+  function absent(status, json) { return status === 404 && !(json && typeof json.error === 'string'); }
+
+  async function routes(fetchFn) {
+    var res, json = null;
+    try { res = await fetchFn('api/clean-log', NO_STORE); } catch (e) { return null; }
+    try { json = await res.json(); } catch (e) { json = null; }
+    return !absent(res.status, json);
   }
 
   async function log(fetchFn, id) {
@@ -148,5 +170,5 @@ var YggClean = (function () {
     return { ok: true, log: json.log, ended: ended(json.log) };
   }
 
-  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, words: words, offer: offer, start: start, log: log, ended: ended };
+  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, words: words, offer: offer, start: start, log: log, ended: ended, endNote: endNote, routes: routes };
 })();

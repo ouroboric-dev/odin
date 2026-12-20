@@ -42,6 +42,7 @@ const ctx = {
   YggMotion: { on: () => false, locked: () => false, watch() {}, choose() {} },
   YggMode: { saved: () => "system", choose() {} },
   YggDetail: { ring: () => new El("span"), open: async () => true, refresh: async () => true },
+  YggClean: { routes: async () => false }, // the delete is clean.test.js's: here the server has none
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[3], "utf8") + "\nthis.YggRuns = YggRuns;", ctx);

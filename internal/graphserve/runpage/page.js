@@ -8,8 +8,9 @@
 //   #run-groups                 the five groups of runs; each head folds its group, Done starts folded
 //   #runs-note                  why the list is not there, when it is not
 //   #detail                     the panel of the run picked: detail.js draws it (the top, the decide box, the table)
-//   button.del                  the delete of the picked row (trash); #clean-dialog, made at the first press, asks for
-//                               the level, reads the plan of that level then, and confirms
+//   button.del                  the delete of the picked row (trash), shown once one GET of api/clean-log (no id, it
+//                               walks nothing) said the server has the delete's routes; #clean-dialog, made at the
+//                               first press, asks for the level, reads the plan of that level then, and confirms
 (function () {
   'use strict';
   var NO_STORE = { cache: 'no-store' };
@@ -31,7 +32,10 @@
   var lit = true;    // the dot's half of a flash
   var flasher = 0;   // the timer of the flash, 0 when the dot is steady
   var CLEAN_PACE = 2000; // the list and the log, while a delete this page started runs
-  var cleanable = true;  // false once api/clean-plan is not a route of the server (the graph editor's): no delete then
+  var cleanable = false; // true once the probe said the server has the delete's routes (the graph editor's has none)
+  var probed = false;    // the probe answered, or a plan read found the routes absent: it is not asked again
+  var probing = false;
+  var cleanNote = { id: '', text: '' }; // the list's line for a delete that ended badly while its dialog was closed
   var cleaning = {};     // run id -> its level: a delete this page started, until the run leaves the list or the delete ends
   var cleanLogs = {};    // run id -> the log of its last delete, which ended with the run still listed
   var cleanTimer = 0;
@@ -211,15 +215,30 @@
       note('The runs could not be listed. ' + (doc && doc.error ? doc.error : 'The server answered ' + res.status + '.'));
       return false;
     }
-    note('');
     last = doc;
+    if (cleanNote.id !== '' && !listed(cleanNote.id)) cleanNote = { id: '', text: '' }; // the run is gone
+    note(cleanNote.text);
     clock = YggRuns.since(clock, doc.runs, Date.now());
     var moved = YggRuns.turned(seen, doc.runs);
     seen = moved.seen;
     show(doc, YggMotion.on() ? moved.ids : []);
     syncTab();
     syncPanel();
+    probeRoutes();
     return true;
+  }
+
+  // probeRoutes asks once whether the server has the delete's routes, and draws the list again when it does. A request
+  // that failed tells nothing: the next list asks again.
+  async function probeRoutes() {
+    if (probed || probing) return;
+    probing = true;
+    var has = await YggClean.routes(fetch);
+    probing = false;
+    if (has === null || probed) return;
+    probed = true;
+    cleanable = has;
+    if (has && last) show(last);
   }
 
   async function listTick() {
@@ -271,7 +290,8 @@
   function command(cls, name, words, onclick) {
     var b = make('button', 'cmd' + (cls ? ' ' + cls : ''));
     b.type = 'button';
-    b.append(icon(name), make('span', '', words));
+    if (name) b.append(icon(name));
+    b.append(make('span', '', words));
     b.addEventListener('click', onclick);
     return b;
   }
@@ -314,8 +334,10 @@
     d.cancelWords = d.cancel.querySelector('span');
     d.confirm = command('invert', 'trash', 'Delete', confirmDelete);
     d.confirm.id = 'clean-confirm';
+    d.again = command('', '', 'Read again', readPlan); // after a plan or a start that failed, at the same level
+    d.again.id = 'clean-again';
     var row = make('div', 'modal-actions');
-    row.append(d.cancel, d.confirm);
+    row.append(d.again, d.cancel, d.confirm);
     d.dialog.append(d.title, levels, d.lead, d.detail, d.boxWrap, d.log, row);
     // Closed (Cancel, Escape): an answer still on its way counts for nothing, and the focus goes back to the row.
     d.dialog.addEventListener('close', function () {
@@ -349,6 +371,7 @@
     del.boxWrap.hidden = busy || !o.box;
     del.confirm.hidden = busy || o.confirm === 'hidden';
     del.confirm.disabled = o.confirm !== 'ready';
+    del.again.hidden = phase !== '' || target.level === '' || !target.plan || target.plan.kind !== 'error';
     del.log.textContent = log;
     del.log.hidden = log === '';
     del.cancelWords.textContent = busy ? 'Close' : 'Cancel';
@@ -360,6 +383,7 @@
   function openDelete(id) {
     if (!del) del = makeDelete();
     target = { id: id, level: '', asked: target.asked + 1, plan: null, seen: false, phase: cleaning[id] ? 'cleaning' : '' };
+    if (cleanNote.id === id) { cleanNote = { id: '', text: '' }; note(''); } // its words are in the dialog now
     del.radios.forEach(function (r) { r.checked = r.value === cleaning[id]; }); // none, unless it is being deleted
     del.box.checked = false; // never ticked for the person
     drawDelete();
@@ -384,6 +408,7 @@
     if (n !== target.asked || id !== target.id) return; // a later choice, or the dialog closed: this answer is old
     if (p.kind === 'absent') {
       cleanable = false;
+      probed = true;
       target.phase = 'absent';
       drawDelete();
       if (last) show(last);
@@ -398,15 +423,16 @@
   async function confirmDelete() {
     var p = target.plan, id = target.id;
     if (target.phase !== '' || YggClean.offer(p, del.box.checked, target.seen).confirm !== 'ready') return;
-    target.asked++;
+    var n = ++target.asked;
     target.phase = 'sending';
     drawDelete();
     var res = await YggClean.start(fetch, id, p.level, p.discard && del.box.checked);
-    if (res.started) {
+    if (res.started) { // followed whatever the dialog shows now
       cleaning[id] = p.level;
       delete cleanLogs[id];
+      watchCleans();
     }
-    if (id !== target.id) return;
+    if (n !== target.asked || id !== target.id) return; // closed, or asked something else since: draw nothing over it
     if (res.started) {
       target.phase = 'cleaning';
     } else {
@@ -415,7 +441,6 @@
       if (res.plan.unpushed) target.seen = true;
     }
     drawDelete();
-    if (res.started) watchCleans();
   }
 
   function watchCleans() {
@@ -432,6 +457,9 @@
     if (del && target.id === id && del.dialog.open) {
       target.phase = how;
       drawDelete();
+    } else if (how === 'ended' && YggClean.endNote(id, cleanLogs[id]) !== '') {
+      cleanNote = { id: id, text: YggClean.endNote(id, cleanLogs[id]) }; // no one sees the dialog: the list says it
+      note(cleanNote.text);
     }
   }
 
