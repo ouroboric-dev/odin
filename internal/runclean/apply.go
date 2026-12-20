@@ -227,8 +227,8 @@ func lockRuns(project string, ds []Decision, forget bool) (func(), error) {
 		case errors.Is(err, fs.ErrNotExist):
 			return nil, fmt.Errorf("the folder of run %s is gone: another clean may have removed it; nothing of %s removed", d.Run, where)
 		case errors.Is(err, lock.ErrHeld):
-			return nil, fmt.Errorf("run %s is in use by another ygg process: nothing of %s removed; ygg status %s --project %s shows it",
-				d.Run, where, d.Run, d.Project)
+			return nil, fmt.Errorf("run %s is in use by another ygg process: nothing of %s removed; ygg status %s --project %s shows it; %s",
+				d.Run, where, d.Run, d.Project, stopIt)
 		}
 		return nil, fmt.Errorf("run %s: %w: nothing of %s removed", d.Run, err, where)
 	}

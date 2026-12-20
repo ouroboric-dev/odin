@@ -280,10 +280,13 @@ func running(id, dir string, probe Probe) string {
 	}
 	status := fmt.Sprintf("ygg status %s --project %s", id, runindex.ProjectOf(dir))
 	if !known {
-		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s shows it", id, status)
+		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s shows it; %s", id, status, stopIt)
 	}
-	return fmt.Sprintf("run %s is running: %s shows it; it can go once it has stopped", id, status)
+	return fmt.Sprintf("run %s is running: %s shows it; it can go once it has stopped: %s", id, status, stopIt)
 }
+
+// stopIt is the way out of a run that runs: ygg has no command that stops one.
+const stopIt = "wait for it to end or stop its process"
 
 // runFolder is why the folders from project down to the run folder dir are not each a real folder, or "".
 func runFolder(project, dir string) string {
@@ -407,8 +410,8 @@ func cloneHolds(project string, going func(dir string) bool, probe Probe, busy b
 			return fmt.Sprintf("the clone %s holds the run %s, which is not in the request: name it too, or use --level run", project, e.Name())
 		}
 		if on, _ := probe.Running(dir); on {
-			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg status %s --project %s shows it",
-				project, e.Name(), e.Name(), project)
+			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg status %s --project %s shows it; %s",
+				project, e.Name(), e.Name(), project, stopIt)
 		}
 	}
 	deps := filepath.Join(project, ".factory", "deps")

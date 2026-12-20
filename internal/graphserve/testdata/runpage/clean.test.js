@@ -20,7 +20,7 @@ const C = (() => {
 })();
 
 const UNPUSHED = "run r1 landed abc123 in tools/hello, which no pull request holds (prs.txt does not name it and it is not on origin/main): open its pull request, or pass --discard-unpushed";
-const RUNNING = "run r1 is running: ygg status r1 --project /w/p shows it; it can go once it has stopped";
+const RUNNING = "run r1 is running: ygg status r1 --project /w/p shows it; it can go once it has stopped: wait for it to end or stop its process";
 const CONFIG = "the dashboard removes a run's folder only once the sandbox engine of the config the run ran with has stopped the run's containers, and its run.json records no config, so the engine that holds its containers is not known: run ygg runs rm r1 --level run --project /w/p --config <factory.yaml> in a shell, or use --level forget, which removes only the run's lines of the index";
 const MARKER = "the project /w/p is not a disposable clone: the index has no marker for run r1; --level run removes the run alone";
 const SHARED = "the clone /w/p holds the run r2, which is not in the request: name it too, or use --level run";

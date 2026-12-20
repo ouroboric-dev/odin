@@ -21,7 +21,7 @@ func TestRunningIsRefused(t *testing.T) {
 		probe := newProbe()
 		probe.running[a.Dir] = true
 		d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe)
-		refused(t, d, "running", "ygg status "+idA+" --project "+project)
+		refused(t, d, "running", "wait for it to end or stop its process", "ygg status "+idA+" --project "+project)
 		probe.running[a.Dir], probe.unknown[a.Dir] = true, true
 		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe), "cannot be read", "ygg status "+idA)
 	}
