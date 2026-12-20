@@ -217,13 +217,24 @@ func fold(ls []Line) map[string]Line {
 // Runs returns the runs whose last line names workspace ("" for the runs of no workspace), one for each run folder,
 // sorted by run id and then by folder. A line that cannot be read is skipped; a missing file is no run.
 func (i *Index) Runs(workspace string) ([]Ref, error) {
+	return i.refs(func(l Line) bool { return l.Workspace == workspace })
+}
+
+// All returns the runs of every workspace and of none, as Runs does: one for each run folder, sorted by run id and
+// then by folder.
+func (i *Index) All() ([]Ref, error) {
+	return i.refs(func(Line) bool { return true })
+}
+
+// refs is the folded runs whose last line keep says to keep, sorted by run id and then by folder.
+func (i *Index) refs(keep func(Line) bool) ([]Ref, error) {
 	ls, err := i.lines()
 	if err != nil {
 		return nil, err
 	}
 	var out []Ref
 	for _, l := range fold(ls) {
-		if l.Workspace == workspace {
+		if keep(l) {
 			out = append(out, Ref{Run: l.Run, Workspace: l.Workspace, Dir: l.Dir, Graph: l.Graph, Brief: l.Brief,
 				Org: l.Org, Umbrella: l.Umbrella, Product: l.Product, Leaf: l.Leaf, Ended: l.Event == EventEnd, Disposable: l.Disposable})
 		}

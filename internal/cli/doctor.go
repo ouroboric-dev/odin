@@ -319,27 +319,11 @@ func (c *command) checkSandbox(project string, f *schema.Factory, report func(le
 		report("WARN", "sandbox", "no sandbox section: leaf commands run on the host, and checkpoints aren't scanned for secrets (only scripted roles can run)")
 		return true // no container of a bump can hold a product
 	}
-	work, err := os.MkdirTemp("", "ygg-doctor-")
-	if err != nil {
-		report("ERROR", "sandbox", err.Error())
+	d, done, ok := c.engine(f, report)
+	if !ok {
 		return false
 	}
-	defer os.RemoveAll(work)
-	d, err := sandbox.New(f.Sandbox.Engine, sandbox.Config{}, work)
-	if err != nil {
-		report("ERROR", "sandbox", err.Error())
-		return false
-	}
-	info, err := d.Info(c.ctx)
-	switch {
-	case err != nil:
-		report("ERROR", "engine", fmt.Sprintf("%s doesn't answer: %v", f.Sandbox.Engine, err))
-		return false
-	case !info.Rootless:
-		report("ERROR", "engine", fmt.Sprintf("%s is a rootful engine: a container escape would land as root there (sandbox spike)", f.Sandbox.Engine))
-		return false
-	}
-	report("OK", "engine", fmt.Sprintf("podman %s, rootless, at %s", info.Podman, f.Sandbox.Engine))
+	defer done()
 	if v, err := d.DevcontainerCLI(c.ctx); err != nil {
 		report("ERROR", "devcontainer", err.Error())
 	} else if v != sandbox.DevcontainerVersion {
@@ -347,6 +331,71 @@ func (c *command) checkSandbox(project string, f *schema.Factory, report func(le
 	} else {
 		report("OK", "devcontainer", "CLI "+v)
 	}
+	return c.sweepSandboxes(d, project, f, report)
+}
+
+// stopLeftovers stops the containers, and removes the empty pods and the grader containers, that the project's runs
+// left, as ygg doctor does, through the same code: ygg runs rm calls it before a run's folder goes, since the folder is
+// how a container is tied to its run. Each WARN line, a thing it stopped, is printed as doctor prints it; its ERROR
+// lines are the error. A config with no sandbox section has no container to stop. It checks nothing else, so a run
+// whose ledger or config doctor would fault can still be cleaned.
+func (c *command) stopLeftovers(project string, f *schema.Factory) error {
+	if f == nil || f.Sandbox == nil {
+		return nil
+	}
+	var errs []string
+	report := func(level, what, msg string) {
+		switch level {
+		case "ERROR":
+			errs = append(errs, what+": "+msg)
+		case "WARN":
+			fmt.Fprintf(c.out, "%-5s %s: %s\n", level, what, msg)
+		}
+	}
+	if d, done, ok := c.engine(f, report); ok {
+		c.sweepSandboxes(d, project, f, report)
+		done()
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// engine is the driver of f's sandbox engine once it answers and is rootless, and the function that drops its
+// scratch folder; ok is false, with an ERROR reported, when it is not.
+func (c *command) engine(f *schema.Factory, report func(level, what, msg string)) (d *sandbox.Driver, done func(), ok bool) {
+	work, err := os.MkdirTemp("", "ygg-doctor-")
+	if err != nil {
+		report("ERROR", "sandbox", err.Error())
+		return nil, nil, false
+	}
+	done = func() { _ = os.RemoveAll(work) }
+	d, err = sandbox.New(f.Sandbox.Engine, sandbox.Config{}, work)
+	if err != nil {
+		done()
+		report("ERROR", "sandbox", err.Error())
+		return nil, nil, false
+	}
+	info, err := d.Info(c.ctx)
+	switch {
+	case err != nil:
+		done()
+		report("ERROR", "engine", fmt.Sprintf("%s doesn't answer: %v", f.Sandbox.Engine, err))
+		return nil, nil, false
+	case !info.Rootless:
+		done()
+		report("ERROR", "engine", fmt.Sprintf("%s is a rootful engine: a container escape would land as root there (sandbox spike)", f.Sandbox.Engine))
+		return nil, nil, false
+	}
+	report("OK", "engine", fmt.Sprintf("podman %s, rootless, at %s", info.Podman, f.Sandbox.Engine))
+	return d, done, true
+}
+
+// sweepSandboxes stops the containers that the project's runs and bumps left, when no live ygg holds them, then
+// removes their empty pods and, with a grader, its containers. settled is true when every container of a bump it
+// listed is stopped, or there is none.
+func (c *command) sweepSandboxes(d *sandbox.Driver, project string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
 	left, err := d.Leftovers(c.ctx)
 	if err != nil {
 		report("ERROR", "sandboxes", err.Error())

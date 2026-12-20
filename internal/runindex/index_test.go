@@ -608,3 +608,38 @@ func TestReindexThroughASymlinkedPathAddsNothing(t *testing.T) {
 		t.Errorf("the index holds %d runs, want 2: %+v", len(refs), refs)
 	}
 }
+
+// All is the runs of every workspace, and of none, one for each run folder, sorted by id and then by folder: the runs
+// ygg runs rm looks an id up in.
+func TestAll(t *testing.T) {
+	t.Parallel()
+	i := Open(t.TempDir())
+	if refs, err := i.All(); err != nil || len(refs) != 0 {
+		t.Fatalf("All of a missing file: %+v %v", refs, err)
+	}
+	a, b, c := line("start", id2, "es"), line("start", id1, ""), line("start", id1, "other")
+	c.Dir = "/w/q/.factory/runs/" + id1
+	moved := a
+	moved.Workspace, moved.Event = "other", EventEnd
+	for _, l := range []Line{a, b, c, moved} {
+		if err := i.Append(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs, err := i.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(refs))
+	for _, r := range refs {
+		got = append(got, fmt.Sprintf("%s %s %q %v", r.Run, r.Dir, r.Workspace, r.Ended))
+	}
+	want := []string{
+		fmt.Sprintf("%s %s %q false", id1, b.Dir, ""),
+		fmt.Sprintf("%s %s %q false", id1, c.Dir, "other"),
+		fmt.Sprintf("%s %s %q true", id2, a.Dir, "other"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("All:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
