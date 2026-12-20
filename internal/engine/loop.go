@@ -299,6 +299,12 @@ func (l *loopSteps) judge(ctx context.Context, rl *realm.Realm, attempt int, nam
 	if service != "" {
 		ev.Note = "a service did not answer: " + service + "; the check judged nothing: no finding, no attempt"
 	}
+	form := run.FormFull // every check runs full until a later item sets the scope
+	if ev.Note == "" {
+		ev.Note = "form: " + form
+	} else {
+		ev.Note += "; form: " + form
+	}
 	if err := r.Log(ev); err != nil {
 		return jormungandr.CheckOutcome{}, err
 	}
@@ -343,6 +349,12 @@ func (l *loopSteps) recordCheck(ctx context.Context, rl *realm.Realm, attempt in
 			return
 		}
 	}
+	if lf, err := r.Leaf(n.Repo); err == nil {
+		if head, err := lf.Head(ctx); err == nil {
+			rec.DropPassedOn(name, head) // a full record of an earlier commit stays
+			return
+		}
+	}
 	rec.DropPassed(name)
 }
 
@@ -354,7 +366,7 @@ func (l *loopSteps) passedRecord(ctx context.Context, rl *realm.Realm, attempt i
 	if err != nil {
 		return run.CheckRecord{}, false
 	}
-	c := run.CheckRecord{Check: name, RealmSHA256: rl.Hash, DesignSHA256: r.State.DesignSHA256, Loop: n.ID, Attempt: attempt}
+	c := run.CheckRecord{Check: name, RealmSHA256: rl.Hash, DesignSHA256: r.State.DesignSHA256, Loop: n.ID, Attempt: attempt, Form: run.FormFull}
 	if c.Commit, err = lf.Head(ctx); err != nil {
 		return run.CheckRecord{}, false
 	}
