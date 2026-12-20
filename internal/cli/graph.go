@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/graphserve"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -61,7 +62,7 @@ func (c *command) graph(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	cfg, err := schema.ParseFactory(config, data)
+	cfg, err := schema.ParseFactory(config, data, adapters.All)
 	if err != nil {
 		return c.refuse(err)
 	}

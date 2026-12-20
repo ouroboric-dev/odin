@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -341,7 +342,7 @@ func TestTinyIsARun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := schema.ParseFactory(cfgPath, cfg); err != nil {
+	if _, err := schema.ParseFactory(cfgPath, cfg, adapters.All); err != nil {
 		t.Errorf("factory.yaml: %v", err)
 	}
 	st, err := run.LoadState(run.Dir(filepath.Join(out, "proj"), tinyRun))

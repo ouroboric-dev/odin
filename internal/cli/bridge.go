@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/bridge"
 	"github.com/ouroboric-dev/odin/internal/git"
@@ -41,7 +42,7 @@ func (c *command) bridge(args []string) int {
 	if f.config == "" || f.graph == "" {
 		return c.refuse(errors.New("bridge needs --config and --graph"))
 	}
-	cfg, err := schema.LoadFactory(f.config)
+	cfg, err := loadFactory(f.config)
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -141,7 +142,7 @@ func (c *command) bridge(args []string) int {
 // checkTaskBudget refuses a config whose cap for one run is above the budget the task gives, when a role pays
 // per token. A subscription's dollar figure is what the run would cost on the API: it is no cap.
 func checkTaskBudget(cfg *schema.Factory, budget float64) error {
-	if cfg.PaysPerToken() && cfg.Budget.PerRun.USD > budget {
+	if cfg.PaysPerToken(adapters.All) && cfg.Budget.PerRun.USD > budget {
 		return fmt.Errorf("the config lets one run spend $%v and the task's budget is $%v; lower budget.per_run.usd", cfg.Budget.PerRun.USD, budget)
 	}
 	return nil

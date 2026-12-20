@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/budget"
@@ -614,7 +615,7 @@ func blockedTasks(s *run.State) []string {
 // capsLine says how much of the caps the run and the day have used, from the run's config as it is now.
 // It is empty when the config can't be read: status then says nothing about caps, rather than guess.
 func capsLine(s *run.State) string {
-	cfg, err := schema.LoadFactory(s.ConfigPath)
+	cfg, err := loadFactory(s.ConfigPath)
 	if err != nil {
 		return ""
 	}
@@ -622,7 +623,7 @@ func capsLine(s *run.State) string {
 	if err != nil {
 		return ""
 	}
-	m := &budget.Meter{Run: &s.Usage, Caps: cfg.Budget, USD: cfg.PaysPerToken(), Journal: j}
+	m := &budget.Meter{Run: &s.Usage, Caps: cfg.Budget, USD: cfg.PaysPerToken(adapters.All), Journal: j}
 	day, err := m.Today()
 	if err != nil {
 		return "the day's spend can't be read: " + err.Error()
@@ -634,7 +635,7 @@ func capsLine(s *run.State) string {
 func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 	one := func(c schema.Cap, u gungnir.Usage) string {
 		out := fmt.Sprintf("%d of %d tokens, %d of %d turns", u.CapTokens(), c.Tokens, u.Turns, c.Turns)
-		if cfg.PaysPerToken() {
+		if cfg.PaysPerToken(adapters.All) {
 			out += fmt.Sprintf(", $%.4f billed of $%.4f", u.BilledUSD, c.USD)
 		}
 		return out
@@ -651,7 +652,7 @@ func (c *command) bumpLines(project, configPath string) {
 	if err != nil {
 		fmt.Fprintf(c.out, "bump:     %v\n", err)
 	}
-	cfg, _ := schema.LoadFactory(configPath)
+	cfg, _ := loadFactory(configPath)
 	for _, l := range c.bumpContainers(project, cfg) {
 		fmt.Fprintf(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: ygg doctor --project %s\n", l.Run, l.Leaf, l.State, project)
 	}

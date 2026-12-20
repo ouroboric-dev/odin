@@ -54,7 +54,7 @@ func (c *command) deps(args []string) int {
 	if f.canary == "" {
 		return c.refuse(errors.New("deps bump needs --canary"))
 	}
-	cfg, err := schema.LoadFactory(f.config)
+	cfg, err := loadFactory(f.config)
 	if err != nil {
 		return c.refuse(err)
 	}

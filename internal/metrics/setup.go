@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -90,7 +91,7 @@ func (r *Run) reasoning(state *record) map[string]string {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("the roles' reasoning is left out: %s changed since the run last used it", state.ConfigPath))
 		return out
 	}
-	f, err := schema.ParseFactory(state.ConfigPath, data)
+	f, err := schema.ParseFactory(state.ConfigPath, data, adapters.All)
 	if err != nil {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("the roles' reasoning is left out: %v", err))
 		return out

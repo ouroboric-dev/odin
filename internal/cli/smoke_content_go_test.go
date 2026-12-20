@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gleipnir/scripted"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/process"
@@ -115,7 +116,7 @@ func TestTheGoOnlyContentSmokeFilesLoad(t *testing.T) {
 			t.Errorf("factory.example.yaml does not give the %s the Go-only script", role)
 		}
 	}
-	cfg, err := schema.LoadFactory(filepath.Join(smokeContentGoDir, "factory.example.yaml"))
+	cfg, err := schema.LoadFactory(filepath.Join(smokeContentGoDir, "factory.example.yaml"), adapters.All)
 	if err != nil {
 		t.Fatalf("factory.example.yaml: %v", err)
 	}

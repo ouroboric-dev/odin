@@ -279,7 +279,7 @@ func runsConfig(path string, given, noContainers bool) (*schema.Factory, string,
 	ways := "the runs' containers are found through their folders, so ygg runs rm removes no folder before it can stop them: " +
 		"--config <factory.yaml> names a factory config with a sandbox engine, --no-containers removes the folders and leaves the containers, " +
 		"and --level forget removes only the index's lines"
-	f, err := schema.LoadFactory(path)
+	f, err := loadFactory(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !given:
 		return nil, "", fmt.Errorf("there is no %s here: %s", shown(path), ways)

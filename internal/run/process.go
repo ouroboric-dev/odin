@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/process"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
@@ -77,7 +78,7 @@ func readFactory(config string) (*schema.Factory, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	cfg, err := schema.ParseFactory(p, data)
+	cfg, err := schema.ParseFactory(p, data, adapters.All)
 	return cfg, data, err
 }
 

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/graphserve"
@@ -337,7 +338,7 @@ func TestTheStoreListsWhatDoctorChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := schema.ParseFactory(cfg, data)
+	f, err := schema.ParseFactory(cfg, data, adapters.All)
 	if err != nil {
 		t.Fatal(err)
 	}

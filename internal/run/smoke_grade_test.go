@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -90,7 +91,7 @@ func TestTheRealExampleNeedsItsDollarCaps(t *testing.T) {
 	} {
 		config, _, _ := realExample(t, edit)
 		b, _ := os.ReadFile(config)
-		_, err := schema.ParseFactory(config, b)
+		_, err := schema.ParseFactory(config, b, adapters.All)
 		var ce *schema.CapsError
 		if !errors.As(err, &ce) {
 			t.Errorf("without %s: ParseFactory() = %v, want a *CapsError", name, err)
@@ -107,7 +108,7 @@ func TestTheFactoryFileRefusesAnUnknownReasoning(t *testing.T) {
 		config, _, _ := realExample(t, func(s string) string {
 			return strings.Replace(s, reviewer, strings.TrimSuffix(reviewer, " }")+", reasoning: "+v+" }", 1)
 		})
-		f, err := schema.LoadFactory(config)
+		f, err := schema.LoadFactory(config, adapters.All)
 		if err != nil || f.Roles["reviewer"].Reasoning != v {
 			t.Errorf("reasoning: %s loaded as %+v, %v", v, f, err)
 		}
@@ -115,7 +116,7 @@ func TestTheFactoryFileRefusesAnUnknownReasoning(t *testing.T) {
 	config, _, _ := realExample(t, func(s string) string {
 		return strings.Replace(s, reviewer, strings.TrimSuffix(reviewer, " }")+", reasoning: max }", 1)
 	})
-	_, err := schema.LoadFactory(config)
+	_, err := schema.LoadFactory(config, adapters.All)
 	if err == nil || !strings.Contains(err.Error(), "reasoning") {
 		t.Errorf("reasoning: max loaded with error %v, want a refusal that names reasoning", err)
 	}

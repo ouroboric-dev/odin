@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gleipnir/scripted"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/process"
@@ -109,7 +110,7 @@ func TestTheChangeSmokeFilesLoad(t *testing.T) {
 	}
 	// The example: scripted agents for every role the graph names, the libraries and the realms under the umbrella,
 	// unattended, with the proposal's gate (design) passing by itself, and no grader.
-	cfg, err := schema.LoadFactory(filepath.Join(smokeChangeDir, "factory.example.yaml"))
+	cfg, err := schema.LoadFactory(filepath.Join(smokeChangeDir, "factory.example.yaml"), adapters.All)
 	if err != nil {
 		t.Fatalf("factory.example.yaml: %v", err)
 	}

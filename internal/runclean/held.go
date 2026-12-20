@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/lock"
@@ -163,7 +164,7 @@ func (p probe) Engine(runDir string) (string, string, error) {
 		return "", "", errors.New("its run.json records no config")
 	}
 	config := filepath.Clean(s.ConfigPath)
-	f, err := schema.LoadFactory(config)
+	f, err := schema.LoadFactory(config, adapters.All)
 	switch {
 	case err != nil:
 		return config, "", err

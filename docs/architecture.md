@@ -365,9 +365,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     there, with each finding as its text and the folder of the pictures. `ygg review` and its export name the shells
     in the page's header and mark the shell there (`uireview.Review.Shells`). No screen is marked for the fault of
     its shell. The gate stops, and is approved and rejected, as before.
-- Builds each role's adapter in `internal/agents`. A role's optional `inactivity` (a Go duration from 30s to 1h; gungnir
-  checks it when factory.yaml loads) becomes the opencode adapter's `Config.Inactivity`, the time a session may print no
-  event before the adapter ends it. Unset keeps the adapter's default of 5 minutes; a claude-code or scripted role ignores it.
+- Builds each role's adapter in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
+  role's agent and calls its `New` with the factory's privacy, the model list and the config folder, and names no
+  adapter itself. `ReadsImages` and the hosts a sandbox opens come from the same specs, and so do the warnings of
+  `ygg doctor` (the prices of a role on OpenRouter, an `ANTHROPIC_API_KEY` that a claude-code session never receives);
+  the loader of factory.yaml (`cli.loadFactory`) takes the registry too. A role's optional `inactivity` (a Go duration
+  from 30s to 1h; gungnir checks it when factory.yaml loads) is the time a session may print no event before the adapter
+  ends it, for opencode and for claude-code. Unset keeps the adapter's default: 5 minutes for opencode, none for
+  claude-code; a scripted role ignores it.
 - Gives a UI design stage the product's earlier designs (change screen-model, spec §4.2,
   `internal/engine/earlierui.go`). The input `earlier_ui` is a scratch agent's only, and a graph that declares it
   must publish a UI design, or the run is refused at start. The record is each `<to>/2-engineering/ui/<folder>/ui.json`

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/umbrellatest"
 )
@@ -32,7 +33,7 @@ func TestTheExampleConfigsGiveEveryRoleTheirGraphNames(t *testing.T) {
 			t.Logf("%s: the graph is not beside odin: %v", c.example, err)
 			continue
 		}
-		cfg, err := schema.LoadFactory(example)
+		cfg, err := schema.LoadFactory(example, adapters.All)
 		if err != nil {
 			t.Fatalf("%s: %v", c.example, err)
 		}

@@ -1,0 +1,8 @@
+OK    config: {TMP}/factory.yaml
+OK    tree: {PROJECT}: 1 nodes, 1 checked out
+WARN  realms: no realms section: a project can't pin a realm leaf
+WARN  graphs: no graphs section: --graph takes a path, and a project can't pin a graph
+OK    budget: this run 0 of 100000 tokens, 0 of 100 turns, $0.0000 billed of $5.0000; today 0 of 200000 tokens, 0 of 200 turns, $0.0000 billed of $10.0000 (journal {STATE}/ygg/spend)
+WARN  price: role planner uses openrouter/anthropic/claude-sonnet-5.5, which OpenRouter reports at cost 0; set roles.planner.price in factory.yaml or its sessions are refused and the dollar caps cannot count them
+WARN  env: ANTHROPIC_API_KEY is set in this shell; claude-code sessions never receive it, and bill the subscription
+ERROR engine: {ENGINE}

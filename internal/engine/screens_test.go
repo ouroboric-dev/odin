@@ -409,3 +409,25 @@ func TestARoleInAForeachBodyWithoutImagesRefusesAUIRun(t *testing.T) {
 		})
 	}
 }
+
+// TestReadsImagesTable is the "reads images" column of the capability table of the agent-adapters spec (§4.1).
+func TestReadsImagesTable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		role schema.Role
+		want bool
+	}{
+		{"claude-code", schema.Role{Agent: "claude-code", Model: "opus"}, true},
+		{"claude-code with images: false", schema.Role{Agent: "claude-code", Model: "opus", Images: false}, true},
+		{"opencode", schema.Role{Agent: "opencode", Model: "qwen/qwen3.8-27b"}, false},
+		{"opencode with images: true", schema.Role{Agent: "opencode", Model: "qwen/qwen3.8-27b", Images: true}, true},
+		{"scripted", schema.Role{Agent: "scripted", Model: "none"}, false},
+		{"scripted with images: true", schema.Role{Agent: "scripted", Model: "none", Images: true}, false},
+		{"an unknown agent", schema.Role{Agent: "nothing", Model: "x", Images: true}, false},
+	} {
+		if got := ReadsImages(tc.role); got != tc.want {
+			t.Errorf("%s: ReadsImages = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -2,10 +2,10 @@ github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
-github.com/ouroboric-dev/gleipnir v0.0.0-20261220114520-b26d80c4d541 h1:CYi1NUNXrT7oWTTM54fiiJbKIREb8C9qTvNNXF7b6Zk=
-github.com/ouroboric-dev/gleipnir v0.0.0-20261220114520-b26d80c4d541/go.mod h1:iF/5iD7qCidEY1gS/dNlyVmKUbF1V6HEeiZGLY2gUT0=
-github.com/ouroboric-dev/gungnir v0.0.0-20261220114452-af9337653f4d h1:kTpeych4bJHZA6yQZlE4AreK2vxMKm+SQgw4Bxivz2o=
-github.com/ouroboric-dev/gungnir v0.0.0-20261220114452-af9337653f4d/go.mod h1:coYoIfeNPl4mj0AugSV4byvz4cFeRxSTMZd5iAe2ASo=
+github.com/ouroboric-dev/gleipnir v0.0.0-20261220152203-fd67224700ef h1:/hBh9rPsMNXL8zcN/A5+i1/X4kjD7PbBnDORJ/ZPBLM=
+github.com/ouroboric-dev/gleipnir v0.0.0-20261220152203-fd67224700ef/go.mod h1:07+uTTrD4L8bfOhutVjH6JskMhXZNB6ccHVMzIrX2XI=
+github.com/ouroboric-dev/gungnir v0.0.0-20261220134816-7476b147a11d h1:pV9Me+Q6a7L6dVO+WE3l99O9rrgRKBBeyi7zXOtaphY=
+github.com/ouroboric-dev/gungnir v0.0.0-20261220134816-7476b147a11d/go.mod h1:coYoIfeNPl4mj0AugSV4byvz4cFeRxSTMZd5iAe2ASo=
 github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2 h1:N+KyZSn7w75ba7faDJPqT3tPD1Z3yGdHaW+L129J12g=
 github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2/go.mod h1:wGR2yR184wSq86n1p4tPv/nqgq3O8+JLw7b5Rw6+BPo=
 github.com/ouroboric-dev/jormungandr v0.0.0-20261210124030-10d78d7ada4b h1:dEhKylzMNW0vyIafzwSLAlvzYzVZJEj5SJ4SDLSbhBo=
