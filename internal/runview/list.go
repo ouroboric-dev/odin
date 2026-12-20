@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,6 +29,9 @@ type runRecord struct {
 	GraphVersion string    `json:"graph_version"`
 	Created      time.Time `json:"created"`
 	Updated      time.Time `json:"updated"`
+	Usage        *struct {
+		CostUSD *float64 `json:"cost_usd"`
+	} `json:"usage"`
 }
 
 // listed is what List read of a run.json: the file's Lstat before the read, and the record, or why it has none.
@@ -77,12 +81,79 @@ func (r *Reader) List(project string) (*schema.RunList, error) {
 		runs = append(runs, listEntry(id, l.rec, filepath.Join(abs, runsFolder, id, "lock")))
 	}
 	r.listed[abs] = now
-	slices.SortFunc(runs, func(a, b schema.RunListEntry) int {
-		return cmp.Or(cmp.Compare(rank(*a.State), rank(*b.State)), b.Updated.Compare(*a.Updated), strings.Compare(a.ID, b.ID))
-	})
+	sortRuns(runs)
 	slices.SortFunc(broken, func(a, b schema.RunListEntry) int { return strings.Compare(a.ID, b.ID) })
 	out.Runs = append(append(out.Runs, runs...), broken...)
 	return out, nil
+}
+
+// RunRef is a run an index names: Dir is <project>/.factory/runs/<id>; the rest is what the index holds of it, empty
+// when it holds none.
+type RunRef struct{ Dir, Product, Leaf, Brief string }
+
+// ListRuns gives the runs of refs as a list of workspaceDir (spec §3.4): each entry is what List makes of the run, with
+// the product, leaf and brief of its ref when they are not empty, ranked as List ranks. A ref whose folder is gone, or
+// whose folder is no run folder, has an entry with an error. The cache has one entry per run folder, under the run's own
+// project.
+func (r *Reader) ListRuns(workspaceDir string, refs []RunRef) *schema.RunList {
+	out := &schema.RunList{Project: workspaceDir, Runs: []schema.RunListEntry{}}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := map[string]map[string]*listed{}
+	var runs, broken []schema.RunListEntry
+	for _, ref := range refs {
+		var e schema.RunListEntry
+		at, err := locate(ref.Dir)
+		switch {
+		case ref.Dir == "":
+			continue
+		case err != nil:
+			e = schema.RunListEntry{ID: metrics.Clean(filepath.Base(ref.Dir)), Error: metrics.Clean(err.Error())}
+		default:
+			if _, serr := os.Lstat(at.dir); errors.Is(serr, fs.ErrNotExist) {
+				e = schema.RunListEntry{ID: at.id, Error: "the run's folder is gone"}
+				break
+			}
+			l := readListed(at.project, at.id, r.listed[at.project][at.id])
+			if l.err != "" {
+				e = schema.RunListEntry{ID: at.id, Error: l.err}
+				break
+			}
+			if now[at.project] == nil {
+				now[at.project] = map[string]*listed{}
+			}
+			now[at.project][at.id] = l
+			e = listEntry(at.id, l.rec, filepath.Join(at.dir, "lock"))
+		}
+		if e.Error != "" { // the schema's error entry holds the id and the error only
+			broken = append(broken, e)
+			continue
+		}
+		for _, f := range []struct {
+			from string
+			to   **string
+		}{{ref.Product, &e.Product}, {ref.Leaf, &e.Leaf}, {ref.Brief, &e.Brief}} {
+			if f.from != "" {
+				v := metrics.Clean(f.from)
+				*f.to = &v
+			}
+		}
+		runs = append(runs, e)
+	}
+	for project, m := range now {
+		r.listed[project] = m
+	}
+	sortRuns(runs)
+	slices.SortFunc(broken, func(a, b schema.RunListEntry) int { return strings.Compare(a.ID, b.ID) })
+	out.Runs = append(append(out.Runs, runs...), broken...)
+	return out
+}
+
+// sortRuns ranks the entries of runs as the list does.
+func sortRuns(runs []schema.RunListEntry) {
+	slices.SortFunc(runs, func(a, b schema.RunListEntry) int {
+		return cmp.Or(cmp.Compare(rank(*a.State), rank(*b.State)), b.Updated.Compare(*a.Updated), strings.Compare(a.ID, b.ID))
+	})
 }
 
 // readListed reads the run.json of the run id, unless it is the file, of the size and time, that was was read from.
@@ -150,8 +221,13 @@ func listEntry(id string, rec runRecord, lockPath string) schema.RunListEntry {
 	live := known && held
 	graph, version, status := metrics.Clean(rec.Graph), metrics.Clean(rec.GraphVersion), rec.Status
 	created, updated := rec.Created, rec.Updated
-	return schema.RunListEntry{ID: id, Graph: &graph, GraphVersion: &version, Status: &status, State: &state, Created: &created,
+	e := schema.RunListEntry{ID: id, Graph: &graph, GraphVersion: &version, Status: &status, State: &state, Created: &created,
 		Updated: &updated, Live: &live}
+	if rec.Usage != nil && rec.Usage.CostUSD != nil {
+		cost := *rec.Usage.CostUSD
+		e.CostUSD = &cost
+	}
+	return e
 }
 
 // rank is the group of a state in the list (spec §3.6): what runs, what waits for a person or the provider, what

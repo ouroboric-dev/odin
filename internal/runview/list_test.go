@@ -1,6 +1,7 @@
 package runview
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -221,5 +222,126 @@ func TestTheListReadsARunJSONAgainOnlyWhenItChanged(t *testing.T) {
 	listOf(t, r, project)
 	if got := runJSONs(); !slices.Equal(got, []string{runRel("20261209-150000-000001", "run.json")}) {
 		t.Errorf("a list after run.json's time changed opens %v; want that run.json", got)
+	}
+}
+
+// validList holds l to the schema of ygg.run-list/v1.
+func validList(t *testing.T, l *schema.RunList) {
+	t.Helper()
+	b, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(schema.ContractRunList, b); err != nil {
+		t.Fatalf("the list does not hold to %s: %v\n%s", schema.ContractRunList, err, b)
+	}
+}
+
+// Spec §3.4: ListRuns ranks like List, copies the index's fields and reads the cost.
+func TestListRunsRanksLikeList(t *testing.T) {
+	project := t.TempDir()
+	workspace := t.TempDir()
+	base := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	put := func(f runviewtest.Fixture, id string, status run.Status, minutes int, edit func(*run.State)) string {
+		return place(t, f, project, id, func(s *run.State) {
+			s.Status = status
+			s.Updated = base.Add(time.Duration(minutes) * time.Minute)
+			if edit != nil {
+				edit(s)
+			}
+		})
+	}
+	gate := fixture(t, "Gate")
+	cut := runviewtest.Cut(t, gate, 3)
+	done := put(fixture(t, "Done"), "20261209-090000-000001", run.StatusDone, 10, func(s *run.State) { s.Usage.CostUSD = 0.25 })
+	stopped := put(gate, "20261209-090000-000002", run.StatusStopped, 8, nil)
+	running := put(cut, "20261209-090000-000003", run.StatusRunning, 4, nil)
+	release, err := lock.Take(filepath.Join(running, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	refs := []RunRef{
+		{Dir: done, Product: "example-studio", Leaf: "tools/hello", Brief: "say hello"},
+		{Dir: stopped},
+		{Dir: running, Product: "example-studio"},
+	}
+	r := NewReader(16)
+	got := r.ListRuns(workspace, refs)
+	validList(t, got)
+	want := listOf(t, NewReader(16), project)
+	if g, w := ids(got), ids(want); !slices.Equal(g, w) {
+		t.Errorf("the order is %v; want %v", g, w)
+	}
+	if got.Project != workspace {
+		t.Errorf("project = %q; want %q", got.Project, workspace)
+	}
+	for i, e := range want.Runs {
+		g := got.Runs[i]
+		g.Product, g.Leaf, g.Brief = nil, nil, nil
+		same(t, e.ID, e, g)
+	}
+	d := entryOf(t, got, "20261209-090000-000001")
+	if d.Product == nil || *d.Product != "example-studio" || *d.Leaf != "tools/hello" || *d.Brief != "say hello" {
+		t.Errorf("the done run's index fields = %+v", d)
+	}
+	if d.CostUSD == nil || *d.CostUSD != 0.25 {
+		t.Errorf("the done run's cost = %v; want 0.25", d.CostUSD)
+	}
+	s := entryOf(t, got, "20261209-090000-000002")
+	if s.Product != nil || s.Leaf != nil || s.Brief != nil {
+		t.Errorf("empty ref fields must be absent: %+v", s)
+	}
+	r2 := entryOf(t, got, "20261209-090000-000003")
+	if r2.Product == nil || r2.Leaf != nil || *r2.State != "running" {
+		t.Errorf("the running run's entry = %+v", r2)
+	}
+
+	// A run.json with no usage has no cost.
+	b, err := os.ReadFile(filepath.Join(stopped, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "usage")
+	b, _ = json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(stopped, "run.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if e := entryOf(t, r.ListRuns(workspace, refs), "20261209-090000-000002"); e.CostUSD != nil || e.Error != "" {
+		t.Errorf("a run with no usage: %+v", e)
+	}
+}
+
+func TestListRunsNamesAFolderThatIsGone(t *testing.T) {
+	project := t.TempDir()
+	workspace := t.TempDir()
+	gone := filepath.Join(project, ".factory", "runs", "20261209-090000-000001")
+	bad := filepath.Join(project, "somewhere", "else")
+	got := NewReader(16).ListRuns(workspace, []RunRef{{Dir: gone, Product: "p"}, {Dir: bad}, {Dir: ""}})
+	validList(t, got)
+	e := entryOf(t, got, "20261209-090000-000001")
+	if e.Error != "the run's folder is gone" || e.State != nil || e.Product != nil {
+		t.Errorf("the gone run's entry = %+v", e)
+	}
+	if b := entryOf(t, got, "else"); b.Error == "" {
+		t.Errorf("a bad shape has no error: %+v", b)
+	}
+}
+
+func TestListRunsKeepsOneCacheEntryPerRunFolder(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	da := place(t, fixture(t, "Done"), a, "20261209-090000-000001", nil)
+	db := place(t, fixture(t, "Done"), b, "20261209-090000-000001", nil)
+	r := NewReader(16)
+	r.ListRuns(t.TempDir(), []RunRef{{Dir: da}, {Dir: db}})
+	for _, p := range []string{a, b} {
+		if len(r.listed[p]) != 1 {
+			t.Errorf("cache of %s = %v; want one entry", p, r.listed[p])
+		}
 	}
 }
