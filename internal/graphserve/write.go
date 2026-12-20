@@ -42,7 +42,7 @@ func startYgg(c Command) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(exe, c.Args...)
+	cmd := exec.Command(exe, c.Args...) //nolint:gosec // exe is this program, and the arguments are the verb and a run id and gate the handler already validated
 	cmd.Stdout, cmd.Stderr = c.Out, c.Out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -105,7 +105,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusUnprocessableEntity, fmt.Errorf("the %s is one line of text", field))
 		return
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() { //nolint:gosec // dir is built from a run id that run.ValidID accepted, under the project's own .factory/runs
 		fail(w, http.StatusNotFound, fmt.Errorf("no run %s in the project", id))
 		return
 	}
@@ -145,14 +145,14 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	}
 	wait, err := s.start(Command{Args: args, Out: out})
 	if err != nil {
-		out.Close()
+		_ = out.Close() // the process is not running: nothing was written to lose
 		s.release(id)
 		fail(w, http.StatusInternalServerError, fmt.Errorf("could not start ygg %s: %w", verb, err))
 		return
 	}
 	go func() { // the process outlives the request; the run is free for another answer when it ends
-		wait()
-		out.Close()
+		_ = wait() // the process reports its result in the answer log, which the run view reads
+		_ = out.Close()
 		s.release(id)
 	}()
 	answer(w, http.StatusAccepted, map[string]any{"run": id, "gate": b.Gate, "started": true})

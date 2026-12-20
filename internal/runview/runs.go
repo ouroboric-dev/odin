@@ -397,7 +397,7 @@ func addUse(a, b *schema.RunViewUsage) *schema.RunViewUsage {
 	case b == nil:
 		return copyUse(a)
 	}
-	return &schema.RunViewUsage{Usage: a.Usage.Add(b.Usage), Sessions: a.Sessions + b.Sessions, LocalSessions: a.LocalSessions + b.LocalSessions}
+	return &schema.RunViewUsage{Usage: a.Add(b.Usage), Sessions: a.Sessions + b.Sessions, LocalSessions: a.LocalSessions + b.LocalSessions}
 }
 
 // copyUse is a copy of u, so that no two rows of the view share one.

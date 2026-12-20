@@ -16,7 +16,7 @@ func TestGraphServesTheRunView(t *testing.T) {
 	gate := runviewtest.Gate(t)
 	config := graphConfig(t, false)
 	address, stop := graphServing(t, "graph", "--config", config, "--project", gate.Project)
-	res, err := http.Get(address)
+	res, err := http.Get(address) //nolint:gosec // address is the test server this test just started on a local port
 	if err != nil {
 		t.Fatal(err)
 	}

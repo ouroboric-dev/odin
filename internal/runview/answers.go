@@ -38,7 +38,7 @@ func answers(at runAt, held bool) []schema.RunViewAnswer {
 		return nil
 	}
 	entries, err := d.ReadDir(-1)
-	d.Close()
+	_ = d.Close() // a read-only folder: a close error loses nothing
 	if err != nil {
 		return nil
 	}

@@ -116,7 +116,7 @@ func TestRunPageTokensAreTheBrandsCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("bash", script, "--check", abs).CombinedOutput()
+	out, err := exec.Command("bash", script, "--check", abs).CombinedOutput() //nolint:gosec // script is the repository's own tokens-copy.sh, found above, and abs a file of this package
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
