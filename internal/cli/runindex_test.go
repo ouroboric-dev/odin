@@ -228,3 +228,23 @@ func TestWorkspaceReindexAndRemove(t *testing.T) {
 		t.Errorf("remove left the index lines: %+v", refs)
 	}
 }
+
+// serial: sets XDG_CONFIG_HOME. The entry is gone once the list is written, so an index that cannot be rewritten is a
+// warning with the way on, and the exit code is 0.
+func TestWorkspaceRemoveWarnsWhenTheIndexCannotBeRewritten(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if code, _, e := ygg(t, "workspace", "add", "es", filepath.Join(t.TempDir(), "es")); code != 0 {
+		t.Fatalf("add: %d %s", code, e)
+	}
+	if err := os.MkdirAll(filepath.Join(cfg, "ygg", "index.jsonl"), 0o755); err != nil { // a folder where the file goes
+		t.Fatal(err)
+	}
+	code, _, errOut := ygg(t, "workspace", "remove", "es")
+	if code != ExitDone || !strings.Contains(errOut, "warning") || !strings.Contains(errOut, "ygg workspace reindex") {
+		t.Errorf("remove: exit %d, %q; want 0 and a warning that says how to retry", code, errOut)
+	}
+	if _, out, _ := ygg(t, "workspace", "list"); out != "" {
+		t.Errorf("list after remove: %q", out)
+	}
+}

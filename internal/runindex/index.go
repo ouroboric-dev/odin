@@ -4,7 +4,6 @@
 package runindex
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -28,6 +27,9 @@ const (
 	EventStart = "start"
 	EventEnd   = "end"
 )
+
+// lockWait is how long Append waits for the index's lock before it gives up.
+const lockWait = 2 * time.Second
 
 // BriefMax is the most characters of the brief's first line a line keeps.
 const BriefMax = 120
@@ -54,7 +56,10 @@ type Ref struct {
 }
 
 // Index is the file index.jsonl of a config folder.
-type Index struct{ dir, path string }
+type Index struct {
+	dir, path string
+	afterScan func() // tests only: runs after Reindex scanned the root, before it takes the lock
+}
 
 // Open returns the index of the config folder. It reads nothing until a method is called.
 func Open(configDir string) *Index {
@@ -64,12 +69,9 @@ func Open(configDir string) *Index {
 // Append adds one line in a single write on the file opened O_APPEND|O_CREATE, mode 0600. It holds the file's flock
 // while it writes, so two processes that append at once never tear each other's line, and so it can tell a file whose
 // last byte is not a newline (a writer died in the middle of its line): the line then starts with one, and the torn
-// line stays alone and is skipped.
+// line stays alone and is skipped. When another process holds the lock for longer than lockWait, it gives up with an
+// error, which its caller only warns of.
 func (i *Index) Append(l Line) error {
-	data, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(i.dir, 0o700); err != nil {
 		return err
 	}
@@ -77,23 +79,33 @@ func (i *Index) Append(l Line) error {
 	if err != nil {
 		return err
 	}
+	return errors.Join(appendLocked(f, l), unlock(f))
+}
+
+// appendLocked writes one line to f, whose lock the caller holds, in a single write.
+func appendLocked(f *os.File, l Line) error {
+	data, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
 	if torn(f) {
 		data = append([]byte{'\n'}, data...)
 	}
 	_, err = f.Write(append(data, '\n'))
-	return errors.Join(err, unlock(f))
+	return err
 }
 
-// openLocked opens path for appending, creating it with mode 0600, and takes its flock. When Forget replaced the file
-// while this process waited for the lock, it opens the new one.
+// openLocked opens path for appending, creating it with mode 0600, and takes its flock, waiting lockWait at most.
+// When Forget replaced the file while this process waited for the lock, it opens the new one.
 func openLocked(path string) (*os.File, error) {
+	deadline := time.Now().Add(lockWait)
 	for range 10 {
 		f, err := os.OpenFile(filepath.Clean(path), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 		if err != nil {
 			return nil, err
 		}
-		if err := flock(f, syscall.LOCK_EX); err != nil {
-			return nil, errors.Join(err, f.Close())
+		if err := lockBy(f, deadline); err != nil {
+			return nil, errors.Join(fmt.Errorf("%s: %w", path, err), f.Close())
 		}
 		held, err := f.Stat()
 		if err != nil {
@@ -107,6 +119,20 @@ func openLocked(path string) (*os.File, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s: the file kept changing while ygg waited for its lock", path)
+}
+
+// lockBy takes f's flock, trying again until deadline while another process holds it.
+func lockBy(f *os.File, deadline time.Time) error {
+	for {
+		err := flock(f, syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("another process held the index's lock for more than %v", lockWait)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func flock(f *os.File, how int) error {
@@ -140,10 +166,8 @@ func torn(f *os.File) bool {
 // event, a run id and an absolute folder. Every other line is skipped.
 func ParseLines(data []byte) []Line {
 	var out []Line
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		if l, ok := parse(sc.Bytes()); ok {
+	for _, b := range bytes.Split(data, []byte{'\n'}) { // no line is too long to skip alone
+		if l, ok := parse(b); ok {
 			out = append(out, l)
 		}
 	}
@@ -277,11 +301,6 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 	if !st.IsDir() {
 		return 0, fmt.Errorf("%s is not a folder", root)
 	}
-	ls, err := i.lines()
-	if err != nil {
-		return 0, err
-	}
-	held := fold(ls)
 	var found []string // run folders
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -311,13 +330,36 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 		return 0, err
 	}
 	sort.Strings(found)
+	if i.afterScan != nil {
+		i.afterScan()
+	}
+	// The scan holds no lock, as it may be long; what the index holds is read, and the lines appended, under one
+	// lock, so a line another process appends in between is seen and never followed by one of another workspace.
+	if err := os.MkdirAll(i.dir, 0o700); err != nil {
+		return 0, err
+	}
+	f, err := openLocked(i.path)
+	if err != nil {
+		return 0, err
+	}
+	added, err := i.appendMissing(f, workspace, found)
+	return added, errors.Join(err, unlock(f))
+}
+
+// appendMissing appends to f, whose lock the caller holds, a start line for each run folder the index does not hold.
+func (i *Index) appendMissing(f *os.File, workspace string, found []string) (int, error) {
+	data, err := io.ReadAll(f) // a new file reads from its start; O_APPEND moves only the writes
+	if err != nil {
+		return 0, err
+	}
+	held := fold(ParseLines(data))
 	added := 0
 	for _, dir := range found {
 		id := filepath.Base(dir)
 		if _, ok := held[id]; ok {
 			continue
 		}
-		if err := i.Append(lineOf(workspace, dir, id)); err != nil {
+		if err := appendLocked(f, lineOf(workspace, dir, id)); err != nil {
 			return added, err
 		}
 		held[id] = Line{}

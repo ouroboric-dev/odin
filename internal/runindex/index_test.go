@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -286,5 +287,93 @@ func TestReindex(t *testing.T) {
 	}
 	if _, err := i.Reindex("es", filepath.Join(root, "missing")); err == nil {
 		t.Error("a missing root is not an error")
+	}
+}
+
+// A lock that another process holds for longer than the wait makes Append fail after about lockWait, so ygg run only
+// warns, and never hangs.
+func TestAppendGivesUpOnAHeldLock(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	i := Open(cfg)
+	if err := i.Append(line("start", id1, "es")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(cfg, "index.jsonl"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- i.Append(line("start", id2, "es")) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Append wrote while another held the lock")
+		}
+		if waited := time.Since(start); waited < time.Second {
+			t.Errorf("Append gave up after %v, want about %v", waited, lockWait)
+		}
+	case <-time.After(lockWait + 5*time.Second):
+		t.Fatal("Append still waits for the lock")
+	}
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	if refs, _ := i.Runs("es"); len(refs) != 1 {
+		t.Errorf("refs %+v, want only the first run", refs)
+	}
+}
+
+// A line longer than any scanner buffer is skipped alone: the lines after it still fold.
+func TestAHugeLineSkipsOnlyItself(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	i := Open(cfg)
+	if err := i.Append(line("start", id1, "es")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(cfg, "index.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(f, "{\"event\":\"start\",\"run\":%q,\"brief\":%q}\n", id3, strings.Repeat("x", 3<<20/2))
+	f.Close()
+	if err := i.Append(line("start", id2, "es")); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.Append(line("end", id1, "es")); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := i.Runs("es")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 2 || refs[0].Run != id1 || !refs[0].Ended || refs[1].Run != id2 {
+		t.Errorf("refs %+v; want %s ended and %s", refs, id1, id2)
+	}
+}
+
+// A start line that another process appends while Reindex scans is seen by Reindex, which then adds no line of its
+// own for that run: the run keeps the workspace the other line gave it.
+func TestReindexSeesALineAppendedWhileItScans(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeRun(t, filepath.Join(root, "p"), id1, `{}`)
+	writeRun(t, filepath.Join(root, "p"), id2, `{}`)
+	i := Open(t.TempDir())
+	i.afterScan = func() {
+		if err := Open(i.dir).Append(line("start", id1, "other")); err != nil {
+			t.Error(err)
+		}
+	}
+	added, err := i.Reindex("es", root)
+	if err != nil || added != 1 {
+		t.Fatalf("reindex: %d, %v; want 1", added, err)
+	}
+	if refs, _ := i.Runs("other"); len(refs) != 1 || refs[0].Run != id1 {
+		t.Errorf("the other line was overwritten: other holds %+v", refs)
 	}
 }

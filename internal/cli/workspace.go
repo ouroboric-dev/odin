@@ -49,8 +49,12 @@ func (c *command) workspace(args []string) int {
 		if err := list.Remove(rest[0]); err != nil {
 			return c.refuse(err)
 		}
+		// The entry is gone: an index that cannot be rewritten is a warning, since lines of a workspace the list does
+		// not hold show on no page.
 		if err := runindex.Open(cfg).Forget(rest[0]); err != nil {
-			return c.refuse(fmt.Errorf("workspace %s is removed from the list, but its lines are still in the run index: %w", rest[0], err))
+			fmt.Fprintf(c.err, "ygg: warning: workspace %s is removed from the list, but its lines stay in the run index (%v). "+
+				"No page shows them while the list holds no workspace %s; if you add it again they come back with it, "+
+				"and ygg workspace reindex %s adds the runs they miss.\n", rest[0], err, rest[0], rest[0])
 		}
 		return ExitDone
 	case "reindex":
