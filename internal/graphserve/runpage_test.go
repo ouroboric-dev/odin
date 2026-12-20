@@ -1,8 +1,10 @@
 package graphserve
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,7 +153,7 @@ func TestRunPageRowsKeepTheirOwnEntry(t *testing.T) {
 func TestRunPageScriptsWaitForTheBody(t *testing.T) {
 	html := pageOf(t, runPageServer(t))
 	tags := regexp.MustCompile(`<script[^>]*>`).FindAllString(html, -1)
-	want := map[string]bool{"a/mode.js": false, "a/motion.js": false, "a/runs.js": true, "a/serpent.js": true, "a/run.js": true, "a/layout.js": true, "a/map.js": true, "a/mapview.js": true, "a/detail.js": true, "a/page.js": true}
+	want := map[string]bool{"a/mode.js": false, "a/motion.js": false, "a/runs.js": true, "a/clean.js": true, "a/serpent.js": true, "a/run.js": true, "a/layout.js": true, "a/map.js": true, "a/mapview.js": true, "a/detail.js": true, "a/page.js": true}
 	if len(tags) != len(want) {
 		t.Fatalf("the page has %d script tags, want %d: %v", len(tags), len(want), tags)
 	}
@@ -166,5 +168,57 @@ func TestRunPageScriptsWaitForTheBody(t *testing.T) {
 		} else if got := strings.Contains(tag, " defer"); got != deferred {
 			t.Errorf("%s: defer is %v, want %v", m[1], got, deferred)
 		}
+	}
+}
+
+// The delete of a run (run-cleaning spec §3.5, RC-T06): the picked row's delete asks for the level, reads api/clean-plan
+// then and only then, shows a refusal in words with no confirm or the size and a confirm that POSTs exactly {id, level,
+// discard_unpushed}, offers the discard of unpushed work only as the person's own tick, and follows the clean to its end.
+// Its cases are in testdata/runpage/clean.test.js, run by node against clean.js, runs.js and page.js.
+func TestRunPageDeletes(t *testing.T) {
+	node := nodeOrSkip(t)
+	out, err := exec.Command(node, "testdata/runpage/clean.test.js", "runpage/clean.js", "runpage/runs.js", "runpage/page.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// The delete's icon is the brand's trash, a template of the page cloned by page.js, never markup a script writes.
+func TestRunPageHasTheTrashIcon(t *testing.T) {
+	html := pageOf(t, runPageServer(t))
+	m := regexp.MustCompile(`(?s)<template id="trash">(.*?)</template>`).FindStringSubmatch(html)
+	if m == nil {
+		t.Fatal("page.html has no <template id=\"trash\">")
+	}
+	for _, d := range []string{`<path d="M10 11v6"/>`, `<path d="M14 11v6"/>`, `<path d="M3 6h18"/>`} {
+		if !strings.Contains(m[1], d) {
+			t.Errorf("the trash template is not the brand's trash.svg: it lacks %s", d)
+		}
+	}
+	if !strings.Contains(m[1], `aria-hidden="true"`) {
+		t.Error("the trash icon is not aria-hidden: the button carries the name")
+	}
+}
+
+// The page asks once whether its server has the delete's routes, with GET api/clean-log and no id, which walks nothing:
+// the graph editor's server, which has none, answers a plain 404 there and for api/clean-plan; the dashboard answers
+// its own 404 with a JSON error, before any lookup. clean.js's routes reads the one from the other.
+func TestRunPageDeleteRoutesProbe(t *testing.T) {
+	s := runPageServer(t)
+	for _, route := range []string{"api/clean-log", "api/clean-log?id=" + runID(1), "api/clean-plan?id=" + runID(1) + "&level=run"} {
+		w := ask(s, http.MethodGet, "/g/"+s.key+"/"+route, nil)
+		var body struct{ Error string }
+		if w.Code != http.StatusNotFound || json.Unmarshal(w.Body.Bytes(), &body) == nil {
+			t.Errorf("the editor's %s = %d %q, want a plain 404", route, w.Code, w.Body)
+		}
+	}
+	x := newDashboard(t)
+	w := dask(x.d, http.MethodGet, x.runs("example-studio")+"api/clean-log", nil)
+	var body struct{ Error string }
+	if w.Code != http.StatusNotFound || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error == "" {
+		t.Errorf("the dashboard's api/clean-log with no id = %d %q, want its JSON 404", w.Code, w.Body)
+	}
+	if !strings.Contains(runPageFile(t, "clean.js"), "'api/clean-log'") {
+		t.Error("clean.js does not probe api/clean-log")
 	}
 }

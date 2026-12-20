@@ -129,8 +129,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   gap: var(--space-2);
   width: 100%;
   padding: var(--space-2) var(--space-3) var(--space-2) calc(var(--space-3) - 3px);
-  border-top: 1px solid var(--color-border);
-  border-left: 3px solid transparent;
+  border-left: 3px solid transparent; /* the rule above a row is its item's (the delete's part, below) */
   text-align: left;
 }
 .run:hover { background: var(--color-bg); }
@@ -141,6 +140,45 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .run .words.need { color: var(--color-accent-text); }
 .run .words.failed { color: var(--color-crit); }
 .run .words.done { color: var(--color-ok); }
+
+/* delete:start: the delete of a run (DESIGN.md, The delete): the picked row's trash and its dialog. Each colour here
+   names its ground with --on (and --as: shape for a fill that is not letters), and a style test checks each pair in
+   both modes. */
+.runs li { display: flex; align-items: stretch; border-top: 1px solid var(--color-border); --on: var(--color-surface); }
+.runs li .run { flex: 1 1 auto; min-width: 0; }
+.runs li:has(> .run[aria-current="true"]) { background: var(--color-bg); color: var(--color-text); --on: var(--color-bg); }
+.del { flex: none; align-self: center; margin: 0 var(--space-3) 0 var(--space-1); color: var(--color-text); border-color: var(--color-muted); --on: var(--color-bg); }
+.del:hover { border-color: var(--color-text); --on: var(--color-bg); }
+.levels { display: grid; gap: var(--space-1); min-width: 0; margin: var(--space-2) 0; padding: 0; border: 0; }
+.levels legend { margin-bottom: var(--space-1); padding: 0; }
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-1);
+  min-height: var(--target);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-button);
+  cursor: pointer;
+  --on: var(--color-bg);
+}
+.choice:hover, .choice:has(input:checked) { border-color: var(--color-text); --on: var(--color-bg); }
+.choice:has(input:disabled) { cursor: default; }
+.choice input, .discard input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--color-text); --on: var(--color-bg); --as: shape; }
+.discard input { margin: 0; }
+.choice-name { display: block; font: var(--weight-ui) var(--text-small)/var(--leading-body) var(--font-ui); }
+.choice-words { display: block; font: var(--weight-body) var(--text-small)/var(--leading-body) var(--font-body); color: var(--color-muted); --on: var(--color-bg); }
+.plan-lead { margin-top: var(--space-1); font: var(--weight-ui) var(--text-small)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
+.plan-lead.refused { color: var(--color-crit); --on: var(--color-bg); }
+.plan-lead.ok { color: var(--color-ok); --on: var(--color-bg); }
+.plan-detail { margin-top: var(--space-1); font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); --on: var(--color-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.discard { display: flex; align-items: center; gap: var(--space-1); min-height: var(--target); margin-top: var(--space-2); font: var(--weight-ui) var(--text-small) var(--font-ui); cursor: pointer; }
+.clean-log { margin-top: var(--space-2); max-height: 40vh; }
+.choice[hidden], .plan-detail[hidden], .discard[hidden], .clean-log[hidden] { display: none; }
+/* The confirm while the plan of a tick is not read yet: the one disabled button of the page (DESIGN.md, The delete). */
+.cmd:disabled, .cmd.invert:disabled { background: var(--color-bg); color: var(--color-muted); border-color: var(--color-border); cursor: default; --on: var(--color-bg); }
+/* delete:end */
 
 /* The serpent ring, in the colour of the run's state; closed when done. */
 .ring { width: 20px; height: 20px; flex: none; fill: currentColor; stroke: none; }

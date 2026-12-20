@@ -3,6 +3,7 @@ package graphserve
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -153,4 +154,68 @@ func inlineFaults(page string) []string {
 	}
 	slices.Sort(faults)
 	return faults
+}
+
+// The scripts of the run list and the delete write text only: no markup is parsed from what the server says (a reason,
+// a log), and the delete's confirm is a button of the page's own dialog, never the browser's confirm.
+func TestRunPageListAndDeleteWriteTextOnly(t *testing.T) {
+	for _, name := range []string{"page.js", "runs.js", "clean.js"} {
+		src := runPageFile(t, name)
+		for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function(",
+			"DOMParser", "createContextualFragment", "confirm(", "alert(", "prompt(", ".style"} {
+			if strings.Contains(src, banned) {
+				t.Errorf("%s uses %s", name, banned)
+			}
+		}
+	}
+	if !strings.Contains(runPageFile(t, "page.js"), "showModal") {
+		t.Error("page.js opens no dialog for the delete")
+	}
+}
+
+// deleteCSS is the delete's part of page.css, between its two marks.
+func deleteCSS(t *testing.T) string {
+	t.Helper()
+	css := runPageFile(t, "page.css")
+	_, rest, ok := strings.Cut(css, "/* delete:start")
+	part, _, ok2 := strings.Cut(rest, "/* delete:end */")
+	if !ok || !ok2 {
+		t.Fatal("page.css has no part between /* delete:start and /* delete:end */")
+	}
+	_, part, _ = strings.Cut(part, "*/") // the rest of the opening comment
+	return part
+}
+
+// The delete's rules keep the brand's tokens and the Named Ground Rule: each colour names its ground with --on, and each
+// pair passes WCAG AA in both modes.
+func TestRunPageDeleteKeepsTheBrand(t *testing.T) {
+	css := deleteCSS(t)
+	if len(cssRules(css)) < 5 {
+		t.Fatalf("the delete's part of page.css holds %d rules", len(cssRules(css)))
+	}
+	for _, f := range styleFaults(css, Assets()) {
+		t.Error("page.css, the delete: " + f)
+	}
+	light, dark := tokenColours(t, runPageFile(t, "tokens.css"))
+	for _, f := range pairFaults(css, light, dark) {
+		t.Error("page.css, the delete: " + f)
+	}
+	for _, want := range []string{".del", ".choice", ".discard", ".clean-log", ":disabled"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the delete's part of page.css lacks %s", want)
+		}
+	}
+}
+
+// The design file says what the delete does and which routes it uses.
+func TestDesignSaysTheDelete(t *testing.T) {
+	b, err := os.ReadFile("../../DESIGN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"api/clean-plan", "api/clean-log", "POST api/clean", "discard_unpushed", "trash"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("DESIGN.md does not name %q", want)
+		}
+	}
 }
