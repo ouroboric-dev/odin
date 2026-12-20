@@ -16,6 +16,7 @@ func wsMain(t *testing.T, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
+// serial: sets XDG_CONFIG_HOME.
 func TestWorkspaceCommands(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfg)
@@ -62,6 +63,7 @@ func TestWorkspaceCommands(t *testing.T) {
 	}
 }
 
+// serial: sets XDG_CONFIG_HOME.
 func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := t.TempDir()
