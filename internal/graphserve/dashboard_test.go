@@ -234,12 +234,26 @@ func TestDashboardRoutes(t *testing.T) {
 		}
 	}
 
-	t.Run("the landing page and its files wait for RD-T07", func(t *testing.T) {
-		for _, target := range []string{x.root(), x.root() + "a/tokens.css"} {
-			if w := dask(d, http.MethodGet, target, nil); w.Code != http.StatusNotFound {
-				t.Errorf("GET %s = %d, want 404 until the landing page", target, w.Code)
+	t.Run("the landing page and its files", func(t *testing.T) {
+		w := dget(t, d, x.root())
+		headers(t, w, "text/html; charset=utf-8")
+		if !strings.Contains(w.Body.String(), `id="workspaces"`) {
+			t.Errorf("the landing page is served: %.200s", w.Body)
+		}
+		for _, name := range []string{"page.css", "tokens.css", "page.js", "workspaces.js", "mode.js", "logo/logo.svg", "fonts/Inter-Regular.woff2"} {
+			headers(t, dget(t, d, x.root()+"a/"+name), kindOf(name))
+		}
+		if kindOf("page.css") != "text/css; charset=utf-8" || kindOf("page.js") != "text/javascript; charset=utf-8" {
+			t.Error("the files are not served as stylesheet and script")
+		}
+		// The page file is never an asset, and the run page's own scripts are not the landing page's.
+		for _, name := range []string{"page.html", "runs.js", "detail.js", "", "logo", "../page.html", "a/page.css"} {
+			if w := dask(d, http.MethodGet, x.root()+"a/"+name, nil); w.Code != http.StatusNotFound {
+				t.Errorf("GET a/%s = %d, want 404", name, w.Code)
 			}
 		}
+		// The run page's files are the run page's, under each workspace's path.
+		dget(t, d, x.runs("example-studio")+"a/runs.js")
 	})
 	t.Run("api/workspaces", func(t *testing.T) {
 		w := dget(t, d, x.root()+"api/workspaces")
@@ -355,7 +369,7 @@ func TestDashboardRefusals(t *testing.T) {
 	x := newDashboard(t)
 	d := x.d
 	key := d.Key()
-	gets := []string{x.root() + "api/workspaces", x.runs("example-studio"), x.runs("example-studio") + "a/page.css",
+	gets := []string{x.root(), x.root() + "a/page.css", x.root() + "api/workspaces", x.runs("example-studio"), x.runs("example-studio") + "a/page.css",
 		x.runs("example-studio") + "api/runs", x.runs("example-studio") + "api/run?id=" + x.gate,
 		x.runs("example-studio") + "api/view?run=" + x.gate}
 
@@ -603,6 +617,23 @@ func TestDashboardPolicy(t *testing.T) {
 		if strings.Contains(w.Body.String(), x.d.Key()) {
 			t.Error("the page holds the key")
 		}
+	}
+	// The landing page's policy is built for the key's root, which its files (a/) and its one route (api/) are under.
+	w := dget(t, x.d, x.root())
+	want := strings.NewReplacer("%[1]s", "http://"+host+x.root()+"a/", "%[2]s", "http://"+host+x.root()+"api/").Replace(cspWant)
+	if got := w.Header().Get("Content-Security-Policy"); got != want {
+		t.Errorf("the policy of the landing page is\n%s\nwant\n%s", got, want)
+	}
+	for k, v := range map[string]string{"X-Frame-Options": "DENY", "Cross-Origin-Opener-Policy": "same-origin"} {
+		if got := w.Header().Get(k); got != v {
+			t.Errorf("the landing page's %s is %q, want %q", k, got, v)
+		}
+	}
+	if strings.Contains(w.Body.String(), x.d.Key()) {
+		t.Error("the landing page holds the key")
+	}
+	if csp := dask(x.d, http.MethodGet, x.root(), map[string]string{"Host": "localhost:4321"}).Header().Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src http://localhost:4321"+x.root()+"api/;") {
+		t.Errorf("the landing page's policy for localhost: %s", csp)
 	}
 	l := dask(x.d, http.MethodGet, x.runs("example-studio"), map[string]string{"Host": "localhost:4321"})
 	if csp := l.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src http://localhost:4321"+x.runs("example-studio")+"api/;") {

@@ -87,6 +87,50 @@ func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
 	}
 }
 
+// serial: sets XDG_CONFIG_HOME. unassigned is the dashboard's name for the runs of no workspace: add refuses it, and
+// writes nothing.
+func TestWorkspaceAddRefusesUnassigned(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	dir := filepath.Join(t.TempDir(), "u")
+	code, _, e := wsMain(t, "workspace", "add", "unassigned", dir)
+	if code != ExitRefused || !strings.Contains(e, "unassigned") || !strings.Contains(e, "reserved") {
+		t.Errorf("add unassigned: exit %d, %q; want 2 naming the reserved word", code, e)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the refusal made the folder")
+	}
+	if _, err := os.Stat(filepath.Join(cfg, "ygg", "workspaces.yaml")); !os.IsNotExist(err) {
+		t.Error("the refusal wrote the list")
+	}
+}
+
+// serial: sets XDG_CONFIG_HOME. A list that holds unassigned (written by hand, or before the name was reserved) still
+// lists, and remove repairs it and leaves the others.
+func TestWorkspaceRemoveRepairsUnassigned(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if err := os.MkdirAll(filepath.Join(cfg, "ygg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	text := "workspaces:\n  - {name: example-studio, dir: /w/es}\n  - {name: unassigned, dir: /w/u}\n"
+	if err := os.WriteFile(filepath.Join(cfg, "ygg", "workspaces.yaml"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, e := wsMain(t, "workspace", "list"); code != 0 || out != "example-studio\t/w/es\nunassigned\t/w/u\n" {
+		t.Errorf("list: %d %q %s", code, out, e)
+	}
+	if code, _, e := wsMain(t, "workspace", "remove", "unassigned"); code != 0 {
+		t.Fatalf("remove unassigned: %d %s", code, e)
+	}
+	if code, out, e := wsMain(t, "workspace", "list"); code != 0 || out != "example-studio\t/w/es\n" {
+		t.Errorf("list after remove: %d %q %s", code, out, e)
+	}
+	if code, _, _ := wsMain(t, "workspace", "add", "unassigned", filepath.Join(t.TempDir(), "u")); code != ExitRefused {
+		t.Errorf("add unassigned after the repair: exit %d, want 2", code)
+	}
+}
+
 // serial: sets XDG_CONFIG_HOME.
 func TestWorkspaceAddRollsBackWhenTheConfigFails(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())

@@ -102,7 +102,7 @@ func (s *Server) Handler(port int) http.Handler {
 		switch {
 		case rest == "":
 			if allow(w, r, http.MethodGet) {
-				s.servePage(w, r.Host, keyPath(s.key))
+				servePage(w, "runpage/page.html", r.Host, keyPath(s.key))
 			}
 		case strings.HasPrefix(rest, "a/"):
 			if allow(w, r, http.MethodGet) {
@@ -207,11 +207,12 @@ func answerValid(w http.ResponseWriter, c schema.Contract, v any) {
 	w.Write(append(raw, '\n'))
 }
 
-// The page is served with a policy that lets it run its own script and read its own files and routes, and nothing else.
-// base is the path the page is served at, which its files (a/) and routes (api/) are under: /g/<key>/ for the graph
-// editor, /g/<key>/<workspace>/runs/ for a workspace of the dashboard.
-func (s *Server) servePage(w http.ResponseWriter, host, base string) {
-	page, err := fs.ReadFile(pageFS, "runpage/page.html")
+// servePage serves file, a page of pageFS, with a policy that lets it run its own script and read its own files and
+// routes, and nothing else. base is the path the page is served at, which its files (a/) and routes (api/) are under:
+// /g/<key>/ for the graph editor and the dashboard's landing page, /g/<key>/<workspace>/runs/ for a workspace of the
+// dashboard.
+func servePage(w http.ResponseWriter, file, host, base string) {
+	page, err := fs.ReadFile(pageFS, file)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

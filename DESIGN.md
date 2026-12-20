@@ -962,6 +962,16 @@ A native modal dialog, made once so a refresh does not close an open one: 480 px
 backdrop is plain `surface`. The buttons are the page's command buttons (32 px, the button's edge; the confirm turned
 over).
 
+### The dashboard's landing page
+
+`ygg dashboard` opens on a page of its own (`internal/graphserve/dashboardpage`): the bar with the logo and the runs of
+every workspace ("3 running · 12 total", Caption `muted`), then the workspaces, one full-width row each, 720 px wide at
+most: the name in UI, the counts in Mono `muted`, and a 16 px chevron, the whole row a link to the workspace's run page
+(hover paints it `surface`). `unassigned`, the runs of no workspace, comes last, with the words "the runs of no
+workspace". With no workspace the page says how to make one, `ygg workspace add NAME DIR`. It reads the list every
+15 seconds and nothing moves. Its stylesheet keeps the Named Ground Rule: each colour names its ground with `--on`, and
+a style test checks each pair in both modes.
+
 ### The tab
 
 A run goes on for hours, and the operator follows it from another tab. The tab is where they see it without looking at

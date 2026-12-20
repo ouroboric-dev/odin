@@ -150,6 +150,27 @@ func TestRunWritesIndex(t *testing.T) {
 		}
 	})
 
+	t.Run("unassigned is reserved, as a flag and in the config", func(t *testing.T) {
+		for _, c := range []struct{ extra, flag string }{{"", "unassigned"}, {"workspace: unassigned\n", ""}} {
+			dir, config := project(t, "script.yaml", c.extra)
+			args := []string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t)}
+			if c.flag != "" {
+				args = append(args, "--workspace", c.flag)
+			}
+			before, _ := os.ReadFile(filepath.Join(cfg, "ygg", "index.jsonl"))
+			code, _, errOut := ygg(t, args...)
+			if code != ExitRefused || !strings.Contains(errOut, `"unassigned"`) || !strings.Contains(errOut, "reserved") {
+				t.Errorf("%q: exit %d, %q; want 2 naming the reserved word", args, code, errOut)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".factory", "runs")); err == nil {
+				t.Errorf("%+v: a refused run made .factory/runs", c)
+			}
+			if after, _ := os.ReadFile(filepath.Join(cfg, "ygg", "index.jsonl")); string(after) != string(before) {
+				t.Errorf("%+v: a refused run wrote to the index", c)
+			}
+		}
+	})
+
 	t.Run("the config's workspace, and --workspace over it", func(t *testing.T) {
 		for _, c := range []struct{ flag, want string }{{"", "es"}, {"other", "other"}} {
 			dir, config := project(t, "script.yaml", "workspace: es\n")
