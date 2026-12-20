@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -67,9 +68,12 @@ func (l *List) All() ([]Entry, error) {
 	return out, nil
 }
 
+// check is the rule of an entry as the list is read: a name of schema.ValidWorkspace and an absolute dir. It takes the
+// reserved word unassigned, which only Add refuses: a list written by hand or before the word was reserved still
+// reads, so ygg workspace remove can repair it.
 func check(name, dir string) error {
-	if err := CheckName(name); err != nil {
-		return err
+	if !schema.ValidWorkspace(name) {
+		return fmt.Errorf("%q is not a workspace name: lower case letters, digits and -, starting with a letter, 32 characters at most, and never a or api", name)
 	}
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("the folder %q of workspace %q is not an absolute path", dir, name)
@@ -77,8 +81,11 @@ func check(name, dir string) error {
 	return nil
 }
 
-// Add appends an entry. An invalid or taken name or a relative dir is an error, and nothing is written.
+// Add appends an entry. An invalid, reserved or taken name or a relative dir is an error, and nothing is written.
 func (l *List) Add(name, dir string) error {
+	if err := CheckName(name); err != nil {
+		return err
+	}
 	if err := check(name, dir); err != nil {
 		return err
 	}

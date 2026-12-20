@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
 // ygg dashboard (run-dashboard-workspaces spec §3.5, acceptance 4): one page for the machine, at an address that
@@ -171,5 +173,21 @@ func TestDashboardPortInUse(t *testing.T) {
 	}
 	if strings.Contains(out, "http://") {
 		t.Errorf("it printed an address it does not serve: %q", out)
+	}
+}
+
+// The dashboard's source never lists a workspace called unassigned, which a list written by hand may hold: the route
+// unassigned/runs/ is the runs of no workspace, and the landing page would show the name twice.
+func TestDashboardSourceDropsUnassigned(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	text := "workspaces:\n  - {name: example-studio, dir: /w/es}\n  - {name: unassigned, dir: /w/u}\n"
+	if err := os.WriteFile(filepath.Join(cfg, "workspaces.yaml"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := dashboardSource{list: workspace.OpenList(cfg), index: runindex.Open(cfg)}
+	all, err := src.Workspaces()
+	if err != nil || fmt.Sprint(all) != "[{example-studio /w/es}]" {
+		t.Errorf("Workspaces() = %v, %v; want example-studio alone", all, err)
 	}
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // unassigned is the dashboard's name for the runs of no workspace: no workspace may take it (run-dashboard-workspaces
-// §3.5). The rule is CheckName's, which Add, the list's reader and ygg run share.
+// §3.5). The rule is CheckName's, which Add and ygg run hold; the list's reader takes the name (below).
 func TestCheckNameReservesUnassigned(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"example-studio", "es", "z9", "unassigned-2", "un"} {
@@ -39,5 +39,44 @@ func TestListAddRefusesUnassigned(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(filepath.Join(cfg, "workspaces.yaml")); string(after) != string(before) {
 		t.Error("a refused add changed the list")
+	}
+}
+
+// A list written before the name was reserved, or by hand, may hold unassigned: it still reads, so list, remove and
+// the dashboard keep working, and remove repairs it. The reader still refuses an invalid name, a duplicate and a
+// relative folder.
+func TestListReadsAndRemovesUnassigned(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	file := filepath.Join(cfg, "workspaces.yaml")
+	text := "workspaces:\n  - {name: example-studio, dir: /w/es}\n  - {name: unassigned, dir: /w/u}\n"
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := OpenList(cfg)
+	all, err := l.All()
+	if err != nil || len(all) != 2 || all[1].Name != Unassigned {
+		t.Fatalf("All() = %v, %v; want both entries", all, err)
+	}
+	if _, err := l.Lookup(Unassigned); err != nil {
+		t.Errorf("Lookup(unassigned) = %v", err)
+	}
+	if err := l.Remove(Unassigned); err != nil {
+		t.Fatalf("Remove(unassigned) = %v", err)
+	}
+	if all, err := l.All(); err != nil || len(all) != 1 || all[0].Name != "example-studio" {
+		t.Errorf("after remove: %v, %v", all, err)
+	}
+	for _, bad := range []string{
+		"workspaces:\n  - {name: unassigned, dir: rel}\n",
+		"workspaces:\n  - {name: unassigned, dir: /a}\n  - {name: unassigned, dir: /b}\n",
+		"workspaces:\n  - {name: api, dir: /a}\n",
+	} {
+		if err := os.WriteFile(file, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.All(); err == nil {
+			t.Errorf("%q should be refused", bad)
+		}
 	}
 }

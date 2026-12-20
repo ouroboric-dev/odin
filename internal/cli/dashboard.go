@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"syscall"
 
 	"github.com/ouroboric-dev/odin/internal/graphserve"
@@ -100,6 +101,14 @@ type dashboardSource struct {
 	index *runindex.Index
 }
 
-func (s dashboardSource) Workspaces() ([]workspace.Entry, error) { return s.list.All() }
+// Workspaces is the list without an entry called unassigned, which a list written by hand may hold: the dashboard's
+// route unassigned/runs/ is the runs of no workspace, and the name would show twice.
+func (s dashboardSource) Workspaces() ([]workspace.Entry, error) {
+	all, err := s.list.All()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(e workspace.Entry) bool { return e.Name == workspace.Unassigned }), nil
+}
 
 func (s dashboardSource) Runs(name string) ([]runindex.Ref, error) { return s.index.Runs(name) }
