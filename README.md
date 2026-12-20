@@ -33,6 +33,7 @@ ygg starter [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
 ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
 ygg report  <run-id> [--commit] [--project <dir>]
 ygg board   [--project <dir>] | --all [--projects <file>]
+ygg workspace add <name> <dir> | list | remove <name>
 ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]
 ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
 ygg doctor  [--project <dir>] [--config <factory.yaml>] [--root <dir>]
@@ -195,6 +196,13 @@ and Done, in the plan's order, each with its leaf and, for a blocked task or one
 in the operator's local list, `$XDG_CONFIG_HOME/ouroboric/projects.yaml` (or `~/.config/ouroboric/projects.yaml`, or the file
 `--projects` names): `projects:` and a list of absolute paths. A path that is not a project umbrella, or one project whose board cannot be read, refuses the whole list.
 `--projects` without `--all` is refused.
+
+`ygg workspace` keeps the operator's list of workspaces of the run dashboard, `$XDG_CONFIG_HOME/ygg/workspaces.yaml` (or
+`~/.config/ygg/workspaces.yaml`): `workspaces:` and a list of `name` and absolute `dir`. `add <name> <dir>` makes the folder,
+adds the entry and writes `<dir>/factory.yaml` from an example with `workspace: <name>` (placeholder roles and caps, no
+credential); when the folder already holds a `factory.yaml` it is left as it is, and the command prints the line `workspace: <name>`
+to add to it. A name is lower case letters, digits and `-`, starting with a letter, 32 characters at most, never `a` or `api`.
+`list` prints `NAME<TAB>DIR`; `remove` drops the entry and deletes no folder. A refusal exits 2 and writes nothing.
 
 `ygg bridge` is the factory's side of the Harbor bridge (`bench/harbor`). The Harbor adapter starts it and sends the brief
 on standard input as one JSON line. It makes a scratch project (and names its folder on standard error), runs the graph on the brief, reports the cost
