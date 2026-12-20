@@ -31,6 +31,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # The module and build caches, saved by the push to main and read by every pull request (a cache is per
+      # repository). A path that does not exist is skipped.
+      - name: cache the Go modules and builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+            /tmp/gomodcache
+            /tmp/gocache
+          key: go-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('**/go.mod', '**/go.sum') }}
+          restore-keys: |
+            go-${{ github.job }}-${{ matrix.shard }}-
       - name: test
         # As a non-root user: the sandbox code refuses to run as root.
         env:
@@ -38,7 +51,8 @@ jobs:
         run: |
           useradd -m ci
           chown -R ci:ci "$GITHUB_WORKSPACE"
-          run() { su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOCACHE=/tmp/gocache $1"; }
+          run() { su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
+            GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomodcache $1"; }
           # internal/engine is split in two: its tests, sorted, go to engine-1 and engine-2 by turns, so each half stays
           # well under go test's 10-minute limit. A test added later falls in one half by its name.
           case "$SHARD" in
@@ -68,6 +82,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # The module and build caches, saved by the push to main and read by every pull request (a cache is per
+      # repository). A path that does not exist is skipped.
+      - name: cache the Go modules and builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+            /tmp/gomodcache
+            /tmp/gocache
+          key: go-${{ github.job }}-${{ hashFiles('**/go.mod', '**/go.sum') }}
+          restore-keys: |
+            go-${{ github.job }}-
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: vet
