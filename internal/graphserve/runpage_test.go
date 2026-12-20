@@ -101,22 +101,21 @@ func TestRunPageStyleKeepsTheBrand(t *testing.T) {
 	}
 }
 
-// tokens.css is the copy tokens-copy.sh writes, and is current with the brand's source, when the brand repo is at
-// the place the script lives (a sibling checkout); else the check is skipped, as the script cannot run.
+// brandCopyScript is the umbrella's scripts/tokens-copy.sh, seen from this package when Odin is checked out in the
+// umbrella (products/yggdrasil/engine/odin). A standalone checkout does not have it.
+const brandCopyScript = "../../../../../../scripts/tokens-copy.sh"
+
+// tokens.css is the copy tokens-copy.sh writes, and is current with the brand's source, when the umbrella's script is
+// there; else the check is skipped, as the script cannot run.
 func TestRunPageTokensAreTheBrandsCopy(t *testing.T) {
-	script := os.Getenv("TOKENS_COPY_SCRIPT")
-	if script == "" {
-		home, _ := os.UserHomeDir()
-		script = filepath.Join(home, "brunogbv/ouroboric/ouroboric/scripts/tokens-copy.sh")
-	}
-	if _, err := os.Stat(script); err != nil {
-		t.Skip("tokens-copy.sh is not here: " + script)
+	if _, err := os.Stat(brandCopyScript); err != nil {
+		t.Skip("tokens-copy.sh is not here: " + brandCopyScript)
 	}
 	abs, err := filepath.Abs("runpage/tokens.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("bash", script, "--check", abs).CombinedOutput() //nolint:gosec // script is the repository's own tokens-copy.sh, found above, and abs a file of this package
+	out, err := exec.CommandContext(t.Context(), "bash", brandCopyScript, "--check", abs).CombinedOutput()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:

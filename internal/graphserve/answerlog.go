@@ -6,7 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"syscall"
 	"time"
@@ -34,11 +34,17 @@ func AnswerLog(project, id, gate, verb string) (*os.File, error) {
 	if verb != "approve" && verb != "reject" {
 		return nil, fmt.Errorf("%q is not a verb of an answer", verb)
 	}
-	dir := run.Dir(project, id)
-	at := project
+	// The run's folder is reached through the project's own root, one part at a time, so that no part can be a link
+	// and nothing can lead out of the project.
+	proj, err := os.OpenRoot(project)
+	if err != nil {
+		return nil, err
+	}
+	defer proj.Close()
+	at := ""
 	for _, part := range []string{".factory", "runs", id} {
-		at = filepath.Join(at, part)
-		info, err := os.Lstat(at) //nolint:gosec // at is the project joined with .factory, runs and an id that run.ValidID accepted
+		at = path.Join(at, part)
+		info, err := proj.Lstat(at)
 		if err != nil {
 			return nil, err
 		}
@@ -46,7 +52,7 @@ func AnswerLog(project, id, gate, verb string) (*os.File, error) {
 			return nil, fmt.Errorf("%s is not a folder: the answer log is made in a run's own folder only", part)
 		}
 	}
-	root, err := os.OpenRoot(dir) //nolint:gosec // dir is the run folder of an id that run.ValidID accepted, and each part of it was checked to be a folder, not a link, above
+	root, err := proj.OpenRoot(at)
 	if err != nil {
 		return nil, err
 	}
