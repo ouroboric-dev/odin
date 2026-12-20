@@ -251,6 +251,25 @@ func (i *Index) Last(dir string) (Line, bool) {
 // atomically: a temporary file in the folder, synced, renamed over it. Lines it cannot read are kept as they are. A
 // missing file is nothing to do.
 func (i *Index) Forget(workspace string) error {
+	return i.rewrite(func(l Line) bool { return l.Workspace == workspace })
+}
+
+// RemoveDirs rewrites the file without the lines of the run folders dirs (ygg runs rm), as Forget does: under the
+// file's flock and atomically. A folder is compared clean, as the fold does. Lines it cannot read are kept.
+func (i *Index) RemoveDirs(dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	gone := map[string]bool{}
+	for _, d := range dirs {
+		gone[filepath.Clean(d)] = true
+	}
+	return i.rewrite(func(l Line) bool { return gone[filepath.Clean(l.Dir)] })
+}
+
+// rewrite rewrites the file without the lines that read and that drop says go, under the file's flock and
+// atomically. A missing file is nothing to do.
+func (i *Index) rewrite(drop func(Line) bool) error {
 	if _, err := os.Stat(i.path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -264,7 +283,7 @@ func (i *Index) Forget(workspace string) error {
 	}
 	var kept bytes.Buffer
 	for _, b := range bytes.Split(data, []byte{'\n'}) {
-		if l, ok := parse(b); ok && l.Workspace == workspace {
+		if l, ok := parse(b); ok && drop(l) {
 			continue
 		}
 		if len(bytes.TrimSpace(b)) > 0 {

@@ -1,0 +1,169 @@
+package runclean
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/tree"
+)
+
+// gitWait bounds each git call of the probe.
+const gitWait = 10 * time.Second
+
+// prsMax is the most bytes of prs.txt the probe reads: one line a pull request.
+const prsMax = 1 << 20
+
+// commitPattern is a full commit id, SHA-1 or SHA-256: what run.json records, and nothing git could read as an option.
+var commitPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// probe is the real Probe. locked stands for lock.HeldOrUnknown when it is not nil (tests).
+type probe struct {
+	locked func(path string) (held, known bool)
+}
+
+// NewProbe is the Probe of the real world: the run's lock and run.json, the tree's git dirs, prs.txt and git.
+func NewProbe() Probe { return probe{} }
+
+// Running reads the run's lock without taking it (run.Locked); when the lock cannot be read, run.json's status
+// decides, and a run.json that cannot be read counts as running.
+func (p probe) Running(runDir string) (bool, bool) {
+	locked := p.locked
+	if locked == nil {
+		locked = lock.HeldOrUnknown
+	}
+	held, known := locked(filepath.Join(runDir, "lock"))
+	if known {
+		return held, true
+	}
+	s, err := run.LoadStateToRead(runDir)
+	if err != nil {
+		return true, false
+	}
+	return s.Status == run.StatusRunning, false
+}
+
+// Landed is each leaf of run.json whose landed commit is not its base, sorted by leaf, with the leaf's git dir and
+// working copy as the project's tree gives them (never the leaf's own .git file); those are "" when the tree cannot
+// be read, and Held then has only prs.txt to go by.
+func (p probe) Landed(runDir string) ([]Landed, error) {
+	s, err := run.LoadStateToRead(runDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []Landed
+	for leaf, rec := range s.Leaves {
+		if rec.Landed == "" || rec.Landed == rec.Base {
+			continue
+		}
+		out = append(out, Landed{Leaf: leaf, Commit: rec.Landed})
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Leaf < out[b].Leaf })
+	if len(out) == 0 {
+		return nil, nil
+	}
+	nodes := leafNodes(runindex.ProjectOf(runDir))
+	for i := range out {
+		if n, ok := nodes[filepath.Clean(out[i].Leaf)]; ok {
+			out[i].GitDir, out[i].Dir = n.GitDir, n.Dir
+		}
+	}
+	return out, nil
+}
+
+// leafNodes is the checked-out leaves of the tree that holds project, by their path from the project; none when the
+// tree cannot be read. It reads the project's own root, never the root a run.json names.
+func leafNodes(project string) map[string]tree.Node {
+	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
+	defer cancel()
+	out := map[string]tree.Node{}
+	root, rel, err := tree.FindRoot(ctx, project)
+	if err != nil {
+		return out
+	}
+	// A walk that fails part of the way keeps the leaves it saw: a leaf it did not see has no git dir.
+	_ = tree.Walk(ctx, root, func(n tree.Node) error {
+		if !n.Present || n.Umbrella != nil {
+			return nil
+		}
+		if p, err := filepath.Rel(rel, n.Path); err == nil && filepath.IsLocal(p) {
+			out[p] = n
+		}
+		return nil
+	})
+	return out
+}
+
+// Held reports whether a line of workFolder/prs.txt names the leaf and the commit, as ygg-run-prs.sh writes it
+// (<path> <repo> <url> <branch> <landed>), or else whether the commit is an ancestor of the leaf's origin/main, as
+// the leaf's git dir has it now (the probe fetches nothing). A commit that a squash merge rewrote is held only by
+// prs.txt.
+func (p probe) Held(workFolder string, l Landed) (bool, error) {
+	if !commitPattern.MatchString(l.Commit) {
+		return false, fmt.Errorf("%q is not a commit id", l.Commit)
+	}
+	named, err := namedInPrs(filepath.Join(workFolder, "prs.txt"), l)
+	if err != nil || named {
+		return named, err
+	}
+	if l.GitDir == "" {
+		return false, fmt.Errorf("the leaf %s is not checked out in the project's tree, so its origin/main cannot be read", l.Leaf)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
+	defer cancel()
+	repo := git.Repo{GitDir: l.GitDir, WorkTree: l.Dir}
+	if _, err := repo.Run(ctx, "cat-file", "-e", l.Commit+"^{commit}"); err != nil {
+		return false, fmt.Errorf("the leaf %s does not have the commit %s", l.Leaf, l.Commit)
+	}
+	_, err = repo.Run(ctx, "merge-base", "--is-ancestor", l.Commit, "refs/remotes/origin/main")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	}
+	return false, fmt.Errorf("the leaf %s: %w", l.Leaf, err)
+}
+
+// namedInPrs reports whether the file prs, when it is there, has a line of l's leaf and commit. A prs.txt that is not
+// a regular file is an error.
+func namedInPrs(prs string, l Landed) (bool, error) {
+	st, err := os.Lstat(prs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() {
+		return false, fmt.Errorf("%s is not a regular file", prs)
+	}
+	f, err := os.Open(filepath.Clean(prs))
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(io.LimitReader(f, prsMax))
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) == 5 && fields[0] == l.Leaf && fields[4] == l.Commit {
+			return true, nil
+		}
+	}
+	return false, sc.Err()
+}

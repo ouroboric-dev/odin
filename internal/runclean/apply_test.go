@@ -1,0 +1,360 @@
+package runclean
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/runindex"
+)
+
+func mustMake(t *testing.T, all []runindex.Ref, req Request, probe Probe) *Plan {
+	t.Helper()
+	p, err := Make(all, req, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Blocked() {
+		t.Fatalf("plan blocked: %+v", p.Decisions)
+	}
+	return p
+}
+
+// Each level removes what the plan said, and the index loses the lines of what went.
+func TestApplyRemovesWhatThePlanSaid(t *testing.T) {
+	t.Parallel()
+	t.Run("forget", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		ix := index(t, a, b)
+		before := snapshot(t, filepath.Dir(project))
+		var doc doctor
+		removed, err := Apply(mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA}, Level: Forget}, newProbe()), ix, newProbe(), doc.run)
+		if err != nil || !slices.Equal(removed, []string{a.Dir}) {
+			t.Fatalf("Apply: %v, %v", removed, err)
+		}
+		sameSnap(t, "forget", snapshot(t, filepath.Dir(project)), before)
+		if got := dirsOf(t, ix); !slices.Equal(got, []string{b.Dir}) {
+			t.Errorf("index %v, want only %s", got, b.Dir)
+		}
+		if len(doc.calls) != 0 {
+			t.Errorf("forget called the doctor: %v", doc.calls)
+		}
+	})
+	t.Run("run", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		ix := index(t, a, b)
+		before := snapshot(t, filepath.Dir(project))
+		var doc doctor
+		removed, err := Apply(mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA}, Level: Run}, newProbe()), ix, newProbe(), doc.run)
+		if err != nil || !slices.Equal(removed, []string{a.Dir}) {
+			t.Fatalf("Apply: %v, %v", removed, err)
+		}
+		sameSnap(t, "run", snapshot(t, filepath.Dir(project)), without(before, a.Dir))
+		if got := dirsOf(t, ix); !slices.Equal(got, []string{b.Dir}) {
+			t.Errorf("index %v, want only %s", got, b.Dir)
+		}
+		if !slices.Equal(doc.calls, []string{project}) {
+			t.Errorf("doctor calls %v, want %s once", doc.calls, project)
+		}
+	})
+	t.Run("clone", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		w := filepath.Dir(project)
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		ix := index(t, a, b)
+		before := snapshot(t, filepath.Dir(w))
+		var doc doctor
+		removed, err := Apply(mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Clone}, newProbe()), ix, newProbe(), doc.run)
+		if err != nil || !slices.Equal(removed, []string{a.Dir, b.Dir}) {
+			t.Fatalf("Apply: %v, %v", removed, err)
+		}
+		sameSnap(t, "clone", snapshot(t, filepath.Dir(w)), without(before, w))
+		if got := dirsOf(t, ix); len(got) != 0 {
+			t.Errorf("index still holds %v", got)
+		}
+		if !slices.Equal(doc.calls, []string{project}) {
+			t.Errorf("doctor calls %v, want %s once", doc.calls, project)
+		}
+	})
+	t.Run("clone in a work folder that holds more", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		w := filepath.Dir(project)
+		write(t, filepath.Join(w, "notes.txt"), "mine")
+		a := addRun(t, project, idA, true)
+		ix := index(t, a)
+		before := snapshot(t, w)
+		var doc doctor
+		if _, err := Apply(mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()), ix, newProbe(), doc.run); err != nil {
+			t.Fatal(err)
+		}
+		sameSnap(t, "clone, work stays", snapshot(t, w), without(before, project))
+	})
+	t.Run("skip refused", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		ix := index(t, a, b)
+		probe := newProbe()
+		probe.running[b.Dir] = true
+		before := snapshot(t, filepath.Dir(project))
+		p, err := Make([]runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Run, SkipRefused: true}, probe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc doctor
+		removed, err := Apply(p, ix, probe, doc.run)
+		if err != nil || !slices.Equal(removed, []string{a.Dir}) {
+			t.Fatalf("Apply: %v, %v", removed, err)
+		}
+		sameSnap(t, "skip refused", snapshot(t, filepath.Dir(project)), without(before, a.Dir))
+	})
+}
+
+// A blocked plan changes nothing.
+func TestApplyRefusesABlockedPlan(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+	ix := index(t, a, b)
+	probe := newProbe()
+	probe.running[b.Dir] = true
+	p, err := Make([]runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Run}, probe)
+	if err != nil || !p.Blocked() {
+		t.Fatalf("plan %+v, %v; want blocked", p, err)
+	}
+	before := snapshot(t, filepath.Dir(project))
+	var doc doctor
+	if removed, err := Apply(p, ix, probe, doc.run); err == nil || len(removed) != 0 {
+		t.Errorf("Apply of a blocked plan: %v, %v", removed, err)
+	}
+	sameSnap(t, "blocked", snapshot(t, filepath.Dir(project)), before)
+	if got := dirsOf(t, ix); len(got) != 2 {
+		t.Errorf("index %v", got)
+	}
+}
+
+// A run that starts again between the plan and the apply is not removed, and nothing else is either.
+func TestApplyLocksAgain(t *testing.T) {
+	t.Parallel()
+	for _, lvl := range levels {
+		project := work(t, "w")
+		a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+		ix := index(t, a, b)
+		probe := newProbe()
+		p := mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: lvl}, probe)
+		probe.running[b.Dir] = true // a resume starts
+		before := snapshot(t, filepath.Dir(filepath.Dir(project)))
+		var doc doctor
+		removed, err := Apply(p, ix, probe, doc.run)
+		if err == nil || !strings.Contains(err.Error(), idB) || len(removed) != 0 {
+			t.Errorf("%v: Apply = %v, %v; want an error naming %s and nothing removed", lvl, removed, err, idB)
+		}
+		sameSnap(t, lvl.String(), snapshot(t, filepath.Dir(filepath.Dir(project))), before)
+		if got := dirsOf(t, ix); len(got) != 2 {
+			t.Errorf("%v: index %v, want both runs", lvl, got)
+		}
+		if len(doc.calls) != 0 {
+			t.Errorf("%v: doctor called %v", lvl, doc.calls)
+		}
+	}
+}
+
+// Apply takes no folder the index does not hold now: a second clean of the same run finds it gone.
+func TestApplyReadsTheIndexAgain(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	p := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe())
+	if err := ix.RemoveDirs([]string{a.Dir}); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, project)
+	var doc doctor
+	if removed, err := Apply(p, ix, newProbe(), doc.run); err == nil || len(removed) != 0 {
+		t.Errorf("Apply of a run the index no longer holds: %v, %v", removed, err)
+	}
+	sameSnap(t, "gone from the index", snapshot(t, project), before)
+}
+
+// A symlink in what would go, or on the way to it, is refused and never followed: its target stays.
+func TestSymlinkIsNeverFollowed(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "keep.txt"), "precious")
+	keep := snapshot(t, outside)
+
+	t.Run("in the run folder", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		a := addRun(t, project, idA, true)
+		if err := os.Symlink(outside, filepath.Join(a.Dir, "outputs", "link")); err != nil {
+			t.Fatal(err)
+		}
+		for _, lvl := range []Level{Run, Clone} {
+			refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, newProbe()), "symlink", filepath.Join(a.Dir, "outputs", "link"))
+		}
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Forget}, newProbe()))
+	})
+	t.Run("in the clone", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		a := addRun(t, project, idA, true)
+		if err := os.Symlink(outside, filepath.Join(project, "node_modules")); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()), "symlink")
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe()))
+	})
+	t.Run("a symlinked project", func(t *testing.T) {
+		t.Parallel()
+		real := work(t, "real")
+		addRun(t, real, idA, true)
+		w := filepath.Join(t.TempDir(), "w")
+		if err := os.MkdirAll(w, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		project := filepath.Join(w, "project")
+		if err := os.Symlink(real, project); err != nil {
+			t.Fatal(err)
+		}
+		ref := runindex.Ref{Run: idA, Workspace: "es", Dir: filepath.Join(project, ".factory", "runs", idA), Disposable: true}
+		before := snapshot(t, filepath.Dir(real))
+		for _, lvl := range []Level{Run, Clone} {
+			refused(t, one(t, []runindex.Ref{ref}, Request{IDs: []string{idA}, Level: lvl}, newProbe()), "symlink", project)
+		}
+		sameSnap(t, "the project's target", snapshot(t, filepath.Dir(real)), before)
+	})
+	t.Run("a symlinked .factory", func(t *testing.T) {
+		t.Parallel()
+		real := work(t, "real")
+		addRun(t, real, idA, true)
+		project := work(t, "w")
+		if err := os.Symlink(filepath.Join(real, ".factory"), filepath.Join(project, ".factory")); err != nil {
+			t.Fatal(err)
+		}
+		ref := runindex.Ref{Run: idA, Workspace: "es", Dir: filepath.Join(project, ".factory", "runs", idA), Disposable: true}
+		refused(t, one(t, []runindex.Ref{ref}, Request{IDs: []string{idA}, Level: Run}, newProbe()), "symlink")
+	})
+	t.Run("planted after the plan", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		a := addRun(t, project, idA, true)
+		ix := index(t, a)
+		p := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe())
+		if err := os.Symlink(outside, filepath.Join(a.Dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshot(t, project)
+		var doc doctor
+		if removed, err := Apply(p, ix, newProbe(), doc.run); err == nil || !strings.Contains(err.Error(), "symlink") || len(removed) != 0 {
+			t.Errorf("Apply: %v, %v; want a symlink refused", removed, err)
+		}
+		sameSnap(t, "planted", snapshot(t, project), before)
+	})
+	sameSnap(t, "the link's target", snapshot(t, outside), keep)
+}
+
+// readOnly makes dir a folder nothing can be removed from, until the test ends.
+func readOnly(t *testing.T, dir string) {
+	t.Helper()
+	st, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, st.Mode().Perm()&^0o222); err != nil { // no write bit
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, st.Mode().Perm()) })
+}
+
+// A delete that fails half-way leaves the index holding the lines of what is still on disk.
+func TestApplyKeepsTheIndexTrue(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root removes from a folder it cannot write")
+	}
+	t.Run("a run folder that does not go", func(t *testing.T) {
+		t.Parallel()
+		p1, p2 := work(t, "w1"), work(t, "w2")
+		a, b := addRun(t, p1, idA, true), addRun(t, p2, idB, true)
+		ix := index(t, a, b)
+		plan := mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Run}, newProbe())
+		readOnly(t, filepath.Dir(b.Dir))
+		var doc doctor
+		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
+			t.Fatalf("Apply = %v, %v; want %s removed and an error", removed, err, a.Dir)
+		}
+		if _, err := os.Lstat(b.Dir); err != nil {
+			t.Errorf("%s: %v", b.Dir, err)
+		}
+		if got := dirsOf(t, ix); !slices.Equal(got, []string{b.Dir}) {
+			t.Errorf("index %v, want %s", got, b.Dir)
+		}
+	})
+	t.Run("a doctor that fails", func(t *testing.T) {
+		t.Parallel()
+		p1, p2 := work(t, "w1"), work(t, "w2")
+		a, b := addRun(t, p1, idA, true), addRun(t, p2, idB, true)
+		ix := index(t, a, b)
+		plan := mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Clone}, newProbe())
+		doc := doctor{fail: map[string]bool{p1: true}}
+		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
+			t.Fatalf("Apply = %v, %v; want %s removed and an error", removed, err, a.Dir)
+		}
+		if _, err := os.Lstat(p1); err != nil {
+			t.Errorf("the project went though its containers may hold it: %v", err)
+		}
+		if _, err := os.Lstat(b.Dir); err != nil {
+			t.Errorf("%s: %v", b.Dir, err)
+		}
+		if got := dirsOf(t, ix); !slices.Equal(got, []string{b.Dir}) {
+			t.Errorf("index %v, want %s", got, b.Dir)
+		}
+	})
+	t.Run("a clone that does not go", func(t *testing.T) {
+		t.Parallel()
+		project := work(t, "w")
+		w := filepath.Dir(project)
+		a := addRun(t, project, idA, true)
+		ix := index(t, a)
+		plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
+		readOnly(t, w)
+		var doc doctor
+		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
+			t.Fatalf("Apply = %v, %v; want the run removed and an error", removed, err)
+		}
+		if got := dirsOf(t, ix); len(got) != 0 {
+			t.Errorf("index %v, want the removed run gone", got)
+		}
+	})
+}
+
+// Before the clone goes, Apply looks again: a run that appeared in it since the plan keeps it.
+func TestApplyLooksAtTheCloneAgain(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
+	c := addRun(t, project, idC, true)
+	var doc doctor
+	removed, err := Apply(plan, ix, newProbe(), doc.run)
+	if err == nil || !strings.Contains(err.Error(), idC) || len(removed) != 0 {
+		t.Fatalf("Apply = %v, %v; want an error naming %s and nothing removed", removed, err, idC)
+	}
+	if _, err := os.Lstat(c.Dir); err != nil {
+		t.Errorf("the new run went: %v", err)
+	}
+}

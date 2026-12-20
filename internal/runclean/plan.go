@@ -1,0 +1,456 @@
+// Package runclean cleans old runs at three levels (spec run-cleaning §3): forget a run's lines of the index, remove
+// its folder and its containers, or remove the disposable clone that holds it. Make decides, for each run of a
+// request, whether it may go and what would go; Apply removes it, looking at every run again first. No path comes from
+// a request: a run is named by its id, or by the folder the index holds for it, and every folder Apply removes is one
+// of the index's run folders or, at level clone, the project above it.
+package runclean
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runindex"
+)
+
+// Level is how much of a run goes; each level is the one before and more.
+type Level int
+
+// The levels (spec §3.2). The zero Level is none.
+const (
+	Forget Level = iota + 1 // the run's lines of the index
+	Run                     // and the run's folder, and the containers of its sandbox
+	Clone                   // and the whole disposable clone, and the work folder around it when nothing else is in it
+)
+
+var levelNames = map[Level]string{Forget: "forget", Run: "run", Clone: "clone"}
+
+func (l Level) String() string {
+	if n, ok := levelNames[l]; ok {
+		return n
+	}
+	return fmt.Sprintf("Level(%d)", int(l))
+}
+
+// ParseLevel reads forget, run or clone.
+func ParseLevel(s string) (Level, error) {
+	for l, n := range levelNames {
+		if n == s {
+			return l, nil
+		}
+	}
+	return 0, fmt.Errorf("%q is not a level: forget, run or clone", s)
+}
+
+// Request names the runs to clean. IDs are run ids, each looked up in the index; an id that names runs of more than
+// one folder is refused as ambiguous. Dirs are run folders, each one the index holds, for a caller that already
+// picked a run of the index (the dashboard's row). Each run is decided once, however often it is named.
+type Request struct {
+	IDs             []string
+	Dirs            []string
+	Level           Level
+	DiscardUnpushed bool // let a run go whose landed commits no pull request holds
+	SkipRefused     bool // apply the rest when some runs are refused
+}
+
+// Decision is what the plan says of one run.
+type Decision struct {
+	Run, Dir, Project string // Dir and Project are "" for a run the index does not hold
+	Level             Level
+	Refused           bool
+	Reason            string // set when Refused; names the way out
+	// Bytes is what would go: the regular files of the run's folder, or at level clone of the project and of the work
+	// folder when it goes. Two runs of one clone count the clone once, on the first of them.
+	Bytes int64
+}
+
+// Plan is the decisions of a request, in the order it named the runs.
+type Plan struct {
+	Decisions   []Decision
+	skipRefused bool
+}
+
+// Blocked reports whether a decision is refused and the request did not say to skip the refused.
+func (p *Plan) Blocked() bool {
+	if p.skipRefused {
+		return false
+	}
+	return slices.ContainsFunc(p.Decisions, func(d Decision) bool { return d.Refused })
+}
+
+// Landed is a commit a run landed on a leaf's main: run.json's landed commit of the leaf, when it is not the base.
+// GitDir and Dir are the leaf's git dir and working copy as the tree gives them; "" when the tree cannot tell.
+type Landed struct {
+	Leaf, Commit string
+	GitDir, Dir  string
+}
+
+// Probe is what Make and Apply ask of the world besides the index and the folders: NewProbe's, or a test's.
+type Probe interface {
+	// Running reports whether a process runs the run of runDir. known is false when its lock cannot be read; running
+	// is then what the run's run.json says, and true when that cannot be read.
+	Running(runDir string) (running bool, known bool)
+	// Landed is the leaves where the run landed a commit beyond the leaf's base, with that commit.
+	Landed(runDir string) ([]Landed, error)
+	// Held reports whether a pull request holds l: prs.txt of workFolder names it, or it is on the leaf's
+	// origin/main.
+	Held(workFolder string, l Landed) (bool, error)
+}
+
+// Make decides each run of req. all is the index's runs. It fails only on a request that names no run or no level; a
+// run it cannot take is a refused decision. It changes nothing.
+func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
+	if _, ok := levelNames[req.Level]; !ok {
+		return nil, errors.New("no level: forget, run or clone")
+	}
+	if len(req.IDs)+len(req.Dirs) == 0 {
+		return nil, errors.New("no run to clean")
+	}
+	p := &Plan{skipRefused: req.SkipRefused}
+	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
+	seen := map[string]bool{}
+	add := func(key string, ref *runindex.Ref, d Decision) {
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		d.Level = req.Level
+		p.Decisions = append(p.Decisions, d)
+		refs = append(refs, ref)
+	}
+	for _, id := range req.IDs {
+		ref, d := byID(all, id)
+		key := "id " + id
+		if ref != nil {
+			key = ref.Dir
+		}
+		add(key, ref, d)
+	}
+	for _, dir := range req.Dirs {
+		ref, d := byDir(all, dir)
+		key := "dir " + dir
+		if ref != nil {
+			key = ref.Dir
+		}
+		add(key, ref, d)
+	}
+	requested := map[string]bool{}
+	for i, ref := range refs {
+		if ref != nil && !p.Decisions[i].Refused {
+			requested[ref.Dir] = true
+		}
+	}
+	counted := map[string]bool{} // the clones whose bytes a decision carries
+	for i, ref := range refs {
+		d := &p.Decisions[i]
+		if ref == nil || d.Refused {
+			continue
+		}
+		if reason := decide(d, *ref, req, probe, requested, counted); reason != "" {
+			d.Refused, d.Reason, d.Bytes = true, reason, 0
+		}
+	}
+	if req.Level == Clone {
+		refuseSiblings(p.Decisions)
+	}
+	return p, nil
+}
+
+// byID is the ref of id, or a refused decision when the index holds no run of it, or runs of it in more than one
+// folder.
+func byID(all []runindex.Ref, id string) (*runindex.Ref, Decision) {
+	if !run.ValidID(id) {
+		return nil, Decision{Run: id, Refused: true, Reason: fmt.Sprintf("%q is not a run id", id)}
+	}
+	var found []runindex.Ref
+	for _, r := range all {
+		if r.Run == id {
+			found = append(found, r)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, Decision{Run: id, Refused: true, Reason: unknown(id)}
+	case 1:
+		return &found[0], Decision{Run: id}
+	}
+	projects := make([]string, 0, len(found))
+	for _, r := range found {
+		projects = append(projects, runindex.ProjectOf(r.Dir))
+	}
+	return nil, Decision{Run: id, Refused: true, Reason: fmt.Sprintf("run %s is in more than one project (%s): name the run by its folder, as the dashboard does",
+		id, strings.Join(projects, ", "))}
+}
+
+// byDir is the ref whose folder is dir, or a refused decision when the index holds none.
+func byDir(all []runindex.Ref, dir string) (*runindex.Ref, Decision) {
+	for i := range all {
+		if filepath.IsAbs(dir) && all[i].Dir == filepath.Clean(dir) {
+			return &all[i], Decision{Run: all[i].Run}
+		}
+	}
+	return nil, Decision{Run: filepath.Base(dir), Refused: true, Reason: unknown(dir)}
+}
+
+func unknown(what string) string {
+	return fmt.Sprintf("%s is not in the index: ygg workspace reindex adds the runs of a folder", what)
+}
+
+// shaped reports whether ref's folder is <project>/.factory/runs/<its id>, absolute and clean.
+func shaped(ref runindex.Ref) bool {
+	return run.ValidID(ref.Run) && filepath.IsAbs(ref.Dir) && filepath.Clean(ref.Dir) == ref.Dir &&
+		run.Dir(runindex.ProjectOf(ref.Dir), ref.Run) == ref.Dir
+}
+
+// decide fills d from ref and returns why the run cannot go at req's level, or "". requested is the run folders of
+// the request; counted the clones whose bytes an earlier decision carries.
+func decide(d *Decision, ref runindex.Ref, req Request, probe Probe, requested, counted map[string]bool) string {
+	d.Run, d.Dir = ref.Run, ref.Dir
+	if !shaped(ref) {
+		return fmt.Sprintf("the index names the folder %s for run %s, which is not <project>/.factory/runs/%s: it is refused as unknown",
+			ref.Dir, ref.Run, ref.Run)
+	}
+	d.Project = runindex.ProjectOf(ref.Dir)
+	if reason := running(ref.Run, ref.Dir, probe); reason != "" {
+		return reason
+	}
+	if req.Level == Forget {
+		return ""
+	}
+	if reason := runFolder(d.Project, ref.Dir); reason != "" {
+		return reason
+	}
+	bytes, link, err := scan(ref.Dir)
+	if err != nil {
+		return fmt.Sprintf("cannot read %s: %v", ref.Dir, err)
+	}
+	if link != "" {
+		return symlink(ref.Dir, link)
+	}
+	d.Bytes = bytes
+	if !req.DiscardUnpushed {
+		if reason := unpushed(ref, filepath.Dir(d.Project), probe); reason != "" {
+			return reason
+		}
+	}
+	if req.Level != Clone {
+		return ""
+	}
+	if !ref.Disposable {
+		return fmt.Sprintf("the project %s is not a disposable clone: the index has no marker for run %s; --level run removes the run alone",
+			d.Project, ref.Run)
+	}
+	if reason := cloneHolds(d.Project, func(dir string) bool { return requested[dir] }, probe); reason != "" {
+		return reason
+	}
+	cloneBytes, link, err := scan(d.Project)
+	if err != nil {
+		return fmt.Sprintf("cannot read %s: %v", d.Project, err)
+	}
+	if link != "" {
+		return symlink(d.Project, link)
+	}
+	if counted[d.Project] {
+		d.Bytes = 0
+		return ""
+	}
+	counted[d.Project] = true
+	d.Bytes = cloneBytes
+	if extra, goes := workGoes(filepath.Dir(d.Project)); goes {
+		d.Bytes += extra
+	}
+	return ""
+}
+
+// running is why a running run cannot go, or "".
+func running(id, dir string, probe Probe) string {
+	on, known := probe.Running(dir)
+	if !on {
+		return ""
+	}
+	status := fmt.Sprintf("ygg status %s --project %s", id, runindex.ProjectOf(dir))
+	if !known {
+		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s shows it", id, status)
+	}
+	return fmt.Sprintf("run %s is running: %s shows it; it can go once it has stopped", id, status)
+}
+
+// runFolder is why the folders from project down to the run folder dir are not each a real folder, or "".
+func runFolder(project, dir string) string {
+	factory := filepath.Join(project, ".factory")
+	for _, p := range []string{project, factory, filepath.Join(factory, "runs"), dir} {
+		if reason := realDir(p); reason != "" {
+			if p == dir && strings.HasSuffix(reason, "is gone") {
+				return reason + ": --level forget removes its lines"
+			}
+			return reason
+		}
+	}
+	return ""
+}
+
+// realDir is why p is not a folder that is not a symlink, or "".
+func realDir(p string) string {
+	st, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return p + " is gone"
+	case err != nil:
+		return fmt.Sprintf("cannot read %s: %v", p, err)
+	case st.Mode()&fs.ModeSymlink != 0:
+		return symlink(p, p)
+	case !st.IsDir():
+		return p + " is not a folder"
+	}
+	return ""
+}
+
+func symlink(dir, link string) string {
+	if dir == link {
+		return fmt.Sprintf("%s is a symlink, which ygg never follows or removes through: remove it by hand", link)
+	}
+	return fmt.Sprintf("%s holds a symlink, %s, which ygg never follows or removes through: remove it by hand, or use --level forget", dir, link)
+}
+
+// scan is the bytes of the regular files under dir, and the first symlink at or under it, which it never follows.
+func scan(dir string) (bytes int64, link string, err error) {
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			link = p
+			return filepath.SkipAll
+		}
+		if d.Type().IsRegular() {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			bytes += info.Size()
+		}
+		return nil
+	})
+	return bytes, link, err
+}
+
+// unpushed is why the commits ref's run landed are not all held by a pull request, or "".
+func unpushed(ref runindex.Ref, work string, probe Probe) string {
+	ls, err := probe.Landed(ref.Dir)
+	if err != nil {
+		return fmt.Sprintf("cannot read what run %s landed: %v; --discard-unpushed lets it go", ref.Run, err)
+	}
+	for _, l := range ls {
+		held, err := probe.Held(work, l)
+		if err != nil {
+			return fmt.Sprintf("cannot tell whether a pull request holds %s, which run %s landed in %s: %v; --discard-unpushed lets it go",
+				l.Commit, ref.Run, l.Leaf, err)
+		}
+		if !held {
+			return fmt.Sprintf("run %s landed %s in %s, which no pull request holds (prs.txt does not name it and it is not on origin/main): "+
+				"open its pull request, or pass --discard-unpushed", ref.Run, l.Commit, l.Leaf)
+		}
+	}
+	return ""
+}
+
+// allowed reports whether name is a file ygg-backlog-run.sh and ygg-run-prs.sh leave beside a clone.
+func allowed(name string) bool {
+	if name == "brief.md" || name == "run.txt" || name == "prs.txt" {
+		return true
+	}
+	ok, _ := filepath.Match("pr-*.md", name)
+	return ok
+}
+
+// cloneShape is why project is not the clone <work>/project of a work folder, or "".
+func cloneShape(project string) string {
+	work := filepath.Dir(project)
+	if filepath.Base(project) != "project" || work == filepath.Dir(work) {
+		return fmt.Sprintf("the project %s is not <work>/project, the clone ygg-backlog-run.sh makes: --level run removes the run alone", project)
+	}
+	return realDir(work)
+}
+
+// cloneHolds is why the clone project cannot go with the runs that going says go, or "": it is not of the shape
+// <work>/project, it holds a run that is not going or that is running, a bump, or a ygg advances a run of it.
+func cloneHolds(project string, going func(dir string) bool, probe Probe) string {
+	if reason := cloneShape(project); reason != "" {
+		return reason
+	}
+	runs := filepath.Join(project, ".factory", "runs")
+	entries, err := os.ReadDir(runs)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf("cannot read %s: %v", runs, err)
+	}
+	for _, e := range entries {
+		dir := filepath.Join(runs, e.Name())
+		if !going(dir) {
+			return fmt.Sprintf("the clone %s holds the run %s, which is not in the request: name it too, or use --level run", project, e.Name())
+		}
+		if on, _ := probe.Running(dir); on {
+			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg status %s --project %s shows it",
+				project, e.Name(), e.Name(), project)
+		}
+	}
+	deps := filepath.Join(project, ".factory", "deps")
+	if entries, err := os.ReadDir(deps); err == nil && len(entries) > 0 {
+		return fmt.Sprintf("the clone %s holds a bump in %s: --level run removes the run alone", project, deps)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf("cannot read %s: %v", deps, err)
+	}
+	if held, _ := lock.HeldOrUnknown(run.RunsLock(project)); held {
+		return fmt.Sprintf("a ygg process is advancing a run of the clone %s: wait for it, or use --level run", project)
+	}
+	return ""
+}
+
+// workGoes reports whether the work folder holds nothing but the clone and the files allowed beside it, and the
+// bytes of those files.
+func workGoes(work string) (int64, bool) {
+	entries, err := os.ReadDir(work)
+	if err != nil {
+		return 0, false
+	}
+	var bytes int64
+	for _, e := range entries {
+		if e.Name() == "project" && e.Type().IsDir() {
+			continue
+		}
+		if !allowed(e.Name()) || !e.Type().IsRegular() {
+			return 0, false
+		}
+		info, err := e.Info()
+		if err != nil {
+			return 0, false
+		}
+		bytes += info.Size()
+	}
+	return bytes, true
+}
+
+// refuseSiblings refuses, at level clone, every run of a clone of which one run is refused: the clone goes with all
+// its runs or not at all.
+func refuseSiblings(ds []Decision) {
+	bad := map[string]string{} // project: a refused run of it
+	for _, d := range ds {
+		if d.Refused && d.Project != "" {
+			if _, ok := bad[d.Project]; !ok {
+				bad[d.Project] = d.Run
+			}
+		}
+	}
+	for i := range ds {
+		d := &ds[i]
+		if other, ok := bad[d.Project]; ok && !d.Refused {
+			d.Refused, d.Bytes = true, 0
+			d.Reason = fmt.Sprintf("the run %s of the same clone %s is refused: the clone goes only with all its runs", other, d.Project)
+		}
+	}
+}

@@ -1,0 +1,232 @@
+package runclean
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/runindex"
+)
+
+// A running run is refused at every level, with the command that shows it (acceptance 1); a run whose lock cannot
+// be read and that says running is refused too.
+func TestRunningIsRefused(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	for _, lvl := range levels {
+		probe := newProbe()
+		probe.running[a.Dir] = true
+		d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe)
+		refused(t, d, "running", "ygg status "+idA+" --project "+project)
+		probe.running[a.Dir], probe.unknown[a.Dir] = true, true
+		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe), "cannot be read", "ygg status "+idA)
+	}
+	probe := newProbe()
+	probe.running[a.Dir] = true
+	p, err := Make([]runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, probe)
+	if err != nil || !p.Blocked() {
+		t.Errorf("a plan with a refusal: blocked %v, %v; want blocked", p.Blocked(), err)
+	}
+	if p, _ := Make([]runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run, SkipRefused: true}, probe); p.Blocked() {
+		t.Error("SkipRefused: still blocked")
+	}
+}
+
+// A landed commit that no pull request holds refuses levels run and clone, not forget (acceptance 2).
+func TestUnpushedIsRefusedAtRunAndClone(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	probe := newProbe()
+	probe.landed[a.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+	ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Forget}, probe))
+	for _, lvl := range []Level{Run, Clone} {
+		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe), commit1, "repos/app", "--discard-unpushed")
+	}
+	// What cannot be told is refused as well, with the same way out.
+	probe.heldErr = errors.New("no origin/main")
+	refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, probe), "no origin/main", "--discard-unpushed")
+	probe.heldErr = nil
+	probe.landedErr[a.Dir] = errors.New("run.json does not read")
+	refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, probe), "run.json does not read", "--discard-unpushed")
+}
+
+func TestDiscardUnpushedLetsItGo(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	probe := newProbe()
+	probe.landed[a.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+	probe.landedErr[a.Dir] = errors.New("even this")
+	for _, lvl := range []Level{Run, Clone} {
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl, DiscardUnpushed: true}, probe))
+	}
+}
+
+// A commit a pull request holds refuses nothing.
+func TestHeldByPrsTxtIsNotRefused(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	probe := newProbe()
+	probe.landed[a.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+	probe.held[commit1] = true
+	for _, lvl := range levels {
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe))
+	}
+}
+
+// Level clone takes only a project the index marked disposable that has the shape <work>/project (acceptance 4).
+func TestCloneNeedsTheMarker(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, false)
+	refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()), "not a disposable clone", "--level run")
+	ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe()))
+
+	mine := filepath.Join(t.TempDir(), "my-project")
+	b := addRun(t, mine, idB, true) // marked, but not <work>/project
+	refused(t, one(t, []runindex.Ref{b}, Request{IDs: []string{idB}, Level: Clone}, newProbe()), "<work>/project", "--level run")
+}
+
+// A clone goes only when every run in it is in the request, and none is running (acceptance 3).
+func TestCloneWithAnotherRunIsRefused(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a, b := addRun(t, project, idA, true), addRun(t, project, idB, true)
+	all := []runindex.Ref{a, b}
+	refused(t, one(t, all, Request{IDs: []string{idA}, Level: Clone}, newProbe()), idB, "not in the request")
+	ok(t, one(t, all, Request{IDs: []string{idA}, Level: Run}, newProbe()))
+
+	p, err := Make(all, Request{IDs: []string{idA, idB}, Level: Clone}, newProbe())
+	if err != nil || p.Blocked() {
+		t.Fatalf("both runs of the clone: %+v, %v", p, err)
+	}
+
+	probe := newProbe()
+	probe.running[b.Dir] = true
+	p, _ = Make(all, Request{IDs: []string{idA, idB}, Level: Clone}, probe)
+	refused(t, p.Decisions[0], idB, "running")
+	refused(t, p.Decisions[1], "running")
+
+	// A sibling refused for another reason keeps the clone too.
+	probe = newProbe()
+	probe.landed[b.Dir] = []Landed{{Leaf: "repos/app", Commit: commit1}}
+	p, _ = Make(all, Request{IDs: []string{idA, idB}, Level: Clone}, probe)
+	refused(t, p.Decisions[0], idB, "refused")
+	refused(t, p.Decisions[1], "--discard-unpushed")
+
+	// A run on disk that the index does not hold, and a bump, keep it.
+	c := addRun(t, project, idC, true)
+	p, _ = Make(all, Request{IDs: []string{idA, idB}, Level: Clone}, newProbe())
+	refused(t, p.Decisions[0], idC, "not in the request")
+	if err := os.RemoveAll(c.Dir); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(project, ".factory", "deps", idC, "bump.json"), "{}")
+	p, _ = Make(all, Request{IDs: []string{idA, idB}, Level: Clone}, newProbe())
+	refused(t, p.Decisions[0], "bump")
+}
+
+func TestUnknownIDIsRefused(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	for _, lvl := range levels {
+		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idB}, Level: lvl}, newProbe()), idB, "not in the index")
+		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{"../../etc"}, Level: lvl}, newProbe()), "not a run id")
+		refused(t, one(t, []runindex.Ref{a}, Request{Dirs: []string{filepath.Join(project, ".factory", "runs", idB)}, Level: lvl}, newProbe()), "not in the index")
+	}
+}
+
+// One id in two projects names no run: the request must give the folder.
+func TestAmbiguousIDIsRefused(t *testing.T) {
+	t.Parallel()
+	p1, p2 := work(t, "w1"), work(t, "w2")
+	a1, a2 := addRun(t, p1, idA, true), addRun(t, p2, idA, true)
+	all := []runindex.Ref{a1, a2}
+	refused(t, one(t, all, Request{IDs: []string{idA}, Level: Run}, newProbe()), "more than one", p1, p2)
+	d := one(t, all, Request{Dirs: []string{a2.Dir}, Level: Run}, newProbe())
+	ok(t, d)
+	if d.Dir != a2.Dir || d.Project != p2 || d.Run != idA {
+		t.Errorf("decision %+v, want the run of %s", d, p2)
+	}
+}
+
+// A ref whose folder is not <project>/.factory/runs/<id> is refused as unknown, at every level.
+func TestShapeIsChecked(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	bad := []runindex.Ref{
+		{Run: idA, Dir: filepath.Join(project, idA)},
+		{Run: idA, Dir: filepath.Join(project, ".factory", "runs", idB)},
+		{Run: idA, Dir: filepath.Join(project, ".factory", "other", idA)},
+		{Run: idA, Dir: project + "/.factory/runs/" + idA + "/../" + idA},
+		{Run: idA, Dir: filepath.Join(".factory", "runs", idA)},
+	}
+	for _, r := range bad {
+		for _, lvl := range levels {
+			refused(t, one(t, []runindex.Ref{r}, Request{IDs: []string{idA}, Level: lvl}, newProbe()), "unknown")
+		}
+	}
+}
+
+// Bytes counts the regular files of what would go.
+func TestBytes(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	write(t, filepath.Join(a.Dir, "ledger.jsonl"), strings.Repeat("x", 100))
+	runBytes := int64(len(`{"schema":"ygg.run/v3","id":"`+idA+`","status":"done"}`) + len("{}") + 100)
+	if d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Forget}, newProbe()); d.Bytes != 0 {
+		t.Errorf("forget: %d bytes, want 0", d.Bytes)
+	}
+	if d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe()); d.Bytes != runBytes {
+		t.Errorf("run: %d bytes, want %d", d.Bytes, runBytes)
+	}
+	workBytes := int64(len("brief.md\n") + len("run.txt\n") + len("prs.txt\n") + len("pr-app.md\n"))
+	cloneBytes := runBytes + int64(len("Example Studio\n")) + workBytes
+	if d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()); d.Bytes != cloneBytes {
+		t.Errorf("clone: %d bytes, want %d", d.Bytes, cloneBytes)
+	}
+	// A work folder with a file of the operator's stays, and its files are not counted.
+	write(t, filepath.Join(filepath.Dir(project), "notes.txt"), "mine")
+	if d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()); d.Bytes != cloneBytes-workBytes {
+		t.Errorf("clone in a work folder that stays: %d bytes, want %d", d.Bytes, cloneBytes-workBytes)
+	}
+	// Two runs of one clone: the clone is counted once.
+	b := addRun(t, project, idB, true)
+	p, err := Make([]runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Clone}, newProbe())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bBytes := runBytes - 100 // no ledger
+	if sum := p.Decisions[0].Bytes + p.Decisions[1].Bytes; sum != cloneBytes-workBytes+bBytes {
+		t.Errorf("two runs of a clone: %d bytes in all, want %d", sum, cloneBytes-workBytes+bBytes)
+	}
+}
+
+func TestMakeRefusesABadRequest(t *testing.T) {
+	t.Parallel()
+	if _, err := Make(nil, Request{Level: Run}, newProbe()); err == nil {
+		t.Error("a request with no run: no error")
+	}
+	if _, err := Make(nil, Request{IDs: []string{idA}}, newProbe()); err == nil {
+		t.Error("a request with no level: no error")
+	}
+}
+
+func TestParseLevel(t *testing.T) {
+	t.Parallel()
+	for _, lvl := range levels {
+		if got, err := ParseLevel(lvl.String()); err != nil || got != lvl {
+			t.Errorf("ParseLevel(%q) = %v, %v", lvl.String(), got, err)
+		}
+	}
+	if _, err := ParseLevel("all"); err == nil {
+		t.Error("ParseLevel(all): no error")
+	}
+}

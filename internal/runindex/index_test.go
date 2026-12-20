@@ -535,3 +535,51 @@ func TestDisposableFolds(t *testing.T) {
 		t.Errorf("reindexed line %+v, want it not disposable", l)
 	}
 }
+
+// RemoveDirs drops every line of the run folders it is given, and only those: the same id in another folder, a line
+// it cannot read and the other runs stay, under the lock and with the file's mode.
+func TestRemoveDirs(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	i := Open(cfg)
+	other := line("start", id1, "es")
+	other.Dir = "/w/q/.factory/runs/" + id1
+	for _, l := range []Line{line("start", id1, "es"), line("start", id2, "es"), other, line("end", id1, "es"), line("start", id3, "")} {
+		if err := i.Append(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(cfg, "index.jsonl")
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprint(f, "not json\n")
+	f.Close()
+	if err := i.RemoveDirs([]string{"/w/p/.factory/runs/" + id1, "/w/p/.factory/runs/" + id3 + "/"}); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := i.Runs("es")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 2 || refs[0].Dir != other.Dir || refs[1].Run != id2 {
+		t.Errorf("es after RemoveDirs: %+v; want %s and %s", refs, other.Dir, id2)
+	}
+	if refs, _ := i.Runs(""); len(refs) != 0 {
+		t.Errorf("unassigned kept %+v", refs)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(data), "not json\n") {
+		t.Errorf("the line it cannot read went: %q %v", data, err)
+	}
+	if st, err := os.Stat(file); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("after RemoveDirs: %v %v", st, err)
+	}
+	if err := i.RemoveDirs(nil); err != nil {
+		t.Errorf("RemoveDirs of nothing: %v", err)
+	}
+	if err := Open(t.TempDir()).RemoveDirs([]string{other.Dir}); err != nil {
+		t.Errorf("RemoveDirs with no index: %v", err)
+	}
+}
