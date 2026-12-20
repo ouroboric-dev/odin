@@ -72,6 +72,11 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 			if err := noLink(d.Project); err != nil {
 				return nil, err
 			}
+			if !p.discard {
+				if reason := umbrellaWaits(d.Project); reason != "" {
+					return nil, fmt.Errorf("%s: nothing removed", reason)
+				}
+			}
 		}
 	}
 	if len(todo) > 0 && todo[0].Level == Forget {

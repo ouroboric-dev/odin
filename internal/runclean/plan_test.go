@@ -304,3 +304,34 @@ func TestUnreadableLockIsRefusedAtRunAndClone(t *testing.T) {
 		}
 	}
 }
+
+// Phase 2 of ygg-run-prs.sh opens the umbrella's pull request from the clone's docs/: once phase 1 has pushed
+// (prs.txt is not empty) and phase 2 has not run (umbrella-pr.txt is missing or empty), level clone is refused unless
+// --discard-unpushed.
+func TestCloneKeepsTheDocumentsOfTheUmbrellaPR(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	w := filepath.Dir(project)
+	ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()))
+	for name, umbrella := range map[string]*string{"no umbrella-pr.txt": nil, "an empty umbrella-pr.txt": new(string)} {
+		_ = os.Remove(filepath.Join(w, "umbrella-pr.txt"))
+		if umbrella != nil {
+			write(t, filepath.Join(w, "umbrella-pr.txt"), *umbrella)
+		}
+		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()),
+			"the umbrella's pull request", "scripts/ygg-run-prs.sh --after-merge", "--discard-unpushed")
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone, DiscardUnpushed: true}, newProbe()))
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe()))
+		if t.Failed() {
+			t.Fatalf("with %s", name)
+		}
+	}
+	// Nothing pushed: no pull request waits for the documents.
+	write(t, filepath.Join(w, "prs.txt"), "")
+	ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()))
+	if err := os.Remove(filepath.Join(w, "prs.txt")); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()))
+}

@@ -808,3 +808,22 @@ func TestApplyLooksAgainAtTheSweep(t *testing.T) {
 		t.Errorf("a lock that cannot be read since the plan: Apply %v, %v, doctor %v; want refused", removed, err, doc.calls)
 	}
 }
+
+// Apply looks again at the umbrella's pull request: a clone whose umbrella-pr.txt went since the plan keeps it all.
+func TestApplyLooksAgainAtTheUmbrellaPR(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	ix := index(t, a)
+	plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
+	if err := os.Remove(filepath.Join(filepath.Dir(project), "umbrella-pr.txt")); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, filepath.Dir(project))
+	var doc doctor
+	removed, err := Apply(plan, ix, newProbe(), doc.run)
+	if err == nil || !strings.Contains(err.Error(), "--after-merge") || len(removed) != 0 || len(doc.calls) != 0 {
+		t.Errorf("Apply %v, %v, doctor %v; want refused, nothing removed", removed, err, doc.calls)
+	}
+	sameSnap(t, "a clone whose umbrella pull request waits", snapshot(t, filepath.Dir(project)), before)
+}

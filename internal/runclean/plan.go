@@ -261,6 +261,11 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 	if reason := cloneHolds(d.Project, func(dir string) bool { return requested[dir] }, probe, true); reason != "" {
 		return reason
 	}
+	if !req.DiscardUnpushed {
+		if reason := umbrellaWaits(d.Project); reason != "" {
+			return reason
+		}
+	}
 	cloneBytes, link, err := scan(d.Project)
 	if err != nil {
 		return fmt.Sprintf("cannot read %s: %v", d.Project, err)
@@ -411,6 +416,29 @@ func unpushed(ref runindex.Ref, probe Probe) string {
 		}
 	}
 	return ""
+}
+
+// umbrellaWaits is why the clone project holds what the umbrella's pull request still needs, or "": phase 1 of
+// ygg-run-prs.sh pushed the run's leaves (prs.txt of the work folder is not empty), and phase 2, which takes the run's
+// documents from the clone's docs/ and opens the umbrella's pull request, has not run (umbrella-pr.txt is missing or
+// empty). A prs.txt or umbrella-pr.txt that is not a regular file cannot tell, and refuses too.
+func umbrellaWaits(project string) string {
+	work := filepath.Dir(project)
+	way := "the clone holds the run's documents for the umbrella's pull request: run scripts/ygg-run-prs.sh --after-merge first, or --discard-unpushed"
+	prs, err := os.Lstat(filepath.Join(work, "prs.txt"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return ""
+	case err != nil:
+		return fmt.Sprintf("cannot read %s: %v; %s", filepath.Join(work, "prs.txt"), err, way)
+	case prs.Mode().IsRegular() && prs.Size() == 0:
+		return ""
+	}
+	umbrella, err := os.Lstat(filepath.Join(work, "umbrella-pr.txt"))
+	if err == nil && umbrella.Mode().IsRegular() && umbrella.Size() > 0 {
+		return ""
+	}
+	return way
 }
 
 // allowed reports whether name is a file ygg-backlog-run.sh and ygg-run-prs.sh leave beside a clone: brief.md,

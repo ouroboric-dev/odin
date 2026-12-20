@@ -476,6 +476,17 @@ func TestRunsRmUnpushedAndClone(t *testing.T) {
 		if code != ExitDone || len(planned(out)) != 1 {
 			t.Errorf("exit %d:\n%s%s", code, out, errOut)
 		}
+		// Phase 2 of ygg-run-prs.sh has not run: the clone holds the documents of the umbrella's pull request.
+		umbrella := filepath.Join(work, "umbrella-pr.txt")
+		if err := os.Remove(umbrella); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errOut = ygg(t, "runs", "rm", rmA, "--level", "clone", "--dry-run", "--no-containers")
+		if code != ExitRefused {
+			t.Errorf("no umbrella-pr.txt: exit %d, want 2:\n%s%s", code, out, errOut)
+		}
+		wants(t, "the output", out, "scripts/ygg-run-prs.sh --after-merge", "--discard-unpushed")
+		rmWrite(t, umbrella, "umbrella-pr.txt\n")
 		rmWrite(t, filepath.Join(work, "prs.txt"), "")
 	})
 

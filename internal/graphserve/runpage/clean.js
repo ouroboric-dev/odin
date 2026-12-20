@@ -6,7 +6,8 @@
 //   YggClean.size(bytes)                   "1.5 KiB", as ygg runs rm prints a size
 //   YggClean.why(reason)                   the refusal in words of the page: the run runs, unpushed work, the config, the
 //                                          clone not marked disposable, another run of the clone, a run folder of the
-//                                          same id, a lock that cannot be read; else a plain refusal
+//                                          same id, a lock that cannot be read, the documents of the umbrella's pull
+//                                          request; else a plain refusal
 //   YggClean.unpushed(reason)              whether a refusal is for work no pull request holds: the one the person may
 //                                          let go, with a tick of their own
 //   YggClean.plan(fetch, id, level, discard) -> { kind, level, bytes, reason, discard, unpushed }: GET api/clean-plan.
@@ -49,6 +50,7 @@ var YggClean = (function () {
   // The engine's reasons (internal/runclean), and the dashboard's own, by what they say; the reason itself is shown
   // under these words, with the command that does it in a shell when it has one.
   var WHY = [
+    [/umbrella's pull request/, "The clone holds the run's documents for the umbrella's pull request, which is not open yet."],
     [/--discard-unpushed/, 'The run landed work that no pull request holds.'],
     [/cleaning or answering/, 'The dashboard is already cleaning or answering this run.'],
     [/is running|which is running|says running|advancing a run/, 'The run is running, or a run of its clone is: it can go once it has stopped.'],
