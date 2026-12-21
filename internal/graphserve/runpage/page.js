@@ -173,9 +173,12 @@
     var again = !focused ? '' : focused.dataset.del ? '[data-del="' + CSS.escape(focused.dataset.del) + '"]'
       : focused.dataset.run ? '[data-run="' + CSS.escape(focused.dataset.run) + '"]' : '[data-group="' + focused.dataset.group + '"]';
     var groups = YggRuns.group(doc.runs), now = Date.now();
-    var shown = query === '' ? groups : YggRuns.group(doc.runs.filter(function (entry) { return YggRuns.match(entry, query); }));
+    var found = doc.runs.filter(function (entry) { return YggRuns.match(entry, query); });
+    var shown = query === '' ? groups : YggRuns.group(found);
     area.replaceChildren();
     shown.forEach(function (g) { area.append(groupBlock(g, now, turning || [])); });
+    if (found.length === 0 && query !== '' && cleanNote.text === '') note('No run matches the filter.');
+    else if (byId('runs-note').textContent === 'No run matches the filter.') note(cleanNote.text);
     byId('counts').textContent = YggRuns.counts(groups);
     document.title = YggRuns.title(groups);
     if (again) { var back = area.querySelector(again); if (back) back.focus(); }
