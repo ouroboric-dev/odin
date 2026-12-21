@@ -18,7 +18,7 @@ func (c *command) board(args []string) int {
 	var list string
 	f, _, ok := c.parse("board", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&all, "all", false, "show every project of the local list")
-		fs.StringVar(&list, "projects", "", "the list of projects (default $XDG_CONFIG_HOME/ouroboric/projects.yaml, else ~/.config/ouroboric/projects.yaml)")
+		fs.StringVar(&list, "projects", "", "the list of projects (default $YGG_HOME/projects.yaml, else ~/.ygg/projects.yaml)")
 	})
 	if !ok {
 		return ExitRefused

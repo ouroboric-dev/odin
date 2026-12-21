@@ -48,7 +48,7 @@ func TestYggBoardAllShowsEveryProjectOfTheLocalListAndRefusesAListWithAnImpostor
 	if code, out, errOut := ygg(t, "board", "--all", "--projects", list); code != ExitRefused || out != "" || errOut == "" {
 		t.Errorf("a list with a folder that is no project: exit %d, stdout %q, stderr %q; want a refusal and no board", code, out, errOut)
 	}
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("YGG_HOME", filepath.Join(t.TempDir(), "ygg"))
 	if code, _, errOut := ygg(t, "board", "--all"); code != ExitRefused || !strings.Contains(errOut, "projects.yaml") {
 		t.Errorf("no list: exit %d, stderr %q; want a refusal that says where the list goes", code, errOut)
 	}

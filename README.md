@@ -32,6 +32,7 @@ ygg pin     <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
 ygg starter [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
 ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
 ygg report  <run-id> [--commit] [--project <dir>]
+ygg init    [--folder <dir>] [--engine <socket>] [--yes]
 ygg board   [--project <dir>] | --all [--projects <file>]
 ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
 ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
@@ -192,15 +193,24 @@ run, with a `now:` line that names the node that is running, its attempt and how
 It stops when the run stops running, or at once for a run that no process holds. The live view reads a ledger that is
 being written and does not check its chain: `ygg metrics` is the evidence.
 
+`ygg init` is the first-run command. It asks for the work folder (an absolute path, where runs, model weights and grading
+suites live), shows the Podman socket that `podman info` names and waits for a yes, and then writes `config.yaml`
+(`folder: <path>`) in the config folder, makes the work folder, and writes a starter `factory.yaml` that names the socket.
+It writes nothing before the last answer, never overwrites a file (a second run says "already set up"), and does not start
+the engine. `--folder` and `--engine` together ask nothing; `--yes` takes the socket Podman names (it still needs `--folder`).
+The config folder is `$YGG_HOME`, else `~/.ygg`, and holds `config.yaml`, `workspaces.yaml`, `projects.yaml`, the dashboard
+key and index and the operator's model list and credentials file. The XDG variables are not read. A `YGG_HOME` that is not
+an absolute path is refused.
+
 `ygg board` shows the project's tasks by column, as a terminal board: Ready, In progress, Verifying, Blocked, Needs you
 and Done, in the plan's order, each with its leaf and, for a blocked task or one that needs you, the reason. It reads
 `.factory/features.json` and the run that file names, and writes nothing. `ygg board --all` shows the board of every project
-in the operator's local list, `$XDG_CONFIG_HOME/ouroboric/projects.yaml` (or `~/.config/ouroboric/projects.yaml`, or the file
-`--projects` names): `projects:` and a list of absolute paths. A path that is not a project umbrella, or one project whose board cannot be read, refuses the whole list.
+in the operator's local list, `projects.yaml` in the config folder (`$YGG_HOME`, else `~/.ygg`), or the file
+`--projects` names: `projects:` and a list of absolute paths. A path that is not a project umbrella, or one project whose board cannot be read, refuses the whole list.
 `--projects` without `--all` is refused.
 
-`ygg workspace` keeps the operator's list of workspaces of the run dashboard, `$XDG_CONFIG_HOME/ygg/workspaces.yaml` (or
-`~/.config/ygg/workspaces.yaml`): `workspaces:` and a list of `name` and absolute `dir`. `add <name> <dir>` makes the folder,
+`ygg workspace` keeps the operator's list of workspaces of the run dashboard, `workspaces.yaml` in the config folder (`$YGG_HOME`, else
+`~/.ygg`): `workspaces:` and a list of `name` and absolute `dir`. `add <name> <dir>` makes the folder,
 adds the entry and writes `<dir>/factory.yaml` from an example with `workspace: <name>` (placeholder roles and caps, no
 credential); when the folder already holds a `factory.yaml` it is left as it is, and the command prints the line `workspace: <name>`
 to add to it. A name is lower case letters, digits and `-`, starting with a letter, 32 characters at most, never `a` or `api`,

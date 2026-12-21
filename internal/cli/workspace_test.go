@@ -16,10 +16,10 @@ func wsMain(t *testing.T, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestWorkspaceCommands(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	root := t.TempDir()
 	dir := filepath.Join(root, "made", "es")
 	if code, _, e := wsMain(t, "workspace", "add", "example-studio", dir); code != 0 {
@@ -63,9 +63,9 @@ func TestWorkspaceCommands(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("YGG_HOME", filepath.Join(t.TempDir(), "ygg"))
 	dir := t.TempDir()
 	file := filepath.Join(dir, "factory.yaml")
 	text := []byte("mode: unattended\n")
@@ -87,11 +87,11 @@ func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. unassigned is the dashboard's name for the runs of no workspace: add refuses it, and
+// serial: sets YGG_HOME. unassigned is the dashboard's name for the runs of no workspace: add refuses it, and
 // writes nothing.
 func TestWorkspaceAddRefusesUnassigned(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	dir := filepath.Join(t.TempDir(), "u")
 	code, _, e := wsMain(t, "workspace", "add", "unassigned", dir)
 	if code != ExitRefused || !strings.Contains(e, "unassigned") || !strings.Contains(e, "reserved") {
@@ -105,11 +105,11 @@ func TestWorkspaceAddRefusesUnassigned(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. A list that holds unassigned (written by hand, or before the name was reserved) still
+// serial: sets YGG_HOME. A list that holds unassigned (written by hand, or before the name was reserved) still
 // lists, and remove repairs it and leaves the others.
 func TestWorkspaceRemoveRepairsUnassigned(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	if err := os.MkdirAll(filepath.Join(cfg, "ygg"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -131,9 +131,9 @@ func TestWorkspaceRemoveRepairsUnassigned(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestWorkspaceAddRollsBackWhenTheConfigFails(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("YGG_HOME", filepath.Join(t.TempDir(), "ygg"))
 	blocker := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)

@@ -40,7 +40,7 @@ func withStateFolder(m *testing.M) int {
 		}
 	}
 	os.Setenv("XDG_STATE_HOME", dir)
-	os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	os.Setenv("YGG_HOME", filepath.Join(dir, "config", "ygg"))
 	return m.Run()
 }
 

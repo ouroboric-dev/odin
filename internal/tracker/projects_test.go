@@ -61,29 +61,29 @@ func TestAListNamingAnythingButProjectRootsIsRefusedWholeWithTheBadPath(t *testi
 }
 
 func TestTheDefaultListIsInTheOperatorsConfigFolder(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "/cfg")
-	if got, err := DefaultProjectsFile(); err != nil || got != "/cfg/ouroboric/projects.yaml" {
+	t.Setenv("YGG_HOME", "/cfg/ygg")
+	if got, err := DefaultProjectsFile(); err != nil || got != "/cfg/ygg/projects.yaml" {
 		t.Errorf("DefaultProjectsFile() = %q, %v", got, err)
 	}
-	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("YGG_HOME", "")
 	t.Setenv("HOME", "/home/someone")
-	if got, err := DefaultProjectsFile(); err != nil || got != "/home/someone/.config/ouroboric/projects.yaml" {
-		t.Errorf("DefaultProjectsFile() = %q, %v", got, err)
-	}
-	// The XDG spec says a relative XDG_CONFIG_HOME is invalid and must be ignored.
-	t.Setenv("XDG_CONFIG_HOME", "relative/cfg")
-	if got, err := DefaultProjectsFile(); err != nil || got != "/home/someone/.config/ouroboric/projects.yaml" {
-		t.Errorf("a relative XDG_CONFIG_HOME: DefaultProjectsFile() = %q, %v; want the HOME default", got, err)
+	t.Setenv("XDG_CONFIG_HOME", "/ignored")
+	if got, err := DefaultProjectsFile(); err != nil || got != "/home/someone/.ygg/projects.yaml" {
+		t.Errorf("DefaultProjectsFile() = %q, %v; XDG_CONFIG_HOME must not be read", got, err)
 	}
 }
 
 func TestTheDefaultListIsRefusedWithoutAnAbsoluteHome(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("YGG_HOME", "")
 	for _, home := range []string{"", "relative/home"} {
 		t.Setenv("HOME", home)
 		if got, err := DefaultProjectsFile(); err == nil || got != "" {
 			t.Errorf("HOME=%q: DefaultProjectsFile() = %q, %v; want a refusal that names the problem", home, got, err)
 		}
+	}
+	t.Setenv("YGG_HOME", "relative/ygg")
+	if got, err := DefaultProjectsFile(); err == nil || got != "" {
+		t.Errorf("relative YGG_HOME: DefaultProjectsFile() = %q, %v; want a refusal", got, err)
 	}
 }
 
