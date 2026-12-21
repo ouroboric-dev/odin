@@ -293,3 +293,35 @@ func TestALandThatRechecksAlwaysRunsEveryCheck(t *testing.T) {
 		})
 	}
 }
+
+// A land keeps only full records: a check whose only record is scoped, or whose full record is of an older commit,
+// runs with the others.
+func TestLandRunsChecksWhenOnlyRecordIsScoped(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		edit func(*run.CheckRecord)
+	}{
+		{"a scoped record", func(c *run.CheckRecord) { c.Form = run.FormScoped }},
+		{"a full record of an older commit", func(c *run.CheckRecord) { c.Form = run.FormFull; c.Commit = strings.Repeat("b", 40) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := stoppedAtLand(t, passedOnce)
+			editRecord(r, tc.edit)
+			approvedLand(t, r)
+			wantAllRan(t, r)
+		})
+	}
+}
+
+// A record with no form is full, and is kept.
+func TestLandKeepsARecordWithNoForm(t *testing.T) {
+	t.Parallel()
+	r := stoppedAtLand(t, passedOnce)
+	editRecord(r, func(c *run.CheckRecord) { c.Form = "" })
+	approvedLand(t, r)
+	if got := landChecks(t, r); len(got) != 0 {
+		t.Errorf("land ran the checks %q; want none", got)
+	}
+}
