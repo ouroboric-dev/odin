@@ -6,6 +6,8 @@
 //   YggRuns.group(entries)        ->  the five groups [{ key, title, open, runs }], in this order, each group's runs
 //                                     sorted by id (never by when they changed, so a run that wrote does not jump);
 //                                     open is whether the group starts unfolded (Done does not)
+//   YggRuns.match(entry, query)   ->  whether the lower-cased query is a substring of the entry's reference, name, title or id,
+//                                     in any case; an empty query matches all
 //   YggRuns.counts(groups)        ->  the bar's words: "2 need you · 1 failed", or "Nothing needs you", or "No runs"
 //   YggRuns.title(groups)         ->  the tab's title: "Failed 1 · Needs you 2 · Ouroboric", or "Ouroboric"
 //   YggRuns.words(entry, now, from) -> a row's second line: "waiting for you · 12m ago"; the time counts from `from` (ms)
@@ -55,6 +57,12 @@ var YggRuns = (function () {
     for (const entry of entries) out.find((g) => g.key === groupOf(entry)).runs.push(entry);
     for (const g of out) g.runs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return out;
+  }
+
+  function match(entry, query) {
+    const q = String(query === undefined || query === null ? '' : query).toLowerCase();
+    if (q === '') return true;
+    return [entry.reference, entry.name, entry.title, entry.id].some((v) => typeof v === 'string' && v.toLowerCase().includes(q));
   }
 
   function size(groups, key) {
@@ -165,5 +173,5 @@ var YggRuns = (function () {
     return state !== 'none' && hidden === true && motion === true;
   }
 
-  return { groupOf: groupOf, group: group, counts: counts, title: title, words: words, mark: mark, since: since, watchKey: watchKey, needsRead: needsRead, turned: turned, dot: dot, icon: icon, flashes: flashes };
+  return { groupOf: groupOf, group: group, match: match, counts: counts, title: title, words: words, mark: mark, since: since, watchKey: watchKey, needsRead: needsRead, turned: turned, dot: dot, icon: icon, flashes: flashes };
 })();
