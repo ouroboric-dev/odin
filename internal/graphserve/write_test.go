@@ -1,7 +1,9 @@
 package graphserve
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -198,6 +200,165 @@ func TestOnlyTwoRoutesWrite(t *testing.T) {
 		if w := ask(s, http.MethodGet, base(s)+route+"?run="+id, nil); w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("GET %s = %d, want 405", route, w.Code)
 		}
+	}
+}
+
+// probeRecorder records each engine probed and answers with err.
+type probeRecorder struct {
+	mu      sync.Mutex
+	engines []string
+	err     error
+}
+
+func (p *probeRecorder) probe(ctx context.Context, engine string) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("probe context has no deadline")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.engines = append(p.engines, engine)
+	return p.err
+}
+
+func (p *probeRecorder) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.engines)
+}
+
+// probedServer is a writeServer whose engine is "unix:///x.sock" and whose probe is pr, with a sink recording opens.
+func probedServer(t *testing.T, pr *probeRecorder) (*Server, *fakeStarter, string, string, *int) {
+	t.Helper()
+	project := t.TempDir()
+	id := runID(900)
+	copyRun(t, fixture(t, "Gate"), project, id, nil)
+	f := &fakeStarter{}
+	opened := new(int)
+	sink := func(p, r, g, verb string) (*os.File, error) { *opened++; return os.Open(os.DevNull) }
+	cfg := &schema.Factory{Sandbox: &schema.Sandbox{Engine: "unix:///x.sock"}}
+	s := newServer(t, Options{Config: cfg, ConfigPath: "factory.yaml", Project: project, Start: f.start, Output: sink, Probe: pr.probe})
+	return s, f, project, id, opened
+}
+
+func TestAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
+	for _, tc := range []struct{ route, body string }{
+		{"approve", `{"gate":"design-gate","note":"ok"}`},
+		{"reject", `{"gate":"design-gate","reason":"No."}`},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			pr := &probeRecorder{err: errors.New("connection refused")}
+			s, f, project, id, opened := probedServer(t, pr)
+			w := post(s, tc.route, id, tc.body, nil)
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("= %d: %s", w.Code, w.Body)
+			}
+			if !strings.Contains(w.Body.String(), "unix:///x.sock") || !strings.Contains(w.Body.String(), "doesn't answer") {
+				t.Errorf("body %s, want engine name and %q", w.Body, "doesn't answer")
+			}
+			if pr.count() != 1 || pr.engines[0] != "unix:///x.sock" {
+				t.Errorf("probe engines %v, want one unix:///x.sock", pr.engines)
+			}
+			if f.count() != 0 {
+				t.Errorf("started %d processes, want 0", f.count())
+			}
+			if *opened != 0 {
+				t.Errorf("opened %d answer logs, want 0", *opened)
+			}
+			st, err := run.LoadState(run.Dir(project, id))
+			if err != nil || st.Pending != "design-gate" {
+				t.Errorf("state pending %q err %v, want design-gate", st.Pending, err)
+			}
+			// Not refused as being answered: a second POST probes again and is refused again with 503.
+			if w := post(s, tc.route, id, tc.body, nil); w.Code != http.StatusServiceUnavailable {
+				t.Errorf("second POST = %d: %s, want 503", w.Code, w.Body)
+			}
+			if f.count() != 0 {
+				t.Errorf("after second POST started %d processes, want 0", f.count())
+			}
+		})
+	}
+}
+
+func TestAnswerAcceptedWhenEngineAnswers(t *testing.T) {
+	for _, tc := range []struct{ route, body string }{
+		{"approve", `{"gate":"design-gate","note":"ok"}`},
+		{"reject", `{"gate":"design-gate","reason":"No."}`},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			pr := &probeRecorder{}
+			s, f, _, id, _ := probedServer(t, pr)
+			w := post(s, tc.route, id, tc.body, nil)
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("= %d: %s", w.Code, w.Body)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got["run"] != id || got["gate"] != "design-gate" || got["started"] != true {
+				t.Fatalf("answer %s", w.Body)
+			}
+			if f.count() != 1 {
+				t.Errorf("started %d processes, want 1", f.count())
+			}
+			if pr.count() != 1 {
+				t.Errorf("probe called %d times, want 1", pr.count())
+			}
+		})
+	}
+}
+
+func TestAnswerAcceptedWhenNoEngine(t *testing.T) {
+	project := t.TempDir()
+	id := runID(900)
+	copyRun(t, fixture(t, "Gate"), project, id, nil)
+	f := &fakeStarter{}
+	pr := &probeRecorder{err: errors.New("must not be called")}
+	s := newServer(t, Options{Config: &schema.Factory{Sandbox: &schema.Sandbox{}}, ConfigPath: "factory.yaml", Project: project, Start: f.start, Probe: pr.probe})
+	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		t.Fatalf("= %d: %s", w.Code, w.Body)
+	}
+	if pr.count() != 0 {
+		t.Errorf("probe called %d times, want 0 with no engine", pr.count())
+	}
+	if f.count() != 1 {
+		t.Errorf("started %d processes, want 1", f.count())
+	}
+}
+
+func TestAnswerProbeNotCalledForEarlierRefusals(t *testing.T) {
+	pr := &probeRecorder{err: errors.New("connection refused")}
+	s, f, project, id, _ := probedServer(t, pr)
+	idle := runID(901)
+	copyRun(t, fixture(t, "Done"), project, idle, nil)
+	cases := []struct {
+		name, route, run, body string
+		header                 map[string]string
+		want                   int
+	}{
+		{"another origin", "approve", id, `{"gate":"design-gate"}`, map[string]string{"Origin": "http://evil.example"}, 403},
+		{"unknown run", "approve", runID(999), `{"gate":"design-gate"}`, nil, 404},
+		{"not json", "approve", id, `nope`, nil, 400},
+		{"no gate", "approve", id, `{}`, nil, 422},
+		{"reject without reason", "reject", id, `{"gate":"design-gate"}`, nil, 422},
+		{"wrong gate", "approve", id, `{"gate":"spec-gate"}`, nil, 409},
+		{"no gate waiting", "approve", idle, `{"gate":"design-gate"}`, nil, 409},
+	}
+	for _, c := range cases {
+		if w := post(s, c.route, c.run, c.body, c.header); w.Code != c.want {
+			t.Errorf("%s = %d: %s; want %d", c.name, w.Code, w.Body, c.want)
+		}
+	}
+	unlock, err := run.Lock(run.Dir(project, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+		t.Errorf("locked = %d: %s, want 409", w.Code, w.Body)
+	}
+	unlock()
+	if pr.count() != 0 {
+		t.Errorf("probe called %d times for earlier refusals, want 0", pr.count())
+	}
+	if f.count() != 0 {
+		t.Errorf("started %d processes, want 0", f.count())
 	}
 }
 
