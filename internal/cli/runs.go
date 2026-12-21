@@ -376,6 +376,21 @@ func shown(s string) string {
 	return strconv.Quote(s)
 }
 
+// planName is the shown name of a decision's run, with a space before it, or "" when its run.json cannot be read.
+func planName(d runclean.Decision) string {
+	if d.Dir == "" {
+		return ""
+	}
+	s, err := run.LoadStateToRead(d.Dir)
+	if err != nil {
+		return ""
+	}
+	if n := shownName(s); n != "" {
+		return " " + n
+	}
+	return ""
+}
+
 // printPlan prints one line a decision of the plan, then a count; it returns how many runs may go and how many are
 // refused.
 func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
@@ -388,7 +403,7 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 		}
 		ok++
 		bytes += d.Bytes
-		fmt.Fprintf(c.out, "run %s (%s), level %s: ok, %s\n", shown(d.Run), shown(d.Project), d.Level, size(d.Bytes))
+		fmt.Fprintf(c.out, "run %s%s (%s), level %s: ok, %s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes))
 	}
 	fmt.Fprintf(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
 	return ok, refused
