@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -254,9 +255,39 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 		}
 		env["YGG_CHECK_SCOPE"] = "changed"
 	}
+	res, err := l.runCheckOnce(ctx, rl, n, attempt, name, spec, env, plan, rel)
+	if err != nil {
+		return jormungandr.CheckOutcome{}, err
+	}
+	out, err := l.judge(ctx, rl, attempt, name, rel, res, "", form)
+	if err != nil {
+		return jormungandr.CheckOutcome{}, err
+	}
+	if form != run.FormScoped || n.Full != schema.FullTask || !res.Passed || slices.Contains(l.rec.FullRan, name) {
+		return out, nil
+	}
+	// full: task: the first passing attempt gets one more run in full, without YGG_CHECK_SCOPE, under a log
+	// name that keeps the scoped log. Its outcome is the check's outcome.
+	fullRel := strings.TrimSuffix(rel, ".log") + "-full.log"
+	fullEnv := maps.Clone(env)
+	delete(fullEnv, "YGG_CHECK_SCOPE")
+	fullRes, err := l.runCheckOnce(ctx, rl, n, attempt, name, spec, fullEnv, plan, fullRel)
+	if err != nil {
+		return jormungandr.CheckOutcome{}, err
+	}
+	if unanswered(fullRes) == "" && !slices.Contains(l.rec.FullRan, name) {
+		l.rec.FullRan = append(l.rec.FullRan, name)
+	}
+	return l.judge(ctx, rl, attempt, name, fullRel, fullRes, "", run.FormFull)
+}
+
+// runCheckOnce runs check name once with spec and env into rel's log, puts the leaf back, and returns how
+// it ended; a failure of the sandbox or the log is an error, as is a refused capture or a policy violation.
+func (l *loopSteps) runCheckOnce(ctx context.Context, rl *realm.Realm, n schema.Node, attempt int, name string, spec checks.Spec, env map[string]string, plan *capturePlan, rel string) (checks.Result, error) {
+	r := l.r
 	wrote, err := l.writeContractForCheck(ctx, rl, name)
 	if err != nil {
-		return jormungandr.CheckOutcome{}, errors.Join(err, dropInputs(r, n))
+		return checks.Result{}, errors.Join(err, dropInputs(r, n))
 	}
 	res, err := runCheckEnv(ctx, r, n.ID, n.Repo, r.RepoDir(n.Repo), spec, filepath.Join(r.Dir, rel), env)
 	if plan != nil || wrote { // the prototype pages, or the consumed leaf's contract, were Odin's, for this command only
@@ -279,11 +310,11 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	}
 	if err != nil {
 		if leaf.IsPolicy(err) { // a check rewrote the leaf's .git or planted a repository
-			return jormungandr.CheckOutcome{}, &hardStop{gate: gungnir.GatePolicyViolation, err: err}
+			return checks.Result{}, &hardStop{gate: gungnir.GatePolicyViolation, err: err}
 		}
-		return jormungandr.CheckOutcome{}, err
+		return checks.Result{}, err
 	}
-	return l.judge(ctx, rl, attempt, name, rel, res, "", form)
+	return res, nil
 }
 
 // judge reads how check name ended in attempt, logs it with note (a typed result that could not be read, or a service
