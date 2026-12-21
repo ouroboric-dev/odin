@@ -19,10 +19,18 @@ import (
 // The change checks-run-once (CO-T01): Odin keeps a record of each check of a loop's ladder that passed, in the
 // leaf's run record, with what the check read. Nothing reads the records yet.
 
-// checkedNames is the names of the checks the leaf repo has records of, in the order they were written.
+// checkedNames is the names of the checks the leaf repo has records of on its commit now, in the order they were
+// written. A full record of an earlier commit stays and is not counted.
 func checkedNames(r *run.Run, repo string) []string {
 	var names []string
+	head := ""
+	if l, err := r.Leaf(repo); err == nil {
+		head, _ = l.Head(context.Background())
+	}
 	for _, c := range r.State.Leaves[repo].Checked {
+		if c.Commit != head {
+			continue
+		}
 		names = append(names, c.Check)
 	}
 	return names
@@ -53,7 +61,10 @@ func wantRecords(t *testing.T, r *run.Run, repo, loop string, attempt int, contr
 		t.Fatalf("the leaf is at %.12s, and attempt %d committed %.12s", head, attempt, c)
 	}
 	for _, c := range r.State.Leaves[repo].Checked {
-		if c.Commit != head || c.Main != main || c.RealmSHA256 != rl.Hash || rl.Hash == "" || c.DesignSHA256 != r.State.DesignSHA256 ||
+		if c.Commit != head {
+			continue // a full record of an earlier commit stays with its commit
+		}
+		if c.Main != main || c.RealmSHA256 != rl.Hash || rl.Hash == "" || c.DesignSHA256 != r.State.DesignSHA256 ||
 			c.Contract != contract || c.Loop != loop || c.Attempt != attempt || c.Ended.Before(began) || c.Ended.After(time.Now()) {
 			t.Errorf("record %+v; want commit %.12s, main %.12s, realm %.12s, design %q, contract %q, loop %s, attempt %d, ended since %s",
 				c, head, main, rl.Hash, r.State.DesignSHA256, contract, loop, attempt, began)
@@ -71,7 +82,7 @@ func wantRecords(t *testing.T, r *run.Run, repo, loop string, attempt int, contr
 }
 
 // After a loop passes, each check of its last attempt has a record on that attempt's commit. lint passed in the first
-// attempt too, on another commit: that record is gone.
+// attempt too, on another commit: that full record stays with its commit and is not counted here.
 func TestAfterALoopPassesEachCheckOfItsLastAttemptHasARecordOnItsCommit(t *testing.T) {
 	t.Parallel()
 	script := "steps:\n  build:\n" +
@@ -210,5 +221,108 @@ func TestARecordHoldsTheRunsDesignHash(t *testing.T) {
 	got := r.State.Leaves["repos/web"].Checked
 	if len(got) != 1 || got[0].Check != "unit" || got[0].DesignSHA256 != in.SHA256 {
 		t.Errorf("the leaf has the records %+v; want unit's, with the design hash %s", got, in.SHA256)
+	}
+}
+
+// A full record of an earlier commit stays when the next commit is checked: the records of commit A and commit B
+// are both held, and each is full. A check that then fails on B drops B's record and keeps A's.
+func TestCheckedFullRecordHeldAfterNextCommit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	check, mode := modeCheck(t)
+	r, _ := startTyped(t, check, reviewLoop, builtOnce)
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	const repo = "repos/app"
+	lf, err := r.Leaf(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := lf.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := &loopSteps{r: r, n: schema.Node{ID: "build", Kind: schema.KindLoop, Repo: repo, Checks: []string{"unit"}}, rec: r.State.Loops["build"]}
+
+	if err := os.WriteFile(filepath.Join(lf.Dir(), "next.txt"), []byte("the next commit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lf.Git(ctx, "add", "next.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lf.Git(ctx, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-m", "next"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := lf.Head(ctx)
+	if err != nil || a == b {
+		t.Fatalf("head after the commit = %q, %v; want a commit other than %q", b, err, a)
+	}
+	if out, err := steps.Check(ctx, 1, "unit"); err != nil || !out.Passed {
+		t.Fatalf("Check() = %+v, %v; want a pass", out, err)
+	}
+	commits := func() []string {
+		var got []string
+		for _, c := range r.State.Leaves[repo].Checked {
+			if !c.Full() || c.Form != run.FormFull {
+				t.Errorf("record %+v; want Form full", c)
+			}
+			got = append(got, c.Commit)
+		}
+		return got
+	}
+	if got := commits(); !slices.Equal(got, []string{a, b}) {
+		t.Fatalf("the records are of %q; want %q", got, []string{a, b})
+	}
+
+	setMode(t, mode, "fail")
+	if out, err := steps.Check(ctx, 1, "unit"); err != nil || out.Passed {
+		t.Fatalf("Check() = %+v, %v; want a failure", out, err)
+	}
+	if got := commits(); !slices.Equal(got, []string{a}) {
+		t.Errorf("after a failure on the next commit the records are of %q; want %q", got, []string{a})
+	}
+	setMode(t, mode, "pass")
+	if out, err := steps.Check(ctx, 1, "unit"); err != nil || !out.Passed {
+		t.Fatalf("Check() = %+v, %v; want a pass", out, err)
+	}
+	setMode(t, mode, "service")
+	if out, err := steps.Check(ctx, 1, "unit"); err != nil || out.Unavailable == "" {
+		t.Fatalf("Check() = %+v, %v; want its service unavailable", out, err)
+	}
+	if got := commits(); !slices.Equal(got, []string{a}) {
+		t.Errorf("after an unanswered service the records are of %q; want %q", got, []string{a})
+	}
+}
+
+// The check_result event of a check ends its note with the form, joined to any other note with "; ".
+func TestCheckResultNoteNamesTheForm(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	check, mode := modeCheck(t)
+	r, _ := startTyped(t, check, reviewLoop, builtOnce)
+	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	steps := &loopSteps{r: r, n: schema.Node{ID: "build", Kind: schema.KindLoop, Repo: "repos/app", Checks: []string{"unit"}}, rec: r.State.Loops["build"]}
+	setMode(t, mode, "service")
+	if _, err := steps.Check(ctx, 1, "unit"); err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	for _, ln := range strings.Split(ledgerText(t, r), "\n") {
+		var raw map[string]any
+		if json.Unmarshal([]byte(ln), &raw) == nil && raw["event"] == "check_result" {
+			notes = append(notes, asString(raw["ygg.note"]))
+		}
+	}
+	if len(notes) < 2 {
+		t.Fatalf("notes %q; want at least two check_result events", notes)
+	}
+	if got := notes[0]; got != "form: full" {
+		t.Errorf("a passed check's note = %q; want %q", got, "form: full")
+	}
+	if got := notes[len(notes)-1]; !strings.HasPrefix(got, "a service did not answer: ") || !strings.HasSuffix(got, "; form: full") {
+		t.Errorf("an unanswered check's note = %q; want it to end with %q", got, "; form: full")
 	}
 }

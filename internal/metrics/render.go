@@ -58,6 +58,7 @@ func (r *Run) WriteText(w io.Writer) {
 		empty = r.Review.VetoesUnknown
 	}
 	line(w, "review:", "reviewer vetoes %s", ratio(r.Review.Vetoes, "attempts", empty))
+	line(w, "scoped:", "%d scoped passes were refused by a later full run of the same leaf", r.ScopedRefused)
 	f := r.Findings
 	raised := f.RaisedByCheck + f.RaisedByReview + f.RaisedUnattributed
 	by := fmt.Sprintf("%d by checks, %d by reviewers", f.RaisedByCheck, f.RaisedByReview)

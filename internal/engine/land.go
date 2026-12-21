@@ -135,7 +135,7 @@ func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.Ch
 	}
 	var kept []run.CheckRecord
 	for _, name := range n.Checks {
-		i := slices.IndexFunc(records, func(c run.CheckRecord) bool { return c.Check == name })
+		i := slices.IndexFunc(records, func(c run.CheckRecord) bool { return c.Check == name && c.Commit == head && c.Full() })
 		if i < 0 {
 			return nil, false
 		}
@@ -296,7 +296,7 @@ func landedNote(rec run.LeafRecord) string {
 	note := "leaf checks not run again: land checked and landed " + rec.Landed
 	var on []run.CheckRecord
 	for _, c := range rec.Checked {
-		if c.Commit == rec.Landed {
+		if c.Commit == rec.Landed && c.Full() {
 			on = append(on, c)
 		}
 	}

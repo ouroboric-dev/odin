@@ -218,7 +218,7 @@ func TestEachLoopRunsTheScenariosThatAreDue(t *testing.T) {
 	t.Run("after the leaf's rungs, as the last rung", func(t *testing.T) {
 		text := ledgerText(t, r)
 		unit := lineWith(text, `"ygg.node.id":"p-t002-implement","event":"check_result"`, `"ygg.result":"unit: exit 0"`)
-		scen := lineWith(text, `"ygg.node.id":"p-t002-implement","event":"check_result"`, `"ygg.result":"scenarios: exit 0","ygg.note":"ran S01, S02 in the snapshot of midgard-react"`)
+		scen := lineWith(text, `"ygg.node.id":"p-t002-implement","event":"check_result"`, `"ygg.result":"scenarios: exit 0","ygg.note":"ran S01, S02 in the snapshot of midgard-react; form: full"`)
 		if unit < 0 || scen < unit {
 			t.Errorf("the ledger lacks task 2's unit check, or its scenarios rung after it, which says what it ran:\n%s", text)
 		}

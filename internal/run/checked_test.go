@@ -1,6 +1,7 @@
 package run
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -35,12 +36,58 @@ func TestALeafKeepsThePassedChecksOfItsLastCheckedCommit(t *testing.T) {
 		t.Errorf("dropping a check with no record changed the records: %+v", l.Checked)
 	}
 	l.KeepPassed(at("lint", "c2", 2))
-	if want := []CheckRecord{at("lint", "c2", 2)}; !reflect.DeepEqual(l.Checked, want) {
-		t.Errorf("after the first record of c2: %+v; want only it, %+v", l.Checked, want)
+	if want := []CheckRecord{again, at("lint", "c2", 2)}; !reflect.DeepEqual(l.Checked, want) {
+		t.Errorf("after the first record of c2: %+v; want the full record of c1 beside it, %+v", l.Checked, want)
 	}
 	l.DropPassed("lint")
+	l.DropPassed("unit")
 	if len(l.Checked) != 0 {
 		t.Errorf("after the last record went: %+v; want none", l.Checked)
+	}
+}
+
+// The change check-record-form (T001): a full record stays with its commit when the leaf moves on, a scoped one goes.
+func TestCheckedFullRecordSurvivesNextCommit(t *testing.T) {
+	t.Parallel()
+	rec := func(check, commit, form string) CheckRecord {
+		return CheckRecord{Check: check, Commit: commit, Form: form, Loop: "build", Attempt: 1}
+	}
+	var old CheckRecord
+	if err := json.Unmarshal([]byte(`{"check":"unit","commit":"a","main":"m","realm_sha256":"","loop":"build","attempt":1,"ended":"0001-01-01T00:00:00Z"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if !old.Full() || !rec("x", "a", FormFull).Full() || rec("x", "a", FormScoped).Full() {
+		t.Errorf("Full: old %v, full, scoped must read true, true, false", old.Full())
+	}
+
+	var l LeafRecord
+	l.KeepPassed(rec("unit", "A", FormFull))
+	l.KeepPassed(rec("lint", "A", FormScoped))
+	l.KeepPassed(rec("unit", "B", FormFull))
+	if want := []CheckRecord{rec("unit", "A", FormFull), rec("unit", "B", FormFull)}; !reflect.DeepEqual(l.Checked, want) {
+		t.Errorf("after B: %+v; want A's full record beside B's, %+v", l.Checked, want)
+	}
+
+	second := rec("unit", "B", FormScoped)
+	l.KeepPassed(second)
+	if want := []CheckRecord{rec("unit", "A", FormFull), second}; !reflect.DeepEqual(l.Checked, want) {
+		t.Errorf("after a second record on B: %+v; want it to replace the first, %+v", l.Checked, want)
+	}
+
+	l.KeepPassed(rec("unit", "B", FormFull))
+	l.KeepPassed(rec("lint", "A", FormScoped))
+	l.DropPassedOn("unit", "B")
+	if want := []CheckRecord{rec("unit", "A", FormFull), rec("lint", "A", FormScoped)}; !reflect.DeepEqual(l.Checked, want) {
+		t.Errorf("after DropPassedOn(unit, B): %+v; want A's full unit record and the lint record, %+v", l.Checked, want)
+	}
+	l.DropPassedOn("lint", "B")
+	l.DropPassedOn("unit", "B")
+	if want := []CheckRecord{rec("unit", "A", FormFull)}; !reflect.DeepEqual(l.Checked, want) {
+		t.Errorf("after dropping lint's scoped record: %+v; want %+v", l.Checked, want)
+	}
+	l.DropPassedOn("unit", "A")
+	if l.Checked != nil {
+		t.Errorf("after the last record went: %+v; want nil", l.Checked)
 	}
 }
 

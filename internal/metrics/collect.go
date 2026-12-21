@@ -87,6 +87,7 @@ func Collect(dir string) (*Run, error) {
 	if err := r.measure(state, events); err != nil {
 		return nil, err
 	}
+	r.scopedRefused(state, events)
 	r.routing(events)
 	if err := r.grade(dir, state, events); err != nil {
 		return nil, err
