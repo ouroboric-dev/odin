@@ -25,7 +25,7 @@ func (c *command) init(args []string) int {
 	var yes bool
 	fs := flag.NewFlagSet("ygg init", flag.ContinueOnError)
 	fs.SetOutput(c.err)
-	fs.StringVar(&folder, "folder", "", "the work folder: an absolute path, where runs, model weights and grading suites live")
+	fs.StringVar(&folder, "folder", "", "the work folder: an absolute path, one relative to the current folder, or ~/..., where runs, model weights and grading suites live")
 	fs.StringVar(&engine, "engine", "", "the container engine's socket: a unix:// URL or an absolute path")
 	fs.BoolVar(&yes, "yes", false, "accept the socket Podman names, and ask nothing else (needs --folder)")
 	if err := fs.Parse(args); err != nil {
@@ -38,8 +38,12 @@ func (c *command) init(args []string) int {
 	if yes && folder == "" {
 		return c.refuse(errors.New("--yes answers the questions it can, but the work folder is yours to name: pass --folder <dir>"))
 	}
-	if folder != "" && !filepath.IsAbs(folder) {
-		return c.refuse(fmt.Errorf("the work folder %q is not an absolute path (a ~ is not expanded)", folder))
+	if folder != "" {
+		abs, err := absFolder(folder)
+		if err != nil {
+			return c.refuse(err)
+		}
+		folder = abs
 	}
 	home, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
 	if err != nil {
@@ -73,14 +77,15 @@ func (c *command) init(args []string) int {
 	}
 	if folder == "" {
 		fmt.Fprintln(c.out, "The work folder holds your runs, model weights and grading suites. It can get large: choose a disk with room.")
-		a, ok := ask("Work folder (an absolute path): ")
+		a, ok := ask("Work folder (a path; a relative one starts in the current folder): ")
 		if !ok || a == "" {
 			return c.refuse(errors.New("no work folder given; nothing was written"))
 		}
-		if !filepath.IsAbs(a) {
-			return c.refuse(fmt.Errorf("the work folder %q is not an absolute path (a ~ is not expanded); nothing was written", a))
+		abs, err := absFolder(a)
+		if err != nil {
+			return c.refuse(fmt.Errorf("%w; nothing was written", err))
 		}
-		folder = a
+		folder = abs
 	}
 	folder = filepath.Clean(folder)
 	sock, err := c.initEngine(engine, yes, ask)
@@ -184,4 +189,21 @@ func podmanSocket() string {
 		return ""
 	}
 	return p
+}
+
+// absFolder makes the work folder an absolute path: a leading ~ is the home folder, a relative path starts in the
+// current folder. config.yaml always holds the absolute one.
+func absFolder(p string) (string, error) {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("the work folder %q starts with ~, and the home folder is unknown: %w", p, err)
+		}
+		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", fmt.Errorf("the work folder %q: %w", p, err)
+	}
+	return abs, nil
 }

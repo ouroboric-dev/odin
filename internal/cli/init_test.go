@@ -153,17 +153,55 @@ func TestInitYesTakesTheFoundSocket(t *testing.T) {
 	}
 }
 
-// serial: sets YGG_HOME and PATH. A relative or ~ folder is refused, and nothing is made.
-func TestInitRefusesAFolderThatIsNotAbsolute(t *testing.T) {
-	w := newInitWorld(t, "/run/user/1000/podman/podman.sock")
-	for _, f := range []string{"relative/work", "~/work"} {
-		code, _, e := yggIn(t, "", "init", "--folder", f, "--yes")
-		if code != ExitRefused || !strings.Contains(e, "absolute") {
-			t.Errorf("--folder %q: exit %d, %q; want a refusal that says absolute", f, code, e)
-		}
+// serial: sets YGG_HOME, HOME, PATH and the working folder. A relative folder is taken from the working folder, a ~
+// from the home folder, and config.yaml holds the absolute path.
+func TestInitMakesAFolderAbsolute(t *testing.T) {
+	for _, tc := range []struct{ name, flag, want string }{
+		{"relative", "work/here", "cwd/work/here"},
+		{"dot", "./work", "cwd/work"},
+		{"tilde", "~/ygg-work", "home/ygg-work"},
+		{"bare tilde", "~", "home"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newInitWorld(t, "/run/user/1000/podman/podman.sock")
+			base := t.TempDir()
+			cwd, home := filepath.Join(base, "cwd"), filepath.Join(base, "home")
+			for _, d := range []string{cwd, home} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Chdir(cwd)
+			t.Setenv("HOME", home)
+			want := filepath.Join(base, tc.want)
+			code, _, e := yggIn(t, "", "init", "--folder", tc.flag, "--yes")
+			if code != ExitDone {
+				t.Fatalf("--folder %q: exit %d, %s", tc.flag, code, e)
+			}
+			got, err := workspace.ReadFolder(w.home)
+			if err != nil || got != want {
+				t.Errorf("--folder %q: config.yaml holds %q, %v; want %q", tc.flag, got, err, want)
+			}
+			if _, err := os.Stat(filepath.Join(want, "factory.yaml")); err != nil {
+				t.Errorf("factory.yaml is not in %s: %v", want, err)
+			}
+		})
 	}
-	if _, err := os.Stat(w.home); err == nil {
-		t.Errorf("nothing may be made")
+}
+
+// serial: the answer typed at the prompt is read the same way.
+func TestInitAsksForAFolderAndTakesARelativeOne(t *testing.T) {
+	w := newInitWorld(t, "/run/user/1000/podman/podman.sock")
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	code, _, e := yggIn(t, "mywork\ny\n", "init", "--engine", "unix:///run/user/1000/podman/podman.sock")
+	if code != ExitDone {
+		t.Fatalf("exit %d, %s", code, e)
+	}
+	got, err := workspace.ReadFolder(w.home)
+	want, _ := filepath.EvalSymlinks(cwd)
+	if g, _ := filepath.EvalSymlinks(got); err != nil || g != filepath.Join(want, "mywork") {
+		t.Errorf("config.yaml holds %q, %v; want %q", got, err, filepath.Join(cwd, "mywork"))
 	}
 }
 

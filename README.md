@@ -193,8 +193,8 @@ run, with a `now:` line that names the node that is running, its attempt and how
 It stops when the run stops running, or at once for a run that no process holds. The live view reads a ledger that is
 being written and does not check its chain: `ygg metrics` is the evidence.
 
-`ygg init` is the first-run command. It asks for the work folder (an absolute path, where runs, model weights and grading
-suites live), shows the Podman socket that `podman info` names and waits for a yes, and then writes `config.yaml`
+`ygg init` is the first-run command. It asks for the work folder (where runs, model weights and grading suites live; an absolute path,
+a path relative to the current folder, or one that starts with `~/`; `config.yaml` always holds the absolute one), shows the Podman socket that `podman info` names and waits for a yes, and then writes `config.yaml`
 (`folder: <path>`) in the config folder, makes the work folder, and writes a starter `factory.yaml` that names the socket.
 It writes nothing before the last answer, never overwrites a file (a second run says "already set up"), and does not start
 the engine. `--folder` and `--engine` together ask nothing; `--yes` takes the socket Podman names (it still needs `--folder`).
