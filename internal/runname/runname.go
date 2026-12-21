@@ -6,10 +6,9 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
 const (
@@ -137,8 +136,12 @@ func Shown(in Inputs, user string) string {
 
 // Fallback is the text shown when no name applies: the run id's date and the graph.
 func Fallback(id, graph string) string {
-	t := runindex.IDTime(id)
-	if t.IsZero() {
+	// The id's time is read here, not by runindex.IDTime: runindex imports run, and run imports this package.
+	if len(id) < 15 {
+		return graph
+	}
+	t, err := time.Parse("20060102-150405", id[:15])
+	if err != nil {
 		return graph
 	}
 	return t.Format("2006-01-02") + " " + graph
