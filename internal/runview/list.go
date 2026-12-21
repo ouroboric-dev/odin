@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runname"
 )
 
 // runsFolder is the folder of a project's runs, from the project.
@@ -29,6 +30,10 @@ type runRecord struct {
 	GraphVersion string    `json:"graph_version"`
 	Created      time.Time `json:"created"`
 	Updated      time.Time `json:"updated"`
+	Brief        string    `json:"brief"`
+	Reference    string    `json:"reference"`
+	Title        string    `json:"title"`
+	Name         string    `json:"name"`
 	Usage        *struct {
 		CostUSD *float64 `json:"cost_usd"`
 	} `json:"usage"`
@@ -38,7 +43,9 @@ type runRecord struct {
 type listed struct {
 	info fs.FileInfo
 	rec  runRecord
-	err  string
+	// heading is the first heading of the run's brief, read when the run.json was read.
+	heading string
+	err     string
 }
 
 // List gives the runs of project (spec §3.6). It reads a run.json again only when its size or time changed. A project
@@ -78,7 +85,7 @@ func (r *Reader) List(project string) (*schema.RunList, error) {
 			continue
 		}
 		now[id] = l
-		runs = append(runs, listEntry(id, l.rec, filepath.Join(abs, runsFolder, id, "lock")))
+		runs = append(runs, listEntry(id, l.rec, l.heading, filepath.Join(abs, runsFolder, id, "lock")))
 	}
 	r.listed[abs] = now
 	sortRuns(runs)
@@ -141,7 +148,7 @@ func (r *Reader) ListRuns(workspaceDir string, refs []RunRef) *schema.RunList {
 			continue
 		}
 		r.byDir[at.dir] = l
-		e = listEntry(at.id, l.rec, filepath.Join(at.dir, "lock"))
+		e = listEntry(at.id, l.rec, l.heading, filepath.Join(at.dir, "lock"))
 		for _, f := range []struct {
 			from string
 			to   **string
@@ -211,6 +218,10 @@ func readListed(project, id string, was *listed) *listed {
 	if err != nil {
 		return &listed{err: metrics.Clean(err.Error())}
 	}
+	// A brief that is not an absolute path gives no heading.
+	if filepath.IsAbs(l.rec.Brief) {
+		l.heading = runname.HeadingOfFile(l.rec.Brief)
+	}
 	return l
 }
 
@@ -234,7 +245,7 @@ func decodeRecord(name string, b []byte, rec *runRecord) error {
 }
 
 // listEntry is the list's entry of a run: its record, and its state with the answer of its lock.
-func listEntry(id string, rec runRecord, lockPath string) schema.RunListEntry {
+func listEntry(id string, rec runRecord, heading, lockPath string) schema.RunListEntry {
 	held, known := lockHeld(lockPath)
 	answer := "unknown"
 	if known && held {
@@ -251,6 +262,19 @@ func listEntry(id string, rec runRecord, lockPath string) schema.RunListEntry {
 	if rec.Usage != nil && rec.Usage.CostUSD != nil {
 		cost := *rec.Usage.CostUSD
 		e.CostUSD = &cost
+	}
+	user := run.CurrentUser()
+	for _, f := range []struct {
+		from string
+		to   **string
+	}{{rec.Reference, &e.Reference}, {rec.Title, &e.Title}} {
+		if v := metrics.Clean(f.from); v != "" && runname.Valid(v, user) {
+			*f.to = &v
+		}
+	}
+	if n := runname.Shown(runname.Inputs{Rename: metrics.Clean(rec.Name), Reference: metrics.Clean(rec.Reference),
+		Title: metrics.Clean(rec.Title), Heading: metrics.Clean(heading)}, user); n != "" {
+		e.Name = &n
 	}
 	return e
 }
