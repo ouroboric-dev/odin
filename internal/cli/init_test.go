@@ -16,7 +16,7 @@ import (
 
 // initWorld is a fresh home: YGG_HOME of its own, and a fake podman first on PATH that prints sock for
 // `podman info --format {{.Host.RemoteSocket.Path}}` (none when sock is "").
-type initWorld struct{ home, work, sock string }
+type initWorld struct{ home, work, sock, npmLog string }
 
 func newInitWorld(t *testing.T, sock string) *initWorld {
 	t.Helper()
@@ -36,8 +36,25 @@ func newInitWorld(t *testing.T, sock string) *initWorld {
 	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A fake npm: it logs its arguments and leaves the package.json of the version it was asked for, unless a file
+	// named npm.fail is beside the log. The real npm is never run.
+	w.npmLog = filepath.Join(root, "npm.log")
+	npm := "#!/bin/sh\necho \"$*\" >>" + w.npmLog + "\n[ ! -e " + w.npmLog + ".fail ] || { echo 'npm: no network' >&2; exit 1; }\n" +
+		"prefix=\"$3\"; ver=\"${4##*@}\"\nmkdir -p \"$prefix/node_modules/@devcontainers/cli\"\n" +
+		"printf '{\"version\": \"%s\"}' \"$ver\" >\"$prefix/node_modules/@devcontainers/cli/package.json\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(npm), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	return w
+}
+
+func (w *initWorld) npmCalls() []string {
+	b, _ := os.ReadFile(w.npmLog)
+	if len(b) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n") // one entry per call
 }
 
 func yggIn(t *testing.T, stdin string, args ...string) (int, string, string) {
@@ -255,5 +272,81 @@ func TestInitWithOnlyTheEngineFlagStillConfirms(t *testing.T) {
 	}
 	if _, err := os.Stat(w.home); err == nil {
 		t.Errorf("nothing may be made after a no")
+	}
+}
+
+// serial: sets YGG_HOME and PATH. The first run installs the pinned devcontainer CLI into <work folder>/dc.
+func TestInitInstallsTheDevcontainerCLI(t *testing.T) {
+	w := newInitWorld(t, "/run/user/1000/podman/podman.sock")
+	code, out, e := yggIn(t, "", "init", "--folder", w.work, "--yes")
+	if code != ExitDone {
+		t.Fatalf("exit %d, %s", code, e)
+	}
+	dc := filepath.Join(w.work, "dc")
+	if got := w.npmCalls(); len(got) != 1 || got[0] != "install --prefix "+dc+" @devcontainers/cli@0.89.0" {
+		t.Errorf("npm was run as %q; want: install --prefix %s @devcontainers/cli@0.89.0", got, dc)
+	}
+	if !strings.Contains(out, "devcontainer CLI 0.89.0") {
+		t.Errorf("output %q does not say the CLI was installed", out)
+	}
+}
+
+// serial: sets YGG_HOME and PATH. A CLI of the pinned version is left alone, also on the second run; another version
+// is installed over.
+func TestInitLeavesThePinnedDevcontainerCLIAlone(t *testing.T) {
+	w := newInitWorld(t, "/run/user/1000/podman/podman.sock")
+	if code, _, e := yggIn(t, "", "init", "--folder", w.work, "--yes"); code != ExitDone {
+		t.Fatalf("first: exit %d, %s", code, e)
+	}
+	before := len(w.npmCalls())
+	code, out, _ := yggIn(t, "", "init")
+	if code != ExitDone || len(w.npmCalls()) != before || !strings.Contains(out, "already in place") {
+		t.Errorf("second run: exit %d, %d npm calls (was %d), %q; want exit 0, no npm, 'already in place'", code, len(w.npmCalls()), before, out)
+	}
+	pkg := filepath.Join(w.work, "dc", "node_modules", "@devcontainers", "cli", "package.json")
+	if err := os.WriteFile(pkg, []byte(`{"version": "0.80.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := yggIn(t, "", "init"); code != ExitDone || len(w.npmCalls()) != before+1 {
+		t.Errorf("an old CLI: exit %d, %d npm calls (want %d), %s", code, len(w.npmCalls()), before+1, e)
+	}
+}
+
+// serial: sets YGG_HOME and PATH. A second run on a folder set up before this step existed installs the CLI.
+func TestInitInstallsTheCLIOnAFolderThatHasNone(t *testing.T) {
+	w := newInitWorld(t, "/run/user/1000/podman/podman.sock")
+	if err := os.MkdirAll(w.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.WriteHostConfig(w.home, w.work); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := yggIn(t, "", "init"); code != ExitDone || len(w.npmCalls()) != 1 {
+		t.Errorf("exit %d, npm %q, %s; want exit 0 and one install", code, w.npmCalls(), e)
+	}
+}
+
+// serial: sets YGG_HOME and PATH. No npm, or an npm that fails: the config stays, exit 1, and the command is printed.
+func TestInitSaysHowToInstallTheCLIByHand(t *testing.T) {
+	for _, tc := range []string{"no npm", "failing npm"} {
+		t.Run(tc, func(t *testing.T) {
+			w := newInitWorld(t, "/run/user/1000/podman/podman.sock")
+			if tc == "no npm" {
+				if err := os.Remove(filepath.Join(filepath.Dir(w.npmLog), "bin", "npm")); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", filepath.Join(filepath.Dir(w.npmLog), "bin"))
+			} else if err := os.WriteFile(w.npmLog+".fail", nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			code, out, e := yggIn(t, "", "init", "--folder", w.work, "--yes")
+			want := "npm install --prefix " + filepath.Join(w.work, "dc") + " @devcontainers/cli@0.89.0"
+			if code != ExitFailed || !strings.Contains(out+e, want) {
+				t.Errorf("exit %d, out %q, err %q; want exit 1 naming: %s", code, out, e, want)
+			}
+			if got, err := workspace.ReadFolder(w.home); err != nil || got != w.work {
+				t.Errorf("config.yaml was not kept: %q, %v", got, err)
+			}
+		})
 	}
 }

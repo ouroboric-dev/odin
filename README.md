@@ -196,7 +196,9 @@ being written and does not check its chain: `ygg metrics` is the evidence.
 `ygg init` is the first-run command. It asks for the work folder (where runs, model weights and grading suites live; an absolute path,
 a path relative to the current folder, or one that starts with `~/`; `config.yaml` always holds the absolute one), shows the Podman socket that `podman info` names and waits for a yes, and then writes `config.yaml`
 (`folder: <path>`) in the config folder, makes the work folder, and writes a starter `factory.yaml` that names the socket.
-It writes nothing before the last answer, never overwrites a file (a second run says "already set up"), and does not start
+Then it installs the devcontainer CLI 0.89.0 with npm into `<work folder>/dc`, where the umbrella's `ygg-engine.sh` looks
+for it, unless that version is already there; if npm is missing or fails, the config stays, the exit is 1 and the
+command is printed, and a second `ygg init` tries again. It writes nothing before the last answer, never overwrites a file (a second run says "already set up"), and does not start
 the engine. `--folder` and `--engine` together ask nothing; `--yes` takes the socket Podman names (it still needs `--folder`).
 The config folder is `$YGG_HOME`, else `~/.ygg`, and holds `config.yaml`, `workspaces.yaml`, `projects.yaml`, the dashboard
 key and index and the operator's model list and credentials file. The XDG variables are not read. A `YGG_HOME` that is not

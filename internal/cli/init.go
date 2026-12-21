@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,12 +15,16 @@ import (
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
+// devcontainerCLIVersion is the devcontainer CLI the sandbox is built and tested with. The umbrella's
+// scripts/ygg-engine.sh checks for the same version (YGG_CLI_VERSION): change both together.
+const devcontainerCLIVersion = "0.89.0"
+
 const initUsage = "ygg init [--folder <dir>] [--engine <unix:// url or socket path>] [--yes]"
 
 // init runs ygg init: the first-run command. It asks for the operator's work folder, shows the Podman socket it
 // found and waits for a yes, and only then writes config.yaml in the config folder, makes the work folder and a
-// starter factory.yaml in it. It never overwrites a file, never starts the engine, and writes nothing before the
-// last answer. With --folder and --engine it asks nothing; --yes accepts the socket Podman names.
+// starter factory.yaml in it, then installs the pinned devcontainer CLI into <work folder>/dc. It never overwrites
+// a file, never starts the engine, and writes nothing before the last answer. With --folder and --engine it asks nothing; --yes accepts the socket Podman names.
 func (c *command) init(args []string) int {
 	var folder, engine string
 	var yes bool
@@ -61,7 +66,7 @@ func (c *command) init(args []string) int {
 				return c.refuse(err)
 			}
 		}
-		return c.initFactory(have, sock, nil, true)
+		return c.initTools(have, c.initFactory(have, sock, nil, true))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return c.refuse(err)
 	}
@@ -106,7 +111,7 @@ func (c *command) init(args []string) int {
 		return c.refuse(err)
 	}
 	fmt.Fprintf(c.out, "wrote %s\n", filepath.Join(home, workspace.ConfigFile))
-	return c.initFactory(folder, sock, nil, false)
+	return c.initTools(folder, c.initFactory(folder, sock, nil, false))
 }
 
 // initEngine settles the socket: the flag, else the one Podman names after a yes, else one the operator types.
@@ -206,4 +211,53 @@ func absFolder(p string) (string, error) {
 		return "", fmt.Errorf("the work folder %q: %w", p, err)
 	}
 	return abs, nil
+}
+
+// initTools installs the devcontainer CLI at devcontainerCLIVersion into <work folder>/dc, where the umbrella's
+// ygg-engine.sh looks for it, unless that version is already there. It runs after the config is written and keeps
+// the config when it fails: the exit is 1, the message names the command, and a second `ygg init` tries again.
+func (c *command) initTools(folder string, code int) int {
+	if code != ExitDone {
+		return code
+	}
+	prefix := filepath.Join(folder, "dc")
+	if devcontainerCLIAt(prefix) == devcontainerCLIVersion {
+		fmt.Fprintf(c.out, "devcontainer CLI %s already in place (%s)\n", devcontainerCLIVersion, prefix)
+		return ExitDone
+	}
+	args := []string{"install", "--prefix", prefix, "@devcontainers/cli@" + devcontainerCLIVersion}
+	byHand := "npm " + strings.Join(args, " ")
+	npm, err := exec.LookPath("npm")
+	if err != nil {
+		fmt.Fprintf(c.err, "ygg: npm is not installed, so the devcontainer CLI was not installed. Install Node and npm, then run `ygg init` again, or run: %s\n", byHand)
+		return ExitFailed
+	}
+	fmt.Fprintf(c.out, "installing the devcontainer CLI %s into %s\n", devcontainerCLIVersion, prefix)
+	cmd := exec.Command(npm, args...)
+	cmd.Stdout, cmd.Stderr = c.out, c.err
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(c.err, "ygg: the devcontainer CLI install failed (%v). The config is written; run `ygg init` again, or run: %s\n", err, byHand)
+		return ExitFailed
+	}
+	if got := devcontainerCLIAt(prefix); got != devcontainerCLIVersion {
+		fmt.Fprintf(c.err, "ygg: after the install the devcontainer CLI in %s is %q, want %s. Run: %s\n", prefix, got, devcontainerCLIVersion, byHand)
+		return ExitFailed
+	}
+	fmt.Fprintf(c.out, "devcontainer CLI %s installed\n", devcontainerCLIVersion)
+	return ExitDone
+}
+
+// devcontainerCLIAt is the version of the devcontainer CLI that npm installed under prefix, or "" when there is none.
+func devcontainerCLIAt(prefix string) string {
+	b, err := os.ReadFile(filepath.Join(prefix, "node_modules", "@devcontainers", "cli", "package.json"))
+	if err != nil {
+		return ""
+	}
+	var pkg struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(b, &pkg) != nil {
+		return ""
+	}
+	return pkg.Version
 }
