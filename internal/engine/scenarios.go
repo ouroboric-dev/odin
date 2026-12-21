@@ -159,7 +159,7 @@ func (l *loopSteps) scenarios(ctx context.Context, attempt int, rel string) (jor
 	if err != nil {
 		return jormungandr.CheckOutcome{}, err
 	}
-	return l.judge(ctx, nil, attempt, ScenariosRung, rel, res, fmt.Sprintf("ran %s in the snapshot of %s", strings.Join(due, ", "), rl.Name))
+	return l.judge(ctx, nil, attempt, ScenariosRung, rel, res, fmt.Sprintf("ran %s in the snapshot of %s", strings.Join(due, ", "), rl.Name), run.FormFull)
 }
 
 // downScenarios stops the snapshot sandboxes of loop n's scenarios rung (snapshot/<loop>/<realm>), whatever the

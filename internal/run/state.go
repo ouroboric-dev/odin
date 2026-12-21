@@ -210,6 +210,9 @@ type LoopRecord struct {
 	// fails, so a check after it keeps its findings of an earlier attempt: the gate file of a loop that gave up says
 	// which attempt each finding's source last saw (spec §7.3). A state written before this field has none.
 	CheckRan map[string]int `json:"check_ran,omitempty"`
+	// FullRan is the checks of the ladder whose extra full run a full: task loop has already done, once per
+	// loop. A state written before this field has none, and the loop runs it again.
+	FullRan []string `json:"full_ran,omitempty"`
 }
 
 // CheckView is how one check of a loop's ladder ended, as its typed result (ygg.check/v1) says, for the sessions of

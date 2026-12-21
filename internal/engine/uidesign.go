@@ -21,11 +21,36 @@ import (
 // noUIRealm is why a node with when: ui-realm did not run.
 const noUIRealm = "the spec names no leaf of a UI realm"
 
+// notLastTask is why a node with when: last-task did not run.
+const notLastTask = "the task is not the last of its leaf"
+
 // meetsCondition reports whether node n is to run. A node with when: ui-realm runs when the spec among its inputs
 // names a leaf whose realm says it has a user interface (spec §9.4); such a run needs a design input, and one without
 // is stopped here, before the session, as init would stop it later. A node that is not to run is recorded as skipped,
 // with no output: what publishes it is skipped too, and a session that reads it is told there is none.
 func meetsCondition(r *run.Run, n schema.Node) (bool, error) {
+	if n.When == schema.WhenLastTask {
+		if n.Task == "" {
+			return false, &nodeFailure{fmt.Errorf("node %s runs only for the last task of its leaf, and names no task", n.ID)}
+		}
+		var last *schema.FeatureRecord
+		found := false
+		for i := range r.State.Features {
+			if r.State.Features[i].Slug() == n.Task {
+				found = true
+			}
+			if r.State.Features[i].Layer == n.Repo {
+				last = &r.State.Features[i]
+			}
+		}
+		if !found {
+			return false, &nodeFailure{fmt.Errorf("node %s runs only for the last task of its leaf, and the task %s is not among the run's tasks", n.ID, n.Task)}
+		}
+		if last == nil || last.Slug() != n.Task {
+			return false, skip(r, n, notLastTask)
+		}
+		return true, nil
+	}
 	if n.When != schema.WhenUIRealm {
 		return true, nil
 	}
