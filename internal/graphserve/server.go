@@ -29,10 +29,11 @@ import (
 type Options struct {
 	Config     *schema.Factory // parsed factory.yaml
 	ConfigPath string
-	Open       string     // the folder of a pack named by path, or empty
-	Project    string     // the project whose runs the run routes read, absolute; empty: no project
-	Start      Starter    // starts the process of an answer; empty: this executable (write.go)
-	Output     OutputSink // opens the file that process prints to; empty: the null device
+	Open       string      // the folder of a pack named by path, or empty
+	Project    string      // the project whose runs the run routes read, absolute; empty: no project
+	Start      Starter     // starts the process of an answer; empty: this executable (write.go)
+	Output     OutputSink  // opens the file that process prints to; empty: the null device
+	Probe      EngineProbe // reports whether the engine answers; empty: no check (write.go)
 }
 
 // Server serves the graph editor: its page, the page's files and the routes that read, all under a key that is new
@@ -52,6 +53,8 @@ type Server struct {
 
 	start   Starter
 	output  OutputSink
+	engine  string // the engine from Config.Sandbox, or empty when there is none
+	probe   EngineProbe
 	answers *answers // the runs being answered, shared with every server of a dashboard (dashboard.go)
 }
 
@@ -72,7 +75,10 @@ func NewServer(o Options) (*Server, error) {
 		return nil, err
 	}
 	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
-		key: hex.EncodeToString(b), start: o.Start, output: o.Output, answers: &answers{running: map[string]bool{}}}
+		key: hex.EncodeToString(b), start: o.Start, output: o.Output, probe: o.Probe, answers: &answers{running: map[string]bool{}}}
+	if o.Config.Sandbox != nil {
+		srv.engine = o.Config.Sandbox.Engine
+	}
 	if srv.start == nil {
 		srv.start = startYgg
 	}
