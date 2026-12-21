@@ -23,6 +23,7 @@
   var SVG = 'http://www.w3.org/2000/svg';
   var folds = {};   // group key -> open, once a person folded or opened it
   var last = null;  // the last list that came
+  var query = '';   // the filter's text: kept between lists, which draw the rows again
   var picked = ''; // the run picked
   var panel = { id: '', key: '' }; // the picked run's key at the last good read of its panel (runs.js, watchKey)
   var reading = false;
@@ -82,6 +83,7 @@
     if (entry.id === picked) button.setAttribute('aria-current', 'true');
     var text = make('span');
     var top = make('span', 'id', entry.id);
+    if (typeof entry.name === 'string' && entry.name !== '') text.append(make('span', 'name', entry.name)); // text, never HTML
     var line = make('span', 'words ' + key, YggRuns.words(entry, now, clock[entry.id] && clock[entry.id].from));
     text.append(top);
     if (!entry.error && entry.graph) text.append(make('span', 'graph', entry.graph));
@@ -171,8 +173,12 @@
     var again = !focused ? '' : focused.dataset.del ? '[data-del="' + CSS.escape(focused.dataset.del) + '"]'
       : focused.dataset.run ? '[data-run="' + CSS.escape(focused.dataset.run) + '"]' : '[data-group="' + focused.dataset.group + '"]';
     var groups = YggRuns.group(doc.runs), now = Date.now();
+    var found = doc.runs.filter(function (entry) { return YggRuns.match(entry, query); });
+    var shown = query === '' ? groups : YggRuns.group(found);
     area.replaceChildren();
-    groups.forEach(function (g) { area.append(groupBlock(g, now, turning || [])); });
+    shown.forEach(function (g) { area.append(groupBlock(g, now, turning || [])); });
+    if (found.length === 0 && query !== '' && cleanNote.text === '') note('No run matches the filter.');
+    else if (byId('runs-note').textContent === 'No run matches the filter.') note(cleanNote.text);
     byId('counts').textContent = YggRuns.counts(groups);
     document.title = YggRuns.title(groups);
     if (again) { var back = area.querySelector(again); if (back) back.focus(); }
@@ -540,6 +546,11 @@
     showMotion();
     motion.addEventListener('change', function () { YggMotion.choose(motion.checked); showMotion(); syncTab(); });
     YggMotion.watch(function () { showMotion(); syncTab(); });
+    var filter = byId('run-filter');
+    filter.addEventListener('input', function () {
+      query = String(filter.value || '');
+      if (last) show(last);
+    });
     startLooked();
     var named = /^#run=(.+)$/.exec(location.hash);
     if (named) { try { picked = decodeURIComponent(named[1]); } catch (e) { picked = named[1]; } }

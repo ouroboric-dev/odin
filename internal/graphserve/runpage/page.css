@@ -105,6 +105,18 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
 .top, .decide, .rule { flex: none; }
 
+/* The search above the list. */
+.find {
+  display: block;
+  width: calc(100% - 2 * var(--space-3));
+  margin: var(--space-3) var(--space-3) 0;
+  padding: var(--space-1) var(--space-2);
+  font: var(--weight-ui) var(--text-small) var(--font-ui);
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+}
+
 /* A group of runs: its head folds it. */
 .head {
   display: flex;
@@ -134,6 +146,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 .run:hover { background: var(--color-bg); }
 .run[aria-current="true"] { background: var(--color-bg); border-left-color: var(--color-text); }
+.run .name { display: block; font: var(--weight-ui-strong) var(--text-small) var(--font-ui); overflow-wrap: anywhere; }
 .run .id { font: var(--weight-ui) var(--text-small) var(--font-ui); overflow-wrap: anywhere; }
 .run .graph, .run .words { font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); overflow-wrap: anywhere; }
 .run .graph { margin-left: var(--space-1); }

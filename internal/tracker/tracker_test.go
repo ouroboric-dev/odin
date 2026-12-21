@@ -150,7 +150,7 @@ func TestALongReasonIsCutOnTheBoardAndKeptOnTheCard(t *testing.T) {
 	var w bytes.Buffer
 	WriteBoard(&w, b)
 	for _, l := range strings.Split(w.String(), "\n") {
-		if strings.Contains(l, "g-T1") && len([]rune(l)) > 16+1+12+1+len("title of g-T1")+2+maxWhy+3+2 {
+		if strings.Contains(l, "g-T1") && len([]rune(l)) > 16+1+12+1+len("title of g-T1")+2+maxWhy+3+2+2+len(runID) {
 			t.Errorf("the board line is %d characters:\n%s", len([]rune(l)), l)
 		}
 	}

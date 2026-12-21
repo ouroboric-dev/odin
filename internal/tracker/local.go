@@ -100,7 +100,33 @@ func isLineBreak(r rune) bool {
 }
 
 // WriteBoard writes a board as text: each column with its count and its cards in the plan's order.
-func WriteBoard(w io.Writer, b gungnir.Board) {
+func WriteBoard(w io.Writer, b gungnir.Board) { WriteBoardNames(w, b, nil) }
+
+// RunNames is the shown name of each run the cards name, by run id. A run whose run.json cannot be read has no
+// entry.
+func (l Local) RunNames() map[string]string {
+	names := map[string]string{}
+	b, err := l.Board(context.Background())
+	if err != nil {
+		return names
+	}
+	for _, c := range b.Cards {
+		if c.Run == "" {
+			continue
+		}
+		if _, done := names[c.Run]; done {
+			continue
+		}
+		if st, err := run.LoadStateToRead(run.Dir(l.Project, c.Run)); err == nil {
+			names[c.Run] = run.ShownName(st)
+		}
+	}
+	return names
+}
+
+// WriteBoardNames is WriteBoard with the shown name of each run (by run id) beside the run id of a card. A run with
+// no name in the map shows its id alone.
+func WriteBoardNames(w io.Writer, b gungnir.Board, names map[string]string) {
 	fmt.Fprintf(w, "%s (%s)\n", metrics.Clean(b.Project), b.Summary())
 	for _, col := range gungnir.Columns() {
 		n := b.Counts()[col]
@@ -110,6 +136,12 @@ func WriteBoard(w io.Writer, b gungnir.Board) {
 				continue
 			}
 			line := fmt.Sprintf("  %-16s %-12s %s", metrics.Clean(c.Task), metrics.Clean(c.Leaf), metrics.Clean(c.Title))
+			if c.Run != "" {
+				line += "  " + metrics.Clean(c.Run)
+				if n := metrics.Clean(names[c.Run]); n != "" {
+					line += " " + clip(n, maxName)
+				}
+			}
 			if c.Why != "" {
 				line += "  [" + clip(c.Why, maxWhy) + "]"
 			}
@@ -120,6 +152,9 @@ func WriteBoard(w io.Writer, b gungnir.Board) {
 
 // maxWhy is how much of a reason the board shows; the card keeps all of it.
 const maxWhy = 120
+
+// maxName is how much of a run name the board shows.
+const maxName = 60
 
 func clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {

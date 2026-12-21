@@ -62,6 +62,9 @@ func (c *command) indexStart(ws, dir, graph, brief string, leaves map[string]run
 		l.Brief = runindex.BriefLine(brief)
 	}
 	l.Org, l.Umbrella, l.Product = runindex.Chain(runindex.ProjectOf(dir))
+	if s, err := run.LoadStateToRead(dir); err == nil {
+		l.Reference, l.Title, l.Name = s.Reference, s.Title, s.Name
+	}
 	c.indexAppend(l)
 }
 
@@ -105,6 +108,9 @@ func (c *command) indexEnd(r *run.Run) {
 			l.Brief = runindex.BriefLine(r.State.Brief)
 		}
 		l.Org, l.Umbrella, l.Product = runindex.Chain(runindex.ProjectOf(dir))
+	}
+	if s, err := run.LoadStateToRead(dir); err == nil {
+		l.Reference, l.Title, l.Name = s.Reference, s.Title, s.Name
 	}
 	l.Event, l.Dir, l.Time, l.Leaf = runindex.EventEnd, dir, time.Now().UTC(), runindex.OneLeaf(r.State.Leaves)
 	if err := idx.Append(l); err != nil {

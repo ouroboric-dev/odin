@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runname"
 )
 
 // maxOutput is the most bytes of an agent's output Odin reads, from the submit tool or as the whole answer, and
@@ -298,6 +299,16 @@ func keepOutput(r *run.Run, node string, c schema.Contract, raw []byte, attempt 
 		r.State.Outputs = map[string]run.OutputRef{}
 	}
 	r.State.Outputs[node] = run.OutputRef{Contract: string(c), Path: rel, SHA256: hex.EncodeToString(sum[:]), Attempt: attempt}
+	if c == schema.ContractProposal {
+		var p schema.Proposal
+		if json.Unmarshal(raw, &p) == nil { // a document that does not decode leaves the title as it is
+			if title := strings.TrimSpace(p.Title); runname.Valid(title, run.CurrentUser()) {
+				r.State.Title = title
+			} else {
+				r.State.Title = ""
+			}
+		}
+	}
 	return r.Save()
 }
 
