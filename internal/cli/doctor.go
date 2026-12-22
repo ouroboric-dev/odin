@@ -25,24 +25,80 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
-// doctor checks the config and every run in the project, and prints one line per finding. It
-// exits 1 when anything is an ERROR. Phase 3 adds leftover containers and processes.
+// doctor checks the host and a project, and prints one line per finding. The sections are host and project; flags
+// choose them (--host, --project), and with none given it runs both, the project being the one the current folder is
+// in. A section that cannot run is a SKIP line when its flag was not given, and an ERROR line and exit 2 when it was.
+// It exits 1 when anything is an ERROR. Phase 3 adds leftover containers and processes.
 func (c *command) doctor(args []string) int {
 	f, _, ok := c.parse("doctor", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.root, "root", "", "a tree's root to check, without a project")
+		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, subuid, cgroups")
 	})
 	if !ok {
 		return ExitRefused
 	}
-	bad := false
+	bad, cannot := false, false
 	report := func(level, what, msg string) {
+		if level == "fix" {
+			fmt.Fprintf(c.out, "fix: %s\n", msg)
+			return
+		}
 		fmt.Fprintf(c.out, "%-5s %s: %s\n", level, what, msg)
 		if level == "ERROR" {
 			bad = true
 		}
 	}
-	rootOnly := f.set["root"] && !f.set["project"] // an instance root alone: its tree, no runs
+	rootOnly := f.set["root"] && !f.set["project"] && !f.host // an instance root alone: its tree, no runs
+	if rootOnly {
+		c.checkProject(f, f.project, report, true)
+		return exit(bad)
+	}
+	all := !f.host && !f.set["project"] // no section flag: every section
+	if all || f.host {
+		c.checkHost(f.config, f.set["config"], report)
+	}
+	if all || f.set["project"] {
+		dir, _ := filepath.Abs(f.project)
+		project, found := projectAbove(f.project)
+		switch {
+		case found:
+			c.checkProject(f, project, report, false)
+		case all:
+			report("SKIP", "project", "skipped: "+dir+" is in no project (no umbrella.yaml above it)")
+		default:
+			report("ERROR", "project", "cannot run: "+dir+" is in no project (no umbrella.yaml above it)")
+			cannot = true
+		}
+	}
+	if cannot {
+		return ExitRefused
+	}
+	return exit(bad)
+}
+
+// projectAbove is the nearest folder at or above dir that holds umbrella.yaml.
+func projectAbove(dir string) (string, bool) {
+	cur, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(cur, schema.UmbrellaFile)); err == nil {
+			return cur, true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		cur = parent
+	}
+}
+
+// checkProject is the project section: the config, the tree, the realms, graphs, budget, prices, grader, models
+// config and sandbox, then the runs, the ledger and the unfinished bumps. With rootOnly it checks the tree at
+// --root alone.
+func (c *command) checkProject(f *flags, project string, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
 	if !rootOnly || f.set["config"] {
 		factory = checkConfig(f.config, report)
@@ -50,7 +106,7 @@ func (c *command) doctor(args []string) int {
 	root := f.root
 	if root == "" {
 		var err error
-		if root, _, err = tree.FindRoot(c.ctx, f.project); err != nil {
+		if root, _, err = tree.FindRoot(c.ctx, project); err != nil {
 			report("ERROR", "tree", err.Error())
 		}
 	}
@@ -58,7 +114,7 @@ func (c *command) doctor(args []string) int {
 		c.checkTree(root, report)
 	}
 	if rootOnly {
-		return exit(bad)
+		return
 	}
 	settled := false // no containers of a bump hold a product: git in a product is safe only when this is true
 	if factory != nil {
@@ -68,9 +124,9 @@ func (c *command) doctor(args []string) int {
 		checkPrices(factory, f.config, report)
 		checkGrader(factory, report)
 		c.checkModels(factory, report)
-		settled = c.checkSandbox(f.project, f.config, factory, report)
+		settled = c.checkSandbox(project, f.config, factory, report)
 	}
-	runs := filepath.Join(f.project, ".factory", "runs")
+	runs := filepath.Join(project, ".factory", "runs")
 	entries, err := os.ReadDir(runs)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		report("ERROR", "runs", err.Error())
@@ -115,14 +171,13 @@ func (c *command) doctor(args []string) int {
 		}
 		report("OK", "run "+s.ID, string(s.Status))
 	}
-	ids, msgs, err := c.unfinishedBumps(f.project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: ygg doctor --project "+f.project)
+	ids, msgs, err := c.unfinishedBumps(project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: ygg doctor --project "+project)
 	if err != nil {
 		report("ERROR", "bumps", err.Error())
 	}
 	for i := range ids {
 		report("WARN", "bump "+ids[i], msgs[i])
 	}
-	return exit(bad)
 }
 
 // checkRunBeforeGraphs reports a run that a realm led (ygg.run/v2) as a warning: it can't be resumed, so
