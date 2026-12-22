@@ -156,7 +156,7 @@ func TestADisputedContractStopsForARulingThatWritesTheContractAgain(t *testing.T
 				t.Errorf("the ledger lacks the escalation contract-disputed with the implementer's words:\n%s", text)
 			}
 			stop := readFile(t, filepath.Join(r.Dir, "gates", "p-t001-implement-1.md"))
-			for _, want := range []string{"- Reason: contract-disputed", disputedReason, "ygg reject " + r.State.ID + " p-t001-implement --reason",
+			for _, want := range []string{"- Reason: contract-disputed", disputedReason, "ygg run reject " + r.State.ID + " p-t001-implement --reason",
 				"api-contract", "write-scenarios"} {
 				if !strings.Contains(stop, want) {
 					t.Errorf("the stop's page lacks %q:\n%s", want, stop)
@@ -386,7 +386,7 @@ func TestARulingWhoseContractDoesNotFitThePlanStopsAtTheGate(t *testing.T) {
 			}
 			page := readFile(t, filepath.Join(r.Dir, "gates", "scenarios-gate-2.md"))
 			unfit := strings.Index(page, "## The plan does not fit")
-			if unfit < 0 || !strings.Contains(page[unfit:], "getVersion") || !strings.Contains(page[unfit:], "ygg reject") {
+			if unfit < 0 || !strings.Contains(page[unfit:], "getVersion") || !strings.Contains(page[unfit:], "ygg run reject") {
 				t.Fatalf("the gate's page lacks the plan's problems with getVersion, and what to do:\n%s", page)
 			}
 			if err := Approve(bg, r, "scenarios-gate", schema.Decisions{}); err == nil || !strings.Contains(err.Error(), "reject") {
@@ -594,7 +594,7 @@ func TestARulingWithNoScenariosGateStopsAtTheLoopAgain(t *testing.T) {
 			page := readFile(t, filepath.Join(r.Dir, r.State.Dispute.Page))
 			for _, want := range []string{"## What the ruling changed", theRuling, disputedReason, "```yaml\n" + ruledContract + "```\n",
 				"### The contract before the ruling", "```yaml\n" + scenarioContract + "```\n",
-				"ygg approve " + r.State.ID + " p-t001-implement", "ygg reject " + r.State.ID + " p-t001-implement"} {
+				"ygg run approve " + r.State.ID + " p-t001-implement", "ygg run reject " + r.State.ID + " p-t001-implement"} {
 				if !strings.Contains(page, want) {
 					t.Errorf("the ruling's page lacks %q:\n%s", want, page)
 				}
@@ -642,7 +642,7 @@ func TestARulingWithNoScenariosGateThatDoesNotFitThePlan(t *testing.T) {
 	if unfit < 0 || !strings.Contains(page[unfit:], "getVersion") {
 		t.Fatalf("the ruling's page lacks the plan's problem with getVersion:\n%s", page)
 	}
-	if strings.Contains(page, "ygg approve") || !strings.Contains(page, "ygg reject "+r.State.ID+" p-t001-implement") {
+	if strings.Contains(page, "ygg run approve") || !strings.Contains(page, "ygg run reject "+r.State.ID+" p-t001-implement") {
 		t.Errorf("the page of a ruling that does not fit the plan offers an approval, or no rejection:\n%s", page)
 	}
 	if strings.Contains(strings.ToLower(page), "the scenarios") {
@@ -690,7 +690,7 @@ func TestAnUnfitRulingsGateOffersOnlyARejection(t *testing.T) {
 		t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
 	}
 	page := readFile(t, filepath.Join(r.Dir, "gates", "scenarios-gate-2.md"))
-	if strings.Contains(page, "ygg approve") || !strings.Contains(page, "ygg reject "+r.State.ID+" scenarios-gate") {
+	if strings.Contains(page, "ygg run approve") || !strings.Contains(page, "ygg run reject "+r.State.ID+" scenarios-gate") {
 		t.Errorf("the page offers an approval, or no rejection:\n%s", page)
 	}
 	if Approvable(r) || !Rejectable(r) {

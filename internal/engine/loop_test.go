@@ -211,8 +211,8 @@ func TestABlockedImplementerStopsTheRun(t *testing.T) {
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "build-1.md"))
 	for _, want := range []string{"Reason: implementer-blocked", "The task names a contract I was not given.", "    ## Brief",
 		"The implementer answered that it could not do the work",
-		"ygg reject " + r.State.ID + ` build --reason "..." | --decisions <file>`,
-		"ygg approve " + r.State.ID + ` build [--note "..." | --decisions <file>]`} {
+		"ygg run reject " + r.State.ID + ` build --reason "..." | --decisions <file>`,
+		"ygg run approve " + r.State.ID + ` build [--note "..." | --decisions <file>]`} {
 		if !strings.Contains(string(gate), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}

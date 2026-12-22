@@ -59,7 +59,7 @@ func stopsAtTaskTwo(t *testing.T, r *run.Run) {
 	}
 	gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "p-t002-implement-3.md"))
 	for _, want := range []string{"Escalation at loop p-t002-implement (escalation)", "- Mode: unattended", "- Reason: attempts-exhausted",
-		"ygg reject " + r.State.ID + " p-t002-implement --reason", "ygg approve " + r.State.ID + " p-t002-implement ["} {
+		"ygg run reject " + r.State.ID + " p-t002-implement --reason", "ygg run approve " + r.State.ID + " p-t002-implement ["} {
 		if !strings.Contains(string(gate), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gate)
 		}

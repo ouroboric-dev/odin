@@ -103,7 +103,7 @@ var keys = regexp.MustCompile(`/[0-9a-f]{48}/`)
 
 func fixedClock() time.Time { return time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC) }
 
-// servedPage is the page ygg review serves of rv, asked for at the address it gives.
+// servedPage is the page ygg run review serves of rv, asked for at the address it gives.
 func servedPage(t *testing.T, rv *UIReview) string {
 	t.Helper()
 	server, err := uireview.NewServer(rv.Review, rv)
@@ -160,7 +160,7 @@ func gateFile(t *testing.T, r *run.Run) string {
 // gateTime is the line of a gate file that says when it was written.
 var gateTime = regexp.MustCompile(`(?m)^- Time: .*$`)
 
-// pagesOf are the review page of the run's pending UI gate, as ygg review serves it and as it exports it.
+// pagesOf are the review page of the run's pending UI gate, as ygg run review serves it and as it exports it.
 func pagesOf(t *testing.T, project, id string) (served, exported string) {
 	t.Helper()
 	rv, err := OpenUIReview(project, id, "ui-gate")

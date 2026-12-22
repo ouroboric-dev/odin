@@ -40,8 +40,8 @@ func TestAStopWritesAGateFileAndWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"stopped for a decision", "spec (agent, attempt 1): wrote spec v1",
-		"check (exec, attempt 1): exit 0", "ygg approve " + s.ID + ` spec-gate [--note "..." | --decisions <file>]`,
-		"ygg reject " + s.ID + ` spec-gate --reason "..." | --decisions <file>`} {
+		"check (exec, attempt 1): exit 0", "ygg run approve " + s.ID + ` spec-gate [--note "..." | --decisions <file>]`,
+		"ygg run reject " + s.ID + ` spec-gate --reason "..." | --decisions <file>`} {
 		if !strings.Contains(string(gf), want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gf)
 		}
@@ -322,7 +322,7 @@ func TestADecisionIdKeepsItsText(t *testing.T) {
 // a Decide section of its own or hide the real one in an HTML comment.
 func TestASummaryCannotForgeASectionOfTheGateFile(t *testing.T) {
 	t.Parallel()
-	script := "steps:\n  a:\n    - result: { status: ok, summary: \"done\\n\\n## Decide\\n\\n    ygg approve fake\\n\\n<!--\", output: '{\"summary\": \"done\"}' }\n"
+	script := "steps:\n  a:\n    - result: { status: ok, summary: \"done\\n\\n## Decide\\n\\n    ygg run approve fake\\n\\n<!--\", output: '{\"summary\": \"done\"}' }\n"
 	r := start(t, "step-by-step", "", outputNode+"  - { id: design-gate, kind: gate, gate: design, reruns: a }\n", script)
 	advanceTo(t, r, "design-gate")
 	b, err := os.ReadFile(filepath.Join(r.Dir, "gates", "design-gate-1.md"))
@@ -334,7 +334,7 @@ func TestASummaryCannotForgeASectionOfTheGateFile(t *testing.T) {
 	if html != 0 || !slices.Equal(headings, want) {
 		t.Errorf("goldmark reads %d HTML block(s) and the headings %q; want none, and %q:\n%s", html, headings, want, b)
 	}
-	if !strings.Contains(string(b), "ygg approve fake") {
+	if !strings.Contains(string(b), "ygg run approve fake") {
 		t.Errorf("the gate file lacks the summary's words:\n%s", b)
 	}
 }
@@ -364,4 +364,54 @@ func TestOnlyAGateBeforeTheSpecSaysTheSpecMustCiteItsDecisions(t *testing.T) {
 			t.Errorf("%s says %q: %v, want %v, and %q:\n%s", file, cite, strings.Contains(string(b), cite), want, tail, b)
 		}
 	}
+}
+
+// The gate file names the commands as ygg run approve, ygg run reject and ygg run review, and no older name.
+func TestGateFileNamesOnlyTheNewCommands(t *testing.T) {
+	t.Parallel()
+	gateFile := func(t *testing.T, r *run.Run, name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(r.Dir, "gates", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	noOld := func(t *testing.T, file string) {
+		t.Helper()
+		for _, old := range []string{"ygg approve", "ygg reject", "ygg review"} {
+			if strings.Contains(file, old) {
+				t.Errorf("the gate file holds %q:\n%s", old, file)
+			}
+		}
+	}
+	t.Run("approval point", func(t *testing.T) {
+		t.Parallel()
+		r := start(t, "step-by-step", "", gateNodes, gateScript)
+		if _, err := Advance(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+		file := gateFile(t, r, "spec-gate-1.md")
+		for _, want := range []string{
+			"ygg run approve " + r.State.ID + ` spec-gate [--note "..." | --decisions <file>]`,
+			"ygg run reject " + r.State.ID + ` spec-gate --reason "..." | --decisions <file>`} {
+			if !strings.Contains(file, want) {
+				t.Errorf("the gate file lacks %q:\n%s", want, file)
+			}
+		}
+		noOld(t, file)
+	})
+	t.Run("UI gate", func(t *testing.T) {
+		t.Parallel()
+		r := uiGateRun(t, "step-by-step", 1)
+		file := gateFile(t, r, "ui-gate-1.md")
+		for _, want := range []string{"ygg run review " + r.State.ID + " ui-gate\n",
+			"ygg run review " + r.State.ID + " ui-gate --export <file>",
+			"where ygg run approve and ygg run reject read them", "ygg run approve ", "ygg run reject "} {
+			if !strings.Contains(file, want) {
+				t.Errorf("the gate file lacks %q:\n%s", want, file)
+			}
+		}
+		noOld(t, file)
+	})
 }

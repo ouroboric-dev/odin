@@ -44,7 +44,7 @@ func TestAnApprovalNoteWhereNoLaterStageReadsDecisionsIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("Approve() with a note at a gate nothing after it reads decisions from = nil, want a refusal")
 	}
-	for _, want := range []string{"plan-gate", "nothing after it reads decisions", "ygg reject", "--reason"} {
+	for _, want := range []string{"plan-gate", "nothing after it reads decisions", "ygg run reject", "--reason"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal lacks %q: %v", want, err)
 		}
@@ -103,10 +103,10 @@ func TestTheGateFileSaysWhatApprovingDoesBeforeThePersonDecides(t *testing.T) {
 	r := start(t, "step-by-step", "", noReaderNodes, decideScript)
 	advanceTo(t, r, "plan-gate")
 	gf := gateFileOf(t, r, "plan-gate")
-	if !strings.Contains(gf, "ygg approve "+r.State.ID+" plan-gate\n") || strings.Contains(gf, "[--note") {
+	if !strings.Contains(gf, "ygg run approve "+r.State.ID+" plan-gate\n") || strings.Contains(gf, "[--note") {
 		t.Errorf("a gate nothing after it reads decisions from offers approve with no note:\n%s", gf)
 	}
-	for _, want := range []string{"Approving takes no note here", "stands as it is", "ygg reject " + r.State.ID + ` plan-gate --reason "..."`, "A rejection re-runs plan with the reason"} {
+	for _, want := range []string{"Approving takes no note here", "stands as it is", "ygg run reject " + r.State.ID + ` plan-gate --reason "..."`, "A rejection re-runs plan with the reason"} {
 		if !strings.Contains(gf, want) {
 			t.Errorf("the gate file lacks %q:\n%s", want, gf)
 		}
