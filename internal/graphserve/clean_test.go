@@ -483,8 +483,12 @@ func TestCleanOfARunWhoseIDAnotherWorkspaceHolds(t *testing.T) {
 func TestCleanStarterFailureFreesTheRun(t *testing.T) {
 	x, _ := cleanDashboard(t)
 	x.start.err = os.ErrPermission
-	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil); w.Code != http.StatusInternalServerError {
+	w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil)
+	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("= %d, want 500", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "could not start ygg run rm") {
+		t.Errorf("body = %s, want it to say could not start ygg run rm", w.Body.String())
 	}
 	x.start.err = nil
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil); w.Code != http.StatusAccepted {

@@ -71,6 +71,7 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
   // A 404 that is not the dashboard's answer: the server has no such route.
   p = await C.plan(fake(404), "r1", "run", false);
   assert.strictEqual(p.kind, "absent");
+  assert.ok(C.words("absent", null, "r1").detail.includes("ygg dashboard serve can, and so can ygg run rm in a shell."));
   // A 404 of the dashboard's (JSON with an error): the run is not there, and the words say so.
   p = await C.plan(fake(404, { error: "no run r1 in the workspace" }), "r1", "run", false);
   assert.strictEqual(p.kind, "error");

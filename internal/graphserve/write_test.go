@@ -177,8 +177,12 @@ func TestWriteRefusedWhileLocked(t *testing.T) {
 func TestStarterFailureFreesTheRun(t *testing.T) {
 	s, f, _, id := writeServer(t)
 	f.err = os.ErrPermission
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusInternalServerError {
+	w := post(s, "approve", id, `{"gate":"design-gate"}`, nil)
+	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("= %d, want 500", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "could not start ygg run approve") {
+		t.Errorf("body = %s, want it to say could not start ygg run approve", w.Body.String())
 	}
 	f.err = nil
 	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
