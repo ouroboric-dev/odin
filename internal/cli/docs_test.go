@@ -49,3 +49,35 @@ func TestTheDocsSayWhatTheDollarCapsCount(t *testing.T) {
 		t.Error("docs/architecture.md does not mention Usage.BilledUSD")
 	}
 }
+
+// The README shows the command tree: each command line of the usage text, and a paragraph for each new command.
+func TestTheReadmeShowsTheCommandTree(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(b)
+	for _, line := range strings.Split(usage, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "ygg ") && !strings.Contains(readme, line) {
+			t.Errorf("README.md does not show the usage line %q", line)
+		}
+	}
+	for _, want := range []string{"ygg doctor --host", "ygg doctor --gpu", "ygg doctor --models", "skipped:", "read-only", "ygg run clean", "--apply",
+		"ygg models setup", "ygg models template", "ygg run report --redact", "[REDACTED]", "ygg project sync", "ygg project guardrails",
+		"CONTAINER_HOST", "empty-auth.json", "the old name goes in the next release",
+		"ygg run report <run-id>", "ygg project init [<umbrella>] writes a product's starter files:", "ygg library pin <library> [<commit>] moves the project's pin of a library,",
+		"ygg dashboard workspace keeps the operator's list of workspaces of the run dashboard,", "ygg dashboard serve serves the run dashboard on 127.0.0.1, port 8787 by default",
+		"makes the work folder, and writes a factory.yaml that names the socket",
+		"as ygg run clean --apply stops them, before the folder goes, since the folder is what ties a container to its run. That sweep is the one ygg run clean uses:"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md does not mention %q", want)
+		}
+	}
+	if regexp.MustCompile("(?s)ygg doctor[^.]*stops").MatchString(readme) {
+		t.Error("README.md still says ygg doctor stops the leftovers")
+	}
+	if strings.Contains(readme, "a starter `factory.yaml`") {
+		t.Error("README.md still calls the factory.yaml of ygg init a starter")
+	}
+}
