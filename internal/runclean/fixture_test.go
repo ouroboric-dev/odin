@@ -166,6 +166,10 @@ func snapshot(t *testing.T, root string) map[string]string {
 			return err
 		}
 		v := fmt.Sprintf("%v %d", info.Mode(), info.Size())
+		if d.IsDir() {
+			// a folder's size follows its entries on some file systems
+			v = fmt.Sprintf("%v", info.Mode())
+		}
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:
 			target, err := os.Readlink(p)
