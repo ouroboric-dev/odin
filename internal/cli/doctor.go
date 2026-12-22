@@ -35,6 +35,7 @@ func (c *command) doctor(args []string) int {
 		fs.StringVar(&f.root, "root", "", "a tree's root to check, without a project")
 		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, subuid, cgroups")
 		fs.BoolVar(&f.gpu, "gpu", false, "check the GPU: toolkit, CDI spec, CUDA container")
+		fs.BoolVar(&f.models, "models", false, "check the model server: running, a model loaded")
 	})
 	if !ok {
 		return ExitRefused
@@ -55,7 +56,7 @@ func (c *command) doctor(args []string) int {
 		c.checkProject(f, f.project, report, true)
 		return exit(bad)
 	}
-	all := !f.host && !f.gpu && !f.set["project"] // no section flag: every section
+	all := !f.host && !f.gpu && !f.models && !f.set["project"] // no section flag: every section
 	if all || f.host {
 		c.checkHost(f.config, f.set["config"], report)
 	}
@@ -69,6 +70,20 @@ func (c *command) doctor(args []string) int {
 				report("SKIP", "gpu", "skipped: "+why)
 			} else {
 				report("ERROR", "gpu", "cannot run: "+why)
+				cannot = true
+			}
+		}
+	}
+	if all || f.models {
+		cfg := ""
+		if f.set["config"] {
+			cfg = f.config
+		}
+		if why := c.checkModelServer(cfg, report); why != "" {
+			if all {
+				report("SKIP", "models", "skipped: "+why)
+			} else {
+				report("ERROR", "models", "cannot run: "+why)
 				cannot = true
 			}
 		}
