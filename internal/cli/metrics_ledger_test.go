@@ -1,0 +1,141 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// ledgerFile writes lines as a ledger file in a folder of its own, outside any project.
+func ledgerFile(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func folderNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+const (
+	sessionOne = `{"event":"node_finished","ygg.node.id":"implement","gen_ai.usage.input_tokens":100,"gen_ai.usage.output_tokens":10,"ygg.usage.turns":1,"ygg.usage.cost_usd":0.01}`
+	sessionTwo = `{"event":"node_finished","ygg.node.id":"review","gen_ai.usage.input_tokens":50,"gen_ai.usage.output_tokens":5,"gen_ai.usage.cache_read.input_tokens":20,"ygg.usage.turns":2,"ygg.usage.cost_usd":0.02,"ygg.usage.cost_estimated":true}`
+	finished   = `{"event":"run_finished","gen_ai.usage.input_tokens":150}`
+)
+
+func TestYggMetricsLedgerPrintsTheCostLinesOfAFileOutsideAnyProject(t *testing.T) {
+	t.Parallel()
+	path := ledgerFile(t, sessionOne, sessionTwo, finished)
+	before := folderNames(t, filepath.Dir(path))
+	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	lines := strings.Split(out, "\n")
+	want := []string{
+		"ygg-cost: 2 session line(s): 150 tokens in, 15 out, 20 cache read, 3 turns",
+		"ygg-cost: cost $0.0300 (at least one session's cost is an estimate)",
+	}
+	if !slices.Equal(lines[:2], want) {
+		t.Fatalf("first lines %q, want %q", lines[:2], want)
+	}
+	if after := folderNames(t, filepath.Dir(path)); !slices.Equal(before, after) {
+		t.Fatalf("folder held %v, now %v", before, after)
+	}
+	// The alias and the single-dash and = spellings read the same file.
+	for _, args := range [][]string{{"metrics", "--ledger", path}, {"metrics", "-ledger=" + path}, {"metrics", "--ledger=" + path}} {
+		if c, o, e := ygg(t, args...); c != 0 || !strings.HasPrefix(o, want[0]+"\n"+want[1]+"\n") {
+			t.Errorf("%v: exit %d, out %q, err %q", args, c, o, e)
+		}
+	}
+}
+
+func TestYggMetricsLedgerCostLineWithoutEstimateHasNoSuffix(t *testing.T) {
+	t.Parallel()
+	path := ledgerFile(t, sessionOne, `{"event":"node_finished","gen_ai.usage.input_tokens":1,"ygg.usage.cost_usd":0.02}`)
+	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	if lines := strings.Split(out, "\n"); lines[1] != "ygg-cost: cost $0.0300" {
+		t.Fatalf("second line %q", lines[1])
+	}
+}
+
+func TestYggMetricsLedgerWithNoCostPrintsZero(t *testing.T) {
+	t.Parallel()
+	path := ledgerFile(t, `{"event":"node_finished","gen_ai.usage.input_tokens":7}`)
+	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	if lines := strings.Split(out, "\n"); lines[1] != "ygg-cost: cost $0.0000" {
+		t.Fatalf("second line %q", lines[1])
+	}
+}
+
+func TestYggMetricsLedgerSkipsLinesThatAreNotJSONObjects(t *testing.T) {
+	t.Parallel()
+	path := ledgerFile(t, "not json", "[1]", "null", "", sessionOne)
+	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	if first := strings.SplitN(out, "\n", 2)[0]; first != "ygg-cost: 1 session line(s): 100 tokens in, 10 out, 0 cache read, 1 turns" {
+		t.Fatalf("first line %q", first)
+	}
+}
+
+func TestYggMetricsLedgerRefusals(t *testing.T) {
+	t.Parallel()
+	path := ledgerFile(t, sessionOne)
+	missing := filepath.Join(t.TempDir(), "nope.jsonl")
+	cases := []struct {
+		name string
+		args []string
+		in   string // text the message must hold
+	}{
+		{"missing file", []string{"view", "metrics", "--ledger", missing}, missing},
+		{"no value", []string{"view", "metrics", "--ledger"}, ""},
+		{"empty value", []string{"view", "metrics", "--ledger", ""}, "ledger"},
+		{"run id", []string{"view", "metrics", "--ledger", path, "20260101-000000-abcdef"}, ""},
+		{"range", []string{"view", "metrics", "--ledger", path, "a..b"}, ""},
+		{"compare", []string{"view", "metrics", "--ledger", path, "--compare", "a", "b"}, "compare"},
+		{"json", []string{"view", "metrics", "--ledger", path, "--json"}, "json"},
+		{"repair-path", []string{"view", "metrics", "--ledger", path, "--repair-path"}, "repair-path"},
+		{"project", []string{"view", "metrics", "--ledger", path, "--project", "."}, "project"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			before := folderNames(t, filepath.Dir(path))
+			code, out, errOut := ygg(t, tc.args...)
+			if code != 2 {
+				t.Errorf("exit %d, want 2", code)
+			}
+			if out != "" {
+				t.Errorf("stdout %q, want nothing", out)
+			}
+			if errOut == "" || !strings.Contains(errOut, tc.in) {
+				t.Errorf("stderr %q, want it to hold %q", errOut, tc.in)
+			}
+			if after := folderNames(t, filepath.Dir(path)); !slices.Equal(before, after) {
+				t.Errorf("folder held %v, now %v", before, after)
+			}
+		})
+	}
+}

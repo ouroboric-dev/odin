@@ -169,6 +169,7 @@ type command struct {
 type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design string
 	overrule                                                                                        string          // reject: --overrule
+	ledger                                                                                          string          // metrics: --ledger
 	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
 	all, host, gpu, models, json                                                                    bool            // sandbox build: --all; deps bump: --host; metrics: --json
 	replace, dryRun                                                                                 bool            // starter: --replace, --dry-run

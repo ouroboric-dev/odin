@@ -18,13 +18,28 @@ import (
 // metrics runs ygg metrics: the figures of spec §10.2 for one run, or for the runs between two ids (A..B). It
 // reads the run's folder and writes nothing. --json prints the same figures as JSON, for a tool.
 func (c *command) metrics(args []string) int {
+	ledgerGiven := slices.ContainsFunc(args, isLedgerArg)
 	if i := slices.Index(args, "--compare"); i >= 0 {
+		if ledgerGiven {
+			return c.refuse(errors.New("--ledger reads one file: it can't go with --compare"))
+		}
 		return c.compare(slices.Delete(slices.Clone(args), i, i+1))
 	}
-	f, pos, ok := c.parse("metrics", args, 1, func(fs *flag.FlagSet, f *flags) {
+	if ledgerGiven && (slices.Contains(args, "--repair-path") || slices.Contains(args, "-repair-path")) {
+		return c.refuse(errors.New("--ledger can't go with --repair-path"))
+	}
+	f, pos, ok := c.parse("metrics", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&f.json, "json", false, "print JSON, not text")
+		fs.StringVar(&f.ledger, "ledger", "", "read the ledger file at this path, in place of a run")
 	})
 	if !ok {
+		return ExitRefused
+	}
+	if f.set["ledger"] {
+		return c.ledgerCost(f, pos)
+	}
+	if len(pos) != 1 {
+		fmt.Fprintf(c.err, "ygg metrics: want 1 argument(s), got %d\n%s", len(pos), usage)
 		return ExitRefused
 	}
 	project, err := filepath.Abs(f.project)
@@ -59,6 +74,37 @@ func (c *command) metrics(args []string) int {
 	default:
 		metrics.WriteRange(c.out, runs)
 	}
+	return ExitDone
+}
+
+// isLedgerArg says whether arg is the --ledger flag, in any of its spellings.
+func isLedgerArg(arg string) bool {
+	for _, p := range []string{"--ledger", "-ledger"} {
+		if arg == p || strings.HasPrefix(arg, p+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// ledgerCost runs ygg metrics --ledger FILE: the ygg-cost lines of a ledger file at any path. It needs no project
+// and no run, does not check the hash chain, and writes nothing.
+func (c *command) ledgerCost(f *flags, pos []string) int {
+	switch {
+	case f.ledger == "":
+		return c.refuse(errors.New("--ledger needs the path of a ledger file"))
+	case len(pos) > 0:
+		return c.refuse(errors.New("--ledger reads a file in place of a run: it takes no run id or range"))
+	case f.set["json"]:
+		return c.refuse(errors.New("--ledger can't go with --json"))
+	case f.set["project"]:
+		return c.refuse(errors.New("--ledger needs no project: it can't go with --project"))
+	}
+	lines, err := metrics.ReadLedgerFile(f.ledger)
+	if err != nil {
+		return c.refuse(fmt.Errorf("cannot read the ledger %s: %w", f.ledger, err))
+	}
+	metrics.WriteCost(c.out, lines)
 	return ExitDone
 }
 
