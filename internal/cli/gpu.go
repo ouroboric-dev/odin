@@ -135,39 +135,82 @@ func hostPathsExist(v any) bool {
 	return true
 }
 
-// checkGPU is the gpu section of ygg doctor. It returns why the section cannot run (the config has no models:
-// entry or no sandbox engine), or "" when it ran.
-func (c *command) checkGPU(configPath string, report func(level, what, msg string)) (why string) {
-	work, engine, _, why := sectionConfig(configPath)
+// gpuConfig is what the gpu section needs of the config at configPath (the work folder's factory.yaml when
+// empty): the work folder and the sandbox engine. It does not look at models:. why is set when the section cannot run.
+func gpuConfig(configPath string) (work, engine, why string) {
+	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return "", "", err.Error()
+	}
+	if configPath == "" {
+		configPath = filepath.Join(work, "factory.yaml")
+	}
+	var hc hostConfig
+	data, err := os.ReadFile(configPath) //nolint:gosec // the config the operator names, or the work folder's
+	if err != nil || yaml.Unmarshal(data, &hc) != nil {
+		return "", "", "cannot read " + configPath
+	}
+	if hc.Sandbox.Engine == "" {
+		return "", "", "no sandbox engine is configured"
+	}
+	return work, hc.Sandbox.Engine, ""
+}
+
+// hasModels is whether the config at configPath (the work folder's factory.yaml when empty) has a models: entry.
+// It is true when the work folder cannot be found, so that the section itself says why it cannot run.
+func hasModels(configPath string) bool {
+	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return true
+	}
+	if configPath == "" {
+		configPath = filepath.Join(work, "factory.yaml")
+	}
+	var hc hostConfig
+	_, models, _ := hc.read(configPath)
+	if hc.Models != nil {
+		models = true
+	}
+	return models
+}
+
+// checkGPU is the gpu section of ygg doctor. It returns why the section cannot run (the config cannot be read or
+// has no sandbox engine), or "" when it ran, and the code of ygg gpu check for what it found: 0 ready, 1 the CUDA
+// container failed, 2 the engine does not answer, 3 not ready.
+func (c *command) checkGPU(configPath string, report func(level, what, msg string)) (why string, code int) {
+	work, engine, why := gpuConfig(configPath)
 	if why != "" {
-		return why
+		return why, 0
 	}
 	env, err := engineenv.Env(os.Environ(), engine, work)
 	if err != nil {
 		report("ERROR", "gpu", fmt.Sprintf("the engine %s does not answer: %v", engine, err))
-		return ""
+		return "", ExitRefused
 	}
 	res := c.gpuCheck(env)
 	switch res.Problem {
 	case "":
 		report("OK", "gpu", res.Line)
+		return "", ExitDone
 	case "engine":
 		report("ERROR", "gpu", fmt.Sprintf("the engine %s does not answer: %s", engine, res.Line))
+		return "", ExitRefused
 	case "toolkit":
 		report("ERROR", "gpu toolkit", "missing: toolkit")
-		report("fix", "", "install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg models setup")
+		report("fix", "", "install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg gpu setup")
+		return "", ExitStopped
 	case "spec", "stale spec":
 		report("ERROR", "gpu spec", "missing: "+res.Problem)
-		report("fix", "", "ygg models setup")
-	default:
-		report("ERROR", "gpu", "the CUDA container failed: "+res.Line)
-		lines := strings.Split(res.Output, "\n")
-		for _, l := range lines[:len(lines)-1] {
-			fmt.Fprintln(c.out, l)
-		}
-		report("fix", "", "after a driver update, run: ygg models setup")
+		report("fix", "", "ygg gpu setup")
+		return "", ExitStopped
 	}
-	return ""
+	report("ERROR", "gpu", "the CUDA container failed: "+res.Line)
+	lines := strings.Split(res.Output, "\n")
+	for _, l := range lines[:len(lines)-1] {
+		fmt.Fprintln(c.out, l)
+	}
+	report("fix", "", "after a driver update, run: ygg gpu setup")
+	return "", ExitFailed
 }
 
 // sectionConfig is what the gpu and models sections share: the work folder, the sandbox engine and the bytes of

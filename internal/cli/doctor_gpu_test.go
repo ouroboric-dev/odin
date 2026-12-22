@@ -67,10 +67,8 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, out := g.gpu()
-		if code != ExitFailed || !strings.Contains(out, "ERROR gpu toolkit: missing: toolkit\n") ||
-			!strings.Contains(out, "fix: install the NVIDIA container toolkit 1.20.1 or later") ||
-			!strings.Contains(out, "https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html") ||
-			!strings.Contains(out, "ygg models setup") {
+		want := "ERROR gpu toolkit: missing: toolkit\nfix: install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg gpu setup\n"
+		if code != ExitStopped || out != want {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 		if strings.Contains(g.calls(), "run ") {
@@ -91,7 +89,7 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, out := g.gpu()
-		if code != ExitFailed || !strings.Contains(out, "ERROR gpu spec: missing: spec\nfix: ygg models setup\n") {
+		if code != ExitStopped || out != "ERROR gpu spec: missing: spec\nfix: ygg gpu setup\n" {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 		if strings.Contains(g.calls(), "run ") {
@@ -104,7 +102,7 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, out := g.gpu()
-		if code != ExitFailed || !strings.Contains(out, "ERROR gpu spec: missing: stale spec\nfix: ygg models setup\n") {
+		if code != ExitStopped || out != "ERROR gpu spec: missing: stale spec\nfix: ygg gpu setup\n" {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 		if strings.Contains(g.calls(), "run ") {
@@ -117,7 +115,7 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, out := g.gpu()
-		if code != ExitFailed || !strings.Contains(out, "ERROR gpu: the engine unix://"+g.sock+" does not answer: ") {
+		if code != ExitRefused || !strings.Contains(out, "ERROR gpu: the engine unix://"+g.sock+" does not answer: ") {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 	})
@@ -125,8 +123,30 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 		g := newGPUFixture(t)
 		g.setPodman(t, "echo first; echo 'Failed to initialize NVML' >&2; exit 125")
 		code, out := g.gpu()
-		if code != ExitFailed || !strings.Contains(out, "ERROR gpu: the CUDA container failed: Failed to initialize NVML\nfirst\nfix: after a driver update, run: ygg models setup\n") {
+		if code != ExitFailed || !strings.Contains(out, "ERROR gpu: the CUDA container failed: Failed to initialize NVML\nfirst\nfix: after a driver update, run: ygg gpu setup\n") {
 			t.Errorf("exit %d:\n%s", code, out)
+		}
+	})
+	t.Run("with --host a missing spec exits 1", func(t *testing.T) {
+		g := newGPUFixture(t)
+		if err := os.WriteFile(g.spec, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		g.out.Reset()
+		code := g.cmd.doctor([]string{"--gpu", "--host", "--config", g.config})
+		if code != ExitFailed || !strings.Contains(g.out.String(), "ERROR gpu spec: missing: spec\nfix: ygg gpu setup\n") {
+			t.Errorf("exit %d:\n%s", code, g.out.String())
+		}
+	})
+	t.Run("with --host an engine that does not answer exits 1", func(t *testing.T) {
+		g := newGPUFixture(t)
+		if err := os.WriteFile(g.podman, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		g.out.Reset()
+		code := g.cmd.doctor([]string{"--gpu", "--host", "--config", g.config})
+		if code != ExitFailed || !strings.Contains(g.out.String(), "ERROR gpu: the engine ") {
+			t.Errorf("exit %d:\n%s", code, g.out.String())
 		}
 	})
 	t.Run("ready", func(t *testing.T) {
@@ -143,14 +163,36 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 }
 
 // serial: sets the environment.
-func TestDoctorGPUWithoutModelsCannotRun(t *testing.T) {
+func TestDoctorGPUWithoutModelsRuns(t *testing.T) {
 	g := newGPUFixture(t)
 	if err := os.WriteFile(g.config, []byte("sandbox:\n  engine: unix://"+g.sock+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	code, out := g.gpu()
-	if code != ExitRefused || out != "ERROR gpu: cannot run: no models are configured\n" {
+	if code != ExitDone || out != "OK    gpu: NVIDIA RTX 4090 24564 MiB\n" {
 		t.Errorf("exit %d:\n%s", code, out)
+	}
+
+	if err := os.WriteFile(g.config, []byte("sandbox: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out = g.gpu()
+	if code != ExitRefused || out != "ERROR gpu: cannot run: no sandbox engine is configured\n" {
+		t.Errorf("no engine: exit %d:\n%s", code, out)
+	}
+
+	missing := filepath.Join(t.TempDir(), "none.yaml")
+	g.out.Reset()
+	code = g.cmd.doctor([]string{"--gpu", "--config", missing})
+	if code != ExitRefused || g.out.String() != "ERROR gpu: cannot run: cannot read "+missing+"\n" {
+		t.Errorf("unreadable: exit %d:\n%s", code, g.out.String())
+	}
+
+	if err := os.WriteFile(g.config, []byte("sandbox:\n  engine: unix://"+g.sock+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(g.log, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	t.Chdir(t.TempDir())
 	g.out.Reset()
@@ -160,5 +202,11 @@ func TestDoctorGPUWithoutModelsCannotRun(t *testing.T) {
 	}
 	if strings.Contains(g.calls(), "run ") {
 		t.Errorf("the engine got a run call")
+	}
+
+	g.out.Reset()
+	code = g.cmd.doctor([]string{"--models", "--config", g.config})
+	if code != ExitRefused || !strings.Contains(g.out.String(), "ERROR models: cannot run: no models are configured\n") {
+		t.Errorf("models: exit %d:\n%s", code, g.out.String())
 	}
 }
