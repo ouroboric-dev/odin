@@ -48,8 +48,8 @@ func TestDoctorChecksTheInstanceTree(t *testing.T) {
 		t.Errorf("doctor in a project: exit %d:\n%s", code, out)
 	}
 	code, out, _ = ygg(t, "doctor", "--project", t.TempDir(), "--config", config)
-	if code != ExitFailed || !strings.Contains(out, "ERROR tree: ") {
-		t.Errorf("doctor outside a tree: exit %d:\n%s", code, out)
+	if code != ExitRefused || !strings.Contains(out, "ERROR project: cannot run: ") {
+		t.Errorf("doctor outside a project: exit %d:\n%s", code, out)
 	}
 }
 

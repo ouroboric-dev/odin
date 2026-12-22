@@ -1,0 +1,283 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runclean"
+	"github.com/ouroboric-dev/odin/internal/runindex"
+)
+
+// heldOrUnknown reads a lock without taking it. A test points it at a lock that cannot be read.
+var heldOrUnknown = lock.HeldOrUnknown
+
+// cleanProject is a project that ygg run clean looks at, with the config its containers are found through.
+type cleanProject struct {
+	dir, config string
+	factory     *schema.Factory
+	skip        string // why the project is left alone, "" when it is cleaned
+	live        []string
+}
+
+// cleanItem is a leftover that the plan holds.
+type cleanItem struct {
+	leftover
+	project string
+}
+
+// named is what the plan line names, as "the sandbox of <leaf>".
+func (l leftover) named() string {
+	switch l.kind {
+	case leftProcess:
+		return fmt.Sprintf("process group %s of node %s", l.thing, l.node)
+	case leftSandbox, leftBump:
+		return "the sandbox of " + l.thing
+	case leftPod:
+		return "the empty pod " + l.thing
+	}
+	return fmt.Sprintf("the grader container %.12s", l.thing)
+}
+
+// owner is "run <id>" or "bump <id>".
+func (l leftover) owner() string {
+	if l.kind == leftBump {
+		return "bump " + l.id
+	}
+	return "run " + l.id
+}
+
+// runClean runs ygg run clean: it plans what the ended runs of a project, or of a workspace's projects, left in the
+// engine and among the processes, and with --apply stops and removes it. It never touches a run that is live, and
+// never removes a run folder, a project or a line of the run index.
+func (c *command) runClean(args []string) int {
+	var apply bool
+	f, _, ok := c.parse("run clean", args, 0, func(fs *flag.FlagSet, f *flags) {
+		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the containers")
+		fs.StringVar(&f.workspace, "workspace", "", "clean the projects of this `workspace`; unassigned for the runs of none")
+		fs.BoolVar(&apply, "apply", false, "stop and remove what the plan lists: without it nothing changes")
+	})
+	if !ok {
+		return ExitRefused
+	}
+	if f.set["mode"] {
+		return c.refuse(errors.New("run clean takes no --mode"))
+	}
+	if f.set["project"] && f.set["workspace"] {
+		return c.refuse(errors.New("run clean takes --project or --workspace, not both"))
+	}
+	if f.set["workspace"] && f.workspace == "" {
+		return c.refuse(errors.New("--workspace names no workspace; unassigned selects the runs of none"))
+	}
+	projects, err := c.cleanProjects(f)
+	if err != nil {
+		return c.refuse(err)
+	}
+	// Liveness is read for every project before any engine call.
+	for _, p := range projects {
+		if p.skip != "" {
+			continue
+		}
+		if err := c.readLiveness(p); err != nil {
+			fmt.Fprintf(c.err, "ygg run clean: cannot tell whether a run is live: %v\n", err)
+			return ExitRefused
+		}
+	}
+	var items []cleanItem
+	failed := false
+	for _, p := range projects {
+		if p.skip != "" {
+			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), p.skip)
+			continue
+		}
+		for _, id := range p.live {
+			fmt.Fprintf(c.out, "skipped: %s: run %s is live\n", shown(p.dir), shown(id))
+		}
+		left, bad := c.cleanFind(p)
+		failed = failed || bad
+		for _, l := range left {
+			items = append(items, cleanItem{leftover: l, project: p.dir})
+		}
+	}
+	var stop, remove int
+	for _, it := range items {
+		verb := it.verb
+		if verb == "stop" {
+			stop++
+		} else {
+			remove++
+		}
+		fmt.Fprintf(c.out, "would %s %s of %s\n", verb, shown(it.named()), shown(it.owner()))
+	}
+	fmt.Fprintf(c.out, "plan: %d to stop, %d to remove\n", stop, remove)
+	if !apply {
+		switch {
+		case failed:
+			return ExitFailed
+		case len(items) > 0:
+			fmt.Fprintln(c.out, "Nothing changed. To stop and remove these, run the same command with --apply.")
+			return ExitStopped
+		}
+		return ExitDone
+	}
+	for _, it := range items {
+		if err := it.apply(c.ctx); err != nil {
+			fmt.Fprintf(c.err, "failed: %s of %s: %s\n", shown(it.named()), shown(it.owner()), shown(err.Error()))
+			failed = true
+			continue
+		}
+		done := "removed"
+		if it.verb == "stop" {
+			done = "stopped"
+		}
+		fmt.Fprintf(c.out, "%s %s of %s\n", done, shown(it.named()), shown(it.owner()))
+	}
+	if failed {
+		return ExitFailed
+	}
+	return ExitDone
+}
+
+// cleanProjects is the projects to clean: --project (default the folder) with --config, or the projects of the run
+// index for --workspace, each with the config of its newest run.
+func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
+	if !f.set["workspace"] {
+		dir, err := filepath.Abs(f.project)
+		if err != nil {
+			return nil, err
+		}
+		p := &cleanProject{dir: dir, config: f.config}
+		if err := p.load(); err != nil {
+			return nil, err
+		}
+		return []*cleanProject{p}, nil
+	}
+	idx, err := index()
+	if err != nil {
+		return nil, err
+	}
+	name := f.workspace
+	if name == unassigned {
+		name = ""
+	}
+	refs, err := idx.Runs(name)
+	if err != nil {
+		return nil, fmt.Errorf("the run index: %w", err)
+	}
+	newest := map[string]runindex.Ref{}
+	for _, r := range refs {
+		dir := runindex.ProjectOf(r.Dir)
+		if o, ok := newest[dir]; !ok || r.Run > o.Run {
+			newest[dir] = r
+		}
+	}
+	dirs := make([]string, 0, len(newest))
+	for d := range newest {
+		dirs = append(dirs, d)
+	}
+	slices.Sort(dirs)
+	var out []*cleanProject
+	for _, d := range dirs {
+		p := &cleanProject{dir: d}
+		if s, err := run.LoadStateToRead(newest[d].Dir); err == nil && s.ConfigPath != "" {
+			p.config = filepath.Clean(s.ConfigPath)
+		}
+		if _, err := os.Stat(p.config); p.config == "" || err != nil {
+			p.config = filepath.Join(d, "factory.yaml")
+		}
+		switch _, err := os.Stat(p.config); {
+		case errors.Is(err, fs.ErrNotExist):
+			p.skip = "no config found"
+		default:
+			if err := p.load(); err != nil {
+				p.skip = shown(err.Error())
+			}
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// load reads the config of the project.
+func (p *cleanProject) load() error {
+	f, err := loadFactory(p.config)
+	if err != nil {
+		return fmt.Errorf("--config %s: %w", shown(p.config), err)
+	}
+	p.factory = f
+	return nil
+}
+
+// readLiveness reads, without taking any lock, which runs of the project are live. A project whose runs lock is held
+// is skipped whole.
+func (c *command) readLiveness(p *cleanProject) error {
+	entries, err := os.ReadDir(filepath.Join(p.dir, ".factory", "runs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !run.ValidID(e.Name()) {
+			continue
+		}
+		held, known := heldOrUnknown(filepath.Join(run.Dir(p.dir, e.Name()), "lock"))
+		if !known {
+			return errors.New("/proc/locks cannot be read")
+		}
+		if held {
+			p.live = append(p.live, e.Name())
+		}
+	}
+	busy, known := runclean.NewProbe().Busy(p.dir)
+	if !known {
+		return errors.New("/proc/locks cannot be read")
+	}
+	if busy {
+		p.skip = "a run or bump is live (the runs lock is held)"
+	}
+	return nil
+}
+
+// cleanFind lists the leftovers of the project's ended runs; failed is true when the engine could not be asked.
+func (c *command) cleanFind(p *cleanProject) (left []leftover, failed bool) {
+	entries, _ := os.ReadDir(filepath.Join(p.dir, ".factory", "runs"))
+	for _, e := range entries {
+		if !e.IsDir() || !run.ValidID(e.Name()) || slices.Contains(p.live, e.Name()) {
+			continue
+		}
+		dir := run.Dir(p.dir, e.Name())
+		exec, ok := run.BeforeGraphs(dir)
+		if !ok {
+			s, err := run.LoadStateToRead(dir)
+			if err != nil {
+				continue
+			}
+			exec = s.Exec
+		}
+		if l, ok := findProcess(dir, exec); ok {
+			left = append(left, l)
+		}
+	}
+	if p.factory == nil || p.factory.Sandbox == nil {
+		return left, false
+	}
+	report := func(level, what, msg string) {
+		if level == "ERROR" {
+			fmt.Fprintf(c.err, "ygg run clean: %s: %s: %s\n", shown(p.dir), what, shown(msg))
+			failed = true
+		}
+	}
+	d, done, ok := c.engine(p.factory, report)
+	if !ok {
+		return left, true
+	}
+	defer done()
+	found, _ := c.findLeftovers(d, p.dir, p.factory, report)
+	return append(left, found...), failed
+}

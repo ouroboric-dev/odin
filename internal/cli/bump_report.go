@@ -8,6 +8,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/deps"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -95,7 +96,7 @@ func (c *command) bumpContainers(project string, cfg *schema.Factory) []sandbox.
 		return nil
 	}
 	defer os.RemoveAll(work)
-	d, err := sandbox.New(cfg.Sandbox.Engine, sandbox.Config{}, work)
+	d, err := engineenv.NewDriver(cfg.Sandbox.Engine, sandbox.Config{}, work, engineenv.OperatorWork())
 	if err != nil {
 		return nil
 	}

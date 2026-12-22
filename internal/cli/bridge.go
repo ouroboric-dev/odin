@@ -91,7 +91,7 @@ func (c *command) bridge(args []string) int {
 	if f.mode != "" {
 		runArgs = append(runArgs, "--mode", f.mode)
 	}
-	code := sub.run(runArgs)
+	code := sub.runStart(runArgs)
 	stopSpend()
 	fmt.Fprintf(c.err, "bridge: the run ended with exit code %d\n", code)
 	if c.ctx.Err() != nil {

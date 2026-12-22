@@ -35,32 +35,37 @@ const (
 )
 
 const usage = `usage:
-  ygg run     --graph <library/graph|name|dir> [--set <name>=<value>]... [--library <name>=<dir>]... [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
-  ygg resume  <run-id> [--project <dir>] [--mode <mode>]
-  ygg init    [--folder <dir>] [--engine <socket>] [--yes]   (first run: asks for the work folder, writes ~/.ygg/config.yaml and a starter factory.yaml; never overwrites)
-  ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
-  ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
-  ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]   (takes up a task the run gave up)
-  ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]   (the UI gate's page, on 127.0.0.1)
-  ygg graph   [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]   (the graph editor's page, on 127.0.0.1)
-  ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
-  ygg grade   <run-id> [--task <id>] [--project <dir>]
-  ygg metrics <run-id|first..last> [--json] [--project <dir>]
-  ygg metrics --compare <run-id> <run-id> [--json] [--project <dir>]
-  ygg record  <run-id> [--project <dir>]
-  ygg pin     <library> [<commit>] [--project <dir>] [--config <factory.yaml>]   (moves the project's pin of a library; default the folder's HEAD)
-  ygg starter [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]   (writes the product's missing starter files; exit 0 done, 1 refused, 2 usage)
-  ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
-  ygg report  <run-id> [--commit] [--project <dir>]
-  ygg board   [--project <dir>] | --all [--projects <file>]
-  ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]   (the run dashboard's workspaces; add writes <dir>/factory.yaml when it has none)
-  ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]   (the run dashboard of every workspace, on 127.0.0.1, port 8787 by default)
-  ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]   (cleans old runs; prints the plan, and changes nothing without --yes: exit 3)
-  ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]   (started by the Harbor adapter)
-  ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
-  ygg doctor  [--project <dir>] [--config <factory.yaml>] [--root <dir>]
-  ygg models  preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]
-  ygg sandbox build (--realm <name|dir>)... | --all [--config <factory.yaml>]
+  ygg init       [--folder <dir>] [--engine <socket>] [--yes]
+  ygg doctor     [--host] [--gpu] [--models] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
+  ygg project    init [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
+  ygg project    sync [--project <dir>] [--depth <n>] [--dry-run]
+  ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
+  ygg project    guardrails [--project <dir>]
+  ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
+  ygg run        resume  <run-id> [--project <dir>] [--mode <mode>]
+  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
+  ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
+  ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]
+  ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
+  ygg run        grade   <run-id> [--task <id>] [--project <dir>]
+  ygg run        score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
+  ygg run        record  <run-id> [--project <dir>]
+  ygg run        report  <run-id> [--commit] [--project <dir>]
+  ygg run        report  [<run-id>] --redact [--config <factory.yaml>] [--output <file>] [--project <dir>]
+  ygg run        rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]
+  ygg run        clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]
+  ygg view       status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
+  ygg view       metrics <run-id|first..last> [--json] [--project <dir>]
+  ygg view       metrics --compare <run-id> <run-id> [--json] [--project <dir>]
+  ygg view       board   [--project <dir>] | --all [--projects <file>]
+  ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
+  ygg dashboard  serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
+  ygg dashboard  workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
+  ygg models     [--models <file>] [--folder <dir>] setup [--weights <dir>] [--state <dir>] [--price <in:out[:cache_read]>] [--model <name>] [--yes]
+  ygg models     [--models <file>] [--folder <dir>] start | stop | status | load <name> | template <name> | clean [--state] [--weights]
+  ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]   (advanced)
+  ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
 exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused: the provider's quota is used up,
   5 done, with tasks given up (unattended)
 `
@@ -78,21 +83,86 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
-		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
-		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboard, "runs": c.runs, "init": c.init,
+		"run": c.runGroup, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
+		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "runs": c.runs, "init": c.init, "project": c.project,
+	}
+	switch args[0] {
+	case "--help", "-h", "help":
+		fmt.Fprint(stdout, usage)
+		return ExitDone
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
 		fmt.Fprintf(stderr, "ygg: unknown command %q\n%s", args[0], usage)
 		return ExitRefused
 	}
+	c.aliasNotice(args)
 	return f(args[1:])
+}
+
+// oldName is one old command name that works for one release: it runs the function of its new name, and says so.
+type oldName struct {
+	old, new string
+	withSub  bool // the notice names the subcommand too, as in "ygg workspace add"
+	bare     bool // only the bare form is old: no subcommand, or a flag first
+}
+
+// oldNames is the table of old names to new names. The next release removes the old names by deleting it, and the
+// old entries of the table of commands in MainWithInput.
+var oldNames = []oldName{
+	{old: "starter", new: "project init"},
+	{old: "pin", new: "library pin"},
+	{old: "deps", new: "project deps", withSub: true},
+	{old: "runs rm", new: "run rm"},
+	{old: "resume", new: "run resume"},
+	{old: "approve", new: "run approve"},
+	{old: "reject", new: "run reject"},
+	{old: "retry", new: "run retry"},
+	{old: "review", new: "run review"},
+	{old: "grade", new: "run grade"},
+	{old: "score", new: "run score"},
+	{old: "record", new: "run record"},
+	{old: "report", new: "run report"},
+	{old: "status", new: "view status"},
+	{old: "metrics", new: "view metrics"},
+	{old: "board", new: "view board"},
+	{old: "workspace", new: "dashboard workspace", withSub: true},
+	{old: "dashboard", new: "dashboard serve", bare: true},
+}
+
+// aliasNotice prints the one line of standard error that names the new name, when args start with an old name.
+func (c *command) aliasNotice(args []string) {
+	sub := ""
+	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+		sub = args[1]
+	}
+	for _, n := range oldNames {
+		switch {
+		case n.bare:
+			if args[0] != n.old || sub != "" || (len(args) > 1 && isHelp(args[1])) {
+				continue
+			}
+		case strings.Contains(n.old, " "):
+			if args[0]+" "+sub != n.old {
+				continue
+			}
+		case args[0] != n.old:
+			continue
+		}
+		old, nw := n.old, n.new
+		if n.withSub && sub != "" {
+			old, nw = old+" "+sub, nw+" "+sub
+		}
+		fmt.Fprintf(c.err, "ygg: \"ygg %s\" is now \"ygg %s\"; the old name goes in the next release\n", old, nw)
+		return
+	}
 }
 
 type command struct {
 	ctx      context.Context
 	in       io.Reader
 	out, err io.Writer
+	host     hostPaths // the host files ygg doctor --host reads; the zero value is the real ones
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -100,7 +170,7 @@ type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design string
 	overrule                                                                                        string          // reject: --overrule
 	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, json                                                                                 bool            // sandbox build: --all; deps bump: --host; metrics: --json
+	all, host, gpu, models, json                                                                    bool            // sandbox build: --all; deps bump: --host; metrics: --json
 	replace, dryRun                                                                                 bool            // starter: --replace, --dry-run
 	score                                                                                           int             // score: --score
 	well, wrong                                                                                     string          // score: --well, --wrong
@@ -120,6 +190,12 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 	f := &flags{}
 	fs.StringVar(&f.project, "project", ".", "the project directory")
 	fs.StringVar(&f.mode, "mode", "", "step-by-step, key-points or unattended")
+	if intro := subHelp[name]; intro != "" {
+		fs.Usage = func() {
+			fmt.Fprintf(c.err, "usage of ygg %s: %s\n", name, intro)
+			fs.PrintDefaults()
+		}
+	}
 	if define != nil {
 		define(fs, f)
 	}
@@ -160,7 +236,8 @@ func (c *command) refuse(err error) int {
 	return ExitRefused
 }
 
-func (c *command) run(args []string) int {
+// runStart runs ygg run start: it starts a run.
+func (c *command) runStart(args []string) int {
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")

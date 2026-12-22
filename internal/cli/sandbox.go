@@ -11,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/realm"
 )
 
@@ -55,7 +56,7 @@ func (c *command) sandbox(args []string) int {
 		return c.refuse(err)
 	}
 	defer os.RemoveAll(work)
-	d, err := sandbox.New(cfg.Sandbox.Engine, sandbox.Config{}, work)
+	d, err := engineenv.NewDriver(cfg.Sandbox.Engine, sandbox.Config{}, work, engineenv.OperatorWork())
 	if err != nil {
 		return c.refuse(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 )
 
 // ProbeEngine opens the engine with sandbox.New and calls Info, returning the error of either.
@@ -15,7 +16,7 @@ func ProbeEngine(ctx context.Context, engine string) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	d, err := sandbox.New(engine, sandbox.Config{}, work)
+	d, err := engineenv.NewDriver(engine, sandbox.Config{}, work, engineenv.OperatorWork())
 	if err != nil {
 		return err
 	}

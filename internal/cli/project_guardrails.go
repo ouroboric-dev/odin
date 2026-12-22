@@ -1,0 +1,112 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/git"
+)
+
+// projectGuardrails prints the guarded paths of the project's repositories, root first, then each checked-out leaf.
+func (c *command) projectGuardrails(args []string) int {
+	f, _, ok := c.parse("project guardrails", args, 0, func(fl *flag.FlagSet, f *flags) {
+		fl.Lookup("project").Usage = "acts on the tree --project names (default the project the current folder is in) and on nothing outside it"
+	})
+	if !ok {
+		return ExitRefused
+	}
+	dir := f.project
+	if !f.set["project"] {
+		var found bool
+		if dir, found = projectAbove("."); !found {
+			return c.refuse(errors.New("the current folder is in no project (no umbrella.yaml above it); give --project"))
+		}
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return c.refuse(err)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return c.refuse(fmt.Errorf("%s is not a project folder", dir))
+	}
+	leaves, err := projectLeaves(c.ctx, dir, 0)
+	if err != nil {
+		return c.refuse(err)
+	}
+	dirs := []string{dir}
+	for _, l := range leaves {
+		if l.Dir == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(l.Dir, ".git")); err == nil {
+			dirs = append(dirs, l.Dir)
+		}
+	}
+	code := 0
+	for _, d := range dirs {
+		if !c.repoGuardrails(d) {
+			code = ExitFailed
+		}
+	}
+	return code
+}
+
+// repoGuardrails prints one repository's guarded paths and reports whether all of them are sound.
+func (c *command) repoGuardrails(dir string) bool {
+	g, err := schema.LoadGuardrails(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(c.out, "%s: guards nothing\n", dir)
+			return true
+		}
+		fmt.Fprintf(c.err, "%s: %v\n", dir, err)
+		return false
+	}
+	if len(g.Guarded) == 0 && len(g.Suite) == 0 {
+		fmt.Fprintf(c.out, "%s: guards nothing\n", dir)
+		return true
+	}
+	out, err := git.Output(c.ctx, dir, "ls-files", "-z")
+	if err != nil {
+		fmt.Fprintf(c.err, "%s: cannot list tracked files: %v\n", dir, err)
+		return false
+	}
+	var tracked []string
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			tracked = append(tracked, p)
+		}
+	}
+	count := func(pattern string) int {
+		n := 0
+		for _, p := range tracked {
+			if schema.MatchGlob(pattern, p) {
+				n++
+			}
+		}
+		return n
+	}
+	sound := true
+	line := func(label, pattern, note string) {
+		n := count(pattern)
+		s := fmt.Sprintf("%s\t%s\t%d files\t%s", dir, label, n, note)
+		if n == 0 {
+			s += "\tUNMATCHED"
+			sound = false
+		}
+		fmt.Fprintln(c.out, s)
+	}
+	for _, e := range g.Guarded {
+		line(e.Path, e.Path, e.Why)
+	}
+	for _, e := range g.Suite {
+		line("suite "+e.Path, e.Path, e.Tests)
+	}
+	return sound
+}

@@ -1,0 +1,33 @@
+# Odin's example list of local models.
+# Run `ygg models setup`: it writes this list to your Odin folder with the
+# folders for the weights and the state, and the price you give with --price,
+# downloads the model files, builds the image, starts the server, loads the
+# model and saves the fixed chat template.
+# Until `ygg models template` has run, comment out the line chat-template-file
+# below: the server cannot start with a template file that is not there yet.
+# Change the values to your own, then run `ygg models setup` again.
+server:
+  name: ygg-models
+  network: ygg-models
+  port: 8089
+  host_port: 8088
+  weights: /abs/weights
+  state: /abs/state
+models:
+  qwen3.8-27b:
+    file: Qwen3.8-27B-UD-Q4_K_M.gguf
+    context: 131072
+    output: 16384
+    args:
+      cache-ram: "2048"
+      ctx-checkpoints: "4"
+      spec-type: draft-mtp
+      model-draft: /models/MTP/mtp-Qwen3.8-27B-Q4_0.gguf
+      n-gpu-layers-draft: all
+      cache-type-k-draft: q8_0
+      cache-type-v-draft: q8_0
+      chat-template-file: /models/chat-template.jinja
+    price: {input: 0.30, output: 1.20, cache_read: 0.06}  # example price: set your own
+    download:
+      repo: unsloth/Qwen3.8-27B-GGUF
+      files: [Qwen3.8-27B-UD-Q4_K_M.gguf, MTP/mtp-Qwen3.8-27B-Q4_0.gguf]

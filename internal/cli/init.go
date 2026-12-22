@@ -19,17 +19,21 @@ import (
 // scripts/ygg-engine.sh checks for the same version (YGG_CLI_VERSION): change both together.
 const devcontainerCLIVersion = "0.89.0"
 
-const initUsage = "ygg init [--folder <dir>] [--engine <unix:// url or socket path>] [--yes]"
+const initUsage = "ygg init sets up this machine, once: ygg init [--folder <dir>] [--engine <unix:// url or socket path>] [--yes]"
 
 // init runs ygg init: the first-run command. It asks for the operator's work folder, shows the Podman socket it
 // found and waits for a yes, and only then writes config.yaml in the config folder, makes the work folder and a
-// starter factory.yaml in it, then installs the pinned devcontainer CLI into <work folder>/dc. It never overwrites
+// first factory.yaml in it, then installs the pinned devcontainer CLI into <work folder>/dc. It never overwrites
 // a file, never starts the engine, and writes nothing before the last answer. With --folder and --engine it asks nothing; --yes accepts the socket Podman names.
 func (c *command) init(args []string) int {
 	var folder, engine string
 	var yes bool
 	fs := flag.NewFlagSet("ygg init", flag.ContinueOnError)
 	fs.SetOutput(c.err)
+	fs.Usage = func() {
+		fmt.Fprintf(c.err, "usage: %s\n", initUsage)
+		fs.PrintDefaults()
+	}
 	fs.StringVar(&folder, "folder", "", "the work folder: an absolute path, one relative to the current folder, or ~/..., where runs, model weights and grading suites live")
 	fs.StringVar(&engine, "engine", "", "the container engine's socket: a unix:// URL or an absolute path")
 	fs.BoolVar(&yes, "yes", false, "accept the socket Podman names, and ask nothing else (needs --folder)")
@@ -147,7 +151,7 @@ func socketURL(s string) (string, error) {
 	return "unix://" + p, nil
 }
 
-// initFactory makes the work folder and its starter factory.yaml, each only when missing. quiet: say nothing of a
+// initFactory makes the work folder and its first factory.yaml, each only when missing. quiet: say nothing of a
 // factory.yaml that is there (the second run).
 func (c *command) initFactory(folder, sock string, _ io.Writer, already bool) int {
 	if err := os.MkdirAll(folder, 0o700); err != nil {

@@ -103,7 +103,7 @@ func TestTheRecordOfARunInUseIsPrintedNotWritten(t *testing.T) {
 		t.Errorf("record.json was written while the run was in use: %v", err)
 	}
 	unlock()
-	if code, out, errOut := ygg(t, "record", id, "--project", dir); code != ExitDone || out != path+"\n" || errOut != "" {
+	if code, out, errOut := ygg(t, "run", "record", id, "--project", dir); code != ExitDone || out != path+"\n" || errOut != "" {
 		t.Errorf("after the lock is gone: exit %d, %q, %q; want 0 and the path", code, out, errOut)
 	}
 }

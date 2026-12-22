@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/snapshot"
 )
 
@@ -24,7 +25,7 @@ type NewGrader func(s *SandboxSetup, dir string) (Grader, error)
 // defaultGrader is the devcontainer driver on the engine factory.yaml names, with a configuration folder
 // of its own, so that it shares nothing with the driver of the sandboxes.
 func defaultGrader(s *SandboxSetup, dir string) (Grader, error) {
-	return sandbox.New(s.Engine, s.Config, dir)
+	return engineenv.NewDriver(s.Engine, s.Config, dir, engineenv.OperatorWork())
 }
 
 // openGrader gives the run its grader, when its config has both a grader and a sandbox section: the

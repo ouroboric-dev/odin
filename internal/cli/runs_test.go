@@ -231,7 +231,7 @@ func TestRunsRmDryRunAndYes(t *testing.T) {
 		if code != ExitStopped {
 			t.Fatalf("exit %d, want 3:\n%s%s", code, out, errOut)
 		}
-		wants(t, "the output", out+errOut, rmA, "ok", "--yes")
+		wants(t, "the output", out+errOut, rmA, "ok", "--apply")
 		rmSame(t, "a clean with no --yes", before, rmTree(t, project, w.cfg))
 	})
 

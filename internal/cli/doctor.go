@@ -18,30 +18,117 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/engine"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
-// doctor checks the config and every run in the project, and prints one line per finding. It
-// exits 1 when anything is an ERROR. Phase 3 adds leftover containers and processes.
+// doctor checks the host and a project, and prints one line per finding. The sections are host and project; flags
+// choose them (--host, --project), and with none given it runs both, the project being the one the current folder is
+// in. A section that cannot run is a SKIP line when its flag was not given, and an ERROR line and exit 2 when it was.
+// It exits 1 when anything is an ERROR. Phase 3 adds leftover containers and processes.
 func (c *command) doctor(args []string) int {
 	f, _, ok := c.parse("doctor", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.root, "root", "", "a tree's root to check, without a project")
+		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, subuid, cgroups")
+		fs.BoolVar(&f.gpu, "gpu", false, "check the GPU: toolkit, CDI spec, CUDA container")
+		fs.BoolVar(&f.models, "models", false, "check the model server: running, a model loaded")
 	})
 	if !ok {
 		return ExitRefused
 	}
-	bad := false
+	bad, cannot := false, false
 	report := func(level, what, msg string) {
+		if level == "fix" {
+			fmt.Fprintf(c.out, "fix: %s\n", msg)
+			return
+		}
 		fmt.Fprintf(c.out, "%-5s %s: %s\n", level, what, msg)
 		if level == "ERROR" {
 			bad = true
 		}
 	}
-	rootOnly := f.set["root"] && !f.set["project"] // an instance root alone: its tree, no runs
+	rootOnly := f.set["root"] && !f.set["project"] && !f.host && !f.gpu // an instance root alone: its tree, no runs
+	if rootOnly {
+		c.checkProject(f, f.project, report, true)
+		return exit(bad)
+	}
+	all := !f.host && !f.gpu && !f.models && !f.set["project"] // no section flag: every section
+	if all || f.host {
+		c.checkHost(f.config, f.set["config"], report)
+	}
+	if all || f.gpu {
+		cfg := ""
+		if f.set["config"] {
+			cfg = f.config
+		}
+		if why := c.checkGPU(cfg, report); why != "" {
+			if all {
+				report("SKIP", "gpu", "skipped: "+why)
+			} else {
+				report("ERROR", "gpu", "cannot run: "+why)
+				cannot = true
+			}
+		}
+	}
+	if all || f.models {
+		cfg := ""
+		if f.set["config"] {
+			cfg = f.config
+		}
+		if why := c.checkModelServer(cfg, report); why != "" {
+			if all {
+				report("SKIP", "models", "skipped: "+why)
+			} else {
+				report("ERROR", "models", "cannot run: "+why)
+				cannot = true
+			}
+		}
+	}
+	if all || f.set["project"] {
+		dir, _ := filepath.Abs(f.project)
+		project, found := projectAbove(f.project)
+		switch {
+		case found:
+			c.checkProject(f, project, report, false)
+		case all:
+			report("SKIP", "project", "skipped: "+dir+" is in no project (no umbrella.yaml above it)")
+		default:
+			report("ERROR", "project", "cannot run: "+dir+" is in no project (no umbrella.yaml above it)")
+			cannot = true
+		}
+	}
+	if cannot {
+		return ExitRefused
+	}
+	return exit(bad)
+}
+
+// projectAbove is the nearest folder at or above dir that holds umbrella.yaml.
+func projectAbove(dir string) (string, bool) {
+	cur, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(cur, schema.UmbrellaFile)); err == nil {
+			return cur, true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		cur = parent
+	}
+}
+
+// checkProject is the project section: the config, the tree, the realms, graphs, budget, prices, grader, models
+// config and sandbox, then the runs, the ledger and the unfinished bumps. With rootOnly it checks the tree at
+// --root alone.
+func (c *command) checkProject(f *flags, project string, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
 	if !rootOnly || f.set["config"] {
 		factory = checkConfig(f.config, report)
@@ -49,7 +136,7 @@ func (c *command) doctor(args []string) int {
 	root := f.root
 	if root == "" {
 		var err error
-		if root, _, err = tree.FindRoot(c.ctx, f.project); err != nil {
+		if root, _, err = tree.FindRoot(c.ctx, project); err != nil {
 			report("ERROR", "tree", err.Error())
 		}
 	}
@@ -57,7 +144,11 @@ func (c *command) doctor(args []string) int {
 		c.checkTree(root, report)
 	}
 	if rootOnly {
-		return exit(bad)
+		// An instance root alone has no runs of its own to read, but the engine's leftovers are named all the same.
+		if factory != nil && factory.Sandbox != nil {
+			c.checkSandbox(root, f.config, factory, report)
+		}
+		return
 	}
 	settled := false // no containers of a bump hold a product: git in a product is safe only when this is true
 	if factory != nil {
@@ -67,9 +158,9 @@ func (c *command) doctor(args []string) int {
 		checkPrices(factory, f.config, report)
 		checkGrader(factory, report)
 		c.checkModels(factory, report)
-		settled = c.checkSandbox(f.project, f.config, factory, report)
+		settled = c.checkSandbox(project, f.config, factory, report)
 	}
-	runs := filepath.Join(f.project, ".factory", "runs")
+	runs := filepath.Join(project, ".factory", "runs")
 	entries, err := os.ReadDir(runs)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		report("ERROR", "runs", err.Error())
@@ -81,7 +172,7 @@ func (c *command) doctor(args []string) int {
 			continue
 		}
 		if exec, ok := run.BeforeGraphs(dir); ok {
-			c.checkRunBeforeGraphs(dir, exec, report)
+			c.checkRunBeforeGraphs(project, dir, exec, report)
 			continue
 		}
 		s, err := run.LoadStateToRead(dir)
@@ -93,12 +184,8 @@ func (c *command) doctor(args []string) int {
 			report("ERROR", "run "+s.ID, "ledger: "+err.Error())
 			continue
 		}
-		if s.Exec != nil && !run.Locked(dir) && run.LeftoverProcess(s.Exec) {
-			if err := run.StopLeftoverProcess(s.Exec); err != nil {
-				report("ERROR", "run "+s.ID, err.Error())
-			} else {
-				report("WARN", "run "+s.ID, fmt.Sprintf("node %s left process group %d running; stopped it", s.Exec.Node, s.Exec.PGID))
-			}
+		if l, ok := findProcess(dir, s.Exec); ok {
+			report("WARN", l.what(), l.advice(project))
 		}
 		if err := s.Newer(dir); err != nil {
 			report("WARN", "run "+s.ID, err.Error())
@@ -114,21 +201,20 @@ func (c *command) doctor(args []string) int {
 		}
 		report("OK", "run "+s.ID, string(s.Status))
 	}
-	ids, msgs, err := c.unfinishedBumps(f.project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: ygg doctor --project "+f.project)
+	ids, msgs, err := c.unfinishedBumps(project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: ygg doctor --project "+project)
 	if err != nil {
 		report("ERROR", "bumps", err.Error())
 	}
 	for i := range ids {
 		report("WARN", "bump "+ids[i], msgs[i])
 	}
-	return exit(bad)
 }
 
 // checkRunBeforeGraphs reports a run that a realm led (ygg.run/v2) as a warning: it can't be resumed, so
-// it is not an error, and its folder can go once no older ygg holds it (then doctor says the older ygg is still running it). A process group its exec node left is still stopped, from
-// the two fields of run.json that name it; a leftover container is found by its label and stopped by
+// it is not an error, and its folder can go once no older ygg holds it (then doctor says the older ygg is still running it). A process group its exec node left is reported, from
+// the two fields of run.json that name it, and not stopped; a leftover container is found by its label and reported by
 // checkSandbox, whatever the run's state.
-func (c *command) checkRunBeforeGraphs(dir string, exec *run.ExecProcess, report func(level, what, msg string)) {
+func (c *command) checkRunBeforeGraphs(project, dir string, exec *run.ExecProcess, report func(level, what, msg string)) {
 	what := "run " + filepath.Base(dir)
 	if exec != nil {
 		if err := exec.Check(); err != nil {
@@ -136,12 +222,8 @@ func (c *command) checkRunBeforeGraphs(dir string, exec *run.ExecProcess, report
 			exec = nil
 		}
 	}
-	if exec != nil && !run.Locked(dir) && run.LeftoverProcess(exec) {
-		if err := run.StopLeftoverProcess(exec); err != nil {
-			report("ERROR", what, err.Error())
-		} else {
-			report("WARN", what, fmt.Sprintf("node %s left process group %d running; stopped it", exec.Node, exec.PGID))
-		}
+	if l, ok := findProcess(dir, exec); ok {
+		report("WARN", what, l.advice(project))
 	}
 	if run.Locked(dir) {
 		report("WARN", what, "an older ygg is still running this run (schema ygg.run/v2); this ygg can't resume it")
@@ -347,8 +429,8 @@ func checkEnv(f *schema.Factory, configPath string, report func(level, what, msg
 
 // checkSandbox checks the engine and the sandboxes of the project's runs (spec §6.2, §12): the
 // engine answers and is rootless, the devcontainer CLI is the version the factory was tested with,
-// and no container a killed ygg left is still running. It stops what it finds, because a run that no
-// process holds will never stop it.
+// and no container a killed ygg left is still running. It names what it finds and changes nothing: ygg run clean
+// stops it.
 func (c *command) checkSandbox(project, configPath string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
 	checkEnv(f, configPath, report)
 	if f.Sandbox == nil {
@@ -367,7 +449,11 @@ func (c *command) checkSandbox(project, configPath string, f *schema.Factory, re
 	} else {
 		report("OK", "devcontainer", "CLI "+v)
 	}
-	return c.sweepSandboxes(d, project, f, report)
+	left, settled := c.findLeftovers(d, project, f, report)
+	for _, l := range left {
+		report("WARN", l.what(), l.advice(project))
+	}
+	return settled
 }
 
 // stopLeftovers stops the containers, and removes the empty pods and the grader containers, that the project's runs
@@ -389,7 +475,8 @@ func (c *command) stopLeftovers(project string, f *schema.Factory) error {
 		}
 	}
 	if d, done, ok := c.engine(f, report); ok {
-		c.sweepSandboxes(d, project, f, report)
+		left, _ := c.findLeftovers(d, project, f, report)
+		c.applyLeftovers(project, left, report)
 		done()
 	}
 	if len(errs) > 0 {
@@ -407,7 +494,7 @@ func (c *command) engine(f *schema.Factory, report func(level, what, msg string)
 		return nil, nil, false
 	}
 	done = func() { _ = os.RemoveAll(work) }
-	d, err = sandbox.New(f.Sandbox.Engine, sandbox.Config{}, work)
+	d, err = engineenv.NewDriver(f.Sandbox.Engine, sandbox.Config{}, work, engineenv.OperatorWork())
 	if err != nil {
 		done()
 		report("ERROR", "sandbox", err.Error())
@@ -426,90 +513,6 @@ func (c *command) engine(f *schema.Factory, report func(level, what, msg string)
 	}
 	report("OK", "engine", fmt.Sprintf("podman %s, rootless, at %s", info.Podman, f.Sandbox.Engine))
 	return d, done, true
-}
-
-// sweepSandboxes stops the containers that the project's runs and bumps left, when no live ygg holds them, then
-// removes their empty pods and, with a grader, its containers. settled is true when every container of a bump it
-// listed is stopped, or there is none.
-func (c *command) sweepSandboxes(d *sandbox.Driver, project string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
-	left, err := d.Leftovers(c.ctx)
-	if err != nil {
-		report("ERROR", "sandboxes", err.Error())
-		return false
-	}
-	stopped := map[string]bool{}
-	settled = true // every container of a bump listed above is stopped, or there is none
-	for _, l := range left {
-		dir := run.Dir(project, l.Run)
-		if isBump(project, l.Run) { // a bump names its sandbox by its own id; a live bump holds the runs lock
-			switch {
-			case bumpRunning(project), stopped[l.Project]:
-			default:
-				stopped[l.Project] = true
-				if err := d.StopLeftover(c.ctx, l); err != nil {
-					report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of bump %s: %v", l.Project, l.Run, err))
-					settled = false
-				} else {
-					report("WARN", "sandboxes", fmt.Sprintf("bump %s left the sandbox of %s (%s); stopped it. %s", l.Run, l.Leaf, l.State, c.nextForProduct(project, l.Leaf, l.Run)))
-				}
-			}
-			continue
-		}
-		switch _, err := os.Stat(dir); {
-		case err != nil:
-			report("WARN", "sandboxes", fmt.Sprintf("container %.12s of run %s belongs to another project; doctor in that project stops it", l.Container, l.Run))
-		case run.Locked(dir):
-			// A live ygg owns it.
-		case stopped[l.Project]:
-		default:
-			stopped[l.Project] = true
-			if err := d.StopLeftover(c.ctx, l); err != nil {
-				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of run %s: %v", l.Project, l.Run, err))
-			} else {
-				report("WARN", "sandboxes", fmt.Sprintf("run %s left the sandbox of %s (%s); stopped it", l.Run, l.Leaf, l.State))
-			}
-		}
-	}
-	report("OK", "sandboxes", fmt.Sprintf("%d container(s) of ygg runs", len(left)))
-	c.checkPods(d, project, report)
-	if f.Grader != nil {
-		c.checkGraders(d, project, report)
-	}
-	return settled
-}
-
-// checkPods finds the empty pods that compose left when a sandbox went (backlog B-138) and removes the ones
-// no live run holds. A pod has no label, so it is tied to a run by its project name starting with the
-// run's prefix: a pod of a run or bump that a live ygg holds is left, since a sandbox that is still
-// starting has an empty pod for a moment. Nothing is said when there is no empty pod. A pod that can't
-// be removed is a warning, not an error: it does no harm.
-func (c *command) checkPods(d *sandbox.Driver, project string, report func(level, what, msg string)) {
-	left, err := d.PodLeftovers(c.ctx)
-	if err != nil {
-		report("ERROR", "pods", err.Error())
-		return
-	}
-	if len(left) == 0 {
-		return
-	}
-	ids := slices.Concat(dirNames(filepath.Join(project, ".factory", "runs")), dirNames(filepath.Join(project, ".factory", "deps")))
-	for _, l := range left {
-		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(l.Project, sandbox.RunPrefix(id)) })
-		if i < 0 {
-			report("WARN", "pods", fmt.Sprintf("pod %s belongs to another project; doctor in that project removes it", l.Pod))
-			continue
-		}
-		id := ids[i]
-		if isBump(project, id) && bumpRunning(project) || !isBump(project, id) && run.Locked(run.Dir(project, id)) {
-			continue // a live ygg owns it
-		}
-		if err := d.RemovePod(c.ctx, l); err != nil {
-			report("WARN", "pods", fmt.Sprintf("couldn't remove %s of run %s: %v", l.Pod, id, err))
-		} else {
-			report("WARN", "pods", fmt.Sprintf("run %s left the empty pod %s (%s); removed it", id, l.Pod, l.State))
-		}
-	}
-	report("OK", "pods", fmt.Sprintf("%d empty pod(s) of ygg runs", len(left)))
 }
 
 // dirNames lists the folders in dir, or none when it can't be read.
@@ -548,34 +551,6 @@ func checkGrader(f *schema.Factory, report func(level, what, msg string)) {
 	if m, c := g.Limits(); m == "" || c == 0 {
 		report("WARN", "grader", "the grader's container runs with no memory or CPU limit (grader.memory: none or cpus: 0); a suite that hangs or leaks is held by the timeout only")
 	}
-}
-
-// checkGraders finds the grader containers a killed ygg left, by their label, and removes the ones no
-// live run holds: a container of the grader is removed by Grade itself, so one that is left means ygg
-// died while it ran.
-func (c *command) checkGraders(d *sandbox.Driver, project string, report func(level, what, msg string)) {
-	left, err := d.GraderLeftovers(c.ctx)
-	if err != nil {
-		report("ERROR", "graders", err.Error())
-		return
-	}
-	for _, l := range left {
-		short := l.Container[:min(12, len(l.Container))]
-		dir := run.Dir(project, l.Run)
-		switch _, err := os.Stat(dir); {
-		case !run.ValidID(l.Run) || err != nil:
-			report("WARN", "graders", fmt.Sprintf("container %s of run %s belongs to another project; doctor in that project removes it", short, l.Run))
-		case run.Locked(dir):
-			// A live ygg is grading.
-		default:
-			if err := d.RemoveGrader(c.ctx, l.Container); err != nil {
-				report("ERROR", "graders", fmt.Sprintf("couldn't remove %s of run %s: %v", short, l.Run, err))
-			} else {
-				report("WARN", "graders", fmt.Sprintf("run %s left the grader container %s (%s); removed it", l.Run, short, l.State))
-			}
-		}
-	}
-	report("OK", "graders", fmt.Sprintf("%d grader container(s) of ygg runs", len(left)))
 }
 
 // checkTree walks the instance tree from root, checking out nothing, and warns when a public

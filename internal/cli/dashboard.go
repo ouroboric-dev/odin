@@ -13,7 +13,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
-const dashboardUsage = "ygg dashboard: want [--port <port>] | url [--port <port>] | rotate-key [--port <port>]"
+const dashboardUsage = "ygg dashboard: want serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>] | workspace ..."
 
 // dashboardPort is the port of the dashboard when --port is not given: the address stays the same from one start to
 // the next, so a bookmark of it keeps working.
@@ -27,6 +27,11 @@ func (c *command) dashboard(args []string) int {
 	if len(args) > 0 && (args[0] == "url" || args[0] == "rotate-key") {
 		sub, args = args[0], args[1:]
 	}
+	return c.dashboardDo(sub, args)
+}
+
+// dashboardDo runs the dashboard's sub (url, rotate-key, or "" to serve) with the flags in args.
+func (c *command) dashboardDo(sub string, args []string) int {
 	var port int
 	fs := flag.NewFlagSet("ygg dashboard", flag.ContinueOnError)
 	fs.SetOutput(c.err)

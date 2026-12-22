@@ -349,7 +349,7 @@ func TestDepsBumpWithNoSandboxAndNoHostIsRefusedBeforeTheLockAndLeavesNoTrace(t 
 		t.Fatal(err)
 	}
 	defer release()
-	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api")
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api")
 	want := "ygg: deps bump has no sandbox: factory.yaml has no sandbox section, so the package manager and its scripts would run on the host with the full network and your user id. Add a sandbox section, or pass --host to accept that\n"
 	if code != ExitRefused || errOut != want {
 		t.Errorf("exit %d, want %d and %q:\n%s%s", code, ExitRefused, want, out, errOut)

@@ -1,0 +1,208 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/gleipnir/sandbox"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+// The kinds of leftover a ygg that was killed leaves behind.
+const (
+	leftProcess = "process"
+	leftSandbox = "sandbox"
+	leftBump    = "bump sandbox"
+	leftPod     = "pod"
+	leftGrader  = "grader"
+)
+
+// leftover is a thing that a run or a bump left running or standing: found by ygg doctor, which only names it, and
+// applied by ygg runs rm (and ygg run clean), which stops or removes it.
+type leftover struct {
+	kind  string // leftProcess, leftSandbox, leftBump, leftPod or leftGrader
+	id    string // the run or bump that left it
+	thing string // the leaf, the pod, the container id or the process group, as the kind says
+	state string
+	verb  string // "stop" or "remove"
+	node  string // the exec node, of a process
+	apply func(ctx context.Context) error
+}
+
+// what is the left-hand side of the line that names it.
+func (l leftover) what() string {
+	switch l.kind {
+	case leftProcess:
+		return "run " + l.id
+	case leftBump:
+		return "sandboxes"
+	case leftSandbox:
+		return "sandboxes"
+	case leftPod:
+		return "pods"
+	}
+	return "graders"
+}
+
+// describe says what the run left, without a next step.
+func (l leftover) describe() string {
+	switch l.kind {
+	case leftProcess:
+		return fmt.Sprintf("node %s left process group %s running", l.node, l.thing)
+	case leftBump:
+		return fmt.Sprintf("bump %s left the sandbox of %s (%s)", l.id, l.thing, l.state)
+	case leftSandbox:
+		return fmt.Sprintf("run %s left the sandbox of %s (%s)", l.id, l.thing, l.state)
+	case leftPod:
+		return fmt.Sprintf("run %s left the empty pod %s (%s)", l.id, l.thing, l.state)
+	}
+	return fmt.Sprintf("run %s left the grader container %.12s (%s)", l.id, l.thing, l.state)
+}
+
+// advice is the line ygg doctor prints for it: it names the leftover and the command that cleans it.
+func (l leftover) advice(project string) string {
+	return l.describe() + "; run: ygg run clean --project " + project
+}
+
+// findLeftovers lists what the project's runs and bumps left in the engine, when no live ygg holds it: the containers
+// of their sandboxes, their empty pods and, with a grader, its containers. It stops and removes nothing. A thing of
+// another project is reported, not listed. settled is true when no container of a bump is listed.
+func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Factory, report func(level, what, msg string)) (left []leftover, settled bool) {
+	listed, err := d.Leftovers(c.ctx)
+	if err != nil {
+		report("ERROR", "sandboxes", err.Error())
+		return nil, false
+	}
+	settled = true // no container of a bump is listed
+	seen := map[string]bool{}
+	for _, l := range listed {
+		dir := run.Dir(project, l.Run)
+		if isBump(project, l.Run) { // a bump names its sandbox by its own id; a live bump holds the runs lock
+			settled = false
+			if bumpRunning(project) || seen[l.Project] {
+				continue
+			}
+			seen[l.Project] = true
+			left = append(left, leftover{kind: leftBump, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
+				apply: func(ctx context.Context) error { return d.StopLeftover(ctx, l) }})
+			continue
+		}
+		switch _, err := os.Stat(dir); {
+		case err != nil:
+			report("WARN", "sandboxes", fmt.Sprintf("container %.12s of run %s belongs to another project; ygg run clean in that project removes it", l.Container, l.Run))
+		case run.Locked(dir):
+			// A live ygg owns it.
+		case seen[l.Project]:
+		default:
+			seen[l.Project] = true
+			left = append(left, leftover{kind: leftSandbox, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
+				apply: func(ctx context.Context) error { return d.StopLeftover(ctx, l) }})
+		}
+	}
+	report("OK", "sandboxes", fmt.Sprintf("%d container(s) of ygg runs", len(listed)))
+	left = append(left, c.findPods(d, project, report)...)
+	if f.Grader != nil {
+		left = append(left, c.findGraders(d, project, report)...)
+	}
+	return left, settled
+}
+
+// findPods lists the empty pods that compose left when a sandbox went (backlog B-138) and no live run holds. A pod
+// has no label, so it is tied to a run by its project name starting with the run's prefix: a pod of a run or bump
+// that a live ygg holds is left, since a sandbox that is still starting has an empty pod for a moment. Nothing is
+// said when there is no empty pod.
+func (c *command) findPods(d *sandbox.Driver, project string, report func(level, what, msg string)) (left []leftover) {
+	pods, err := d.PodLeftovers(c.ctx)
+	if err != nil {
+		report("ERROR", "pods", err.Error())
+		return nil
+	}
+	if len(pods) == 0 {
+		return nil
+	}
+	ids := slices.Concat(dirNames(filepath.Join(project, ".factory", "runs")), dirNames(filepath.Join(project, ".factory", "deps")))
+	for _, l := range pods {
+		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(l.Project, sandbox.RunPrefix(id)) })
+		if i < 0 {
+			report("WARN", "pods", fmt.Sprintf("pod %s belongs to another project; ygg run clean in that project removes it", l.Pod))
+			continue
+		}
+		id := ids[i]
+		if isBump(project, id) && bumpRunning(project) || !isBump(project, id) && run.Locked(run.Dir(project, id)) {
+			continue // a live ygg owns it
+		}
+		left = append(left, leftover{kind: leftPod, id: id, thing: l.Pod, state: l.State, verb: "remove",
+			apply: func(ctx context.Context) error { return d.RemovePod(ctx, l) }})
+	}
+	report("OK", "pods", fmt.Sprintf("%d empty pod(s) of ygg runs", len(pods)))
+	return left
+}
+
+// findGraders lists the grader containers a killed ygg left, by their label, that no live run holds: a container of
+// the grader is removed by Grade itself, so one that is left means ygg died while it ran.
+func (c *command) findGraders(d *sandbox.Driver, project string, report func(level, what, msg string)) (left []leftover) {
+	graders, err := d.GraderLeftovers(c.ctx)
+	if err != nil {
+		report("ERROR", "graders", err.Error())
+		return nil
+	}
+	for _, l := range graders {
+		short := l.Container[:min(12, len(l.Container))]
+		dir := run.Dir(project, l.Run)
+		switch _, err := os.Stat(dir); {
+		case !run.ValidID(l.Run) || err != nil:
+			report("WARN", "graders", fmt.Sprintf("container %s of run %s belongs to another project; ygg run clean in that project removes it", short, l.Run))
+		case run.Locked(dir):
+			// A live ygg is grading.
+		default:
+			left = append(left, leftover{kind: leftGrader, id: l.Run, thing: l.Container, state: l.State, verb: "remove",
+				apply: func(ctx context.Context) error { return d.RemoveGrader(ctx, l.Container) }})
+		}
+	}
+	report("OK", "graders", fmt.Sprintf("%d grader container(s) of ygg runs", len(graders)))
+	return left
+}
+
+// findProcess is the process group that the exec node of a run left running, when no live ygg holds the run.
+func findProcess(dir string, exec *run.ExecProcess) (leftover, bool) {
+	if exec == nil || run.Locked(dir) || !run.LeftoverProcess(exec) {
+		return leftover{}, false
+	}
+	return leftover{kind: leftProcess, id: filepath.Base(dir), thing: fmt.Sprint(exec.PGID), node: exec.Node, verb: "stop",
+		apply: func(context.Context) error { return run.StopLeftoverProcess(exec) }}, true
+}
+
+// applyLeftovers stops or removes what left lists and says so, one WARN line each, as ygg runs rm prints them. A
+// pod that can't be removed is a warning: it does no harm. Any other failure is an ERROR.
+func (c *command) applyLeftovers(project string, left []leftover, report func(level, what, msg string)) {
+	for _, l := range left {
+		if err := l.apply(c.ctx); err != nil {
+			switch l.kind {
+			case leftPod:
+				report("WARN", "pods", fmt.Sprintf("couldn't remove %s of run %s: %v", l.thing, l.id, err))
+			case leftBump:
+				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of bump %s: %v", l.node, l.id, err))
+			case leftSandbox:
+				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of run %s: %v", l.node, l.id, err))
+			case leftGrader:
+				report("ERROR", "graders", fmt.Sprintf("couldn't remove %.12s of run %s: %v", l.thing, l.id, err))
+			default:
+				report("ERROR", l.what(), err.Error())
+			}
+			continue
+		}
+		done := "; removed it"
+		if l.verb == "stop" {
+			done = "; stopped it"
+		}
+		if l.kind == leftBump {
+			done += ". " + c.nextForProduct(project, l.thing, l.id)
+		}
+		report("WARN", l.what(), l.describe()+done)
+	}
+}

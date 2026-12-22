@@ -1,0 +1,161 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/odin/internal/run"
+)
+
+const redacted = "[REDACTED]"
+
+// evidenceEvents are the ledger events ygg report --redact keeps.
+var evidenceEvents = map[string]bool{
+	"run_started": true, "run_resumed": true, "run_finished": true, "run_failed": true, "run_paused": true,
+	"node_finished": true, "node_failed": true, "loop_attempt": true, "finding_raised": true,
+	"finding_closed": true, "finding_reopened": true, "retry": true, "escalation": true,
+	"policy_violation": true, "budget_warning": true, "sandbox_up": true, "sandbox_down": true,
+	"realm_loaded": true, "repo_created": true, "docs_published": true, "tasks_ready": true,
+	"node_returned": true, "task_started": true, "task_done": true, "task_blocked": true,
+}
+
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`sk-[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`),
+	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
+	regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]{16,}`),
+}
+
+// redact replaces the values of secret-looking environment variables, then the shapes of known tokens, with [REDACTED].
+func redact(text string, environ []string) string {
+	var values []string
+	for _, kv := range environ {
+		name, value, ok := strings.Cut(kv, "=")
+		if !ok || len(value) < 8 {
+			continue
+		}
+		up := strings.ToUpper(name)
+		for _, w := range []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"} {
+			if strings.Contains(up, w) {
+				values = append(values, value)
+				break
+			}
+		}
+	}
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range values {
+		text = strings.ReplaceAll(text, v, redacted)
+	}
+	for _, re := range secretPatterns {
+		text = re.ReplaceAllString(text, redacted)
+	}
+	return text
+}
+
+// newestRun returns the id of the valid run folder whose run.json was modified last.
+func newestRun(project string) (string, error) {
+	entries, err := os.ReadDir(filepath.Join(project, ".factory", "runs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	best, bestID := int64(0), ""
+	for _, e := range entries {
+		if !e.IsDir() || !run.ValidID(e.Name()) {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(run.Dir(project, e.Name()), "run.json"))
+		if err != nil {
+			continue
+		}
+		if t := info.ModTime().UnixNano(); bestID == "" || t > best || (t == best && e.Name() > bestID) {
+			best, bestID = t, e.Name()
+		}
+	}
+	if bestID == "" {
+		return "", fmt.Errorf("project %s has no run", project)
+	}
+	return bestID, nil
+}
+
+// captured runs one command with its output in a buffer.
+func (c *command) captured(f func(*command) int) string {
+	var b bytes.Buffer
+	sub := &command{ctx: c.ctx, in: c.in, out: &b, err: &b, host: c.host}
+	f(sub)
+	return b.String()
+}
+
+// reportRedact runs ygg report --redact: evidence of a run, safe to paste. It writes no file.
+func (c *command) reportRedact(project, id, config, output string) int {
+	if st, err := os.Stat(project); err != nil || !st.IsDir() {
+		return c.refuse(fmt.Errorf("project %s is not a folder", project))
+	}
+	if id == "" {
+		var err error
+		if id, err = newestRun(project); err != nil {
+			return c.refuse(err)
+		}
+	} else if _, err := runIDs(project, id); err != nil {
+		return c.refuse(err)
+	}
+	if !run.ValidID(id) {
+		return c.refuse(fmt.Errorf("%q is not a run id", id))
+	}
+	ledger, err := os.Open(filepath.Join(run.Dir(project, id), "ledger.jsonl"))
+	if err != nil {
+		return c.refuse(fmt.Errorf("run %s has no ledger: %w", id, err))
+	}
+	defer ledger.Close()
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# ygg evidence: run %s\n\n## status\n\n", id)
+	b.WriteString(c.captured(func(s *command) int { return s.status([]string{id, "--project", project}) }))
+	if config != "" {
+		b.WriteString("\n## doctor\n\n")
+		b.WriteString(c.captured(func(s *command) int { return s.doctor([]string{"--project", project, "--config", config}) }))
+	}
+	b.WriteString("\n## ledger\n\n")
+	sc := bufio.NewScanner(ledger)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	n := 0
+	for sc.Scan() {
+		var ev struct {
+			Event string `json:"event"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) == nil && evidenceEvents[ev.Event] {
+			b.Write(sc.Bytes())
+			b.WriteByte('\n')
+			n++
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return c.refuse(err)
+	}
+	if n == 0 {
+		b.WriteString("(no matching ledger lines)\n")
+	}
+	if output != "" {
+		data, err := os.ReadFile(output) //nolint:gosec // the operator names this file
+		if err != nil {
+			return c.refuse(err)
+		}
+		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		if len(lines) > 80 {
+			lines = lines[len(lines)-80:]
+		}
+		b.WriteString("\n## run output (last 80 lines)\n\n")
+		b.WriteString(strings.Join(lines, "\n"))
+		b.WriteByte('\n')
+	}
+	fmt.Fprint(c.out, redact(b.String(), os.Environ()))
+	return ExitDone
+}

@@ -101,7 +101,7 @@ func TestDoctorStopsTheContainersOfABump(t *testing.T) {
 	plantBump(t, dir, bumpID, "", "pass")
 	stubSays(t, log, "left", leftoverJSON(bumpID, "repos/app", "ygg-bump"))
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-	want := "WARN  sandboxes: bump " + bumpID + " left the sandbox of repos/app (running); stopped it. Run: git -C " + filepath.Join(dir, "repos/app") + " diff\nThen, once the product is as you want it, remove " + filepath.Join(dir, ".factory", "deps", bumpID)
+	want := "WARN  sandboxes: bump " + bumpID + " left the sandbox of repos/app (running); run: ygg run clean --project " + dir
 	if !strings.Contains(out, want) {
 		t.Errorf("doctor lacks %q:\n%s", want, out)
 	}
@@ -111,8 +111,8 @@ func TestDoctorStopsTheContainersOfABump(t *testing.T) {
 	if code != ExitDone {
 		t.Errorf("exit %d", code)
 	}
-	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "podman rm -f -t 2 --depend c1") {
-		t.Errorf("doctor never stopped the container:\n%s", got)
+	if got, _ := os.ReadFile(log); strings.Contains(string(got), "podman rm") {
+		t.Errorf("doctor stopped the container:\n%s", got)
 	}
 }
 
@@ -181,10 +181,9 @@ func TestDoctorAndStatusDoNotOfferGitInAProductWhoseGitWasChanged(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(product, ".git"), []byte("gitdir: /tmp/elsewhere\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want := "Do not run git in " + product + ". Once the product is as you want it, remove " + filepath.Join(dir, ".factory", "deps", bumpID)
 	_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-	if strings.Count(out, "The .git of the product is not as it was") != 2 || strings.Count(out, want) != 2 || strings.Contains(out, "Run: git -C") {
-		t.Errorf("doctor, ledger and container:\n%s", out)
+	if strings.Contains(out, "The .git of the product is not as it was") || strings.Contains(out, "Run: git -C") || !strings.Contains(out, "run: ygg run clean --project "+dir) {
+		t.Errorf("doctor names the container and offers no git:\n%s", out)
 	}
 	b, err := os.ReadFile(plain)
 	if err != nil {

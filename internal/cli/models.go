@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"sort"
@@ -15,10 +14,14 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 )
 
 // shellSafePath is what ygg models server prints unquoted for a path: nothing a shell reads as syntax.
 var shellSafePath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]*$`)
+
+// lifeSubs are the subcommands of ygg models that modelsLife runs.
+var lifeSubs = []string{"setup", "start", "stop", "status", "load", "template", "clean"}
 
 // models runs ygg models: the commands the umbrella's scripts/ygg-models.sh asks of the list of local models,
 // so a shell never parses YAML (local-models spec §3.2, §3.3, §3.4).
@@ -30,9 +33,35 @@ var shellSafePath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]*$`)
 //	ygg models image         the tag of the model server's image, without building it
 //	ygg models build         builds the image; the one command of a model that pulls and builds
 func (c *command) models(args []string) int {
+	if len(args) > 0 && isHelp(args[0]) {
+		fmt.Fprint(c.out, groupHelp("models"))
+		return ExitDone
+	}
 	if len(args) == 0 {
 		fmt.Fprint(c.err, usage)
 		return ExitRefused
+	}
+	if strings.HasPrefix(args[0], "-") { // --models and --folder come before the subcommand
+		_, pos, ok := c.parse("models", args, -1, func(fs *flag.FlagSet, f *flags) {
+			fs.String("models", "", "the model list")
+			fs.String("folder", "", "the work folder")
+			fs.Bool("state", false, "clean: also remove the state files")
+			fs.Bool("weights", false, "clean: also delete the downloaded files")
+			fs.String("price", "", "setup: the price of a new list")
+			fs.String("model", "", "setup: the model to load")
+			fs.Bool("yes", false, "setup: do not ask before a repair")
+		})
+		if !ok {
+			return ExitRefused
+		}
+		if len(pos) == 0 || !slices.Contains(lifeSubs, pos[0]) {
+			fmt.Fprint(c.err, usage)
+			return ExitRefused
+		}
+		return c.modelsLife(pos[0], args)
+	}
+	if slices.Contains(lifeSubs, args[0]) {
+		return c.modelsLife(args[0], args[1:])
 	}
 	switch args[0] {
 	case "preset", "server", "sources":
@@ -171,7 +200,7 @@ func (c *command) modelsBuild(args []string) int {
 		return c.refuse(err)
 	}
 	defer os.RemoveAll(work)
-	d, err := sandbox.New(cfg.Sandbox.Engine, sandbox.Config{}, work)
+	d, err := engineenv.NewDriver(cfg.Sandbox.Engine, sandbox.Config{}, work, engineenv.OperatorWork())
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -259,14 +288,20 @@ func (c *command) networkInternal(engine, network string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(work)
-	d, err := sandbox.New(engine, sandbox.Config{}, work)
+	ownWork := engineenv.OperatorWork()
+	d, err := engineenv.NewDriver(engine, sandbox.Config{}, work, ownWork)
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, d.Podman, "network", "inspect", "--format", "{{.Internal}}", network)
-	cmd.Env = d.Env()
+	env := d.Env()
+	if ownWork != "" {
+		if env, err = engineenv.Env(env, engine, ownWork); err != nil {
+			return "", err
+		}
+	}
+	cmd := engineenv.Command(ctx, env, d.Podman, "network", "inspect", "--format", "{{.Internal}}", network)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

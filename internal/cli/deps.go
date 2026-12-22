@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/deps"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -27,7 +28,7 @@ import (
 
 // newDepsSandbox starts the sandbox driver of a bump. Tests replace it with a fake.
 var newDepsSandbox = func(engine string, cfg sandbox.Config, work string) (gungnir.Sandbox, error) {
-	return sandbox.New(engine, cfg, work)
+	return engineenv.NewDriver(engine, cfg, work, engineenv.OperatorWork())
 }
 
 // deps runs ygg deps bump (spec §9.6): one package to one version in a canary product, and only if the

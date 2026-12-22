@@ -21,7 +21,7 @@ import (
 )
 
 const runsUsage = "ygg runs: want rename <run-id> [<name>] [--project <dir>] | rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] " +
-	"[--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]"
+	"[--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]"
 
 // listStates are the state words of the run list (gungnir's run-list.schema.json, runview's runState): what --state
 // takes.
@@ -121,14 +121,14 @@ func (c *command) runsRename(args []string) int {
 
 // rmOptions are the flags of ygg runs rm.
 type rmOptions struct {
-	level, olderThan, state, workspace                      string
-	dryRun, yes, skipRefused, discardUnpushed, noContainers bool
+	level, olderThan, state, workspace                             string
+	dryRun, apply, yes, skipRefused, discardUnpushed, noContainers bool
 }
 
 // runsRm runs ygg runs rm (spec run-cleaning §3.4): it cleans the runs named by id, or selected by --older-than,
 // --state and --workspace (together, an intersection), at --level (default run). It prints the plan, one line a run,
 // before it does anything; a plan that refuses a run removes nothing unless --skip-refused; --dry-run stops there, and
-// so does a command with no --yes, which exits 3. Only --yes removes. No run's path comes from an argument: an id is
+// so does a command with no --apply, which exits 3. Only --apply removes; --yes is its alias for one release. No run's path comes from an argument: an id is
 // looked up in the index, and --project only picks, of the folders the index holds, the one in that project.
 func (c *command) runsRm(args []string) int {
 	var o rmOptions
@@ -139,7 +139,8 @@ func (c *command) runsRm(args []string) int {
 		fs.StringVar(&o.workspace, "workspace", "", "select the runs of this `workspace`; unassigned for the runs of none")
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the runs' containers: the config each run recorded must name the same engine")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "print the plan and change nothing")
-		fs.BoolVar(&o.yes, "yes", false, "clean: without it the command prints the plan and changes nothing")
+		fs.BoolVar(&o.apply, "apply", false, "clean: without it the command prints the plan and changes nothing")
+		fs.BoolVar(&o.yes, "yes", false, "the old name of --apply; it goes in the next release")
 		fs.BoolVar(&o.skipRefused, "skip-refused", false, "clean the runs that may go when others are refused")
 		fs.BoolVar(&o.discardUnpushed, "discard-unpushed", false, "let a run go whose landed commits no pull request holds")
 		fs.BoolVar(&o.noContainers, "no-containers", false, "remove the run folders with no sandbox config: their containers are left, and no doctor can tie them to a run after")
@@ -149,6 +150,10 @@ func (c *command) runsRm(args []string) int {
 	}
 	if f.set["mode"] {
 		return c.refuse(errors.New(runsUsage))
+	}
+	if o.yes {
+		o.apply = true
+		fmt.Fprintln(c.err, "ygg: --yes is now --apply; --yes goes in the next release")
 	}
 	if o.noContainers && f.set["config"] {
 		return c.refuse(errors.New("give --config or --no-containers, not both: --no-containers says no config's engine stops the runs' containers"))
@@ -244,8 +249,8 @@ func (c *command) runsRm(args []string) int {
 	case o.dryRun:
 		fmt.Fprintln(c.out, "This was a dry run: nothing changed.")
 		return ExitDone
-	case !o.yes:
-		fmt.Fprintln(c.out, "Nothing changed. To clean these runs, run the same command with --yes.")
+	case !o.apply:
+		fmt.Fprintln(c.out, "Nothing changed. To clean these runs, run the same command with --apply.")
 		return ExitStopped
 	}
 	removed, err := runclean.Apply(plan, idx, probe, func(p string) error { return c.stopLeftovers(p, factory) })
