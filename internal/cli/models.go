@@ -41,6 +41,8 @@ func (c *command) models(args []string) int {
 		_, pos, ok := c.parse("models", args, -1, func(fs *flag.FlagSet, f *flags) {
 			fs.String("models", "", "the model list")
 			fs.String("folder", "", "the work folder")
+			fs.Bool("state", false, "clean: also remove the state files")
+			fs.Bool("weights", false, "clean: also delete the downloaded files")
 		})
 		if !ok {
 			return ExitRefused

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -51,7 +52,12 @@ type modelsCtx struct {
 // The flags --models and --folder come before or after the subcommand.
 func (c *command) modelsLife(sub string, args []string) int {
 	var listFlag, folderFlag string
+	var withState, withWeights bool
 	_, pos, ok := c.parse("models "+sub, args, -1, func(fs *flag.FlagSet, f *flags) {
+		if sub == "clean" {
+			fs.BoolVar(&withState, "state", false, "also remove preset.ini and allowed from the state folder")
+			fs.BoolVar(&withWeights, "weights", false, "also delete the files the list downloads, and the Hugging Face download state")
+		}
 		fs.StringVar(&listFlag, "models", "", "the model list (default $YGG_HOME/models.yaml, else ~/.ygg/models.yaml)")
 		fs.StringVar(&folderFlag, "folder", "", "the work folder (default YGG_FOLDER, else the folder config.yaml names)")
 	})
@@ -74,7 +80,7 @@ func (c *command) modelsLife(sub string, args []string) int {
 		return ExitRefused
 	}
 	switch sub {
-	case "start", "stop", "status", "load", "template":
+	case "start", "stop", "status", "load", "template", "clean":
 	default:
 		fmt.Fprintf(c.err, "ygg models %s: not available here\n", sub)
 		return ExitRefused
@@ -92,6 +98,8 @@ func (c *command) modelsLife(sub string, args []string) int {
 		return c.modelsStart(m)
 	case "stop":
 		return c.modelsStop(m)
+	case "clean":
+		return c.modelsClean(m, withState, withWeights)
 	}
 	return c.modelsStatus(m)
 }
@@ -378,5 +386,156 @@ func (c *command) modelsStatus(m *modelsCtx) int {
 		return ExitDone
 	}
 	fmt.Fprintf(c.out, "running on %s, loaded: %s\n", m.url, loadedModel(entries))
+	return ExitDone
+}
+
+// downloadPath is a path a download names under the weights folder: plain segments, none that starts with a dot.
+var downloadPath = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*(/[A-Za-z0-9][A-Za-z0-9._+-]*)*$`)
+
+// downloadFiles are the paths the list's downloads name, sorted and without repeats.
+func downloadFiles(m *modelsCtx) []string {
+	var files []string
+	for _, mod := range m.list.Models {
+		if mod.Download != nil {
+			files = append(files, mod.Download.Files...)
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files)
+}
+
+// modelsClean removes what ygg models start made. It decides first, with no change, then changes.
+func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
+	s := m.list.Server
+	tag, err := sandbox.ModelsImageFor("")
+	if err != nil {
+		return c.refuse(err)
+	}
+	var files []string
+	if withWeights {
+		files = downloadFiles(m)
+		for _, f := range files {
+			if !downloadPath.MatchString(f) {
+				fmt.Fprintf(c.err, "ygg models: the download path %q is not a plain path under the weights folder; nothing was removed\n", f)
+				return ExitRefused
+			}
+		}
+	}
+	if !c.engineEnv(m) {
+		return ExitRefused
+	}
+	out, err := m.podman(c, "ps", "-a", "--filter", "network="+s.Network, "--format", "{{.Names}}").Output()
+	if err != nil {
+		return c.engineDown(err)
+	}
+	var others []string
+	for _, n := range strings.Fields(string(out)) {
+		if n != m.name {
+			others = append(others, n)
+		}
+	}
+	if len(others) > 0 {
+		fmt.Fprintf(c.err, "ygg models: other containers are on the network %s, so nothing was removed: %s - let their runs end, then run this again (ygg run clean removes the leftover containers of runs that have ended)\n", s.Network, strings.Join(others, " "))
+		return ExitFailed
+	}
+	if withWeights {
+		dirs := []string{filepath.Join(s.Weights, ".cache"), filepath.Join(s.Weights, ".cache", "huggingface")}
+		for _, f := range files {
+			for d := path.Dir(f); d != "."; d = path.Dir(d) {
+				dirs = append(dirs, filepath.Join(s.Weights, filepath.FromSlash(d)))
+			}
+		}
+		for _, d := range dirs {
+			if fi, err := os.Lstat(d); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+				fmt.Fprintf(c.err, "ygg models: %s is a symlink (it may be your own Hugging Face cache, with its token), so nothing was removed; remove the link yourself, then run clean again\n", d)
+				return ExitFailed
+			}
+		}
+	}
+	state, err := c.containerState(m.env, m.name)
+	if err != nil {
+		return c.engineDown(err)
+	}
+	if state == "absent" {
+		fmt.Fprintf(c.out, "container %s: not there\n", m.name)
+	} else {
+		if state == "running" {
+			if o, err := m.podman(c, "stop", "-t", "30", m.name).CombinedOutput(); err != nil {
+				fmt.Fprintf(c.err, "ygg models: stopping %s failed: %v: %s\n", m.name, err, strings.TrimSpace(string(o)))
+				return ExitFailed
+			}
+		}
+		if o, err := m.podman(c, "rm", "-f", m.name).CombinedOutput(); err != nil {
+			fmt.Fprintf(c.err, "ygg models: removing %s failed: %v: %s\n", m.name, err, strings.TrimSpace(string(o)))
+			return ExitFailed
+		}
+		fmt.Fprintf(c.out, "container %s: removed\n", m.name)
+	}
+	for _, r := range []struct{ kind, name string }{{"network", s.Network}, {"image", tag}} {
+		err := m.podman(c, r.kind, "exists", r.name).Run()
+		switch {
+		case exitCode(err) == 1:
+			fmt.Fprintf(c.out, "%s %s: not there\n", r.kind, r.name)
+			continue
+		case err != nil:
+			return c.engineDown(err)
+		}
+		if o, err := m.podman(c, r.kind, "rm", r.name).CombinedOutput(); err != nil {
+			fmt.Fprintf(c.err, "ygg models: removing the %s %s failed: %v: %s\n", r.kind, r.name, err, strings.TrimSpace(string(o)))
+			return ExitFailed
+		}
+		fmt.Fprintf(c.out, "%s %s: removed\n", r.kind, r.name)
+	}
+	if withState {
+		n := 0
+		for _, f := range []string{"preset.ini", "allowed", "preset.ini.tmp", "allowed.tmp"} {
+			switch err := os.Remove(filepath.Join(s.State, f)); {
+			case err == nil:
+				n++
+			case !errors.Is(err, os.ErrNotExist):
+				fmt.Fprintf(c.err, "ygg models: removing %s failed: %v\n", filepath.Join(s.State, f), err)
+				return ExitFailed
+			}
+		}
+		fmt.Fprintf(c.out, "state: removed %d files from %s (the folder stays)\n", n, s.State)
+	}
+	if withWeights {
+		return c.cleanWeights(s.Weights, files)
+	}
+	return ExitDone
+}
+
+// cleanWeights deletes the downloaded files, and the Hugging Face download state under the weights folder.
+func (c *command) cleanWeights(weights string, files []string) int {
+	if len(files) == 0 {
+		fmt.Fprintln(c.out, "weights: the list downloads no file; nothing deleted")
+	}
+	for _, f := range files {
+		p := filepath.Join(weights, filepath.FromSlash(f))
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			fmt.Fprintf(c.out, "weights: %s: not there\n", f)
+		case err != nil:
+			fmt.Fprintf(c.err, "ygg models: %v\n", err)
+			return ExitFailed
+		case fi.IsDir():
+			fmt.Fprintf(c.out, "weights: %s is a folder; left as it is\n", p)
+		default:
+			if err := os.Remove(p); err != nil {
+				fmt.Fprintf(c.err, "ygg models: %v\n", err)
+				return ExitFailed
+			}
+			fmt.Fprintf(c.out, "deleted %s\n", p)
+		}
+	}
+	hf := filepath.Join(weights, ".cache", "huggingface")
+	if fi, err := os.Lstat(hf); err == nil && fi.IsDir() {
+		if err := os.RemoveAll(hf); err != nil {
+			fmt.Fprintf(c.err, "ygg models: %v\n", err)
+			return ExitFailed
+		}
+		fmt.Fprintf(c.out, "deleted %s (hf download's state)\n", hf)
+	}
 	return ExitDone
 }
