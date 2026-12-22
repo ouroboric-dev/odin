@@ -145,9 +145,11 @@ func TestProjectSyncFastForwardsAndSkips(t *testing.T) {
 		t.Fatalf("sync: exit %d:\n%s%s", code, out, errOut)
 	}
 	target := sg(t, st.leaf("clean"), "rev-parse", "origin/main")
+	// each leaf has its own origin, so the commits may differ by a second's timestamp
+	detachedTarget := sg(t, st.leaf("detached"), "rev-parse", "origin/main")
 	for _, want := range []string{
 		"updated repos/clean " + first["clean"][:7] + ".." + target[:7] + "\n",
-		"updated repos/detached " + first["detached"][:7] + ".." + target[:7],
+		"updated repos/detached " + first["detached"][:7] + ".." + detachedTarget[:7],
 		"sync: 2 updated, 1 already at origin/main, 4 skipped\n",
 	} {
 		if !strings.Contains(out, want) {
