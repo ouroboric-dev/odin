@@ -39,7 +39,7 @@ func (g *gpuCmdFixture) check(t *testing.T, name string, code int, out, errs str
 	}
 }
 
-const gpuToolkitFix = "fix: install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg gpu setup\n"
+const gpuToolkitFix = "fix: install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg models setup\n"
 
 // serial: sets the environment.
 func TestGPUCheckLinesAndExitCodes(t *testing.T) {
@@ -67,7 +67,7 @@ func TestGPUCheckLinesAndExitCodes(t *testing.T) {
 		if err := os.Remove(g.spec); err != nil {
 			t.Fatal(err)
 		}
-		g.check(t, "no spec", 3, "missing: spec\nfix: ygg gpu setup\n", "")
+		g.check(t, "no spec", 3, "missing: spec\nfix: ygg models setup\n", "")
 		if _, err := os.Stat(g.spec); err == nil {
 			t.Error("check wrote the spec")
 		}
@@ -77,7 +77,7 @@ func TestGPUCheckLinesAndExitCodes(t *testing.T) {
 		if err := os.Remove(g.hostFile); err != nil {
 			t.Fatal(err)
 		}
-		g.check(t, "stale spec", 3, "missing: stale spec\nfix: ygg gpu setup\n", "")
+		g.check(t, "stale spec", 3, "missing: stale spec\nfix: ygg models setup\n", "")
 	})
 	t.Run("engine down", func(t *testing.T) {
 		g := newGPUCmdFixture(t)
@@ -104,7 +104,7 @@ func TestGPUCheckLinesAndExitCodes(t *testing.T) {
 	t.Run("container failed", func(t *testing.T) {
 		g := newGPUCmdFixture(t)
 		g.setPodman(t, "echo first; echo 'Failed to initialize NVML'; exit 1")
-		g.check(t, "container", 1, "", "first\nFailed to initialize NVML\nygg gpu: the CUDA container failed: Failed to initialize NVML\nfix: after a driver update, run: ygg gpu setup\n")
+		g.check(t, "container", 1, "", "first\nFailed to initialize NVML\nygg gpu: the CUDA container failed: Failed to initialize NVML\nfix: after a driver update, run: ygg models setup\n")
 	})
 	t.Run("flags after the subcommand", func(t *testing.T) {
 		g := newGPUCmdFixture(t)
