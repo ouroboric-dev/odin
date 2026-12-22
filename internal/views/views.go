@@ -87,13 +87,13 @@ func Tasks(p schema.Plan, f Front) ([]byte, error) {
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"front":   front,
 	"text":    text,
-	"item":    mdsafe.Item,
+	"item":    func(s string, indent int) string { return mdsafe.Item(shape(s), indent) },
 	"line":    mdsafe.Line,
 	"cell":    mdsafe.Cell,
 	"fenced":  func(s string) string { return mdsafe.Fenced("", s) },
-	"bullets": mdsafe.Bullets,
+	"bullets": bullets,
 	"decided": decided,
-	"after":   mdsafe.After,
+	"after":   func(prefix, s string) string { return mdsafe.After(prefix, shape(s)) },
 	"list":    list,
 	"deps":    deps,
 	"styles":  styles,
@@ -146,18 +146,27 @@ func text(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "None."
 	}
-	return mdsafe.Text(s)
+	return mdsafe.Text(shape(s))
+}
+
+// bullets is a bullet list of texts, each laid out as its own field.
+func bullets(items []string) string {
+	shaped := make([]string, len(items))
+	for i, it := range items {
+		shaped[i] = shape(it)
+	}
+	return mdsafe.Bullets(shaped)
 }
 
 // decided is one decision as the prompts wrote it, "**Decided <date>:** <decision> <reason>", with the owner
 // decisions it cites, as a list item. The reason starts a line of its own, so each field's fences close within
 // its own lines (mdsafe.Item).
 func decided(d schema.Decided) string {
-	s := mdsafe.After("**Decided "+mdsafe.Line(d.Date)+":** ", d.Decision) + "\n" + mdsafe.CloseFences(d.Reason)
+	s := mdsafe.After("**Decided "+mdsafe.Line(d.Date)+":** ", shape(d.Decision)) + "\n" + mdsafe.CloseFences(shape(d.Reason))
 	if len(d.Cites) > 0 {
 		s += "\n(Owner decisions: " + list(d.Cites) + ")"
 	}
-	return mdsafe.Item(s, 2)
+	return mdsafe.Item(shape(s), 2)
 }
 
 // styles is the styles of a recipe's rule as one text: each property with its tokens.

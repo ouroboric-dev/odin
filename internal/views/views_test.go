@@ -38,7 +38,14 @@ func fixture[T any](t *testing.T, c schema.Contract, name string) T {
 
 const day = "2026-10-24"
 
-func TestEachViewMatchesItsGoldenFile(t *testing.T) {
+// viewCase is one view of a test input: the document it is rendered from, and the rendering.
+type viewCase struct {
+	doc    any
+	render func() ([]byte, error)
+}
+
+// goldenViews are the views of the fixtures, by the name of their golden file.
+func goldenViews(t *testing.T) map[string]viewCase {
 	design := fixture[schema.Design](t, schema.ContractDesign, "design-ok-three-questions")
 	spec := fixture[schema.Spec](t, schema.ContractSpec, "spec-ok-leaves-deviation")
 	plan := fixture[schema.Plan](t, schema.ContractPlan, "plan-ok-two-tasks")
@@ -49,33 +56,38 @@ func TestEachViewMatchesItsGoldenFile(t *testing.T) {
 	proposal := fixture[schema.Proposal](t, schema.ContractProposal, "proposal-ok-full")
 	delta := fixture[schema.Delta](t, schema.ContractDelta, "delta-ok-full")
 	toSpec := Front{Title: "Photo Share tasks", Date: day, Related: []string{"../../specs/2026-10-24-photo-share.md"}}
-	for golden, render := range map[string]func() ([]byte, error){
-		"design.md": func() ([]byte, error) {
+	return map[string]viewCase{
+		"design.md": {design, func() ([]byte, error) {
 			return Render(schema.ContractDesign, design, Front{Title: "Photo Share design", Date: day})
-		},
-		"spec.md": func() ([]byte, error) {
+		}},
+		"spec.md": {spec, func() ([]byte, error) {
 			return Render(schema.ContractSpec, &spec, Front{Title: "Photo Share spec", Date: day, Related: []string{"../../1-product/design/2026-10-24-photo-share.md"}})
-		},
-		"plan.md": func() ([]byte, error) {
+		}},
+		"plan.md": {plan, func() ([]byte, error) {
 			return Render(schema.ContractPlan, plan, Front{Title: "Photo Share plan", Date: day, Related: toSpec.Related})
-		},
-		"tasks.md": func() ([]byte, error) { return Tasks(plan, toSpec) },
-		"ui.md": func() ([]byte, error) {
+		}},
+		"tasks.md": {plan, func() ([]byte, error) { return Tasks(plan, toSpec) }},
+		"ui.md": {ui, func() ([]byte, error) {
 			return Render(schema.ContractUI, ui, Front{Title: "Gallery UI design", Date: day})
-		},
-		"ui-brief.md": func() ([]byte, error) {
+		}},
+		"ui-brief.md": {brief, func() ([]byte, error) {
 			return Render(schema.ContractUI, brief, Front{Title: "Gallery UI design", Date: day})
-		},
-		"proposal.md": func() ([]byte, error) {
+		}},
+		"proposal.md": {proposal, func() ([]byte, error) {
 			return Render(schema.ContractProposal, proposal, Front{Title: "Show the opening hours proposal", Date: day})
-		},
-		"delta.md": func() ([]byte, error) {
+		}},
+		"delta.md": {delta, func() ([]byte, error) {
 			return Render(schema.ContractDelta, &delta, Front{Title: "Show the opening hours delta", Date: day, Related: []string{"proposal.md"}})
-		},
-		"reuse-review.md": func() ([]byte, error) {
+		}},
+		"reuse-review.md": {reuse, func() ([]byte, error) {
 			return Render(schema.ContractReuseReview, reuse, Front{Title: "Photo Share reuse review", Date: day, Related: []string{"../plans/2026-10-24-photo-share/plan.md"}})
-		},
-	} {
+		}},
+	}
+}
+
+func TestEachViewMatchesItsGoldenFile(t *testing.T) {
+	for golden, vc := range goldenViews(t) {
+		render := vc.render
 		got, err := render()
 		if err != nil {
 			t.Errorf("%s: %v", golden, err)
