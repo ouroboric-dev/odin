@@ -230,7 +230,7 @@ func writeAtomic(dir, target string, data []byte) error {
 		err = os.Rename(tmp, target)
 	}
 	if err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 	}
 	return err
 }
