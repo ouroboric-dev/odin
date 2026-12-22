@@ -39,6 +39,7 @@ const usage = `usage:
   ygg resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg init    [--folder <dir>] [--engine <socket>] [--yes]   (first run: asks for the work folder, writes ~/.ygg/config.yaml and a starter factory.yaml; never overwrites)
   ygg project sync [--project <dir>] [--depth <n>] [--dry-run]   (fast-forward the project's leaves to origin's main; acts on nothing outside the tree)
+  ygg project guardrails [--project <dir>]   (the guarded paths of each repository; acts on nothing outside the tree)
   ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
   ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]   (takes up a task the run gave up)
