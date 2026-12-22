@@ -914,6 +914,11 @@ An escalation whose note starts with `check-unavailable` counts as one escalatio
 (spec §7.3): nothing judged the work, so the loop ends where it ends after it, and a service that was down costs no
 first pass and no attempt.
 
+`ygg view metrics --ledger <file>` reads a ledger file with no chain check, as `ygg-cost.sh` and `ygg-repair-path.sh` did,
+outside the guarded ledger package. A run id is still verified against `run.json`. The repair path is three steps:
+`finding_raised` on node N, `node_finished` on exactly N, then `finding_closed`, keyed by finding id. It is read from the
+ledger lines and is not the harness's `repaired` count.
+
 The operator's judgements (`ygg score`, `judgements.json`, `ygg.judgement/v1`) are a score from 0 to 10 with what went well and what went wrong, of the run or of one task. A new one replaces the last of the same run or task in the file, the ledger keeps each as a `judged` line, and the record carries the file's list.
 
 The experiment record (`ygg record`, `record.json`, `ygg.run-record/v1`) is the same figures with the run's setup, each
