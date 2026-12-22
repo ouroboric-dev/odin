@@ -7,7 +7,6 @@ import (
 
 // groupNotes is the sentence each group adds to its help, after its command lines.
 var groupNotes = map[string]string{
-	"init":      "ygg init sets up this machine, once: it asks for the work folder, writes ~/.ygg/config.yaml and a first factory.yaml in the folder, and never overwrites.",
 	"project":   "ygg project init writes one product's root files (compose.yaml, Makefile, .env.example).\nEach ygg project subcommand acts on the tree that --project names (or the project the current folder is in) and on nothing outside it.",
 	"dashboard": "ygg dashboard workspace: a workspace is the operator's own slice of projects for the dashboard; it is not the work folder.",
 	"models":    "preset, server, sources, image and build are advanced.",
