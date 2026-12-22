@@ -184,7 +184,7 @@ func Resumed(t testing.TB) Fixture {
 		r.Close()
 		t.Fatalf("run %s is %s after the kill, want running", r.State.ID, r.State.Status)
 	}
-	// What ygg resume does with a run that was not stopped at a gate.
+	// What ygg run resume does with a run that was not stopped at a gate.
 	if err := r.Resumed(strings.Join(r.Saved, "; ")); err != nil {
 		r.Close()
 		t.Fatal(err)
@@ -275,7 +275,7 @@ func wantStop(t testing.TB, r *run.Run, out engine.Outcome, gate string) {
 	}
 }
 
-// decide does what ygg approve and ygg reject do at the gate r waits at: it closes r and opens the run again, approves
+// decide does what ygg run approve and ygg run reject do at the gate r waits at: it closes r and opens the run again, approves
 // the gate with no decision, or rejects it for reason when reason is not "", and advances the run. It returns the run,
 // open, and where it stopped.
 func decide(t testing.TB, r *run.Run, reason string) (*run.Run, engine.Outcome) {

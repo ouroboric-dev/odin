@@ -11,7 +11,7 @@ import (
 )
 
 // LogOutside appends e to the ledger of the run in dir and records the new head in run.json, from a command that
-// is not advancing the run (ygg score). The caller holds the run's lock (Lock), so no process is writing the
+// is not advancing the run (ygg run score). The caller holds the run's lock (Lock), so no process is writing the
 // ledger; the chain is checked against run.json first, as Open does, and nothing else in run.json changes: a run
 // from before typed boundaries keeps its shape, so resume still refuses it (ruling R49).
 func LogOutside(dir string, e gungnir.Event) error {

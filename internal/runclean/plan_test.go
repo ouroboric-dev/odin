@@ -21,9 +21,9 @@ func TestRunningIsRefused(t *testing.T) {
 		probe := newProbe()
 		probe.running[a.Dir] = true
 		d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe)
-		refused(t, d, "running", "wait for it to end or stop its process", "ygg status "+idA+" --project "+project)
+		refused(t, d, "running", "wait for it to end or stop its process", "ygg view status "+idA+" --project "+project)
 		probe.running[a.Dir], probe.unknown[a.Dir] = true, true
-		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe), "cannot be read", "ygg status "+idA)
+		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, probe), "cannot be read", "ygg view status "+idA)
 	}
 	probe := newProbe()
 	probe.running[a.Dir] = true
@@ -276,7 +276,7 @@ func TestTwinRunIDIsRefusedAtRunAndClone(t *testing.T) {
 	for _, lvl := range []Level{Run, Clone} {
 		refused(t, one(t, all, Request{Dirs: []string{a1.Dir}, Level: lvl}, newProbe()),
 			"another run folder holds the same run id", a2.Dir, "container sweep cannot tell them apart", "--no-containers",
-			"or forget the other folder first (ygg runs rm "+idA+" --project "+p2+" --level forget)")
+			"or forget the other folder first (ygg run rm "+idA+" --project "+p2+" --level forget)")
 		if d := one(t, all, Request{Dirs: []string{a1.Dir}, Level: lvl}, newProbe()); strings.Contains(d.Reason, "stop it first") {
 			t.Errorf("the reason says to stop the twin, which lifts nothing: %s", d.Reason)
 		}
@@ -415,5 +415,25 @@ func TestReasonsQuoteAPathWithANewline(t *testing.T) {
 	write(t, w3, "not a folder\n")
 	if r := umbrellaWaits(filepath.Join(w3, "project")); r == "" || strings.Contains(r, "\n") || !strings.Contains(r, `cell\nb`) {
 		t.Errorf("umbrellaWaits of an unreadable work folder: %q, want a refusal that quotes its path", r)
+	}
+}
+
+// The refusals name the commands as they are now: ygg view status, ygg dashboard workspace reindex.
+func TestRefusalsNameTheNewCommands(t *testing.T) {
+	t.Parallel()
+	project := work(t, "w")
+	a := addRun(t, project, idA, true)
+	probe := newProbe()
+	probe.running[a.Dir] = true
+	running := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, probe)
+	missing := one(t, []runindex.Ref{a}, Request{IDs: []string{idB}, Level: Run}, newProbe())
+	refused(t, running, "ygg view status "+idA+" --project "+project)
+	refused(t, missing, "ygg dashboard workspace reindex")
+	for _, d := range []Decision{running, missing} {
+		for _, old := range []string{"ygg status", "ygg workspace", "ygg runs rm"} {
+			if strings.Contains(d.Reason, old) {
+				t.Errorf("reason names %q: %s", old, d.Reason)
+			}
+		}
 	}
 }

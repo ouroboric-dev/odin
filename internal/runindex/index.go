@@ -265,14 +265,14 @@ func (i *Index) Last(dir string) (Line, bool) {
 	return l, ok
 }
 
-// Forget rewrites the file without the lines of workspace (ygg workspace remove), under the file's flock and
+// Forget rewrites the file without the lines of workspace (ygg dashboard workspace remove), under the file's flock and
 // atomically: a temporary file in the folder, synced, renamed over it. Lines it cannot read are kept as they are. A
 // missing file is nothing to do.
 func (i *Index) Forget(workspace string) error {
 	return i.rewrite(func(l Line) bool { return l.Workspace == workspace })
 }
 
-// RemoveDirs rewrites the file without the lines of the run folders dirs (ygg runs rm), as Forget does: under the
+// RemoveDirs rewrites the file without the lines of the run folders dirs (ygg run rm), as Forget does: under the
 // file's flock and atomically. A folder is compared clean, as the fold does. Lines it cannot read are kept.
 func (i *Index) RemoveDirs(dirs []string) error {
 	if len(dirs) == 0 {

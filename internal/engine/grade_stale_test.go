@@ -41,7 +41,7 @@ func TestAStaleScoreJSONDoesNotSurviveARefusedOrFailedAttempt(t *testing.T) {
 	}
 }
 
-// ygg resume opens the run from disk with the hooks: the reopened run must hold a grader and grade.
+// ygg run resume opens the run from disk with the hooks: the reopened run must hold a grader and grade.
 func TestAReopenedRunHoldsAGraderAndGrades(t *testing.T) {
 	t.Parallel()
 	g := startGraded(t, gradedNodes, tasktest.Results(nil), nil)

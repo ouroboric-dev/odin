@@ -23,9 +23,9 @@ import (
 	"github.com/ouroboric-dev/odin/internal/uipage"
 )
 
-// The UI gate (spec §7.1): the run stops after the UI design, before its publication and the plan. ygg review shows
+// The UI gate (spec §7.1): the run stops after the UI design, before its publication and the plan. ygg run review shows
 // the owner the prototypes and saves her choices in the run's gate folder, as the page's own state
-// (gates/<gate>-<n>.choices.json) and as the decisions file (gates/<gate>-<n>.decisions.json) that ygg approve or ygg
+// (gates/<gate>-<n>.choices.json) and as the decisions file (gates/<gate>-<n>.decisions.json) that ygg run approve or ygg
 // reject reads. The folder is the run's: no sandbox mounts it. Saving approves nothing.
 
 // savedFile is the path, relative to the run folder, of what the review of attempt n of gate keeps, by its kind:
@@ -86,7 +86,7 @@ func OpenUIReview(project, id, gate string) (*UIReview, error) {
 		return nil, err
 	}
 	if u.Blocked != nil {
-		return nil, fmt.Errorf("%s designed nothing to review: it is blocked, and %s says why; ygg approve goes on to its publication, which stops for what the stage lacks, and ygg reject designs again", s.Reviewing, filepath.Join(dir, "gates"))
+		return nil, fmt.Errorf("%s designed nothing to review: it is blocked, and %s says why; ygg run approve goes on to its publication, which stops for what the stage lacks, and ygg run reject designs again", s.Reviewing, filepath.Join(dir, "gates"))
 	}
 	compared, err := compareEarlier(r, u)
 	if err != nil {
@@ -159,7 +159,7 @@ func (u *UIReview) Saved() (*uireview.Choices, error) {
 	return &kept.Choices, nil
 }
 
-// Save keeps the choices c: the decisions file ygg approve or ygg reject reads, and the page's state. It holds the
+// Save keeps the choices c: the decisions file ygg run approve or ygg run reject reads, and the page's state. It holds the
 // run's lock while it writes, and writes nothing when the design no longer waits at the gate (uireview.ErrStale).
 func (u *UIReview) Save(c uireview.Choices) (uireview.Saved, error) {
 	var none uireview.Saved

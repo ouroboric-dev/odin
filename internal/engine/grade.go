@@ -110,7 +110,7 @@ func Grade(ctx context.Context, r *run.Run, taskID string) (*Graded, error) {
 		var ok bool
 		if taskID, ok = taskOfBrief(cfg.TasksDir, r.State.Brief); !ok {
 			return nil, refused(r, taskID, "", gungnir.GradeBadTask,
-				"the run's brief %q is not the instruction.md of a task in %s, so the task to grade is not known (ygg grade --task names it)", r.State.Brief, cfg.TasksDir)
+				"the run's brief %q is not the instruction.md of a task in %s, so the task to grade is not known (ygg run grade --task names it)", r.State.Brief, cfg.TasksDir)
 		}
 	}
 	t, err := task.Load(cfg.TasksDir, cfg.SuiteDir, taskID)

@@ -13,7 +13,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// A given-up task is taken up again (change given-up-tasks, spec §7.3): ygg retry puts the task, and the tasks
+// A given-up task is taken up again (change given-up-tasks, spec §7.3): ygg run retry puts the task, and the tasks
 // blocked only because of it, back to "to do", and the run builds them in the plan's order.
 
 const idleStep = "    - result: { status: ok, summary: did nothing, output: '{\"summary\": \"done\"}' }\n"
@@ -33,7 +33,7 @@ func givenUpFirst(t *testing.T) *run.Run {
 		leaves: map[string]string{"repos/api": "helheim-go", "repos/web": "midgard-react"}})
 }
 
-// reopenForRetry closes the run and opens it again as ygg retry does.
+// reopenForRetry closes the run and opens it again as ygg run retry does.
 func reopenForRetry(t *testing.T, r *run.Run) *run.Run {
 	t.Helper()
 	id, project := r.State.ID, r.Project
@@ -233,8 +233,8 @@ func TestARetryIsRefusedAndChangesNothing(t *testing.T) {
 		want               []string
 	}{
 		{"a task that is done", "p-T004", "", []string{"p-T004", "done", "not blocked"}},
-		{"a task blocked only because of another", "p-T002", "", []string{"p-T002", "depends on p-T001", "ygg retry " + r.State.ID + " p-T001"}},
-		{"a task two steps down the chain", "p-T003", "", []string{"p-T003", "depends on p-T002", "ygg retry " + r.State.ID + " p-T001"}},
+		{"a task blocked only because of another", "p-T002", "", []string{"p-T002", "depends on p-T001", "ygg run retry " + r.State.ID + " p-T001"}},
+		{"a task two steps down the chain", "p-T003", "", []string{"p-T003", "depends on p-T002", "ygg run retry " + r.State.ID + " p-T001"}},
 		{"a task the plan lacks", "p-T009", "", []string{"p-T009", "no task", "p-T001"}},
 		{"a reason too long for a decisions file", "p-T001", strings.Repeat("x", 5000), []string{"reason"}},
 	} {

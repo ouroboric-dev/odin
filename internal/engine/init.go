@@ -274,7 +274,7 @@ func writeProductStart(ctx context.Context, project string, runtime *realm.Realm
 }
 
 // writeStarter writes the runtime realm's starter files at the project's root and commits them in one commit
-// (change product-starter-files), with the code of `ygg starter`: package starter plans them from the project's
+// (change product-starter-files), with the code of `ygg project init`: package starter plans them from the project's
 // umbrella and the run's realms, once the leaves exist, since it reads each leaf's dev container. It writes only a
 // missing file, so the project's own compose.yaml or Makefile stays as it is. The leaves' files are left out: a leaf
 // init creates has them from its realm's template, and a leaf the project had keeps its own. The template's

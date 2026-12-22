@@ -74,7 +74,7 @@ func (i Interventions) Total() int { return i.Rejections + i.NotedApprovals + i.
 // retryKind is the kind of the item of a retry.
 const retryKind = "retry"
 
-// Retries is how many of the rejections are retries of a given-up task (ygg retry).
+// Retries is how many of the rejections are retries of a given-up task (ygg run retry).
 func (i Interventions) Retries() int {
 	n := 0
 	for _, it := range i.Items {

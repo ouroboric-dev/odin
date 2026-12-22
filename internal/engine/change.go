@@ -66,7 +66,7 @@ type earlierLook struct {
 // lookOf is reviewer's last look at the loop of rec before attempt. Jormungandr keeps the attempt (State.Looked: the
 // last one whose report it took into the book) and the record keeps the commit of each attempt, so the two can't
 // disagree. It is a first look for a reviewer that has not looked, for a loop whose record started again (a
-// rejection at a gate after it, with or without findings a person overruled, and ygg retry), and where the record
+// rejection at a gate after it, with or without findings a person overruled, and ygg run retry), and where the record
 // has no commit for that attempt: a run state written before the commits were kept, or a leaf the run does not
 // track. After a rejection at check-unavailable the attempt is the same and so is the look.
 func lookOf(rec *run.LoopRecord, reviewer string, attempt int) earlierLook {

@@ -35,7 +35,7 @@ func caps(runTokens, runTurns, dayTokens, dayTurns int) string {
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
-// reopen closes the run and opens it again from its files, as ygg resume or approve does, so a
+// reopen closes the run and opens it again from its files, as ygg run resume or approve does, so a
 // change to factory.yaml takes effect.
 func reopen(t *testing.T, r *run.Run) *run.Run {
 	t.Helper()

@@ -87,7 +87,7 @@ func loadRecord(dir string) (*record, error) {
 // RecordFile is the experiment record's file in the run folder.
 const RecordFile = "record.json"
 
-// Encode is r as the run's experiment record (ygg.run-record/v1): what ygg record writes and ygg metrics --json
+// Encode is r as the run's experiment record (ygg.run-record/v1): what ygg run record writes and ygg view metrics --json
 // prints. A record that does not validate is Odin's own error, and is never written.
 func Encode(r *Run) ([]byte, error) {
 	b, err := json.MarshalIndent(r, "", "  ")

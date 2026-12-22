@@ -70,7 +70,7 @@ func (l *List) All() ([]Entry, error) {
 
 // check is the rule of an entry as the list is read: a name of schema.ValidWorkspace and an absolute dir. It takes the
 // reserved word unassigned, which only Add refuses: a list written by hand or before the word was reserved still
-// reads, so ygg workspace remove can repair it.
+// reads, so ygg dashboard workspace remove can repair it.
 func check(name, dir string) error {
 	if !schema.ValidWorkspace(name) {
 		return fmt.Errorf("%q is not a workspace name: lower case letters, digits and -, starting with a letter, 32 characters at most, and never a or api", name)

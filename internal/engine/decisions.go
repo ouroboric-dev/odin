@@ -199,7 +199,7 @@ func ofThisDesign(s *run.State, d schema.Decisions) error {
 	now := strconv.Itoa(s.Attempts[s.Pending])
 	for _, x := range d.Decisions {
 		if m := pageID.FindStringSubmatch(x.ID); m != nil && m[1] != now {
-			return fmt.Errorf("decision %s comes from the review of design %s, and design %s waits at %s: review it (ygg review %s %s), "+
+			return fmt.Errorf("decision %s comes from the review of design %s, and design %s waits at %s: review it (ygg run review %s %s), "+
 				"or give your own decisions under other ids", x.ID, m[1], now, s.Pending, s.ID, s.Pending)
 		}
 	}

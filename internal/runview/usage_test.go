@@ -274,7 +274,7 @@ func TestTheRunsTotalLinesAreNotSessions(t *testing.T) {
 	}
 }
 
-// Every fixture run: what the view places on its rows adds up to what ygg metrics reads from the same ledger.
+// Every fixture run: what the view places on its rows adds up to what ygg view metrics reads from the same ledger.
 func TestTheFixturesPlaceTheUsageYggMetricsCounts(t *testing.T) {
 	for _, name := range fixtureNames {
 		t.Run(name, func(t *testing.T) {
@@ -290,7 +290,7 @@ func TestTheFixturesPlaceTheUsageYggMetricsCounts(t *testing.T) {
 			}
 			if got.Sessions != m.Usage.Sessions || got.InTok != m.Usage.InTok || got.OutTok != m.Usage.OutTok || got.Turns != m.Usage.Turns ||
 				got.CostUSD != m.Usage.CostUSD || got.LocalSessions != m.Usage.LocalSessions {
-				t.Errorf("the rows add up to %+v; ygg metrics reads %+v", got, m.Usage)
+				t.Errorf("the rows add up to %+v; ygg view metrics reads %+v", got, m.Usage)
 			}
 			t.Logf("%s: %d sessions, %d in tokens", name, got.Sessions, got.InTok)
 		})

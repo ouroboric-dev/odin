@@ -446,7 +446,7 @@ type PinResult struct {
 	Moved    bool
 }
 
-// PinLibrary is ygg pin: it sets the pin of the library name in the umbrella.yaml of project to commit (empty: the
+// PinLibrary is ygg library pin: it sets the pin of the library name in the umbrella.yaml of project to commit (empty: the
 // library folder's HEAD), in a commit of umbrella.yaml alone ("Pin the library NAME at COMMIT12"). It refuses a library
 // that factory.yaml (config) does not list, a commit the folder does not hold, and an umbrella.yaml with changes that
 // are not committed. The folder is read through internal/library: no fetch, no transport. A run in flight does not
@@ -458,7 +458,7 @@ func PinLibrary(ctx context.Context, project, config, name, commit string) (*Pin
 	}
 	lib, ok := cfg.Libraries[name]
 	if !ok {
-		return nil, fmt.Errorf("factory.yaml has no library %s (its libraries: %s); ygg pin moves the pin of one of them",
+		return nil, fmt.Errorf("factory.yaml has no library %s (its libraries: %s); ygg library pin moves the pin of one of them",
 			name, strings.Join(slices.Sorted(maps.Keys(cfg.Libraries)), ", "))
 	}
 	if commit == "" {
@@ -471,7 +471,7 @@ func PinLibrary(ctx context.Context, project, config, name, commit string) (*Pin
 			return nil, err
 		}
 		if !held {
-			return nil, fmt.Errorf("the library %s (%s) holds no commit %s; ygg pin moves a pin to a commit the folder has", name, lib.Dir, commit)
+			return nil, fmt.Errorf("the library %s (%s) holds no commit %s; ygg library pin moves a pin to a commit the folder has", name, lib.Dir, commit)
 		}
 	}
 	root, rel, err := tree.FindRoot(ctx, project)
@@ -495,7 +495,7 @@ func PinLibrary(ctx context.Context, project, config, name, commit string) (*Pin
 		return res, nil
 	}
 	what := fmt.Sprintf("the library %s at %s", name, commit[:12])
-	err = commitUmbrella(ctx, p, "ygg pin", what, "Pin "+what, func(u *schema.Umbrella) {
+	err = commitUmbrella(ctx, p, "ygg library pin", what, "Pin "+what, func(u *schema.Umbrella) {
 		if u.Libraries == nil {
 			u.Libraries = map[string]string{}
 		}

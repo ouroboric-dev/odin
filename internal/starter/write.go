@@ -19,7 +19,7 @@ type Options struct {
 	DryRun  bool // write nothing; say what would be written
 }
 
-// Action is what Write did, or would do, with one file: the word `ygg starter` prints before its path.
+// Action is what Write did, or would do, with one file: the word `ygg project init` prints before its path.
 type Action string
 
 // The actions.
