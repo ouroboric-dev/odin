@@ -368,7 +368,7 @@ func markdownlintRunVersion(path string) (string, error) {
 	if !ok {
 		return "", errors.New("no version in the first line of its output")
 	}
-	v, _, _ := strings.Cut(rest, " ")
+	v, _, _ := strings.Cut(strings.TrimSpace(rest), " ")
 	return v, nil
 }
 
@@ -453,6 +453,22 @@ func TestMarkdownlintRunVersionReadsTheFirstLineWhateverTheExitStatus(t *testing
 	}
 	if v, err := markdownlintRunVersion(tool); err != nil || v != "0.23.3" {
 		t.Errorf("version = %q, %v; want 0.23.3", v, err)
+	}
+}
+
+func TestMarkdownlintRunVersionIgnoresALineEndingAndSaysWhenThereIsNoVersion(t *testing.T) {
+	run := func(body string) (string, error) {
+		tool := filepath.Join(t.TempDir(), "fake")
+		if err := os.WriteFile(tool, []byte("#!/bin/sh\n"+body), 0o700); err != nil { //nolint:gosec // a fake tool must be executable
+			t.Fatal(err)
+		}
+		return markdownlintRunVersion(tool)
+	}
+	if v, err := run("printf 'markdownlint-cli2 v0.23.3\\r\\n'\n"); err != nil || v != "0.23.3" {
+		t.Errorf("version = %q, %v; want 0.23.3", v, err)
+	}
+	if v, err := run("echo usage\n"); err == nil {
+		t.Errorf("output with no version gave %q and no error", v)
 	}
 }
 
