@@ -11,7 +11,7 @@ import (
 )
 
 // lintRules are the markdownlint rules the views must pass, which lint checks.
-var lintRules = []string{"MD032", "MD007", "MD034", "MD052"}
+var lintRules = []string{"MD032", "MD007", "MD034", "MD052", "MD038"}
 
 var (
 	lintItem  = regexp.MustCompile(`^( *)([-*+]|[0-9]{1,9}[.)])( +|$)`)
@@ -95,6 +95,9 @@ func lint(view string, md []byte, rules []string) []string {
 			continue
 		}
 		if !definition.MatchString(line) {
+			if lintSpaceInSpan(line) {
+				add(no, "MD038")
+			}
 			text := lintCodeSpans(line)
 			if lintBare.MatchString(lintLinkTarget.ReplaceAllString(lintAutolink.ReplaceAllString(text, ""), "")) {
 				add(no, "MD034")
@@ -201,6 +204,38 @@ func lintCodeSpans(line string) string {
 		b.WriteByte(' ')
 	}
 	return b.String()
+}
+
+// lintSpaceInSpan reports whether line holds a code span (a run of N backticks up to the next run of N) whose text
+// starts or ends with a space, unless it is padded with one space on each side and is not all spaces (MD038).
+func lintSpaceInSpan(line string) bool {
+	for i := 0; i < len(line); {
+		if line[i] == '\\' && i+1 < len(line) {
+			i += 2
+			continue
+		}
+		if line[i] != '`' {
+			i++
+			continue
+		}
+		n := backtickRun(line[i:])
+		end := closingRun(line, i+n, n)
+		if end < 0 {
+			i += n
+			continue
+		}
+		text := line[i+n : end-n]
+		i = end
+		left, right := strings.HasPrefix(text, " "), strings.HasSuffix(text, " ")
+		if !left && !right {
+			continue
+		}
+		padded := left && right && len(text) > 2 && strings.Trim(text, " ") != "" && text[1] != ' ' && text[len(text)-2] != ' '
+		if !padded {
+			return true
+		}
+	}
+	return false
 }
 
 // lintUndefined reports whether text, which has no code spans, holds a reference whose label no definition has.

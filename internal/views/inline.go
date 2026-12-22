@@ -52,7 +52,7 @@ func inlineLines(lines []string, code []bool) []string {
 	for i, line := range lines {
 		out[i] = line
 		if !code[i] && !definition.MatchString(line) {
-			out[i] = inlineLine(line, defs)
+			out[i] = inlineLine(codeSpans(line), defs)
 		}
 	}
 	return out
@@ -249,4 +249,73 @@ func codeSpan(text string) string {
 		return fence + " " + text + " " + fence
 	}
 	return fence + text + fence
+}
+
+// codeSpans writes the code spans of line so that they pass markdownlint (MD038): a span whose text starts or ends
+// with a space is padded with one space on each side, and a span the field's agent nested another span in (a
+// backtick span that ends in a space before a word that ends in two backticks) is one span whose text holds the
+// inner backticks. Only the delimiters and the padding change; a backtick is never added, removed or escaped. A line
+// whose backticks cannot be paired is left as it is.
+func codeSpans(line string) string {
+	if !strings.Contains(line, "`") {
+		return line
+	}
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		if line[i] == '\\' && i+1 < len(line) {
+			b.WriteString(line[i : i+2])
+			i += 2
+			continue
+		}
+		if line[i] != '`' {
+			b.WriteByte(line[i])
+			i++
+			continue
+		}
+		n := backtickRun(line[i:])
+		end := closingRun(line, i+n, n)
+		if end < 0 {
+			b.WriteString(line[i : i+n])
+			i += n
+			continue
+		}
+		text := line[i+n : end-n]
+		if n == 1 && strings.HasSuffix(text, " ") {
+			if k := nestedEnd(line, end); k > 0 {
+				b.WriteString(codeSpan(line[i+1 : k-1]))
+				i = k
+				continue
+			}
+		}
+		trimmed := strings.Trim(text, " ")
+		if trimmed != "" && trimmed != text {
+			text = trimmed
+			b.WriteString(spaced(text))
+		} else {
+			b.WriteString(line[i:end])
+		}
+		i = end
+	}
+	return b.String()
+}
+
+// nestedEnd is the index past the run of two or more backticks that follows from in line after a word with no
+// space in it, or -1.
+func nestedEnd(line string, from int) int {
+	p := strings.IndexByte(line[from:], '`')
+	if p <= 0 || strings.ContainsAny(line[from:from+p], " \t") {
+		return -1
+	}
+	if r := backtickRun(line[from+p:]); r >= 2 {
+		return from + p + r
+	}
+	return -1
+}
+
+// spaced is text as a code span padded with one space on each side, its backticks a run longer than any run in text.
+func spaced(text string) string {
+	if strings.Contains(text, "`") {
+		return codeSpan(text)
+	}
+	return "` " + text + " `"
 }

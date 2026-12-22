@@ -23,7 +23,7 @@ type shapedItem struct {
 // 2 spaces more than its parent's marker (MD007). A line inside a code fence stays as it is.
 func shape(s string) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
-	lines := strings.Split(s, "\n")
+	lines := fenceSamples(strings.Split(s, "\n"))
 	out := make([]string, 0, len(lines)+4)
 	var stack []shapedItem
 	open := ""      // the fence the field has opened, while it is open
@@ -169,4 +169,104 @@ func fenceRunOf(t string) string {
 		return ""
 	}
 	return t[:n]
+}
+
+// indentOf is the width of the leading spaces and tabs of line (a tab is up to the next multiple of 4), and the
+// rest of the line.
+func indentOf(line string) (int, string) {
+	w := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case ' ':
+			w++
+		case '\t':
+			w += 4 - w%4
+		default:
+			return w, line[i:]
+		}
+	}
+	return w, ""
+}
+
+// fenceSamples puts each sample in a field in a code fence: outside fences, two or more consecutive non-blank
+// lines, each indented 4 or more columns deeper than the non-blank line before them, the first not a list item.
+// The first line of a field starts no sample. The lines in the fence lose their common indentation.
+func fenceSamples(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	open := ""
+	ref := -1 // the indent of the last non-blank line outside a sample, -1 before the first
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if open != "" {
+			if fenceCloses(line, open) {
+				open = ""
+			}
+			out = append(out, line)
+			continue
+		}
+		if o := fenceOpen(line); o != "" {
+			open = o
+			out = append(out, line)
+			ref = 0
+			continue
+		}
+		n, rest := indentOf(line)
+		if rest == "" {
+			out = append(out, line)
+			continue
+		}
+		if ref >= 0 && n >= ref+4 && (!listItem.MatchString(line) || thematicBreak.MatchString(line)) {
+			end := i
+			for end < len(lines) {
+				w, r := indentOf(lines[end])
+				if r == "" || w < ref+4 {
+					break
+				}
+				end++
+			}
+			if end-i >= 2 {
+				out = appendSample(out, lines[i:end])
+				if end < len(lines) && strings.TrimSpace(lines[end]) != "" {
+					out = append(out, "")
+				}
+				i = end - 1
+				continue
+			}
+		}
+		ref = n
+		out = append(out, line)
+	}
+	return out
+}
+
+// appendSample appends the sample lines to out as a code fence, with a blank line before it.
+func appendSample(out, sample []string) []string {
+	common := -1
+	for _, l := range sample {
+		if w, _ := indentOf(l); common < 0 || w < common {
+			common = w
+		}
+	}
+	longest := 0
+	body := make([]string, len(sample))
+	for i, l := range sample {
+		w, rest := indentOf(l)
+		body[i] = strings.Repeat(" ", w-common) + rest
+		for r := rest; r != ""; {
+			k := strings.IndexByte(r, '`')
+			if k < 0 {
+				break
+			}
+			run := backtickRun(r[k:])
+			longest = max(longest, run)
+			r = r[k+run:]
+		}
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+		out = append(out, "")
+	}
+	out = append(out, fence)
+	out = append(out, body...)
+	return append(out, fence)
 }

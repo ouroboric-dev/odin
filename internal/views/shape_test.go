@@ -94,3 +94,26 @@ func TestLineAndCellMakeURLsCode(t *testing.T) {
 		t.Errorf("shapedCell = %q, want %q", got, want)
 	}
 }
+
+func TestShapeWritesCodeSpansAndFencesSamples(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"the struct tag of the criteria", "add the field `Tracker *UmbrellaTracker `yaml:\"tracker\"``, after Children",
+			"add the field `` Tracker *UmbrellaTracker `yaml:\"tracker\"` ``, after Children"},
+		{"a span padded once stays", "a ` a ` b", "a ` a ` b"},
+		{"a trailing space is padded", "reads `does not match: ` and", "reads ` does not match: ` and"},
+		{"a leading space is padded", "reads ` x` and", "reads ` x ` and"},
+		{"unpaired backticks stay", "a ` b", "a ` b"},
+		{"a yaml sample is fenced", "Config:\n    tracker:\n      kind: github", "Config:\n\n```\ntracker:\n  kind: github\n```"},
+		{"a sample is followed by text", "Config:\n    a: 1\n    b: 2\nthen", "Config:\n\n```\na: 1\nb: 2\n```\n\nthen"},
+		{"a fence longer than the backticks inside", "x\n    a ```\n    b", "x\n\n````\na ```\nb\n````"},
+		{"a tab indents", "x\n\ta\n\tb", "x\n\n```\na\nb\n```"},
+		{"one indented line stays", "Config:\n    tracker:", "Config:\n    tracker:"},
+		{"a list stays", "x\n    - a\n    - b", "x\n    - a\n    - b"},
+		{"a fenced sample stays", "x\n```\n    a\n    b\n```", "x\n```\n    a\n    b\n```"},
+		{"the first line starts no sample", "    a\n    b", "    a\n    b"},
+	} {
+		if got := shape(c.in); got != c.want {
+			t.Errorf("%s: shape(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}
