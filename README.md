@@ -154,11 +154,11 @@ retrospective's answer (`ygg.retro/v1`) once that node has given one.
 The record of a library run (`--graph <library>/<graph>`) holds `process`: the graph, its version, the process's fingerprint, whether any
 library was read from its folder as it is (`local`), and the parts and parameters, read from the run's process pack. A legacy run's record has none.
 
-ygg library pin <library> [<commit>] moves the project's pin of a library, one of factory.yaml's `libraries`, to a commit its folder holds
+`ygg library pin <library> [<commit>]` moves the project's pin of a library, one of factory.yaml's `libraries`, to a commit its folder holds
 (40 hex digits; default its `HEAD`), in a commit of `umbrella.yaml` alone, and prints the old commit and the new one (the old one is `none` for a
 library never pinned). It refuses an `umbrella.yaml` with changes that are not committed. A run in flight does not read the pin again: it resumes on its process pack.
 
-ygg project init [<umbrella>] writes a product's starter files: the runtime realm's `compose.yaml`, `Makefile`,
+`ygg project init [<umbrella>]` writes a product's starter files: the runtime realm's `compose.yaml`, `Makefile`,
 `.env.example`, `.gitignore` and `.devcontainer/devcontainer.json` at the umbrella's root (default the current
 folder), and each leaf realm's `Containerfile` and `.dockerignore` in the leaf. It needs no run; it finds the realms the
 umbrella pins in `factory.yaml`'s `realms.dir`. It writes only the files that are missing: `--replace` overwrites one
@@ -187,7 +187,7 @@ still printed. A comparable pair names the metrics that improved and the ones th
 hidden score held: a factory change counts only if it did (design doc §2.3, criterion 7). A pair that is not comparable
 gets no verdict: it prints `verdict: not judged: the runs are not comparable` instead.
 
-ygg run report <run-id> writes `report.md` into the run's folder: the tasks the run gave up first, the metrics, every
+`ygg run report <run-id>` writes `report.md` into the run's folder: the tasks the run gave up first, the metrics, every
 intervention with its note, the loops that gave up, each finding a dispute overruled with both sides, and, apart
 from them, each finding a person overruled with the reason. It names the
 ledger line it was read from, and the same run always gives the same bytes. Text an agent wrote is quoted, so it cannot
@@ -215,7 +215,7 @@ ygg run clean removes those leftovers: the processes, containers and empty pods 
 
 The sandbox engine of the factory is Odin's own, whatever the operator's shell holds: `ygg` sets `CONTAINER_HOST` from `sandbox.engine` of `factory.yaml`, unsets `CONTAINER_CONNECTION` and `DOCKER_HOST`, points `DOCKER_CONFIG` and `REGISTRY_AUTH_FILE` at empty files in the work folder (`empty-docker/config.json` and `empty-auth.json`, so no login of the operator's reaches a pull), and puts the devcontainer CLI that `ygg init` installed first on `PATH`.
 
-`ygg models` runs the local model server, with the model list at `--models <file>` (the operator's list in the config folder by default) and the weights and state under `--folder <dir>` (the work folder by default). ygg models setup is the first step: it picks the model, checks the GPU, and when the GPU needs a step that takes root it prints the sudo command and waits for a yes (`--yes` answers it); it then fetches the weights into `--weights` and keeps the server's state in `--state`. `start` and `stop` start and stop the server, `status` says whether it runs and what it has loaded, `load <name>` loads a model, ygg models template <name> prints the server's config for a model of the list, and `clean` removes the state and, with `--weights`, the weights too (`--state` names the state alone). The advanced subcommands (`preset`, `server`, `sources`, `image`, `build`) make the pieces the other ones use.
+`ygg models` runs the local model server, with the model list at `--models <file>` (the operator's list in the config folder by default) and the weights and state under `--folder <dir>` (the work folder by default). ygg models setup is the first step: it picks the model, checks the GPU, and when the GPU needs a step that takes root it prints the sudo command and waits for a yes (`--yes` answers it); it then fetches the weights into `--weights` and keeps the server's state in `--state`. `start` and `stop` start and stop the server, `status` says whether it runs and what it has loaded, `load <name>` loads a model, `ygg models template <name>` prints the server's config for a model of the list, and `clean` removes the state and, with `--weights`, the weights too (`--state` names the state alone). The advanced subcommands (`preset`, `server`, `sources`, `image`, `build`) make the pieces the other ones use.
 
 `ygg run report --redact [<run-id>]` writes evidence of a run that is safe to paste, to standard output or to `--output <file>`: the status, with `--config` the doctor, and the ledger events that tell what happened. It replaces the value of an environment variable whose name has TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL in it, and the shape of a known token, with `[REDACTED]`. Without a run id it takes the newest run.
 
