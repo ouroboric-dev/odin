@@ -58,7 +58,7 @@ const usage = `usage:
   ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]   (cleans old runs; prints the plan, and changes nothing without --yes: exit 3)
   ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]   (started by the Harbor adapter)
   ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
-  ygg doctor  [--host] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
+  ygg doctor  [--host] [--gpu] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
   ygg models  preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]
   ygg sandbox build (--realm <name|dir>)... | --all [--config <factory.yaml>]
 exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused: the provider's quota is used up,
@@ -101,7 +101,7 @@ type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design string
 	overrule                                                                                        string          // reject: --overrule
 	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, json                                                                                 bool            // sandbox build: --all; deps bump: --host; metrics: --json
+	all, host, gpu, json                                                                            bool            // sandbox build: --all; deps bump: --host; metrics: --json
 	replace, dryRun                                                                                 bool            // starter: --replace, --dry-run
 	score                                                                                           int             // score: --score
 	well, wrong                                                                                     string          // score: --well, --wrong

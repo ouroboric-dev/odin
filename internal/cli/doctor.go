@@ -34,6 +34,7 @@ func (c *command) doctor(args []string) int {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.root, "root", "", "a tree's root to check, without a project")
 		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, subuid, cgroups")
+		fs.BoolVar(&f.gpu, "gpu", false, "check the GPU: toolkit, CDI spec, CUDA container")
 	})
 	if !ok {
 		return ExitRefused
@@ -49,14 +50,28 @@ func (c *command) doctor(args []string) int {
 			bad = true
 		}
 	}
-	rootOnly := f.set["root"] && !f.set["project"] && !f.host // an instance root alone: its tree, no runs
+	rootOnly := f.set["root"] && !f.set["project"] && !f.host && !f.gpu // an instance root alone: its tree, no runs
 	if rootOnly {
 		c.checkProject(f, f.project, report, true)
 		return exit(bad)
 	}
-	all := !f.host && !f.set["project"] // no section flag: every section
+	all := !f.host && !f.gpu && !f.set["project"] // no section flag: every section
 	if all || f.host {
 		c.checkHost(f.config, f.set["config"], report)
+	}
+	if all || f.gpu {
+		cfg := ""
+		if f.set["config"] {
+			cfg = f.config
+		}
+		if why := c.checkGPU(cfg, report); why != "" {
+			if all {
+				report("SKIP", "gpu", "skipped: "+why)
+			} else {
+				report("ERROR", "gpu", "cannot run: "+why)
+				cannot = true
+			}
+		}
 	}
 	if all || f.set["project"] {
 		dir, _ := filepath.Abs(f.project)

@@ -24,7 +24,10 @@ type hostPaths struct {
 	subuid, subgid string   // /etc/subuid, /etc/subgid
 	cgroupRoot     string   // /sys/fs/cgroup
 	cdi            []string // /var/run/cdi, /etc/cdi
+	nvidiaCtk      string   // nvidia-ctk
 }
+
+func (p hostPaths) nvidiaCtkName() string { return orDefault(p.nvidiaCtk, "nvidia-ctk") }
 
 func (p hostPaths) subuidFile() string { return orDefault(p.subuid, "/etc/subuid") }
 func (p hostPaths) subgidFile() string { return orDefault(p.subgid, "/etc/subgid") }
