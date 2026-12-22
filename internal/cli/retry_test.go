@@ -145,7 +145,7 @@ func TestRetryRefusesATaskBlockedOnlyBecauseOfAnotherAndNamesThatTask(t *testing
 	dir, id, runDir, _, _ := givenUpGallery(t)
 	before := runFiles(t, runDir)
 	code, out, errOut := ygg(t, "retry", id, "gallery-T004", "--project", dir)
-	if code != ExitRefused || !strings.Contains(errOut, "task gallery-T004 is blocked only because it depends on gallery-T002") || !strings.Contains(errOut, "ygg retry "+id+" gallery-T002") {
+	if code != ExitRefused || !strings.Contains(errOut, "task gallery-T004 is blocked only because it depends on gallery-T002") || !strings.Contains(errOut, "ygg run retry "+id+" gallery-T002") {
 		t.Errorf("retry of a dependent: exit %d:\n%s%s\nwant a refusal that names gallery-T002", code, out, errOut)
 	}
 	if runFiles(t, runDir) != before {

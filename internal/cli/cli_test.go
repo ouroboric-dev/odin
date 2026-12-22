@@ -547,7 +547,7 @@ func TestAWarningNamesItsOwnNextStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, errOut := ygg(t, "approve", id, "design-gate", "--project", dir)
-	if !strings.Contains(errOut, "ygg: warning: record.json could not be written") || !strings.Contains(errOut, "ygg record "+id) {
+	if !strings.Contains(errOut, "ygg: warning: record.json could not be written") || !strings.Contains(errOut, "ygg run record "+id) {
 		t.Errorf("stderr %q does not warn of the record with its next step", errOut)
 	}
 	if strings.Contains(errOut, "ygg doctor") {

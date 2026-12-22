@@ -268,7 +268,7 @@ func TestRunsRmRefusals(t *testing.T) {
 		if code != ExitRefused {
 			t.Fatalf("exit %d, want 2:\n%s%s", code, out, errOut)
 		}
-		wants(t, "the output", out+errOut, "refused", "ygg status "+rmA, "--skip-refused")
+		wants(t, "the output", out+errOut, "refused", "ygg view status "+rmA, "--skip-refused")
 		rmSame(t, "a refused clean", before, rmTree(t, project, w.cfg))
 	})
 

@@ -188,7 +188,7 @@ func TestCleanPlan(t *testing.T) {
 	}
 	// A running run is refused at every level, with the command that shows it.
 	for _, level := range []string{"forget", "run", "clone"} {
-		if p := getPlan(t, x, "example-studio", x.live, level); p.Decision != "refused" || !strings.Contains(p.Reason, "ygg status") {
+		if p := getPlan(t, x, "example-studio", x.live, level); p.Decision != "refused" || !strings.Contains(p.Reason, "ygg view status") {
 			t.Errorf("a running run at %s: %+v", level, p)
 		}
 	}
