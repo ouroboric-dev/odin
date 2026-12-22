@@ -2,8 +2,6 @@ package views
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -186,50 +184,43 @@ func TestLintFindsWhatMarkdownlintFinds(t *testing.T) {
 	}
 }
 
-// trackerViews are the four views of each tracker record folder in testdata/tracker, by name.
+// trackerStrings are field values of the tracker records that once failed markdownlint, copied from them.
+var trackerStrings = []string{
+	"func (w TrackerWireItem) Check() error returns an error that names the field for the first fault it finds, nil otherwise:\n- ref, key, title or state is the empty string (body may be empty);\n- title holds a NUL byte (U+0000), a line feed or a carriage r",
+	"New file `trackertest/types.go` with the exported types:\n- `const TokenEnv = \"YGG_TRACKER_TOKEN\"`.\n- `var ErrUnsupported = errors.New(\"unsupported\")`.",
+	"token_env is a string matching ^[A-Za-z_][A-Za-z0-9_]*$. Any other field in an entry is refused.",
+	"    url: https://api.github.com",
+	"add to Umbrella the field `Tracker *UmbrellaTracker `yaml:\"tracker,omitempty\"``, after Children",
+	"a protocol error reads `does not match the protocol: ` and the case is followed by ` (Fault: unsupported)` or ` (stale)`, joined by `; `",
+	"a factory.yaml that loads today, with the list\ntrackers:\n  - project: github.com/acme/shop\n    kind: command",
+	"tracker-protocol.schema.json defines it in its $defs. The field Tracker *UmbrellaTracker has the YAML tag `tracker,omitempty`.",
+}
+
+// trackerViews are the four views of a proposal, a delta and a plan that hold the trackerStrings, by name.
 func trackerViews(t *testing.T) map[string]viewCase {
 	t.Helper()
 	front := Front{Title: "A tracker view", Date: day}
-	dirs, err := filepath.Glob(filepath.Join("testdata", "tracker", "*"))
-	if err != nil {
-		t.Fatal(err)
+	proposal := schema.Proposal{Title: "Tracker", Slug: "tracker", Why: trackerStrings[0], Changes: trackerStrings, Unchanged: trackerStrings, Success: trackerStrings, Risks: trackerStrings}
+	delta := schema.Delta{Title: "Tracker"}
+	task := schema.PlanTask{ID: "tracker-T001", Title: "Task", Criteria: trackerStrings, NamedTest: "a_test.go:TestA", Layer: "repos/a", Size: "M", Text: strings.Join(trackerStrings, "\n\n")}
+	plan := schema.Plan{Title: "Tracker", Slug: "tracker", Goal: trackerStrings[1], Risks: trackerStrings, Notes: trackerStrings, Tasks: []schema.PlanTask{task}}
+	for i, s := range trackerStrings {
+		delta.Requirements = append(delta.Requirements, schema.Requirement{ID: fmt.Sprintf("R%d", i+1), Kind: "added", Where: "spec", Text: s})
 	}
-	out := map[string]viewCase{}
-	for _, dir := range dirs {
-		read := func(name string) []byte {
-			b, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			return b
-		}
-		change := filepath.Base(dir)
-		proposal, err := schema.Decode[schema.Proposal](schema.ContractProposal, read("proposal.json"))
-		if err != nil {
-			t.Fatalf("%s/proposal.json: %v", change, err)
-		}
-		delta, err := schema.Decode[schema.Delta](schema.ContractDelta, read("delta.json"))
-		if err != nil {
-			t.Fatalf("%s/delta.json: %v", change, err)
-		}
-		plan, err := schema.Decode[schema.Plan](schema.ContractPlan, read("plan.json"))
-		if err != nil {
-			t.Fatalf("%s/plan.json: %v", change, err)
-		}
-		out[change+"/proposal.md"] = viewCase{proposal, func() ([]byte, error) { return Render(schema.ContractProposal, proposal, front) }}
-		out[change+"/delta.md"] = viewCase{delta, func() ([]byte, error) { return Render(schema.ContractDelta, delta, front) }}
-		out[change+"/plan.md"] = viewCase{plan, func() ([]byte, error) { return Render(schema.ContractPlan, plan, front) }}
-		out[change+"/tasks.md"] = viewCase{plan, func() ([]byte, error) { return Tasks(plan, front) }}
+	return map[string]viewCase{
+		"tracker/proposal.md": {proposal, func() ([]byte, error) { return Render(schema.ContractProposal, proposal, front) }},
+		"tracker/delta.md":    {delta, func() ([]byte, error) { return Render(schema.ContractDelta, delta, front) }},
+		"tracker/plan.md":     {plan, func() ([]byte, error) { return Render(schema.ContractPlan, plan, front) }},
+		"tracker/tasks.md":    {plan, func() ([]byte, error) { return Tasks(plan, front) }},
 	}
-	return out
 }
 
 // allViews are the tracker views and the views of the golden fixtures.
 func allViews(t *testing.T) map[string]viewCase {
 	t.Helper()
 	all := trackerViews(t)
-	if len(all) == 0 {
-		t.Log("testdata/tracker holds no record folder: only the fixtures' views are checked")
+	if len(all) < 4 {
+		t.Fatal("no tracker views to check")
 	}
 	for name, vc := range goldenViews(t) {
 		all["golden/"+name] = vc
