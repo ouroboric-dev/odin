@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -172,6 +173,29 @@ func hasModels(configPath string) bool {
 		models = true
 	}
 	return models
+}
+
+// gpuPresent is whether a plain ygg doctor without a model list runs the gpu section: the config at configPath
+// names a sandbox engine, a GPU device exists and the NVIDIA container toolkit is 1.20.1 or later.
+func (c *command) gpuPresent(configPath string) bool {
+	_, engine, why := gpuConfig(configPath)
+	if why != "" || engine == "" {
+		return false
+	}
+	found := false
+	for _, dev := range c.host.gpuDeviceFiles() {
+		if fi, err := os.Stat(dev); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, hostAnswerWait)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, c.host.nvidiaCtkName(), "--version").Output() //nolint:gosec // the toolkit's name
+	return err == nil && toolkitOK(string(out))
 }
 
 // checkGPU is the gpu section of ygg doctor. It returns why the section cannot run (the config cannot be read or

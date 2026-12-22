@@ -70,7 +70,7 @@ func (c *command) doctor(args []string) int {
 			cfg = f.config
 		}
 		why, code := "", 0
-		if all && !hasModels(cfg) {
+		if all && !hasModels(cfg) && !c.gpuPresent(cfg) {
 			why = "no models are configured"
 		} else {
 			why, code = c.checkGPU(cfg, report)
