@@ -56,6 +56,7 @@ const usage = `usage:
   ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]   (the run dashboard's workspaces; add writes <dir>/factory.yaml when it has none)
   ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]   (the run dashboard of every workspace, on 127.0.0.1, port 8787 by default)
   ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]   (cleans old runs; prints the plan, and changes nothing without --yes: exit 3)
+  ygg run clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]   (stops and removes what ended runs left; prints the plan, and changes nothing without --apply: exit 3)
   ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]   (started by the Harbor adapter)
   ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg doctor  [--host] [--gpu] [--models] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
@@ -162,6 +163,9 @@ func (c *command) refuse(err error) int {
 }
 
 func (c *command) run(args []string) int {
+	if len(args) > 0 && args[0] == "clean" {
+		return c.runClean(args[1:])
+	}
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")
