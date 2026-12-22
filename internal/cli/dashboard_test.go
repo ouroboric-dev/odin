@@ -20,7 +20,7 @@ import (
 // ygg dashboard (run-dashboard-workspaces spec §3.5, acceptance 4): one page for the machine, at an address that
 // stays the same until the key is rotated.
 
-// dashboardKey is the key in the file of the config folder cfg (XDG_CONFIG_HOME).
+// dashboardKey is the key in the file of the config folder cfg (YGG_HOME).
 func dashboardKey(t *testing.T, cfg string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(cfg, "ygg", "dashboard.key"))
@@ -30,10 +30,10 @@ func dashboardKey(t *testing.T, cfg string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestDashboardUrl(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	code, out, e := ygg(t, "dashboard", "url")
 	if code != ExitDone {
 		t.Fatalf("dashboard url: exit %d, %s", code, e)
@@ -50,10 +50,10 @@ func TestDashboardUrl(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestDashboardRotateKey(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	_, before, _ := ygg(t, "dashboard", "url")
 	code, out, e := ygg(t, "dashboard", "rotate-key")
 	if code != ExitDone {
@@ -74,9 +74,9 @@ func TestDashboardRotateKey(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestDashboardRefusals(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("YGG_HOME", filepath.Join(t.TempDir(), "ygg"))
 	for _, args := range [][]string{
 		{"dashboard", "bogus"},
 		{"dashboard", "url", "extra"},
@@ -89,18 +89,18 @@ func TestDashboardRefusals(t *testing.T) {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
 	}
-	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("YGG_HOME", "")
 	t.Setenv("HOME", "relative")
 	if code, _, e := ygg(t, "dashboard", "url"); code != ExitRefused || !strings.Contains(e, "HOME") {
 		t.Errorf("a HOME that is not absolute: exit %d, %q; want 2 naming HOME", code, e)
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. --port 0 takes a free port, prints the address with the file's key once it serves,
+// serial: sets YGG_HOME. --port 0 takes a free port, prints the address with the file's key once it serves,
 // and serves the landing page, the workspace list and a workspace's runs, until it is stopped (exit 0).
 func TestDashboardServes(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	for _, name := range []string{"es", "other"} {
 		if code, _, e := ygg(t, "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
 			t.Fatalf("workspace add %s: %d %s", name, code, e)
@@ -155,9 +155,9 @@ func TestDashboardServes(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. A port that something else holds is exit 1, with the reason.
+// serial: sets YGG_HOME. A port that something else holds is exit 1, with the reason.
 func TestDashboardPortInUse(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("YGG_HOME", filepath.Join(t.TempDir(), "ygg"))
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

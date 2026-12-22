@@ -39,10 +39,10 @@ func indexEvents(ls []runindex.Line) string {
 	return strings.Join(e, ",")
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunWritesIndex(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	for _, name := range []string{"es", "other"} {
 		if code, _, e := ygg(t, "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
 			t.Fatalf("workspace add %s: %d %s", name, code, e)
@@ -190,10 +190,10 @@ func TestRunWritesIndex(t *testing.T) {
 	})
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestAnUnwritableIndexWarnsAndKeepsTheExitCode(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	if err := os.MkdirAll(filepath.Join(cfg, "ygg", "index.jsonl"), 0o755); err != nil { // a folder where the file goes
 		t.Fatal(err)
 	}
@@ -207,10 +207,10 @@ func TestAnUnwritableIndexWarnsAndKeepsTheExitCode(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestWorkspaceReindexAndRemove(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	ws := filepath.Join(t.TempDir(), "es")
 	if code, _, e := ygg(t, "workspace", "add", "es", ws); code != 0 {
 		t.Fatalf("add: %d %s", code, e)
@@ -252,11 +252,11 @@ func TestWorkspaceReindexAndRemove(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. The entry is gone once the list is written, so an index that cannot be rewritten is a
+// serial: sets YGG_HOME. The entry is gone once the list is written, so an index that cannot be rewritten is a
 // warning with the way on, and the exit code is 0.
 func TestWorkspaceRemoveWarnsWhenTheIndexCannotBeRewritten(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	if code, _, e := ygg(t, "workspace", "add", "es", filepath.Join(t.TempDir(), "es")); code != 0 {
 		t.Fatalf("add: %d %s", code, e)
 	}
@@ -282,11 +282,11 @@ func endOf(t *testing.T, project, id, ws string) string {
 	return errOut.String()
 }
 
-// serial: sets XDG_CONFIG_HOME. Two projects hold a run of one id (the loop experiments resume one frozen run in a copy
+// serial: sets YGG_HOME. Two projects hold a run of one id (the loop experiments resume one frozen run in a copy
 // of the project per cell): the end line of each takes the last line of its own folder, never the other's.
 func TestIndexEndTakesTheLineOfItsOwnFolder(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	const id = "20261220-090000-a1b2c3"
 	a, b := filepath.Join(t.TempDir(), "project"), filepath.Join(t.TempDir(), "project")
 	idx := runindex.Open(filepath.Join(cfg, "ygg"))
@@ -312,11 +312,11 @@ func TestIndexEndTakesTheLineOfItsOwnFolder(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. A run the index does not hold takes the config's workspace: only when it is a name a
+// serial: sets YGG_HOME. A run the index does not hold takes the config's workspace: only when it is a name a
 // workspace may have; the reserved word unassigned, or a name of another shape, gives none.
 func TestIndexEndChecksTheConfigsWorkspace(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	for n, c := range []struct{ ws, want string }{{"es", "es"}, {"unassigned", ""}, {"Not A Name", ""}, {"api", ""}} {
 		id := "20261220-09000" + string(rune('0'+n)) + "-a1b2c3"
 		if warned := endOf(t, t.TempDir(), id, c.ws); warned != "" {
@@ -329,11 +329,11 @@ func TestIndexEndChecksTheConfigsWorkspace(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunDisposableClone(t *testing.T) {
 	for _, flag := range []bool{true, false} {
 		cfg := t.TempDir()
-		t.Setenv("XDG_CONFIG_HOME", cfg)
+		t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 		dir, config := project(t, "script.yaml", "mode: unattended\ngates: { design: auto }\n")
 		args := []string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended"}
 		if flag {
@@ -358,11 +358,11 @@ func TestRunDisposableClone(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. An end line takes the reference, title and name of the run's record, and keeps what the
+// serial: sets YGG_HOME. An end line takes the reference, title and name of the run's record, and keeps what the
 // last line held when the record cannot be read.
 func TestIndexEndCarriesRunNames(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	const id = "20261220-090000-a1b2c3"
 	idx := runindex.Open(filepath.Join(cfg, "ygg"))
 

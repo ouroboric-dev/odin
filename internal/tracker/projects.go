@@ -12,21 +12,19 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/metrics"
+	"github.com/ouroboric-dev/odin/internal/workspace"
 	"go.yaml.in/yaml/v3"
 )
 
-// DefaultProjectsFile is where the operator's list of projects is: local configuration on the operator's
-// machine, never in a tree (change project-is-its-own-tree). A relative XDG_CONFIG_HOME is ignored, as the XDG
-// spec says; a HOME that is not an absolute path is refused, since there is no folder to look in.
+// DefaultProjectsFile is where the operator's list of projects is: projects.yaml in the operator's config folder
+// ($YGG_HOME, else ~/.ygg), local configuration on the operator's machine, never in a tree (change
+// project-is-its-own-tree). It is refused when the folder can't be found.
 func DefaultProjectsFile() (string, error) {
-	if dir := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(dir) {
-		return filepath.Join(dir, "ouroboric", "projects.yaml"), nil
+	dir, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return "", fmt.Errorf("there is no default list of projects: %w (or pass --projects <file>)", err)
 	}
-	home := os.Getenv("HOME")
-	if !filepath.IsAbs(home) {
-		return "", fmt.Errorf("there is no default list of projects: $HOME is not an absolute path; set XDG_CONFIG_HOME to an absolute folder or pass --projects <file>")
-	}
-	return filepath.Join(home, ".config", "ouroboric", "projects.yaml"), nil
+	return filepath.Join(dir, "projects.yaml"), nil
 }
 
 // LoadProjects reads the list: a YAML file with a projects key holding absolute paths. Every path must be a

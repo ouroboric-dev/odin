@@ -23,7 +23,7 @@ const (
 	rmBase   = "2222222222222222222222222222222222222222"
 )
 
-// rmWorld is the operator's config folder of a test of ygg runs rm, a temp folder named by XDG_CONFIG_HOME, and its
+// rmWorld is the operator's config folder of a test of ygg runs rm, a temp folder named by YGG_HOME, and its
 // run index. Tests that make one are serial.
 type rmWorld struct {
 	cfg string
@@ -33,7 +33,7 @@ type rmWorld struct {
 func newRmWorld(t *testing.T) *rmWorld {
 	t.Helper()
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	return &rmWorld{cfg: cfg, ix: runindex.Open(filepath.Join(cfg, "ygg"))}
 }
 
@@ -200,7 +200,7 @@ func sandboxConfig(t *testing.T, engine string) string {
 	return p
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmDryRunAndYes(t *testing.T) {
 	w := newRmWorld(t)
 	project := rmProject(t, "slotbook")
@@ -250,7 +250,7 @@ func TestRunsRmDryRunAndYes(t *testing.T) {
 	})
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmRefusals(t *testing.T) {
 	w := newRmWorld(t)
 	project := rmProject(t, "slotbook")
@@ -317,7 +317,7 @@ func TestRunsRmRefusals(t *testing.T) {
 	})
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmUsage(t *testing.T) {
 	w := newRmWorld(t)
 	project := rmProject(t, "slotbook")
@@ -357,7 +357,7 @@ func planned(out string) []string {
 	return ids
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmSelects(t *testing.T) {
 	w := newRmWorld(t)
 	now := time.Now()
@@ -418,7 +418,7 @@ func TestRunsRmSelects(t *testing.T) {
 	})
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmAmbiguousID(t *testing.T) {
 	w := newRmWorld(t)
 	p1, p2 := rmProject(t, "cell-a"), rmProject(t, "cell-b")
@@ -453,7 +453,7 @@ func TestRunsRmAmbiguousID(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmUnpushedAndClone(t *testing.T) {
 	w := newRmWorld(t)
 	project := rmClone(t, "")
@@ -504,7 +504,7 @@ func TestRunsRmUnpushedAndClone(t *testing.T) {
 	wants(t, "the output", out, "removed the clone "+project)
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmForgetsARunWhoseFolderIsGone(t *testing.T) {
 	w := newRmWorld(t)
 	project := rmProject(t, "slotbook")
@@ -525,7 +525,7 @@ func TestRunsRmForgetsARunWhoseFolderIsGone(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME and PATH.
+// serial: sets YGG_HOME and PATH.
 func TestRunsRmStopsTheContainersFirst(t *testing.T) {
 	log := stubEngine(t)
 	w := newRmWorld(t)
@@ -561,7 +561,7 @@ func TestRunsRmStopsTheContainersFirst(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 // At levels run and clone the containers are stopped on the engine of --config, so the config the run recorded must
 // name the same engine: a copy of it elsewhere will do, another engine or a config that is not known refuses the run,
 // and --no-containers lifts that.
@@ -609,7 +609,7 @@ func TestRunsRmTiesTheConfigToTheRunsEngine(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME and changes the process's folder.
+// serial: sets YGG_HOME and changes the process's folder.
 func TestRunsRmNeedsASandboxConfigOrNoContainers(t *testing.T) {
 	w := newRmWorld(t)
 	t.Chdir(t.TempDir()) // no factory.yaml here
@@ -645,7 +645,7 @@ func TestRunsRmNeedsASandboxConfigOrNoContainers(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME and the command's clock.
+// serial: sets YGG_HOME and the command's clock.
 func TestRunsRmOlderThanIsStrictlyOlder(t *testing.T) {
 	w := newRmWorld(t)
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
@@ -661,7 +661,7 @@ func TestRunsRmOlderThanIsStrictlyOlder(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmEscapesWhatItPrints(t *testing.T) {
 	w := newRmWorld(t)
 	forged := "es\nrun " + rmB + " (/x), level run: ok, 0 B\x1b[2J"
@@ -686,7 +686,7 @@ func TestRunsRmEscapesWhatItPrints(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmPlanShowsTheShownName(t *testing.T) {
 	w := newRmWorld(t)
 	project := rmProject(t, "slotbook")
