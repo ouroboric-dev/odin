@@ -170,7 +170,7 @@ func TestHeldOrUnknownSameInodeOtherDevice(t *testing.T) {
 	}
 	root := t.TempDir()
 	fd := filepath.Join(root, "4242", "fd")
-	if err := os.MkdirAll(fd, 0o755); err != nil {
+	if err := os.MkdirAll(fd, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(t.TempDir(), "other")
