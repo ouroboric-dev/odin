@@ -53,10 +53,18 @@ type modelsCtx struct {
 func (c *command) modelsLife(sub string, args []string) int {
 	var listFlag, folderFlag string
 	var withState, withWeights bool
+	var so setupOpts
 	_, pos, ok := c.parse("models "+sub, args, -1, func(fs *flag.FlagSet, f *flags) {
 		if sub == "clean" {
 			fs.BoolVar(&withState, "state", false, "also remove preset.ini and allowed from the state folder")
 			fs.BoolVar(&withWeights, "weights", false, "also delete the files the list downloads, and the Hugging Face download state")
+		}
+		if sub == "setup" {
+			fs.StringVar(&so.weights, "weights", "", "setup: the weights folder of a new list (default <folder>/models/weights)")
+			fs.StringVar(&so.state, "state", "", "setup: the state folder of a new list (default <folder>/models/state)")
+			fs.StringVar(&so.price, "price", "", "setup: the price per million tokens of a new list, <in:out[:cache_read]>")
+			fs.StringVar(&so.model, "model", "", "setup: the model to load (default the first in sorted order)")
+			fs.BoolVar(&so.yes, "yes", false, "setup: do not ask before a repair")
 		}
 		fs.StringVar(&listFlag, "models", "", "the model list (default $YGG_HOME/models.yaml, else ~/.ygg/models.yaml)")
 		fs.StringVar(&folderFlag, "folder", "", "the work folder (default YGG_FOLDER, else the folder config.yaml names)")
@@ -80,10 +88,13 @@ func (c *command) modelsLife(sub string, args []string) int {
 		return ExitRefused
 	}
 	switch sub {
-	case "start", "stop", "status", "load", "template", "clean":
+	case "start", "stop", "status", "load", "template", "clean", "setup":
 	default:
 		fmt.Fprintf(c.err, "ygg models %s: not available here\n", sub)
 		return ExitRefused
+	}
+	if sub == "setup" {
+		return c.modelsSetupRun(listFlag, folderFlag, so)
 	}
 	m, err := c.modelsSetup(listFlag, folderFlag)
 	if err != nil {
@@ -106,6 +117,19 @@ func (c *command) modelsLife(sub string, args []string) int {
 
 // modelsSetup reads the list and the folder's config, and checks the names, before any engine call.
 func (c *command) modelsSetup(listFlag, folderFlag string) (*modelsCtx, error) {
+	m, err := c.modelsPaths(listFlag, folderFlag)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(m.listPath) //nolint:gosec // the list the operator names
+	if err != nil {
+		return nil, err
+	}
+	return m, m.parse(data)
+}
+
+// modelsPaths finds the list's path and the work folder.
+func (c *command) modelsPaths(listFlag, folderFlag string) (*modelsCtx, error) {
 	m := &modelsCtx{listPath: listFlag, folder: folderFlag}
 	if m.listPath == "" {
 		dir, err := workspace.ConfigDir(os.Getenv, os.UserHomeDir)
@@ -127,32 +151,34 @@ func (c *command) modelsSetup(listFlag, folderFlag string) (*modelsCtx, error) {
 	if !filepath.IsAbs(m.folder) {
 		return nil, fmt.Errorf("the folder %q is not an absolute path", m.folder)
 	}
-	data, err := os.ReadFile(m.listPath) //nolint:gosec // the list the operator names
-	if err != nil {
-		return nil, err
-	}
+	return m, nil
+}
+
+// parse reads the list's text and the folder's config into m.
+func (m *modelsCtx) parse(data []byte) error {
+	var err error
 	if m.list, err = schema.ParseModels(m.listPath, data); err != nil {
-		return nil, err
+		return err
 	}
 	s := m.list.Server
 	if !containerName.MatchString(s.Name) {
-		return nil, fmt.Errorf("%s: server name %q is not a container name (letters, digits, . _ -)", m.listPath, s.Name)
+		return fmt.Errorf("%s: server name %q is not a container name (letters, digits, . _ -)", m.listPath, s.Name)
 	}
 	if !containerName.MatchString(s.Network) || slices.Contains(reservedNets, s.Network) {
-		return nil, fmt.Errorf("%s: server network %q is not a name for an internal network (letters, digits, . _ -; not %s)", m.listPath, s.Network, strings.Join(reservedNets, ", "))
+		return fmt.Errorf("%s: server network %q is not a name for an internal network (letters, digits, . _ -; not %s)", m.listPath, s.Network, strings.Join(reservedNets, ", "))
 	}
 	m.config = filepath.Join(m.folder, "factory.yaml")
 	cfgData, err := os.ReadFile(m.config) //nolint:gosec // the work folder's config
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var hc hostConfig
 	if err := yaml.Unmarshal(cfgData, &hc); err != nil || hc.Sandbox.Engine == "" {
-		return nil, fmt.Errorf("%s names no sandbox.engine", m.config)
+		return fmt.Errorf("%s names no sandbox.engine", m.config)
 	}
 	m.engine = hc.Sandbox.Engine
 	m.name, m.url = s.Name, m.list.HostURL()
-	return m, nil
+	return nil
 }
 
 func (m *modelsCtx) podman(c *command, args ...string) *exec.Cmd {

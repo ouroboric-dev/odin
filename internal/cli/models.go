@@ -43,6 +43,9 @@ func (c *command) models(args []string) int {
 			fs.String("folder", "", "the work folder")
 			fs.Bool("state", false, "clean: also remove the state files")
 			fs.Bool("weights", false, "clean: also delete the downloaded files")
+			fs.String("price", "", "setup: the price of a new list")
+			fs.String("model", "", "setup: the model to load")
+			fs.Bool("yes", false, "setup: do not ask before a repair")
 		})
 		if !ok {
 			return ExitRefused
