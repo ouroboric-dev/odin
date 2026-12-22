@@ -41,6 +41,9 @@ func (g *gpuSetupFixture) write(t *testing.T, path, text string) {
 func (g *gpuSetupFixture) afterSetup(t *testing.T) {
 	t.Helper()
 	g.cmd.host.cdi = strings.Split(os.Getenv("YGG_CDI_DIRS"), ":")
+	if err := os.WriteFile(g.config, []byte("sandbox:\n  engine: unix://"+g.sock+"\nmodels:\n  presets: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if code, out := g.gpu(); code != 0 {
 		t.Errorf("doctor --gpu exit %d:\n%s", code, out)
 	}

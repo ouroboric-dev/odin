@@ -28,9 +28,7 @@ import (
 // doctor checks the host and a project, and prints one line per finding. The sections are host and project; flags
 // choose them (--host, --project), and with none given it runs both, the project being the one the current folder is
 // in. A section that cannot run is a SKIP line when its flag was not given, and an ERROR line and exit 2 when it was.
-// It exits 1 when anything is an ERROR. The gpu section needs a sandbox engine and no model list; with --gpu as the
-// only section flag, doctor exits as ygg gpu check does: 0 ready, 1 the CUDA container failed, 2 the engine does not
-// answer or the section cannot run, 3 not ready. Phase 3 adds leftover containers and processes.
+// It exits 1 when anything is an ERROR. Phase 3 adds leftover containers and processes.
 func (c *command) doctor(args []string) int {
 	f, _, ok := c.parse("doctor", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
@@ -62,21 +60,12 @@ func (c *command) doctor(args []string) int {
 	if all || f.host {
 		c.checkHost(f.config, f.set["config"], report)
 	}
-	gpuOnly := f.gpu && !f.host && !f.models && !f.set["project"] // --config and --root are not section flags
-	gpuCode := 0
 	if all || f.gpu {
 		cfg := ""
 		if f.set["config"] {
 			cfg = f.config
 		}
-		why, code := "", 0
-		if all && !hasModels(cfg) && !c.gpuPresent(cfg) {
-			why = "no models are configured"
-		} else {
-			why, code = c.checkGPU(cfg, report)
-		}
-		gpuCode = code
-		if why != "" {
+		if why := c.checkGPU(cfg, report); why != "" {
 			if all {
 				report("SKIP", "gpu", "skipped: "+why)
 			} else {
@@ -114,9 +103,6 @@ func (c *command) doctor(args []string) int {
 	}
 	if cannot {
 		return ExitRefused
-	}
-	if gpuOnly {
-		return gpuCode
 	}
 	return exit(bad)
 }

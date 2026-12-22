@@ -26,7 +26,6 @@ type hostPaths struct {
 	cdi            []string // /var/run/cdi, /etc/cdi
 	nvidiaCtk      string   // nvidia-ctk
 	sudo           string   // sudo
-	gpuDevices     []string // /dev/nvidia0, /dev/dxg
 }
 
 func (p hostPaths) sudoName() string { return orDefault(p.sudo, "sudo") }
@@ -41,13 +40,6 @@ func (p hostPaths) cdiFolders() []string {
 		return []string{"/var/run/cdi", "/etc/cdi"}
 	}
 	return p.cdi
-}
-
-func (p hostPaths) gpuDeviceFiles() []string {
-	if p.gpuDevices == nil {
-		return []string{"/dev/nvidia0", "/dev/dxg"}
-	}
-	return p.gpuDevices
 }
 
 func orDefault(v, def string) string {
