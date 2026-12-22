@@ -33,6 +33,7 @@ ygg starter [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
 ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
 ygg report  <run-id> [--commit] [--project <dir>]
 ygg init    [--folder <dir>] [--engine <socket>] [--yes]
+ygg project sync [--project <dir>] [--depth <n>] [--dry-run]
 ygg board   [--project <dir>] | --all [--projects <file>]
 ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
 ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
@@ -203,6 +204,8 @@ the engine. `--folder` and `--engine` together ask nothing; `--yes` takes the so
 The config folder is `$YGG_HOME`, else `~/.ygg`, and holds `config.yaml`, `workspaces.yaml`, `projects.yaml`, the dashboard
 key and index and the operator's model list and credentials file. The XDG variables are not read. A `YGG_HOME` that is not
 an absolute path is refused.
+
+`ygg project sync` fast-forwards the leaves of a project to `origin/main`. It acts on the tree `--project` names (default the project the current folder is in) and on nothing outside it. A leaf that is not checked out is initialised; a clean leaf on `main` behind `origin/main` is fast-forwarded; a detached leaf on a commit of `origin/main` gets a local `main` at `origin/main`. A leaf with uncommitted changes, on another branch, with local commits `origin/main` lacks, or detached off `origin/main` is printed as `SKIPPED <path>: <reason>` and left as it was, and the exit is 1. `--depth <n>` (1 or more) stops at that many levels of leaves; `--dry-run` fetches and prints `would ...` lines and moves no checkout. It never pushes, resets or switches a branch away from work. Exit codes: 0 none skipped, 1 one or more skipped, 2 bad usage or not a git repository.
 
 `ygg board` shows the project's tasks by column, as a terminal board: Ready, In progress, Verifying, Blocked, Needs you
 and Done, in the plan's order, each with its leaf and, for a blocked task or one that needs you, the reason. It reads
