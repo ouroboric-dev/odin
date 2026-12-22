@@ -118,6 +118,9 @@ func TestNewFormsDoWhatTheOldNamesDo(t *testing.T) {
 	for _, c := range pairs {
 		c1, o1, e1 := runYgg(c[0]...)
 		c2, o2, e2 := runYgg(c[1]...)
+		if _, rest, ok := strings.Cut(e2, "the old name goes in the next release\n"); ok { // the notice is TestOldNamesPrintTheNewName's
+			e2 = rest
+		}
 		if c1 != c2 || o1 != o2 || norm(e1, c[0]) != norm(e2, c[1]) {
 			t.Errorf("%v: exit %d out %q err %q; old %v: exit %d out %q err %q", c[0], c1, o1, e1, c[1], c2, o2, e2)
 		}

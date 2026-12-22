@@ -96,7 +96,66 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		fmt.Fprintf(stderr, "ygg: unknown command %q\n%s", args[0], usage)
 		return ExitRefused
 	}
+	c.aliasNotice(args)
 	return f(args[1:])
+}
+
+// oldName is one old command name that works for one release: it runs the function of its new name, and says so.
+type oldName struct {
+	old, new string
+	withSub  bool // the notice names the subcommand too, as in "ygg workspace add"
+	bare     bool // only the bare form is old: no subcommand, or a flag first
+}
+
+// oldNames is the table of old names to new names. The next release removes the old names by deleting it, and the
+// old entries of the table of commands in MainWithInput.
+var oldNames = []oldName{
+	{old: "starter", new: "project init"},
+	{old: "pin", new: "library pin"},
+	{old: "deps", new: "project deps", withSub: true},
+	{old: "runs rm", new: "run rm"},
+	{old: "resume", new: "run resume"},
+	{old: "approve", new: "run approve"},
+	{old: "reject", new: "run reject"},
+	{old: "retry", new: "run retry"},
+	{old: "review", new: "run review"},
+	{old: "grade", new: "run grade"},
+	{old: "score", new: "run score"},
+	{old: "record", new: "run record"},
+	{old: "report", new: "run report"},
+	{old: "status", new: "view status"},
+	{old: "metrics", new: "view metrics"},
+	{old: "board", new: "view board"},
+	{old: "workspace", new: "dashboard workspace", withSub: true},
+	{old: "dashboard", new: "dashboard serve", bare: true},
+}
+
+// aliasNotice prints the one line of standard error that names the new name, when args start with an old name.
+func (c *command) aliasNotice(args []string) {
+	sub := ""
+	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+		sub = args[1]
+	}
+	for _, n := range oldNames {
+		switch {
+		case n.bare:
+			if args[0] != n.old || sub != "" || (len(args) > 1 && isHelp(args[1])) {
+				continue
+			}
+		case strings.Contains(n.old, " "):
+			if args[0]+" "+sub != n.old {
+				continue
+			}
+		case args[0] != n.old:
+			continue
+		}
+		old, nw := n.old, n.new
+		if n.withSub && sub != "" {
+			old, nw = old+" "+sub, nw+" "+sub
+		}
+		fmt.Fprintf(c.err, "ygg: \"ygg %s\" is now \"ygg %s\"; the old name goes in the next release\n", old, nw)
+		return
+	}
 }
 
 type command struct {
