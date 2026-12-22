@@ -23,7 +23,7 @@ func (w *rmWorld) renamed(t *testing.T, dir string) (state, indexed string) {
 	return s.Name, l.Name
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRename(t *testing.T) {
 	w := newRmWorld(t)
 	p := rmProject(t, "cell")
@@ -94,7 +94,7 @@ func TestRunsRename(t *testing.T) {
 	rmSame(t, "an unknown id", before, rmTree(t, p, w.cfg))
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRenameAmbiguousID(t *testing.T) {
 	w := newRmWorld(t)
 	p1, p2 := rmProject(t, "cell-a"), rmProject(t, "cell-b")

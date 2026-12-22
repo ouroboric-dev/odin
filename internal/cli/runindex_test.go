@@ -358,11 +358,11 @@ func TestRunDisposableClone(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME. An end line takes the reference, title and name of the run's record, and keeps what the
+// serial: sets YGG_HOME. An end line takes the reference, title and name of the run's record, and keeps what the
 // last line held when the record cannot be read.
 func TestIndexEndCarriesRunNames(t *testing.T) {
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	const id = "20261220-090000-a1b2c3"
 	idx := runindex.Open(filepath.Join(cfg, "ygg"))
 

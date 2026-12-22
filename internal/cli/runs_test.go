@@ -686,7 +686,7 @@ func TestRunsRmEscapesWhatItPrints(t *testing.T) {
 	}
 }
 
-// serial: sets XDG_CONFIG_HOME.
+// serial: sets YGG_HOME.
 func TestRunsRmPlanShowsTheShownName(t *testing.T) {
 	w := newRmWorld(t)
 	project := rmProject(t, "slotbook")
