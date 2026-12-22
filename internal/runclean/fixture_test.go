@@ -165,7 +165,11 @@ func snapshot(t *testing.T, root string) map[string]string {
 		if err != nil {
 			return err
 		}
+		// A folder's size is the filesystem's: on btrfs it follows the names inside, so it says nothing about the folder.
 		v := fmt.Sprintf("%v %d", info.Mode(), info.Size())
+		if d.IsDir() {
+			v = fmt.Sprintf("%v", info.Mode())
+		}
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:
 			target, err := os.Readlink(p)
