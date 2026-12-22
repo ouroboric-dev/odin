@@ -1,7 +1,11 @@
 package views
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -332,7 +336,85 @@ func allViews(t *testing.T) map[string]viewCase {
 	return all
 }
 
+// markdownlintVersion is the version of markdownlint-cli2 the umbrella pins.
+const markdownlintVersion = "0.23.3"
+
+// markdownlintReady returns the path of markdownlint-cli2 when it is on PATH at the pinned version and config
+// exists; otherwise tool is "" and skip says which of the three is wrong.
+func markdownlintReady(lookPath func(string) (string, error), version func(path string) (string, error), config string) (tool, skip string) {
+	path, err := lookPath("markdownlint-cli2")
+	if err != nil {
+		return "", "markdownlint-cli2 is not on PATH"
+	}
+	v, err := version(path)
+	if err != nil || v != markdownlintVersion {
+		if err != nil {
+			return "", fmt.Sprintf("markdownlint-cli2 at %s gave no version (%v); want v%s", path, err, markdownlintVersion)
+		}
+		return "", fmt.Sprintf("markdownlint-cli2 is v%s; want v%s", v, markdownlintVersion)
+	}
+	if _, err := os.Stat(config); err != nil {
+		return "", fmt.Sprintf("no markdownlint config at %s", config)
+	}
+	return path, ""
+}
+
+// markdownlintRunVersion runs the tool with no arguments and reads the version from the first line of its output
+// ("markdownlint-cli2 v0.23.3 (markdownlint v...)"), whatever the exit status.
+func markdownlintRunVersion(path string) (string, error) {
+	out, _ := exec.Command(path).CombinedOutput() //nolint:gosec // the path comes from exec.LookPath
+	first, _, _ := strings.Cut(string(out), "\n")
+	_, rest, ok := strings.Cut(first, " v")
+	if !ok {
+		return "", errors.New("no version in the first line of its output")
+	}
+	v, _, _ := strings.Cut(rest, " ")
+	return v, nil
+}
+
+func TestMarkdownlintStepSaysWhyItSkips(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "cfg.yaml")
+	if err := os.WriteFile(config, []byte("default: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	found := func(string) (string, error) { return "/bin/mdl", nil }
+	missing := func(string) (string, error) { return "", errors.New("not found") }
+	ver := func(v string) func(string) (string, error) {
+		return func(string) (string, error) { return v, nil }
+	}
+	for _, c := range []struct {
+		name     string
+		look     func(string) (string, error)
+		version  func(string) (string, error)
+		config   string
+		tool     string
+		contains []string
+	}{
+		{"not on path", missing, ver("0.23.3"), config, "", []string{"markdownlint-cli2", "not on PATH"}},
+		{"other version", found, ver("0.22.0"), config, "", []string{"0.22.0", "v0.23.3"}},
+		{"no config", found, ver("0.23.3"), config + ".none", "", []string{config + ".none"}},
+		{"ready", found, ver("0.23.3"), config, "/bin/mdl", nil},
+	} {
+		tool, skip := markdownlintReady(c.look, c.version, c.config)
+		if tool != c.tool {
+			t.Errorf("%s: tool = %q, want %q", c.name, tool, c.tool)
+		}
+		if c.contains == nil && skip != "" {
+			t.Errorf("%s: skip = %q, want none", c.name, skip)
+		}
+		if c.contains != nil && skip == "" {
+			t.Errorf("%s: no skip message", c.name)
+		}
+		for _, w := range c.contains {
+			if !strings.Contains(skip, w) {
+				t.Errorf("%s: skip = %q, want it to name %q", c.name, skip, w)
+			}
+		}
+	}
+}
+
 func TestTrackerViewsPassMarkdownLint(t *testing.T) {
+	rendered := map[string][]byte{}
 	var findings []string
 	for name, vc := range allViews(t) {
 		b, err := vc.render()
@@ -340,11 +422,34 @@ func TestTrackerViewsPassMarkdownLint(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
+		rendered[name] = b
 		findings = append(findings, lint(name, b, lintRules)...)
 	}
 	if len(findings) > 0 {
 		t.Errorf("markdownlint findings:\n%s", strings.Join(findings, "\n"))
 	}
+	t.Run("markdownlint-cli2", func(t *testing.T) {
+		config, err := filepath.Abs(filepath.Join("..", "..", "..", "..", ".markdownlint.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tool, skip := markdownlintReady(exec.LookPath, markdownlintRunVersion, config)
+		if skip != "" {
+			t.Skip(skip)
+		}
+		dir := t.TempDir()
+		args := []string{"--config", config}
+		for name, b := range rendered {
+			file := filepath.Join(dir, strings.ReplaceAll(name, "/", "-"))
+			if err := os.WriteFile(file, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = append(args, file)
+		}
+		if out, err := exec.Command(tool, args...).CombinedOutput(); err != nil { //nolint:gosec // the tool is the one markdownlintReady found
+			t.Errorf("markdownlint-cli2 failed: %v\n%s", err, out)
+		}
+	})
 }
 
 var (
