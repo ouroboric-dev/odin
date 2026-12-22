@@ -245,15 +245,15 @@ func TestDoctorFindsAndRemovesALeftoverGraderContainer(t *testing.T) {
 		t.Fatalf("doctor: exit %d\n%s%s", code, out, errOut)
 	}
 	for _, want := range []string{"OK    grader: 1 task(s) in " + tk.TasksDir,
-		"WARN  graders: run " + id + " left the grader container abc123def456 (exited); removed it",
-		"WARN  graders: container zzz999zzz999 of run " + other + " belongs to another project; doctor in that project removes it",
+		"WARN  graders: run " + id + " left the grader container abc123def456 (exited); run: ygg run clean --project " + dir,
+		"WARN  graders: container zzz999zzz999 of run " + other + " belongs to another project; ygg run clean in that project removes it",
 		"OK    graders: 2 grader container(s) of ygg runs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor lacks %q:\n%s", want, out)
 		}
 	}
 	calls, _ := os.ReadFile(log)
-	if !strings.Contains(string(calls), "podman rm -f --ignore --time 0 abc123def456abc") || strings.Contains(string(calls), "rm -f --ignore --time 0 zzz999") {
+	if strings.Contains(string(calls), "podman rm") {
 		t.Errorf("the engine was asked:\n%s", calls)
 	}
 }

@@ -190,7 +190,7 @@ func TestDoctorChecksTheEngineAndStopsLeftoverSandboxes(t *testing.T) {
 	id := runID(t, dir)
 	stubSays(t, log, "left", leftoverJSON(id, "repos/app", "ygg-p1"))
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-	for _, want := range []string{"OK    engine: podman 5.7.1, rootless", "OK    devcontainer: CLI 0.89.0", "WARN  sandboxes: run " + id + " left the sandbox of repos/app (running); stopped it"} {
+	for _, want := range []string{"OK    engine: podman 5.7.1, rootless", "OK    devcontainer: CLI 0.89.0", "WARN  sandboxes: run " + id + " left the sandbox of repos/app (running); run: ygg run clean --project " + dir} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor's output lacks %q:\n%s", want, out)
 		}
@@ -198,8 +198,8 @@ func TestDoctorChecksTheEngineAndStopsLeftoverSandboxes(t *testing.T) {
 	if code != ExitDone {
 		t.Errorf("exit %d: a leftover that doctor stopped isn't an error", code)
 	}
-	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "podman rm -f -t 2 --depend c1") {
-		t.Errorf("doctor never stopped the leftover container:\n%s", got)
+	if got, _ := os.ReadFile(log); strings.Contains(string(got), "podman rm") {
+		t.Errorf("doctor stopped the leftover container:\n%s", got)
 	}
 }
 
@@ -258,7 +258,7 @@ func TestDoctorRemovesTheEmptyPodsOfRunsNoYggHolds(t *testing.T) {
 	id := stoppedRun(t, dir, plain)
 	stubSays(t, log, "pods", podJSON(podOf(id)))
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-	for _, want := range []string{"WARN  pods: run " + id + " left the empty pod " + podOf(id) + " (Created); removed it", "OK    pods: 1 empty pod(s) of ygg runs"} {
+	for _, want := range []string{"WARN  pods: run " + id + " left the empty pod " + podOf(id) + " (Created); run: ygg run clean --project " + dir, "OK    pods: 1 empty pod(s) of ygg runs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor's output lacks %q:\n%s", want, out)
 		}
@@ -266,8 +266,8 @@ func TestDoctorRemovesTheEmptyPodsOfRunsNoYggHolds(t *testing.T) {
 	if code != ExitDone {
 		t.Errorf("exit %d: a pod that doctor removed isn't an error", code)
 	}
-	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "podman pod rm "+podOf(id)) {
-		t.Errorf("doctor never removed the pod:\n%s", got)
+	if got, _ := os.ReadFile(log); strings.Contains(string(got), "pod rm") {
+		t.Errorf("doctor removed the pod:\n%s", got)
 	}
 }
 
@@ -296,7 +296,7 @@ func TestDoctorLeavesThePodOfALiveRunAndOfAnotherProject(t *testing.T) {
 }
 
 // serial: uses a helper that changes the process environment or a package variable.
-func TestDoctorReportsAPodItCannotRemoveAndGoesOn(t *testing.T) {
+func TestDoctorNamesAPodEvenWhenTheEngineCouldNotRemoveIt(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
 	config := withSandbox(t, plain)
@@ -307,7 +307,7 @@ func TestDoctorReportsAPodItCannotRemoveAndGoesOn(t *testing.T) {
 	if code != ExitDone {
 		t.Errorf("exit %d: a pod that can't be removed isn't a doctor failure:\n%s", code, out)
 	}
-	for _, want := range []string{"WARN  pods: couldn't remove " + podOf(id) + " of run " + id + ": ", "pod is busy", "OK    pods: 1 empty pod(s)"} {
+	for _, want := range []string{"WARN  pods: run " + id + " left the empty pod " + podOf(id) + " (Created); run: ygg run clean --project " + dir, "OK    pods: 1 empty pod(s)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor's output lacks %q:\n%s", want, out)
 		}

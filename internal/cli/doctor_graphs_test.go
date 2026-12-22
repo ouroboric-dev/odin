@@ -8,7 +8,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -113,18 +112,14 @@ func TestDoctorWarnsOfARunFromBeforeGraphsAndStopsItsLeftoverProcess(t *testing.
 		t.Errorf("doctor: exit %d; a run from before graphs is a warning only:\n%s", code, out)
 	}
 	for _, w := range []string{"WARN  run " + id + ": ", "from before graphs", "can't be resumed", "remove its folder " + runDir,
-		"WARN  run " + id + ": node build left process group " + fmt.Sprint(sleep.Process.Pid) + " running; stopped it"} {
+		"WARN  run " + id + ": node build left process group " + fmt.Sprint(sleep.Process.Pid) + " running; run: ygg run clean --project " + dir} {
 		if !strings.Contains(out, w) {
 			t.Errorf("doctor's output lacks %q:\n%s", w, out)
 		}
 	}
-	// The process is really gone, not only reported so.
-	gone := make(chan error, 1)
-	go func() { gone <- sleep.Wait() }()
-	select {
-	case <-gone:
-	case <-time.After(10 * time.Second):
-		t.Error("the leftover process is still running after doctor")
+	// Doctor only reports it: the process group still runs.
+	if err := syscall.Kill(-sleep.Process.Pid, 0); err != nil {
+		t.Errorf("doctor stopped the leftover process: %v", err)
 	}
 }
 
