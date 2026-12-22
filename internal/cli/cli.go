@@ -56,7 +56,7 @@ const usage = `usage:
   ygg run        rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]
   ygg run        clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]
   ygg view       status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
-  ygg view       metrics <run-id|first..last> [--json] [--project <dir>]
+  ygg view       metrics <run-id|first..last> [--json] [--config <factory.yaml>] [--project <dir>]
   ygg view       metrics --compare <run-id> <run-id> [--json] [--project <dir>]
   ygg view       board   [--project <dir>] | --all [--projects <file>]
   ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]

@@ -23,7 +23,12 @@ func line(w io.Writer, label, format string, args ...any) {
 
 // WriteText writes the report the operator reads and pastes into a journal entry: every figure of spec §10.2,
 // in words, with a rate that has nothing to count saying so.
-func (r *Run) WriteText(w io.Writer) {
+func (r *Run) WriteText(w io.Writer) { r.writeText(w, nil) }
+
+// WriteTextWithCap writes WriteText, with the per_run dollar cap on a line of its own after the cost line.
+func (r *Run) WriteTextWithCap(w io.Writer, c PerRunCap) { r.writeText(w, &c) }
+
+func (r *Run) writeText(w io.Writer, c *PerRunCap) {
 	line(w, "run:", "%s  (%s, %s, graph %s %s)", r.ID, r.Status, r.Mode, r.Graph, r.GraphVersion)
 	if len(r.Factory) == 0 {
 		line(w, "factory:", "not recorded (a run from before the ledger named its build)")
@@ -48,6 +53,13 @@ func (r *Run) WriteText(w io.Writer) {
 		cost += fmt.Sprintf("; %d sessions had tokens and no cost, so this is a floor", u.Unpriced)
 	}
 	line(w, "cost:", "%s", cost)
+	if c != nil {
+		if c.Known {
+			line(w, "cap:", "per_run $%.2f", c.USD)
+		} else {
+			line(w, "cap:", "per_run unknown")
+		}
+	}
 	if u.LocalSessions > 0 {
 		line(w, "local:", "%d sessions on local models", u.LocalSessions)
 	}

@@ -218,3 +218,77 @@ func TestYggMetricsRepairPathOfARunIDOnlyWhenNamed(t *testing.T) {
 		t.Errorf("a changed ledger: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestYggMetricsConfigPrintsThePerRunCap(t *testing.T) {
+	t.Parallel()
+	write := func(name, body string) string {
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	capped := write("capped.yaml", "budget:\n  per_run: { usd: 5 }\n")
+	uncapped := write("uncapped.yaml", "budget:\n  per_run: { tokens: 1 }\n")
+	ledger := ledgerFile(t, sessionOne, sessionTwo, finished)
+
+	for _, tc := range []struct{ config, want string }{
+		{capped, "ygg-cost: per_run cap $5.00"},
+		{uncapped, "ygg-cost: per_run cap unknown"},
+	} {
+		code, out, errOut := ygg(t, "view", "metrics", "--ledger", ledger, "--config", tc.config)
+		if code != 1 {
+			t.Fatalf("exit %d, stderr %q", code, errOut)
+		}
+		lines := strings.Split(out, "\n")
+		if !strings.HasPrefix(lines[1], "ygg-cost: cost ") || lines[2] != tc.want || !strings.HasPrefix(lines[3], "repair path:") {
+			t.Errorf("lines %q, want the cap line %q third", lines[:4], tc.want)
+		}
+	}
+	if _, out, _ := ygg(t, "view", "metrics", "--ledger", ledger); strings.Contains(out, "per_run cap") {
+		t.Errorf("without --config: %q", out)
+	}
+
+	dir, config := project(t, "script.yaml", "mode: key-points\n")
+	id, _ := walk(t, dir, config)
+	capLine := func(out string) (prev, got string) {
+		lines := strings.Split(out, "\n")
+		for i, l := range lines {
+			if strings.HasPrefix(l, "cap:") {
+				return lines[i-1], l
+			}
+		}
+		return "", ""
+	}
+	for _, tc := range []struct{ config, want string }{{capped, "per_run $5.00"}, {uncapped, "per_run unknown"}} {
+		code, out, errOut := ygg(t, "view", "metrics", id, "--project", dir, "--config", tc.config)
+		if code != 0 {
+			t.Fatalf("exit %d, stderr %q", code, errOut)
+		}
+		prev, got := capLine(out)
+		if !strings.HasPrefix(prev, "cost:") || strings.Join(strings.Fields(got), " ") != "cap: "+tc.want {
+			t.Errorf("cap line %q after %q, want %q after cost:", got, prev, tc.want)
+		}
+	}
+	_, out, _ := ygg(t, "view", "metrics", id, "--project", dir)
+	if _, got := capLine(out); got != "" {
+		t.Errorf("without --config: %q", got)
+	}
+	if _, out, _ := ygg(t, "view", "metrics", id+".."+id, "--project", dir, "--config", capped); strings.Contains(out, "cap:") {
+		t.Errorf("a range printed a cap: %q", out)
+	}
+	if _, out, _ := ygg(t, "view", "metrics", id, "--project", dir, "--json", "--config", capped); strings.Contains(out, "per_run") {
+		t.Errorf("--json printed a cap: %q", out)
+	}
+
+	missing := filepath.Join(t.TempDir(), "nope.yaml")
+	notYAML := write("bad.yaml", ": : [")
+	for _, bad := range []string{missing, notYAML} {
+		for _, args := range [][]string{{"--ledger", ledger}, {id, "--project", dir}} {
+			code, out, errOut := ygg(t, append([]string{"view", "metrics", "--config", bad}, args...)...)
+			if code != 2 || out != "" || !strings.Contains(errOut, bad) {
+				t.Errorf("%s %v: exit %d, stdout %q, stderr %q", bad, args, code, out, errOut)
+			}
+		}
+	}
+}

@@ -33,15 +33,24 @@ func (c *command) metrics(args []string) int {
 		fs.BoolVar(&f.json, "json", false, "print JSON, not text")
 		fs.BoolVar(&f.repairPath, "repair-path", false, "print the repair path verdict of one run")
 		fs.StringVar(&f.ledger, "ledger", "", "read the ledger file at this path, in place of a run")
+		fs.StringVar(&f.config, "config", "", "print the per_run dollar cap of this factory config beside the spend")
 	})
 	if !ok {
 		return ExitRefused
+	}
+	var perRunCap *metrics.PerRunCap
+	if f.config != "" {
+		cp, err := metrics.ReadPerRunCap(f.config)
+		if err != nil {
+			return c.refuse(err)
+		}
+		perRunCap = &cp
 	}
 	if f.set["ledger"] {
 		if f.set["repair-path"] {
 			return c.refuse(errors.New("--ledger can't go with --repair-path"))
 		}
-		return c.ledgerCost(f, pos)
+		return c.ledgerCost(f, pos, perRunCap)
 	}
 	if len(pos) != 1 {
 		fmt.Fprintf(c.err, "ygg metrics: want 1 argument(s), got %d\n%s", len(pos), usage)
@@ -78,7 +87,11 @@ func (c *command) metrics(args []string) int {
 	case f.json:
 		return c.printJSON(runs)
 	case single:
-		runs[0].WriteText(c.out)
+		if perRunCap != nil {
+			runs[0].WriteTextWithCap(c.out, *perRunCap)
+		} else {
+			runs[0].WriteText(c.out)
+		}
 		if f.repairPath {
 			metrics.WriteRepairPath(c.out, runs[0].RepairPath)
 			if !runs[0].RepairPath.Complete() {
@@ -103,7 +116,7 @@ func isLedgerArg(arg string) bool {
 
 // ledgerCost runs ygg metrics --ledger FILE: the ygg-cost lines of a ledger file at any path. It needs no project
 // and no run, does not check the hash chain, and writes nothing.
-func (c *command) ledgerCost(f *flags, pos []string) int {
+func (c *command) ledgerCost(f *flags, pos []string, perRunCap *metrics.PerRunCap) int {
 	switch {
 	case f.ledger == "":
 		return c.refuse(errors.New("--ledger needs the path of a ledger file"))
@@ -119,6 +132,9 @@ func (c *command) ledgerCost(f *flags, pos []string) int {
 		return c.refuse(fmt.Errorf("cannot read the ledger %s: %w", f.ledger, err))
 	}
 	metrics.WriteCost(c.out, lines)
+	if perRunCap != nil {
+		metrics.WriteCapLine(c.out, *perRunCap)
+	}
 	events := make([]gungnir.Event, len(lines))
 	for i, l := range lines {
 		events[i] = l.Event
