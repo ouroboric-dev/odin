@@ -56,7 +56,8 @@ const usage = `usage:
   ygg run        rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]
   ygg run        clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]
   ygg view       status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
-  ygg view       metrics <run-id|first..last> [--json] [--project <dir>]
+  ygg view       metrics <run-id|first..last> [--json] [--repair-path] [--config <factory.yaml>] [--project <dir>]
+  ygg view       metrics --ledger <file> [--config <factory.yaml>]
   ygg view       metrics --compare <run-id> <run-id> [--json] [--project <dir>]
   ygg view       board   [--project <dir>] | --all [--projects <file>]
   ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
@@ -169,8 +170,10 @@ type command struct {
 type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design string
 	overrule                                                                                        string          // reject: --overrule
+	ledger                                                                                          string          // metrics: --ledger
 	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
 	all, host, gpu, models, json                                                                    bool            // sandbox build: --all; deps bump: --host; metrics: --json
+	repairPath                                                                                      bool            // metrics: --repair-path
 	replace, dryRun                                                                                 bool            // starter: --replace, --dry-run
 	score                                                                                           int             // score: --score
 	well, wrong                                                                                     string          // score: --well, --wrong

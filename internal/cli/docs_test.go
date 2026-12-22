@@ -81,3 +81,42 @@ func TestTheReadmeShowsTheCommandTree(t *testing.T) {
 		t.Error("README.md still calls the factory.yaml of ygg init a starter")
 	}
 }
+
+// The usage text and the README show --ledger, --config and --repair-path of metrics, and the architecture page says what --ledger skips.
+func TestReadmeShowsTheLedgerAndRepairPathOfMetrics(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(b)
+	arch, err := os.ReadFile(filepath.Join("..", "..", "docs", "architecture.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"ygg view       metrics <run-id|first..last> [--json] [--repair-path] [--config <factory.yaml>] [--project <dir>]",
+		"ygg view       metrics --ledger <file> [--config <factory.yaml>]",
+	} {
+		if !strings.Contains(usage, "\n  "+line+"\n") {
+			t.Errorf("the usage text does not hold %q", line)
+		}
+		if !strings.Contains(readme, "\n"+line+"\n") {
+			t.Errorf("README.md does not hold %q", line)
+		}
+	}
+	for _, want := range []string{
+		"`--ledger` does not verify the ledger: it reads the file's lines as they are, with no hash-chain check.",
+		"no finding took the repair path",
+		"a plain run id exits 0",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md does not mention %q", want)
+		}
+	}
+	for _, want := range []string{"--ledger", "no chain check", "run.json", "`repaired` count"} {
+		if !strings.Contains(string(arch), want) {
+			t.Errorf("docs/architecture.md does not mention %q", want)
+		}
+	}
+}

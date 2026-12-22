@@ -37,7 +37,8 @@ ygg run        report  [<run-id>] --redact [--config <factory.yaml>] [--output <
 ygg run        rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]
 ygg run        clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]
 ygg view       status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
-ygg view       metrics <run-id|first..last> [--json] [--project <dir>]
+ygg view       metrics <run-id|first..last> [--json] [--repair-path] [--config <factory.yaml>] [--project <dir>]
+ygg view       metrics --ledger <file> [--config <factory.yaml>]
 ygg view       metrics --compare <run-id> <run-id> [--json] [--project <dir>]
 ygg view       board   [--project <dir>] | --all [--projects <file>]
 ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
@@ -138,6 +139,12 @@ the reviewer veto rate, findings, interventions, blocked tasks, the hidden score
 routing indexes scored. A rate over nothing says `n/a`. It checks the ledger's hash chain first and refuses a ledger that
 was changed. `first..last` lists every run of the project from one id to the other, with a total line. `--json` prints the
 same figures for a tool: for one run, its experiment record. It writes nothing.
+`--ledger FILE` reads a ledger file at any path in place of a run, with no project. It prints the two `ygg-cost:` lines,
+the cap line with `--config` and the repair path lines. `--ledger` does not verify the ledger: it reads the file's lines as they are, with no hash-chain check.
+A run id is still checked against the anchor in `run.json`, and a changed ledger is refused. `--repair-path` prints the
+repair path verdict (raised, fixed, closed) for a run id. `--config` prints the per_run dollar cap. When the repair path
+report is printed, exit 0 means a finding took the whole path, and 1 means no finding took the repair path, not that a node
+failed; 2 is a refusal. Without `--ledger` and `--repair-path`, a plain run id exits 0 as before.
 
 `ygg run record <run-id>` writes that record, `record.json` (`ygg.run-record/v1`), into the run's folder and prints its
 path. Beside the metrics it holds the setup (each role's agent, model, CLI version and reasoning, and the hashes of the
