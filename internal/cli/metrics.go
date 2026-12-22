@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -105,6 +106,15 @@ func (c *command) ledgerCost(f *flags, pos []string) int {
 		return c.refuse(fmt.Errorf("cannot read the ledger %s: %w", f.ledger, err))
 	}
 	metrics.WriteCost(c.out, lines)
+	events := make([]gungnir.Event, len(lines))
+	for i, l := range lines {
+		events[i] = l.Event
+	}
+	verdict := metrics.RepairPath(events)
+	metrics.WriteRepairPath(c.out, verdict)
+	if !verdict.Complete() {
+		return ExitFailed
+	}
 	return ExitDone
 }
 

@@ -42,7 +42,7 @@ func TestYggMetricsLedgerPrintsTheCostLinesOfAFileOutsideAnyProject(t *testing.T
 	path := ledgerFile(t, sessionOne, sessionTwo, finished)
 	before := folderNames(t, filepath.Dir(path))
 	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
-	if code != 0 {
+	if code != 1 {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 	lines := strings.Split(out, "\n")
@@ -58,7 +58,7 @@ func TestYggMetricsLedgerPrintsTheCostLinesOfAFileOutsideAnyProject(t *testing.T
 	}
 	// The alias and the single-dash and = spellings read the same file.
 	for _, args := range [][]string{{"metrics", "--ledger", path}, {"metrics", "-ledger=" + path}, {"metrics", "--ledger=" + path}} {
-		if c, o, e := ygg(t, args...); c != 0 || !strings.HasPrefix(o, want[0]+"\n"+want[1]+"\n") {
+		if c, o, e := ygg(t, args...); c != 1 || !strings.HasPrefix(o, want[0]+"\n"+want[1]+"\n") {
 			t.Errorf("%v: exit %d, out %q, err %q", args, c, o, e)
 		}
 	}
@@ -68,7 +68,7 @@ func TestYggMetricsLedgerCostLineWithoutEstimateHasNoSuffix(t *testing.T) {
 	t.Parallel()
 	path := ledgerFile(t, sessionOne, `{"event":"node_finished","gen_ai.usage.input_tokens":1,"ygg.usage.cost_usd":0.02}`)
 	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
-	if code != 0 {
+	if code != 1 {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 	if lines := strings.Split(out, "\n"); lines[1] != "ygg-cost: cost $0.0300" {
@@ -80,7 +80,7 @@ func TestYggMetricsLedgerWithNoCostPrintsZero(t *testing.T) {
 	t.Parallel()
 	path := ledgerFile(t, `{"event":"node_finished","gen_ai.usage.input_tokens":7}`)
 	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
-	if code != 0 {
+	if code != 1 {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 	if lines := strings.Split(out, "\n"); lines[1] != "ygg-cost: cost $0.0000" {
@@ -92,7 +92,7 @@ func TestYggMetricsLedgerSkipsLinesThatAreNotJSONObjects(t *testing.T) {
 	t.Parallel()
 	path := ledgerFile(t, "not json", "[1]", "null", "", sessionOne)
 	code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
-	if code != 0 {
+	if code != 1 {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 	if first := strings.SplitN(out, "\n", 2)[0]; first != "ygg-cost: 1 session line(s): 100 tokens in, 10 out, 0 cache read, 1 turns" {
@@ -137,5 +137,41 @@ func TestYggMetricsLedgerRefusals(t *testing.T) {
 				t.Errorf("folder held %v, now %v", before, after)
 			}
 		})
+	}
+}
+
+func TestYggMetricsLedgerRepairPathVerdictAndExitCode(t *testing.T) {
+	t.Parallel()
+	raised := `{"event":"finding_raised","ygg.finding.id":"F1","ygg.node.id":"implement"}`
+	reviewer := `{"event":"node_finished","ygg.node.id":"implement-security"}`
+	fixed := `{"event":"node_finished","ygg.node.id":"implement"}`
+	closed := `{"event":"finding_closed","ygg.finding.id":"F1"}`
+	overruled := `{"event":"finding_overruled","ygg.finding.id":"F1"}`
+	count := func(r, x, c int) string {
+		return "repair path: " + strings.Join([]string{itoa(r), "finding(s) raised,", itoa(x), "fixed,", itoa(c), "closed"}, " ")
+	}
+	missingClosed := "repair path: missing step closed: no finding_closed for finding F1 after node implement finished"
+	cases := []struct {
+		name  string
+		lines []string
+		code  int
+		want  []string
+	}{
+		{"complete", []string{raised, reviewer, fixed, closed}, 0, []string{"repair path: finding raised, fixed, closed (finding F1 on node implement)", count(1, 1, 1)}},
+		{"no finding", []string{reviewer, fixed}, 1, []string{"repair path: missing step raised: no finding_raised line", count(0, 0, 0)}},
+		{"reviewer only", []string{raised, reviewer}, 1, []string{"repair path: missing step fixed: no node_finished on node implement after finding F1 was raised", count(1, 0, 0)}},
+		{"no close", []string{raised, fixed}, 1, []string{missingClosed, count(1, 1, 0)}},
+		{"overruled", []string{raised, fixed, overruled}, 1, []string{missingClosed, count(1, 1, 0)}},
+	}
+	for _, c := range cases {
+		path := ledgerFile(t, append([]string{"not json"}, c.lines...)...)
+		code, out, errOut := ygg(t, "view", "metrics", "--ledger", path)
+		if code != c.code {
+			t.Errorf("%s: exit %d, want %d, stderr %q", c.name, code, c.code, errOut)
+		}
+		lines := strings.Split(out, "\n")
+		if len(lines) < 4 || !strings.HasPrefix(lines[0], "ygg-cost:") || !slices.Equal(lines[2:4], c.want) {
+			t.Errorf("%s: out %q, want repair lines %q after the cost lines", c.name, out, c.want)
+		}
 	}
 }
