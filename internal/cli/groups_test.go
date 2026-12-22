@@ -15,8 +15,8 @@ func runYgg(args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-// ygg --help prints the eleven groups, in order, and no bridge.
-func TestHelpShowsTheElevenGroups(t *testing.T) {
+// ygg --help prints the ten groups, in order, and no bridge.
+func TestHelpShowsTheTenGroups(t *testing.T) {
 	t.Parallel()
 	for _, a := range []string{"--help", "-h", "help"} {
 		code, out, _ := runYgg(a)
@@ -29,7 +29,7 @@ func TestHelpShowsTheElevenGroups(t *testing.T) {
 				seen = append(seen, m[1])
 			}
 		}
-		want := "init doctor project library run view graph dashboard models gpu sandbox"
+		want := "init doctor project library run view graph dashboard models sandbox"
 		if got := strings.Join(seen, " "); got != want {
 			t.Errorf("ygg %s: groups %q, want %q", a, got, want)
 		}
