@@ -1,0 +1,49 @@
+init
+doctor
+doctor --host
+doctor --gpu
+doctor --models
+doctor --project
+doctor --config
+doctor --root
+project init
+project sync
+project deps bump
+project guardrails
+library pin
+run start
+run resume
+run approve
+run reject
+run retry
+run review
+run grade
+run score
+run record
+run report
+run rm
+run clean
+view status
+view metrics
+view board
+graph
+dashboard serve
+dashboard url
+dashboard rotate-key
+dashboard workspace add
+dashboard workspace list
+dashboard workspace remove
+dashboard workspace reindex
+models setup
+models start
+models stop
+models status
+models load
+models template
+models clean
+models preset
+models server
+models sources
+models image
+models build
+sandbox build
