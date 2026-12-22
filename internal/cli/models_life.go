@@ -61,12 +61,20 @@ func (c *command) modelsLife(sub string, args []string) int {
 	if len(pos) > 0 && pos[0] == sub {
 		pos = pos[1:]
 	}
-	if len(pos) > 0 {
-		fmt.Fprintf(c.err, "ygg models %s: unexpected argument %q\n%s", sub, pos[0], usage)
+	want := 0
+	if sub == "load" || sub == "template" {
+		want = 1
+	}
+	if len(pos) < want {
+		fmt.Fprintf(c.err, "ygg models %s: needs a model name\n%s", sub, usage)
+		return ExitRefused
+	}
+	if len(pos) > want {
+		fmt.Fprintf(c.err, "ygg models %s: unexpected argument %q\n%s", sub, pos[want], usage)
 		return ExitRefused
 	}
 	switch sub {
-	case "start", "stop", "status":
+	case "start", "stop", "status", "load", "template":
 	default:
 		fmt.Fprintf(c.err, "ygg models %s: not available here\n", sub)
 		return ExitRefused
@@ -76,6 +84,10 @@ func (c *command) modelsLife(sub string, args []string) int {
 		return c.refuse(fmt.Errorf("models: %w", err))
 	}
 	switch sub {
+	case "load":
+		return c.modelsLoad(m, pos[0])
+	case "template":
+		return c.modelsTemplate(m, pos[0])
 	case "start":
 		return c.modelsStart(m)
 	case "stop":

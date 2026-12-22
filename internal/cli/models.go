@@ -38,14 +38,14 @@ func (c *command) models(args []string) int {
 		return ExitRefused
 	}
 	if strings.HasPrefix(args[0], "-") { // --models and --folder come before the subcommand
-		_, pos, ok := c.parse("models", args, 1, func(fs *flag.FlagSet, f *flags) {
+		_, pos, ok := c.parse("models", args, -1, func(fs *flag.FlagSet, f *flags) {
 			fs.String("models", "", "the model list")
 			fs.String("folder", "", "the work folder")
 		})
 		if !ok {
 			return ExitRefused
 		}
-		if !slices.Contains(lifeSubs, pos[0]) {
+		if len(pos) == 0 || !slices.Contains(lifeSubs, pos[0]) {
 			fmt.Fprint(c.err, usage)
 			return ExitRefused
 		}
