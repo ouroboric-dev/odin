@@ -84,12 +84,18 @@ func Tasks(p schema.Plan, f Front) ([]byte, error) {
 	return execute("tasks.md.tmpl", f, p)
 }
 
+// shapedLine is a field as one line, a bare URL or an undefined reference in it made a code span.
+func shapedLine(s string) string { return inline(mdsafe.Line(s)) }
+
+// shapedCell is a field as one cell of a table, a bare URL or an undefined reference in it made a code span.
+func shapedCell(s string) string { return mdsafe.Cell(inline(mdsafe.Line(s))) }
+
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"front":   front,
 	"text":    text,
 	"item":    func(s string, indent int) string { return mdsafe.Item(shape(s), indent) },
-	"line":    mdsafe.Line,
-	"cell":    mdsafe.Cell,
+	"line":    shapedLine,
+	"cell":    shapedCell,
 	"fenced":  func(s string) string { return mdsafe.Fenced("", s) },
 	"bullets": bullets,
 	"decided": decided,

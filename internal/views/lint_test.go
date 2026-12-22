@@ -11,7 +11,7 @@ import (
 )
 
 // lintRules are the markdownlint rules the views must pass, which lint checks.
-var lintRules = []string{"MD032", "MD007"}
+var lintRules = []string{"MD032", "MD007", "MD034", "MD052"}
 
 var (
 	lintItem  = regexp.MustCompile(`^( *)([-*+]|[0-9]{1,9}[.)])( +|$)`)
@@ -52,6 +52,12 @@ func lint(view string, md []byte, rules []string) []string {
 			}
 		}
 	}
+	defined := map[string]bool{} // the labels the document defines
+	for _, line := range lines[first:] {
+		if m := definition.FindStringSubmatch(line); m != nil {
+			defined[normLabel(m[1])] = true
+		}
+	}
 	var stack []lintItemAt
 	topList := false               // a list is open at the top level
 	childList := map[int]bool{}    // by item line: a list is open in the item
@@ -87,6 +93,15 @@ func lint(view string, md []byte, rules []string) []string {
 		if strings.TrimSpace(line) == "" {
 			prevBlank = true
 			continue
+		}
+		if !definition.MatchString(line) {
+			text := lintCodeSpans(line)
+			if lintBare.MatchString(lintLinkTarget.ReplaceAllString(lintAutolink.ReplaceAllString(text, ""), "")) {
+				add(no, "MD034")
+			}
+			if lintUndefined(text, defined) {
+				add(no, "MD052")
+			}
 		}
 		n := len(line) - len(strings.TrimLeft(line, " "))
 		m := lintItem.FindStringSubmatch(line)
@@ -152,6 +167,60 @@ func lint(view string, md []byte, rules []string) []string {
 		prevBlank, prevText = false, no
 	}
 	return found
+}
+
+var (
+	lintBare       = regexp.MustCompile(`https?://[^\s]`)
+	lintAutolink   = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9+.-]*:[^\s<>]*>`)
+	lintLinkTarget = regexp.MustCompile(`\]\([^)]*\)`)
+	lintRef        = regexp.MustCompile(`\[([^\[\]]*)\](\[([^\[\]]*)\])?`)
+)
+
+// lintCodeSpans is line with its code spans (a run of N backticks up to the next run of N) blanked.
+func lintCodeSpans(line string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		if line[i] == '\\' && i+1 < len(line) {
+			b.WriteString(line[i : i+2])
+			i += 2
+			continue
+		}
+		if line[i] != '`' {
+			b.WriteByte(line[i])
+			i++
+			continue
+		}
+		n := backtickRun(line[i:])
+		end := closingRun(line, i+n, n)
+		if end < 0 {
+			b.WriteString(line[i : i+n])
+			i += n
+			continue
+		}
+		i = end
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// lintUndefined reports whether text, which has no code spans, holds a reference whose label no definition has.
+func lintUndefined(text string, defined map[string]bool) bool {
+	for _, m := range lintRef.FindAllStringSubmatchIndex(text, -1) {
+		if m[0] > 0 && text[m[0]-1] == '\\' {
+			continue
+		}
+		label, full := text[m[2]:m[3]], m[4] >= 0
+		if full && strings.TrimSpace(text[m[6]:m[7]]) != "" {
+			label = text[m[6]:m[7]]
+		}
+		if !full && m[1] < len(text) && text[m[1]] == '(' || strings.TrimSpace(label) == "" {
+			continue
+		}
+		if !defined[normLabel(label)] {
+			return true
+		}
+	}
+	return false
 }
 
 // contentOf is the content column of the innermost open item.

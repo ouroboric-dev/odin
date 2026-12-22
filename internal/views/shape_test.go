@@ -56,3 +56,41 @@ func TestAListInAFieldPassesTheLint(t *testing.T) {
 		}
 	}
 }
+
+func TestShapeMakesURLsAndReferencesCode(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"a bare URL", "calls https://api.github.com for the issues", "calls `https://api.github.com` for the issues"},
+		{"a URL at the end of a sentence", "see https://example.com/a.", "see `https://example.com/a`."},
+		{"a URL in parentheses", "(see https://example.com)", "(see `https://example.com`)"},
+		{"an autolink", "see <https://example.com>", "see <https://example.com>"},
+		{"an inline link", "see [docs](https://example.com)", "see [docs](https://example.com)"},
+		{"a URL in a code span", "see `https://example.com` now", "see `https://example.com` now"},
+		{"a pattern", "names match ^[A-Za-z_][A-Za-z0-9_]*$ only", "names match `^[A-Za-z_][A-Za-z0-9_]*$` only"},
+		{"a reference with its definition", "see [docs][d]\n\n[d]: https://example.com", "see [docs][d]\n\n[d]: https://example.com"},
+		{"a shortcut with its definition", "see [D]\n\n[d]: https://example.com", "see [D]\n\n[d]: https://example.com"},
+		{"a shortcut with none", "see [d] now", "see `[d]` now"},
+		{"an escaped bracket", `see \[d] now`, `see \[d] now`},
+		{"a URL in a fence", "```\nhttps://example.com\n```", "```\nhttps://example.com\n```"},
+		{"a URL in a list item", "- see https://example.com", "- see `https://example.com`"},
+	} {
+		if got := shape(c.in); got != c.want {
+			t.Errorf("%s: shape(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}
+
+func TestCodeSpanOutgrowsTheBackticksInIt(t *testing.T) {
+	if got := codeSpan("a``b"); got != "``` a``b ```" {
+		t.Errorf("codeSpan = %q", got)
+	}
+}
+
+func TestLineAndCellMakeURLsCode(t *testing.T) {
+	const in = "calls\nhttps://api.github.com | names ^[a-z]$"
+	if got, want := shapedLine(in), "calls `https://api.github.com` | names `^[a-z]$`"; got != want {
+		t.Errorf("shapedLine = %q, want %q", got, want)
+	}
+	if got, want := shapedCell(in), `calls `+"`https://api.github.com`"+` \| names `+"`^[a-z]$`"; got != want {
+		t.Errorf("shapedCell = %q, want %q", got, want)
+	}
+}

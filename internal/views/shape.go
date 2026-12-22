@@ -29,8 +29,13 @@ func shape(s string) string {
 	open := ""      // the fence the field has opened, while it is open
 	fenceDelta := 0 // how far the fence's lines move
 	prevBlank := true
+	var code []bool // by line of out: the line is a fence line or inside a fence
 	for _, line := range lines {
+		for len(code) < len(out) {
+			code = append(code, false)
+		}
 		if open != "" {
+			code = append(code, true)
 			out = append(out, moveBy(line, fenceDelta))
 			if fenceCloses(line, open) {
 				open = ""
@@ -102,11 +107,18 @@ func shape(s string) string {
 		}
 		if o := fenceOpen(line); o != "" && n-base <= 3 {
 			open, fenceDelta = o, delta
+			code = append(code, true)
+			out = append(out, moveBy(line, delta))
+			prevBlank = false
+			continue
 		}
 		out = append(out, moveBy(line, delta))
 		prevBlank = false
 	}
-	return strings.Join(out, "\n")
+	for len(code) < len(out) {
+		code = append(code, false)
+	}
+	return strings.Join(inlineLines(out, code), "\n")
 }
 
 // popBelow drops the items whose content column is right of n.
