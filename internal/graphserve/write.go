@@ -21,7 +21,7 @@ import (
 )
 
 // The two routes that write (DD-T04): POST api/approve and POST api/reject, each with ?run=<id>. A route never runs the
-// engine in its request: it starts `ygg approve` or `ygg reject`, as the operator would at the command line, in a
+// engine in its request: it starts `ygg run approve` or `ygg run reject`, as the operator would at the command line, in a
 // process of its own, and answers 202 at once. The run's ledger shows what the process did. The process is in a group
 // of its own, so a Ctrl-C to the server does not reach it; but its output is a pipe the server reads (AnswerLog), so
 // when the server exits first the process ends at its next print, as a command does whose terminal closed. The
@@ -29,7 +29,7 @@ import (
 
 // Command is one process the server asks its Starter to start.
 type Command struct {
-	Args []string // the arguments of ygg: approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT], or runs rm (clean.go)
+	Args []string // the arguments of ygg: run approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT], or run rm (clean.go)
 	Out  *os.File // where the process's standard output and error go; never nil (the Output sink, else the null device)
 }
 
@@ -143,7 +143,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			return
 		}
 	}
-	args := []string{verb, id, b.Gate, "--project", s.project}
+	args := []string{"run", verb, id, b.Gate, "--project", s.project}
 	if text != "" {
 		args = append(args, "--"+field, text)
 	}
@@ -157,7 +157,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	if err != nil {
 		_ = out.Close() // the process is not running: nothing was written to lose
 		s.release(dir)
-		fail(w, http.StatusInternalServerError, fmt.Errorf("could not start ygg %s: %w", verb, err))
+		fail(w, http.StatusInternalServerError, fmt.Errorf("could not start ygg run %s: %w", verb, err))
 		return
 	}
 	go func() { // the process outlives the request; the run is free for another answer when it ends

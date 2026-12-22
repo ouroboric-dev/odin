@@ -93,7 +93,7 @@ func TestApproveStartsOneProcess(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("started %d processes, want 1", f.count())
 	}
-	want := []string{"approve", id, "design-gate", "--project", project, "--note", "Looks right."}
+	want := []string{"run", "approve", id, "design-gate", "--project", project, "--note", "Looks right."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -121,7 +121,7 @@ func TestRejectArgs(t *testing.T) {
 	if w := post(s, "reject", id, `{"gate":"design-gate","reason":"Name the users."}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
-	want := []string{"reject", id, "design-gate", "--project", project, "--reason", "Name the users."}
+	want := []string{"run", "reject", id, "design-gate", "--project", project, "--reason", "Name the users."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}

@@ -591,8 +591,8 @@ func TestDashboardApproveUsesTheRunsProject(t *testing.T) {
 		t.Fatalf("started %d processes, want 2", x.start.count())
 	}
 	want := [][]string{
-		{"approve", x.gate, "design-gate", "--project", x.a, "--note", "Looks right."},
-		{"reject", x.otherGate, "design-gate", "--project", x.b, "--reason", "Not yet."},
+		{"run", "approve", x.gate, "design-gate", "--project", x.a, "--note", "Looks right."},
+		{"run", "reject", x.otherGate, "design-gate", "--project", x.b, "--reason", "Not yet."},
 	}
 	for i, w := range want {
 		if g := x.start.started[i].Args; !slices.Equal(g, w) {
@@ -749,7 +749,7 @@ func TestDashboardTheSameIDInTwoWorkspaces(t *testing.T) {
 		t.Fatalf("started %d processes, want 2", x.start.count())
 	}
 	for i, project := range []string{cellA, cellB} {
-		if g := x.start.started[i].Args; !slices.Equal(g, []string{"approve", twin, "design-gate", "--project", project}) {
+		if g := x.start.started[i].Args; !slices.Equal(g, []string{"run", "approve", twin, "design-gate", "--project", project}) {
 			t.Errorf("args %q, want the project %s", g, project)
 		}
 	}

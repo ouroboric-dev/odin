@@ -31,7 +31,7 @@ import (
 //	<ws>/runs/api/view?run=         the map of the pack the run pinned
 //	<ws>/runs/api/approve, reject   POST, as in write.go, in the project of the run
 //	<ws>/runs/api/clean-plan?id=&level=  the cleaning engine's plan of one run, which changes nothing (clean.go)
-//	<ws>/runs/api/clean             POST {id, level, discard_unpushed}: starts ygg runs rm of the run (clean.go)
+//	<ws>/runs/api/clean             POST {id, level, discard_unpushed}: starts ygg run rm of the run (clean.go)
 //	<ws>/runs/api/clean-log?id=     the end of the log of the run's last clean from this workspace (clean.go)
 //
 //	""                              the landing page: the workspaces, each with its running and total runs
