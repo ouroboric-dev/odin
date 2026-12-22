@@ -20,6 +20,9 @@ import (
 // shellSafePath is what ygg models server prints unquoted for a path: nothing a shell reads as syntax.
 var shellSafePath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]*$`)
 
+// lifeSubs are the subcommands of ygg models that modelsLife runs.
+var lifeSubs = []string{"setup", "start", "stop", "status", "load", "template", "clean"}
+
 // models runs ygg models: the commands the umbrella's scripts/ygg-models.sh asks of the list of local models,
 // so a shell never parses YAML (local-models spec §3.2, §3.3, §3.4).
 //
@@ -33,6 +36,23 @@ func (c *command) models(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprint(c.err, usage)
 		return ExitRefused
+	}
+	if strings.HasPrefix(args[0], "-") { // --models and --folder come before the subcommand
+		_, pos, ok := c.parse("models", args, 1, func(fs *flag.FlagSet, f *flags) {
+			fs.String("models", "", "the model list")
+			fs.String("folder", "", "the work folder")
+		})
+		if !ok {
+			return ExitRefused
+		}
+		if !slices.Contains(lifeSubs, pos[0]) {
+			fmt.Fprint(c.err, usage)
+			return ExitRefused
+		}
+		return c.modelsLife(pos[0], args)
+	}
+	if slices.Contains(lifeSubs, args[0]) {
+		return c.modelsLife(args[0], args[1:])
 	}
 	switch args[0] {
 	case "preset", "server", "sources":
