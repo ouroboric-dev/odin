@@ -1,0 +1,105 @@
+package cli
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"go.yaml.in/yaml/v3"
+)
+
+// gpu is ygg gpu: the GPU check as a command. It never starts, stops or re-creates the engine, never installs the
+// toolkit and never starts the model server.
+func (c *command) gpu(args []string) int {
+	if len(args) > 0 && isHelp(args[0]) {
+		fmt.Fprint(c.out, groupHelp("gpu"))
+		return ExitDone
+	}
+	refuse := func(format string, a ...any) int {
+		fmt.Fprintf(c.err, "ygg gpu: "+format+"\n", a...)
+		return ExitRefused
+	}
+	refuseUsage := func(format string, a ...any) int {
+		code := refuse(format, a...)
+		fmt.Fprintln(c.err, strings.Join(groupLines("gpu"), "\n"))
+		return code
+	}
+	var folderFlag, configFlag string
+	fs := flag.NewFlagSet("ygg gpu", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&folderFlag, "folder", "", "the work folder")
+	fs.StringVar(&configFlag, "config", "", "the factory config")
+	if err := fs.Parse(args); err != nil {
+		return refuseUsage("%v", err)
+	}
+	rest := fs.Args()
+	if len(rest) == 0 {
+		return refuseUsage("no subcommand")
+	}
+	sub := rest[0]
+	if sub != "check" {
+		return refuseUsage("unknown subcommand %q", sub)
+	}
+	if err := fs.Parse(rest[1:]); err != nil {
+		return refuseUsage("%v", err)
+	}
+	if fs.NArg() > 0 {
+		return refuseUsage("unexpected argument %q", fs.Arg(0))
+	}
+
+	work := folderFlag
+	if work == "" {
+		work = os.Getenv("YGG_FOLDER")
+	}
+	if work == "" {
+		w, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
+		if err != nil {
+			return refuse("no work folder: %v; pass --folder or set YGG_FOLDER", err)
+		}
+		work = w
+	}
+	work, err := filepath.Abs(work)
+	if err != nil {
+		return refuse("no work folder: %v; pass --folder or set YGG_FOLDER", err)
+	}
+	configPath := configFlag
+	if configPath == "" {
+		configPath = filepath.Join(work, "factory.yaml")
+	}
+	var hc hostConfig
+	data, err := os.ReadFile(configPath) //nolint:gosec // the config the operator names, or the work folder's
+	if err == nil {
+		err = yaml.Unmarshal(data, &hc)
+	}
+	if err != nil {
+		return refuse("cannot read %s: %v", configPath, err)
+	}
+	engine := hc.Sandbox.Engine
+	if engine == "" {
+		return refuse("no sandbox engine is configured in %s", configPath)
+	}
+	if v := os.Getenv("YGG_NVIDIA_CTK"); v != "" {
+		c.host.nvidiaCtk = v
+	}
+	if v := os.Getenv("YGG_SUDO"); v != "" {
+		c.host.sudo = v
+	}
+	if v := os.Getenv("YGG_CDI_DIRS"); v != "" {
+		dirs := strings.Split(v, ":")
+		for _, d := range dirs {
+			if !filepath.IsAbs(d) {
+				return refuse("YGG_CDI_DIRS: %s is not an absolute path", d)
+			}
+		}
+		c.host.cdi = dirs
+	}
+	env, err := engineenv.Env(os.Environ(), engine, work)
+	if err != nil {
+		return c.gpuOutcome(engine, gpuResult{Problem: "engine", Line: err.Error()})
+	}
+	return c.gpuOutcome(engine, c.gpuCheck(env))
+}
