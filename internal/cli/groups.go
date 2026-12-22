@@ -1,0 +1,92 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+)
+
+// groupNotes is the sentence each group adds to its help, after its command lines.
+var groupNotes = map[string]string{
+	"init":      "ygg init sets up this machine, once: it asks for the work folder, writes ~/.ygg/config.yaml and a first factory.yaml in the folder, and never overwrites.",
+	"project":   "ygg project init writes one product's root files (compose.yaml, Makefile, .env.example).\nEach ygg project subcommand acts on the tree that --project names (or the project the current folder is in) and on nothing outside it.",
+	"dashboard": "ygg dashboard workspace: a workspace is the operator's own slice of projects for the dashboard; it is not the work folder.",
+	"models":    "preset, server, sources, image and build are advanced.",
+}
+
+const treeOnly = "acts on the tree that --project names (or the project the current folder is in) and on nothing outside it."
+
+// subHelp is the sentence a subcommand adds to the usage of its flags.
+var subHelp = map[string]string{
+	"project sync":       "fast-forwards the project's leaves to origin's main; it " + treeOnly,
+	"project guardrails": "lists the guarded paths of each repository; it " + treeOnly,
+	"starter":            "writes one product's root files (compose.yaml, Makefile, .env.example); it acts on the umbrella folder and its leaves, and on nothing outside them.",
+	"deps bump":          "moves one package to one version, canary first; it " + treeOnly,
+}
+
+// groupLines returns the command lines of usage that belong to the group.
+func groupLines(group string) []string {
+	var out []string
+	for _, l := range strings.Split(usage, "\n") {
+		if f := strings.Fields(l); len(f) > 1 && f[0] == "ygg" && f[1] == group {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// groupHelp is what ygg <group> --help prints.
+func groupHelp(group string) string {
+	s := "usage:\n" + strings.Join(groupLines(group), "\n") + "\n"
+	if n := groupNotes[group]; n != "" {
+		s += n + "\n"
+	}
+	return s
+}
+
+// isHelp reports whether a is one of the words that ask for help.
+func isHelp(a string) bool { return a == "--help" || a == "-h" || a == "help" }
+
+// group dispatches ygg <group> <sub> to subs. A help word prints the group's lines to standard output; an unknown
+// subcommand names itself, prints them to standard error and refuses. bare, when not nil, takes no subcommand, or a
+// first argument that starts with a dash.
+func (c *command) group(name string, args []string, subs map[string]func([]string) int, bare func([]string) int) int {
+	if len(args) > 0 && isHelp(args[0]) {
+		fmt.Fprint(c.out, groupHelp(name))
+		return ExitDone
+	}
+	if bare != nil && (len(args) == 0 || strings.HasPrefix(args[0], "-")) {
+		return bare(args)
+	}
+	if len(args) > 0 {
+		if f, ok := subs[args[0]]; ok {
+			return f(args[1:])
+		}
+		fmt.Fprintf(c.err, "ygg %s: unknown subcommand %q\n", name, args[0])
+	}
+	fmt.Fprint(c.err, groupHelp(name))
+	return ExitRefused
+}
+
+func (c *command) runGroup(args []string) int {
+	return c.group("run", args, map[string]func([]string) int{
+		"start": c.runStart, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review,
+		"grade": c.grade, "score": c.score, "record": c.record, "report": c.report, "rm": c.runsRm, "clean": c.runClean,
+	}, c.runStart)
+}
+
+func (c *command) viewGroup(args []string) int {
+	return c.group("view", args, map[string]func([]string) int{"status": c.status, "metrics": c.metrics, "board": c.board}, nil)
+}
+
+func (c *command) libraryGroup(args []string) int {
+	return c.group("library", args, map[string]func([]string) int{"pin": c.pin}, nil)
+}
+
+func (c *command) dashboardGroup(args []string) int {
+	return c.group("dashboard", args, map[string]func([]string) int{
+		"serve":      func(a []string) int { return c.dashboardDo("", a) },
+		"url":        func(a []string) int { return c.dashboardDo("url", a) },
+		"rotate-key": func(a []string) int { return c.dashboardDo("rotate-key", a) },
+		"workspace":  c.workspace,
+	}, c.dashboard)
+}

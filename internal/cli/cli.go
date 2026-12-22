@@ -35,36 +35,37 @@ const (
 )
 
 const usage = `usage:
-  ygg run     --graph <library/graph|name|dir> [--set <name>=<value>]... [--library <name>=<dir>]... [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
-  ygg resume  <run-id> [--project <dir>] [--mode <mode>]
-  ygg init    [--folder <dir>] [--engine <socket>] [--yes]   (first run: asks for the work folder, writes ~/.ygg/config.yaml and a starter factory.yaml; never overwrites)
-  ygg project sync [--project <dir>] [--depth <n>] [--dry-run]   (fast-forward the project's leaves to origin's main; acts on nothing outside the tree)
-  ygg project guardrails [--project <dir>]   (the guarded paths of each repository; acts on nothing outside the tree)
-  ygg approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
-  ygg reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
-  ygg retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]   (takes up a task the run gave up)
-  ygg review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]   (the UI gate's page, on 127.0.0.1)
-  ygg graph   [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]   (the graph editor's page, on 127.0.0.1)
-  ygg status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
-  ygg grade   <run-id> [--task <id>] [--project <dir>]
-  ygg metrics <run-id|first..last> [--json] [--project <dir>]
-  ygg metrics --compare <run-id> <run-id> [--json] [--project <dir>]
-  ygg record  <run-id> [--project <dir>]
-  ygg pin     <library> [<commit>] [--project <dir>] [--config <factory.yaml>]   (moves the project's pin of a library; default the folder's HEAD)
-  ygg starter [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]   (writes the product's missing starter files; exit 0 done, 1 refused, 2 usage)
-  ygg score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
-  ygg report  <run-id> [--commit] [--project <dir>]
-  ygg board   [--project <dir>] | --all [--projects <file>]
-  ygg workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]   (the run dashboard's workspaces; add writes <dir>/factory.yaml when it has none)
-  ygg dashboard [--port <port>] | url [--port <port>] | rotate-key [--port <port>]   (the run dashboard of every workspace, on 127.0.0.1, port 8787 by default)
-  ygg runs    rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]   (cleans old runs; prints the plan, and changes nothing without --apply: exit 3)
-  ygg run clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]   (stops and removes what ended runs left; prints the plan, and changes nothing without --apply: exit 3)
-  ygg bridge  --config <factory.yaml> --graph <name|dir> [--work <dir>] [--mode <mode>]   (started by the Harbor adapter)
-  ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
-  ygg doctor  [--host] [--gpu] [--models] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
-  ygg models  [--models <list>] [--folder <dir>] setup [--weights <dir>] [--state <dir>] [--price <in:out[:cache_read]>] [--model <name>] [--yes] | start | stop | status | load <name> | template <name>
-  ygg models  preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]
-  ygg sandbox build (--realm <name|dir>)... | --all [--config <factory.yaml>]
+  ygg init       [--folder <dir>] [--engine <socket>] [--yes]
+  ygg doctor     [--host] [--gpu] [--models] [--project <dir>] [--config <factory.yaml>] [--root <dir>]
+  ygg project    init [--replace] [--dry-run] [--config <factory.yaml>] [<umbrella>]
+  ygg project    sync [--project <dir>] [--depth <n>] [--dry-run]
+  ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
+  ygg project    guardrails [--project <dir>]
+  ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
+  ygg run        resume  <run-id> [--project <dir>] [--mode <mode>]
+  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
+  ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
+  ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]
+  ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
+  ygg run        grade   <run-id> [--task <id>] [--project <dir>]
+  ygg run        score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
+  ygg run        record  <run-id> [--project <dir>]
+  ygg run        report  <run-id> [--commit] [--project <dir>]
+  ygg run        report  [<run-id>] --redact [--config <factory.yaml>] [--output <file>] [--project <dir>]
+  ygg run        rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]
+  ygg run        clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]
+  ygg view       status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
+  ygg view       metrics <run-id|first..last> [--json] [--project <dir>]
+  ygg view       metrics --compare <run-id> <run-id> [--json] [--project <dir>]
+  ygg view       board   [--project <dir>] | --all [--projects <file>]
+  ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
+  ygg dashboard  serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
+  ygg dashboard  workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
+  ygg models     [--models <file>] [--folder <dir>] setup [--weights <dir>] [--state <dir>] [--price <in:out[:cache_read]>] [--model <name>] [--yes]
+  ygg models     [--models <file>] [--folder <dir>] start | stop | status | load <name> | template <name> | clean [--state] [--weights]
+  ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]   (advanced)
+  ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
 exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused: the provider's quota is used up,
   5 done, with tasks given up (unattended)
 `
@@ -82,8 +83,13 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
-		"run": c.run, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
-		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboard, "runs": c.runs, "init": c.init, "project": c.project,
+		"run": c.runGroup, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
+		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "runs": c.runs, "init": c.init, "project": c.project,
+	}
+	switch args[0] {
+	case "--help", "-h", "help":
+		fmt.Fprint(stdout, usage)
+		return ExitDone
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
@@ -125,6 +131,12 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 	f := &flags{}
 	fs.StringVar(&f.project, "project", ".", "the project directory")
 	fs.StringVar(&f.mode, "mode", "", "step-by-step, key-points or unattended")
+	if intro := subHelp[name]; intro != "" {
+		fs.Usage = func() {
+			fmt.Fprintf(c.err, "usage of ygg %s: %s\n", name, intro)
+			fs.PrintDefaults()
+		}
+	}
 	if define != nil {
 		define(fs, f)
 	}
@@ -165,10 +177,8 @@ func (c *command) refuse(err error) int {
 	return ExitRefused
 }
 
-func (c *command) run(args []string) int {
-	if len(args) > 0 && args[0] == "clean" {
-		return c.runClean(args[1:])
-	}
+// runStart runs ygg run start: it starts a run.
+func (c *command) runStart(args []string) int {
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")

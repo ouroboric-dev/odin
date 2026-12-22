@@ -213,7 +213,7 @@ func TestRetryRefusesBadUsageAndAReasonOfMoreThanOneLine(t *testing.T) {
 	if _, out, _ := ygg(t); out != "" {
 		t.Errorf("ygg with no command wrote to stdout: %q", out)
 	}
-	if _, _, errOut := ygg(t, "nope"); !strings.Contains(errOut, "ygg retry   <run-id> <task> [--reason <text>]") {
-		t.Errorf("the usage lacks ygg retry:\n%s", errOut)
+	if _, _, errOut := ygg(t, "nope"); !strings.Contains(errOut, "ygg run        retry   <run-id> <task> [--reason <text>]") {
+		t.Errorf("the usage lacks ygg run retry:\n%s", errOut)
 	}
 }

@@ -33,6 +33,10 @@ var lifeSubs = []string{"setup", "start", "stop", "status", "load", "template", 
 //	ygg models image         the tag of the model server's image, without building it
 //	ygg models build         builds the image; the one command of a model that pulls and builds
 func (c *command) models(args []string) int {
+	if len(args) > 0 && isHelp(args[0]) {
+		fmt.Fprint(c.out, groupHelp("models"))
+		return ExitDone
+	}
 	if len(args) == 0 {
 		fmt.Fprint(c.err, usage)
 		return ExitRefused

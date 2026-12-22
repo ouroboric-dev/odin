@@ -11,7 +11,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
-const workspaceUsage = "ygg workspace: want add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]"
+const workspaceUsage = "ygg workspace (a workspace is the operator's own slice of projects for the dashboard, not the work folder): want add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]"
 
 // workspace runs ygg workspace: the operator's list of workspaces of the run dashboard.
 func (c *command) workspace(args []string) int {
