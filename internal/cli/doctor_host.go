@@ -25,7 +25,10 @@ type hostPaths struct {
 	cgroupRoot     string   // /sys/fs/cgroup
 	cdi            []string // /var/run/cdi, /etc/cdi
 	nvidiaCtk      string   // nvidia-ctk
+	sudo           string   // sudo
 }
+
+func (p hostPaths) sudoName() string { return orDefault(p.sudo, "sudo") }
 
 func (p hostPaths) nvidiaCtkName() string { return orDefault(p.nvidiaCtk, "nvidia-ctk") }
 

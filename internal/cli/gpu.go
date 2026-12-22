@@ -32,6 +32,7 @@ type gpuResult struct {
 	Problem string
 	Line    string
 	Output  string
+	Spec    string // the spec the check found; "" when it found none
 }
 
 // gpuCheck checks, in order and stopping at the first problem, that the engine answers, the NVIDIA container
@@ -59,7 +60,7 @@ func (c *command) gpuCheck(env []string) gpuResult {
 		return gpuResult{Problem: "spec"}
 	}
 	if !specFresh(spec) {
-		return gpuResult{Problem: "stale spec"}
+		return gpuResult{Problem: "stale spec", Spec: spec}
 	}
 	rctx, rcancel := context.WithTimeout(c.ctx, cudaRunWait)
 	defer rcancel()

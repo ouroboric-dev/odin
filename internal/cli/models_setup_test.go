@@ -244,7 +244,7 @@ func TestModelsSetupGPUProblemStopsBeforeTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out := s.run("setup")
-	if code != ExitFailed || strings.Contains(out, "model list") || strings.Contains(s.calls(), "hf ") {
+	if code != ExitStopped || strings.Contains(out, "model list") || strings.Contains(s.calls(), "hf ") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }

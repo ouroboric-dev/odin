@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	_ "embed" // the example list
 	"errors"
 	"fmt"
@@ -187,23 +188,11 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 
 	// 1. The GPU.
 	if !c.engineEnv(m) {
-		return ExitFailed
+		return ExitRefused
 	}
-	res := c.gpuCheck(m.env)
-	if res.Problem != "" {
-		switch res.Problem {
-		case "engine":
-			fmt.Fprintf(c.err, "ygg models: the engine does not answer: %s\n", res.Line)
-		case "container":
-			fmt.Fprintln(c.err, res.Output)
-			fmt.Fprintf(c.err, "ygg models: the CUDA container failed: %s\n", res.Line)
-		default:
-			fmt.Fprintf(c.err, "missing: %s\n", res.Problem)
-		}
-		fmt.Fprintln(c.err, "ygg models: the GPU is not ready for the engine")
-		return ExitFailed
+	if code := c.setupGPU(m, o.yes); code != ExitDone {
+		return code
 	}
-	fmt.Fprintf(c.out, "gpu: already in place (%s)\n", res.Line)
 
 	// 2. The list.
 	if fresh {
@@ -291,6 +280,83 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 		fmt.Fprintf(c.out, "template: none in the list for %s\n", name)
 	}
 	return ExitDone
+}
+
+// setupGPU is step 1: the GPU check, and, after a printed command and a yes, the repair of the CDI spec.
+func (c *command) setupGPU(m *modelsCtx, yes bool) int {
+	res := c.gpuCheck(m.env)
+	switch res.Problem {
+	case "":
+		fmt.Fprintf(c.out, "gpu: already in place (%s)\n", res.Line)
+		return ExitDone
+	case "engine":
+		return c.engineDown(errors.New(res.Line))
+	case "toolkit":
+		fmt.Fprintln(c.out, "gpu: missing: toolkit")
+		fmt.Fprintln(c.out, "fix: install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg models setup")
+		return ExitStopped
+	case "spec", "stale spec":
+	default:
+		fmt.Fprintln(c.err, res.Output)
+		fmt.Fprintf(c.err, "ygg models: the CUDA container failed: %s\n", res.Line)
+		fmt.Fprintln(c.err, "ygg models: the GPU is not ready for the engine")
+		return ExitFailed
+	}
+	spec := res.Spec
+	if spec == "" {
+		spec = "/etc/cdi/nvidia.yaml"
+	}
+	ctk := c.host.nvidiaCtkName()
+	manual := func(head string) int {
+		fmt.Fprintf(c.err, "ygg models: %s\n  %s cdi generate --output=%s\n", head, ctk, spec)
+		return ExitFailed
+	}
+	fmt.Fprintf(c.out, "ygg models: the GPU's CDI spec is missing (%s); this runs, as root:\n  sudo %s cdi generate --output=%s\n", res.Problem, ctk, spec)
+	if !yes {
+		if !isTerminal(c.in) {
+			return manual("nothing was run; run this as root, then run ygg models setup again:")
+		}
+		fmt.Fprint(c.out, "Run it? [y/N] ")
+		line, _ := bufio.NewReader(c.in).ReadString('\n')
+		if !isYes(strings.TrimSpace(line)) {
+			return manual("nothing was run; run this as root, then run ygg models setup again:")
+		}
+	}
+	sudo, err := exec.LookPath(c.host.sudoName())
+	if err != nil {
+		return manual("could not generate the spec; run this as root, then run ygg models setup again:")
+	}
+	cmd := exec.CommandContext(c.ctx, sudo, ctk, "cdi", "generate", "--output="+spec) //nolint:gosec // the command was printed and confirmed
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, c.err, c.err
+	if os.Stdin == c.in {
+		cmd.Stdin = os.Stdin // sudo may ask for a password
+	}
+	if err := cmd.Run(); err != nil {
+		return manual("could not generate the spec; run this as root, then run ygg models setup again:")
+	}
+	again := c.gpuCheck(m.env)
+	if again.Problem != "" {
+		fmt.Fprintf(c.err, "ygg models: the GPU is still not ready after the repair (%s)\n", again.Problem)
+		if again.Line != "" {
+			fmt.Fprintln(c.err, again.Line)
+		}
+		return ExitFailed
+	}
+	fmt.Fprintf(c.out, "gpu: set up (%s)\n", again.Line)
+	return ExitDone
+}
+
+// isTerminal is whether in is a terminal: a character device, or a reader that says so with IsTerminal.
+func isTerminal(in io.Reader) bool {
+	if t, ok := in.(interface{ IsTerminal() bool }); ok {
+		return t.IsTerminal()
+	}
+	f, ok := in.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 func isFile(p string) bool {
