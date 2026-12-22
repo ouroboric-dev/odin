@@ -23,7 +23,7 @@ type hostConfig struct {
 // a folder that is not an absolute path (a ~ is not expanded): all refused.
 func ReadFolder(dir string) (string, error) {
 	path := filepath.Join(dir, ConfigFile)
-	data, err := os.ReadFile(path) //nolint:gosec // path is config.yaml in the operator's config folder
+	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return "", err
 	}

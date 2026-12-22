@@ -170,7 +170,7 @@ func (c *command) initFactory(folder, sock string, _ io.Writer, already bool) in
 	body := "# The factory config of this work folder. Add roles, budget caps and a grader section: see the example\n" +
 		"# configs under engine/odin/testdata in the yggdrasil checkout, and the how-to on host setup.\n" +
 		"sandbox:\n  engine: " + sock + "\n"
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path is config.yaml in the operator's own config folder
+	f, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -237,7 +237,7 @@ func (c *command) initTools(folder string, code int) int {
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "installing the devcontainer CLI %s into %s\n", devcontainerCLIVersion, prefix)
-	cmd := exec.Command(npm, args...) //nolint:gosec // npm is resolved by LookPath; the arguments are fixed apart from the prefix
+	cmd := exec.Command(npm, args...) //nolint:gosec // npm comes from LookPath; args are fixed strings and a pinned version
 	cmd.Stdout, cmd.Stderr = c.out, c.err
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintf(c.err, "ygg: the devcontainer CLI install failed (%v). The config is written; run `ygg init` again, or run: %s\n", err, byHand)
@@ -253,7 +253,7 @@ func (c *command) initTools(folder string, code int) int {
 
 // devcontainerCLIAt is the version of the devcontainer CLI that npm installed under prefix, or "" when there is none.
 func devcontainerCLIAt(prefix string) string {
-	b, err := os.ReadFile(filepath.Join(prefix, "node_modules", "@devcontainers", "cli", "package.json")) //nolint:gosec // prefix is under the operator's work folder
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(prefix, "node_modules", "@devcontainers", "cli", "package.json")))
 	if err != nil {
 		return ""
 	}
