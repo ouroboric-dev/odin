@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/snapshot"
@@ -25,7 +25,7 @@ type NewSandbox func(s *SandboxSetup, dir string) (gungnir.Sandbox, error)
 
 // defaultSandbox is the devcontainer driver on the engine factory.yaml names.
 func defaultSandbox(s *SandboxSetup, dir string) (gungnir.Sandbox, error) {
-	return sandbox.New(s.Engine, s.Config, dir)
+	return engineenv.NewDriver(s.Engine, s.Config, dir, engineenv.OperatorWork())
 }
 
 // openSandbox gives the run its driver, when its config has a sandbox section.

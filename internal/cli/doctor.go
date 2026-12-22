@@ -18,6 +18,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/engine"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -407,7 +408,7 @@ func (c *command) engine(f *schema.Factory, report func(level, what, msg string)
 		return nil, nil, false
 	}
 	done = func() { _ = os.RemoveAll(work) }
-	d, err = sandbox.New(f.Sandbox.Engine, sandbox.Config{}, work)
+	d, err = engineenv.NewDriver(f.Sandbox.Engine, sandbox.Config{}, work, engineenv.OperatorWork())
 	if err != nil {
 		done()
 		report("ERROR", "sandbox", err.Error())

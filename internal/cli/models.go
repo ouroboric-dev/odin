@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/engineenv"
 )
 
 // shellSafePath is what ygg models server prints unquoted for a path: nothing a shell reads as syntax.
@@ -171,7 +171,7 @@ func (c *command) modelsBuild(args []string) int {
 		return c.refuse(err)
 	}
 	defer os.RemoveAll(work)
-	d, err := sandbox.New(cfg.Sandbox.Engine, sandbox.Config{}, work)
+	d, err := engineenv.NewDriver(cfg.Sandbox.Engine, sandbox.Config{}, work, engineenv.OperatorWork())
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -259,14 +259,20 @@ func (c *command) networkInternal(engine, network string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(work)
-	d, err := sandbox.New(engine, sandbox.Config{}, work)
+	ownWork := engineenv.OperatorWork()
+	d, err := engineenv.NewDriver(engine, sandbox.Config{}, work, ownWork)
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, d.Podman, "network", "inspect", "--format", "{{.Internal}}", network)
-	cmd.Env = d.Env()
+	env := d.Env()
+	if ownWork != "" {
+		if env, err = engineenv.Env(env, engine, ownWork); err != nil {
+			return "", err
+		}
+	}
+	cmd := engineenv.Command(ctx, env, d.Podman, "network", "inspect", "--format", "{{.Internal}}", network)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
