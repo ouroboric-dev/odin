@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -28,7 +29,8 @@ func leavesOf(ctx context.Context, dir string) ([]string, error) {
 	}
 	out, err := git.Output(ctx, dir, "config", "-f", ".gitmodules", "-z", "--get-regexp", `^submodule\..*\.path$`)
 	if err != nil {
-		if strings.Contains(err.Error(), "exit status 1") { // no such key: no leaves
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 1 { // no such key: no leaves
 			return nil, nil
 		}
 		return nil, err
@@ -44,11 +46,8 @@ func leavesOf(ctx context.Context, dir string) ([]string, error) {
 
 // walkLeaves visits the leaves of the project at dir, depth first: a leaf, then its own leaves, down to depth
 // levels (0 is no limit). visit runs before the leaf's own leaves are read, so it may check the leaf out.
-func walkLeaves(ctx context.Context, dir string, depth int, visit func(leafRef)) error {
-	return walkTree(ctx, dir, "", depth, visit)
-}
-
-func walkTree(ctx context.Context, dir, prefix string, depth int, visit func(leafRef)) error {
+// prefix is the path of dir from the project folder, empty for the project itself.
+func walkLeaves(ctx context.Context, dir, prefix string, depth int, visit func(leafRef)) error {
 	paths, err := leavesOf(ctx, dir)
 	if err != nil {
 		return err
@@ -70,7 +69,7 @@ func walkTree(ctx context.Context, dir, prefix string, depth int, visit func(lea
 		if _, err := os.Stat(filepath.Join(l.Dir, ".git")); err != nil {
 			continue
 		}
-		if err := walkTree(ctx, l.Dir, l.Path, max(depth-1, 0), visit); err != nil {
+		if err := walkLeaves(ctx, l.Dir, l.Path, max(depth-1, 0), visit); err != nil {
 			return err
 		}
 	}
@@ -80,7 +79,7 @@ func walkTree(ctx context.Context, dir, prefix string, depth int, visit func(lea
 // projectLeaves lists the leaves under dir that are checked out, depth first, down to depth levels (0 is no limit).
 func projectLeaves(ctx context.Context, dir string, depth int) ([]leafRef, error) {
 	var out []leafRef
-	err := walkLeaves(ctx, dir, depth, func(l leafRef) { out = append(out, l) })
+	err := walkLeaves(ctx, dir, "", depth, func(l leafRef) { out = append(out, l) })
 	return out, err
 }
 
@@ -114,7 +113,7 @@ func (c *command) projectSync(args []string) int {
 		return c.refuse(fmt.Errorf("%s is not a git repository", dir))
 	}
 	var t syncTally
-	err = walkLeaves(c.ctx, dir, depth, func(l leafRef) { c.syncLeaf(l, f.dryRun, &t) })
+	err = walkLeaves(c.ctx, dir, "", depth, func(l leafRef) { c.syncLeaf(l, f.dryRun, &t) })
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -148,6 +147,11 @@ func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
 	}
 	ctx := c.ctx
 	if _, err := os.Stat(filepath.Join(l.Dir, ".git")); err != nil {
+		if dry {
+			fmt.Fprintf(c.out, "would initialise %s and sync it\n", l.Path)
+			t.updated++
+			return
+		}
 		if _, err := git.Run(ctx, l.Parent, "submodule", "update", "--init", "--", l.Rel); err != nil {
 			skip("cannot initialise")
 			return

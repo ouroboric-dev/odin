@@ -242,3 +242,61 @@ func TestProjectLeavesListsDepthFirst(t *testing.T) {
 		t.Fatalf("leaves = %+v, %v", got, err)
 	}
 }
+
+func TestProjectSyncDetachedGuards(t *testing.T) {
+	t.Parallel()
+	st := newSyncTree(t, "wt", "ahead")
+	for n := range st.origins {
+		sg(t, st.leaf(n), "checkout", "-q", "-B", "main", "origin/main")
+	}
+	// wt: detached on origin/main's ancestor, main held by another worktree
+	other := filepath.Join(st.base, "other-wt")
+	sg(t, st.leaf("wt"), "checkout", "-q", "--detach")
+	sg(t, st.leaf("wt"), "worktree", "add", "-q", other, "main")
+	// ahead: local main has a commit origin lacks, HEAD detached on the shared ancestor
+	sg(t, st.leaf("ahead"), "checkout", "-q", "--detach")
+	sg(t, st.leaf("ahead"), "checkout", "-q", "-B", "main")
+	if err := os.WriteFile(filepath.Join(st.leaf("ahead"), "mine.txt"), []byte("m"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sg(t, st.leaf("ahead"), "add", ".")
+	sg(t, st.leaf("ahead"), "commit", "-q", "-m", "mine")
+	mine := sg(t, st.leaf("ahead"), "rev-parse", "main")
+	sg(t, st.leaf("ahead"), "checkout", "-q", "--detach", "origin/main")
+	st.commit(t, "wt", "two")
+	st.commit(t, "ahead", "two")
+	wtMain := sg(t, st.leaf("wt"), "rev-parse", "main")
+	code, out, errOut := ygg(t, "project", "sync", "--project", st.project)
+	if code != ExitFailed {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	for _, want := range []string{
+		"SKIPPED repos/wt: main is checked out in another worktree\n",
+		"SKIPPED repos/ahead: local main has commits origin/main lacks\n",
+		"sync: 0 updated, 0 already at origin/main, 2 skipped\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if got := sg(t, st.leaf("wt"), "rev-parse", "main"); got != wtMain {
+		t.Errorf("wt main moved: %s -> %s", wtMain, got)
+	}
+	if got := sg(t, st.leaf("ahead"), "rev-parse", "main"); got != mine {
+		t.Errorf("ahead main moved: %s -> %s", mine, got)
+	}
+}
+
+func TestProjectSyncDryRunDoesNotInitialise(t *testing.T) {
+	t.Parallel()
+	st := newSyncTree(t, "a")
+	clone := filepath.Join(st.base, "clone")
+	sg(t, st.base, "clone", "-q", st.project, clone)
+	code, out, errOut := ygg(t, "project", "sync", "--project", clone, "--dry-run")
+	if code != 0 || !strings.Contains(out, "would initialise repos/a") {
+		t.Errorf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(clone, "repos", "a", ".git")); err == nil {
+		t.Error("dry run initialised the leaf")
+	}
+}
