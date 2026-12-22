@@ -172,6 +172,7 @@ type flags struct {
 	ledger                                                                                          string          // metrics: --ledger
 	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
 	all, host, gpu, models, json                                                                    bool            // sandbox build: --all; deps bump: --host; metrics: --json
+	repairPath                                                                                      bool            // metrics: --repair-path
 	replace, dryRun                                                                                 bool            // starter: --replace, --dry-run
 	score                                                                                           int             // score: --score
 	well, wrong                                                                                     string          // score: --well, --wrong

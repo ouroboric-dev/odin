@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/run"
 )
 
 // ledgerFile writes lines as a ledger file in a folder of its own, outside any project.
@@ -173,5 +175,46 @@ func TestYggMetricsLedgerRepairPathVerdictAndExitCode(t *testing.T) {
 		if len(lines) < 4 || !strings.HasPrefix(lines[0], "ygg-cost:") || !slices.Equal(lines[2:4], c.want) {
 			t.Errorf("%s: out %q, want repair lines %q after the cost lines", c.name, out, c.want)
 		}
+	}
+}
+
+func TestYggMetricsRepairPathOfARunIDOnlyWhenNamed(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "mode: key-points\n")
+	id, _ := walk(t, dir, config)
+	code, out, errOut := ygg(t, "metrics", id, "--project", dir, "--repair-path")
+	if code != ExitFailed {
+		t.Fatalf("exit %d, stderr %q:\n%s", code, errOut, out)
+	}
+	tail := "repair path: missing step raised: no finding_raised line\nrepair path: 0 finding(s) raised, 0 fixed, 0 closed\n"
+	cost := strings.Index(out, "cost:")
+	if cost < 0 || !strings.HasSuffix(out, tail) || strings.Index(out, "repair path:") < cost {
+		t.Errorf("want the text output, then %q:\n%s", tail, out)
+	}
+	code, out, errOut = ygg(t, "metrics", id, "--project", dir)
+	if code != ExitDone || strings.Contains(out, "repair path:") {
+		t.Errorf("without the flag: exit %d, stderr %q:\n%s", code, errOut, out)
+	}
+	code, out, _ = ygg(t, "metrics", id, "--project", dir, "--json")
+	if code != ExitDone || strings.Contains(out, "repair_path") || strings.Contains(out, "RepairPath") {
+		t.Errorf("--json: exit %d:\n%s", code, out)
+	}
+	for name, args := range map[string][]string{
+		"a range":  {"metrics", id + ".." + id, "--project", dir, "--repair-path"},
+		"compare":  {"metrics", "--compare", id, id, "--project", dir, "--repair-path"},
+		"json":     {"metrics", id, "--project", dir, "--repair-path", "--json"},
+		"a ledger": {"metrics", "--ledger", filepath.Join(run.Dir(dir, id), "ledger.jsonl"), "--repair-path"},
+	} {
+		if code, out, errOut := ygg(t, args...); code != ExitRefused || out != "" || errOut == "" {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want a refusal", name, code, out, errOut)
+		}
+	}
+	path := filepath.Join(run.Dir(dir, id), "ledger.jsonl")
+	good, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, []byte(strings.Replace(string(good), `"ygg.mode":"key-points"`, `"ygg.mode":"unattended"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := ygg(t, "metrics", id, "--project", dir, "--repair-path"); code != ExitRefused || out != "" || !strings.Contains(errOut, "can't be trusted") {
+		t.Errorf("a changed ledger: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

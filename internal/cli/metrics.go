@@ -21,27 +21,34 @@ import (
 func (c *command) metrics(args []string) int {
 	ledgerGiven := slices.ContainsFunc(args, isLedgerArg)
 	if i := slices.Index(args, "--compare"); i >= 0 {
+		if slices.Contains(args, "--repair-path") {
+			return c.refuse(errors.New("--repair-path reads one run: it can't go with --compare"))
+		}
 		if ledgerGiven {
 			return c.refuse(errors.New("--ledger reads one file: it can't go with --compare"))
 		}
 		return c.compare(slices.Delete(slices.Clone(args), i, i+1))
 	}
-	if ledgerGiven && (slices.Contains(args, "--repair-path") || slices.Contains(args, "-repair-path")) {
-		return c.refuse(errors.New("--ledger can't go with --repair-path"))
-	}
 	f, pos, ok := c.parse("metrics", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&f.json, "json", false, "print JSON, not text")
+		fs.BoolVar(&f.repairPath, "repair-path", false, "print the repair path verdict of one run")
 		fs.StringVar(&f.ledger, "ledger", "", "read the ledger file at this path, in place of a run")
 	})
 	if !ok {
 		return ExitRefused
 	}
 	if f.set["ledger"] {
+		if f.set["repair-path"] {
+			return c.refuse(errors.New("--ledger can't go with --repair-path"))
+		}
 		return c.ledgerCost(f, pos)
 	}
 	if len(pos) != 1 {
 		fmt.Fprintf(c.err, "ygg metrics: want 1 argument(s), got %d\n%s", len(pos), usage)
 		return ExitRefused
+	}
+	if f.repairPath && (strings.Contains(pos[0], "..") || f.json) {
+		return c.refuse(errors.New("--repair-path reads one run id: it can't go with a range or --json"))
 	}
 	project, err := filepath.Abs(f.project)
 	if err != nil {
@@ -72,6 +79,12 @@ func (c *command) metrics(args []string) int {
 		return c.printJSON(runs)
 	case single:
 		runs[0].WriteText(c.out)
+		if f.repairPath {
+			metrics.WriteRepairPath(c.out, runs[0].RepairPath)
+			if !runs[0].RepairPath.Complete() {
+				return ExitFailed
+			}
+		}
 	default:
 		metrics.WriteRange(c.out, runs)
 	}

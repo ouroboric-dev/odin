@@ -88,6 +88,8 @@ type Run struct {
 	Retries      int                `json:"retries"`
 	Warnings     []string           `json:"warnings"` // things that do not add up, such as a ledger and run.json that disagree
 
+	RepairPath RepairVerdict `json:"-"` // printed with --repair-path, in no record
+
 	Loops         Loops         `json:"loops"`
 	Review        Review        `json:"review"`
 	Findings      Findings      `json:"findings"`
