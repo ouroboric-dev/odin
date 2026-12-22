@@ -220,12 +220,3 @@ func (c *command) gpuOutcome(engine string, res gpuResult) int {
 	fmt.Fprintln(c.err, "fix: after a driver update, run: ygg gpu setup")
 	return ExitFailed
 }
-
-// specTarget is the file ygg writes the CDI spec to: the stale spec the check found, else nvidia.yaml in the last
-// CDI folder.
-func specTarget(res gpuResult, cdi []string) string {
-	if res.Spec != "" {
-		return res.Spec
-	}
-	return filepath.Join(cdi[len(cdi)-1], "nvidia.yaml")
-}

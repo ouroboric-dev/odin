@@ -171,7 +171,7 @@ func TestGPUCheckUsageErrors(t *testing.T) {
 // serial: sets the environment.
 func TestGPUHelp(t *testing.T) {
 	g := newGPUCmdFixture(t)
-	want := "  ygg gpu        [--folder <dir>] [--config <factory.yaml>] check | setup"
+	want := "  ygg gpu        [--folder <dir>] [--config <factory.yaml>] check"
 	for _, a := range []string{"--help", "-h", "help"} {
 		code, out, _ := runYgg("gpu", a)
 		if code != 0 || !strings.Contains(out, want+"\n") {

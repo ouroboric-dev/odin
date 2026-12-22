@@ -66,7 +66,7 @@ const usage = `usage:
   ygg models     [--models <file>] [--folder <dir>] setup [--weights <dir>] [--state <dir>] [--price <in:out[:cache_read]>] [--model <name>] [--yes]
   ygg models     [--models <file>] [--folder <dir>] start | stop | status | load <name> | template <name> | clean [--state] [--weights]
   ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]   (advanced)
-  ygg gpu        [--folder <dir>] [--config <factory.yaml>] check | setup
+  ygg gpu        [--folder <dir>] [--config <factory.yaml>] check
   ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
 exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused: the provider's quota is used up,
   5 done, with tasks given up (unattended)
