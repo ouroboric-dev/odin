@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -41,7 +42,7 @@ func (c *command) gpu(args []string) int {
 		return refuseUsage("no subcommand")
 	}
 	sub := rest[0]
-	if sub != "check" {
+	if sub != "check" && sub != "setup" {
 		return refuseUsage("unknown subcommand %q", sub)
 	}
 	if err := fs.Parse(rest[1:]); err != nil {
@@ -101,5 +102,36 @@ func (c *command) gpu(args []string) int {
 	if err != nil {
 		return c.gpuOutcome(engine, gpuResult{Problem: "engine", Line: err.Error()})
 	}
+	if sub == "setup" {
+		return c.gpuSetup(engine, env)
+	}
 	return c.gpuOutcome(engine, c.gpuCheck(env))
+}
+
+// gpuSetup is ygg gpu setup: it writes a missing or stale CDI spec with one printed sudo command, then checks.
+func (c *command) gpuSetup(engine string, env []string) int {
+	res := c.gpuCheck(env)
+	if res.Problem == "spec" || res.Problem == "stale spec" {
+		file := specTarget(res, c.host.cdiFolders())
+		sudo, ctk := c.host.sudoName(), c.host.nvidiaCtkName()
+		gen := ctk + " cdi generate --output=" + file
+		fmt.Fprintf(c.out, "ygg gpu: the CDI spec is missing (%s); running as root:\n  %s %s\n", res.Problem, sudo, gen)
+		fail := func() int {
+			fmt.Fprintf(c.err, "ygg gpu: could not generate the spec; run this as root, then run ygg gpu check:\n  %s\n", gen)
+			return ExitFailed
+		}
+		path, err := exec.LookPath(sudo)
+		if err != nil {
+			return fail()
+		}
+		cmd := exec.CommandContext(c.ctx, path, ctk, "cdi", "generate", "--output="+file) //nolint:gosec // the command was printed
+		cmd.Stdin = c.in
+		cmd.Stdout = c.err
+		cmd.Stderr = c.err
+		if cmd.Run() != nil {
+			return fail()
+		}
+		res = c.gpuCheck(env)
+	}
+	return c.gpuOutcome(engine, res)
 }

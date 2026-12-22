@@ -131,7 +131,6 @@ func TestGPUCheckUsageErrors(t *testing.T) {
 	}{
 		{"no subcommand", func(g *gpuCmdFixture) []string { return []string{"gpu", "--config", g.config} }, nil, "ygg gpu: no subcommand\n"},
 		{"unknown subcommand", func(g *gpuCmdFixture) []string { return []string{"gpu", "nope"} }, nil, "ygg gpu: unknown subcommand \"nope\"\n"},
-		{"setup not built", func(g *gpuCmdFixture) []string { return []string{"gpu", "setup"} }, nil, "ygg gpu: unknown subcommand \"setup\"\n"},
 		{"unknown flag", func(g *gpuCmdFixture) []string { return []string{"gpu", "check", "--nope"} }, nil, "ygg gpu: flag provided but not defined: -nope\n"},
 		{"extra argument", func(g *gpuCmdFixture) []string { return []string{"gpu", "check", "extra", "--config", g.config} }, nil, "ygg gpu: unexpected argument \"extra\"\n"},
 		{"unreadable config", func(g *gpuCmdFixture) []string { return []string{"gpu", "check", "--config", g.config + ".none"} }, nil, "ygg gpu: cannot read "},
