@@ -759,6 +759,97 @@ func TestDashboardTheSameIDInTwoWorkspaces(t *testing.T) {
 	}
 }
 
+// engineDashboard is a dashboard over one workspace and one waiting run, with the given probe and a
+// factory.yaml (factoryText) in the workspace's folder. recorded is "workspace" when the run's run.json records
+// that file as its config, "other" when it records another file, and "" when it records none.
+func engineDashboard(t *testing.T, probe EngineProbe, factoryText, recorded string) (*dashboard, *fakeStarter) {
+	t.Helper()
+	x := &dashboard{studio: t.TempDir(), a: t.TempDir(), gate: runID(1401)}
+	x.src = &fakeSource{workspaces: []workspace.Entry{{Name: "example-studio", Dir: x.studio}}, runs: map[string][]runindex.Ref{}}
+	dir := copyRun(t, fixture(t, "Gate"), x.a, x.gate, nil)
+	x.src.add("example-studio", dir, "alpha")
+	switch recorded {
+	case "workspace":
+		recordConfig(t, dir, filepath.Join(x.studio, "factory.yaml"))
+	case "other":
+		recordConfig(t, dir, filepath.Join(t.TempDir(), "factory.yaml"))
+	}
+	if factoryText != "" {
+		writeTo(t, filepath.Join(x.studio, "factory.yaml"), factoryText)
+	}
+	x.start = &fakeStarter{}
+	sink := func(project, id, gate, verb string) (*os.File, error) { return os.OpenFile(os.DevNull, os.O_WRONLY, 0) }
+	d, err := NewDashboard(DashboardOptions{Source: x.src, Start: x.start.start, Output: sink, Probe: probe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.d = d
+	return x, x.start
+}
+
+func TestDashboardAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
+	const engine = "unix:///run/ygg-made-up.sock"
+	factory := strings.Replace(sandboxFactory, "unix:///run/ygg-test.sock", engine, 1)
+	noSandbox := strings.Replace(factory, "sandbox:\n  engine: "+engine+"\n", "", 1)
+
+	t.Run("probe fails", func(t *testing.T) {
+		pr := &probeRecorder{err: errors.New("connection refused")}
+		x, start := engineDashboard(t, pr.probe, factory, "workspace")
+		w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("approve = %d: %s; want 503", w.Code, w.Body)
+		}
+		if !strings.Contains(w.Body.String(), engine) || !strings.Contains(w.Body.String(), "doesn't answer") {
+			t.Errorf("body %s, want engine %q and %q", w.Body, engine, "doesn't answer")
+		}
+		if pr.count() != 1 || len(pr.engines) != 1 || pr.engines[0] != engine {
+			t.Errorf("probe engines %v, want one %q", pr.engines, engine)
+		}
+		if start.count() != 0 {
+			t.Errorf("started %d processes, want 0", start.count())
+		}
+	})
+	t.Run("probe succeeds", func(t *testing.T) {
+		pr := &probeRecorder{}
+		x, start := engineDashboard(t, pr.probe, factory, "workspace")
+		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+			t.Fatalf("approve = %d: %s; want 202", w.Code, w.Body)
+		}
+		if pr.count() != 1 || pr.engines[0] != engine {
+			t.Errorf("probe engines %v, want one %q", pr.engines, engine)
+		}
+		if start.count() != 1 {
+			t.Errorf("started %d processes, want 1", start.count())
+		}
+	})
+	t.Run("recorded config is not the workspace's", func(t *testing.T) {
+		pr := &probeRecorder{err: errors.New("connection refused")}
+		x, start := engineDashboard(t, pr.probe, factory, "other")
+		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+			t.Fatalf("approve = %d: %s; want 202", w.Code, w.Body)
+		}
+		if pr.count() != 0 {
+			t.Errorf("probed %d times, want 0", pr.count())
+		}
+		if start.count() != 1 {
+			t.Errorf("started %d processes, want 1", start.count())
+		}
+	})
+	t.Run("config has no sandbox section", func(t *testing.T) {
+		pr := &probeRecorder{err: errors.New("connection refused")}
+		x, start := engineDashboard(t, pr.probe, noSandbox, "workspace")
+		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+			t.Fatalf("approve = %d: %s; want 202", w.Code, w.Body)
+		}
+		if pr.count() != 0 {
+			t.Errorf("probed %d times, want 0", pr.count())
+		}
+		if start.count() != 1 {
+			t.Errorf("started %d processes, want 1", start.count())
+		}
+	})
+}
+
 // TestDashboardRefusesAnIDTwoFoldersOfAWorkspaceShare: the routes name a run by its id alone, so when two folders of
 // one workspace hold the same id the dashboard cannot tell which is meant. It lists both, and refuses (409) to open or
 // answer either, naming both projects: it never guesses.

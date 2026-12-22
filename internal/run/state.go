@@ -76,6 +76,9 @@ type State struct {
 	ConfigSHA256    string                   `json:"config_sha256"`
 	Brief           string                   `json:"brief,omitempty"`
 	BriefSHA256     string                   `json:"brief_sha256,omitempty"`
+	Reference       string                   `json:"reference,omitempty"`         // the brief's reference (a ticket id), from the factory config's run_name pattern
+	Title           string                   `json:"title,omitempty"`             // the run's title, when one is given
+	Name            string                   `json:"name,omitempty"`              // the name the run was given
 	DesignSHA256    string                   `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
 	EarlierUISHA256 string                   `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
 	Roles           map[string]RoleRecord    `json:"roles"`
@@ -207,6 +210,9 @@ type LoopRecord struct {
 	// fails, so a check after it keeps its findings of an earlier attempt: the gate file of a loop that gave up says
 	// which attempt each finding's source last saw (spec §7.3). A state written before this field has none.
 	CheckRan map[string]int `json:"check_ran,omitempty"`
+	// FullRan is the checks of the ladder whose extra full run a full: task loop has already done, once per
+	// loop. A state written before this field has none, and the loop runs it again.
+	FullRan []string `json:"full_ran,omitempty"`
 }
 
 // CheckView is how one check of a loop's ladder ended, as its typed result (ygg.check/v1) says, for the sessions of
@@ -273,9 +279,10 @@ type LeafRecord struct {
 	// own pin.
 	Realm        string `json:"realm,omitempty"`
 	RealmVersion string `json:"realm_version,omitempty"`
-	// Checked is the passed checks of the leaf's last checked commit, one record a check, in the order they passed
-	// (change checks-run-once). The loop's check step writes them: KeepPassed when a check passes, DropPassed when
-	// it does not. A run saved before the change has none.
+	// Checked is the passed checks of the leaf, in the order they passed (change checks-run-once): the records of its
+	// last checked commit, one a check, and the full records of earlier commits, which stay with their commit. The
+	// loop's check step writes them: KeepPassed when a check passes, DropPassed or DropPassedOn when it does not. A
+	// run saved before the change has none.
 	Checked []CheckRecord `json:"checked,omitempty"`
 	// Landed is the commit that the leaf's last land checked and landed on its main (change checks-run-once). A run
 	// saved before the change has none.
@@ -287,6 +294,7 @@ type LeafRecord struct {
 // ran it; the design input; the contract of the API leaf it consumes; and, in a run with a binding contract, its hash
 // and the operations built (change binding-contract-and-scenarios). A record belongs to its run.
 type CheckRecord struct {
+	Form         string    `json:"form,omitempty"` // the form the check ran in; empty means full
 	Check        string    `json:"check"`
 	Commit       string    `json:"commit"`                  // the leaf commit it ran on
 	Main         string    `json:"main"`                    // the commit of the leaf's main when it ran
@@ -299,11 +307,37 @@ type CheckRecord struct {
 	Ended        time.Time `json:"ended"`                   // when it ended
 }
 
-// KeepPassed records c, a check that passed. A record of another commit goes first, and so does an earlier record of
-// the same check: a check run again keeps only its last result.
+// The forms of a check record.
+const (
+	FormFull   = "full"
+	FormScoped = "scoped"
+)
+
+// Full is true when the check ran in its full form: a record with no form, as an old run.json has, is full.
+func (c CheckRecord) Full() bool { return c.Form == "" || c.Form == FormFull }
+
+// KeepPassed records c, a check that passed. An earlier record of the same check on the same commit goes first: a
+// check run again keeps only its last result. So does every record of another commit that is not full; a full record
+// of another commit stays with its commit.
 func (l *LeafRecord) KeepPassed(c CheckRecord) {
-	l.Checked = slices.DeleteFunc(l.Checked, func(k CheckRecord) bool { return k.Commit != c.Commit || k.Check == c.Check })
+	l.Checked = slices.DeleteFunc(l.Checked, func(k CheckRecord) bool {
+		if k.Commit == c.Commit {
+			return k.Check == c.Check
+		}
+		return !k.Full()
+	})
 	l.Checked = append(l.Checked, c)
+}
+
+// DropPassedOn drops the records of check that are not full or are of commit, which did not pass there. A full record
+// of another commit stays.
+func (l *LeafRecord) DropPassedOn(check, commit string) {
+	l.Checked = slices.DeleteFunc(l.Checked, func(k CheckRecord) bool {
+		return k.Check == check && (!k.Full() || k.Commit == commit)
+	})
+	if len(l.Checked) == 0 {
+		l.Checked = nil
+	}
 }
 
 // DropPassed drops the record of check, which did not pass, or whose service did not answer.

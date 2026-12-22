@@ -685,3 +685,24 @@ func TestRunsRmEscapesWhatItPrints(t *testing.T) {
 		wants(t, fmt.Sprint(args), all, `\n`)
 	}
 }
+
+// serial: sets XDG_CONFIG_HOME.
+func TestRunsRmPlanShowsTheShownName(t *testing.T) {
+	w := newRmWorld(t)
+	project := rmProject(t, "slotbook")
+	a := w.add(t, project, rmRun{id: rmA, ws: "es", updated: time.Now().Add(-48 * time.Hour)})
+	b := w.add(t, project, rmRun{id: rmB, ws: "es", updated: time.Now().Add(-48 * time.Hour)})
+	rmWrite(t, filepath.Join(a, "run.json"), `{"schema":"ygg.run/v3","id":"`+rmA+`","status":"done","name":"Shiny run"}`)
+	rmWrite(t, filepath.Join(b, "run.json"), `{not json`)
+
+	code, out, errOut := ygg(t, "runs", "rm", rmA, rmB, "--dry-run", "--no-containers")
+	if code == ExitDone {
+		t.Fatalf("exit %d: the unreadable run should be refused, as before:\n%s%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "run "+rmA+" Shiny run ("+project+"), level run: ok") {
+		t.Errorf("the plan line of %s carries no name:\n%s", rmA, out)
+	}
+	if !strings.Contains(out, "run "+rmB+", level run: refused") {
+		t.Errorf("the plan line of %s is not its id alone:\n%s", rmB, out)
+	}
+}

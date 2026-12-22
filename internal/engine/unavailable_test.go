@@ -79,7 +79,7 @@ func TestACheckWhoseServiceDidNotAnswerOnceIsRunAgainInTheSameAttempt(t *testing
 	if n := strings.Count(text, `"event":"check_result"`); n != 2 {
 		t.Errorf("the ledger has %d check_result lines, want 2: the run with no service, and the one after it:\n%s", n, text)
 	}
-	for _, want := range []string{`"ygg.result":"unit: exit status 1","ygg.note":"a service did not answer: ` + serviceDown + `; the check judged nothing: no finding, no attempt"`, "unit: exit 0"} {
+	for _, want := range []string{`"ygg.result":"unit: exit status 1","ygg.note":"a service did not answer: ` + serviceDown + `; the check judged nothing: no finding, no attempt; form: full"`, "unit: exit 0"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the ledger lacks %s:\n%s", want, text)
 		}

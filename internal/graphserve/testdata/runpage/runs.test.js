@@ -168,3 +168,15 @@ assert.strictEqual(R.flashes("failed", false, true), false);  // in view: steady
 assert.strictEqual(R.flashes("failed", true, false), false);  // Motion off or reduced motion: steady
 assert.strictEqual(R.flashes("none", true, true), false);     // no dot, nothing to flash
 console.log("ok");
+
+// match: the lower-cased query is a substring of the reference, name, title or id; empty matches all.
+{
+  const m = e("run-9", "done", { reference: "OU-42", name: "Alpha", title: "Fix the Thing" });
+  assert.strictEqual(R.match(m, ""), true);
+  assert.strictEqual(R.match(m, "ou-42"), true);
+  assert.strictEqual(R.match(m, "ALPHA"), true);
+  assert.strictEqual(R.match(m, "the thing"), true);
+  assert.strictEqual(R.match(m, "run-9"), true);
+  assert.strictEqual(R.match(m, "zzz"), false);
+  assert.strictEqual(R.match(e("x", "done"), "ou"), false);
+}

@@ -51,11 +51,16 @@ type Line struct {
 	// Disposable marks a run whose project is a clone made for the run (ygg run --disposable-clone). The last line of a
 	// run wins, and an end line copies the run's last line, so it keeps the marker. Reindex never writes it.
 	Disposable bool `json:"disposable,omitempty"`
+	// Reference, Title and Name are the run's, from its run record; a line written before they existed has none.
+	Reference string `json:"reference,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Name      string `json:"name,omitempty"`
 }
 
 // Ref is the folded view of one run folder: its last line, and whether that line is an end.
 type Ref struct {
 	Run, Workspace, Dir, Graph, Brief, Org, Umbrella, Product, Leaf string
+	Reference, Title, Name                                          string
 	Ended, Disposable                                               bool
 }
 
@@ -236,7 +241,8 @@ func (i *Index) refs(keep func(Line) bool) ([]Ref, error) {
 	for _, l := range fold(ls) {
 		if keep(l) {
 			out = append(out, Ref{Run: l.Run, Workspace: l.Workspace, Dir: l.Dir, Graph: l.Graph, Brief: l.Brief,
-				Org: l.Org, Umbrella: l.Umbrella, Product: l.Product, Leaf: l.Leaf, Ended: l.Event == EventEnd, Disposable: l.Disposable})
+				Org: l.Org, Umbrella: l.Umbrella, Product: l.Product, Leaf: l.Leaf, Ended: l.Event == EventEnd, Disposable: l.Disposable,
+				Reference: l.Reference, Title: l.Title, Name: l.Name})
 		}
 	}
 	sort.Slice(out, func(a, b int) bool {

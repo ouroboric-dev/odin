@@ -16,10 +16,11 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/runname"
 	"github.com/ouroboric-dev/odin/internal/runview"
 )
 
-const runsUsage = "ygg runs: want rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] " +
+const runsUsage = "ygg runs: want rename <run-id> [<name>] [--project <dir>] | rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] " +
 	"[--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--yes] [--skip-refused] [--discard-unpushed]"
 
 // listStates are the state words of the run list (gungnir's run-list.schema.json, runview's runState): what --state
@@ -32,15 +33,90 @@ var runsNow = time.Now
 // unassigned is the dashboard's name for the runs of no workspace, which --workspace takes for them.
 const unassigned = "unassigned"
 
-// runs runs ygg runs; its one verb is rm.
+// runs runs ygg runs; its verbs are rm and rename.
 func (c *command) runs(args []string) int {
 	if len(args) == 0 {
 		return c.refuse(errors.New(runsUsage))
 	}
-	if args[0] != "rm" {
-		return c.refuse(fmt.Errorf("ygg runs: unknown subcommand %q; %s", args[0], runsUsage))
+	switch args[0] {
+	case "rm":
+		return c.runsRm(args[1:])
+	case "rename":
+		return c.runsRename(args[1:])
 	}
-	return c.runsRm(args[1:])
+	return c.refuse(fmt.Errorf("ygg runs: unknown subcommand %q; %s", args[0], runsUsage))
+}
+
+// runsRename runs ygg runs rename <run-id> [<name>]: it sets the run's name in run.json and in a new line of the
+// index; no name, or an empty one, clears it. The run is looked up in the index, and --project picks the one in that
+// project when the id is in more than one. A name runname.Valid refuses, and a run that holds its lock, change nothing.
+func (c *command) runsRename(args []string) int {
+	f, pos, ok := c.parse("runs rename", args, -1, nil)
+	if !ok {
+		return ExitRefused
+	}
+	if len(pos) < 1 || len(pos) > 2 || f.set["mode"] {
+		return c.refuse(errors.New(runsUsage))
+	}
+	id, name := pos[0], ""
+	if len(pos) == 2 {
+		name = strings.TrimSpace(pos[1])
+	}
+	if name != "" && !runname.Valid(name, run.CurrentUser()) {
+		return c.refuse(fmt.Errorf("the name %s is not a run name: it may not hold a path (a / or \\, a leading ~, a drive letter), "+
+			"the name of the user running ygg, a control character, or more than 80 characters", shown(name)))
+	}
+	project := ""
+	if f.set["project"] {
+		var err error
+		if project, err = filepath.Abs(f.project); err != nil {
+			return c.refuse(err)
+		}
+	}
+	idx, err := index()
+	if err != nil {
+		return c.refuse(err)
+	}
+	all, err := idx.All()
+	if err != nil {
+		return c.refuse(fmt.Errorf("the run index: %w", err))
+	}
+	var dirs []string
+	for _, r := range all {
+		if r.Run == id && (project == "" || runindex.ProjectOf(r.Dir) == project) {
+			dirs = append(dirs, r.Dir)
+		}
+	}
+	switch {
+	case len(dirs) == 0:
+		return c.refuse(fmt.Errorf("the run index holds no run %s", shown(id)))
+	case len(dirs) > 1:
+		return c.refuse(fmt.Errorf("run %s is in more than one project (%s): --project <dir> names the one to rename", shown(id), shown(strings.Join(dirs, ", "))))
+	}
+	dir := dirs[0]
+	if run.Locked(dir) {
+		return c.refuse(fmt.Errorf("run %s holds its lock: it is running, so it is not renamed", shown(id)))
+	}
+	s, err := run.LoadState(dir)
+	if err != nil {
+		return c.refuse(fmt.Errorf("run %s: %w", shown(id), err))
+	}
+	s.Name = name
+	if err := s.Save(dir); err != nil {
+		return c.refuse(fmt.Errorf("run %s: %w", shown(id), err))
+	}
+	l, _ := idx.Last(dir)
+	if l.Event == "" {
+		l.Event = runindex.EventEnd
+	}
+	l.Run, l.Dir, l.Time, l.Name = id, dir, time.Now().UTC(), name
+	c.indexAppend(l)
+	verb := "renamed"
+	if name == "" {
+		verb = "cleared"
+	}
+	fmt.Fprintf(c.out, "%s %s\n", verb, shown(id))
+	return ExitDone
 }
 
 // rmOptions are the flags of ygg runs rm.
@@ -300,6 +376,21 @@ func shown(s string) string {
 	return strconv.Quote(s)
 }
 
+// planName is the shown name of a decision's run, with a space before it, or "" when its run.json cannot be read.
+func planName(d runclean.Decision) string {
+	if d.Dir == "" {
+		return ""
+	}
+	s, err := run.LoadStateToRead(d.Dir)
+	if err != nil {
+		return ""
+	}
+	if n := shownName(s); n != "" {
+		return " " + n
+	}
+	return ""
+}
+
 // printPlan prints one line a decision of the plan, then a count; it returns how many runs may go and how many are
 // refused.
 func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
@@ -312,7 +403,7 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 		}
 		ok++
 		bytes += d.Bytes
-		fmt.Fprintf(c.out, "run %s (%s), level %s: ok, %s\n", shown(d.Run), shown(d.Project), d.Level, size(d.Bytes))
+		fmt.Fprintf(c.out, "run %s%s (%s), level %s: ok, %s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes))
 	}
 	fmt.Fprintf(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
 	return ok, refused

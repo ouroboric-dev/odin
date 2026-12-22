@@ -1,6 +1,7 @@
 package graphserve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -34,6 +36,10 @@ type Command struct {
 // Starter starts a process and returns at once. The function it returns waits for the process to end. A test gives a
 // fake; the default starts this executable.
 type Starter func(Command) (wait func() error, err error)
+
+// EngineProbe reports whether the container engine answers, nil when it does. A test gives a fake; the default
+// does nothing (a server with no probe answers as before).
+type EngineProbe func(ctx context.Context, engine string) error
 
 // OutputSink opens the file that takes what the process of verb ("approve" or "reject") prints, for a run of project and the gate it answers.
 // The server closes the file when the process ends. AnswerLog is the one the graph editor uses.
@@ -126,6 +132,16 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		s.release(dir)
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is running: another process holds its lock", id))
 		return
+	}
+	if s.engine != "" && s.probe != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		err := s.probe(ctx, s.engine)
+		cancel()
+		if err != nil {
+			s.release(dir)
+			fail(w, http.StatusServiceUnavailable, fmt.Errorf("the container engine %s doesn't answer, so run %s was not answered and is still waiting at %s: %w", s.engine, id, b.Gate, err))
+			return
+		}
 	}
 	args := []string{verb, id, b.Gate, "--project", s.project}
 	if text != "" {

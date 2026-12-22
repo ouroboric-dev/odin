@@ -528,8 +528,8 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 	if s.Status == run.StatusRunning && !run.Locked(dir) {
 		status += " (no ygg process holds it: interrupted; ygg resume " + s.ID + ")"
 	}
-	fmt.Fprintf(c.out, "run:      %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
-		s.ID, status, s.Mode, s.Graph, s.GraphVersion, s.Position)
+	fmt.Fprintf(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
+		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)
 	if now, err := metrics.Current(dir); err == nil && now.Node != "" && s.Status == run.StatusRunning {
 		if now.Between {
 			fmt.Fprintf(c.out, "now:      between nodes, after %s (attempt %d)\n", now.Node, now.Attempt)

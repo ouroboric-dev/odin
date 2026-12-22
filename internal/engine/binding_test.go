@@ -225,7 +225,7 @@ func TestARunWithAContractStepBindsTheContract(t *testing.T) {
 	})
 	t.Run("a check's record holds what the check was given", func(t *testing.T) {
 		got := r.State.Leaves["repos/api"].Checked
-		if len(got) == 0 || got[0].Bound != sha+" healthCheck,getVersion,listGalleries" {
+		if len(got) == 0 || got[len(got)-1].Bound != sha+" healthCheck,getVersion,listGalleries" {
 			t.Errorf("the API leaf has the records %+v; want unit's, with the contract's hash and task 2's operations", got)
 		}
 	})

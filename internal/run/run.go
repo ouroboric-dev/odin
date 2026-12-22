@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/plan"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/remote"
+	"github.com/ouroboric-dev/odin/internal/runname"
 	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/version"
 	"github.com/ouroboric-dev/odin/internal/views"
@@ -1277,6 +1279,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, GuardWaived: map[string]bool{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
 	}}
+	r.State.Reference = startReference(setup)
 	started := gungnir.Event{Name: gungnir.EventRunStarted, Mode: setup.Mode, ConfigHash: setup.ConfigSHA256, FactoryVersion: r.State.Factory,
 		Note: graphNote(setup.GraphPack) + "; " + realmNote(setup.Realms)}
 	if setup.Design != nil {
@@ -1702,4 +1705,25 @@ func sum(b []byte) string {
 // Resumed logs run_resumed with the build of ygg that resumes the run, which may not be the build that started it.
 func (r *Run) Resumed(note string) error {
 	return r.Log(gungnir.Event{Name: gungnir.EventRunResumed, Mode: r.State.Mode, Note: note, FactoryVersion: version.Factory()})
+}
+
+// startReference is the brief's reference under the config's run_name pattern, or "" when there is none or it is not valid.
+func startReference(setup *Setup) string {
+	if setup.Config == nil || setup.Config.RunName == nil {
+		return ""
+	}
+	ref := runname.Reference(setup.Config.RunName.Reference.Pattern, runname.Heading(setup.BriefText))
+	if !runname.Valid(ref, CurrentUser()) {
+		return ""
+	}
+	return ref
+}
+
+// CurrentUser is the name of the user running ygg, or "" when it cannot be told.
+func CurrentUser() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.Username
 }

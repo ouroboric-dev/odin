@@ -56,9 +56,10 @@ type Source interface {
 // DashboardOptions are what the dashboard reads from and starts.
 type DashboardOptions struct {
 	Source Source
-	Key    string     // 32 hex characters; empty: a new random key
-	Start  Starter    // as Options.Start
-	Output OutputSink // as Options.Output
+	Key    string      // 32 hex characters; empty: a new random key
+	Start  Starter     // as Options.Start
+	Output OutputSink  // as Options.Output
+	Probe  EngineProbe // as Options.Probe; nil: ProbeEngine
 	// ConfigDir is the operator's config folder: the logs of the dashboard's cleans are in its clean-logs/, outside
 	// anything a clean removes. "": the dashboard starts no clean.
 	ConfigDir string
@@ -67,14 +68,15 @@ type DashboardOptions struct {
 // Dashboard serves the run dashboard. Every run route is answered by a Server of the run's project, made for the
 // request, that shares the dashboard's reader, key, Starter, OutputSink and the runs being answered.
 type Dashboard struct {
-	src     Source
-	key     string
-	runs    *runview.Reader
-	start   Starter
-	output  OutputSink
-	answers *answers // one answer or clean at a time for a run folder, across every workspace
-	probe   runclean.Probe
-	config  string // DashboardOptions.ConfigDir
+	src        Source
+	key        string
+	runs       *runview.Reader
+	start      Starter
+	output     OutputSink
+	answers    *answers // one answer or clean at a time for a run folder, across every workspace
+	probe      EngineProbe
+	cleanProbe runclean.Probe
+	config     string // DashboardOptions.ConfigDir
 }
 
 var dashboardKey = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -96,8 +98,11 @@ func NewDashboard(o DashboardOptions) (*Dashboard, error) {
 		return nil, errors.New("the dashboard's key is 32 lower case hex characters")
 	}
 	d := &Dashboard{src: o.Source, key: key, runs: runview.NewReader(16), start: o.Start, output: o.Output,
-		answers: &answers{running: map[string]bool{}}, probe: runclean.NewProbe(),
+		answers: &answers{running: map[string]bool{}}, probe: o.Probe, cleanProbe: runclean.NewProbe(),
 		config: o.ConfigDir}
+	if d.probe == nil {
+		d.probe = ProbeEngine
+	}
 	if d.start == nil {
 		d.start = startYgg
 	}
@@ -185,6 +190,11 @@ func (d *Dashboard) Handler(port int) http.Handler {
 				return
 			}
 			if s := d.runServer(w, ws, r.URL.Query(), "run"); s != nil {
+				if ref, _, _, err := d.runRef(ws, r.URL.Query().Get("run")); err == nil {
+					if _, engine, why, _ := cleanConfig(ws, ref.Dir); why == "" {
+						s.engine, s.probe = engine, d.probe
+					}
+				}
 				s.serveAnswer(w, r, strings.TrimPrefix(route, "api/"))
 			}
 		case "api/clean-plan":

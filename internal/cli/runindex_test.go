@@ -357,3 +357,52 @@ func TestRunDisposableClone(t *testing.T) {
 		}
 	}
 }
+
+// serial: sets XDG_CONFIG_HOME. An end line takes the reference, title and name of the run's record, and keeps what the
+// last line held when the record cannot be read.
+func TestIndexEndCarriesRunNames(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	const id = "20261220-090000-a1b2c3"
+	idx := runindex.Open(filepath.Join(cfg, "ygg"))
+
+	unread := filepath.Join(t.TempDir(), "project")
+	if err := idx.Append(runindex.Line{Event: runindex.EventStart, Run: id, Dir: run.Dir(unread, id),
+		Reference: "B-1", Title: "Old title", Name: "B-1-old-title"}); err != nil {
+		t.Fatal(err)
+	}
+	if warned := endOf(t, unread, id, ""); warned != "" {
+		t.Fatalf("warned: %s", warned)
+	}
+	ls := indexLines(t, cfg, id)
+	if end := ls[len(ls)-1]; end.Reference != "B-1" || end.Title != "Old title" || end.Name != "B-1-old-title" {
+		t.Errorf("an unreadable record: end line %+v; want the last line's names", end)
+	}
+
+	read := filepath.Join(t.TempDir(), "project")
+	dir := run.Dir(read, id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := &run.State{ID: id, Graph: "toy", Reference: "B-2", Title: "New title", Name: "B-2-new-title"}
+	if err := s.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.Append(runindex.Line{Event: runindex.EventStart, Run: id, Dir: dir, Reference: "B-0", Name: "stale"}); err != nil {
+		t.Fatal(err)
+	}
+	if warned := endOf(t, read, id, ""); warned != "" {
+		t.Fatalf("warned: %s", warned)
+	}
+	ls = indexLines(t, cfg, id)
+	if end := ls[len(ls)-1]; end.Reference != "B-2" || end.Title != "New title" || end.Name != "B-2-new-title" {
+		t.Errorf("a readable record: end line %+v; want the record's names", end)
+	}
+
+	c := &command{ctx: context.Background(), out: &bytes.Buffer{}, err: &bytes.Buffer{}}
+	c.indexStart("", dir, "toy", "", nil, false)
+	ls = indexLines(t, cfg, id)
+	if st := ls[len(ls)-1]; st.Event != runindex.EventStart || st.Reference != "B-2" || st.Title != "New title" || st.Name != "B-2-new-title" {
+		t.Errorf("start line %+v; want the record's names", st)
+	}
+}

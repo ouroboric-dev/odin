@@ -159,6 +159,10 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 				delete(s.Refusals, n.ID)
 			}
 		case schema.KindLoop:
+			var runs bool
+			if runs, err = meetsCondition(r, n); !runs || err != nil {
+				break
+			}
 			err = runLoop(ctx, r, n)
 		case schema.KindExec:
 			err = runExec(ctx, r, n)
