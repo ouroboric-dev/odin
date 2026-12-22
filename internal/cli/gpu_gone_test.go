@@ -3,11 +3,12 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 // serial: sets the environment.
-func TestGPUSetupIsGone(t *testing.T) {
+func TestGPUIsAnUnknownCommand(t *testing.T) {
 	g := newGPUFixture(t)
 	dir := filepath.Dir(g.config)
 	cfg := filepath.Join(dir, "gone.yaml")
@@ -31,13 +32,33 @@ func TestGPUSetupIsGone(t *testing.T) {
 	t.Setenv("YGG_NVIDIA_CTK", g.ctk)
 	t.Setenv("YGG_CDI_DIRS", g.cmd.host.cdi[0])
 	t.Setenv("YGG_FOLDER", "")
-	code, _, _ := runYgg("gpu", "--config", cfg, "setup")
-	if code != 2 {
-		t.Errorf("ygg gpu setup: exit %d, want 2", code)
+	if err := os.WriteFile(g.log, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	for _, l := range []string{sudoLog, ctkLog} {
+	for _, args := range [][]string{{"gpu"}, {"gpu", "--config", cfg, "check"}, {"gpu", "--config", cfg, "setup"}, {"gpu", "--help"}} {
+		code, out, errs := runYgg(args...)
+		if code != 2 || out != "" {
+			t.Errorf("ygg %v: exit %d, stdout %q, want 2 and nothing", args, code, out)
+		}
+		if !strings.HasPrefix(errs, "ygg: unknown command \"gpu\"\n") || strings.TrimPrefix(errs, "ygg: unknown command \"gpu\"\n") != usage {
+			t.Errorf("ygg %v: stderr %q, want the unknown command and the usage", args, errs)
+		}
+	}
+	for _, l := range []string{sudoLog, ctkLog, g.log} {
 		if b, _ := os.ReadFile(l); len(b) > 0 {
 			t.Errorf("%s: %q, want nothing", l, b)
+		}
+	}
+	if _, out, _ := runYgg("--help"); strings.Contains(out, "ygg gpu") {
+		t.Error("ygg --help names ygg gpu")
+	}
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"ygg gpu", "YGG_NVIDIA_CTK", "YGG_SUDO", "YGG_CDI_DIRS"} {
+		if strings.Contains(string(readme), s) {
+			t.Errorf("README.md contains %q", s)
 		}
 	}
 }

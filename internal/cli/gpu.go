@@ -193,30 +193,3 @@ func sectionConfig(configPath string) (work, engine string, data []byte, why str
 	}
 	return work, hc.Sandbox.Engine, data, ""
 }
-
-// gpuOutcome prints what gpuCheck found, for ygg gpu, and returns the exit code: 0 ready, 1 the CUDA container
-// failed, 2 the engine does not answer, 3 not ready.
-func (c *command) gpuOutcome(engine string, res gpuResult) int {
-	switch res.Problem {
-	case "":
-		fmt.Fprintln(c.out, "gpu: "+res.Line)
-		return ExitDone
-	case "toolkit":
-		fmt.Fprintln(c.out, "missing: toolkit")
-		fmt.Fprintln(c.out, "fix: install the NVIDIA container toolkit 1.20.1 or later with your package manager (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run: ygg models setup")
-		return ExitStopped
-	case "spec", "stale spec":
-		fmt.Fprintln(c.out, "missing: "+res.Problem)
-		fmt.Fprintln(c.out, "fix: ygg models setup")
-		return ExitStopped
-	case "engine":
-		fmt.Fprintf(c.err, "ygg gpu: the engine %s does not answer: %s\n", engine, res.Line)
-		return ExitRefused
-	}
-	if res.Output != "" {
-		fmt.Fprintln(c.err, res.Output)
-	}
-	fmt.Fprintln(c.err, "ygg gpu: the CUDA container failed: "+res.Line)
-	fmt.Fprintln(c.err, "fix: after a driver update, run: ygg models setup")
-	return ExitFailed
-}
