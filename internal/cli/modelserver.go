@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -101,29 +100,18 @@ func loadedModel(entries []modelEntry) string {
 // checkModelServer is the models section of ygg doctor. It returns why the section cannot run (the config has no
 // models: entry or no sandbox engine), or "" when it ran. It starts, stops and loads nothing.
 func (c *command) checkModelServer(configPath string, report func(level, what, msg string)) (why string) {
-	const noModels = "no models are configured"
-	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
-	if err != nil {
-		return err.Error()
-	}
-	if configPath == "" {
-		configPath = filepath.Join(work, "factory.yaml")
+	work, engine, data, why := sectionConfig(configPath)
+	if why != "" {
+		return why
 	}
 	var cfg struct {
-		Sandbox struct {
-			Engine string `yaml:"engine"`
-		} `yaml:"sandbox"`
 		Models *schema.Models `yaml:"models"`
 		Roles  map[string]struct {
 			Model string `yaml:"model"`
 		} `yaml:"roles"`
 	}
-	data, err := os.ReadFile(configPath) //nolint:gosec // the config the operator names, or the work folder's
-	if err != nil || yaml.Unmarshal(data, &cfg) != nil || cfg.Models == nil {
-		return noModels
-	}
-	if cfg.Sandbox.Engine == "" {
-		return "no sandbox engine is configured"
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return "no models are configured"
 	}
 	listData, err := os.ReadFile(cfg.Models.File) //nolint:gosec // the model list the config names
 	if err != nil {
@@ -135,14 +123,14 @@ func (c *command) checkModelServer(configPath string, report func(level, what, m
 		report("ERROR", "models", err.Error())
 		return ""
 	}
-	env, err := engineenv.Env(os.Environ(), cfg.Sandbox.Engine, work)
+	env, err := engineenv.Env(os.Environ(), engine, work)
 	if err != nil {
-		report("ERROR", "models", fmt.Sprintf("the engine %s does not answer: %v", cfg.Sandbox.Engine, err))
+		report("ERROR", "models", fmt.Sprintf("the engine %s does not answer: %v", engine, err))
 		return ""
 	}
 	state, err := c.containerState(env, list.Server.Name)
 	if err != nil {
-		report("ERROR", "models", fmt.Sprintf("the engine %s does not answer: %v", cfg.Sandbox.Engine, err))
+		report("ERROR", "models", fmt.Sprintf("the engine %s does not answer: %v", engine, err))
 		return ""
 	}
 	if state != "running" {

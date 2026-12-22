@@ -137,23 +137,10 @@ func hostPathsExist(v any) bool {
 // checkGPU is the gpu section of ygg doctor. It returns why the section cannot run (the config has no models:
 // entry or no sandbox engine), or "" when it ran.
 func (c *command) checkGPU(configPath string, report func(level, what, msg string)) (why string) {
-	const noModels = "no models are configured"
-	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
-	if err != nil {
-		return err.Error()
+	work, engine, _, why := sectionConfig(configPath)
+	if why != "" {
+		return why
 	}
-	if configPath == "" {
-		configPath = filepath.Join(work, "factory.yaml")
-	}
-	var hc hostConfig
-	data, err := os.ReadFile(configPath) //nolint:gosec // the config the operator names, or the work folder's
-	if err != nil || yaml.Unmarshal(data, &hc) != nil || hc.Models == nil {
-		return noModels
-	}
-	if hc.Sandbox.Engine == "" {
-		return "no sandbox engine is configured"
-	}
-	engine := hc.Sandbox.Engine
 	env, err := engineenv.Env(os.Environ(), engine, work)
 	if err != nil {
 		report("ERROR", "gpu", fmt.Sprintf("the engine %s does not answer: %v", engine, err))
@@ -180,4 +167,25 @@ func (c *command) checkGPU(configPath string, report func(level, what, msg strin
 		report("fix", "", "after a driver update, run: ygg models setup")
 	}
 	return ""
+}
+
+// sectionConfig is what the gpu and models sections share: the work folder, the sandbox engine and the bytes of
+// the config at configPath (the work folder's factory.yaml when empty). why is set when the section cannot run.
+func sectionConfig(configPath string) (work, engine string, data []byte, why string) {
+	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
+	if err != nil {
+		return "", "", nil, err.Error()
+	}
+	if configPath == "" {
+		configPath = filepath.Join(work, "factory.yaml")
+	}
+	var hc hostConfig
+	data, err = os.ReadFile(configPath) //nolint:gosec // the config the operator names, or the work folder's
+	if err != nil || yaml.Unmarshal(data, &hc) != nil || hc.Models == nil {
+		return "", "", nil, "no models are configured"
+	}
+	if hc.Sandbox.Engine == "" {
+		return "", "", nil, "no sandbox engine is configured"
+	}
+	return work, hc.Sandbox.Engine, data, ""
 }
