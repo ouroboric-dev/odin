@@ -259,7 +259,7 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) {
 		if saved.Decisions.Reason != "" {
 			verb = "reject"
 		}
-		answer(w, http.StatusOK, map[string]any{"path": saved.Path, "command": fmt.Sprintf("ygg %s %s %s", verb, s.review.Run, s.review.Gate), "decisions": saved.Decisions})
+		answer(w, http.StatusOK, map[string]any{"path": saved.Path, "command": fmt.Sprintf("ygg run %s %s %s", verb, s.review.Run, s.review.Gate), "decisions": saved.Decisions})
 	}
 }
 

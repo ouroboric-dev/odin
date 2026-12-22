@@ -293,12 +293,12 @@ func TestASaveIsRefusedUnlessThePageSendsIt(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Command != "ygg approve 20261205-100000-a1b2c3 ui-gate" || len(got.Decisions.Decisions) != 2 || got.Path == "" {
+	if got.Command != "ygg run approve 20261205-100000-a1b2c3 ui-gate" || len(got.Decisions.Decisions) != 2 || got.Path == "" {
 		t.Errorf("save answers %s", w.Body)
 	}
 }
 
-// ygg review listens on the loopback address alone, and stops when its context ends.
+// ygg run review listens on the loopback address alone, and stops when its context ends.
 func TestServeListensOnLoopbackOnly(t *testing.T) {
 	s, _ := server(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -424,6 +424,32 @@ func TestTheExportedPageWritesTheSameDecisions(t *testing.T) {
 		}
 		if got[i].Reason != want.Reason || !slices.Equal(got[i].Decisions, want.Decisions) {
 			t.Errorf("case %d: the page writes %+v, ygg writes %+v", i, got[i], want)
+		}
+	}
+}
+
+// The page and its script name the commands by their new names alone.
+func TestPageNamesOnlyTheNewCommands(t *testing.T) {
+	s, _ := server(t)
+	js, err := os.ReadFile("page.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := get(t, s, "/r/"+s.token+"/").Body.String()
+	old := regexp.MustCompile(`\bygg (approve|reject|review)\b`)
+	for name, text := range map[string]string{"the page": page, "page.js": string(js)} {
+		if m := old.FindString(text); m != "" {
+			t.Errorf("%s names the old command %q", name, m)
+		}
+	}
+	for _, want := range []string{"Saving approves nothing. The operator then runs ygg run approve or ygg run reject."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	for _, want := range []string{"decisions.reason ? 'ygg run reject' : 'ygg run approve'", "is ygg run review still running? "} {
+		if !strings.Contains(string(js), want) || !strings.Contains(page, want) {
+			t.Errorf("the script lacks %q", want)
 		}
 	}
 }

@@ -143,7 +143,7 @@ var (
 
 // Export is the review page as one file, for an owner on another device (spec §7.1): every prototype and what it
 // loads is inside it, it asks no server for anything, and it downloads her choices as the decisions file, which the
-// operator gives to ygg approve or ygg reject with --decisions. It holds no key. Its frames take the page's policy,
+// operator gives to ygg run approve or ygg run reject with --decisions. It holds no key. Its frames take the page's policy,
 // so its styles are allowed inline; it still runs its own script only, and its frames none.
 func Export(rv Review) ([]byte, error) {
 	files, err := prototypes(rv)
