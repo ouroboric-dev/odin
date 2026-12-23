@@ -732,3 +732,104 @@ func TestAClassOfAFurtherStylesheetPasses(t *testing.T) {
 		t.Errorf("the refusal differs from the one without the manifest: %v and %v", plain, err)
 	}
 }
+
+func TestThePagesLoadTheFurtherStylesheets(t *testing.T) {
+	const extra = ".ds-tabs { display: flex; }\n"
+	withManifest := func(manifest string) *design.Input {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS("../../testdata/design-input")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "reference", "extra.css"), []byte(extra), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in, err := design.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	link := func(p string) string { return `<link rel="stylesheet" href="` + p + `">` + "\n" }
+	plain := fixture(t)
+	u := shelled()
+	collect := func(in *design.Input) [][]File {
+		a, err := Files(u, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := ScreenFiles(in, Shared{Shells: u.Shells, Screens: []string{"home", "viewer", "login"}}, u.Screens[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := ShellFiles(in, u.Shells[0], []string{"home", "viewer"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [][]File{a, b, c}
+	}
+	check := func(in *design.Input, sheets []string) {
+		t.Helper()
+		want := link("components.css")
+		for _, s := range sheets {
+			want += link("stylesheets/" + s)
+		}
+		want += link("recipes.css")
+		for i, files := range collect(in) {
+			by := map[string][]byte{}
+			pages := 0
+			for _, f := range files {
+				by[f.Path] = f.Data
+				if strings.HasSuffix(f.Path, ".html") {
+					pages++
+					if !strings.Contains(string(f.Data), want) {
+						t.Errorf("set %d: %s lacks the links %q", i, f.Path, want)
+					}
+				}
+			}
+			if pages == 0 {
+				t.Errorf("set %d holds no page", i)
+			}
+			for _, s := range sheets {
+				raw, _ := in.File(s)
+				if got, ok := by["stylesheets/"+s]; !ok || string(got) != string(raw) {
+					t.Errorf("set %d: stylesheets/%s is missing or differs", i, s)
+				}
+			}
+		}
+	}
+	in := withManifest("stylesheets: [reference/extra.css]\n")
+	check(in, []string{"reference/extra.css"})
+	for _, n := range []string{"components.css", "tokens.css", "fonts.css"} {
+		got := map[string][]byte{}
+		files, _ := Files(u, in)
+		for _, f := range files {
+			got[f.Path] = f.Data
+		}
+		base, _ := Files(u, plain)
+		for _, f := range base {
+			if f.Path == n && string(got[n]) != string(f.Data) {
+				t.Errorf("%s changed its bytes", n)
+			}
+		}
+	}
+
+	three := withManifest("stylesheets: [reference/extra.css, reference/components.css, tokens.css]\n")
+	check(three, []string{"reference/extra.css", "tokens.css"})
+	files, err := Files(u, three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	odin, _ := plain.File("tokens.css")
+	for _, f := range files {
+		if f.Path == "tokens.css" && string(f.Data) != string(odin) {
+			t.Error("Odin's tokens.css changed its bytes")
+		}
+	}
+
+	if got := string(pagesOf(t, gallery(), plain)["index.html"]); strings.Contains(got, "stylesheets/") {
+		t.Error("a design input without a manifest links a further stylesheet")
+	}
+}
