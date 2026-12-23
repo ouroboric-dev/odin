@@ -32,6 +32,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/plan"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/remote"
+	"github.com/ouroboric-dev/odin/internal/resources"
 	"github.com/ouroboric-dev/odin/internal/runname"
 	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/version"
@@ -40,17 +41,18 @@ import (
 
 // Options say what to run.
 type Options struct {
-	Project string            // the project umbrella (L1), inside an instance tree
-	Config  string            // factory.yaml
-	Graph   string            // a library graph, <library>/<graph> (spec §3.9); else the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
-	Realms  map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
-	Leaves  []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
-	Brief   string            // optional
-	Item    *Item             // a new run: the ready tracker item it starts from (--item)
-	Design  string            // the design input's folder (spec §4.1); a resume reads the project's copy instead
-	Resume  *State            // a resume: the run's state, which says whether an init node is still ahead
-	Mode    gungnir.Mode      // "" means the config's mode
-	Hooks   Hooks             // tests only
+	Project   string            // the project umbrella (L1), inside an instance tree
+	Config    string            // factory.yaml
+	Graph     string            // a library graph, <library>/<graph> (spec §3.9); else the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
+	Realms    map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
+	Leaves    []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
+	Brief     string            // optional
+	Item      *Item             // a new run: the ready tracker item it starts from (--item)
+	Design    string            // the design input's folder (spec §4.1); a resume reads the project's copy instead
+	Resources string            // the folder of the operator's resource files
+	Resume    *State            // a resume: the run's state, which says whether an init node is still ahead
+	Mode      gungnir.Mode      // "" means the config's mode
+	Hooks     Hooks             // tests only
 
 	Set        []string          // a library graph: --set <name>=<value>, as given
 	Libraries  map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
@@ -83,9 +85,10 @@ type Setup struct {
 	Runtime      *realm.Realm // the project's runtime realm, which provides the needs of its leaves' realms (spec §9.4); nil when the project pins none
 	Graph        *schema.Graph
 	GraphSHA256  string
-	Design       *design.Input // the run's design input, or nil
-	Item         *Item         // the tracker item the run starts from, or nil
-	Brief        string        // absolute, or ""
+	Design       *design.Input    // the run's design input, or nil
+	Resources    *resources.Input // the run's resource files, or nil
+	Item         *Item            // the tracker item the run starts from, or nil
+	Brief        string           // absolute, or ""
 	BriefText    string
 	BriefSHA256  string
 	Mode         gungnir.Mode
@@ -184,6 +187,9 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 		return nil, err
 	}
 	if err := s.loadDesign(o); err != nil {
+		return nil, err
+	}
+	if err := s.loadResources(o); err != nil {
 		return nil, err
 	}
 	s.store, s.recorded = store, o.Realms
