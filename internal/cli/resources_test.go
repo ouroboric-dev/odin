@@ -35,3 +35,12 @@ func TestRunRefusesABadResourcesFolder(t *testing.T) {
 		t.Errorf("run start -h does not list -resources: %s%s", out, errOut)
 	}
 }
+
+func TestResumeTakesNoResourcesFlag(t *testing.T) {
+	t.Parallel()
+	dir, _ := project(t, "script.yaml", "")
+	code, _, errOut := ygg(t, "run", "resume", "r1", "--project", dir, "--resources", t.TempDir())
+	if code != 2 || !strings.Contains(errOut, "resources") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+}

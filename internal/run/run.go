@@ -1212,6 +1212,13 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 			return nil, err
 		}
 	}
+	if setup.Resources != nil {
+		if err := setup.Resources.Write(project, resourcesDir); err != nil {
+			r.Close()
+			os.RemoveAll(dir)
+			return nil, err
+		}
+	}
 	if err := r.begin(ctx); err != nil {
 		r.State.Status, r.State.Error = StatusFailed, err.Error()
 		r.Log(gungnir.Event{Name: gungnir.EventRunFailed, Result: r.State.Error})
@@ -1317,6 +1324,9 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 	if setup.Design != nil {
 		r.State.DesignSHA256 = setup.Design.SHA256
 		started.Note += "; design: sha256:" + setup.Design.SHA256
+	}
+	if setup.Resources != nil {
+		r.State.ResourcesSHA256 = setup.Resources.SHA256
 	}
 	if it := setup.Item; it != nil {
 		r.State.Reference, r.State.Title = it.Key, it.Title
@@ -1512,6 +1522,9 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	if d := setup.Design; d != nil && d.SHA256 != s.DesignSHA256 {
 		return nil, fmt.Errorf("the design input changed since the run started (%s); start a new run", filepath.Join(setup.Project.Dir, designDir))
+	}
+	if r := setup.Resources; r != nil && r.SHA256 != s.ResourcesSHA256 {
+		return nil, fmt.Errorf("the resource files changed since the run started (%s); start a new run", filepath.Join(setup.Project.Dir, resourcesDir))
 	}
 	if setup.Skills.Hash != s.Skills.Hash {
 		return nil, errors.New("the skills the graph names changed since the run started, so results would not compare; start a new run")
