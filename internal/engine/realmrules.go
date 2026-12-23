@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -25,6 +26,16 @@ const (
 	noBuildRealm     = "None: the run has no build realm, loaded or in the realms folder, so there are no rules to read.\n"
 )
 
+// shapeHeading is what follows a realm's name and version in the heading of a part, by whether it is the standalone shape.
+var shapeHeading = map[bool]string{false: ": a leaf that consumes a leaf", true: ": a standalone leaf, one that consumes no leaf"}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // realmRulesBody is the section of the realm_rules source for session who of node n. Once a spec exists among the
 // session's inputs, it lists the realms of that spec's leaves, in the order of the leaves, each once, with its leaves;
 // before, the build realms of the operator's realms folder, in the order of their names. After the build realms come
@@ -45,16 +56,23 @@ func realmRulesBody(r *run.Run, n schema.Node, who string) (string, error) {
 	if err != nil {
 		return fail(err)
 	}
-	var names []string
-	of := map[string][]string{} // realm: its leaves in the spec
+	type part struct {
+		realm      string
+		standalone bool
+	}
+	var parts []part
+	of := map[part][]string{}   // part: its leaves in the spec
+	shapes := map[string]bool{} // realm: its pack gives a leaf two shapes
 	scope := rulesOfTheLeaves
+	var names []string
+	var spec []string // the spec's leaves, in order
 	if leaves != nil {
-		for _, p := range leaves.Paths() {
+		spec = leaves.Paths()
+		for _, p := range spec {
 			realm := leaves.Leaves[p].Realm
-			if _, seen := of[realm]; !seen {
+			if !slices.Contains(names, realm) {
 				names = append(names, realm)
 			}
-			of[realm] = append(of[realm], "`"+p+"`")
 		}
 	} else {
 		scope = rulesOfTheFolder
@@ -62,20 +80,66 @@ func realmRulesBody(r *run.Run, n schema.Node, who string) (string, error) {
 			return fail(err)
 		}
 	}
+	for _, name := range names {
+		rules, err := r.ShapeRules(name, false)
+		if err != nil {
+			return fail(err)
+		}
+		shapes[name] = rules.Shapes
+		if !rules.Shapes {
+			parts = append(parts, part{name, false})
+			for _, p := range spec {
+				if leaves.Leaves[p].Realm == name {
+					of[part{name, false}] = append(of[part{name, false}], "`"+p+"`")
+				}
+			}
+			continue
+		}
+		// With no spec, both shapes; with one, the shape each leaf of the realm falls into, the one with an API first.
+		var has [2]bool
+		for _, p := range spec {
+			if leaves.Leaves[p].Realm != name {
+				continue
+			}
+			var in []bool
+			if u := r.Setup.Project.Umbrella; u != nil && u.Children[p].Kind == schema.ChildLeaf {
+				in = []bool{len(u.Children[p].Consumes) == 0}
+			} else {
+				in = []bool{false, true}
+			}
+			for _, sa := range in {
+				has[boolInt(sa)] = true
+				pt := part{name, sa}
+				of[pt] = append(of[pt], "`"+p+"`")
+			}
+		}
+		if leaves == nil {
+			has = [2]bool{true, true}
+		}
+		for i, sa := range []bool{false, true} {
+			if has[i] {
+				parts = append(parts, part{name, sa})
+			}
+		}
+	}
 	var b strings.Builder
-	if len(names) == 0 {
+	if len(parts) == 0 {
 		b.WriteString(noBuildRealm)
 	} else {
 		b.WriteString(rulesPreamble + scope)
 	}
-	for _, name := range names {
-		rules, err := r.RealmRules(name)
+	for _, pt := range parts {
+		rules, err := r.ShapeRules(pt.realm, pt.standalone)
 		if err != nil {
 			return fail(err)
 		}
 		// A realm's name and version are checked words of its pack; its file's path is the pack's, written as one line.
-		fmt.Fprintf(&b, "\n### Realm %s %s\n\n", mdsafe.Line(rules.Name), mdsafe.Line(rules.Version))
-		if ls := of[name]; len(ls) > 0 {
+		heading := ""
+		if shapes[pt.realm] {
+			heading = shapeHeading[pt.standalone]
+		}
+		fmt.Fprintf(&b, "\n### Realm %s %s%s\n\n", mdsafe.Line(rules.Name), mdsafe.Line(rules.Version), heading)
+		if ls := of[pt]; len(ls) > 0 {
 			fmt.Fprintf(&b, "Its leaves in this product: %s.\n\n", strings.Join(ls, ", "))
 		}
 		if !rules.Found {
