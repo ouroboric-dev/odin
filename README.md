@@ -41,6 +41,8 @@ ygg view       metrics <run-id|first..last> [--json] [--repair-path] [--config <
 ygg view       metrics --ledger <file> [--config <factory.yaml>]
 ygg view       metrics --compare <run-id> <run-id> [--json] [--project <dir>]
 ygg view       board   [--project <dir>] | --all [--projects <file>]
+ygg backlog    list   [--stage <stage>]... [--json] [--project <dir>] [--config <factory.yaml>]
+ygg backlog    get    <key> [--json] [--project <dir>] [--config <factory.yaml>]
 ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
 ygg dashboard  serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
 ygg dashboard  workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
@@ -234,6 +236,8 @@ and Done, in the plan's order, each with its leaf and, for a blocked task or one
 in the operator's local list, `projects.yaml` in the config folder (`$YGG_HOME`, else `~/.ygg`), or the file
 `--projects` names: `projects:` and a list of absolute paths. A path that is not a project umbrella, or one project whose board cannot be read, refuses the whole list.
 `--projects` without `--all` is refused.
+
+`ygg backlog` works on the items of the project's tracker through the adapter program that factory.yaml names; it is not `ygg view board`, which shows a run's own tasks. `ygg backlog list` shows the items in the stages triage, ready, active and review, or the stages `--stage` names (repeat it), one `<key>`, stage, state and title per line, tab-separated; an item whose state the stage map does not name is left out and counted on standard error. `ygg backlog get <key>` shows one item. `--json` prints the items with their `stage`. It writes no file in the project.
 
 ygg dashboard workspace keeps the operator's list of workspaces of the run dashboard, `workspaces.yaml` in the config folder (`$YGG_HOME`, else
 `~/.ygg`): `workspaces:` and a list of `name` and absolute `dir`. `add <name> <dir>` makes the folder,

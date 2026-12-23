@@ -26,6 +26,8 @@ run clean
 view status
 view metrics
 view board
+backlog list
+backlog get
 graph
 dashboard serve
 dashboard url

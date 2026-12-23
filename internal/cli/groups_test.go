@@ -28,7 +28,7 @@ func TestHelpShowsTheTenGroups(t *testing.T) {
 				seen = append(seen, m[1])
 			}
 		}
-		want := "init doctor project library run view graph dashboard models sandbox"
+		want := "init doctor project library run view backlog graph dashboard models sandbox"
 		if got := strings.Join(seen, " "); got != want {
 			t.Errorf("ygg %s: groups %q, want %q", a, got, want)
 		}

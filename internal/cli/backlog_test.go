@@ -1,0 +1,388 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/gungnir"
+)
+
+const backlogUmbrella = `owner: acme
+visibility: private
+tracker:
+  type: github
+  stages:
+    triage: [open]
+    ready: [todo]
+    active: [doing]
+    review: [in-review]
+    done: [closed]
+    dropped: [wontfix]
+`
+
+const backlogRoles = `roles:
+  planner: { agent: scripted, model: none, options: { script: /nonexistent/script.yaml } }
+  implementer: { agent: scripted, model: none, options: { script: /nonexistent/script.yaml } }
+budget:
+  per_run: { tokens: 100000, turns: 100 }
+  per_day: { tokens: 200000, turns: 200 }
+`
+
+const describeGithub = `{"version":1,"op":"describe","tracker":"github","versions":[1]}`
+
+func item(key, state, title string) string {
+	return `{"ref":"r-` + key + `","key":"` + key + `","title":"` + title + `","body":"the body","state":"` + state + `","url":"https://tracker.example/` + key + `"}`
+}
+
+// fakeAdapter writes an adapter that saves each request as req-<n>.json and its environment as env-<n> in dir, then prints answers[op].
+func fakeAdapter(t *testing.T, answers map[string]string) (command, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	for op, a := range answers {
+		if err := os.WriteFile(filepath.Join(dir, "ans-"+op), []byte(a), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `#!/bin/sh
+d='` + dir + `'
+n=$(ls "$d" | grep -c '^req-')
+n=$((n+1))
+cat > "$d/req-$n.json"
+env > "$d/env-$n"
+op=$(sed -n 's/.*"op":"\([a-z]*\)".*/\1/p' "$d/req-$n.json")
+cat "$d/ans-$op" 2>/dev/null
+`
+	command = filepath.Join(dir, "adapter")
+	if err := os.WriteFile(command, []byte(script), 0o700); err != nil { //nolint:gosec // a test script must be executable
+		t.Fatal(err)
+	}
+	return command, dir
+}
+
+// backlogSetup makes the project and the factory.yaml that matches it, and returns the project, the config and the adapter's folder.
+func backlogSetup(t *testing.T, answers map[string]string) (project, config, adir string) {
+	t.Helper()
+	cmd, adir := fakeAdapter(t, answers)
+	project = t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "umbrella.yaml"), []byte(backlogUmbrella), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config = filepath.Join(t.TempDir(), "factory.yaml")
+	body := "trackers:\n  - project: " + project + "\n    kind: command\n    command: " + cmd +
+		"\n    scope: acme/shop\n    url: https://tracker.example\n    token_env: MY_TOKEN\n" + backlogRoles
+	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return project, config, adir
+}
+
+func runBacklog(t *testing.T, args ...string) (code int, out, errOut string) {
+	t.Helper()
+	var o, e bytes.Buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &o, err: &e,
+		environ: func() []string {
+			return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=fake-token-123", "OTHER_SECRET=x"}
+		}}
+	code = c.backlogGroup(args)
+	return code, o.String(), e.String()
+}
+
+func requests(t *testing.T, dir string) []gungnir.TrackerRequest {
+	t.Helper()
+	var reqs []gungnir.TrackerRequest
+	for n := 1; ; n++ {
+		b, err := os.ReadFile(filepath.Join(dir, "req-"+string(rune('0'+n))+".json"))
+		if err != nil {
+			return reqs
+		}
+		var r gungnir.TrackerRequest
+		if err := json.Unmarshal(b, &r); err != nil {
+			t.Fatal(err)
+		}
+		reqs = append(reqs, r)
+	}
+}
+
+func listing(items ...string) string {
+	return `{"version":1,"op":"list","items":[` + strings.Join(items, ",") + `]}`
+}
+
+func folderState(t *testing.T, dir string) string {
+	t.Helper()
+	var s strings.Builder
+	_ = filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err == nil {
+			s.WriteString(p + "\n")
+		}
+		return nil
+	})
+	return s.String()
+}
+
+func TestBacklogList(t *testing.T) {
+	t.Parallel()
+	describe := map[string]string{"describe": describeGithub}
+	with := func(list string) map[string]string {
+		return map[string]string{"describe": describeGithub, "list": list}
+	}
+
+	t.Run("default stages", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, with(listing(item("A-1", "open", "first"), item("A-2", "doing", "second"))))
+		before := folderState(t, project)
+		code, out, errOut := runBacklog(t, "list", "--project", project, "--config", config)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if want := "A-1\ttriage\topen\tfirst\nA-2\tactive\tdoing\tsecond\n"; out != want {
+			t.Errorf("out %q, want %q", out, want)
+		}
+		reqs := requests(t, adir)
+		if len(reqs) != 2 || reqs[0].Op != gungnir.TrackerOpDescribe || reqs[1].Op != gungnir.TrackerOpList {
+			t.Fatalf("requests %+v", reqs)
+		}
+		if got := strings.Join(reqs[1].States, ","); got != "open,todo,doing,in-review" {
+			t.Errorf("states %q", got)
+		}
+		if reqs[1].Target == nil || reqs[1].Target.Scope != "acme/shop" || reqs[1].Target.URL != "https://tracker.example" {
+			t.Errorf("target %+v", reqs[1].Target)
+		}
+		env, _ := os.ReadFile(filepath.Join(adir, "env-2"))
+		if strings.Contains(string(env), "OTHER_SECRET") {
+			t.Error("the adapter got a variable it should not")
+		}
+		if after := folderState(t, project); after != before {
+			t.Errorf("project changed:\n%s\n%s", before, after)
+		}
+	})
+
+	t.Run("stage done", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, with(listing(item("A-1", "closed", "old"), item("A-2", "open", "stray"))))
+		code, out, errOut := runBacklog(t, "list", "--stage", "done", "--project", project, "--config", config)
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if out != "A-1\tdone\tclosed\told\n" {
+			t.Errorf("out %q", out)
+		}
+		if got := requests(t, adir)[1].States; len(got) != 1 || got[0] != "closed" {
+			t.Errorf("states %v", got)
+		}
+	})
+
+	t.Run("two stages in stage order", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, with(listing()))
+		code, _, errOut := runBacklog(t, "list", "--stage", "review", "--stage", "ready", "--project", project, "--config", config)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if got := strings.Join(requests(t, adir)[1].States, ","); got != "todo,in-review" {
+			t.Errorf("states %q", got)
+		}
+	})
+
+	t.Run("unknown stage", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, describe)
+		code, _, errOut := runBacklog(t, "list", "--stage", "later", "--project", project, "--config", config)
+		if code != 2 {
+			t.Errorf("exit %d", code)
+		}
+		if !strings.Contains(errOut, "--stage later is not a stage; the stages are triage, ready, active, review, done, dropped") {
+			t.Errorf("stderr %q", errOut)
+		}
+		if len(requests(t, adir)) != 0 {
+			t.Error("an adapter ran")
+		}
+	})
+
+	t.Run("json", func(t *testing.T) {
+		t.Parallel()
+		project, config, _ := backlogSetup(t, with(listing(item("A-1", "todo", "first"))))
+		code, out, errOut := runBacklog(t, "list", "--json", "--project", project, "--config", config)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		var items []gungnir.TrackerItem
+		if err := json.Unmarshal([]byte(out), &items); err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 || items[0].Stage != gungnir.TrackerStageReady || items[0].Key != "A-1" {
+			t.Errorf("items %+v", items)
+		}
+	})
+
+	t.Run("json empty", func(t *testing.T) {
+		t.Parallel()
+		project, config, _ := backlogSetup(t, with(listing()))
+		code, out, _ := runBacklog(t, "list", "--json", "--project", project, "--config", config)
+		if code != 0 || strings.TrimSpace(out) != "[]" {
+			t.Errorf("exit %d out %q", code, out)
+		}
+	})
+
+	t.Run("state the map does not name", func(t *testing.T) {
+		t.Parallel()
+		project, config, _ := backlogSetup(t, with(listing(item("A-1", "open", "first"), item("A-2", "mystery", "odd"), item("A-3", "weird", "odd"))))
+		code, out, errOut := runBacklog(t, "list", "--project", project, "--config", config)
+		if code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		if out != "A-1\ttriage\topen\tfirst\n" {
+			t.Errorf("out %q", out)
+		}
+		if !strings.Contains(errOut, "left out 2 items whose state the stage map does not name\n") {
+			t.Errorf("stderr %q", errOut)
+		}
+	})
+
+	t.Run("another tracker type", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, map[string]string{"describe": `{"version":1,"op":"describe","tracker":"jira","versions":[1]}`})
+		code, out, errOut := runBacklog(t, "list", "--project", project, "--config", config)
+		if code != 2 || out != "" || !strings.Contains(errOut, "jira") {
+			t.Errorf("exit %d out %q err %q", code, out, errOut)
+		}
+		if reqs := requests(t, adir); len(reqs) != 1 || reqs[0].Op != gungnir.TrackerOpDescribe {
+			t.Errorf("requests %+v", reqs)
+		}
+	})
+
+	t.Run("adapter error", func(t *testing.T) {
+		t.Parallel()
+		project, config, _ := backlogSetup(t, map[string]string{"describe": describeGithub,
+			"list": `{"version":1,"op":"list","error":{"kind":"unavailable","message":"down"}}`})
+		code, out, errOut := runBacklog(t, "list", "--project", project, "--config", config)
+		if code != 1 || out != "" || !strings.Contains(errOut, "ygg backlog: ") || strings.Contains(errOut, "fake-token-123") {
+			t.Errorf("exit %d out %q err %q", code, out, errOut)
+		}
+	})
+
+	t.Run("refusal runs no adapter", func(t *testing.T) {
+		t.Parallel()
+		project, _, adir := backlogSetup(t, describe)
+		code, _, errOut := runBacklog(t, "list", "--project", project, "--config", filepath.Join(t.TempDir(), "none.yaml"))
+		if code != 2 || !strings.HasPrefix(errOut, "ygg backlog: ") {
+			t.Errorf("exit %d err %q", code, errOut)
+		}
+		if len(requests(t, adir)) != 0 {
+			t.Error("an adapter ran")
+		}
+	})
+
+	t.Run("group usage", func(t *testing.T) {
+		t.Parallel()
+		for _, args := range [][]string{nil, {"nope"}} {
+			code, out, errOut := runBacklog(t, args...)
+			if code != 2 || out != "" || !strings.Contains(errOut, "ygg backlog    list") || !strings.Contains(errOut, "ygg backlog    get") {
+				t.Errorf("%v: exit %d err %q", args, code, errOut)
+			}
+		}
+	})
+}
+
+func TestBacklogGet(t *testing.T) {
+	t.Parallel()
+	get := func(it string) map[string]string {
+		return map[string]string{"describe": describeGithub, "get": `{"version":1,"op":"get","item":` + it + `}`}
+	}
+
+	t.Run("text", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, get(item("A-1", "doing", "first")))
+		before := folderState(t, project)
+		code, out, errOut := runBacklog(t, "get", "A-1", "--project", project, "--config", config)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		want := "key: A-1\ntitle: first\nstage: active\nstate: doing\nurl: https://tracker.example/A-1\n\nthe body\n"
+		if out != want {
+			t.Errorf("out %q, want %q", out, want)
+		}
+		reqs := requests(t, adir)
+		if len(reqs) != 2 || reqs[0].Op != gungnir.TrackerOpDescribe || reqs[1].Op != gungnir.TrackerOpGet || reqs[1].Key != "A-1" {
+			t.Errorf("requests %+v", reqs)
+		}
+		if folderState(t, project) != before {
+			t.Error("project changed")
+		}
+	})
+
+	t.Run("no url", func(t *testing.T) {
+		t.Parallel()
+		it := `{"ref":"r","key":"A-1","title":"t","body":"b","state":"open"}`
+		project, config, _ := backlogSetup(t, get(it))
+		_, out, _ := runBacklog(t, "get", "A-1", "--project", project, "--config", config)
+		if out != "key: A-1\ntitle: t\nstage: triage\nstate: open\n\nb\n" {
+			t.Errorf("out %q", out)
+		}
+	})
+
+	t.Run("json", func(t *testing.T) {
+		t.Parallel()
+		project, config, _ := backlogSetup(t, get(item("A-1", "closed", "first")))
+		code, out, _ := runBacklog(t, "get", "A-1", "--json", "--project", project, "--config", config)
+		var it gungnir.TrackerItem
+		if err := json.Unmarshal([]byte(out), &it); err != nil || code != 0 {
+			t.Fatalf("exit %d: %v: %q", code, err, out)
+		}
+		if it.Stage != gungnir.TrackerStageDone || it.Key != "A-1" || it.Body != "the body" {
+			t.Errorf("item %+v", it)
+		}
+	})
+
+	t.Run("state the map does not name", func(t *testing.T) {
+		t.Parallel()
+		project, config, _ := backlogSetup(t, get(item("A-1", "mystery", "first")))
+		code, out, errOut := runBacklog(t, "get", "A-1", "--project", project, "--config", config)
+		if code != 1 || out != "" {
+			t.Errorf("exit %d out %q", code, out)
+		}
+		if !strings.Contains(errOut, "the item A-1 is in the state mystery, which the stage map does not name") {
+			t.Errorf("stderr %q", errOut)
+		}
+	})
+
+	t.Run("another tracker type", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, map[string]string{"describe": `{"version":1,"op":"describe","tracker":"jira","versions":[1]}`})
+		code, _, _ := runBacklog(t, "get", "A-1", "--project", project, "--config", config)
+		if reqs := requests(t, adir); code != 2 || len(reqs) != 1 {
+			t.Errorf("exit %d requests %+v", code, reqs)
+		}
+	})
+
+	t.Run("adapter error", func(t *testing.T) {
+		t.Parallel()
+		project, config, _ := backlogSetup(t, map[string]string{"describe": describeGithub,
+			"get": `{"version":1,"op":"get","error":{"kind":"not_found","message":"no such item"}}`})
+		code, out, errOut := runBacklog(t, "get", "A-1", "--project", project, "--config", config)
+		if code != 1 || out != "" || !strings.Contains(errOut, "no such item") {
+			t.Errorf("exit %d out %q err %q", code, out, errOut)
+		}
+	})
+
+	t.Run("refusal runs no adapter", func(t *testing.T) {
+		t.Parallel()
+		project, _, adir := backlogSetup(t, nil)
+		code, _, _ := runBacklog(t, "get", "A-1", "--project", project, "--config", filepath.Join(t.TempDir(), "none.yaml"))
+		if code != 2 || len(requests(t, adir)) != 0 {
+			t.Errorf("exit %d", code)
+		}
+	})
+
+	t.Run("wrong argument count", func(t *testing.T) {
+		t.Parallel()
+		code, _, _ := runBacklog(t, "get")
+		if code != 2 {
+			t.Errorf("exit %d", code)
+		}
+	})
+}
