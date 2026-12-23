@@ -26,11 +26,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 		fmt.Fprintf(c.err, "ygg run: "+format+"\n", a...)
 		return nil, nil, ExitRefused
 	}
-	environ := os.Environ
-	if c.environ != nil {
-		environ = c.environ
-	}
-	cfg, err := backlog.Resolve(c.ctx, f.project, f.config, environ(), loadFactory)
+	cfg, err := backlog.Resolve(c.ctx, f.project, f.config, c.env(), loadFactory)
 	if err != nil {
 		return refuse("%v", err)
 	}
@@ -140,26 +136,15 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 		}
 		return nil
 	}
-	var ae *backlog.AnswerError
-	if !canMove || !errors.As(err, &ae) {
+	skipped, ok := refusedMove(err, req)
+	if !ok {
 		return t.keep(req, err)
 	}
-	seen := s.ItemState
-	switch ae.Err.Kind {
-	case gungnir.TrackerErrorMoved:
-		seen = ae.Err.State
-	case gungnir.TrackerErrorUnknownState, gungnir.TrackerErrorTransitionRefused:
-	default:
-		return t.keep(req, err)
+	var more string
+	if canComment {
+		more = comment(append(append([]string(nil), lines...), skipped))
 	}
-	skipped := "move to " + to + " skipped: the item is in " + seen
-	fmt.Fprintln(w, skipped)
-	if !canComment {
-		return nil
-	}
-	req.State, req.Expected = "", ""
-	req.Comment = comment(append(append([]string(nil), lines...), skipped))
-	if _, err = t.cfg.Do(ctx, req); err != nil {
+	if req, err = resendComment(ctx, t.cfg, w, req, skipped, more); err != nil {
 		return t.keep(req, err)
 	}
 	return nil
@@ -278,11 +263,7 @@ func (c *command) itemMoment(r *run.Run, code int, out engine.Outcome) {
 
 // trackerOf rebuilds what a run started with --item needs to tell the tracker about it, from the run's own record.
 func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
-	environ := os.Environ
-	if c.environ != nil {
-		environ = c.environ
-	}
-	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, environ(), loadFactory)
+	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, c.env(), loadFactory)
 	if err != nil {
 		return nil, err
 	}
@@ -292,6 +273,44 @@ func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
 	}
 	return &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(r.Project),
 		project: r.Project, state: r.State}, nil
+}
+
+// env is the environment the adapter runs with.
+func (c *command) env() []string {
+	if c.environ != nil {
+		return c.environ()
+	}
+	return os.Environ()
+}
+
+// refusedMove says, for the answer err to req, that the tracker refused its move with moved, unknown_state or
+// transition_refused, and gives the line that says the move was skipped.
+func refusedMove(err error, req gungnir.TrackerRequest) (string, bool) {
+	var ae *backlog.AnswerError
+	if err == nil || req.State == "" || !errors.As(err, &ae) {
+		return "", false
+	}
+	switch ae.Err.Kind {
+	case gungnir.TrackerErrorMoved, gungnir.TrackerErrorUnknownState, gungnir.TrackerErrorTransitionRefused:
+		seen := req.Expected
+		if ae.Err.Kind == gungnir.TrackerErrorMoved {
+			seen = ae.Err.State
+		}
+		return "move to " + req.State + " skipped: the item is in " + seen, true
+	}
+	return "", false
+}
+
+// resendComment prints skipped, drops the move from req and sends the comment alone, when there is one. It returns the
+// request it sent.
+func resendComment(ctx context.Context, cfg *backlog.Config, w io.Writer, req gungnir.TrackerRequest, skipped, comment string) (gungnir.TrackerRequest, error) {
+	fmt.Fprintln(w, skipped)
+	req.State, req.Expected, req.Comment = "", "", comment
+	if comment == "" {
+		return req, nil
+	}
+	_, err := cfg.Do(ctx, req)
+	return req, err
 }
 
 const pendingFile = "tracker-pending.json"
@@ -321,15 +340,8 @@ func (t *itemTracker) keep(req gungnir.TrackerRequest, err error) error {
 	if old, rerr := readPending(path); rerr == nil && req.State == "" && old.State != "" && old.Expected != "" {
 		req.State, req.Expected = old.State, old.Expected
 	}
-	req.Version, req.Target = 0, nil
-	b, merr := json.Marshal(req)
-	if merr == nil {
-		var m map[string]any
-		if merr = json.Unmarshal(b, &m); merr == nil {
-			delete(m, "version")
-			b, merr = json.MarshalIndent(m, "", "  ")
-		}
-	}
+	req.Target = nil
+	b, merr := json.MarshalIndent(pendingRequest{TrackerRequest: req}, "", "  ")
 	if merr == nil {
 		merr = writePending(dir, path, append(b, '\n'))
 	}
@@ -337,6 +349,12 @@ func (t *itemTracker) keep(req gungnir.TrackerRequest, err error) error {
 		return fmt.Errorf("%w (the update could not be kept: %w)", err, merr)
 	}
 	return &keptError{kind: errKind(err), path: path}
+}
+
+// pendingRequest is a request as tracker-pending.json holds it: the nil Version shadows the request's, so it is left out.
+type pendingRequest struct {
+	gungnir.TrackerRequest
+	Version *int `json:"version,omitempty"`
 }
 
 func readPending(path string) (gungnir.TrackerRequest, error) {
@@ -400,27 +418,14 @@ func (c *command) sendPending(project, id string) {
 		return
 	}
 	req.Op, req.Key = gungnir.TrackerOpUpdate, s.Item
-	environ := os.Environ
-	if c.environ != nil {
-		environ = c.environ
-	}
-	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, environ(), loadFactory)
+	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, c.env(), loadFactory)
 	if err != nil {
 		warn(errKind(err))
 		return
 	}
 	_, err = cfg.Do(c.ctx, req)
-	var ae *backlog.AnswerError
-	if err != nil && req.State != "" && errors.As(err, &ae) {
-		switch ae.Err.Kind {
-		case gungnir.TrackerErrorMoved, gungnir.TrackerErrorUnknownState, gungnir.TrackerErrorTransitionRefused:
-			fmt.Fprintf(c.err, "move to %s skipped: the item is not in %s\n", req.State, req.Expected)
-			req.State, req.Expected = "", ""
-			err = nil
-			if req.Comment != "" {
-				_, err = cfg.Do(c.ctx, req)
-			}
-		}
+	if skipped, ok := refusedMove(err, req); ok {
+		req, err = resendComment(c.ctx, cfg, c.err, req, skipped, req.Comment)
 	}
 	if err != nil {
 		warn(errKind(err))
