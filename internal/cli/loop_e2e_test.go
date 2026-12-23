@@ -58,7 +58,7 @@ func TestAMalformedReviewerOutputStopsTheLoopForAPerson(t *testing.T) {
 	dir, config, realm := loopProject(t, script, "")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", realm, "--mode", "unattended", "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
 	id := runID(t, dir)
-	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build, which takes no approval") || !strings.Contains(out, "ygg reject "+id+" build --reason") || strings.Contains(out, "ygg approve") {
+	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build, which takes no approval") || !strings.Contains(out, "ygg run reject "+id+" build --reason") || strings.Contains(out, "ygg run approve") {
 		t.Fatalf("run: exit %d:\n%s%s\nwant a stop that offers a rejection only", code, out, errOut)
 	}
 	code, out, _ = ygg(t, "status", id, "--project", dir)
@@ -97,7 +97,7 @@ func TestARunThatHitsACapStopsResumableAndGoesOnWhenTheCapIsRaised(t *testing.T)
 	dir, config, realm := loopProject(t, script, caps)
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", realm, "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
 	id := runID(t, dir)
-	if code != ExitStopped || !strings.Contains(out, "stopped at the hard approval point budget-cap") || strings.Contains(out, "ygg reject") {
+	if code != ExitStopped || !strings.Contains(out, "stopped at the hard approval point budget-cap") || strings.Contains(out, "ygg run reject") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
 	code, out, _ = ygg(t, "status", id, "--project", dir)

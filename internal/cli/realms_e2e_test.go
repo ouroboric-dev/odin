@@ -203,7 +203,7 @@ func TestAnUnattendedRunWhoseConfigSaysEscalationStopStopsAtTheLoopAndExitsThree
 	if code != ExitStopped {
 		t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 	}
-	for _, want := range []string{"stopped at approval point gallery-t002-implement.", "ygg approve ", "ygg reject "} {
+	for _, want := range []string{"stopped at approval point gallery-t002-implement.", "ygg run approve ", "ygg run reject "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}

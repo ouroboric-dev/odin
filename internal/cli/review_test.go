@@ -62,7 +62,7 @@ func uiToy(t *testing.T) (dir, id string) {
 	}
 	id = runID(t, dir)
 	code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir)
-	if code != ExitStopped || !strings.Contains(out, "stopped at approval point ui-gate") || !strings.Contains(out, "ygg review "+id+" ui-gate") {
+	if code != ExitStopped || !strings.Contains(out, "stopped at approval point ui-gate") || !strings.Contains(out, "ygg run review "+id+" ui-gate") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
 	return dir, id
@@ -95,7 +95,7 @@ func chooseOnThePage(t *testing.T, dir, id, choices string) {
 	select {
 	case page = <-address:
 	case <-time.After(30 * time.Second):
-		t.Fatal("ygg review printed no address")
+		t.Fatal("ygg run review printed no address")
 	}
 	if page == "" {
 		t.Fatalf("ygg review: exit %d: %s", <-exit, errOut.String())
@@ -127,7 +127,7 @@ func chooseOnThePage(t *testing.T, dir, id, choices string) {
 			t.Errorf("ygg review: exit %d: %s", code, errOut.String())
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("ygg review did not stop")
+		t.Fatal("ygg run review did not stop")
 	}
 	// The key is the operator's alone: nothing of the run holds it.
 	key := strings.Split(u.Path, "/")[2]
@@ -151,7 +151,7 @@ func TestApproveAndRejectReadTheChoicesSavedOnTheReviewPage(t *testing.T) {
 	t.Parallel()
 	dir, id := uiToy(t)
 	chooseOnThePage(t, dir, id, screenToChange)
-	if code, _, errOut := ygg(t, "approve", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg reject "+id+" ui-gate") {
+	if code, _, errOut := ygg(t, "approve", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg run reject "+id+" ui-gate") {
 		t.Fatalf("approve over a change: exit %d: %s", code, errOut)
 	}
 	code, out, errOut := ygg(t, "reject", id, "ui-gate", "--project", dir)
@@ -163,7 +163,7 @@ func TestApproveAndRejectReadTheChoicesSavedOnTheReviewPage(t *testing.T) {
 		t.Fatalf("reject with nothing: exit %d: %s", code, errOut)
 	}
 	chooseOnThePage(t, dir, id, screensApproved)
-	if code, _, errOut = ygg(t, "reject", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg approve "+id+" ui-gate") {
+	if code, _, errOut = ygg(t, "reject", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg run approve "+id+" ui-gate") {
 		t.Fatalf("reject over an approval: exit %d: %s", code, errOut)
 	}
 	code, out, errOut = ygg(t, "approve", id, "ui-gate", "--project", dir)

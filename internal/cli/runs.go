@@ -119,20 +119,20 @@ func (c *command) runsRename(args []string) int {
 	return ExitDone
 }
 
-// rmOptions are the flags of ygg runs rm.
+// rmOptions are the flags of ygg run rm.
 type rmOptions struct {
 	level, olderThan, state, workspace                             string
 	dryRun, apply, yes, skipRefused, discardUnpushed, noContainers bool
 }
 
-// runsRm runs ygg runs rm (spec run-cleaning §3.4): it cleans the runs named by id, or selected by --older-than,
+// runsRm runs ygg run rm (spec run-cleaning §3.4): it cleans the runs named by id, or selected by --older-than,
 // --state and --workspace (together, an intersection), at --level (default run). It prints the plan, one line a run,
 // before it does anything; a plan that refuses a run removes nothing unless --skip-refused; --dry-run stops there, and
 // so does a command with no --apply, which exits 3. Only --apply removes; --yes is its alias for one release. No run's path comes from an argument: an id is
 // looked up in the index, and --project only picks, of the folders the index holds, the one in that project.
 func (c *command) runsRm(args []string) int {
 	var o rmOptions
-	f, ids, ok := c.parse("runs rm", args, -1, func(fs *flag.FlagSet, f *flags) {
+	f, ids, ok := c.parse("run rm", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&o.level, "level", "run", "how much goes: forget (the run's lines of the index), run (and its folder and containers) or clone (and its disposable clone)")
 		fs.StringVar(&o.olderThan, "older-than", "", "select the runs whose last update is older than this `duration` (such as 36h or 7d)")
 		fs.StringVar(&o.state, "state", "", "select the runs in this `state` of the run list: "+strings.Join(listStates, ", "))
@@ -165,9 +165,9 @@ func (c *command) runsRm(args []string) int {
 	selecting := f.set["older-than"] || f.set["state"] || f.set["workspace"]
 	switch {
 	case len(ids) == 0 && !selecting && !f.set["project"]:
-		return c.refuse(errors.New("ygg runs rm names no run: give run ids, or select runs with --older-than, --state, --workspace or --project"))
+		return c.refuse(errors.New("ygg run rm names no run: give run ids, or select runs with --older-than, --state, --workspace or --project"))
 	case len(ids) > 0 && selecting:
-		return c.refuse(errors.New("ygg runs rm takes run ids or --older-than, --state and --workspace, not both"))
+		return c.refuse(errors.New("ygg run rm takes run ids or --older-than, --state and --workspace, not both"))
 	}
 	var age time.Duration
 	if f.set["older-than"] {
@@ -357,7 +357,7 @@ func runsConfig(path string, given, noContainers bool) (*schema.Factory, string,
 	if noContainers {
 		return nil, "containers: not cleaned: --no-containers says the runs' containers are left as they are", nil
 	}
-	ways := "the runs' containers are found through their folders, so ygg runs rm removes no folder before it can stop them: " +
+	ways := "the runs' containers are found through their folders, so ygg run rm removes no folder before it can stop them: " +
 		"--config <factory.yaml> names a factory config with a sandbox engine, --no-containers removes the folders and leaves the containers, " +
 		"and --level forget removes only the index's lines"
 	f, err := loadFactory(path)

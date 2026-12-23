@@ -247,7 +247,7 @@ func (c *command) runStart(args []string) int {
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
 		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
-		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg workspace list; default the config's workspace:")
+		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg dashboard workspace list; default the config's workspace:")
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "mark the run's project as a clone made for this run, which the dashboard's delete may remove with the run")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
@@ -308,7 +308,7 @@ func (c *command) runStart(args []string) int {
 
 // resumeHint tells the operator how to go on after a failure, and what a resume does to the leaves.
 func resumeHint(id string) string {
-	return fmt.Sprintf("Fix the cause, then run: ygg resume %s\n"+
+	return fmt.Sprintf("Fix the cause, then run: ygg run resume %s\n"+
 		"A resume puts each leaf back to its last checkpoint; changes made since are saved under refs/ygg/%s/discarded/.\n", id, id)
 }
 
@@ -329,7 +329,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 }
 
 func (c *command) resume(args []string) int {
-	f, pos, ok := c.parse("resume", args, 1, func(*flag.FlagSet, *flags) {})
+	f, pos, ok := c.parse("run resume", args, 1, func(*flag.FlagSet, *flags) {})
 	if !ok {
 		return ExitRefused
 	}
@@ -360,7 +360,7 @@ func (c *command) resume(args []string) int {
 // read and checked before the run is opened, so a refused one changes nothing.
 func (c *command) decide(name string, args []string) int {
 	shorthand := map[string]string{"approve": "note", "reject": "reason"}[name]
-	f, pos, ok := c.parse(name, args, 2, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("run "+name, args, 2, func(fs *flag.FlagSet, f *flags) {
 		if name == "approve" {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: decisions under ids of your own, and answers to the design's open questions by their ids; not with --note")
 			fs.StringVar(&f.note, "note", "", "shorthand for a decisions file with one decision, whose `text` is this one line, under the next free id: note-<gate>, then note-<gate>-2, …")
@@ -441,13 +441,13 @@ func singleLine(text string) bool {
 func (c *command) approve(args []string) int { return c.decide("approve", args) }
 func (c *command) reject(args []string) int  { return c.decide("reject", args) }
 
-// retry runs ygg retry (spec §7.3): it takes up again a task that a run gave up, with the tasks blocked only because
+// retry runs ygg run retry (spec §7.3): it takes up again a task that a run gave up, with the tasks blocked only because
 // of it, and goes on with the run. The task is named by its id, as ygg status prints it. It refuses, and changes
 // nothing, when the run is running, when the task is not blocked, when it is blocked only because a task it depends
 // on is blocked (the message names the task to take up), and when the run cannot be resumed. The first three are
 // asked of the run's files before the run is opened, since opening a run that failed puts its leaves back.
 func (c *command) retry(args []string) int {
-	f, pos, ok := c.parse("retry", args, 2, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("run retry", args, 2, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.reason, "reason", "", "one line of `text` for the task's implementer and reviewers: why the task is taken up again, and what to do this time")
 	})
 	if !ok {
@@ -470,7 +470,7 @@ func (c *command) retry(args []string) int {
 		return c.refuse(err)
 	}
 	if run.Locked(dir) {
-		return c.refuse(fmt.Errorf("run %s is running: ygg retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
+		return c.refuse(fmt.Errorf("run %s is running: ygg run retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
 	}
 	if _, err := engine.Retriable(s, task); err != nil {
 		return c.refuse(err)
@@ -521,7 +521,7 @@ func (c *command) advance(r *run.Run) int {
 	case run.StatusDone:
 		if blocked := blockedTasks(r.State); len(blocked) > 0 {
 			fmt.Fprintf(c.out, "Run %s is done, with %d task(s) given up. They are listed first, because they need you:\n%s", id, len(blocked), strings.Join(blocked, ""))
-			fmt.Fprintf(c.out, "To take one up again, with the tasks that depend on it: ygg retry %s <task> [--reason \"...\"]\n", id)
+			fmt.Fprintf(c.out, "To take one up again, with the tasks that depend on it: ygg run retry %s <task> [--reason \"...\"]\n", id)
 			return ExitBlocked
 		}
 		fmt.Fprintf(c.out, "Run %s is done.\n", id)
@@ -530,24 +530,24 @@ func (c *command) advance(r *run.Run) int {
 		approve, reject := engine.Approvable(r), engine.Rejectable(r)
 		gates := filepath.Join(r.Dir, "gates")
 		if r.State.PendingGate == gungnir.GateUI {
-			fmt.Fprintf(c.out, "Review the screens first: ygg review %s %s. approve and reject then read the choices saved there.\n", id, out.Gate)
+			fmt.Fprintf(c.out, "Review the screens first: ygg run review %s %s. approve and reject then read the choices saved there.\n", id, out.Gate)
 		}
 		switch {
 		case reject && approve:
 			fmt.Fprintf(c.out, "Run %s stopped at approval point %s. Read %s, then run one of:\n"+
-				"  ygg approve %s %s [--note \"...\" | --decisions <file>]\n  ygg reject %s %s --reason \"...\" | --decisions <file>\n",
+				"  ygg run approve %s %s [--note \"...\" | --decisions <file>]\n  ygg run reject %s %s --reason \"...\" | --decisions <file>\n",
 				id, out.Gate, gates, id, out.Gate, id, out.Gate)
 		case reject:
 			fmt.Fprintf(c.out, "Run %s stopped at approval point %s, which takes no approval. Read %s, then run:\n"+
-				"  ygg reject %s %s --reason \"...\" | --decisions <file>\n", id, out.Gate, gates, id, out.Gate)
+				"  ygg run reject %s %s --reason \"...\" | --decisions <file>\n", id, out.Gate, gates, id, out.Gate)
 		default:
 			fmt.Fprintf(c.out, "Run %s stopped at the hard approval point %s. Read %s, then run:\n"+
-				"  ygg approve %s %s [--note \"...\" | --decisions <file>]\nA hard stop takes no rejection: to drop the work, start a new run.\n",
+				"  ygg run approve %s %s [--note \"...\" | --decisions <file>]\nA hard stop takes no rejection: to drop the work, start a new run.\n",
 				id, r.State.PendingGate, gates, id, out.Gate)
 		}
 		return ExitStopped
 	case run.StatusPaused:
-		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider's quota is back, run: ygg resume %s\n"+
+		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider's quota is back, run: ygg run resume %s\n"+
 			"A resume starts the node again from its last checkpoint.\n", id, metrics.Clean(fmt.Sprint(out.Err)), id)
 		return ExitPaused
 	default:
@@ -606,7 +606,7 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 	}
 	status := string(s.Status)
 	if s.Status == run.StatusRunning && !run.Locked(dir) {
-		status += " (no ygg process holds it: interrupted; ygg resume " + s.ID + ")"
+		status += " (no ygg process holds it: interrupted; ygg run resume " + s.ID + ")"
 	}
 	fmt.Fprintf(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
 		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)

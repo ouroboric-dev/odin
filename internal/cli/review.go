@@ -15,11 +15,11 @@ import (
 
 // review serves the review page of the UI gate a run waits at (spec §7.1), on 127.0.0.1 only, until it is
 // interrupted; or, with --export, writes it as one file for an owner on another device. The page's choices are saved
-// in the run's gate folder, where ygg approve and ygg reject read them. It approves nothing itself.
+// in the run's gate folder, where ygg run approve and ygg run reject read them. It approves nothing itself.
 func (c *command) review(args []string) int {
 	var port int
 	var export string
-	f, pos, ok := c.parse("review", args, 2, func(fs *flag.FlagSet, _ *flags) {
+	f, pos, ok := c.parse("run review", args, 2, func(fs *flag.FlagSet, _ *flags) {
 		fs.IntVar(&port, "port", 0, "the port on 127.0.0.1 to serve the page on; 0 takes a free one")
 		fs.StringVar(&export, "export", "", "write the page to this new `file` instead of serving it: the owner opens it on another device and downloads her decisions file")
 	})
@@ -46,8 +46,8 @@ func (c *command) review(args []string) int {
 	err = server.Serve(c.ctx, port, func(address string) {
 		fmt.Fprintf(c.out, "The review of run %s at %s:\n\n  %s\n\n"+
 			"The address holds the key that saves choices: give it to nobody but the owner. It works on this machine only; "+
-			"for another device, stop this and run ygg review %s %s --export <file>.\n"+
-			"Saving approves nothing. Once the choices are saved, stop this with Ctrl-C and run ygg approve %s %s or ygg reject %s %s.\n",
+			"for another device, stop this and run ygg run review %s %s --export <file>.\n"+
+			"Saving approves nothing. Once the choices are saved, stop this with Ctrl-C and run ygg run approve %s %s or ygg run reject %s %s.\n",
 			rv.Run, rv.Gate, address, rv.Run, rv.Gate, rv.Run, rv.Gate, rv.Run, rv.Gate)
 	})
 	if err != nil {
@@ -79,7 +79,7 @@ func (c *command) export(rv *engine.UIReview, path string) int {
 		path = abs
 	}
 	fmt.Fprintf(c.out, "Wrote %s. The owner opens it in a browser, decides, and downloads her decisions file; "+
-		"then run ygg approve %s %s --decisions <that file>, or ygg reject.\n", path, rv.Run, rv.Gate)
+		"then run ygg run approve %s %s --decisions <that file>, or ygg run reject.\n", path, rv.Run, rv.Gate)
 	return ExitDone
 }
 
@@ -108,10 +108,10 @@ func (c *command) savedChoices(r *run.Run, name, gate string, file, text bool) (
 	}
 	switch {
 	case name != saved && text:
-		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg %s %s %s, or give the %s you mean as a decisions file with --decisions",
+		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg run %s %s %s, or give the %s you mean as a decisions file with --decisions",
 			path, saved, other, saved, r.State.ID, gate, name)
 	case name != saved:
-		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg %s %s %s", path, saved, other, saved, r.State.ID, gate)
+		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg run %s %s %s", path, saved, other, saved, r.State.ID, gate)
 	case text:
 		return left()
 	}

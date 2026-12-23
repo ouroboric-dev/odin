@@ -13,12 +13,12 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// report runs ygg report: it writes report.md into the run's folder (spec §10.3). With --commit it also commits
+// report runs ygg run report: it writes report.md into the run's folder (spec §10.3). With --commit it also commits
 // a copy as docs/runs/<run-id>.md, the one file, because a project ignores the run folder.
 func (c *command) report(args []string) int {
 	var commit, redactIt bool
 	var output string
-	f, pos, ok := c.parse("report", args, -1, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("run report", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&commit, "commit", false, "also commit a copy as docs/runs/<run-id>.md")
 		fs.BoolVar(&redactIt, "redact", false, "print the run's evidence with secrets redacted, and write no file")
 		fs.StringVar(&output, "output", "", "with --redact, a run's output file whose last 80 lines are added")
@@ -34,7 +34,7 @@ func (c *command) report(args []string) int {
 		return c.refuse(fmt.Errorf("--output and --config are for --redact"))
 	}
 	if len(pos) > 1 || (!redactIt && len(pos) != 1) {
-		fmt.Fprintf(c.err, "ygg report: want one run id, got %d\n%s", len(pos), usage)
+		fmt.Fprintf(c.err, "ygg run report: want one run id, got %d\n%s", len(pos), usage)
 		return ExitRefused
 	}
 	project, err := filepath.Abs(f.project)

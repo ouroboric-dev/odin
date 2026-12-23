@@ -220,7 +220,7 @@ func TestAJudgementIsKeptWhenTheRecordCannotBeRebuilt(t *testing.T) {
 	if code != ExitFailed {
 		t.Errorf("exit %d, want %d: the judgement is kept, the command did not finish", code, ExitFailed)
 	}
-	for _, want := range []string{"judgement was recorded", "could not be rebuilt", "ygg record " + id} {
+	for _, want := range []string{"judgement was recorded", "could not be rebuilt", "ygg run record " + id} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr %q does not say %q", errOut, want)
 		}
@@ -255,7 +255,7 @@ func TestAJudgementInTheLedgerOnlyIsAFailureNotARefusal(t *testing.T) {
 	if code != ExitFailed {
 		t.Errorf("exit %d, want %d: the ledger holds the judgement", code, ExitFailed)
 	}
-	for _, want := range []string{"the judgement is in the ledger", "judgements.json could not be written: disk full", "ygg score again would log it twice"} {
+	for _, want := range []string{"the judgement is in the ledger", "judgements.json could not be written: disk full", "ygg run score again would log it twice"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr %q does not say %q", errOut, want)
 		}

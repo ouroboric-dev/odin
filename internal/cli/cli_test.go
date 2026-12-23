@@ -196,7 +196,7 @@ func TestAFailedStartExitsOne(t *testing.T) {
 	}
 	code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
-	if code != ExitFailed || !strings.Contains(errOut, "ygg resume "+id) || !strings.Contains(errOut, "refs/ygg/"+id+"/discarded/") {
+	if code != ExitFailed || !strings.Contains(errOut, "ygg run resume "+id) || !strings.Contains(errOut, "refs/ygg/"+id+"/discarded/") {
 		t.Errorf("run with a dirty leaf: exit %d, want %d with the resume hint:\n%s", code, ExitFailed, errOut)
 	}
 }
@@ -423,7 +423,7 @@ func stoppedToy(t *testing.T) (dir, id, runDir string) {
 	if code != ExitStopped {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
-	if !strings.Contains(out, `ygg approve `) || !strings.Contains(out, "--decisions <file>") {
+	if !strings.Contains(out, `ygg run approve `) || !strings.Contains(out, "--decisions <file>") {
 		t.Errorf("the stop does not name --decisions:\n%s", out)
 	}
 	id = runID(t, dir)
@@ -552,5 +552,30 @@ func TestAWarningNamesItsOwnNextStep(t *testing.T) {
 	}
 	if strings.Contains(errOut, "ygg doctor") {
 		t.Errorf("stderr %q sends the operator to ygg doctor for a record", errOut)
+	}
+}
+
+// TestRunCommandsNameTheirNewNames: the run commands name themselves as ygg run <verb> in their usage and refusals.
+func TestRunCommandsNameTheirNewNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want string
+		not  string
+	}{
+		{[]string{"run", "approve"}, "ygg run approve", "ygg approve"},
+		{[]string{"run", "report", "a", "b"}, "ygg run report", "ygg report:"},
+		{[]string{"run", "rm"}, "ygg run rm", "ygg runs rm"},
+	} {
+		code, _, errOut := ygg(t, tc.args...)
+		if code == 0 {
+			t.Errorf("%v: exit 0, want a refusal", tc.args)
+		}
+		if !strings.Contains(errOut, tc.want) {
+			t.Errorf("%v: stderr %q does not name %q", tc.args, errOut, tc.want)
+		}
+		if strings.Contains(errOut, tc.not) {
+			t.Errorf("%v: stderr %q holds %q", tc.args, errOut, tc.not)
+		}
 	}
 }

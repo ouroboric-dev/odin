@@ -262,7 +262,7 @@ func TestARunThatReachesItsCapStopsAtBudgetCapAndOnlyApproveIsOffered(t *testing
 	}
 	code, out, errOut := ygg(t, "approve", id, "design-gate", "--project", dir)
 	if code != ExitStopped || !strings.Contains(out, "stopped at the hard approval point budget-cap") ||
-		!strings.Contains(out, "ygg approve "+id+" build") || strings.Contains(out, "ygg reject") || !strings.Contains(out, "no rejection") {
+		!strings.Contains(out, "ygg run approve "+id+" build") || strings.Contains(out, "ygg run reject") || !strings.Contains(out, "no rejection") {
 		t.Fatalf("approve: exit %d:\n%s%s\nwant a stop at budget-cap that offers approve only", code, out, errOut)
 	}
 	if code, _, errOut := ygg(t, "reject", id, "build", "--reason", "no", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "takes approve") {
@@ -289,7 +289,7 @@ func TestAUsedUpQuotaPausesTheRunWithExitCode4AndResumeGoesOn(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script-quota.yaml", "")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
-	if code != ExitPaused || ExitPaused != 4 || !strings.Contains(errOut, "paused") || !strings.Contains(errOut, "usage limit reached") || !strings.Contains(errOut, "ygg resume") {
+	if code != ExitPaused || ExitPaused != 4 || !strings.Contains(errOut, "paused") || !strings.Contains(errOut, "usage limit reached") || !strings.Contains(errOut, "ygg run resume") {
 		t.Fatalf("run: exit %d:\n%s%s\nwant exit 4 and a message that says why and how to resume", code, out, errOut)
 	}
 	id := runID(t, dir)
