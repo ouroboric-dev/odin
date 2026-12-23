@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func item(key, state, title string) string {
 	return `{"ref":"r-` + key + `","key":"` + key + `","title":"` + title + `","body":"the body","state":"` + state + `","url":"https://tracker.example/` + key + `"}`
 }
 
-// fakeAdapter writes an adapter that saves each request as req-<n>.json and its environment as env-<n> in dir, then prints answers[op].
+// fakeAdapter writes an adapter that saves each request as req-<n>.json and its environment as env-<n> in dir, then prints answers[op]; a get shows the state of the last update that set one.
 func fakeAdapter(t *testing.T, answers map[string]string) (command, dir string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -56,7 +57,8 @@ n=$((n+1))
 cat > "$d/req-$n.json"
 env > "$d/env-$n"
 op=$(sed -n 's/.*"op":"\([a-z]*\)".*/\1/p' "$d/req-$n.json")
-cat "$d/ans-$op" 2>/dev/null
+case $op in update) st=$(sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$d/req-$n.json"); [ -n "$st" ] && printf '%s' "$st" > "$d/state" ;; esac
+if [ "$op" = get ] && [ -f "$d/state" ]; then sed "s/\"state\":\"[^\"]*\"/\"state\":\"$(cat "$d/state")\"/" "$d/ans-get"; else cat "$d/ans-$op" 2>/dev/null; fi
 `
 	command = filepath.Join(dir, "adapter")
 	if err := os.WriteFile(command, []byte(script), 0o700); err != nil { //nolint:gosec // a test script must be executable
@@ -97,7 +99,7 @@ func requests(t *testing.T, dir string) []gungnir.TrackerRequest {
 	t.Helper()
 	var reqs []gungnir.TrackerRequest
 	for n := 1; ; n++ {
-		b, err := os.ReadFile(filepath.Join(dir, "req-"+string(rune('0'+n))+".json"))
+		b, err := os.ReadFile(filepath.Join(dir, "req-"+strconv.Itoa(n)+".json"))
 		if err != nil {
 			return reqs
 		}

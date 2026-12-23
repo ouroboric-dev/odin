@@ -32,6 +32,7 @@ func (c *command) review(args []string) int {
 	case f.set["port"] && f.set["export"]:
 		return c.refuse(errors.New("give --port or --export, not both: an exported page needs no server"))
 	}
+	c.sendPending(f.project, pos[0])
 	rv, err := engine.OpenUIReview(f.project, pos[0], pos[1])
 	if err != nil {
 		return c.refuse(err)

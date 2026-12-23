@@ -38,6 +38,7 @@ func (c *command) score(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	c.sendPending(f.project, pos[0])
 	if strings.Contains(pos[0], "..") {
 		return c.refuse(fmt.Errorf("%q is not one run id: ygg run score takes one run", pos[0]))
 	}

@@ -22,6 +22,7 @@ func (c *command) grade(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	c.sendPending(f.project, pos[0])
 	r, code := c.open(f, pos[0])
 	if r == nil {
 		return code

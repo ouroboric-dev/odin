@@ -46,6 +46,7 @@ type Options struct {
 	Realms  map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
 	Leaves  []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
 	Brief   string            // optional
+	Item    *Item             // a new run: the ready tracker item it starts from (--item)
 	Design  string            // the design input's folder (spec §4.1); a resume reads the project's copy instead
 	Resume  *State            // a resume: the run's state, which says whether an init node is still ahead
 	Mode    gungnir.Mode      // "" means the config's mode
@@ -83,6 +84,7 @@ type Setup struct {
 	Graph        *schema.Graph
 	GraphSHA256  string
 	Design       *design.Input // the run's design input, or nil
+	Item         *Item         // the tracker item the run starts from, or nil
 	Brief        string        // absolute, or ""
 	BriefText    string
 	BriefSHA256  string
@@ -1110,6 +1112,14 @@ func (s *Setup) readyModel(ctx context.Context) error {
 	return open(s.Models).Ready(ctx, s.LocalModel)
 }
 
+// Item is the ready tracker item a run starts from. JSON is what ygg backlog get --json prints for it, kept in the
+// run's folder as item.json; Title has every line break and control character made a space.
+type Item struct {
+	Key, Title, State, Revision string
+	Body                        string
+	JSON                        []byte
+}
+
 // Start prepares a new run, then creates its directory, run.json and first ledger line, creates
 // the leaves the project lacks, and starts the run's branch in every leaf. If Prepare refuses, the
 // model server can't ready the run's local model, or the run can't be recorded, nothing is left behind.
@@ -1146,6 +1156,20 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 	dir := Dir(project, id)
 	if err := os.MkdirAll(filepath.Join(dir, "home"), 0o755); err != nil {
 		return nil, err
+	}
+	if o.Item != nil {
+		setup.Item = o.Item
+		if err := os.WriteFile(filepath.Join(dir, "item.json"), o.Item.JSON, 0o644); err != nil { //nolint:gosec // the run's folder is as readable as run.json
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		text := itemBrief(o.Item, setup.BriefText, o.Brief != "")
+		file := filepath.Join(dir, "brief.md")
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil { //nolint:gosec // the run's folder is as readable as run.json
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		setup.Brief, setup.BriefText, setup.BriefSHA256 = file, text, sum([]byte(text))
 	}
 	r, err := record(project, dir, id, setup)
 	if err != nil {
@@ -1279,12 +1303,19 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 		Attempts: map[string]int{}, Reasons: map[string]string{}, Rulings: map[string]string{}, ReasonsGiven: map[string]int{}, RulingsGiven: map[string]int{}, Summaries: map[string]string{},
 		Waived: map[string]bool{}, GuardWaived: map[string]bool{}, Judged: map[string]string{}, Warned: map[string]bool{}, Loops: map[string]*LoopRecord{}, Expanded: map[string]bool{}, NewLeaves: map[string]bool{}, Returns: map[string]int{}, Refusals: map[string]string{}, Outputs: map[string]OutputRef{}, Created: now, Updated: now,
 	}}
-	r.State.Reference = startReference(setup)
+	if setup.Item == nil {
+		r.State.Reference = startReference(setup)
+	}
 	started := gungnir.Event{Name: gungnir.EventRunStarted, Mode: setup.Mode, ConfigHash: setup.ConfigSHA256, FactoryVersion: r.State.Factory,
 		Note: graphNote(setup.GraphPack) + "; " + realmNote(setup.Realms)}
 	if setup.Design != nil {
 		r.State.DesignSHA256 = setup.Design.SHA256
 		started.Note += "; design: sha256:" + setup.Design.SHA256
+	}
+	if it := setup.Item; it != nil {
+		r.State.Reference, r.State.Title = it.Key, it.Title
+		r.State.Item, r.State.ItemSHA256, r.State.ItemRevision, r.State.ItemState = it.Key, sum(it.JSON), it.Revision, it.State
+		started.Note += "; item: " + it.Key + " sha256:" + r.State.ItemSHA256
 	}
 	if err := r.Log(started); err != nil {
 		r.Close()

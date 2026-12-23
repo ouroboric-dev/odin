@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
@@ -249,7 +251,16 @@ func (c *command) runsRm(args []string) int {
 		fmt.Fprintln(c.out, "Nothing changed. To clean these runs, run the same command with --apply.")
 		return ExitStopped
 	}
+	var unfinished []unfinishedRun
+	if level != runclean.Forget {
+		unfinished = c.unfinishedItems(plan)
+	}
 	removed, err := runclean.Apply(plan, idx, probe, func(p string) error { return c.stopLeftovers(p, factory) })
+	for _, u := range unfinished {
+		if slices.Contains(removed, u.dir) {
+			c.givenUp(u)
+		}
+	}
 	verb := "removed run"
 	if level == runclean.Forget {
 		verb = "forgot run"
@@ -423,4 +434,58 @@ func size(n int64) string {
 		i++
 	}
 	return fmt.Sprintf("%.1f %s", v, units[i])
+}
+
+// unfinishedRun is a run started with --item that ygg run rm is about to remove before it was done.
+type unfinishedRun struct {
+	dir     string
+	state   *run.State
+	tracker *itemTracker // built before the removal: at level clone the project is gone after it
+	err     error        // why tracker could not be built
+}
+
+// unfinishedItems is the runs of plan that may go, were started with --item and are not done, and sends the update each
+// kept in tracker-pending.json before the removal. A run whose run.json cannot be read is left out.
+func (c *command) unfinishedItems(plan *runclean.Plan) []unfinishedRun {
+	var out []unfinishedRun
+	for _, d := range plan.Decisions {
+		if d.Refused {
+			continue
+		}
+		s, err := run.LoadState(d.Dir)
+		if err != nil || s.Item == "" || s.Status == run.StatusDone {
+			continue
+		}
+		project := runindex.ProjectOf(d.Dir)
+		c.sendPending(project, filepath.Base(d.Dir))
+		if s, err = run.LoadState(d.Dir); err != nil { // sendPending may have saved the item's new state
+			continue
+		}
+		u := unfinishedRun{dir: d.Dir, state: s}
+		u.tracker, u.err = c.trackerOf(&run.Run{Project: project, State: s})
+		out = append(out, u)
+	}
+	return out
+}
+
+// givenUp tells the tracker that the removed run u is given up and its item goes back to ready. The run's folder is gone,
+// so a failed update is not kept: the warning names the move to make by hand. It never changes the exit code.
+func (c *command) givenUp(u unfinishedRun) {
+	err := u.err
+	if err == nil {
+		u.tracker.gone = true
+		// The adapter runs in the project's folder, which at level clone is gone: it runs in the nearest folder that is left.
+		cfg := *u.tracker.cfg
+		for cfg.Project != filepath.Dir(cfg.Project) {
+			if _, serr := os.Stat(cfg.Project); serr == nil {
+				break
+			}
+			cfg.Project = filepath.Dir(cfg.Project)
+		}
+		u.tracker.cfg = &cfg
+		err = u.tracker.send(c.ctx, c.err, "ended: given up", gungnir.TrackerStageReady, nil)
+	}
+	if err != nil {
+		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; move it with ygg backlog update %s --stage ready\n", u.state.Item, errKind(err), u.state.Item)
+	}
 }

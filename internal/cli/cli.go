@@ -42,7 +42,7 @@ const usage = `usage:
   ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg project    guardrails [--project <dir>]
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
-  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
@@ -133,6 +133,7 @@ type flags struct {
 	workspace                              string            // run: --workspace, the run dashboard's workspace of the run
 	yes                                    bool              // backlog delete: --yes
 	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run
+	item                                   string            // run: --item, the tracker item key
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -196,6 +197,7 @@ func (c *command) runStart(args []string) int {
 		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
+		fs.StringVar(&f.item, "item", "", "start the run from this ready tracker item: its `key`; the run keeps a copy of the item as item.json")
 		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
 		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg dashboard workspace list; default the config's workspace:")
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "mark the run's project as a clone made for this run, which the dashboard's delete may remove with the run")
@@ -236,11 +238,29 @@ func (c *command) runStart(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
+	var it *run.Item
+	var tracker *itemTracker
+	if f.set["item"] {
+		if f.item == "" {
+			return c.refuse(errors.New("--item needs a tracker item key"))
+		}
+		var code int
+		if it, tracker, code = c.readItem(f); it == nil {
+			return code
+		}
+	}
 	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Mode: mode,
-		Set: f.sets, Libraries: f.libraries})
+		Set: f.sets, Libraries: f.libraries, Item: it})
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		c.indexFailedStart(ws, f, failed.ID)
+		if tracker != nil {
+			if st, lerr := run.LoadState(run.Dir(f.project, failed.ID)); lerr == nil {
+				tracker.state = st
+				tracker.started(c.ctx, c.err)
+				tracker.once(c.ctx, c.err, itemNeedsYou, nil, fmt.Sprintf("%s failed %d", itemNeedsYou, st.Position), nil, run.Dir(f.project, failed.ID))
+			}
+		}
 		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(failed.ID))
 		return ExitFailed
 	}
@@ -248,6 +268,10 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(err)
 	}
 	defer r.Close()
+	if tracker != nil {
+		tracker.state = r.State
+		tracker.started(c.ctx, c.err)
+	}
 	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves, f.disposable)
 	fmt.Fprintf(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
 	for _, n := range r.Notes {
@@ -283,6 +307,7 @@ func (c *command) resume(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	c.sendPending(f.project, pos[0])
 	r, code := c.open(f, pos[0])
 	if r == nil {
 		return code
@@ -324,6 +349,7 @@ func (c *command) decide(name string, args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	c.sendPending(f.project, pos[0])
 	// A person overrules a finding with a reason of their own (spec §4.6): checked before the run is opened.
 	var overrule []string
 	if f.set["overrule"] {
@@ -414,6 +440,7 @@ func (c *command) retry(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
+	c.sendPending(project, id)
 	dir := run.Dir(project, id)
 	s, err := run.LoadState(dir)
 	if err != nil {
@@ -460,6 +487,13 @@ func (c *command) advance(r *run.Run) int {
 		fmt.Fprintf(c.err, "ygg: run %s: %v\n", r.State.ID, err)
 		return ExitFailed
 	}
+	code := c.reportAdvance(r, out)
+	c.itemMoment(r, code, out)
+	return code
+}
+
+// reportAdvance prints where the run stopped and returns the exit code for it.
+func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	id := r.State.ID
 	for _, w := range out.Warn { // each warning ends with its own next step
 		fmt.Fprintf(c.err, "ygg: warning: %s.\n", w)
