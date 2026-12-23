@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/uipage"
@@ -147,10 +148,12 @@ func designInputBody(r *run.Run) (string, error) {
 		return "", err
 	}
 	classes := in.Classes()
-	// The stylesheet is the list of the layout classes and of the steps of data-gap, and tokens.json names the button.
+	// components.css alone holds the layout classes and the steps of data-gap, and tokens.json names the button.
+	css, _ := in.File("reference/components.css")
+	baseClasses := design.Classes(css)
 	var layout []string
 	for _, c := range schema.LayoutClasses() {
-		if slices.Contains(classes, c) {
+		if slices.Contains(baseClasses, c) {
 			layout = append(layout, "`"+c+"`")
 		}
 	}
@@ -169,15 +172,22 @@ func designInputBody(r *run.Run) (string, error) {
 	for i, c := range classes {
 		classes[i] = "`" + c + "`"
 	}
+	further, classesOf := "", "components.css"
+	for _, p := range in.Stylesheets() {
+		further += "- " + designFolder + "/" + p + ": further base components of the company, which a prototype may use beside components.css. Read it whole.\n"
+	}
+	if further != "" {
+		classesOf = "components.css and of the further stylesheets"
+	}
 	return "The company's design system is in your workspace, in " + designFolder + "/. It is a copy: Odin checks your answer against the original.\n\n" +
 		"- " + designFolder + "/tokens.json: the design system.\n" +
 		"- " + designFolder + "/tokens.css: its custom properties, in light and dark.\n" +
-		"- " + designFolder + "/reference/components.css: the base components, in every variant and state. Read it whole.\n" +
+		"- " + designFolder + "/reference/components.css: the base components, in every variant and state. Read it whole.\n" + further +
 		"- " + designFolder + "/reference/playground.html and " + designFolder + "/reference/screenshots/, where the input holds them: how they look.\n" +
 		"- " + designFolder + "/fonts.css and " + designFolder + "/logo/: the faces and the logo.\n\n" +
 		"### Component variants\n\nThe variant the company chose for each base component:\n\n" + block + button +
 		"\n### Tokens\n\nThe custom properties a recipe may name:\n\n" + strings.Join(uipage.Tokens(in), ", ") + "\n" +
-		"\n### Classes\n\nThe classes of components.css, the only ones a prototype may use:\n\n" + strings.Join(classes, ", ") + "\n" +
+		"\n### Classes\n\nThe classes of " + classesOf + ", the only ones a prototype may use:\n\n" + strings.Join(classes, ", ") + "\n" +
 		"\n### Layout\n\n" + laidOut + "\n" +
 		"\n### Pictures\n\nThe only pictures a prototype may show: " + strings.Join(uipage.Pictures(in), ", ") +
 		". Odin's page shows the logo of the mode: do not name a -dark file. placeholder.svg stands for a picture a user will bring.\n", nil
