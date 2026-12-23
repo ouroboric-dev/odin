@@ -68,6 +68,7 @@ type itemTracker struct {
 	private bool                // the umbrella or a child says visibility: private
 	project string
 	state   *run.State
+	gone    bool // the run's folder is removed: nothing is saved or kept in it
 }
 
 // privateProject says whether the umbrella of project or any of its children is private. An umbrella that cannot be read counts as private.
@@ -130,7 +131,7 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 	}
 	_, err := t.cfg.Do(ctx, req)
 	if err == nil {
-		if canMove {
+		if canMove && !t.gone {
 			s.ItemState = to
 			return s.Save(run.Dir(t.project, s.ID))
 		}
@@ -138,16 +139,24 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 	}
 	skipped, ok := refusedMove(err, req)
 	if !ok {
-		return t.keep(req, err)
+		return t.kept(req, err)
 	}
 	var more string
 	if canComment {
 		more = comment(append(append([]string(nil), lines...), skipped))
 	}
 	if req, err = resendComment(ctx, t.cfg, w, req, skipped, more); err != nil {
-		return t.keep(req, err)
+		return t.kept(req, err)
 	}
 	return nil
+}
+
+// kept keeps req in the run's folder, unless the folder is gone: err then goes back as it is.
+func (t *itemTracker) kept(req gungnir.TrackerRequest, err error) error {
+	if t.gone {
+		return err
+	}
+	return t.keep(req, err)
 }
 
 // started sends the started update of a run, and only warns when it fails.

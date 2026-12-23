@@ -937,3 +937,148 @@ func TestRunWithoutItemNoAdapter(t *testing.T) {
 		t.Errorf("a run without item made %d adapter calls: %+v", len(reqs), reqs)
 	}
 }
+
+// makeDisposable moves project to <work>/project, the place of a clone ygg-backlog-run.sh makes, and has the index mark the
+// run's project a disposable clone, and points the tracker entry of config at the new place. It returns the new project.
+func makeDisposable(t *testing.T, project, id, config string) string {
+	t.Helper()
+	idx, err := index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, ok := idx.Last(filepath.Join(project, ".factory", "runs", id))
+	if !ok {
+		t.Fatal("the index holds no line of the run")
+	}
+	moved := filepath.Join(t.TempDir(), "backlog-B-7-x", "project")
+	if err := os.MkdirAll(filepath.Dir(moved), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldKey := backlog.MatchKey(context.Background(), project)
+	if err := os.Rename(project, moved); err != nil {
+		t.Fatal(err)
+	}
+	cf, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(strings.Replace(string(cf), "project: "+oldKey+"\n", "project: "+backlog.MatchKey(context.Background(), moved)+"\n", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old.Dir, old.Disposable = filepath.Join(moved, ".factory", "runs", id), true
+	if err := idx.Append(old); err != nil {
+		t.Fatal(err)
+	}
+	return moved
+}
+
+func TestRunItemRm(t *testing.T) {
+	t.Parallel()
+	answers := map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}
+	moves := []string{"tracker:\n", "tracker:\n  moves: true\n"}
+	last := func(t *testing.T, adir string) gungnir.TrackerRequest {
+		t.Helper()
+		reqs := requests(t, adir)
+		if len(reqs) == 0 {
+			t.Fatal("the fake saw no request")
+		}
+		return reqs[len(reqs)-1]
+	}
+	for _, level := range []string{"run", "clone"} {
+		t.Run(level, func(t *testing.T) {
+			t.Parallel()
+			dir, adir, _, st := startItem(t, answers, moves...)
+			id := st["id"].(string)
+			if level == "clone" {
+				dir = makeDisposable(t, dir, id, st["config_path"].(string))
+			}
+			code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--level", level, "--discard-unpushed", "--apply")
+			if code != ExitDone {
+				t.Fatalf("rm: exit %d:\n%s%s", code, out, errOut)
+			}
+			u := last(t, adir)
+			if u.Op != gungnir.TrackerOpUpdate || momentOf(t, u, id) != "ended: given up" || u.State != "todo" || u.Expected != "doing" {
+				t.Errorf("last request %+v", u)
+			}
+			if b, _ := os.ReadFile(filepath.Join(adir, "state")); string(b) != "todo" {
+				t.Errorf("the item is in %q after the rm, want todo", b)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".factory", "runs", id)); err == nil {
+				t.Error("the run folder is still there")
+			}
+		})
+	}
+	t.Run("forget", func(t *testing.T) {
+		t.Parallel()
+		dir, adir, _, st := startItem(t, answers, moves...)
+		before := len(requests(t, adir))
+		if code, out, errOut := runItem(t, "rm", st["id"].(string), "--project", dir, "--level", "forget", "--apply"); code != ExitDone {
+			t.Fatalf("rm: exit %d:\n%s%s", code, out, errOut)
+		}
+		if n := len(requests(t, adir)); n != before {
+			t.Errorf("forget sent %d requests", n-before)
+		}
+	})
+	t.Run("done", func(t *testing.T) {
+		t.Parallel()
+		dir, adir, _, st := startItem(t, answers, moves...)
+		id := st["id"].(string)
+		path := filepath.Join(dir, ".factory", "runs", id, "run.json")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := strings.Replace(string(b), "\"status\": \"stopped\"", "\"status\": \"done\"", 1)
+		if done == string(b) {
+			t.Fatal("run.json holds no stopped status")
+		}
+		if err := os.WriteFile(path, []byte(done), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := len(requests(t, adir))
+		if code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--apply"); code != ExitDone {
+			t.Fatalf("rm: exit %d:\n%s%s", code, out, errOut)
+		}
+		if n := len(requests(t, adir)); n != before {
+			t.Errorf("a done run sent %d requests", n-before)
+		}
+	})
+	t.Run("pending", func(t *testing.T) {
+		t.Parallel()
+		dir, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown}, moves...)
+		id := st["id"].(string)
+		if _, _, ok := readPendingFile(t, dir, id); !ok {
+			t.Fatal("no pending update")
+		}
+		setUpdate(t, adir, updateAns)
+		before := len(requests(t, adir))
+		if code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--apply"); code != ExitDone {
+			t.Fatalf("rm: exit %d:\n%s%s", code, out, errOut)
+		}
+		var reqs []gungnir.TrackerRequest
+		for _, r := range requests(t, adir)[before:] {
+			if r.Op == gungnir.TrackerOpUpdate {
+				reqs = append(reqs, r)
+			}
+		}
+		if len(reqs) != 2 || !strings.Contains(reqs[0].Comment, ": needs you") || momentOf(t, reqs[1], id) != "ended: given up" {
+			t.Errorf("requests after the rm: %+v", reqs)
+		}
+	})
+	t.Run("tracker fails", func(t *testing.T) {
+		t.Parallel()
+		dir, adir, _, st := startItem(t, answers, moves...)
+		id := st["id"].(string)
+		setUpdate(t, adir, updateDown)
+		code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--apply")
+		if code != ExitDone {
+			t.Fatalf("a failed update changes the exit code: %d:\n%s%s", code, out, errOut)
+		}
+		if !strings.Contains(errOut, "ygg: warning: item B-7: unreachable; move it with ygg backlog update B-7 --stage ready") {
+			t.Errorf("standard error: %s", errOut)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".factory", "runs", id)); err == nil {
+			t.Error("the run folder is still there")
+		}
+	})
+}
