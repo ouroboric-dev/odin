@@ -87,9 +87,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   from another or from one on disk. Bad usage is exit 2.
 - Takes a run's design input (change product-ui-from-design-system, spec §4.1): `ygg run --design DIR` names a
   folder in the shape of a company's identity, and `internal/design` checks it against the token contract, naming
-  every problem. Its `reference/components.css` is the list of what a prototype is built from, so one that lacks a
-  layout class (`ds-page`, `ds-stack`, `ds-row`, `ds-grid`) is refused with Gungnir's reason, `schema.LayoutRefusal`,
-  which says to regenerate the reference. `design.Load` is the one check: `ygg run` and a resume call it before any
+  every problem. Its `reference/components.css` is the list of what a prototype is built from, with the further
+  stylesheets that an optional `manifest.yaml` at its top lists (`stylesheets: [reference/extra.css]`): their classes
+  count like those of `components.css`, while the layout classes, the steps of `data-gap` and the line length are
+  read from `components.css` only. A manifest with a key other than `stylesheets`, a listed path that is not a `.css`
+  file of the folder, or a listed stylesheet holding `@import`, `url(`, `image-set(`, `src(` or a backslash is
+  refused, as is a `reference/components.css` that lacks a layout class (`ds-page`, `ds-stack`, `ds-row`,
+  `ds-grid`), with Gungnir's reason, `schema.LayoutRefusal`, which says to regenerate the reference. `design.Load` is the one check: `ygg run` and a resume call it before any
   session starts, and `ygg run review` calls it on the project's copy; `ygg doctor` reads no design input.
   A graph pack that declares `design_input` is refused at start without one. Start copies it to
   `.factory/design/` and records its hash in the ledger's first line and in `run.json`; a resume reads that copy and

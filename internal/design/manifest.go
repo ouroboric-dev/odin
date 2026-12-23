@@ -53,5 +53,13 @@ func manifest(files map[string][]byte) (sheets, problems []string) {
 			sheets = append(sheets, p)
 		}
 	}
+	for _, p := range sheets {
+		text := strings.ToLower(string(files[p]))
+		for _, bad := range []string{"@import", "url(", "image-set(", "src(", `\`} {
+			if strings.Contains(text, bad) {
+				problems = append(problems, fmt.Sprintf("%s, listed in %s, holds %s: a further stylesheet loads nothing from outside the pages' folder", p, manifestName, bad))
+			}
+		}
+	}
 	return sheets, problems
 }

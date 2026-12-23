@@ -342,3 +342,31 @@ func TestTheHashCoversTheManifest(t *testing.T) {
 		t.Errorf("a manifest keeps the hash (%v)", err)
 	}
 }
+
+func TestAFurtherStylesheetThatLoadsFromOutsideIsRefused(t *testing.T) {
+	const tail = ": a further stylesheet loads nothing from outside the pages' folder"
+	for name, c := range map[string]struct{ css, text string }{
+		"import":    {"@import \"x.css\";\n", "@import"},
+		"url":       {".a { background: url(x.png); }\n", "url("},
+		"image-set": {".a { background: image-set(\"x.png\" 1x); }\n", "image-set("},
+		"src":       {".a { mask: src(x.svg); }\n", "src("},
+		"backslash": {".a::before { content: \"\\2014\"; }\n", "\\"},
+		"case":      {".a { background: URL(x.png); }\n", "url("},
+		"comment":   {"/* url( */\n", "url("},
+	} {
+		dir := fixture(t)
+		putFile(t, dir, "reference/extra.css", c.css)
+		putFile(t, dir, "manifest.yaml", "stylesheets: [reference/extra.css]\n")
+		want := "reference/extra.css, listed in manifest.yaml, holds " + c.text + tail
+		_, err := Load(dir)
+		if err == nil || !strings.Contains(err.Error(), "\n  "+want) {
+			t.Errorf("%s: Load() = %v, want the line %q", name, err, want)
+		}
+	}
+
+	dir := fixture(t)
+	putFile(t, dir, "manifest.yaml", "stylesheets: [reference/components.css]\n")
+	if _, err := Load(dir); err != nil {
+		t.Errorf("a listed components.css is not checked: Load() = %v", err)
+	}
+}
