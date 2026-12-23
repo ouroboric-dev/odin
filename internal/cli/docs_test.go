@@ -140,3 +140,17 @@ func TestTheDocsHoldNoOldCommandName(t *testing.T) {
 		}
 	}
 }
+
+// The architecture page describes ygg backlog.
+func TestTheArchitectureDescribesYggBacklog(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "architecture.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ygg backlog list", "ygg backlog get", "ygg backlog add", "ygg backlog update", "ygg backlog delete", "YGG_TRACKER_TOKEN", "trackers", "umbrella.yaml", "60"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("docs/architecture.md does not mention %q", want)
+		}
+	}
+}
