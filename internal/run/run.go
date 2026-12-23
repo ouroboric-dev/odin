@@ -357,8 +357,13 @@ func (s *Setup) checkNode(ctx context.Context, graphPath string, n schema.Node) 
 		if err != nil {
 			return fmt.Errorf("%s: node %s: %w", graphPath, n.ID, err)
 		}
+		creates := slices.Contains(s.Create, n.Repo)
 		for _, c := range n.Checks {
-			if _, ok := rl.Pack.Checks[c]; !ok {
+			_, ok := rl.Pack.Checks[c]
+			if !ok && creates && rl.Pack.Leaf != nil && rl.Pack.Leaf.Standalone != nil {
+				_, ok = rl.Pack.Standalone().Checks[c] // the run creates the leaf: its consumes is not known yet
+			}
+			if !ok {
 				return fmt.Errorf("%s: node %s runs check %s, which the realm %s doesn't define", graphPath, n.ID, c, rl.Name)
 			}
 		}
@@ -681,12 +686,17 @@ func (s *Setup) RealmOf(repo string) (*realm.Realm, error) {
 	if u := s.Project.Umbrella; u != nil {
 		if c, ok := u.Children[repo]; ok && c.Realm != "" {
 			if r := s.Realms.Realms[c.Realm]; r != nil {
-				return r, nil
+				return r.ForLeaf(c.Consumes), nil
 			}
 			return nil, fmt.Errorf("the realm %s, which the leaf %s pins, is not loaded", c.Realm, repo)
 		}
 	}
 	if s.GraphPack.Pack.HoldsRecipe() {
+		if u := s.Project.Umbrella; u != nil {
+			if c, ok := u.Children[repo]; ok {
+				return s.GraphPack.ForLeaf(c.Consumes), nil
+			}
+		}
 		return s.GraphPack, nil
 	}
 	return nil, fmt.Errorf("the leaf %s pins no realm; every leaf of a project pins its realm (realm and realm_version in %s)", repo, schema.UmbrellaFile)
@@ -699,6 +709,11 @@ func (s *Setup) NodeRealm(n schema.Node) (*realm.Realm, error) {
 		return s.RealmOf(n.Repo)
 	}
 	if r := s.Realms.Realms[n.Realm]; r != nil {
+		if u := s.Project.Umbrella; u != nil {
+			if c, ok := u.Children[n.Repo]; ok {
+				return r.ForLeaf(c.Consumes), nil
+			}
+		}
 		return r, nil
 	}
 	return nil, fmt.Errorf("node %s names the realm %s, which is not loaded", n.ID, n.Realm)

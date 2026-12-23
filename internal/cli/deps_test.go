@@ -32,6 +32,13 @@ printf 'module m\n\ngo 1.26\n\nrequire golang.org/x/text v%s\n' "$v" > go.mod
 // depsFakeGoExtra is more shell for the stand-in go to run after it wrote go.mod; a test sets it.
 var depsFakeGoExtra string
 
+// depsConsumes is what each leaf of the next project consumes, and depsRealmFiles more files of its leaves' realm;
+// a test sets them.
+var (
+	depsConsumes   map[string][]string
+	depsRealmFiles []string
+)
+
 func goMod(v string) string {
 	return "module m\n\ngo 1.26\n\nrequire golang.org/x/text v" + v + "\n"
 }
@@ -72,16 +79,31 @@ func depsProjectWith(t *testing.T, stack, packExtra string, runtime bool) (dir, 
 			t.Fatal(err)
 		}
 	}
+	for _, f := range depsRealmFiles {
+		p := filepath.Join(store, "helheim-go", f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pin := treetest.Pin{Realm: "helheim-go", Version: "0.1.0"}
 	leaf := treetest.Node{Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPrivate, Leaf: true, Pin: pin}
+	children := map[string]treetest.Node{}
+	for _, p := range []string{"repos/api", "repos/web", "repos/old"} {
+		c := leaf
+		c.Consumes = depsConsumes[p]
+		children[p] = c
+	}
 	dir = treetest.Build(t, treetest.Node{Owner: "ouroboric-dev", Visibility: gungnir.VisibilityPrivate, GraphPin: pin, RuntimePin: rt,
-		Children: map[string]treetest.Node{"repos/api": leaf, "repos/web": leaf, "repos/old": leaf}})
+		Children: children})
 	for name, v := range map[string]string{"api": "0.41.0", "web": "0.41.0", "old": "0.43.0"} {
 		ns, err := tree.Resolve(ctx, dir, "repos/"+name) // checks the leaf out
 		if err != nil {
 			t.Fatal(err)
 		}
-		for f, body := range map[string]string{"go.mod": goMod(v), "ok.txt": "ok\n"} {
+		for f, body := range map[string]string{"go.mod": goMod(v), "ok.txt": "ok\n", "page.txt": "ok\n"} {
 			if err := os.WriteFile(filepath.Join(ns[len(ns)-1].Dir, f), []byte(body), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -495,5 +517,55 @@ func TestDepsRefusesAPinThePackOfTheStoreDoesNotMatch(t *testing.T) {
 		if code != ExitRefused || started != 0 || !strings.Contains(errOut, c.want) {
 			t.Errorf("%s: exit %d, %d drivers started; want a refusal with %q:\n%s", name, code, started, c.want, errOut)
 		}
+	}
+}
+
+// serial: uses a helper that changes the process environment or a package variable.
+func TestDepsBumpRunsTheChecksAndServicesOfEachLeafsShape(t *testing.T) {
+	const shaped = `needs: [postgres]
+leaf:
+  description: A leaf.
+  template: templates/api
+  first_commit: [LICENSE]
+  implementer: prompts/implementer.md
+  checks: [unit]
+  standalone:
+    template: templates/site
+    needs: [s3]
+    checks: [unit]
+    commands:
+      unit: [test, -f, page.txt]
+`
+	depsConsumes = map[string][]string{"repos/web": {"repos/api"}}
+	depsRealmFiles = []string{"prompts/implementer.md", "templates/api/LICENSE", "templates/site/LICENSE"}
+	t.Cleanup(func() { depsConsumes, depsRealmFiles = nil, nil })
+	for name, c := range map[string]struct{ leaf, unit, services string }{
+		"a standalone leaf":                     {"repos/api", "test -f page.txt", "s3"},
+		"a leaf that consumes a standalone one": {"repos/web", "test -f ok.txt", "postgres,s3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, config := depsProjectWith(t, goStack, shaped, true)
+			fake := &sandboxfake.Sandbox{}
+			old := newDepsSandbox
+			newDepsSandbox = func(engine string, cfg sandbox.Config, work string) (gungnir.Sandbox, error) { return fake, nil }
+			t.Cleanup(func() { newDepsSandbox = old })
+			code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", c.leaf)
+			if code != ExitDone || len(fake.Ups) != 1 {
+				t.Fatalf("exit %d, %d sandboxes:\n%s%s", code, len(fake.Ups), out, errOut)
+			}
+			var svcs, execs []string
+			for _, v := range fake.Ups[0].Services {
+				svcs = append(svcs, v.Name)
+			}
+			for _, x := range fake.Execs {
+				execs = append(execs, strings.Join(x.Argv, " "))
+			}
+			if got := strings.Join(svcs, ","); got != c.services {
+				t.Errorf("services %q, want %q", got, c.services)
+			}
+			if got := execs[len(execs)-1]; got != c.unit {
+				t.Errorf("the unit check ran %q, want %q", got, c.unit)
+			}
+		})
 	}
 }

@@ -172,6 +172,7 @@ func (p *Product) leaf(dir string, c schema.Child) (*leaf, error) {
 	if r.Pack.Leaf == nil {
 		return nil, fmt.Errorf("leaf %s pins the realm %s, whose pack has no leaf recipe", dir, r.Name)
 	}
+	r = r.ForLeaf(c.Consumes)
 	l := &leaf{dir: dir, child: c, realm: r}
 	if s, ok := r.Pack.Settings["PORT"]; ok {
 		if s.Form() != schema.SettingValue {
@@ -345,7 +346,7 @@ func (p *Product) Plan() ([]File, error) {
 		files = append(files, File{Path: target, Data: data})
 	}
 	for _, l := range m.Leaves {
-		r := p.Realms[l.Realm]
+		r := p.Realms[l.Realm].ForLeaf(p.Umbrella.Children[l.Dir].Consumes)
 		tmpl, err := fs.Sub(os.DirFS(r.Dir), r.Pack.Leaf.Template)
 		if err != nil {
 			return nil, fmt.Errorf("the realm %s's leaf template %q: %w", r.Name, r.Pack.Leaf.Template, err)

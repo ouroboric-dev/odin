@@ -189,6 +189,44 @@ func (s *Setup) leafRealms(extra []*realm.Realm) ([]*realm.Realm, error) {
 	return out, nil
 }
 
+// leafShapes are the realms of the project's leaves as each leaf's shape holds them, the graph pack when Start
+// creates a leaf from it, and extra: one entry per realm name and shape, sorted by name, the shape with an API
+// first. The needs of a realm are asked of each shape its leaves hold.
+func (s *Setup) leafShapes(extra []*realm.Realm) ([]*realm.Realm, error) {
+	var out []*realm.Realm
+	add := func(r *realm.Realm) {
+		if r != nil && !slices.ContainsFunc(out, func(x *realm.Realm) bool { return x.Name == r.Name && x.Standalone == r.Standalone }) {
+			out = append(out, r)
+		}
+	}
+	for _, p := range s.projectLeaves() {
+		r, err := s.RealmOf(p)
+		if err != nil {
+			return nil, err
+		}
+		add(r)
+	}
+	if len(s.Create) > 0 {
+		add(s.GraphPack)
+	}
+	for _, r := range extra {
+		add(r)
+	}
+	slices.SortStableFunc(out, func(a, b *realm.Realm) int {
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		switch {
+		case a.Standalone == b.Standalone:
+			return 0
+		case a.Standalone:
+			return 1
+		}
+		return -1
+	})
+	return out, nil
+}
+
 // AcceptanceRealms are the realms of the project's leaves, and of the leaves Start creates, that define the
 // acceptance check (DefinesAcceptance), sorted by name: a pointer move runs the check of each, in this order (change voluspa).
 // A leaf whose realm does not resolve is an error.
@@ -303,7 +341,7 @@ func (s *Setup) CheckNeeds(extra []*realm.Realm) error { return s.CheckNeedsWith
 // CheckNeedsWith is CheckNeeds with runtime as the project's runtime realm: the one a leaves file pins, before
 // init records it. runtime is nil when there is none.
 func (s *Setup) CheckNeedsWith(runtime *realm.Realm, extra []*realm.Realm) error {
-	realms, err := s.leafRealms(extra)
+	realms, err := s.leafShapes(extra)
 	if err != nil {
 		return err
 	}

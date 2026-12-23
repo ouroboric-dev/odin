@@ -39,7 +39,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `runtime_version` in `umbrella.yaml`. The spec stage names it under `runtime` in `docs/leaves.yaml`, and
   `init` loads it and records the pin in the commit that records the first leaf it creates (or in a
   commit of its own when every leaf is there); a later leaves file names the same pin or none. A build
-  realm's pack lists the services its leaves need (`needs`: `postgres`, `s3`). A need with no provider, or
+  realm's pack lists the services its leaves need (`needs`: `postgres`, `s3`); a pack may give a leaf two shapes
+  (`leaf.standalone`), and the leaf's `consumes` selects the shape (consuming nothing is standalone). A need with no provider, or
   any need in a project with no runtime realm, stops the run before any leaf is created or any leaf
   sandbox starts (`run.Setup.CheckNeeds`, with the message of `services.Provider`, where acceptance is
   checked: at prepare and in `init`); the `tasks` node that reads the leaves file (`ready`) checks it too,
@@ -48,7 +49,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   it as `start.sh` at the project's root, mode 0755, in a commit of its own, and adds `.data/` to the
   project's `.gitignore`; a `start.sh` that differs is replaced in a new commit, one that matches adds none,
   and a project with no product start keeps its own `start.sh`.
-  Once the leaves exist, `init` also writes the runtime realm's starter files at the project's root with the code
+  `init` makes each leaf in the shape its `consumes` selects, from the matching template. Once the leaves exist, `init` also writes the runtime realm's starter files at the project's root with the code
   of `ygg project init` (below): `compose.yaml`, `Makefile`, `.env.example` and `.devcontainer/devcontainer.json`, in
   one commit, `ygg init: write the starter files of the runtime realm <name> <version>`. It writes only a missing
   file, so a project's own `compose.yaml` stays byte for byte, and never the leaves' files (a leaf it creates has
@@ -416,7 +417,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   realms of that spec's leaves, in the order of the leaves, each once and with its leaves; any other session is given
   the build realms the run loaded and those of the operator's realms folder, in the order of their names. The runtime
   realms come after the build realms, each with its heading and a fixed line and no rules file; the sources are the
-  project's runtime pin, else the folder's runtime realms by name; a graph pack is not listed. A realm that is not loaded yet is loaded as
+  project's runtime pin, else the folder's runtime realms by name; a graph pack is not listed. A realm whose pack may
+  give a leaf two shapes (`leaf.standalone`) has a part for each shape under the heading `### Realm <name> <version>: a
+  leaf that consumes a leaf` or `...: a standalone leaf, one that consumes no leaf`, each with its own template's rules
+  file; a session gives both shapes before a leaf exists (`consumes` selects the shape) and the leaf's own shape after
+  `init`, and a leaf the spec names that does not exist yet is listed under both. A realm that is not loaded yet is loaded as
   a run loads one (hashed first), from the folder a resumed run recorded or from the realm store. A template with no
   rules file is named with the words "no rules file". A rules file over 32 KB, one that is not a regular file and a
   realm that can't be loaded fail the node before its session starts: the rules are never cut. The hash of each

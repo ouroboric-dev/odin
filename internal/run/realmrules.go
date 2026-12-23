@@ -31,6 +31,8 @@ type RealmRules struct {
 	File          string // the rules file's path in the realm, with slashes
 	Text          string // the file's text, whole; "" without Found
 	Found         bool   // the template holds the file
+	Standalone    bool   // this part is the realm's standalone shape
+	Shapes        bool   // the realm's pack gives a leaf two shapes (it has leaf.standalone)
 }
 
 // BuildRealms returns the names, sorted, of the build realms a run can make leaves from before its spec names any:
@@ -123,7 +125,11 @@ func (s *Setup) packsWhere(keep func(*schema.Pack) bool) (map[string]*schema.Pac
 // bytes are not the ones an earlier session of the run was given: a run uses one set of instructions (ruling R56).
 // A template with no rules file is not an error (Found is false), and is kept as an empty file, so one that appears
 // later is a change. A file over MaxRealmRules, or one that is not a regular file, is an error that names it.
-func (r *Run) RealmRules(name string) (RealmRules, error) {
+func (r *Run) RealmRules(name string) (RealmRules, error) { return r.ShapeRules(name, false) }
+
+// ShapeRules is RealmRules for one shape of the realm's leaf: the standalone shape's template when standalone is
+// true, the leaf's own otherwise. Asking for the standalone shape of a realm whose pack has none is an error.
+func (r *Run) ShapeRules(name string, standalone bool) (RealmRules, error) {
 	rl, err := r.Setup.loadRealm(name)
 	if err != nil {
 		return RealmRules{}, fmt.Errorf("the realm %s can't be loaded: %w", name, err)
@@ -131,7 +137,15 @@ func (r *Run) RealmRules(name string) (RealmRules, error) {
 	if rl.Pack.Leaf == nil {
 		return RealmRules{}, fmt.Errorf("the realm %s builds no leaf (its pack.yaml names no leaf), so it has no rules for a leaf's agents", name)
 	}
-	out := RealmRules{Name: rl.Name, Version: rl.Version, File: path.Join(filepath.ToSlash(rl.Pack.Leaf.Template), RulesFile)}
+	template := rl.Pack.Leaf.Template
+	if standalone {
+		if rl.Pack.Leaf.Standalone == nil {
+			return RealmRules{}, fmt.Errorf("the realm %s has no standalone shape of its leaf (its pack.yaml has no leaf.standalone)", name)
+		}
+		template = rl.Pack.Leaf.Standalone.Template
+	}
+	out := RealmRules{Name: rl.Name, Version: rl.Version, File: path.Join(filepath.ToSlash(template), RulesFile),
+		Standalone: standalone, Shapes: rl.Pack.Leaf.Standalone != nil}
 	if !filepath.IsLocal(filepath.FromSlash(out.File)) {
 		return RealmRules{}, fmt.Errorf("the rules file %q of the realm %s is not inside the realm", out.File, name)
 	}

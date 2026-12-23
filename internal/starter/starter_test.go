@@ -749,3 +749,99 @@ func TestAMissingGitignoreIsCreated(t *testing.T) {
 		}
 	}
 }
+
+// A leaf that consumes no leaf of a realm with a standalone block gets the starter files of that shape; a leaf of
+// the same realm that consumes a leaf gets the files of the realm's own leaf.
+func TestAStandaloneLeafGetsTheStarterFilesOfItsShape(t *testing.T) {
+	t.Parallel()
+	u := `root: true
+owner: example-studio
+visibility: private
+graph: software
+graph_version: 0.1.0
+runtime: niflheim-local
+runtime_version: 0.2.0
+children:
+  repos/solo:
+    kind: leaf
+    owner: example-studio
+    visibility: private
+    realm: helheim-go
+    realm_version: 0.2.0
+  repos/app:
+    kind: leaf
+    owner: example-studio
+    visibility: private
+    realm: helheim-go
+    realm_version: 0.2.0
+    consumes:
+      - repos/solo
+`
+	f := startertest.Build(t, u)
+	for _, d := range []string{"solo", "app"} {
+		startertest.Repo(t, filepath.Join(f.Umbrella, "repos", d), map[string]string{
+			".devcontainer/devcontainer.json": startertest.DevContainer(d, startertest.APIImage)})
+	}
+	realmDir := filepath.Join(f.Store, "helheim-go")
+	pack := filepath.Join(realmDir, "pack.yaml")
+	b, err := os.ReadFile(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const block = `  standalone:
+    template: templates/solo
+    needs: [s3]
+    settings:
+      S3_ENDPOINT:
+        need: s3
+        format: http://{host}:{port}
+    make:
+      lint: solo-lint
+      test: solo-test
+`
+	body := strings.Replace(string(b), "  make:\n", block+"  make:\n", 1)
+	if body == string(b) {
+		t.Fatal("the fixture pack has no leaf.make to put the block before")
+	}
+	startertest.Write(t, pack, body)
+	startertest.Write(t, filepath.Join(realmDir, "templates", "solo", "README.md"), "# solo\n")
+	startertest.Write(t, filepath.Join(realmDir, "templates", "solo", "Containerfile"), "FROM scratch AS solo-image\n")
+
+	m := model(t, f)
+	var solo, app gstarter.Leaf
+	for _, l := range m.Leaves {
+		switch l.Dir {
+		case "repos/solo":
+			solo = l
+		case "repos/app":
+			app = l
+		}
+	}
+	if !slices.Equal(solo.Needs, []string{"s3"}) {
+		t.Errorf("solo.Needs = %q, want only the standalone block's s3", solo.Needs)
+	}
+	var names []string
+	for _, s := range solo.Settings {
+		names = append(names, s.Name)
+	}
+	if !slices.Equal(names, []string{"S3_ENDPOINT"}) {
+		t.Errorf("solo settings = %q, want only S3_ENDPOINT", names)
+	}
+	if solo.Lint != "solo-lint" || solo.Test != "solo-test" {
+		t.Errorf("solo make = %q, %q; want the block's", solo.Lint, solo.Test)
+	}
+	if !slices.Equal(app.Needs, []string{"postgres", "s3"}) || len(app.Settings) != 7 || app.Test != "go test -race ./..." {
+		t.Errorf("app = %+v, want today's shape", app)
+	}
+
+	got := map[string]string{}
+	for _, file := range plan(t, f) {
+		got[file.Path] = string(file.Data)
+	}
+	if c := got["repos/solo/Containerfile"]; c != "FROM scratch AS solo-image\n" {
+		t.Errorf("solo Containerfile = %q, want the standalone template's", c)
+	}
+	if c := got["repos/app/Containerfile"]; !strings.Contains(c, "/out/api") {
+		t.Errorf("app Containerfile = %q, want the API template's", c)
+	}
+}
