@@ -49,7 +49,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   project's `.gitignore`; a `start.sh` that differs is replaced in a new commit, one that matches adds none,
   and a project with no product start keeps its own `start.sh`.
   Once the leaves exist, `init` also writes the runtime realm's starter files at the project's root with the code
-  of `ygg starter` (below): `compose.yaml`, `Makefile`, `.env.example` and `.devcontainer/devcontainer.json`, in
+  of `ygg project init` (below): `compose.yaml`, `Makefile`, `.env.example` and `.devcontainer/devcontainer.json`, in
   one commit, `ygg init: write the starter files of the runtime realm <name> <version>`. It writes only a missing
   file, so a project's own `compose.yaml` stays byte for byte, and never the leaves' files (a leaf it creates has
   them from its realm's template). It merges the template's `.gitignore` into the project's instead, adding each
@@ -62,7 +62,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   leaf init creates, its own for a leaf the project has checked out). Init refuses otherwise, naming each leaf, its
   realm and what it lacks, and creates nothing. Only a leaf the project has and had not checked out is read after
   the leaves exist; a refusal there fails the node, and a resume finishes once the cause is fixed.
-- Renders a product's starter files with `ygg starter [--replace] [--dry-run] [<umbrella>]` (change
+- Renders a product's starter files with `ygg project init [--replace] [--dry-run] [<umbrella>]` (change
   product-starter-files, package `internal/starter`). It needs no run: it reads `umbrella.yaml`, loads the realms
   it pins from `factory.yaml`'s `realms.dir` at the pinned versions (the runtime realm and each leaf's), and builds
   Gungnir's `starter.Model`: the runtime realm's services with their `local` blocks; per leaf its compose service
@@ -90,7 +90,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   every problem. Its `reference/components.css` is the list of what a prototype is built from, so one that lacks a
   layout class (`ds-page`, `ds-stack`, `ds-row`, `ds-grid`) is refused with Gungnir's reason, `schema.LayoutRefusal`,
   which says to regenerate the reference. `design.Load` is the one check: `ygg run` and a resume call it before any
-  session starts, and `ygg review` calls it on the project's copy; `ygg doctor` reads no design input.
+  session starts, and `ygg run review` calls it on the project's copy; `ygg doctor` reads no design input.
   A graph pack that declares `design_input` is refused at start without one. Start copies it to
   `.factory/design/` and records its hash in the ledger's first line and in `run.json`; a resume reads that copy and
   refuses one that changed. `init` writes the copy to `design/` in each leaf whose recipe declares `leaf.ui`, in a
@@ -174,7 +174,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Writes the shell and the logo of the mode into every page, and shows the brief (change ui-design-quality, UI-Q06,
   spec §4.2 and §7.1). The join copies from the outline into `ygg.ui/v1` each screen's brief (`first_read`,
   `primary_action`, `density`) and the name of its shell, each state's `kind`, and the `shells` once. Every page that
-  `internal/uipage` writes (the published `ui/`, a leaf's copy, the capture rung's, and the pages of `ygg review` and
+  `internal/uipage` writes (the published `ui/`, a leaf's copy, the capture rung's, and the pages of `ygg run review` and
   its export) holds the shell of its screen (`shell.go`): the header before the prototype and the footer after it, as
   `schema.CheckShell` wrote them again, with each link to the screen itself marked `aria-current="page"` and no other
   element marked. A state's page holds its screen's shell, and a screen that names none gets none. A shell is checked
@@ -316,7 +316,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     folder of that drawing (`renders/<session key>/<attempt>`). A run of the node that keeps no such screen leaves
     none, and the node's summary counts the screens kept. The gate file marks such a screen before its prototype
     ("OPEN FINDINGS of the measured check"), lists each finding as its text and names the folder of the pictures
-    (`uiScreensSection`). `ygg review` and its export show the mark and the list before the screen's frame
+    (`uiScreensSection`). `ygg run review` and its export show the mark and the list before the screen's frame
     (`uireview.Review.Measured`, escaped by the page's template). A screen with none shows nothing of it. The gate
     stops, and is approved and rejected, as before.
 - Draws each shell of an outline alone, and sends a shell's fault to the outline's session (change
@@ -362,7 +362,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     `State.MeasuredShells`, by the fanout node and the shell's name: the reasons and the folder of that drawing. A
     run record written before the field loads as it is. The gate file names the shells once, before the screens
     ("## Shells of the UI design"), each with the screens it is written around, and marks a shell with open findings
-    there, with each finding as its text and the folder of the pictures. `ygg review` and its export name the shells
+    there, with each finding as its text and the folder of the pictures. `ygg run review` and its export name the shells
     in the page's header and mark the shell there (`uireview.Review.Shells`). No screen is marked for the fault of
     its shell. The gate stops, and is approved and rejected, as before.
 - Builds each role's adapter in `internal/agents`, from the registry `gleipnir/adapters.All`: it finds the spec for the
@@ -416,11 +416,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   anywhere.
 - Holds the UI gate (change product-ui-from-design-system, spec §7.1, `internal/engine/uigate.go`,
   `internal/gate/uireview`). The `ui` approval point stops in every mode (an operator may set `gates.ui: auto` in
-  unattended mode, as for `design`), and a run that skipped the UI design skips it. `ygg review <run> <gate>` serves
+  unattended mode, as for `design`), and a run that skipped the UI design skips it. `ygg run review <run> <gate>` serves
   its page on `127.0.0.1` only, until interrupted: every prototype in light and dark at 390, 820 and 1280 pixels, a
   verdict and a reason on each screen and on the whole, reopened on what was saved. A save writes
   `gates/<gate>-<n>.decisions.json` (`ygg.decisions/v1`: decisions for an approval, a reason for a rejection) and
-  the page's state beside it; `ygg approve` and `ygg reject` read it when given no file and no text. Saving approves
+  the page's state beside it; `ygg run approve` and `ygg run reject` read it when given no file and no text. Saving approves
   nothing. What is given at the gate is written into `ui.md`. `--export FILE` writes the page as one file for an
   owner on another device, who downloads the decisions file.
   What was given at the gate holds for the design it was given on: when `ui-design` runs again after the run passed
@@ -428,7 +428,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a person gives with a rejection at the gate itself is kept, as at any gate.
   The page's decision ids name the design (`ui-r<n>-`), and a file of another design is refused (a send-back holds a
   reason only, which names none). Over saved choices, only `--decisions` gives a different verdict. The page refuses
-  choices whose file would be over the 64 KiB `ygg approve` reads. A UI gate that is or will be skipped is no
+  choices whose file would be over the 64 KiB `ygg run approve` reads. A UI gate that is or will be skipped is no
   approval point for the owner-citation check.
   Neither the prototypes nor the saved choices are trusted. The page's address holds a key, new each time, that
   reads the page and saves; the frames hold another that reads the prototypes only. A request must name the server
@@ -441,7 +441,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`back_to`, a few times). An unattended run gives up a task whose loop gave up, keeps its work on a
   ref, and goes on with the tasks that do not depend on it. A config that says `gates: { escalation: stop }`
   keeps the task: the run stops at that loop for a person, as a run of the other modes does.
-- Takes up a given-up task again (`ygg retry`, spec §7.3; `engine/taskretry.go`). `Retry` sets the task, and each
+- Takes up a given-up task again (`ygg run retry`, spec §7.3; `engine/taskretry.go`). `Retry` sets the task, and each
   task blocked only because of it, to do; gives the task's loop a new set of attempts with no finding, numbered on
   from the ones it had; keeps the reason as the loop's rejection, which its reviewers read as the operator's ruling;
   and logs `task_retried`. It moves no position and
@@ -533,7 +533,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `blocked` answer with `contract: true` (`loopSteps.disputes`), in a run whose graph writes a binding contract, makes
   its loop's escalation `contract-disputed` in place of `implementer-blocked`; its record and its `escalation` line
   carry what the implementer said. An unattended run gives the task up with that reason, as for any loop that gave
-  up. Every other stop waits for a ruling: the stop takes no approval and no `--overrule`, and `ygg reject` at the
+  up. Every other stop waits for a ruling: the stop takes no approval and no `--overrule`, and `ygg run reject` at the
   loop, whose reason is the ruling, copies what the contract and scenarios steps wrote into `disputes/<n>/` of the run
   folder, gives both steps the ruling and the implementer's words as their `rejection`, records the ruling in
   `State.Dispute` and moves the walk back. While it is set, the walk (`ruleStep`) runs only the node that writes
@@ -553,7 +553,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   readiness finds problems, and its rejection is a further ruling. Once a person approves, `finishRuling` puts the task's leaf back to where the task started (its work kept on
   `refs/ygg/<run>/disputed/<task>`), writes the new contract into the API leaf's contract and the web leaf's copy on
   their mains, which the project records (`copyContract`, as `init` does), and starts the task again: it is to do,
-  its loops get a new set of attempts (`startOver`, which `ygg retry` uses too) with the ruling as their rejection,
+  its loops get a new set of attempts (`startOver`, which `ygg run retry` uses too) with the ruling as their rejection,
   and the walk goes back to its first node. Nothing else runs again: the plan and the tasks that are done stay. A
   ruling that fails partway fails the run on the loop, and resumes safely: the leaf is put back once (`Dispute.Back`),
   and a leaf already written is finished, not written twice.
@@ -576,11 +576,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   typed result lists the test among the tests that passed, and not among those that failed. `Record` writes
   `finding_overruled` for a finding that was overruled and, for a dispute that could not be used, a
   `dispute_ignored` line. A dispute no check of the loop can settle stops the run at escalation with the reason
-  `finding-disputed` (exit 3, like `attempts-exhausted`); the gate file shows both sides and `ygg approve`
-  accepts the implementer's side. `ygg status` lists every overruled finding with the reviewer's claim, the
+  `finding-disputed` (exit 3, like `attempts-exhausted`); the gate file shows both sides and `ygg run approve`
+  accepts the implementer's side. `ygg view status` lists every overruled finding with the reviewer's claim, the
   implementer's evidence and the check run.
 - Lets a person overrule a reviewer's finding with a rejection (change review-loop, spec §4.6,
-  `RejectOverruling` in `internal/engine/gates.go`). `ygg reject RUN GATE --reason TEXT --overrule ID[,ID]` names
+  `RejectOverruling` in `internal/engine/gates.go`). `ygg run reject RUN GATE --reason TEXT --overrule ID[,ID]` names
   open findings of the loop the rejection sends the work back to: the loop that gave up, whatever its reason, or
   the loop a gate runs again. Every id is checked before anything is written. An id that is not an open finding
   of that loop, a finding of a check (its id starts `check-`, or its source is a check of the loop), an id given
@@ -590,7 +590,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `finding_overruled` line whose note starts `overruled by a person:`. The implementer's `open_findings` does not
   hold the finding, and the reviewer's repeat of it at the same location does not reopen it; another location
   does. A gate's rejection starts its loop over with a new record: the findings a person overruled in the old one
-  go into the new one, at every rejection of that gate, so the ruling holds. `ygg status` lists them on lines that
+  go into the new one, at every rejection of that gate, so the ruling holds. `ygg view status` lists them on lines that
   start `overruled by a person:` and the run report under "Findings a person overruled", apart from what a check
   overruled. The gate files name the flag where a rejection goes back to a loop.
 - Stops for a person when a loop's agent says it could not do its work. An implementer that answers `blocked`
@@ -610,7 +610,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   log. A result with a failure of another kind beside it, and one that is missing or contradicts the exit code, are
   failures of the work as before. When the service does not answer the second time, the loop escalates as
   `check-unavailable` (exit 3): the record names the check and the service (`Escalation.Check`, `.Service`), and the
-  gate file says where the check's output is. `ygg approve` is refused, at the command line and in
+  gate file says where the check's output is. `ygg run approve` is refused, at the command line and in
   `engine.Approve`: a check that did not run has passed nothing. A rejection runs the checks and the reviewers again
   on the same work, in the same attempt, and not the implementer; its reason is kept in the ledger and goes to no
   session, and the loop gets no attempt it did not have. An unattended run gives the task up as for the other
@@ -654,7 +654,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   - A rejection at a loop that gave up and a refusal that reopens a loop keep the record, so the next look is a
     later look. After a rejection at `check-unavailable` the reviewers look at the same attempt: one that had not
     looked at it reads what changed since the attempt it last looked at, as it would have before the stop.
-  - A rejection at a gate after the loop and `ygg retry` start the record again, so each reviewer's next look is
+  - A rejection at a gate after the loop and `ygg run retry` start the record again, so each reviewer's next look is
     a first look. That holds too when the new record keeps the findings a person overruled. So is a look where the
     record has no commit for the attempt: a state written before the commits were kept.
 - Bounds a reviewer's later look by the lines that changed since its last look (change review-loop, spec §4.6,
@@ -674,7 +674,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
     major, kept as minor (a later look, outside what changed since the last): ". The loop's record keeps what the
     reviewer gave (`given` in `run.json`).
 - Takes a person's gate decisions as data (spec §7.2, change typed-boundaries, `internal/engine/decisions.go`).
-  `ygg approve RUN GATE --decisions FILE` and `ygg reject RUN GATE --decisions FILE` read a `ygg.decisions/v1` file
+  `ygg run approve RUN GATE --decisions FILE` and `ygg run reject RUN GATE --decisions FILE` read a `ygg.decisions/v1` file
   (a regular file, never a symbolic link, at most 64 KiB, no key twice in one object): decisions under ids the operator chooses and keeps across
   runs, answers to this run's design's open questions by their ids, and for a rejection the reason, which it needs
   and an approval may not hold. `--note TEXT` is shorthand for a file with one decision under the next free id, `note-<gate>`, then
@@ -687,7 +687,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (unique decision ids, a note of at most 4 KiB); each answer names an open question of a design the run kept,
   once (ruling R45); and a decision id already kept, at any gate, is given with its text or not at all ("decision X
   was already given as …; give a new id", ruling R46(3)). The `gate_approved` or `gate_rejected` event carries the
-  file as one line of JSON in its note; `ygg report` shows it as its ids and its reason's first line.
+  file as one line of JSON in its note; `ygg run report` shows it as its ids and its reason's first line.
   At a gate node the decisions and answers are the product owner's, kept in `State.Decisions` as
   `{gate, decisions}` in the order given; a gate met again (a `back_to` return past it, a rejection there and then an
   approval) adds what is new to what it was given, an answer given again replacing the earlier one, and nothing given
@@ -712,7 +712,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   §6.1, §9.2, §9.4): for its realm and the realm of each leaf it consumes, the runtime realm's provider of
   each need, under the name it has in the runtime realm's pack, and the services an older pack names itself.
   `For` takes the umbrella and a loader of realms and reads no run's state, so a command with no run
-  can use it too, as `ygg deps bump` does. The wiring's `needs` edges come from it too. `ygg sandbox build`
+  can use it too, as `ygg project deps bump` does. The wiring's `needs` edges come from it too. `ygg sandbox build`
   (`--all`, or `--realm` for a realm that names services) pulls the service images of a realm with no stack,
   the runtime realm's. A realm's stack is an image pinned by digest or one that `ygg sandbox build` builds
   from the realm's own build context (change realm-content); the tag is a hash of the context.
@@ -793,12 +793,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   again), never a score of 0. The key is in no event and no state; it can stay in `grade.log`, which is `0600` and
   never for an agent. It joins the manifest and the report and writes `score.json` to the run folder and nowhere
   else. Fail-to-pass scenarios decide the reward, by category and weight. Pass-to-pass scenarios are reported and
-  never change it. An agent never sees the suite folder, `score.json` or the container's output. `ygg grade
+  never change it. An agent never sees the suite folder, `score.json` or the container's output. `ygg run grade
   <run-id>` grades a done run that has no grade node or whose grade was skipped, or grades again, and needs the
   `grader` section; `--task` names the task when the brief of the run is not the `instruction.md` of a task.
 - Adds the release to the export. A `Releaser` builds the release of each leaf with an executable `release.sh`,
   and Odin copies it to `.ygg/release/<leaf path>/` (for example `.ygg/release/repos/api/`) in the export only: a
-  release is never committed to the project or a leaf. `ygg grade` and `ygg bridge` build it in the project's
+  release is never committed to the project or a leaf. `ygg run grade` and `ygg bridge` build it in the project's
   acceptance sandbox: the acceptance stack of the realm that defines an acceptance check the graph runs
   (midgard-react's, which holds Node and Go), over a snapshot of the exported commits (`snapshot/release/<realm>`
   in the run folder), with the registries of every leaf's realm, no agent, no secret and no service: no build
@@ -811,7 +811,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   grader's timeout (`grader.timeout`; 20 minutes with no grader section). Odin copies the release out itself, so
   every file of the export is the host user's, and gives the snapshot's folders back to the host user, so that a
   later export can empty them (B-139). A project with no acceptance realm, or a run with no sandbox, exports no
-  release; when a leaf ships a `release.sh` all the same, `ygg grade` and `ygg bridge` print
+  release; when a leaf ships a `release.sh` all the same, `ygg run grade` and `ygg bridge` print
   `no release: the project has no acceptance realm …` (or `no release: the run has no sandbox …` for a run
   with no sandbox) to standard error, and the grade's `grade_started` event carries it as its note. The copy is
   bounded on its own: 128 MiB a file and 512 MiB in all, with no symlink, device or other special file, and no
@@ -881,7 +881,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   written, methods in small letters only, and a path item that is a reference is not read. The verdict
   `escalate` is never asked: no contract text opens it. The fields of an operation are not compared here; the
   spec-compliance reviewer and the leaf's `contract` check do that.
-- Bumps a dependency with `ygg deps bump <package> <version> --canary <leaf> [--rollout <leaf>]...`. It
+- Bumps a dependency with `ygg project deps bump <package> <version> --canary <leaf> [--rollout <leaf>]...`. It
   refuses a leaf whose manifest or lock file has uncommitted changes, so that git is the way back. The
   canary takes the bump first and runs its `deps` and `unit` checks. Each product gets a `deps_bump` line
   with the note `started` before the tool runs, and a second line with the verdict. A product fails when the
@@ -902,7 +902,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 
 ## Metrics
 
-`ygg metrics` (package `internal/metrics`) reads a run's folder and writes nothing. It verifies the ledger's hash chain
+`ygg view metrics` (package `internal/metrics`) reads a run's folder and writes nothing. It verifies the ledger's hash chain
 against the anchor in `run.json` and refuses a ledger that does not verify. It reads `run.json` for the few fields it
 needs and ignores the rest, so a run written by another build of ygg stays readable. Session lines add up to the usage
 (the run's own totals repeat them and are not counted); the sum is checked against `run.json` and a difference is a
@@ -919,15 +919,15 @@ outside the guarded ledger package. A run id is still verified against `run.json
 `finding_raised` on node N, `node_finished` on exactly N, then `finding_closed`, keyed by finding id. It is read from the
 ledger lines and is not the harness's `repaired` count.
 
-The operator's judgements (`ygg score`, `judgements.json`, `ygg.judgement/v1`) are a score from 0 to 10 with what went well and what went wrong, of the run or of one task. A new one replaces the last of the same run or task in the file, the ledger keeps each as a `judged` line, and the record carries the file's list.
+The operator's judgements (`ygg run score`, `judgements.json`, `ygg.judgement/v1`) are a score from 0 to 10 with what went well and what went wrong, of the run or of one task. A new one replaces the last of the same run or task in the file, the ledger keeps each as a `judged` line, and the record carries the file's list.
 
-The experiment record (`ygg record`, `record.json`, `ygg.run-record/v1`) is the same figures with the run's setup, each
-task's size and findings and the harness's health; `ygg metrics --json` prints it, validated. The setup's hashes are
+The experiment record (`ygg run record`, `record.json`, `ygg.run-record/v1`) is the same figures with the run's setup, each
+task's size and findings and the harness's health; `ygg view metrics --json` prints it, validated. The setup's hashes are
 the ones `run.json` keeps: the graph's and the realms', and each prompt's and skill's, which the run takes from the
 bytes it reads (`prompt_sha256`, `skill_sha256`), so a file changed later does not change a record; the record never
 reads the prompts again.
 
-A library run's record also holds `process` (graph, version, fingerprint, local, parts and params), read from the run's process pack, never from the libraries; a legacy run's has none. `ygg pin` moves a library's pin in `umbrella.yaml` and touches no run in flight.
+A library run's record also holds `process` (graph, version, fingerprint, local, parts and params), read from the run's process pack, never from the libraries; a legacy run's has none. `ygg library pin` moves a library's pin in `umbrella.yaml` and touches no run in flight.
 
 A run uses one set of instructions: a session whose prompt or skill no longer hashes as the
 run kept fails its node before it starts ("the prompt X changed during the run …; start a new run"). The lines of a task come from `git diff --numstat` in its
@@ -938,7 +938,7 @@ the note `turn-limit`; never above `refused`) and those a repair mended (`repair
 started before `run.json` kept the hashes and resumed by a build that keeps them has the hashes of what it read after
 the resume only: the record names each prompt of the graph's nodes and each skill with none.
 The engine writes `record.json` whenever a run ends, done, failed or stopped, and before a node that reads the `record`
-input. A record that cannot be built or written is a warning of the outcome that names `ygg record`, never a failure,
+input. A record that cannot be built or written is a warning of the outcome that names `ygg run record`, never a failure,
 and the outcome gives it once at most: the record written at the end stands for any written before.
 
 The retrospective is an ordinary agent node after the grade: a scratch node that declares the input `record` and returns
@@ -951,26 +951,26 @@ and note, and `transcripts/`, a copy of the run's transcripts in name order of a
 larger than the bytes left is skipped, and its prompt says how many were skipped or left out. A `transcripts` folder
 that is a link is refused. Its kept answer is the record's `retro`.
 
-`ygg metrics` counts the compactions of a session's context (`Usage.Compactions`, from the ledger's `ygg.usage.compactions`) beside
+`ygg view metrics` counts the compactions of a session's context (`Usage.Compactions`, from the ledger's `ygg.usage.compactions`) beside
 the turns, for the run, each role, task and leaf, and keeps the run's total in the record. It is `omitempty`: a ledger from before the
 field has none. `--compare` has a `compactions` row (lower is better), left out when both runs have none. No cap or gate reads it.
-`ygg metrics --compare <runA> <runB>` lays two runs side by side: what differed in the setup, the metrics with the delta
+`ygg view metrics --compare <runA> <runB>` lays two runs side by side: what differed in the setup, the metrics with the delta
 B minus A, and a verdict for success criterion 7 (the metrics that improved, the ones that got worse, and whether the hidden
 score held). Runs of another brief, task version, suite or mode are marked not comparable, with the reason, because
 their scores are not on one scale. A pair that is not comparable gets no verdict, only
 `verdict: not judged: the runs are not comparable`. Metrics with no direction, such as the reviewer veto rate, are shown
 and never judged.
 
-`ygg report` (package `internal/report`) renders the run report of spec §10.3 as Markdown from the same checked figures,
+`ygg run report` (package `internal/report`) renders the run report of spec §10.3 as Markdown from the same checked figures,
 the interventions with their notes, and the loops' records in `run.json`. With `--commit` a copy is committed as
 `docs/runs/<run-id>.md`, because a project ignores `.factory/`.
 
-`ygg board` (package `internal/tracker`) is the local tracker of spec §10.4: it projects `.factory/features.json` and the
+`ygg view board` (package `internal/tracker`) is the local tracker of spec §10.4: it projects `.factory/features.json` and the
 run it names into the `Board` of Gungnir's `Tracker` interface. A task that is doing is in progress while its implementer
 works, verifying once the checks and reviewers judge it or its loop has passed, and in needs you when the run stopped at
-one of its gates, is paused, failed, or ended with the task still doing. The operator's list of projects for `ygg board --all` is local configuration (`projects.yaml` in the config folder), never part of a tree.
+one of its gates, is paused, failed, or ended with the task still doing. The operator's list of projects for `ygg view board --all` is local configuration (`projects.yaml` in the config folder), never part of a tree.
 
-`ygg status --watch` is the live view of spec §10.3: it prints the status block again until the run stops running, with the
+`ygg view status --watch` is the live view of spec §10.3: it prints the status block again until the run stops running, with the
 node that runs now (`metrics.Current`, the end of the ledger, read while another process writes it).
 
 `ygg bridge` (packages `internal/bridge` and `internal/cli`) is Yggdrasil's side of the Harbor bridge: the start line,
@@ -1103,9 +1103,9 @@ the reader's words. Each answer is held to its schema before it is sent, and a r
 that breaks its contract is a 500. The routes are in `internal/graphserve/runs.go`, behind the same guard of the host,
 the key and the method.
 
-`ygg graph` (`internal/cli/graph.go`) starts the server. The server writes only by starting a process: `POST api/approve?run=ID` (body `{gate, note?}`) and `POST api/reject?run=ID` (body `{gate, reason}`) start `ygg approve` or `ygg reject` for the pending gate, detached, and answer `202 {run, gate, started}`. They refuse another origin or a body that is not `application/json` (403), an unknown run (404), a rejection with no reason (422), and a gate that is not the pending one, a run with no gate waiting, a run another process holds the lock of or one this server is already answering (409). The process is started through an injectable `Starter`, and prints to a file of an injectable `OutputSink` (`internal/graphserve/write.go`). `ygg graph` plugs in `AnswerLog` (DD-T05, `internal/graphserve/answerlog.go`): what the process prints goes, after a line `--- <verb> <time>`, to `answer-<gate>.log` in the run's folder (mode 0600, the gate cut to a safe name, a link refused, at most 32 KiB kept of each answer, the file begun again once over 64 KiB). The run view reads those files like the ledger (`internal/runview/answers.go`) and gives `answers` in `ygg.run-view/v1`: the last answer of each gate, its verb, `running` or `ended`, and the last 8 lines it printed, cleaned, with the project path stripped and at most 2000 bytes. The command itself writes nothing. `--project` names the project, `.` by
+`ygg graph` (`internal/cli/graph.go`) starts the server. The server writes only by starting a process: `POST api/approve?run=ID` (body `{gate, note?}`) and `POST api/reject?run=ID` (body `{gate, reason}`) start `ygg run approve` or `ygg run reject` for the pending gate, detached, and answer `202 {run, gate, started}`; the process's arguments are `run approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT]`. The dashboard's delete starts `ygg run rm ID --level L --apply [--discard-unpushed] --project P [--config C]`. They refuse another origin or a body that is not `application/json` (403), an unknown run (404), a rejection with no reason (422), and a gate that is not the pending one, a run with no gate waiting, a run another process holds the lock of or one this server is already answering (409). The process is started through an injectable `Starter`, and prints to a file of an injectable `OutputSink` (`internal/graphserve/write.go`). `ygg graph` plugs in `AnswerLog` (DD-T05, `internal/graphserve/answerlog.go`): what the process prints goes, after a line `--- <verb> <time>`, to `answer-<gate>.log` in the run's folder (mode 0600, the gate cut to a safe name, a link refused, at most 32 KiB kept of each answer, the file begun again once over 64 KiB). The run view reads those files like the ledger (`internal/runview/answers.go`) and gives `answers` in `ygg.run-view/v1`: the last answer of each gate, its verb, `running` or `ended`, and the last 8 lines it printed, cleaned, with the project path stripped and at most 2000 bytes. The command itself writes nothing. `--project` names the project, `.` by
 default, and the command makes it absolute. `--run <run id>` names a run of the project. The command refuses a value
-that is not a run id in the words of `ygg status`, `"ID" is not a run id`. It refuses a run that is not there, or
+that is not a run id in the words of `ygg view status`, `"ID" is not a run id`. It refuses a run that is not there, or
 that is neither a folder nor a symbolic link, with `no run ID in DIR`; the server refuses the link. The address it
 prints then ends with `#run=<id>`. With no argument and no `graphs` section, the command needs `.factory/runs` in the
 project, a folder or a symbolic link.

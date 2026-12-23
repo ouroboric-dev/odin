@@ -222,7 +222,7 @@ Scope: the page that `ygg graph` serves: the run view (`internal/graphserve/runp
 a bar, a run list, and for the run picked its top, a decide box, a map overview and a table of stages and tasks, with
 the full map one press away. The graph editor that this page replaced is gone: `ygg graph` serves only the run view, and `--new-page` is refused. The run
 view has no editor, no packs panel, no realm picker and no file panel; its title is "Ouroboric", not "Graph editor". This
-file is written from what the run view's code does, not from what was planned. The UI review page of `ygg review` and the
+file is written from what the run view's code does, not from what was planned. The UI review page of `ygg run review` and the
 terminal output of `ygg` are not in scope. PRODUCT.md says who uses the page and why.
 
 **Source of truth.** The brand is the Ouroboric identity: `ouroboric/docs/7-branding/identity/README.md`, with
@@ -726,7 +726,7 @@ that turns by itself keeps turning when the process has died, and this one must 
 | running, with new lines | open ring, `text`, one turn for each answer that brings new lines |
 | running, no new line | open ring, `text`, still |
 | waiting for a person (at a gate) | open ring, `accent`, still: a person decides here, so the serpent takes the gate's orange |
-| failed, interrupted | open ring, `crit`, still: `ygg resume` can still go on with it |
+| failed, interrupted | open ring, `crit`, still: `ygg run resume` can still go on with it |
 | paused, unknown | open ring, `muted`, still |
 | done | closed ring, the head biting the tail, `ok`, still |
 
@@ -734,7 +734,7 @@ that turns by itself keeps turning when the process has died, and this one must 
 between them (about a sixth of the ring). When the run is done, the head bites the tail and the ring closes: the
 ouroboros of the logo, the work come full circle. The shape tells "done" from every other state at a glance, also
 without colour and without motion, and it tells a finished run from one that is still but may go on. A failed run
-stays open, because `ygg resume` can restart it; only a run with nothing more to do closes. On the map, a loop that is
+stays open, because `ygg run resume` can restart it; only a run with nothing more to do closes. On the map, a loop that is
 done closes its ring too, in `text`, as the map's done marks are.
 
 Orange means that a person decides, so the serpent is orange only when the run waits for one, never for every stop. A
@@ -867,7 +867,7 @@ that failed is asked again with the next list). It opens a modal dialog
 containers.") and **The whole clone** ("Delete the whole clone made for this run."), each a 1 px `muted` edge that
 turns `text` when chosen. Only a chosen level reads `GET api/clean-plan?id=<id>&level=<level>`; the list never reads a
 plan, since the plan walks folders and may run git. Under the levels a status line says the plan: an ok plan in UI with
-the size as `ygg runs rm` prints it ("Deletes the run's folder, 1.5 KiB, and stops its containers."), then the
+the size as `ygg run rm` prints it ("Deletes the run's folder, 1.5 KiB, and stops its containers."), then the
 buttons Cancel and **Delete** (`trash`, turned over); a plan that could not be read, or a Delete the server did not
 start (not a refusal), says so with a **Read again** button (no icon) that reads the plan of the same level again; a
 refusal in `crit`, in the page's words (the run is running,
@@ -905,7 +905,7 @@ colours turned over: `bg` on a `text` fill, never orange) and a tool button "Rea
 **Reject** opens a modal dialog (Components, Dialogs): the title "Reject `<node>`", a help line "A reason is required, in
 one line.", a one-line field (placeholder "What should change?", Mono, `bg`, a 1 px `muted` edge, 4 px corners; Enter
 confirms), and the buttons Cancel and "Reject with this reason", which stays hidden until the reason has a letter in it.
-The reason is one line because the server, like `ygg reject --reason`, refuses a line break.
+The reason is one line because the server, like `ygg run reject --reason`, refuses a line break.
 **Read the gate's file** opens a wide dialog (880 px at most) with the file's text, as it is, in Mono on `surface`, or the
 words that say why there is none.
 
@@ -999,11 +999,11 @@ over).
 
 ### The dashboard's landing page
 
-`ygg dashboard` opens on a page of its own (`internal/graphserve/dashboardpage`): the bar with the logo and the runs of
+`ygg dashboard serve` opens on a page of its own (`internal/graphserve/dashboardpage`): the bar with the logo and the runs of
 every workspace ("3 running · 12 total", Caption `muted`), then the workspaces, one full-width row each, 720 px wide at
 most: the name in UI, the counts in Mono `muted`, and a 16 px chevron, the whole row a link to the workspace's run page
 (hover paints it `surface`). `unassigned`, the runs of no workspace, comes last, with the words "the runs of no
-workspace". With no workspace the page says how to make one, `ygg workspace add NAME DIR`. It reads the list every
+workspace". With no workspace the page says how to make one, `ygg dashboard workspace add NAME DIR`. It reads the list every
 15 seconds and nothing moves. Its stylesheet keeps the Named Ground Rule: each colour names its ground with `--on`, and
 a style test checks each pair in both modes.
 

@@ -29,9 +29,9 @@ func TestTheDocsNameEveryCommand(t *testing.T) {
 			t.Errorf("README.md does not show %q", m[1])
 		}
 	}
-	for _, want := range []string{"ygg grade", "ygg deps bump", "`grade` node", "--canary", "--host", "--task", "grade_refused", "score.json", "ygg.grader",
+	for _, want := range []string{"ygg run grade", "ygg project deps bump", "`grade` node", "--canary", "--host", "--task", "grade_refused", "score.json", "ygg.grader",
 		"REPOS.md", ".ygg/impact.json", "shrink guard", "pointer-contract", "routing_index_built", "pointer_contract_checked", "deps_bump", "memory: none",
-		"ygg metrics", "ygg bridge", "Harbor", "--watch", "ygg board", "projects.yaml", "ygg report", "docs/runs", "--compare", "not comparable", "ygg.factory.version", "dispute_ignored", "approval wait", "--graph", "graphs.dir", "graph pin", "ygg.run/v3", "factory layer", "snapshot/<node>/<realm>", "ygg retry", "task_retried", "earlier/<n>/", "ygg starter", "templates/starter/"} {
+		"ygg view metrics", "ygg bridge", "Harbor", "--watch", "ygg view board", "projects.yaml", "ygg run report", "docs/runs", "--compare", "not comparable", "ygg.factory.version", "dispute_ignored", "approval wait", "--graph", "graphs.dir", "graph pin", "ygg.run/v3", "factory layer", "snapshot/<node>/<realm>", "ygg run retry", "task_retried", "earlier/<n>/", "ygg project init", "templates/starter/"} {
 		if !strings.Contains(string(arch), want) {
 			t.Errorf("docs/architecture.md does not mention %q", want)
 		}
@@ -65,7 +65,7 @@ func TestTheReadmeShowsTheCommandTree(t *testing.T) {
 	}
 	for _, want := range []string{"ygg doctor --host", "ygg doctor --gpu", "ygg doctor --models", "skipped:", "read-only", "ygg run clean", "--apply",
 		"ygg models setup", "ygg models template", "ygg run report --redact", "[REDACTED]", "ygg project sync", "ygg project guardrails",
-		"CONTAINER_HOST", "empty-auth.json", "the old name goes in the next release",
+		"CONTAINER_HOST", "empty-auth.json",
 		"`ygg run report <run-id>`", "`ygg project init [<umbrella>]` writes a product's starter files:", "`ygg library pin <library> [<commit>]` moves the project's pin of a library,",
 		"ygg dashboard workspace keeps the operator's list of workspaces of the run dashboard,", "ygg dashboard serve serves the run dashboard on 127.0.0.1, port 8787 by default",
 		"makes the work folder, and writes a factory.yaml that names the socket",
@@ -76,6 +76,11 @@ func TestTheReadmeShowsTheCommandTree(t *testing.T) {
 	}
 	if regexp.MustCompile("(?s)ygg doctor[^.]*stops").MatchString(readme) {
 		t.Error("README.md still says ygg doctor stops the leftovers")
+	}
+	for _, old := range []string{"alias of --apply", "old name goes in the next release"} {
+		if strings.Contains(readme, old) {
+			t.Errorf("README.md still holds %q", old)
+		}
 	}
 	if strings.Contains(readme, "a starter `factory.yaml`") {
 		t.Error("README.md still calls the factory.yaml of ygg init a starter")
@@ -117,6 +122,21 @@ func TestReadmeShowsTheLedgerAndRepairPathOfMetrics(t *testing.T) {
 	for _, want := range []string{"--ledger", "no chain check", "run.json", "`repaired` count"} {
 		if !strings.Contains(string(arch), want) {
 			t.Errorf("docs/architecture.md does not mention %q", want)
+		}
+	}
+}
+
+// No document holds an old command name as a command.
+func TestTheDocsHoldNoOldCommandName(t *testing.T) {
+	t.Parallel()
+	old := regexp.MustCompile("ygg (starter|pin|deps bump|runs|resume|approve|reject|retry|review|grade|score|record|report|status|metrics|board|workspace)\\b")
+	for _, f := range []string{"README.md", "DESIGN.md", "PRODUCT.md", filepath.Join("docs", "architecture.md")} {
+		b, err := os.ReadFile(filepath.Join("..", "..", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range old.FindAllString(string(b), -1) {
+			t.Errorf("%s holds the old name %q", f, m)
 		}
 	}
 }

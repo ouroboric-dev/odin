@@ -3,7 +3,7 @@
 <!-- impeccable:product-schema 1 -->
 
 Scope: the graph editor that `ygg graph` serves (`internal/graphserve/runpage`). The UI review page of
-`ygg review` (`internal/gate/uireview`) and the terminal output of `ygg` are out of scope for now.
+`ygg run review` (`internal/gate/uireview`) and the terminal output of `ygg` are out of scope for now.
 
 ## Platform
 
@@ -58,8 +58,8 @@ the engine.
 - Started with `ygg graph` from a terminal. With no argument, it opens on the list of the packs in
   `graphs.dir` of `factory.yaml` and the runs of the project. With a name or a folder, it opens that
   pack. With `--run <run-id>`, it opens that run on the map of the pack it pinned.
-- Used next to the terminal, where the operator also runs `ygg run`, `ygg status --watch`,
-  `ygg approve` and `ygg reject`.
+- Used next to the terminal, where the operator also runs `ygg run`, `ygg view status --watch`,
+  `ygg run approve` and `ygg run reject`.
 - Reads graph packs, prompt files, realms (`realms.dir`), `factory.yaml` and the run folders in
   `.factory/runs`.
 - Runs go on for a long time and can stop at approval points (gates) where a person must decide.
