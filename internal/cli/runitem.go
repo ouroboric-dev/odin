@@ -52,7 +52,7 @@ func (c *command) readItem(f *flags) (*run.Item, int) {
 	if err != nil {
 		return refuse("item %s: %v", key, err)
 	}
-	return &run.Item{Key: it.Key, Title: spaced(it.Title), State: it.State, Revision: gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body),
+	return &run.Item{Key: it.Key, Title: spaced(it.Title), State: it.State, Body: ans.Item.Body, Revision: gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body),
 		JSON: append(b, '\n')}, ExitDone
 }
 

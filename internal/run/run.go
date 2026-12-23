@@ -1116,6 +1116,7 @@ func (s *Setup) readyModel(ctx context.Context) error {
 // run's folder as item.json; Title has every line break and control character made a space.
 type Item struct {
 	Key, Title, State, Revision string
+	Body                        string
 	JSON                        []byte
 }
 
@@ -1162,6 +1163,13 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 			os.RemoveAll(dir)
 			return nil, err
 		}
+		text := itemBrief(o.Item, setup.BriefText, o.Brief != "")
+		file := filepath.Join(dir, "brief.md")
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil { //nolint:gosec // the run's folder is as readable as run.json
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		setup.Brief, setup.BriefText, setup.BriefSHA256 = file, text, sum([]byte(text))
 	}
 	r, err := record(project, dir, id, setup)
 	if err != nil {
