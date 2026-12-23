@@ -90,13 +90,23 @@ func shapedLine(s string) string { return inline(mdsafe.Line(s)) }
 // shapedCell is a field as one cell of a table, a bare URL or an undefined reference in it made a code span.
 func shapedCell(s string) string { return mdsafe.Cell(inline(mdsafe.Line(s))) }
 
+// padded is a table cell with the one space each side of the compact style, or one space when the cell is empty
+// (MD060).
+func padded(cell string) string {
+	if cell == "" {
+		return " "
+	}
+	return " " + cell + " "
+}
+
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"front":   front,
 	"text":    text,
 	"item":    func(s string, indent int) string { return mdsafe.Item(shape(s), indent) },
 	"line":    shapedLine,
 	"cell":    shapedCell,
-	"fenced":  func(s string) string { return mdsafe.Fenced("", s) },
+	"pad":     padded,
+	"fenced":  func(s string) string { return mdsafe.Fenced(sampleLang, s) },
 	"bullets": bullets,
 	"decided": decided,
 	"after":   func(prefix, s string) string { return mdsafe.After(prefix, shape(s)) },

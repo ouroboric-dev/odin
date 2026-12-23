@@ -23,7 +23,7 @@ type shapedItem struct {
 // 2 spaces more than its parent's marker (MD007). A line inside a code fence stays as it is.
 func shape(s string) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
-	lines := fenceSamples(strings.Split(s, "\n"))
+	lines := fenceGuards(fenceSamples(strings.Split(s, "\n")))
 	out := make([]string, 0, len(lines)+4)
 	var stack []shapedItem
 	open := ""      // the fence the field has opened, while it is open
@@ -108,6 +108,9 @@ func shape(s string) string {
 		if o := fenceOpen(line); o != "" && n-base <= 3 {
 			open, fenceDelta = o, delta
 			code = append(code, true)
+			if strings.TrimSpace(strings.TrimLeft(line, " ")[len(o):]) == "" {
+				line = strings.TrimRight(line, " ") + sampleLang // a fence with no language gets one
+			}
 			out = append(out, moveBy(line, delta))
 			prevBlank = false
 			continue
@@ -118,8 +121,100 @@ func shape(s string) string {
 	for len(code) < len(out) {
 		code = append(code, false)
 	}
-	return strings.Join(inlineLines(out, code), "\n")
+	return strings.Join(trimTrailing(inlineLines(out, code), code), "\n")
 }
+
+// trimTrailing takes the trailing spaces off each line not marked in code, except two on a line that a line of text
+// follows, which are a line break (MD009).
+func trimTrailing(lines []string, code []bool) []string {
+	for i, l := range lines {
+		t := strings.TrimRight(l, " ")
+		if code[i] || t == l {
+			continue
+		}
+		if len(l)-len(t) == 2 && t != "" && i+1 < len(lines) && strings.TrimSpace(lines[i+1]) != "" {
+			continue
+		}
+		lines[i] = t
+	}
+	return lines
+}
+
+// containerStart is a blockquote or list marker at the start of a line.
+var containerStart = regexp.MustCompile(`^[ \t]*(> ?|[-*+][ \t]+|[0-9]{1,9}[.)][ \t]+)`)
+
+// guardedLine reports whether mdsafe indents the line by four spaces: after any spaces and container markers it
+// starts with #, --- or <, or it is all = or all -.
+func guardedLine(line string) bool {
+	for {
+		next := containerStart.ReplaceAllString(line, "")
+		if next == line {
+			break
+		}
+		line = next
+	}
+	t := strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "---") || strings.HasPrefix(t, "<") {
+		return true
+	}
+	u := strings.TrimRight(t, " \t")
+	return u != "" && (strings.Trim(u, "=") == "" || strings.Trim(u, "-") == "")
+}
+
+// fenceGuards puts in a code fence each run of lines that starts, at the start of the field or after a blank line,
+// with a line mdsafe would indent by four spaces, which would make the line a code block of its own. The fence runs
+// to the next blank line or fence.
+func fenceGuards(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	open := ""
+	prevBlank := true
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		switch {
+		case open != "":
+			if fenceCloses(line, open) {
+				open = ""
+			}
+		case strings.TrimSpace(line) == "":
+			prevBlank = true
+			out = append(out, line)
+			continue
+		case fenceOpen(line) != "":
+			open = fenceOpen(line)
+		case prevBlank && guardedLine(line):
+			end := i + 1
+			for end < len(lines) && strings.TrimSpace(lines[end]) != "" && fenceOpen(lines[end]) == "" {
+				end++
+			}
+			pad := strings.Repeat(" ", len(line)-len(strings.TrimLeft(line, " ")))
+			longest := 0
+			for _, l := range lines[i:end] {
+				for r := l; ; {
+					k := strings.IndexByte(r, '`')
+					if k < 0 {
+						break
+					}
+					run := backtickRun(r[k:])
+					longest = max(longest, run)
+					r = r[k+run:]
+				}
+			}
+			fence := strings.Repeat("`", max(3, longest+1))
+			out = append(out, pad+fence+sampleLang)
+			out = append(out, lines[i:end]...)
+			out = append(out, pad+fence)
+			i = end - 1
+			prevBlank = false
+			continue
+		}
+		prevBlank = false
+		out = append(out, line)
+	}
+	return out
+}
+
+// sampleLang is the language of a fence the layout adds, which markdownlint wants on every fence (MD040).
+const sampleLang = "text"
 
 // popBelow drops the items whose content column is right of n.
 func popBelow(stack []shapedItem, n int) []shapedItem {
@@ -189,7 +284,8 @@ func indentOf(line string) (int, string) {
 }
 
 // fenceSamples puts each sample in a field in a code fence: outside fences, two or more consecutive non-blank
-// lines, each indented 4 or more columns deeper than the non-blank line before them, the first not a list item.
+// lines (or one, after a blank line), each indented 4 or more columns deeper than the non-blank line before them,
+// the first not a list item.
 // The first line of a field starts no sample. The lines in the fence lose their common indentation.
 func fenceSamples(lines []string) []string {
 	out := make([]string, 0, len(lines))
@@ -224,7 +320,7 @@ func fenceSamples(lines []string) []string {
 				}
 				end++
 			}
-			if end-i >= 2 {
+			if end-i >= 2 || strings.TrimSpace(lines[i-1]) == "" { // one line after a blank line is a code block too
 				out = appendSample(out, lines[i:end])
 				if end < len(lines) && strings.TrimSpace(lines[end]) != "" {
 					out = append(out, "")
@@ -266,7 +362,7 @@ func appendSample(out, sample []string) []string {
 	if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
 		out = append(out, "")
 	}
-	out = append(out, fence)
+	out = append(out, fence+sampleLang)
 	out = append(out, body...)
 	return append(out, fence)
 }

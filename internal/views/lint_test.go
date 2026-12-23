@@ -15,7 +15,7 @@ import (
 )
 
 // lintRules are the markdownlint rules the views must pass, which lint checks.
-var lintRules = []string{"MD032", "MD007", "MD034", "MD052", "MD038"}
+var lintRules = []string{"MD032", "MD007", "MD034", "MD052", "MD038", "MD009", "MD040", "MD046", "MD060"}
 
 var (
 	lintItem  = regexp.MustCompile(`^( *)([-*+]|[0-9]{1,9}[.)])( +|$)`)
@@ -32,8 +32,8 @@ type lintItemAt struct {
 	line            int // the item's first line
 }
 
-// lint checks the Markdown md of the view named view against rules (MD032 and MD007, as markdownlint v0.23.3 reads
-// them with defaults) and returns the findings as "<view>:<line>: <rule>". It skips the front matter and the lines
+// lint checks the Markdown md of the view named view against rules (as markdownlint v0.23.3 reads them with the
+// umbrella's config: MD009 with two spaces for a line break, MD046 with fenced blocks, MD060 in the compact style) and returns the findings as "<view>:<line>: <rule>". It skips the front matter and the lines
 // inside fenced code blocks.
 func lint(view string, md []byte, rules []string) []string {
 	want := map[string]bool{}
@@ -94,9 +94,18 @@ func lint(view string, md []byte, rules []string) []string {
 			prevBlank, prevText = false, no
 			continue
 		}
+		if k := len(line) - len(strings.TrimRight(line, " ")); k > 0 {
+			nextBlank := i+1 >= len(lines) || strings.TrimSpace(lines[i+1]) == ""
+			if k == 1 || strings.TrimSpace(line) == "" || (k >= 2 && nextBlank) {
+				add(no, "MD009")
+			}
+		}
 		if strings.TrimSpace(line) == "" {
 			prevBlank = true
 			continue
+		}
+		if lintTableRow(line) {
+			add(no, "MD060")
 		}
 		if !definition.MatchString(line) {
 			if lintSpaceInSpan(line) {
@@ -170,10 +179,44 @@ func lint(view string, md []byte, rules []string) []string {
 		}
 		if o := fenceOpen(line); o != "" && n-contentOf(stack) <= 3 {
 			open = o
+			if strings.TrimSpace(strings.TrimLeft(line, " ")[len(o):]) == "" {
+				add(no, "MD040")
+			}
+		} else if prevBlank && n-contentOf(stack) >= 4 {
+			add(no, "MD046")
 		}
 		prevBlank, prevText = false, no
 	}
 	return found
+}
+
+// lintTableRow reports whether line is a table row whose cells are not in the compact style: one space each side
+// of the text, and one space in an empty cell (MD060).
+func lintTableRow(line string) bool {
+	if !strings.HasPrefix(line, "|") || !strings.HasSuffix(line, "|") || len(line) < 2 {
+		return false
+	}
+	var cells []string
+	start := 1
+	for i := 1; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			i++
+		case '|':
+			cells = append(cells, line[start:i])
+			start = i + 1
+		}
+	}
+	for _, c := range cells {
+		if strings.TrimSpace(c) == "" {
+			if c != " " {
+				return true
+			}
+		} else if strings.TrimLeft(c, " ") != c[1:] || strings.TrimRight(c, " ") != c[:len(c)-1] || c[0] != ' ' || c[len(c)-1] != ' ' {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -277,12 +320,20 @@ func TestLintFindsWhatMarkdownlintFinds(t *testing.T) {
 	}{
 		{"clean", "A:\n\n- a\n  - b\n- c\n\nB\n", nil},
 		{"no blank before", "A:\n- a\n\nB\n", []string{"v:2: MD032"}},
-		{"no blank after a fence", "- a\n\n```\n- x\n```\n- b\n", []string{"v:6: MD032"}},
+		{"no blank after a fence", "- a\n\n```text\n- x\n```\n- b\n", []string{"v:6: MD032"}},
 		{"heading after", "- a\n# h\n", []string{"v:1: MD032"}},
 		{"nested indent", "- a\n    - b\n", []string{"v:2: MD007"}},
 		{"top indent", " - a\n", []string{"v:1: MD007"}},
 		{"under ordered", "1. a\n   - b\n", nil},
-		{"fence skipped", "```\n- a\n   - b\n```\n", nil},
+		{"fence skipped", "```text\n- a\n   - b\n```\n", nil},
+		{"one trailing space", "a \nb\n", []string{"v:1: MD009"}},
+		{"line break", "a  \nb\n", nil},
+		{"trailing spaces end a paragraph", "a  \n\nb\n", []string{"v:1: MD009"}},
+		{"fence without language", "```\nx\n```\n\n```text\nx\n```\n", []string{"v:1: MD040"}},
+		{"indented code", "a\n\n    b\n", []string{"v:3: MD046"}},
+		{"indented continuation", "a\n    b\n", nil},
+		{"empty cell", "| a | b |\n| --- | --- |\n| x |  |\n| y | |\n", []string{"v:3: MD060"}},
+		{"padded cell", "| a |\n| --- |\n|  x |\n", []string{"v:3: MD060"}},
 		{"front matter skipped", "---\ntitle: x\n- a\n---\n\nx\n", nil},
 	} {
 		got := lint("v", []byte(c.md), lintRules)
