@@ -218,8 +218,11 @@ for it, unless that version is already there; if npm is missing or fails, the co
 command is printed, and a second `ygg init` tries again. It writes nothing before the last answer, never overwrites a file (a second run says "already set up"), and does not start
 the engine. `--folder` and `--engine` together ask nothing; `--yes` takes the socket Podman names (it still needs `--folder`).
 The config folder is `$YGG_HOME`, else `~/.ygg`, and holds `config.yaml`, `workspaces.yaml`, `projects.yaml`, the dashboard
-key and index and the operator's model list and credentials file. The XDG variables are not read. A `YGG_HOME` that is not
-an absolute path is refused.
+key and index and the operator's model list and credentials file. The XDG variables are not read for it. A `YGG_HOME` that is not
+an absolute path is refused. One file set is outside the config folder: the spend journal, which the daily caps read. It is in
+the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/spend`, else `~/.local/state/ygg/spend`. `YGG_HOME`
+does not move it, on purpose: a run with another `YGG_HOME` still counts against the same daily caps. To move to another
+machine, copy that folder with the config folder, or the day's spend starts at zero there.
 
 `ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, subuid and cgroups; `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget, prices and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them.
 
