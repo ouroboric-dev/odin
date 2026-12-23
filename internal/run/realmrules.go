@@ -49,8 +49,22 @@ func (s *Setup) BuildRealms() ([]string, error) {
 type RuntimeRealm struct{ Name, Version string }
 
 // RuntimeRealms returns the runtime realms the run loaded and those of the operator's realms folder, sorted by name,
-// each once. No rules file is read for them and no hash is kept.
+// each once. No rules file is read for them and no hash is kept. When the project's umbrella pins a runtime realm,
+// that realm alone is named, at its pinned version, and the realms folder is not scanned; one that can't be loaded
+// at that version is an error. The pin is the umbrella's, never s.Runtime, which the spec's leaves file can set.
 func (s *Setup) RuntimeRealms() ([]RuntimeRealm, error) {
+	if u := s.Project.Umbrella; u != nil {
+		if pin, ok := u.RuntimePin(); ok {
+			rl, err := s.loadRealm(pin.Realm)
+			if err != nil {
+				return nil, fmt.Errorf("the realm %s can't be loaded: %w", pin.Realm, err)
+			}
+			if rl.Version != pin.Version {
+				return nil, fmt.Errorf("the realm %s can't be loaded: the pin names version %s, the realm is at %s", pin.Realm, pin.Version, rl.Version)
+			}
+			return []RuntimeRealm{{Name: pin.Realm, Version: pin.Version}}, nil
+		}
+	}
 	packs, err := s.packsWhere(func(p *schema.Pack) bool {
 		return p.Leaf == nil && (len(p.Provides) > 0 || p.Product != nil)
 	})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -262,5 +263,78 @@ func TestWithNoBuildRealmTheRuntimeRealmFollowsTheNoneLine(t *testing.T) {
 		if strings.Contains(got, not) {
 			t.Errorf("the section holds %q:\n%s", not, got)
 		}
+	}
+}
+
+// pinnedRuntimeRun starts rulesNodes on a store that holds two runtime realms, the first of them pinned by the project.
+func pinnedRuntimeRun(t *testing.T, script string) *run.Run {
+	t.Helper()
+	if script == "" {
+		script = rulesScript(t)
+	}
+	return startRealms(t, realmsSetup{nodes: rulesNodes, script: script, runtime: "niflheim-local", realms: []realmFiles{
+		rulesGraph(), ruledRealm("helheim-go", "0.2.0", apiRule),
+		runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3"), runtimeFiles("niflheim-other", "0.1.0", "postgres"),
+	}})
+}
+
+func TestAPinnedRuntimeRealmIsTheOnlyOneNamedAtItsVersion(t *testing.T) {
+	t.Parallel()
+	r := pinnedRuntimeRun(t, "")
+	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v; want a run that is done", out, err)
+	}
+	for _, id := range []string{"spec-1", "plan-1"} {
+		p := promptOf(t, r, id)
+		if !strings.Contains(p, runtimePart("niflheim-local", "0.1.0")) {
+			t.Errorf("%s lacks the pinned runtime realm:\n%s", id, p)
+		}
+		if strings.Contains(p, "### Realm niflheim-other") {
+			t.Errorf("%s names a runtime realm the project does not pin:\n%s", id, p)
+		}
+	}
+}
+
+func TestAPinnedRuntimeRealmThatCannotBeLoadedFailsTheNodeBeforeItsSession(t *testing.T) {
+	t.Parallel()
+	r := pinnedRuntimeRun(t, "")
+	delete(r.Setup.Realms.Realms, "niflheim-local")
+	if err := os.RemoveAll(realmDir(r, "niflheim-local")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusFailed {
+		t.Fatalf("Advance() = %+v, %v; want the spec node failed", out, err)
+	}
+	for _, want := range []string{"node spec needs realm_rules", "niflheim-local"} {
+		if !strings.Contains(out.Err.Error(), want) {
+			t.Errorf("the failure lacks %q: %v", want, out.Err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, "transcripts", "spec-1.json")); err == nil {
+		t.Error("a session of spec started without its pinned runtime realm")
+	}
+}
+
+func TestTheRuntimeRealmNamedIsTheUmbrellasPinNotTheSpecs(t *testing.T) {
+	t.Parallel()
+	r := pinnedRuntimeRun(t, "")
+	r.Setup.Runtime = r.Setup.Realms.Realms["niflheim-local"]
+	got, err := r.Setup.RuntimeRealms()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []run.RuntimeRealm{{Name: "niflheim-local", Version: "0.1.0"}}; !slices.Equal(got, want) {
+		t.Errorf("RuntimeRealms() = %v; want %v", got, want)
+	}
+}
+
+func TestAPinnedRuntimeRealmAtAnotherVersionIsAnError(t *testing.T) {
+	t.Parallel()
+	r := pinnedRuntimeRun(t, "")
+	r.Setup.Realms.Realms["niflheim-local"].Version = "9.9.9"
+	_, err := r.Setup.RuntimeRealms()
+	if err == nil || !strings.Contains(err.Error(), "niflheim-local") {
+		t.Errorf("RuntimeRealms() error = %v; want one naming niflheim-local", err)
 	}
 }
