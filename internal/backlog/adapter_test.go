@@ -42,6 +42,18 @@ func fakeAdapter(t *testing.T, answer string) (*Config, string) {
 	return c, dir
 }
 
+// doRetry runs c.Do again while the kernel says the freshly written script is busy: a parallel test that forks holds
+// the write descriptor for an instant before it closes on exec.
+func doRetry(c *Config, ctx context.Context, req gungnir.TrackerRequest) (gungnir.TrackerAnswer, error) { //nolint:revive // the test helper reads best with the config first
+	for i := 0; ; i++ {
+		a, err := c.Do(ctx, req)
+		if err == nil || i >= 50 || !strings.Contains(err.Error(), "text file busy") {
+			return a, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func read(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -60,7 +72,7 @@ func TestDo(t *testing.T) {
 	t.Run("request_and_target", func(t *testing.T) {
 		t.Parallel()
 		c, dir := fakeAdapter(t, ok)
-		if _, err := c.Do(ctx, get); err != nil {
+		if _, err := doRetry(c, ctx, get); err != nil {
 			t.Fatal(err)
 		}
 		var req gungnir.TrackerRequest
@@ -85,7 +97,7 @@ func TestDo(t *testing.T) {
 	t.Run("no_credential_in_request", func(t *testing.T) {
 		t.Parallel()
 		c, dir := fakeAdapter(t, ok)
-		if _, err := c.Do(ctx, get); err != nil {
+		if _, err := doRetry(c, ctx, get); err != nil {
 			t.Fatal(err)
 		}
 		in := read(t, dir+"/stdin")
@@ -97,7 +109,7 @@ func TestDo(t *testing.T) {
 	t.Run("environment", func(t *testing.T) {
 		t.Parallel()
 		c, dir := fakeAdapter(t, ok)
-		if _, err := c.Do(ctx, get); err != nil {
+		if _, err := doRetry(c, ctx, get); err != nil {
 			t.Fatal(err)
 		}
 		env := read(t, dir+"/env")
@@ -118,7 +130,7 @@ func TestDo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c, _ := fakeAdapter(t, tc.answer)
-			_, err := c.Do(ctx, get)
+			_, err := doRetry(c, ctx, get)
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -149,7 +161,7 @@ func TestDo(t *testing.T) {
 			}
 			b, _ := json.Marshal(gungnir.TrackerAnswer{Version: 1, Op: gungnir.TrackerOpGet, Error: &e})
 			c, _ := fakeAdapter(t, string(b))
-			_, err := c.Do(ctx, get)
+			_, err := doRetry(c, ctx, get)
 			var ae *AnswerError
 			if !errors.As(err, &ae) {
 				t.Fatalf("%s: err = %v", kind, err)
@@ -163,7 +175,7 @@ func TestDo(t *testing.T) {
 	t.Run("redaction", func(t *testing.T) {
 		t.Parallel()
 		c, _ := fakeAdapter(t, `{"version":1,"op":"get","error":{"kind":"invalid","message":"bad `+fakeToken+` here"}}`)
-		_, err := c.Do(ctx, get)
+		_, err := doRetry(c, ctx, get)
 		if err == nil || strings.Contains(err.Error(), fakeToken) || !strings.Contains(err.Error(), "bad [REDACTED] here") {
 			t.Errorf("err = %v", err)
 		}
@@ -213,7 +225,7 @@ func TestDoTimeout(t *testing.T) {
 	t.Cleanup(func() { Timeout = old })
 	Timeout = 200 * time.Millisecond
 	start := time.Now()
-	_, err := c.Do(context.Background(), gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"})
+	_, err := doRetry(c, context.Background(), gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"})
 	if err == nil || !strings.Contains(err.Error(), "timed out after 0.2s") || !strings.Contains(err.Error(), c.Entry.Command) {
 		t.Errorf("err = %v", err)
 	}
