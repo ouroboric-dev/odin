@@ -28,6 +28,8 @@ view metrics
 view board
 backlog list
 backlog get
+backlog add
+backlog update
 graph
 dashboard serve
 dashboard url

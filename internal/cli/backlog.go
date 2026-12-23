@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -146,5 +149,159 @@ func (c *command) backlogGet(args []string) int {
 		fmt.Fprintf(c.out, "url: %s\n", it.URL)
 	}
 	fmt.Fprintf(c.out, "\n%s\n", it.Body)
+	return ExitDone
+}
+
+// readBody returns the text of path; "-" reads standard input.
+func (c *command) readBody(path string) (string, error) {
+	var b []byte
+	var err error
+	if path == "-" {
+		b, err = io.ReadAll(c.in)
+	} else {
+		b, err = os.ReadFile(path) //nolint:gosec // the operator names the body file
+	}
+	if err != nil {
+		return "", &backlog.Refusal{Msg: fmt.Sprintf("--body-file %s: %v", path, err)}
+	}
+	return string(b), nil
+}
+
+// newID returns a request id: ygg- and 16 hex characters, new for each command.
+func newID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err) // crypto/rand does not fail on a supported system
+	}
+	return "ygg-" + hex.EncodeToString(b[:])
+}
+
+// backlogAdd runs ygg backlog add: files one item in the tracker's triage state.
+func (c *command) backlogAdd(args []string) int {
+	f, _, ok := c.parse("backlog add", args, 0, func(fs *flag.FlagSet, f *flags) {
+		defineBacklog(fs, f)
+		fs.StringVar(&f.title, "title", "", "the item's `title`")
+		fs.StringVar(&f.bodyFile, "body-file", "", "read the body from this `file` (- for standard input)")
+	})
+	if !ok {
+		return ExitRefused
+	}
+	title := strings.TrimSpace(f.title)
+	if title == "" {
+		fmt.Fprintln(c.err, "ygg backlog add: --title is required and must not be empty")
+		return ExitRefused
+	}
+	body := ""
+	if f.bodyFile != "" {
+		var err error
+		if body, err = c.readBody(f.bodyFile); err != nil {
+			return c.backlogFail(err)
+		}
+	}
+	cfg, code := c.backlogConfig(f)
+	if cfg == nil {
+		return code
+	}
+	state, err := cfg.Tracker.Stages.State(gungnir.TrackerStage("triage"))
+	if err != nil {
+		return c.backlogFail(&backlog.Refusal{Msg: err.Error()})
+	}
+	desc, err := cfg.Describe(c.ctx)
+	if err != nil {
+		return c.backlogFail(err)
+	}
+	if err := backlog.Require(desc.Can, "add"); err != nil {
+		return c.backlogFail(err)
+	}
+	ans, err := cfg.Do(c.ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpAdd, Title: title, Body: &body, State: state, ID: newID()})
+	if err != nil {
+		return c.backlogFail(err)
+	}
+	if ans.Item == nil {
+		return c.backlogFail(fmt.Errorf("the adapter's answer to add holds no item"))
+	}
+	fmt.Fprintln(c.out, ans.Item.Key)
+	return ExitDone
+}
+
+// backlogUpdate runs ygg backlog update: changes what the flags name of one item.
+func (c *command) backlogUpdate(args []string) int {
+	f, pos, ok := c.parse("backlog update", args, 1, func(fs *flag.FlagSet, f *flags) {
+		defineBacklog(fs, f)
+		fs.StringVar(&f.title, "title", "", "the new `title`")
+		fs.StringVar(&f.bodyFile, "body-file", "", "read the new body from this `file` (- for standard input)")
+		fs.StringVar(&f.state, "state", "", "move the item to this `state`, as the tracker names it")
+		fs.StringVar(&f.stage, "stage", "", "move the item to the first state of this `stage`")
+		fs.StringVar(&f.comment, "comment", "", "add this `text` as a comment")
+	})
+	if !ok {
+		return ExitRefused
+	}
+	refuse := func(msg string) int {
+		fmt.Fprintf(c.err, "ygg backlog update: %s\n", msg)
+		return ExitRefused
+	}
+	if f.set["state"] && f.set["stage"] {
+		return refuse("--state and --stage exclude each other; give one")
+	}
+	if !f.set["title"] && !f.set["body-file"] && !f.set["state"] && !f.set["stage"] && !f.set["comment"] {
+		return refuse("nothing to update: give --title, --body-file, --state, --stage or --comment")
+	}
+	req := gungnir.TrackerRequest{Op: gungnir.TrackerOpUpdate, Key: pos[0]}
+	if f.set["title"] {
+		req.Title = f.title
+	}
+	if f.set["body-file"] {
+		body, err := c.readBody(f.bodyFile)
+		if err != nil {
+			return c.backlogFail(err)
+		}
+		req.Body = &body
+	}
+	cfg, code := c.backlogConfig(f)
+	if cfg == nil {
+		return code
+	}
+	if f.set["state"] {
+		req.State = f.state
+	}
+	if f.set["stage"] {
+		st := gungnir.TrackerStage(f.stage)
+		if !slices.Contains(gungnir.AllTrackerStages(), st) {
+			return refuse(fmt.Sprintf("--stage %s is not a stage", f.stage))
+		}
+		state, err := cfg.Tracker.Stages.State(st)
+		if err != nil {
+			return c.backlogFail(&backlog.Refusal{Msg: err.Error()})
+		}
+		req.State = state
+	}
+	if f.set["comment"] {
+		req.Comment = f.comment
+		req.ID = newID()
+	}
+	desc, err := cfg.Describe(c.ctx)
+	if err != nil {
+		return c.backlogFail(err)
+	}
+	for _, need := range []struct {
+		ability string
+		asked   bool
+	}{
+		{"comment", f.set["comment"]},
+		{"edit", f.set["title"] || f.set["body-file"]},
+		{"state", f.set["state"] || f.set["stage"]},
+	} {
+		if !need.asked {
+			continue
+		}
+		if err := backlog.Require(desc.Can, need.ability); err != nil {
+			return c.backlogFail(err)
+		}
+	}
+	if _, err := cfg.Do(c.ctx, req); err != nil {
+		return c.backlogFail(err)
+	}
+	fmt.Fprintf(c.out, "updated %s\n", pos[0])
 	return ExitDone
 }

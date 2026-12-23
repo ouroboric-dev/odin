@@ -386,3 +386,255 @@ func TestBacklogGet(t *testing.T) {
 		}
 	})
 }
+
+const describeCan = `{"version":1,"op":"describe","tracker":"github","versions":[1],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true}}`
+
+func addAnswers() map[string]string {
+	return map[string]string{"describe": describeCan, "add": `{"version":1,"op":"add","item":` + item("A-9", "open", "new") + `}`,
+		"update": `{"version":1,"op":"update"}`}
+}
+
+func TestBacklogAdd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sends describe then add", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		code, out, errOut := runBacklog(t, "add", "--title", "new thing", "--project", project, "--config", config)
+		if code != 0 || out != "A-9\n" {
+			t.Fatalf("exit %d out %q err %q", code, out, errOut)
+		}
+		reqs := requests(t, adir)
+		if len(reqs) != 2 || reqs[0].Op != gungnir.TrackerOpDescribe || reqs[1].Op != gungnir.TrackerOpAdd {
+			t.Fatalf("requests %+v", reqs)
+		}
+		a := reqs[1]
+		if a.Title != "new thing" || a.State != "open" || a.Body == nil || *a.Body != "" || !strings.HasPrefix(a.ID, "ygg-") || len(a.ID) != 20 {
+			t.Errorf("add %+v", a)
+		}
+	})
+
+	t.Run("two adds, two ids", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		for range 2 {
+			if code, _, e := runBacklog(t, "add", "--title", "x", "--project", project, "--config", config); code != 0 {
+				t.Fatal(e)
+			}
+		}
+		reqs := requests(t, adir)
+		if len(reqs) != 4 || reqs[1].ID == reqs[3].ID {
+			t.Errorf("requests %+v", reqs)
+		}
+	})
+
+	t.Run("body file", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		bf := filepath.Join(t.TempDir(), "body.md")
+		if err := os.WriteFile(bf, []byte("from file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, e := runBacklog(t, "add", "--title", "x", "--body-file", bf, "--project", project, "--config", config); code != 0 {
+			t.Fatal(e)
+		}
+		if b := requests(t, adir)[1].Body; b == nil || *b != "from file" {
+			t.Errorf("body %v", b)
+		}
+	})
+
+	t.Run("body from stdin", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		var o, e bytes.Buffer
+		c := &command{ctx: context.Background(), in: strings.NewReader("piped"), out: &o, err: &e,
+			environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=fake-token-123"} }}
+		if code := c.backlogGroup([]string{"add", "--title", "x", "--body-file", "-", "--project", project, "--config", config}); code != 0 {
+			t.Fatal(e.String())
+		}
+		if b := requests(t, adir)[1].Body; b == nil || *b != "piped" {
+			t.Errorf("body %v", b)
+		}
+	})
+
+	for name, args := range map[string][]string{
+		"no title":    {"add"},
+		"empty title": {"add", "--title", "  "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			project, config, adir := backlogSetup(t, addAnswers())
+			code, _, _ := runBacklog(t, append(args, "--project", project, "--config", config)...)
+			if code != 2 || len(requests(t, adir)) != 0 {
+				t.Errorf("exit %d", code)
+			}
+		})
+	}
+
+	t.Run("unreadable body file", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		missing := filepath.Join(t.TempDir(), "nope.md")
+		code, _, errOut := runBacklog(t, "add", "--title", "x", "--body-file", missing, "--project", project, "--config", config)
+		if code != 2 || !strings.Contains(errOut, missing) || len(requests(t, adir)) != 0 {
+			t.Errorf("exit %d err %q", code, errOut)
+		}
+	})
+
+	t.Run("no triage state", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		u := strings.Replace(backlogUmbrella, "triage: [open]\n", "", 1)
+		if err := os.WriteFile(filepath.Join(project, "umbrella.yaml"), []byte(u), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, _, _ := runBacklog(t, "add", "--title", "x", "--project", project, "--config", config)
+		for _, r := range requests(t, adir) {
+			if r.Op == gungnir.TrackerOpAdd {
+				t.Error("add sent")
+			}
+		}
+		if code != 2 {
+			t.Errorf("exit %d", code)
+		}
+	})
+
+	t.Run("cannot add", func(t *testing.T) {
+		t.Parallel()
+		for _, can := range []string{``, `,"can":{"add":false}`} {
+			a := addAnswers()
+			a["describe"] = `{"version":1,"op":"describe","tracker":"github","versions":[1]` + can + `}`
+			project, config, adir := backlogSetup(t, a)
+			code, _, errOut := runBacklog(t, "add", "--title", "x", "--project", project, "--config", config)
+			reqs := requests(t, adir)
+			if code != 2 || len(reqs) != 1 || !strings.Contains(errOut, "the adapter cannot add (describe says can.add is false)") {
+				t.Errorf("exit %d err %q reqs %d", code, errOut, len(reqs))
+			}
+		}
+	})
+
+	t.Run("answer without item", func(t *testing.T) {
+		t.Parallel()
+		a := addAnswers()
+		a["add"] = `{"version":1,"op":"add"}`
+		project, config, _ := backlogSetup(t, a)
+		code, out, _ := runBacklog(t, "add", "--title", "x", "--project", project, "--config", config)
+		if code != 1 || out != "" {
+			t.Errorf("exit %d out %q", code, out)
+		}
+	})
+}
+
+func TestBacklogUpdate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stage sends first state, no expected", func(t *testing.T) {
+		t.Parallel()
+		for _, moves := range []string{"", "moves: false\n"} {
+			project, config, adir := backlogSetup(t, addAnswers())
+			u := strings.Replace(backlogUmbrella, "tracker:\n", "tracker:\n  "+moves, 1)
+			if moves == "" {
+				u = backlogUmbrella
+			}
+			if err := os.WriteFile(filepath.Join(project, "umbrella.yaml"), []byte(u), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, out, errOut := runBacklog(t, "update", "A-1", "--stage", "ready", "--project", project, "--config", config)
+			if code != 0 || out != "updated A-1\n" {
+				t.Fatalf("exit %d out %q err %q", code, out, errOut)
+			}
+			reqs := requests(t, adir)
+			if len(reqs) != 2 || reqs[1].Op != gungnir.TrackerOpUpdate || reqs[1].Key != "A-1" || reqs[1].State != "todo" || reqs[1].Expected != "" || reqs[1].Title != "" || reqs[1].Body != nil || reqs[1].Comment != "" {
+				t.Errorf("requests %+v", reqs)
+			}
+			b, _ := os.ReadFile(filepath.Join(adir, "req-2.json"))
+			if strings.Contains(string(b), "expected") {
+				t.Errorf("request %s", b)
+			}
+		}
+	})
+
+	t.Run("state as given", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		if code, _, e := runBacklog(t, "update", "A-1", "--state", "Whatever", "--project", project, "--config", config); code != 0 {
+			t.Fatal(e)
+		}
+		if r := requests(t, adir)[1]; r.State != "Whatever" {
+			t.Errorf("%+v", r)
+		}
+	})
+
+	t.Run("title, body and comment", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		bf := filepath.Join(t.TempDir(), "b.md")
+		if err := os.WriteFile(bf, []byte("nb"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, _, e := runBacklog(t, "update", "A-1", "--title", "nt", "--body-file", bf, "--comment", "hello", "--project", project, "--config", config)
+		if code != 0 {
+			t.Fatal(e)
+		}
+		r := requests(t, adir)[1]
+		if r.Title != "nt" || r.Body == nil || *r.Body != "nb" || r.Comment != "hello" || !strings.HasPrefix(r.ID, "ygg-") || r.State != "" {
+			t.Errorf("%+v", r)
+		}
+	})
+
+	t.Run("refusals run no adapter", func(t *testing.T) {
+		t.Parallel()
+		for name, args := range map[string][]string{
+			"both":          {"--state", "a", "--stage", "ready"},
+			"nothing":       {},
+			"unknown stage": {"--stage", "bogus"},
+			"missing body":  {"--body-file", "/nonexistent/body"},
+		} {
+			project, config, adir := backlogSetup(t, addAnswers())
+			code, _, errOut := runBacklog(t, append([]string{"update", "A-1", "--project", project, "--config", config}, args...)...)
+			if code != 2 || len(requests(t, adir)) != 0 {
+				t.Errorf("%s: exit %d err %q", name, code, errOut)
+			}
+		}
+	})
+
+	t.Run("stage with no state", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, addAnswers())
+		u := strings.Replace(backlogUmbrella, "ready: [todo]\n", "", 1)
+		if err := os.WriteFile(filepath.Join(project, "umbrella.yaml"), []byte(u), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, _, _ := runBacklog(t, "update", "A-1", "--stage", "ready", "--project", project, "--config", config)
+		if code != 2 || len(requests(t, adir)) > 1 {
+			t.Errorf("exit %d", code)
+		}
+	})
+
+	t.Run("abilities", func(t *testing.T) {
+		t.Parallel()
+		for ability, args := range map[string][]string{
+			"comment": {"--comment", "c"},
+			"edit":    {"--title", "t"},
+			"state":   {"--state", "s"},
+		} {
+			extra := map[string][][]string{"edit": {{"--title", "t"}, {"--body-file", "-"}}, "state": {{"--state", "s"}, {"--stage", "ready"}}, "comment": {args}}[ability]
+			for _, a := range extra {
+				for _, can := range []string{``, `,"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true}`} {
+					an := addAnswers()
+					an["describe"] = `{"version":1,"op":"describe","tracker":"github","versions":[1]` + can + `}`
+					if can != "" {
+						// only the asked ability is off
+						an["describe"] = strings.Replace(an["describe"], `"`+ability+`":true`, `"`+ability+`":false`, 1)
+					}
+					project, config, adir := backlogSetup(t, an)
+					code, _, errOut := runBacklog(t, append([]string{"update", "A-1", "--project", project, "--config", config}, a...)...)
+					want := "the adapter cannot " + ability + " (describe says can." + ability + " is false)"
+					if code != 2 || len(requests(t, adir)) != 1 || !strings.Contains(errOut, want) {
+						t.Errorf("%s %v: exit %d err %q", ability, a, code, errOut)
+					}
+				}
+			}
+		}
+	})
+}

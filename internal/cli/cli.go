@@ -62,6 +62,8 @@ const usage = `usage:
   ygg view       board   [--project <dir>] | --all [--projects <file>]
   ygg backlog    list   [--stage <stage>]... [--json] [--project <dir>] [--config <factory.yaml>]
   ygg backlog    get    <key> [--json] [--project <dir>] [--config <factory.yaml>]
+  ygg backlog    add    --title <title> [--body-file <file>] [--project <dir>] [--config <factory.yaml>]
+  ygg backlog    update <key> [--title <title>] [--body-file <file>] [--state <state> | --stage <stage>] [--comment <text>] [--project <dir>] [--config <factory.yaml>]
   ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
   ygg dashboard  serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
   ygg dashboard  workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
@@ -123,11 +125,12 @@ type flags struct {
 	well, wrong                                                                                     string          // score: --well, --wrong
 	set                                                                                             map[string]bool // the flags given
 
-	stages     []string          // backlog list: every --stage given
-	sets       []string          // run: every --set given, as written
-	libraries  map[string]string // run: every --library given, by name
-	workspace  string            // run: --workspace, the run dashboard's workspace of the run
-	disposable bool              // run: --disposable-clone, the run's project is a clone made for the run
+	stages                                 []string          // backlog list: every --stage given
+	title, bodyFile, comment, state, stage string            // backlog add and update
+	sets                                   []string          // run: every --set given, as written
+	libraries                              map[string]string // run: every --library given, by name
+	workspace                              string            // run: --workspace, the run dashboard's workspace of the run
+	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
