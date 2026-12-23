@@ -159,3 +159,54 @@ func TestForReturnsAConflictAheadOfAnUnmetNeed(t *testing.T) {
 		t.Errorf("For() error = %v; want the unmet need", err)
 	}
 }
+
+func TestForStartsTheNeedsOfTheStandaloneShape(t *testing.T) {
+	// shaped is a realm that needs postgres and s3, and as a standalone leaf needs standalone.
+	shaped := func(standalone []string) *realm.Realm {
+		r := buildRealm("shaped", []string{"postgres", "s3"}, nil)
+		r.Pack.Leaf = &schema.PackRecipe{Standalone: &schema.PackStandalone{Needs: standalone}}
+		return r
+	}
+	names := func(ss []gungnir.Service) string {
+		var out []string
+		for _, s := range ss {
+			out = append(out, s.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	for name, c := range map[string]struct {
+		standalone []string
+		repos      []string
+		want       string
+	}{
+		"a standalone leaf starts the standalone needs":    {[]string{"s3"}, []string{"repos/site"}, "s3"},
+		"a standalone leaf that needs nothing":             {nil, []string{"repos/site"}, ""},
+		"a leaf with an API starts the top-level needs":    {[]string{"s3"}, []string{"repos/web"}, "postgres,s3"},
+		"a leaf with an API, whose standalone needs none":  {nil, []string{"repos/web"}, "postgres,s3"},
+		"both shapes in one sandbox ask the needs of both": {[]string{"s3"}, []string{"repos/site", "repos/web"}, "postgres,s3"},
+	} {
+		r := shaped(c.standalone)
+		u := &schema.Umbrella{Children: map[string]schema.Child{
+			"repos/site": {Kind: schema.ChildLeaf, Realm: "shaped"},
+			"repos/web":  {Kind: schema.ChildLeaf, Realm: "shaped", Consumes: []string{"repos/site"}},
+		}}
+		l := loader{runtime: niflheim("postgres", "s3"), leaves: map[string]*realm.Realm{
+			"repos/site": r.ForLeaf(nil),
+			"repos/web":  r.ForLeaf([]string{"repos/site"}),
+		}}
+		if got, err := For(u, c.repos, l); err != nil || names(got) != c.want {
+			t.Errorf("%s: For() = %s, %v; want %q", name, names(got), err, c.want)
+		}
+	}
+	// The consumer's sandbox starts the providers of the shape of the leaf it consumes.
+	r := shaped([]string{"s3"})
+	r2 := buildRealm("apiish", []string{"postgres"}, nil)
+	u := &schema.Umbrella{Children: map[string]schema.Child{
+		"repos/site": {Kind: schema.ChildLeaf, Realm: "shaped"},
+		"repos/web":  {Kind: schema.ChildLeaf, Realm: "apiish", Consumes: []string{"repos/site"}},
+	}}
+	l := loader{runtime: niflheim("postgres", "s3"), leaves: map[string]*realm.Realm{"repos/site": r.ForLeaf(nil), "repos/web": r2}}
+	if got, err := For(u, []string{"repos/web"}, l); err != nil || names(got) != "postgres,s3" {
+		t.Errorf("a consumer of a standalone leaf: For() = %s, %v; want postgres,s3", names(got), err)
+	}
+}

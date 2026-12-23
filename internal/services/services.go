@@ -27,7 +27,8 @@ type Loader interface {
 // For returns the services of the sandbox that holds the leaves at repos, sorted by name: for the realm of
 // each leaf and of each leaf it consumes (in u, which may be nil), the services its pack names, and the
 // runtime realm's provider of each of its needs. A service keeps the name it has in its realm's pack, and
-// is started once however many realms want it. Each is a copy, so a caller may change it. A need with no
+// is started once however many realms want it. A realm is asked once for each shape of its leaves that the
+// sandbox holds, so a standalone leaf asks the needs of its standalone shape. Each is a copy, so a caller may change it. A need with no
 // provider is an error, and so is a leaf whose realm l can't load.
 func For(u *schema.Umbrella, repos []string, l Loader) ([]gungnir.Service, error) {
 	leaves := slices.Clone(repos)
@@ -42,7 +43,7 @@ func For(u *schema.Umbrella, repos []string, l Loader) ([]gungnir.Service, error
 		if err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(realms, func(x *realm.Realm) bool { return x.Name == r.Name }) {
+		if !slices.ContainsFunc(realms, func(x *realm.Realm) bool { return x.Name == r.Name && x.Standalone == r.Standalone }) {
 			realms = append(realms, r)
 		}
 	}
