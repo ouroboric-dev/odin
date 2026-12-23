@@ -129,7 +129,7 @@ func TestReadmeShowsTheLedgerAndRepairPathOfMetrics(t *testing.T) {
 // No document holds an old command name as a command.
 func TestTheDocsHoldNoOldCommandName(t *testing.T) {
 	t.Parallel()
-	old := regexp.MustCompile("ygg (starter|pin|deps bump|runs|resume|approve|reject|retry|review|grade|score|record|report|status|metrics|board|workspace)\\b")
+	old := regexp.MustCompile(`ygg (starter|pin|deps bump|runs|resume|approve|reject|retry|review|grade|score|record|report|status|metrics|board|workspace)\b`)
 	for _, f := range []string{"README.md", "DESIGN.md", "PRODUCT.md", filepath.Join("docs", "architecture.md")} {
 		b, err := os.ReadFile(filepath.Join("..", "..", f))
 		if err != nil {
