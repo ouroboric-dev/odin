@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/uipage"
 	"github.com/ouroboric-dev/odin/internal/views"
@@ -102,8 +103,7 @@ func leafUIDesign(r *run.Run, node string, files *inputFolder) (string, error) {
 		"- " + at + "/ui.md: the screens, the flows between them, each screen's layout and sections, the owner's choices, and the product's own components as recipes.\n" +
 		"- The prototypes, one static page for each screen and one for each state of a screen. Each holds the shell of its screen around the prototype, and loads the stylesheets beside it, and " + at + "/" + prototypes + "/recipes.css builds the product's own components:\n" +
 		strings.Join(pages, "\n") + "\n" +
-		"- The company's design system is the leaf's own copy in " + designCopy + "/: " + designCopy + "/reference/components.css (the base components, in every variant and state) and " +
-		designCopy + "/reference/screenshots/ (how they look, where the design input holds them).\n"
+		leafDesignSystem(r.Setup.Design)
 	if view != "" {
 		published := path.Join(path.Dir(view), prototypes)
 		text += "\nWhere a task names a prototype by its path in the project, " + published + "/<screen>.html, that page is " + path.Join(at, prototypes) + "/<screen>.html here.\n"
@@ -113,6 +113,16 @@ func leafUIDesign(r *run.Run, node string, files *inputFolder) (string, error) {
 		return "", err
 	}
 	return text + "\n" + fields + compared, nil
+}
+
+// leafDesignSystem is the line of the UI design section that names the leaf's copy of the design input: the base
+// components, each further stylesheet of the input, and the screenshots.
+func leafDesignSystem(in *design.Input) string {
+	line := "- The company's design system is the leaf's own copy in " + designCopy + "/: " + designCopy + "/reference/components.css (the base components, in every variant and state)"
+	for _, p := range in.Stylesheets() {
+		line += ", " + designCopy + "/" + p + " (further base components of the company, which a screen may use beside components.css)"
+	}
+	return line + " and " + designCopy + "/reference/screenshots/ (how they look, where the design input holds them).\n"
 }
 
 // uiDocuments is what a UI design is made of beside its JSON, at paths relative to its folder: ui.md, with what the

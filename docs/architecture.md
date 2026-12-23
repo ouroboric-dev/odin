@@ -154,7 +154,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   listed pictures only. What it refuses is asked for once more, as an invalid output is. Publishing writes
   `2-engineering/ui/<date>-<slug>/`: `ui.json`, `ui.md`, and `ui/` with one page for each screen, which Odin writes
   around the prototype, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
-  `components.css`, the further stylesheets at `stylesheets/<path>`, loaded after `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). A later session reads
+  `components.css`, the further stylesheets at `stylesheets/<path>`, loaded after `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). The design session's `design_input` section and the UI design section of a session in a UI leaf name each further stylesheet beside `reference/components.css`. A later session reads
   the design with each prototype named by its page in place of its markup.
   A session in a leaf of a UI realm that declares the design (the implementer and reviewers of a task) gets a copy
   in its leaf, since no agent mounts the project (UI-T08, `internal/engine/uibuild.go`): `ui.md` and `ui/`, rebuilt
