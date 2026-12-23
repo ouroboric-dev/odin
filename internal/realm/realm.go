@@ -30,6 +30,20 @@ type Realm struct {
 	// the image `ygg sandbox build` builds from the realm's build context. Acceptance is the same for the
 	// stack acceptance checks run on. Both are empty for a realm with no sandbox stack.
 	Stack, Acceptance string
+	// Standalone says this realm value is the standalone shape of its realm's leaf (see ForLeaf).
+	Standalone bool
+}
+
+// ForLeaf returns the realm as a leaf that consumes the leaves in consumes sees it. A leaf that consumes none
+// gets the standalone shape when the pack's leaf has a standalone block: a copy of the realm with the pack of
+// Pack.Standalone and Standalone true. Otherwise the realm itself is returned. Only consumes decides; the leaf's
+// path, name and files and the pack's ui decide nothing. The realm and its pack are not changed.
+func (r *Realm) ForLeaf(consumes []string) *Realm {
+	if r.Pack.Leaf == nil || r.Pack.Leaf.Standalone == nil || len(consumes) > 0 {
+		return r
+	}
+	return &Realm{Name: r.Name, Version: r.Version, Dir: r.Dir, Hash: r.Hash, Stack: r.Stack, Acceptance: r.Acceptance,
+		Pack: r.Pack.Standalone(), Standalone: true}
 }
 
 // Load hashes the realm in dir and reads its pack. The hash comes first: it refuses a symlink anywhere in
