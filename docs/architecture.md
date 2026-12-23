@@ -982,6 +982,30 @@ environment holds only `PATH`, `HOME`, `TMPDIR`, the locale variables and `YGG_T
 variable that `token_env` names. It refuses a factory.yaml inside the project, since a run could change it. `ygg backlog`
 is not `ygg view board`, which shows a run's own tasks. Exit codes: 0 done, 1 the adapter failed, 2 refused.
 
+`ygg run start --item <key>` starts a run from a tracker item. As built:
+
+- Start: it reads the tracker as `ygg backlog` does, and refuses with exit 2 and no run on a missing config, a failing
+  describe or get, a stage other than `ready`, or a key that `runname.Valid` refuses. Naming the item is the approval.
+- Brief: `brief.md` holds the item fenced as data, with the operator's notes (`--brief`) last.
+- Copy: the run keeps `item.json`; the `run_started` ledger entry carries the note `; item: <key> sha256:<hash>`, and
+  run.json holds `item`, `item_sha256`, `item_revision`, `item_state` and `item_sent`.
+- Reference: the key is the run's `reference`, and the item's title is its `title`.
+- Moments: `started` when the run starts, `needs you` when it stops for a person, and `delivered` when it ends done.
+  Only `ygg run rm` at level `run` or `clone` of an unfinished run sends `ended: given up` today.
+- Comment: one comment with the id `ygg-run-<run-id>`, edited in place at each moment.
+- Moves: with `moves` on, the item goes to `active`, `review` and `ready`, each request with `state` and `expected`; the
+  move is skipped on `moved`, `unknown_state` and `transition_refused`.
+- Can: when the adapter's `can` is false for a comment or a move, that part is not sent.
+- Privacy: a private project's comments to a public tracker, or to one that does not say, hold only the moment and the
+  run's id.
+- Stops: at a stop, the item's revision is checked against `item_revision` before the run goes on.
+- Pending updates: an update the tracker cannot take is kept in `tracker-pending.json` and sent at the next `ygg run`
+  command on the run, or by hand with `ygg backlog update`.
+- Credential: the adapter runs with the environment of `ygg backlog`; the credential is written nowhere (not in run.json,
+  the ledger, `item.json` or `tracker-pending.json`), and agents never run the adapter.
+- What does not change: a run with no `--item` starts, runs and ends as before, and the gates, checks and reviewers are
+  the same. Odin opens no pull request; a person moves the item to `done` with `ygg backlog update <key> --stage done`.
+
 `ygg view status --watch` is the live view of spec §10.3: it prints the status block again until the run stops running, with the
 node that runs now (`metrics.Current`, the end of the ledger, read while another process writes it).
 

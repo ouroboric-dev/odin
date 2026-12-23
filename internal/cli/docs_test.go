@@ -154,3 +154,25 @@ func TestTheArchitectureDescribesYggBacklog(t *testing.T) {
 		}
 	}
 }
+
+// The README and the architecture page describe `ygg run start --item`, and neither says that Odin opens or
+// watches a pull request.
+func TestTheDocsDescribeRunItem(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"README.md", filepath.Join("docs", "architecture.md")} {
+		b, err := os.ReadFile(filepath.Join("..", "..", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"ygg run start --item", "item.json", "tracker-pending.json", "needs you", "delivered", "ended: given up", "moves"} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("%s does not mention %q", file, want)
+			}
+		}
+		for _, bad := range []string{"watches pull requests", "on a merge"} {
+			if strings.Contains(string(b), bad) {
+				t.Errorf("%s says %q", file, bad)
+			}
+		}
+	}
+}
