@@ -35,6 +35,7 @@ const (
 type Input struct {
 	SHA256 string // of every file's path and bytes, in path order
 	files  map[string][]byte
+	sheets []string // the further stylesheets the manifest lists
 }
 
 var (
@@ -58,12 +59,13 @@ func Load(dir string) (*Input, error) {
 	if problems := check(files); len(problems) > 0 {
 		return nil, fmt.Errorf("the design input %s fails the token contract:\n  %s", dir, strings.Join(problems, "\n  "))
 	}
+	sheets, _ := manifest(files)
 	h := sha256.New()
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		fmt.Fprintf(h, "%s\x00%d\x00", name, len(files[name]))
 		h.Write(files[name])
 	}
-	return &Input{SHA256: hex.EncodeToString(h.Sum(nil)), files: files}, nil
+	return &Input{SHA256: hex.EncodeToString(h.Sum(nil)), files: files, sheets: sheets}, nil
 }
 
 // read returns every file of dir by its slash path.
@@ -128,6 +130,8 @@ func check(files map[string][]byte) []string {
 			add("%s", why)
 		}
 	}
+	_, manifestProblems := manifest(files)
+	problems = append(problems, manifestProblems...)
 	problems = append(problems, iconProblems(files)...)
 	problems = append(problems, referenceIconProblems(files)...)
 	raw, ok := files["tokens.json"]
@@ -256,8 +260,20 @@ func Classes(css []byte) []string {
 	return slices.Compact(out)
 }
 
-// Classes lists the classes the reference's components.css styles: the only ones a prototype may use.
-func (in *Input) Classes() []string { return Classes(in.files[stylesheet]) }
+// Classes lists the classes the reference's components.css and the further stylesheets style: the only ones a
+// prototype may use.
+func (in *Input) Classes() []string {
+	out := Classes(in.files[stylesheet])
+	for _, sheet := range in.sheets {
+		out = append(out, Classes(in.files[sheet])...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Stylesheets lists the further stylesheets the manifest names, in its order, each once; reference/components.css,
+// the base, is not one.
+func (in *Input) Stylesheets() []string { return slices.Clone(in.sheets) }
 
 // GapSteps lists the steps data-gap takes: the stylesheet holds one [data-gap="N"] rule for each step of the company's
 // spacing scale, and no other file lists them.

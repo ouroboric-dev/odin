@@ -3,6 +3,7 @@ package design
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -238,5 +239,106 @@ func TestTheTargetHeightIsTheOneTheTokensSet(t *testing.T) {
 	edit(t, gone, "tokens.json", `"target": 44`, `"target": 0`)
 	if _, err := Load(gone); err == nil || !strings.Contains(err.Error(), "target is missing") {
 		t.Errorf("Load() = %v, want an input with no target refused", err)
+	}
+}
+
+func putFile(t *testing.T, dir, name, text string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadRefusesABadManifestAndNamesIt(t *testing.T) {
+	for name, c := range map[string]struct{ manifest, want string }{
+		"another key":        {"colours: [a]\n", "manifest.yaml has the key colours; its one key is stylesheets"},
+		"not a mapping":      {"- reference/extra.css\n", "manifest.yaml is not a YAML mapping; its one key is stylesheets"},
+		"empty":              {"", "manifest.yaml is not a YAML mapping; its one key is stylesheets"},
+		"not a list":         {"stylesheets: reference/extra.css\n", "manifest.yaml: stylesheets is not a list of texts"},
+		"not texts":          {"stylesheets: [1]\n", "manifest.yaml: stylesheets is not a list of texts"},
+		"a missing file":     {"stylesheets: [reference/none.css]\n", "manifest.yaml lists reference/none.css, which is not a file of the input"},
+		"a path with dots":   {"stylesheets: [reference/../reference/extra.css]\n", "manifest.yaml lists reference/../reference/extra.css, which is not a file of the input"},
+		"an absolute path":   {"stylesheets: [/reference/extra.css]\n", "manifest.yaml lists /reference/extra.css, which is not a file of the input"},
+		"a folder":           {"stylesheets: [reference]\n", "manifest.yaml lists reference, which is not a file of the input"},
+		"a file not a sheet": {"stylesheets: [tokens.json]\n", "manifest.yaml lists tokens.json, which is not a .css file"},
+	} {
+		dir := fixture(t)
+		putFile(t, dir, "reference/extra.css", ".ds-tabs { display: flex; }\n")
+		putFile(t, dir, "manifest.yaml", c.manifest)
+		_, err := Load(dir)
+		if err == nil || !strings.Contains(err.Error(), "fails the token contract:") || !strings.Contains(err.Error(), "\n  "+c.want+"\n") && !strings.HasSuffix(err.Error(), "\n  "+c.want) {
+			t.Errorf("%s: Load() = %v, want the line %q", name, err, c.want)
+		}
+	}
+}
+
+func TestStylesheetsAreTheListedOnesOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		manifest string // "" for no manifest
+		want     []string
+	}{
+		"no manifest":   {"", nil},
+		"an empty list": {"stylesheets: []\n", nil},
+		"no key":        {"{}\n", nil},
+		"the base":      {"stylesheets: [reference/components.css]\n", nil},
+		"in order":      {"stylesheets: [reference/b.css, reference/extra.css]\n", []string{"reference/b.css", "reference/extra.css"}},
+		"listed twice":  {"stylesheets: [reference/extra.css, reference/b.css, reference/extra.css, reference/components.css]\n", []string{"reference/extra.css", "reference/b.css"}},
+	} {
+		dir := fixture(t)
+		putFile(t, dir, "reference/extra.css", ".ds-tabs { display: flex; }\n[data-gap=\"99\"] { gap: 1px; }\n")
+		putFile(t, dir, "reference/b.css", ".ds-b { color: red; }\n")
+		if c.manifest != "" {
+			putFile(t, dir, "manifest.yaml", c.manifest)
+		}
+		in, err := Load(dir)
+		if err != nil {
+			t.Fatalf("%s: Load() = %v", name, err)
+		}
+		if got := in.Stylesheets(); len(got) != len(c.want) || (len(got) > 0 && strings.Join(got, ",") != strings.Join(c.want, ",")) {
+			t.Errorf("%s: Stylesheets() = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestAFurtherStylesheetAddsClassesButNotGapSteps(t *testing.T) {
+	plain, err := Load(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := fixture(t)
+	putFile(t, dir, "reference/extra.css", ".ds-tabs { display: flex; }\n[data-gap=\"99\"] { gap: 1px; }\n")
+	putFile(t, dir, "manifest.yaml", "stylesheets: [reference/extra.css]\n")
+	in, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(in.Classes(), "ds-tabs") || slices.Contains(plain.Classes(), "ds-tabs") {
+		t.Errorf("Classes() = %v, want ds-tabs only with the manifest", in.Classes())
+	}
+	if !slices.IsSorted(in.Classes()) || len(slices.Compact(slices.Clone(in.Classes()))) != len(in.Classes()) {
+		t.Errorf("Classes() = %v, want it sorted and each once", in.Classes())
+	}
+	if slices.Contains(in.GapSteps(), "99") || !slices.Equal(in.GapSteps(), plain.GapSteps()) {
+		t.Errorf("GapSteps() = %v, want %v", in.GapSteps(), plain.GapSteps())
+	}
+	in.Stylesheets()[0] = "x"
+	if in.Stylesheets()[0] != "reference/extra.css" {
+		t.Error("Stylesheets() returns the input's own list")
+	}
+}
+
+func TestTheHashCoversTheManifest(t *testing.T) {
+	plain, err := Load(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := fixture(t)
+	putFile(t, dir, "manifest.yaml", "stylesheets: []\n")
+	if in, err := Load(dir); err != nil || in.SHA256 == plain.SHA256 {
+		t.Errorf("a manifest keeps the hash (%v)", err)
 	}
 }

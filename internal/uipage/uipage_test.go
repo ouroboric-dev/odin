@@ -697,3 +697,38 @@ func TestThePageDrawsTheCompanysIconWhereThePrototypeNamesIt(t *testing.T) {
 		t.Errorf("a design input with no icon set: Files() = %v; want the icon refused, naming step 6f", err)
 	}
 }
+
+// A class of a further stylesheet, which the design input's manifest lists, is one a prototype may use; a class no
+// stylesheet styles is still refused.
+func TestAClassOfAFurtherStylesheetPasses(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../testdata/design-input")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "reference", "extra.css"), []byte(".ds-tabs { display: flex; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte("stylesheets: [reference/extra.css]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := design.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(class string) schema.UI {
+		u := gallery()
+		u.Screens[1].Prototype = framed(`<div class="` + class + `"><a class="ds-link" data-variant="colour" href="home.html#top">Back</a></div>`)
+		return u
+	}
+	if err := Check(with("ds-tabs"), in); err != nil {
+		t.Errorf("Check() of a class of a further stylesheet = %v", err)
+	}
+	err = Check(with("ds-nowhere"), in)
+	var ve *schema.ValidationError
+	if !errors.As(err, &ve) || !strings.Contains(err.Error(), "ds-nowhere") {
+		t.Errorf("Check() of a class no stylesheet styles = %v, want a validation error naming it", err)
+	}
+	if plain := Check(with("ds-nowhere"), fixture(t)); plain == nil || plain.Error() != err.Error() {
+		t.Errorf("the refusal differs from the one without the manifest: %v and %v", plain, err)
+	}
+}

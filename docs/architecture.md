@@ -146,7 +146,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   of the run's design input in `design/` of its workspace, and its prompt names the tokens, classes, pictures and
   component variants a design may use. An `ygg.ui/v1` answer is held to the input (`internal/uipage`): every token a
   recipe names is set by `tokens.css`, and each prototype is well-formed XHTML of listed elements and
-  attributes, with the classes of `reference/components.css`, the design's recipes, links to its own screens and the
+  attributes, with the classes of `reference/components.css` and of the further stylesheets the manifest lists, the design's recipes, links to its own screens and the
   listed pictures only. What it refuses is asked for once more, as an invalid output is. Publishing writes
   `2-engineering/ui/<date>-<slug>/`: `ui.json`, `ui.md`, and `ui/` with one page for each screen, which Odin writes
   around the prototype, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
@@ -193,7 +193,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   prototype's markup are Gungnir's, `schema.CheckPrototype` and `schema.CheckShell`: a prototype is one `main` with
   its content in one `ds-page` and no navigation, and the static rules of the measured check hold in it (the word
   budgets, one button of the company's variant in a section, a link beside a button in a row or a stack). Odin gives
-  each check what only the design input holds, in one place (`uipage.contextOf`): the classes of its stylesheet
+  each check what only the design input holds, in one place (`uipage.contextOf`): the classes of its stylesheet and of the further stylesheets
   (`design.Input.Classes`), the steps `data-gap` takes, read from the stylesheet's `[data-gap="N"]` rules with
   `schema.GapSteps` (`GapSteps`), and the button variant of `tokens.json` `components.button` (`PrimaryButton`). An
   input that names no variant, a value that is no text, has its buttons not counted. Every check passes them: the
