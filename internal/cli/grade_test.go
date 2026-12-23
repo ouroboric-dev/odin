@@ -194,7 +194,7 @@ func TestGradeNeedsADoneRunAndTheGraderSection(t *testing.T) {
 	}
 }
 
-// A run whose grade node was skipped, as factory.yaml had no grader (ruling R63), is graded by ygg grade once the
+// A run whose grade node was skipped, as factory.yaml had no grader (ruling R63), is graded by ygg run grade once the
 // grader section is there, and refused as before without it.
 // serial: uses a helper that changes the process environment or a package variable.
 func TestGradeGradesARunWhoseGradeWasSkipped(t *testing.T) {

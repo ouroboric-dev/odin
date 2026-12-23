@@ -29,7 +29,7 @@ func lines(what string) string {
 	return b.String()
 }
 
-// ygg starter renders Example Studio's files into its umbrella and leaves, one line per file; a second run keeps
+// ygg project init renders Example Studio's files into its umbrella and leaves, one line per file; a second run keeps
 // them all and says there is nothing to write.
 func TestStarterWritesTheFilesOnceAndThenNothing(t *testing.T) {
 	t.Parallel()

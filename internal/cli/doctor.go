@@ -457,7 +457,7 @@ func (c *command) checkSandbox(project, configPath string, f *schema.Factory, re
 }
 
 // stopLeftovers stops the containers, and removes the empty pods and the grader containers, that the project's runs
-// left, as ygg doctor does, through the same code: ygg runs rm calls it before a run's folder goes, since the folder is
+// left, as ygg doctor does, through the same code: ygg run rm calls it before a run's folder goes, since the folder is
 // how a container is tied to its run. Each WARN line, a thing it stopped, is printed as doctor prints it; its ERROR
 // lines are the error. A config with no sandbox section has no container to stop. It checks nothing else, so a run
 // whose ledger or config doctor would fault can still be cleaned.

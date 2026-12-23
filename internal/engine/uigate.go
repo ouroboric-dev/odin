@@ -25,8 +25,8 @@ import (
 
 // The UI gate (spec §7.1): the run stops after the UI design, before its publication and the plan. ygg run review shows
 // the owner the prototypes and saves her choices in the run's gate folder, as the page's own state
-// (gates/<gate>-<n>.choices.json) and as the decisions file (gates/<gate>-<n>.decisions.json) that ygg run approve or ygg
-// reject reads. The folder is the run's: no sandbox mounts it. Saving approves nothing.
+// (gates/<gate>-<n>.choices.json) and as the decisions file (gates/<gate>-<n>.decisions.json) that ygg run approve or
+// ygg run reject reads. The folder is the run's: no sandbox mounts it. Saving approves nothing.
 
 // savedFile is the path, relative to the run folder, of what the review of attempt n of gate keeps, by its kind:
 // choices or decisions.

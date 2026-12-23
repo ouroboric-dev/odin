@@ -23,7 +23,7 @@ const (
 	rmBase   = "2222222222222222222222222222222222222222"
 )
 
-// rmWorld is the operator's config folder of a test of ygg runs rm, a temp folder named by YGG_HOME, and its
+// rmWorld is the operator's config folder of a test of ygg run rm, a temp folder named by YGG_HOME, and its
 // run index. Tests that make one are serial.
 type rmWorld struct {
 	cfg string

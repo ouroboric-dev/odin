@@ -48,7 +48,7 @@ func (c *command) graph(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	// --run names a run as ygg status does: a run id, of a run folder of the project. The id is checked before it is
+	// --run names a run as ygg view status does: a run id, of a run folder of the project. The id is checked before it is
 	// joined to a path.
 	if runID != "" {
 		if !run.ValidID(runID) {

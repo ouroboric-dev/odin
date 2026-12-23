@@ -29,7 +29,7 @@ type SandboxSetup struct {
 	Config sandbox.Config
 	Hosts  []string // the model APIs of the roles the graph uses: every sandbox of the run opens them, and a scratch session opens nothing else
 	// Models is the shared model server, when a role the graph uses runs a local model: a leaf's and a scratch
-	// session's sandbox join its network. A snapshot's, the grader's and ygg deps' never do (local-models spec §3.9).
+	// session's sandbox join its network. A snapshot's, the grader's and ygg project deps bump's never do (local-models spec §3.9).
 	Models *gungnir.ModelServer
 }
 

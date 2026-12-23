@@ -23,7 +23,7 @@ const (
 )
 
 // leftover is a thing that a run or a bump left running or standing: found by ygg doctor, which only names it, and
-// applied by ygg runs rm (and ygg run clean), which stops or removes it.
+// applied by ygg run rm (and ygg run clean), which stops or removes it.
 type leftover struct {
 	kind  string // leftProcess, leftSandbox, leftBump, leftPod or leftGrader
 	id    string // the run or bump that left it
@@ -177,7 +177,7 @@ func findProcess(dir string, exec *run.ExecProcess) (leftover, bool) {
 		apply: func(context.Context) error { return run.StopLeftoverProcess(exec) }}, true
 }
 
-// applyLeftovers stops or removes what left lists and says so, one WARN line each, as ygg runs rm prints them. A
+// applyLeftovers stops or removes what left lists and says so, one WARN line each, as ygg run rm prints them. A
 // pod that can't be removed is a warning: it does no harm. Any other failure is an ERROR.
 func (c *command) applyLeftovers(project string, left []leftover, report func(level, what, msg string)) {
 	for _, l := range left {

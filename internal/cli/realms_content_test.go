@@ -393,7 +393,7 @@ func (r *realRealms) build(t *testing.T, config, graph string) (dir, id string, 
 	decisions := writeFile(t, "decisions.json", `{"decisions": [{"id": "guest-download", "text": "Guests may download photos."}], `+
 		`"answers": [{"question": "q1", "text": "Yes, guests may."}]}`)
 	code, out, errOut = ygg(t, "run", "approve", id, "design-gate", "--project", dir, "--decisions", decisions)
-	// When the graph has the UI gate, the run waits there: the owner chooses on the review page, and ygg approve reads
+	// When the graph has the UI gate, the run waits there: the owner chooses on the review page, and ygg run approve reads
 	// what she saved (change product UI, UI-T07).
 	if r.graph.Index("ui-gate") >= 0 {
 		uiGate = true

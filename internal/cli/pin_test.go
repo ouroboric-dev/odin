@@ -221,7 +221,7 @@ func TestARunInFlightIgnoresAPinMove(t *testing.T) {
 		t.Fatalf("run.json records process_sha256 %q, and process.json hashes as %s", recorded, onDisk)
 	}
 
-	// The library moves on with other part bytes, and ygg pin moves the project's pin to it.
+	// The library moves on with other part bytes, and ygg library pin moves the project's pin to it.
 	second := moveOn(t, p.parts, "A prompt the run must never read.\n")
 	if code, out, errOut := ygg(t, "library", "pin", "--project", p.dir, "--config", p.config, "parts"); code != ExitDone {
 		t.Fatalf("pin: exit %d:\n%s%s", code, out, errOut)
