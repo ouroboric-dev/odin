@@ -61,14 +61,15 @@ func TestLoadNamesEveryProblemOfTheFolder(t *testing.T) {
 func TestLoadRefusesTheManifestItself(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ yaml, want string }{
-		"missing":  {"", "resources: resources.yaml is missing"},
-		"bad yaml": {"files: [", "resources: resources.yaml is not valid YAML: "},
-		"key":      {"files: [{path: a, about: b}]\nx: 1\n", "resources: resources.yaml has the key x; it has only files"},
-		"empty":    {"files: []\n", "resources: resources.yaml lists no files"},
-		"self":     {"files: [{path: resources.yaml, about: b}]\n", "resources: resources.yaml cannot list itself"},
-		"twice":    {"files: [{path: a, about: b}, {path: a, about: c}]\n", "resources: a is listed twice"},
-		"no path":  {"files: [{about: b}]\n", "resources: entry 1 has no path"},
-		"line":     {"files: [{path: a, about: \"b\\nc\"}]\n", "resources: a: about is one line"},
+		"missing":   {"", "resources: resources.yaml is missing"},
+		"bad yaml":  {"files: [", "resources: resources.yaml is not valid YAML: "},
+		"key":       {"files: [{path: a, about: b}]\nx: 1\n", "resources: resources.yaml has the key x; it has only files"},
+		"empty":     {"files: []\n", "resources: resources.yaml lists no files"},
+		"self":      {"files: [{path: resources.yaml, about: b}]\n", "resources: resources.yaml cannot list itself"},
+		"twice":     {"files: [{path: a, about: b}, {path: a, about: c}]\n", "resources: a is listed twice"},
+		"no path":   {"files: [{about: b}]\n", "resources: entry 1 has no path"},
+		"backslash": {"files: [{path: 'a\\b.md', about: b}]\n", "resources: a\\b.md is not a path inside the folder"},
+		"line":      {"files: [{path: a, about: \"b\\nc\"}]\n", "resources: a: about is one line"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

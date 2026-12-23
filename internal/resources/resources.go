@@ -207,7 +207,7 @@ func parse(raw []byte) ([]Entry, []string) {
 		case p == manifestName:
 			add("resources.yaml cannot list itself")
 			continue
-		case !fs.ValidPath(p) || path.Clean(p) != p || p == ".":
+		case !fs.ValidPath(p) || path.Clean(p) != p || p == "." || strings.ContainsRune(p, '\\'):
 			add("%s is not a path inside the folder", p)
 			continue
 		case seen[p]:
