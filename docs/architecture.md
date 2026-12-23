@@ -976,6 +976,16 @@ run it names into the `Board` of Gungnir's `Tracker` interface. A task that is d
 works, verifying once the checks and reviewers judge it or its loop has passed, and in needs you when the run stopped at
 one of its gates, is paused, failed, or ended with the task still doing. The operator's list of projects for `ygg view board --all` is local configuration (`projects.yaml` in the config folder), never part of a tree.
 
+`ygg backlog` (package `internal/backlog`, commands in `internal/cli/backlog.go`) works on the items of the project's own
+tracker with five commands: `ygg backlog list`, `ygg backlog get`, `ygg backlog add`, `ygg backlog update` and
+`ygg backlog delete`. The tracker config comes from two places: the `tracker` block of the project's umbrella.yaml (type,
+stage map, `moves`), and the operator's entry in the `trackers` list of factory.yaml, matched by the project's `origin`
+remote or, with no origin, by its absolute folder path, which gives `command`, `scope`, `url` and `token_env`. `ygg` runs
+the adapter program once for each request, without a shell, in the project folder, with a fixed 60-second limit. Its
+environment holds only `PATH`, `HOME`, `TMPDIR`, the locale variables and `YGG_TRACKER_TOKEN`, which is set to the
+variable that `token_env` names. It refuses a factory.yaml inside the project, since a run could change it. `ygg backlog`
+is not `ygg view board`, which shows a run's own tasks. Exit codes: 0 done, 1 the adapter failed, 2 refused.
+
 `ygg view status --watch` is the live view of spec §10.3: it prints the status block again until the run stops running, with the
 node that runs now (`metrics.Current`, the end of the ledger, read while another process writes it).
 

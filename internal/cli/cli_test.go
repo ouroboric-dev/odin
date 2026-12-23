@@ -536,7 +536,7 @@ func TestANoteIsOneDecision(t *testing.T) {
 	}
 }
 
-// A warning carries its own next step: a record.json that could not be written names ygg record, not ygg doctor.
+// A warning carries its own next step: a record.json that could not be written names ygg run record, not ygg doctor.
 func TestAWarningNamesItsOwnNextStep(t *testing.T) {
 	t.Parallel()
 	dir, id, runDir := stoppedToy(t)

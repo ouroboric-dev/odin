@@ -10,7 +10,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tracker"
 )
 
-// board runs ygg board: the project's tasks by column (spec §10.3), read from features.json and the run it
+// board runs ygg view board: the project's tasks by column (spec §10.3), read from features.json and the run it
 // names. With --all it shows the board of every project in the operator's local list, and it shows nothing if
 // any path of the list is not a project. It writes nothing.
 func (c *command) board(args []string) int {

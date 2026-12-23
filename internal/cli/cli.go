@@ -60,6 +60,11 @@ const usage = `usage:
   ygg view       metrics --ledger <file> [--config <factory.yaml>]
   ygg view       metrics --compare <run-id> <run-id> [--json] [--project <dir>]
   ygg view       board   [--project <dir>] | --all [--projects <file>]
+  ygg backlog    list   [--stage <stage>]... [--json] [--project <dir>] [--config <factory.yaml>]
+  ygg backlog    get    <key> [--json] [--project <dir>] [--config <factory.yaml>]
+  ygg backlog    add    --title <title> [--body-file <file>] [--project <dir>] [--config <factory.yaml>]
+  ygg backlog    update <key> [--title <title>] [--body-file <file>] [--state <state> | --stage <stage>] [--comment <text>] [--project <dir>] [--config <factory.yaml>]
+  ygg backlog    delete <key> [--yes] [--project <dir>] [--config <factory.yaml>]
   ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
   ygg dashboard  serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
   ygg dashboard  workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
@@ -85,7 +90,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
 		"run": c.runGroup, "graph": c.graph,
-		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "runs": c.runs, "init": c.init, "project": c.project,
+		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "backlog": c.backlogGroup, "runs": c.runs, "init": c.init, "project": c.project,
 	}
 	switch args[0] {
 	case "--help", "-h", "help":
@@ -104,7 +109,8 @@ type command struct {
 	ctx      context.Context
 	in       io.Reader
 	out, err io.Writer
-	host     hostPaths // the host files ygg doctor --host reads; the zero value is the real ones
+	host     hostPaths       // the host files ygg doctor --host reads; the zero value is the real ones
+	environ  func() []string // the environment the backlog commands give the adapter; nil means os.Environ
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -120,10 +126,13 @@ type flags struct {
 	well, wrong                                                                                     string          // score: --well, --wrong
 	set                                                                                             map[string]bool // the flags given
 
-	sets       []string          // run: every --set given, as written
-	libraries  map[string]string // run: every --library given, by name
-	workspace  string            // run: --workspace, the run dashboard's workspace of the run
-	disposable bool              // run: --disposable-clone, the run's project is a clone made for the run
+	stages                                 []string          // backlog list: every --stage given
+	title, bodyFile, comment, state, stage string            // backlog add and update
+	sets                                   []string          // run: every --set given, as written
+	libraries                              map[string]string // run: every --library given, by name
+	workspace                              string            // run: --workspace, the run dashboard's workspace of the run
+	yes                                    bool              // backlog delete: --yes
+	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -383,7 +392,7 @@ func (c *command) approve(args []string) int { return c.decide("approve", args) 
 func (c *command) reject(args []string) int  { return c.decide("reject", args) }
 
 // retry runs ygg run retry (spec §7.3): it takes up again a task that a run gave up, with the tasks blocked only because
-// of it, and goes on with the run. The task is named by its id, as ygg status prints it. It refuses, and changes
+// of it, and goes on with the run. The task is named by its id, as ygg view status prints it. It refuses, and changes
 // nothing, when the run is running, when the task is not blocked, when it is blocked only because a task it depends
 // on is blocked (the message names the task to take up), and when the run cannot be resumed. The first three are
 // asked of the run's files before the run is opened, since opening a run that failed puts its leaves back.
