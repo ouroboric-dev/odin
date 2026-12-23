@@ -479,7 +479,7 @@ func TestARetrysReasonReachesTheReviewerOfTheTaskAsTheOperatorsRuling(t *testing
 
 // A retry does not pass the override of spec §7.2. A person who retries a task, and now wants to decide at a loop
 // that gave up, writes gates: { escalation: stop } before the retry: the task that gives up again is not given up a
-// second time. The run stops at its loop, with the task in hand, and takes an approval or a rejection there; ygg
+// second time. The run stops at its loop, with the task in hand, and takes an approval or a rejection there; ygg run
 // retry refuses it, since the task is not blocked.
 func TestARetriedTaskThatGivesUpAgainStopsForAPersonWhenTheConfigSaysEscalationStop(t *testing.T) {
 	t.Parallel()

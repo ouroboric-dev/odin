@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
@@ -162,5 +163,41 @@ func TestTheUIDesignIsNeverWrittenThroughALinkInTheLeaf(t *testing.T) {
 	}
 	if after, err := os.ReadDir(outside); err != nil || len(after) != len(before) {
 		t.Errorf("the folder the link pointed at holds %d entries, had %d (%v)", len(after), len(before), err)
+	}
+}
+
+func TestTheUILeafSectionNamesTheFurtherStylesheets(t *testing.T) {
+	t.Parallel()
+	const head = "- The company's design system is the leaf's own copy in design/: design/reference/components.css (the base components, in every variant and state)"
+	const tail = " and design/reference/screenshots/ (how they look, where the design input holds them).\n"
+	const further = " (further base components of the company, which a screen may use beside components.css)"
+	cases := []struct{ name, manifest, want string }{
+		{"none", "", head + tail},
+		{"one", "stylesheets: [reference/extra.css]\n", head + ", design/reference/extra.css" + further + tail},
+		{"two", "stylesheets: [reference/extra.css, reference/more.css]\n",
+			head + ", design/reference/extra.css" + further + ", design/reference/more.css" + further + tail},
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS("../../testdata/design-input")); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{"extra.css", "more.css"} {
+			if err := os.WriteFile(filepath.Join(dir, "reference", f), []byte(".ds-"+f[:4]+" { display: flex; }"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.manifest != "" {
+			if err := os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte(c.manifest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in, err := design.Load(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := leafDesignSystem(in); got != c.want {
+			t.Errorf("%s: leafDesignSystem() =\n%s\nwant\n%s", c.name, got, c.want)
+		}
 	}
 }

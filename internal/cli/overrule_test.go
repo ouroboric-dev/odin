@@ -34,7 +34,7 @@ const heldLoop = `steps:
     - result: { status: ok, report: [] }
 `
 
-// Change review-loop, §4.6: ygg reject --overrule is refused, and changes nothing, without --reason, with a
+// Change review-loop, §4.6: ygg run reject --overrule is refused, and changes nothing, without --reason, with a
 // decisions file, for an id that is not an open finding of the loop and for a finding of a check. The run's state
 // file and its ledger are, byte for byte, what they were. With a reason and a reviewer's open finding it is taken:
 // the loop goes on and passes though the reviewer repeats the finding, and status and the report list it apart.

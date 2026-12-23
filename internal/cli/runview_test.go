@@ -18,7 +18,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runview/runviewtest"
 )
 
-// Spec criterion 6: on the fixture runs, the run view gives the figures ygg status and ygg metrics give. Each fixture
+// Spec criterion 6: on the fixture runs, the run view gives the figures ygg view status and ygg view metrics give. Each fixture
 // is built once, here.
 func TestTheRunViewGivesWhatStatusAndMetricsGive(t *testing.T) {
 	t.Parallel()
@@ -111,7 +111,7 @@ func ledgerLines(t *testing.T, dir string) []gungnir.Event {
 	return events
 }
 
-// sameAsStatus holds the view's state, task counts, usage and loops equal to what ygg status prints. It gives the
+// sameAsStatus holds the view's state, task counts, usage and loops equal to what ygg view status prints. It gives the
 // count of the loops it compared.
 func sameAsStatus(t *testing.T, f runviewtest.Fixture, v *schema.RunView) int {
 	t.Helper()
@@ -176,7 +176,7 @@ func sameAsStatus(t *testing.T, f runviewtest.Fixture, v *schema.RunView) int {
 	return len(want)
 }
 
-// sameAsMetrics holds the view's times and each gate's rejections equal to what ygg metrics --json gives. It gives
+// sameAsMetrics holds the view's times and each gate's rejections equal to what ygg view metrics --json gives. It gives
 // the count of the rejections it compared.
 func sameAsMetrics(t *testing.T, f runviewtest.Fixture, v *schema.RunView) int {
 	t.Helper()

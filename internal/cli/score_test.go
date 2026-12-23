@@ -15,7 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// scored makes a finished run whose plan holds the tasks p-T1 and p-T2, and fixes the clock of ygg score.
+// scored makes a finished run whose plan holds the tasks p-T1 and p-T2, and fixes the clock of ygg run score.
 func scored(t *testing.T) (dir, id, runDir string) {
 	t.Helper()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")

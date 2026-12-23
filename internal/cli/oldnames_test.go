@@ -81,10 +81,16 @@ func TestNoTextNamesAnOldCommand(t *testing.T) {
 			}
 			name := d.Name()
 			switch {
-			case strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go"):
-				f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			case strings.HasSuffix(name, ".go"):
+				f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments)
 				if err != nil {
 					t.Errorf("%s: %v", path, err)
+					return nil
+				}
+				for _, cg := range f.Comments {
+					check(path, cg.Text())
+				}
+				if strings.HasSuffix(name, "_test.go") {
 					return nil
 				}
 				ast.Inspect(f, func(n ast.Node) bool {
