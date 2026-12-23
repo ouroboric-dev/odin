@@ -176,3 +176,16 @@ func TestTheDocsDescribeRunItem(t *testing.T) {
 		}
 	}
 }
+
+func TestTheArchitectureDescribesResourceFiles(t *testing.T) {
+	t.Parallel()
+	arch, err := os.ReadFile(filepath.Join("..", "..", "docs", "architecture.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ygg run --resources DIR", ".factory/resources/"} {
+		if !strings.Contains(string(arch), want) {
+			t.Errorf("docs/architecture.md does not mention %q", want)
+		}
+	}
+}

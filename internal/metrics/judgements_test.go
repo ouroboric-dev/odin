@@ -44,7 +44,7 @@ func TestTheRecordHoldsTheJudgementsInTheFile(t *testing.T) {
 // Every field of the record is in the retrospective's view or out of it on purpose (Objective): a field added to Run
 // later fails here until it is put in one of the two lists.
 func TestEveryFieldOfTheRecordIsInOrOutOfTheRetrosView(t *testing.T) {
-	in := []string{"ID", "Status", "Mode", "Graph", "GraphVersion", "Factory", "ConfigSHA256", "BriefSHA256", "Roles", "Realms", "Time",
+	in := []string{"ID", "Status", "Mode", "Graph", "GraphVersion", "Factory", "ConfigSHA256", "BriefSHA256", "ResourcesSHA256", "Roles", "Realms", "Time",
 		"Usage", "ByRole", "Tasks", "Leaves", "BlockedTasks", "Retries",
 		"Warnings", // without the warning about the judgements
 		"Loops", "Review", "Findings", "Interventions",
