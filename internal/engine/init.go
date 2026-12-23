@@ -138,7 +138,8 @@ func planLeafRealms(r *run.Run, spec *schema.Leaves) (*realm.Set, *realm.Realm, 
 	}
 	var leaves []*realm.Realm
 	for _, p := range spec.Paths() {
-		leaves = append(leaves, set.Realms[spec.Leaves[p].Realm])
+		l := spec.Leaves[p]
+		leaves = append(leaves, set.Realms[l.Realm].ForLeaf(l.Consumes))
 	}
 	return set, runtime, leaves, nil
 }
@@ -368,14 +369,19 @@ func checkStarterRealms(r *run.Run, set *realm.Set, runtime *realm.Realm, spec *
 		return err
 	}
 	u := r.Setup.Project.Umbrella
-	pins := map[string]string{} // leaf path: the realm it pins
+	pins := map[string]string{}       // leaf path: the realm it pins
+	consumes := map[string][]string{} // leaf path: the leaves it consumes
 	for p, c := range u.Children {
 		if c.Kind == schema.ChildLeaf {
 			pins[p] = c.Realm
+			consumes[p] = c.Consumes
 		}
 	}
 	for p, l := range spec.Leaves {
 		pins[p] = l.Realm
+		if _, had := u.Children[p]; !had {
+			consumes[p] = l.Consumes
+		}
 	}
 	var problems []string
 	for _, p := range slices.Sorted(maps.Keys(pins)) {
@@ -384,6 +390,9 @@ func checkStarterRealms(r *run.Run, set *realm.Set, runtime *realm.Realm, spec *
 			continue
 		}
 		rl := set.Realms[pins[p]]
+		if rl != nil {
+			rl = rl.ForLeaf(consumes[p])
+		}
 		if rl == nil || rl.Pack.Leaf == nil {
 			problems = append(problems, fmt.Sprintf("%s: the realm %s offers no leaf recipe; move the leaf to a version of %s that has one", p, pins[p], pins[p]))
 			continue
@@ -572,7 +581,7 @@ func initOrder(spec *schema.Leaves) []string {
 // it created the leaf.
 func initLeaf(ctx context.Context, r *run.Run, n schema.Node, p string, l schema.LeafSpec) (created bool, err error) {
 	s := r.Setup
-	rl := s.Realms.Realms[l.Realm]
+	rl := s.Realms.Realms[l.Realm].ForLeaf(l.Consumes)
 	recipe := rl.Pack.Leaf
 	if _, has := s.Project.Umbrella.Children[p]; !has {
 		r.State.NewLeaves[p] = true
