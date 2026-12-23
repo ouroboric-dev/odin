@@ -12,7 +12,7 @@
 
 {{if .Doc.Tasks}}| Task | Leaf | Size | Depends on |
 | --- | --- | --- | --- |
-{{range .Doc.Tasks}}| {{cell .ID}} | {{cell .Layer}} | {{cell .Size}} | {{cell (deps .DependsOn)}} |
+{{range .Doc.Tasks}}|{{pad (cell .ID)}}|{{pad (cell .Layer)}}|{{pad (cell .Size)}}|{{pad (cell (deps .DependsOn))}}|
 {{end}}{{else}}None.
 {{end}}
 ## Decisions

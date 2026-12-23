@@ -60,4 +60,4 @@ The photos.
 | Part | State | Tokens | Layout |
 | --- | --- | --- | --- |
 | root | base | gap: --space-2 | display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)) |
-| tile | hover | box-shadow: --shadow-card |  |
+| tile | hover | box-shadow: --shadow-card | |

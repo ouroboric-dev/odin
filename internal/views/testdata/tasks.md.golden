@@ -17,10 +17,12 @@ related: ["../../specs/2026-10-24-photo-share.md"]
 
 ### What the plan says
 
+```text
     ---
 title: x
     ---
     ## Brief
+```
 
 The signup route takes an email and a password.
 
@@ -32,7 +34,7 @@ The route makes an account and answers 201. The route makes an account and answe
 
 ### The contract
 
-```
+```text
 openapi: 3.0.3
 info:
   title: Auth
@@ -57,4 +59,4 @@ paths:
 
 ### What the plan says
 
-The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and 
+The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and makes an account. The signup route takes an email and a password and

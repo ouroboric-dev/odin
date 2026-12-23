@@ -761,7 +761,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   HTML block: one that starts with `#`, `---` or `<`, after any blockquote or list markers, or that underlines, is
   indented four spaces,
   and a fence it leaves open (read as CommonMark reads one) is closed. Prompts, views and gate files share this
-  one rule (`internal/mdsafe`).
+  one rule (`internal/mdsafe`). A view then passes one more step, the view layout, in `internal/views` and not in
+  `internal/mdsafe`: it changes only the Markdown layout of the rendered view, so that the view passes the umbrella's
+  markdownlint. Prompts and gate files never pass through the view layout, so their text stays as it is today.
   A declared input with no value fails the node before any session; `decisions`, `rejection`, `refusal`,
   `open_findings` and `check_results` may be empty, and say "None.". An input over 96 KiB goes to a file the
   section names: `inputs/<name>.md` in a scratch workspace, and in a repo `.ygg-inputs/<name>.md`, which the repo's

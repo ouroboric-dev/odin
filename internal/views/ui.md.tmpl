@@ -73,7 +73,7 @@ Sections:
 
 | Part | State | Tokens | Layout |
 | --- | --- | --- | --- |
-{{range .Parts}}| {{cell .Part}} | {{cell .State}} | {{cell (styles .Tokens)}} | {{cell (layout .Layout)}} |
+{{range .Parts}}|{{pad (cell .Part)}}|{{pad (cell .State)}}|{{pad (cell (styles .Tokens))}}|{{pad (cell (layout .Layout))}}|
 {{end}}
 {{else}}None.
 {{end}}
