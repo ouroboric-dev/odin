@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -638,6 +639,93 @@ func TestBacklogUpdate(t *testing.T) {
 					}
 				}
 			}
+		}
+	})
+}
+
+// termReader is standard input that says it is a terminal.
+type termReader struct{ *strings.Reader }
+
+func (termReader) IsTerminal() bool { return true }
+
+func runDelete(t *testing.T, in io.Reader, args ...string) (code int, out, errOut string) {
+	t.Helper()
+	var o, e bytes.Buffer
+	c := &command{ctx: context.Background(), in: in, out: &o, err: &e,
+		environ: func() []string {
+			return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=fake-token-123"}
+		}}
+	code = c.backlogGroup(append([]string{"delete"}, args...))
+	return code, o.String(), e.String()
+}
+
+func deleteAnswers() map[string]string {
+	return map[string]string{"describe": describeCan, "delete": `{"version":1,"op":"delete"}`}
+}
+
+func TestBacklogDelete(t *testing.T) {
+	t.Parallel()
+
+	t.Run("yes asks nothing", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, deleteAnswers())
+		code, out, e := runDelete(t, termReader{strings.NewReader("")}, "K-1", "--yes", "--project", project, "--config", config)
+		reqs := requests(t, adir)
+		if code != 0 || out != "deleted K-1\n" || len(reqs) != 2 || reqs[0].Op != gungnir.TrackerOpDescribe || reqs[1].Op != gungnir.TrackerOpDelete || reqs[1].Key != "K-1" {
+			t.Fatalf("exit %d out %q err %q reqs %+v", code, out, e, reqs)
+		}
+	})
+
+	t.Run("terminal confirms with yes", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, deleteAnswers())
+		code, out, e := runDelete(t, termReader{strings.NewReader("yes\n")}, "K-1", "--project", project, "--config", config)
+		reqs := requests(t, adir)
+		if code != 0 || out != "delete K-1 from the tracker? type yes to confirm: deleted K-1\n" || len(reqs) != 2 || reqs[1].Op != gungnir.TrackerOpDelete {
+			t.Fatalf("exit %d out %q err %q reqs %+v", code, out, e, reqs)
+		}
+	})
+
+	t.Run("terminal without yes deletes nothing", func(t *testing.T) {
+		t.Parallel()
+		for _, in := range []string{"no\n", "", "yes please\n", "YES\n"} {
+			project, config, adir := backlogSetup(t, deleteAnswers())
+			code, out, _ := runDelete(t, termReader{strings.NewReader(in)}, "K-1", "--project", project, "--config", config)
+			if code != 2 || out != "delete K-1 from the tracker? type yes to confirm: not deleted\n" || len(requests(t, adir)) != 0 {
+				t.Errorf("%q: exit %d out %q", in, code, out)
+			}
+		}
+	})
+
+	t.Run("not a terminal", func(t *testing.T) {
+		t.Parallel()
+		project, config, adir := backlogSetup(t, deleteAnswers())
+		code, out, e := runDelete(t, strings.NewReader("yes\n"), "K-1", "--project", project, "--config", config)
+		if code != 2 || out != "" || len(requests(t, adir)) != 0 || !strings.Contains(e, "give --yes") {
+			t.Fatalf("exit %d out %q err %q", code, out, e)
+		}
+	})
+
+	t.Run("can.delete false", func(t *testing.T) {
+		t.Parallel()
+		an := deleteAnswers()
+		an["describe"] = strings.Replace(describeCan, `"delete":true`, `"delete":false`, 1)
+		project, config, adir := backlogSetup(t, an)
+		code, _, e := runDelete(t, strings.NewReader(""), "K-1", "--yes", "--project", project, "--config", config)
+		reqs := requests(t, adir)
+		if code != 2 || len(reqs) != 1 || !strings.Contains(e, "the adapter cannot delete (describe says can.delete is false)") {
+			t.Fatalf("exit %d err %q reqs %+v", code, e, reqs)
+		}
+	})
+
+	t.Run("unsupported answer", func(t *testing.T) {
+		t.Parallel()
+		an := deleteAnswers()
+		an["delete"] = `{"version":1,"op":"delete","error":{"kind":"unsupported","message":"no rights"}}`
+		project, config, adir := backlogSetup(t, an)
+		code, out, e := runDelete(t, strings.NewReader(""), "K-1", "--yes", "--project", project, "--config", config)
+		if code != 1 || out != "" || len(requests(t, adir)) != 2 || !strings.Contains(e, "the tracker answered unsupported: no rights") {
+			t.Fatalf("exit %d out %q err %q", code, out, e)
 		}
 	})
 }

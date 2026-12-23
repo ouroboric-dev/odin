@@ -78,7 +78,7 @@ func (c *command) viewGroup(args []string) int {
 }
 
 func (c *command) backlogGroup(args []string) int {
-	return c.group("backlog", args, map[string]func([]string) int{"list": c.backlogList, "get": c.backlogGet, "add": c.backlogAdd, "update": c.backlogUpdate}, nil)
+	return c.group("backlog", args, map[string]func([]string) int{"list": c.backlogList, "get": c.backlogGet, "add": c.backlogAdd, "update": c.backlogUpdate, "delete": c.backlogDelete}, nil)
 }
 
 func (c *command) libraryGroup(args []string) int {

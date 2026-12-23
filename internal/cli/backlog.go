@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -308,5 +309,45 @@ func (c *command) backlogUpdate(args []string) int {
 		return c.backlogFail(err)
 	}
 	fmt.Fprintf(c.out, "updated %s\n", pos[0])
+	return ExitDone
+}
+
+// backlogDelete runs ygg backlog delete: removes one item, after the person says yes.
+func (c *command) backlogDelete(args []string) int {
+	f, pos, ok := c.parse("backlog delete", args, 1, func(fs *flag.FlagSet, f *flags) {
+		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+		fs.BoolVar(&f.yes, "yes", false, "delete without asking")
+	})
+	if !ok {
+		return ExitRefused
+	}
+	key := pos[0]
+	if !f.yes {
+		if !isTerminal(c.in) {
+			fmt.Fprintf(c.err, "ygg backlog: delete %s: standard input is not a terminal; give --yes to delete without a question\n", key)
+			return ExitRefused
+		}
+		fmt.Fprintf(c.out, "delete %s from the tracker? type yes to confirm: ", key)
+		line, _ := bufio.NewReader(c.in).ReadString('\n')
+		if strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r") != "yes" {
+			fmt.Fprintln(c.out, "not deleted")
+			return ExitRefused
+		}
+	}
+	cfg, code := c.backlogConfig(f)
+	if cfg == nil {
+		return code
+	}
+	desc, err := cfg.Describe(c.ctx)
+	if err != nil {
+		return c.backlogFail(err)
+	}
+	if err := backlog.Require(desc.Can, "delete"); err != nil {
+		return c.backlogFail(err)
+	}
+	if _, err := cfg.Do(c.ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpDelete, Key: key}); err != nil {
+		return c.backlogFail(err)
+	}
+	fmt.Fprintf(c.out, "deleted %s\n", key)
 	return ExitDone
 }

@@ -45,6 +45,7 @@ ygg backlog    list   [--stage <stage>]... [--json] [--project <dir>] [--config 
 ygg backlog    get    <key> [--json] [--project <dir>] [--config <factory.yaml>]
 ygg backlog    add    --title <title> [--body-file <file>] [--project <dir>] [--config <factory.yaml>]
 ygg backlog    update <key> [--title <title>] [--body-file <file>] [--state <state> | --stage <stage>] [--comment <text>] [--project <dir>] [--config <factory.yaml>]
+ygg backlog    delete <key> [--yes] [--project <dir>] [--config <factory.yaml>]
 ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
 ygg dashboard  serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
 ygg dashboard  workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]

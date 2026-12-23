@@ -64,6 +64,7 @@ const usage = `usage:
   ygg backlog    get    <key> [--json] [--project <dir>] [--config <factory.yaml>]
   ygg backlog    add    --title <title> [--body-file <file>] [--project <dir>] [--config <factory.yaml>]
   ygg backlog    update <key> [--title <title>] [--body-file <file>] [--state <state> | --stage <stage>] [--comment <text>] [--project <dir>] [--config <factory.yaml>]
+  ygg backlog    delete <key> [--yes] [--project <dir>] [--config <factory.yaml>]
   ygg graph      [--config <factory.yaml>] [--port <port>] [--project <dir>] [--run <run-id>] [<name|dir>]
   ygg dashboard  serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>]
   ygg dashboard  workspace add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]
@@ -130,6 +131,7 @@ type flags struct {
 	sets                                   []string          // run: every --set given, as written
 	libraries                              map[string]string // run: every --library given, by name
 	workspace                              string            // run: --workspace, the run dashboard's workspace of the run
+	yes                                    bool              // backlog delete: --yes
 	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run
 }
 
