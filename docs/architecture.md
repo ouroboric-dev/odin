@@ -402,8 +402,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   name and version and, in a code block that its text cannot close, the rules file of the realm's template
   (`AGENTS.md` in the folder `leaf.template` names), whole. A session with a spec among its inputs is given the
   realms of that spec's leaves, in the order of the leaves, each once and with its leaves; any other session is given
-  the build realms the run loaded and those of the operator's realms folder, in the order of their names. A runtime
-  realm and a graph pack with no recipe build no leaf and are not listed. A realm that is not loaded yet is loaded as
+  the build realms the run loaded and those of the operator's realms folder, in the order of their names. The runtime
+  realms come after the build realms, each with its heading and a fixed line and no rules file; the sources are the
+  project's runtime pin, else the folder's runtime realms by name; a graph pack is not listed. A realm that is not loaded yet is loaded as
   a run loads one (hashed first), from the folder a resumed run recorded or from the realm store. A template with no
   rules file is named with the words "no rules file". A rules file over 32 KB, one that is not a regular file and a
   realm that can't be loaded fail the node before its session starts: the rules are never cut. The hash of each
