@@ -249,7 +249,10 @@ func itemEdit(t *testing.T, dir string, replace ...string) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for i := 0; i < len(replace); i += 2 {
+	if len(replace)%2 != 0 {
+		t.Fatalf("itemEdit wants pairs, got %d strings", len(replace))
+	}
+	for i := 0; i+1 < len(replace); i += 2 {
 		if !strings.Contains(s, replace[i]) {
 			t.Fatalf("umbrella.yaml lacks %q", replace[i])
 		}
