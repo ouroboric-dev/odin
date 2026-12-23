@@ -160,59 +160,18 @@ func resourcesBody(where string, in *resources.Input) string {
 	return b.String()
 }
 
-// writeResources writes the run's listed resource files under base, at <where>/<path>, and returns where: resources
-// in a scratch workspace, emptied first so that a retry starts clean; <folder>/resources in a leaf, whose folder the
-// leaf's git ignores before the first file and which dropInputs removes. resources.yaml is never written. Each
-// folder on the way is one of the workspace's own, never a link, and each file is new and never written through a link.
+// writeResources writes the run's listed resource files at <where>/<path>, and returns where: resources in a scratch
+// workspace, <folder>/resources in a leaf, whose folder the leaf's git ignores before the first file and which
+// dropInputs removes. The folder is emptied first, so that a retry starts clean. resources.yaml is never written.
 func writeResources(f *inputFolder, scratch bool, in *resources.Input) (string, error) {
-	where := path.Join(f.folder, "resources")
 	if scratch {
-		where = "resources"
-		if err := os.RemoveAll(filepath.Join(f.base, where)); err != nil {
-			return "", err
-		}
-	} else if err := f.prepare(); err != nil {
-		return "", err
+		f = &inputFolder{base: f.base, folder: "."}
 	}
+	var docs []document
 	for _, e := range in.Entries() {
-		rel := path.Join(where, e.Path)
-		if !fs.ValidPath(rel) || !strings.HasPrefix(rel, where+"/") {
-			return "", fmt.Errorf("%q can't name a resource file", e.Path)
-		}
-		if err := mkdirOwn(f.base, path.Dir(rel)); err != nil {
-			return "", err
-		}
-		out, err := os.OpenFile(filepath.Join(f.base, filepath.FromSlash(rel)), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
-		if err != nil {
-			return "", err
-		}
-		_, err = out.Write(in.File(e.Path))
-		if cerr := out.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return "", err
-		}
+		docs = append(docs, document{e.Path, in.File(e.Path)})
 	}
-	return where, nil
-}
-
-// mkdirOwn makes the folder rel, a slash path, under base, one folder at a time, and checks that each is a folder of
-// the workspace's own and no link.
-func mkdirOwn(base, rel string) error {
-	dir := base
-	for _, part := range strings.Split(rel, "/") {
-		dir = filepath.Join(dir, part)
-		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		if st, err := os.Lstat(dir); err != nil {
-			return err
-		} else if !st.IsDir() {
-			return fmt.Errorf("%s is %s, not a folder of the workspace's own", dir, st.Mode().Type())
-		}
-	}
-	return nil
+	return f.writeFolder("resources", docs)
 }
 
 // withTurnBudget is text, a session's whole prompt, with the line that tells it its turn budget at its end, after
