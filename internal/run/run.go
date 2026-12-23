@@ -1218,6 +1218,12 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 			os.RemoveAll(dir)
 			return nil, err
 		}
+		if err := r.scanResources(ctx); err != nil {
+			r.Close()
+			os.RemoveAll(dir)
+			os.RemoveAll(ResourcesDir(project))
+			return nil, err
+		}
 	}
 	if err := r.begin(ctx); err != nil {
 		r.State.Status, r.State.Error = StatusFailed, err.Error()
