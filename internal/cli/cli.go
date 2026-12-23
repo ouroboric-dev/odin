@@ -239,12 +239,13 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(err)
 	}
 	var it *run.Item
+	var tracker *itemTracker
 	if f.set["item"] {
 		if f.item == "" {
 			return c.refuse(errors.New("--item needs a tracker item key"))
 		}
 		var code int
-		if it, code = c.readItem(f); it == nil {
+		if it, tracker, code = c.readItem(f); it == nil {
 			return code
 		}
 	}
@@ -253,6 +254,12 @@ func (c *command) runStart(args []string) int {
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		c.indexFailedStart(ws, f, failed.ID)
+		if tracker != nil {
+			if st, lerr := run.LoadState(run.Dir(f.project, failed.ID)); lerr == nil {
+				tracker.state = st
+				tracker.started(c.ctx, c.err)
+			}
+		}
 		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(failed.ID))
 		return ExitFailed
 	}
@@ -260,6 +267,10 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(err)
 	}
 	defer r.Close()
+	if tracker != nil {
+		tracker.state = r.State
+		tracker.started(c.ctx, c.err)
+	}
 	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves, f.disposable)
 	fmt.Fprintf(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
 	for _, n := range r.Notes {

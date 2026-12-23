@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/backlog"
 )
 
@@ -225,6 +226,255 @@ func TestRunStartItemBrief(t *testing.T) {
 			code, out, errOut := ygg(t, "run", "resume", id, "--project", dir)
 			if strings.Contains(out+errOut, "brief") {
 				t.Errorf("the resume refused the brief (exit %d):\n%s%s", code, out, errOut)
+			}
+		})
+	}
+}
+
+// itemEdit changes umbrella.yaml of an itemProject with replace and commits it.
+func itemEdit(t *testing.T, dir string, replace ...string) {
+	t.Helper()
+	um := filepath.Join(dir, "umbrella.yaml")
+	b, err := os.ReadFile(um)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for i := 0; i < len(replace); i += 2 {
+		if !strings.Contains(s, replace[i]) {
+			t.Fatalf("umbrella.yaml lacks %q", replace[i])
+		}
+		s = strings.Replace(s, replace[i], replace[i+1], 1)
+	}
+	if err := os.WriteFile(um, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "umbrella.yaml"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "edit"}} {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+const (
+	canAll    = `,"can":{"comment":true,"state":true}`
+	updateAns = `{"version":1,"op":"update"}`
+)
+
+func describeWith(extra string) string {
+	return `{"version":1,"op":"describe","tracker":"github","versions":[1]` + extra + `}`
+}
+
+// startItem starts a run of B-7 and returns the project, the adapter's folder, standard error and run.json.
+func startItem(t *testing.T, answers map[string]string, edit ...string) (dir, adir, errOut string, st map[string]any) {
+	t.Helper()
+	// itemProject makes its own adapter folder: find it from the command in the config
+	dir, config := itemProject(t, answers)
+	cf, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(cf), "\n") {
+		if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
+			adir = filepath.Dir(c)
+		}
+	}
+	if len(edit) > 0 {
+		itemEdit(t, dir, edit...)
+	}
+	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	if code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", runID(t, dir), "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	return dir, adir, errOut, st
+}
+
+func updates(t *testing.T, adir string) (ups []gungnir.TrackerRequest, raw []string) {
+	t.Helper()
+	for n, r := range requests(t, adir) {
+		if r.Op == gungnir.TrackerOpUpdate {
+			ups = append(ups, r)
+			b, _ := os.ReadFile(filepath.Join(adir, "req-"+string(rune('0'+n+1))+".json"))
+			raw = append(raw, string(b))
+		}
+	}
+	return ups, raw
+}
+
+func getAns() string {
+	return `{"version":1,"op":"get","item":` + item("B-7", "todo", "Add login") + `}`
+}
+
+func TestRunItemStarted(t *testing.T) {
+	t.Parallel()
+	moves := []string{"tracker:\n", "tracker:\n  moves: true\n"}
+	pub := []string{"visibility: private\n", "visibility: public\n"} // a private project's comment has the first line only
+	t.Run("moves off", func(t *testing.T) {
+		t.Parallel()
+		_, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
+		ups, raw := updates(t, adir)
+		if len(ups) != 1 {
+			t.Fatalf("%d updates", len(ups))
+		}
+		id := st["id"].(string)
+		u := ups[0]
+		if u.Key != "B-7" || u.ID != "ygg-run-"+id || strings.SplitN(u.Comment, "\n", 2)[0] != "ygg run "+id+": started" {
+			t.Errorf("update %+v", u)
+		}
+		if u.Title != "" || u.Body != nil || u.Labels != nil || u.Type != "" || u.Parent != "" || u.DependsOn != nil || u.State != "" || u.Expected != "" {
+			t.Errorf("update %+v has more than a comment", u)
+		}
+		for _, k := range []string{"title", "body", "labels", "type", "parent", "depends_on", "state", "expected"} {
+			if strings.Contains(raw[0], `"`+k+`"`) {
+				t.Errorf("request has %s: %s", k, raw[0])
+			}
+		}
+		if st["item_state"] != "todo" {
+			t.Errorf("item_state = %v", st["item_state"])
+		}
+	})
+	t.Run("moves on", func(t *testing.T) {
+		t.Parallel()
+		_, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}, moves...)
+		ups, _ := updates(t, adir)
+		if len(ups) != 1 || ups[0].State != "doing" || ups[0].Expected != "todo" || !strings.HasPrefix(ups[0].Comment, "ygg run "+st["id"].(string)+": started") {
+			t.Fatalf("updates %+v", ups)
+		}
+		if st["item_state"] != "doing" {
+			t.Errorf("item_state = %v", st["item_state"])
+		}
+	})
+	for _, kind := range []string{"moved", "unknown_state", "transition_refused"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			e := `{"kind":"` + kind + `","message":"no"`
+			if kind == "moved" {
+				e += `,"state":"In Progress"`
+			}
+			e += `}`
+			dir, adir, errOut, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(),
+				"update": `{"version":1,"op":"update","error":` + e + `}`}, append(append([]string(nil), moves...), pub...)...)
+			ups, raw := updates(t, adir)
+			if len(ups) != 2 {
+				t.Fatalf("%d updates", len(ups))
+			}
+			seen := "todo"
+			if kind == "moved" {
+				seen = "In Progress"
+			}
+			line := "move to doing skipped: the item is in " + seen
+			if ups[0].State != "doing" || ups[1].State != "" || ups[1].Expected != "" || strings.Contains(raw[1], `"state"`) || strings.Contains(raw[1], `"expected"`) {
+				t.Errorf("updates %+v", ups)
+			}
+			if !strings.Contains(ups[1].Comment, line) || ups[1].ID != ups[0].ID {
+				t.Errorf("second comment %q lacks %q", ups[1].Comment, line)
+			}
+			if !strings.Contains(errOut, line) {
+				t.Errorf("standard error %q lacks %q", errOut, line)
+			}
+			if st["item_state"] != "todo" {
+				t.Errorf("item_state = %v", st["item_state"])
+			}
+			_ = dir
+		})
+	}
+	t.Run("a failing send only warns", func(t *testing.T) {
+		t.Parallel()
+		_, _, errOut, _ := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(),
+			"update": `{"version":1,"op":"update","error":{"kind":"unreachable","message":"down"}}`})
+		if !strings.Contains(errOut, "ygg: warning: item B-7: ") {
+			t.Errorf("standard error %q", errOut)
+		}
+	})
+}
+
+func TestRunItemCannot(t *testing.T) {
+	t.Parallel()
+	moves := []string{"tracker:\n", "tracker:\n  moves: true\n"}
+	cmt := "tracker cannot comment: the run sends no comment to B-7"
+	st := "tracker cannot change state: the run moves B-7 nowhere"
+	cases := []struct {
+		name    string
+		can     string
+		edit    []string
+		wantErr []string
+		noErr   []string
+		updates int
+		move    bool
+		comment bool
+	}{
+		{"no comment", `,"can":{"comment":false,"state":true}`, nil, []string{cmt}, []string{st}, 0, false, false},
+		{"no comment, moves", `,"can":{"comment":false,"state":true}`, moves, []string{cmt}, []string{st}, 1, true, false},
+		{"no state, moves", `,"can":{"comment":true,"state":false}`, moves, []string{st}, []string{cmt}, 1, false, true},
+		{"neither, moves", `,"can":{"comment":false,"state":false}`, moves, []string{cmt, st}, nil, 0, false, false},
+		{"no can at all", ``, moves, []string{cmt, st}, nil, 0, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, adir, errOut, run := startItem(t, map[string]string{"describe": describeWith(tc.can), "get": getAns(), "update": updateAns}, tc.edit...)
+			for _, w := range tc.wantErr {
+				if !strings.Contains(errOut, w) {
+					t.Errorf("standard error %q lacks %q", errOut, w)
+				}
+			}
+			for _, w := range tc.noErr {
+				if strings.Contains(errOut, w) {
+					t.Errorf("standard error %q has %q", errOut, w)
+				}
+			}
+			ups, _ := updates(t, adir)
+			if len(ups) != tc.updates {
+				t.Fatalf("%d updates, want %d", len(ups), tc.updates)
+			}
+			if len(ups) == 1 && ((ups[0].State != "") != tc.move || (ups[0].Comment != "") != tc.comment) {
+				t.Errorf("update %+v", ups[0])
+			}
+			if !tc.move && run["item_state"] != "todo" {
+				t.Errorf("item_state = %v", run["item_state"])
+			}
+		})
+	}
+}
+
+func TestRunItemPrivate(t *testing.T) {
+	t.Parallel()
+	pub := []string{"visibility: private\n", "visibility: public\n"}
+	child := []string{"visibility: private\n", "visibility: public\nchildren:\n  repos/other:\n    kind: leaf\n    owner: acme\n    visibility: private\n"}
+	for _, tc := range []struct {
+		name, public string
+		edit         []string
+		private      bool
+	}{
+		{"umbrella, yes", `,"public":"yes"`, nil, true},
+		{"umbrella, unknown", `,"public":"unknown"`, nil, true},
+		{"umbrella, missing", ``, nil, true},
+		{"child, yes", `,"public":"yes"`, child, true},
+		{"umbrella, no", `,"public":"no"`, nil, false},
+		{"public project, yes", `,"public":"yes"`, pub, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll + tc.public), "get": getAns(), "update": updateAns}, tc.edit...)
+			ups, _ := updates(t, adir)
+			if len(ups) != 1 {
+				t.Fatalf("%d updates", len(ups))
+			}
+			first := "ygg run " + st["id"].(string) + ": started"
+			if tc.private && ups[0].Comment != first {
+				t.Errorf("comment %q, want %q", ups[0].Comment, first)
+			}
+			if !tc.private && !strings.HasPrefix(ups[0].Comment, first+"\n") {
+				t.Errorf("comment %q has no further line", ups[0].Comment)
 			}
 		})
 	}
