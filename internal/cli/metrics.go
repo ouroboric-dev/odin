@@ -78,7 +78,7 @@ func (c *command) metrics(args []string) int {
 	single := !strings.Contains(pos[0], "..")
 	switch {
 	case f.json && single:
-		// The experiment record: the same document ygg record writes.
+		// The experiment record: the same document ygg run record writes.
 		b, err := metrics.Encode(runs[0])
 		if err != nil {
 			return c.refuse(err)

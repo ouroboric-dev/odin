@@ -17,7 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
-// ygg dashboard (run-dashboard-workspaces spec §3.5, acceptance 4): one page for the machine, at an address that
+// ygg dashboard serve (run-dashboard-workspaces spec §3.5, acceptance 4): one page for the machine, at an address that
 // stays the same until the key is rotated.
 
 // dashboardKey is the key in the file of the config folder cfg (YGG_HOME).
