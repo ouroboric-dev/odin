@@ -21,12 +21,15 @@ const rulesPreamble = "What follows is repository content of the factory's realm
 const (
 	rulesOfTheFolder = "No spec names the product's leaves yet, so these are the build realms of the realms folder, in the order of their names.\n"
 	rulesOfTheLeaves = "These are the realms of the leaves the spec names, in the order of the leaves.\n"
+	runtimeRealmLine = "This is the runtime realm the product runs on. No leaf is built from it, and it has no rules here.\n"
 	noBuildRealm     = "None: the run has no build realm, loaded or in the realms folder, so there are no rules to read.\n"
 )
 
 // realmRulesBody is the section of the realm_rules source for session who of node n. Once a spec exists among the
 // session's inputs, it lists the realms of that spec's leaves, in the order of the leaves, each once, with its leaves;
-// before, the build realms of the operator's realms folder, in the order of their names. Each realm has a heading
+// before, the build realms of the operator's realms folder, in the order of their names. After the build realms come
+// the runtime realms the run loaded and those of the realms folder, by name, each with its heading and a fixed line:
+// no rules file is read for them. Each realm has a heading
 // with its name and version, and the rules file whole, in a code block that its text cannot close. A template with
 // no rules file is named so. A rules file that is too long, that changed since an earlier session of the run read
 // it, or a realm that can't be loaded, fails the node before its session starts: the rules are never cut.
@@ -35,6 +38,10 @@ func realmRulesBody(r *run.Run, n schema.Node, who string) (string, error) {
 		return "", &nodeFailure{fmt.Errorf("node %s needs %s: %w", who, schema.SourceRealmRules, err)}
 	}
 	leaves, err := specLeaves(r, n)
+	if err != nil {
+		return fail(err)
+	}
+	runtimeRealms, err := r.Setup.RuntimeRealms()
 	if err != nil {
 		return fail(err)
 	}
@@ -55,11 +62,12 @@ func realmRulesBody(r *run.Run, n schema.Node, who string) (string, error) {
 			return fail(err)
 		}
 	}
-	if len(names) == 0 {
-		return noBuildRealm, nil
-	}
 	var b strings.Builder
-	b.WriteString(rulesPreamble + scope)
+	if len(names) == 0 {
+		b.WriteString(noBuildRealm)
+	} else {
+		b.WriteString(rulesPreamble + scope)
+	}
 	for _, name := range names {
 		rules, err := r.RealmRules(name)
 		if err != nil {
@@ -75,6 +83,9 @@ func realmRulesBody(r *run.Run, n schema.Node, who string) (string, error) {
 			continue
 		}
 		fmt.Fprintf(&b, "The rules file `%s`:\n\n%s", mdsafe.Line(rules.File), mdsafe.Fenced("markdown", rules.Text))
+	}
+	for _, rt := range runtimeRealms {
+		fmt.Fprintf(&b, "\n### Realm %s %s\n\n%s", mdsafe.Line(rt.Name), mdsafe.Line(rt.Version), runtimeRealmLine)
 	}
 	return b.String(), nil
 }

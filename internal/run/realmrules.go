@@ -45,12 +45,36 @@ func (s *Setup) BuildRealms() ([]string, error) {
 	return slices.Sorted(maps.Keys(packs)), nil
 }
 
+// RuntimeRealm is a runtime realm a run names: one whose pack has no leaf recipe and has provides or a product.
+type RuntimeRealm struct{ Name, Version string }
+
+// RuntimeRealms returns the runtime realms the run loaded and those of the operator's realms folder, sorted by name,
+// each once. No rules file is read for them and no hash is kept.
+func (s *Setup) RuntimeRealms() ([]RuntimeRealm, error) {
+	packs, err := s.packsWhere(func(p *schema.Pack) bool {
+		return p.Leaf == nil && (len(p.Provides) > 0 || p.Product != nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []RuntimeRealm
+	for _, name := range slices.Sorted(maps.Keys(packs)) {
+		out = append(out, RuntimeRealm{Name: name, Version: packs[name].Version})
+	}
+	return out, nil
+}
+
 // buildPacks are the packs of the build realms BuildRealms names, by name: a loaded realm's own, else the store's.
 func (s *Setup) buildPacks() (map[string]*schema.Pack, error) {
+	return s.packsWhere(func(p *schema.Pack) bool { return p.Leaf != nil })
+}
+
+// packsWhere are the packs that keep accepts, by realm name: a loaded realm's own, else the store's.
+func (s *Setup) packsWhere(keep func(*schema.Pack) bool) (map[string]*schema.Pack, error) {
 	packs := map[string]*schema.Pack{}
 	if s.Realms != nil {
 		for name, rl := range s.Realms.Realms {
-			if rl.Pack.Leaf != nil {
+			if keep(rl.Pack) {
 				packs[name] = rl.Pack
 			}
 		}
@@ -71,7 +95,7 @@ func (s *Setup) buildPacks() (map[string]*schema.Pack, error) {
 			case err != nil:
 				return nil, err
 			}
-			if p.Name == e.Name() && p.Leaf != nil {
+			if p.Name == e.Name() && keep(p) {
 				packs[e.Name()] = p
 			}
 		}
