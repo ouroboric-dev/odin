@@ -69,24 +69,25 @@ type Setting struct {
 
 // Run is everything ygg view metrics says about one run.
 type Run struct {
-	ID           string             `json:"run"`
-	Status       string             `json:"status"`
-	Mode         string             `json:"mode"`
-	Graph        string             `json:"graph"`
-	GraphVersion string             `json:"graph_version"`
-	Factory      []string           `json:"factory"` // the builds of ygg that wrote lines of the ledger, in the order they first did
-	ConfigSHA256 string             `json:"config_sha256"`
-	BriefSHA256  string             `json:"brief_sha256,omitempty"`
-	Roles        map[string]Setting `json:"roles"`
-	Realms       map[string]string  `json:"realms"` // realm name: version
-	Time         Time               `json:"time"`
-	Usage        Usage              `json:"usage"`
-	ByRole       map[string]Usage   `json:"by_role"` // "role adapter model": what its sessions used
-	Tasks        []Task             `json:"tasks"`
-	Leaves       map[string]Group   `json:"leaves"`
-	BlockedTasks []BlockedTask      `json:"blocked_tasks"`
-	Retries      int                `json:"retries"`
-	Warnings     []string           `json:"warnings"` // things that do not add up, such as a ledger and run.json that disagree
+	ID              string             `json:"run"`
+	Status          string             `json:"status"`
+	Mode            string             `json:"mode"`
+	Graph           string             `json:"graph"`
+	GraphVersion    string             `json:"graph_version"`
+	Factory         []string           `json:"factory"` // the builds of ygg that wrote lines of the ledger, in the order they first did
+	ConfigSHA256    string             `json:"config_sha256"`
+	BriefSHA256     string             `json:"brief_sha256,omitempty"`
+	ResourcesSHA256 string             `json:"resources_sha256,omitempty"`
+	Roles           map[string]Setting `json:"roles"`
+	Realms          map[string]string  `json:"realms"` // realm name: version
+	Time            Time               `json:"time"`
+	Usage           Usage              `json:"usage"`
+	ByRole          map[string]Usage   `json:"by_role"` // "role adapter model": what its sessions used
+	Tasks           []Task             `json:"tasks"`
+	Leaves          map[string]Group   `json:"leaves"`
+	BlockedTasks    []BlockedTask      `json:"blocked_tasks"`
+	Retries         int                `json:"retries"`
+	Warnings        []string           `json:"warnings"` // things that do not add up, such as a ledger and run.json that disagree
 
 	RepairPath RepairVerdict `json:"-"` // printed with --repair-path, in no record
 

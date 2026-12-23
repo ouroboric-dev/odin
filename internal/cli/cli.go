@@ -42,7 +42,7 @@ const usage = `usage:
   ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg project    guardrails [--project <dir>]
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
-  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--mode <mode>]
   ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
   ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
@@ -115,16 +115,16 @@ type command struct {
 
 // flags holds every flag; each command reads the ones it defines.
 type flags struct {
-	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design string
-	overrule                                                                                        string          // reject: --overrule
-	ledger                                                                                          string          // metrics: --ledger
-	realms, rollout                                                                                 []string        // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, gpu, models, json                                                                    bool            // sandbox build: --all; deps bump: --host; metrics: --json
-	repairPath                                                                                      bool            // metrics: --repair-path
-	replace, dryRun                                                                                 bool            // starter: --replace, --dry-run
-	score                                                                                           int             // score: --score
-	well, wrong                                                                                     string          // score: --well, --wrong
-	set                                                                                             map[string]bool // the flags given
+	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
+	overrule                                                                                                   string          // reject: --overrule
+	ledger                                                                                                     string          // metrics: --ledger
+	realms, rollout                                                                                            []string        // sandbox build: every --realm given; deps bump: every --rollout given
+	all, host, gpu, models, json                                                                               bool            // sandbox build: --all; deps bump: --host; metrics: --json
+	repairPath                                                                                                 bool            // metrics: --repair-path
+	replace, dryRun                                                                                            bool            // starter: --replace, --dry-run
+	score                                                                                                      int             // score: --score
+	well, wrong                                                                                                string          // score: --well, --wrong
+	set                                                                                                        map[string]bool // the flags given
 
 	stages                                 []string          // backlog list: every --stage given
 	title, bodyFile, comment, state, stage string            // backlog add and update
@@ -199,6 +199,7 @@ func (c *command) runStart(args []string) int {
 		fs.StringVar(&f.brief, "brief", "", "the brief")
 		fs.StringVar(&f.item, "item", "", "start the run from this ready tracker item: its `key`; the run keeps a copy of the item as item.json")
 		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
+		fs.StringVar(&f.resources, "resources", "", "the operator's resource files: a folder whose resources.yaml lists each file with one line on what it is")
 		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg dashboard workspace list; default the config's workspace:")
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "mark the run's project as a clone made for this run, which the dashboard's delete may remove with the run")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
@@ -249,7 +250,7 @@ func (c *command) runStart(args []string) int {
 			return code
 		}
 	}
-	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Mode: mode,
+	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		Set: f.sets, Libraries: f.libraries, Item: it})
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume

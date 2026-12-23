@@ -15,15 +15,16 @@ import (
 // engine's own State: a comparison reads runs that different builds of ygg wrote, and a build that renamed a
 // field must not make an older run unreadable.
 type record struct {
-	Schema       string `json:"schema"`
-	ID           string `json:"id"`
-	Status       string `json:"status"`
-	Mode         string `json:"mode"`
-	Graph        string `json:"graph"`
-	GraphVersion string `json:"graph_version"`
-	ConfigSHA256 string `json:"config_sha256"`
-	BriefSHA256  string `json:"brief_sha256"`
-	Roles        map[string]struct {
+	Schema          string `json:"schema"`
+	ID              string `json:"id"`
+	Status          string `json:"status"`
+	Mode            string `json:"mode"`
+	Graph           string `json:"graph"`
+	GraphVersion    string `json:"graph_version"`
+	ConfigSHA256    string `json:"config_sha256"`
+	BriefSHA256     string `json:"brief_sha256"`
+	ResourcesSHA256 string `json:"resources_sha256"`
+	Roles           map[string]struct {
 		Agent string `json:"agent"`
 		Model string `json:"model"`
 	} `json:"roles"`

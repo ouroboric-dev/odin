@@ -40,6 +40,12 @@ func startSandboxedWith(t *testing.T, nodes, script string, h run.Hooks) (*run.R
 // startSandboxedPack is startSandboxedWith with a pack.yaml of its own.
 func startSandboxedPack(t *testing.T, pack, nodes, script string, h run.Hooks) (*run.Run, *sandboxfake.Sandbox) {
 	t.Helper()
+	return startSandboxedResources(t, pack, nodes, script, "", h)
+}
+
+// startSandboxedResources is startSandboxedPack with a folder of resource files, as run.Options.Resources.
+func startSandboxedResources(t *testing.T, pack, nodes, script, resources string, h run.Hooks) (*run.Run, *sandboxfake.Sandbox) {
+	t.Helper()
 	realm, cfg := t.TempDir(), t.TempDir()
 	project := treetest.Project(t, "repos/app")
 	tmpl := filepath.Join(realm, "t")
@@ -61,7 +67,7 @@ func startSandboxedPack(t *testing.T, pack, nodes, script string, h run.Hooks) (
 	}
 	fake := &sandboxfake.Sandbox{}
 	h.NewSandbox = func(*run.SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }
-	r, err := run.Start(context.Background(), run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: realm, Hooks: h})
+	r, err := run.Start(context.Background(), run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: realm, Resources: resources, Hooks: h})
 	if err != nil {
 		t.Fatal(err)
 	}

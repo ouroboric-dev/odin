@@ -34,6 +34,7 @@ type setup struct {
 	journal                          string // the folder of the spend journal; one of the test's own by default
 	hooks                            run.Hooks
 	leafFiles                        map[string]string // files in the commit of every leaf, such as a guardrails.yaml
+	resources                        string            // the folder of the run's resource files (run.Options.Resources)
 }
 
 // startWith makes the realm, the config and a fresh project (see start), and starts a run. It returns
@@ -82,7 +83,7 @@ func startOptions(t *testing.T, o setup) run.Options {
 			t.Fatal(err)
 		}
 	}
-	return run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: realm, Hooks: o.hooks}
+	return run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: realm, Resources: o.resources, Hooks: o.hooks}
 }
 
 func ledgerText(t *testing.T, r *run.Run) string {

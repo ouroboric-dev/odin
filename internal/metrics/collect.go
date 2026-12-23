@@ -38,7 +38,7 @@ func Collect(dir string) (*Run, error) {
 		events = events[:head.Seq]
 	}
 	r := &Run{ID: state.ID, Status: string(state.Status), Mode: string(state.Mode), Graph: state.Graph, GraphVersion: state.GraphVersion,
-		ConfigSHA256: state.ConfigSHA256, BriefSHA256: state.BriefSHA256, Roles: map[string]Setting{}, Realms: map[string]string{},
+		ConfigSHA256: state.ConfigSHA256, BriefSHA256: state.BriefSHA256, ResourcesSHA256: state.ResourcesSHA256, Roles: map[string]Setting{}, Realms: map[string]string{},
 		ByRole: map[string]Usage{}, Leaves: map[string]Group{}, Tasks: []Task{}, BlockedTasks: []BlockedTask{}, Factory: []string{}, Warnings: []string{},
 		Setup: newSetup(), Harness: newHarness(), RepairPath: RepairPath(events)}
 	for name, rr := range state.Roles {

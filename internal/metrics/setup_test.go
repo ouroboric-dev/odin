@@ -166,3 +166,29 @@ func TestAProcessPackThatChangedIsLeftOutWithAWarning(t *testing.T) {
 	f.State.GraphDir = filepath.Join(t.TempDir(), "gone")
 	check("a missing pack")
 }
+
+func TestTheRecordHoldsTheResourcesHashOfRunJSON(t *testing.T) {
+	with := setupFake(t)
+	want := strings.Repeat("5e", 32)
+	with.State.ResourcesSHA256 = want
+	r := mustCollect(t, with.done())
+	if r.ResourcesSHA256 != want {
+		t.Errorf("resources_sha256 = %q, want %q", r.ResourcesSHA256, want)
+	}
+	doc, err := Encode(r) // Encode validates against ygg.run-record/v1
+	if err != nil {
+		t.Fatalf("Encode() = %v", err)
+	}
+	if !strings.Contains(string(doc), `"resources_sha256": "`+want+`"`) {
+		t.Errorf("the record lacks resources_sha256:\n%s", doc)
+	}
+
+	without := setupFake(t)
+	doc, err = Encode(mustCollect(t, without.done()))
+	if err != nil {
+		t.Fatalf("Encode() = %v", err)
+	}
+	if strings.Contains(string(doc), "resources_sha256") {
+		t.Errorf("a run with no resource files has resources_sha256:\n%s", doc)
+	}
+}

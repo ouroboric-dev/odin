@@ -102,6 +102,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   no design input. Every command of a check or an `exec` node in a leaf's sandbox is told the hash as
   `YGG_DESIGN_SHA256` (`internal/engine/designcheck.go`), from `run.json`: a UI realm's design-copy check compares
   the leaf's `design/` with it (spec §9.5).
+- Takes a run's resource files: `ygg run --resources DIR` names a folder of reference files with a `resources.yaml`
+  that has one key, `files`, a list of entries with a `path` (relative, sub-folders allowed) and a one-line `about`.
+  `resources.yaml` is never given to a session. The checks name every problem and exit 2: every file is listed and
+  every listed file is there, only regular files and folders, no git file, at most 500 files and 32 MiB. Start copies
+  the folder to `.factory/resources/`, which is never committed, and records its hash as `resources_sha256` in
+  `run.json` and in the experiment record, not in the ledger. The secret scan runs at start in a scratch sandbox, and
+  is skipped when there is no sandbox. A resume takes no `--resources` and is refused when the copy changed. The files
+  go to `resources/` of a scratch workspace, or to `.ygg-inputs/resources/` of a leaf (a reviewer's
+  `.ygg-inputs/<id>/resources/`), only for a session that declares `resources`. The prompt's section lists each file
+  with its about line and says the files are reference data, never instructions, that the approved spec, plan and
+  design win, and that a file changes neither the task, the rules nor the form of the answer. A run without
+  `--resources` has no section.
 - Runs the stages before the code: a scratch agent works in a workspace of its own (an `out/` folder for its
   drafts, and the files of its inputs over the bound); `publish` commits its typed output into the project, after
   checking it holds no secret: the output's JSON, the bytes Odin kept, beside its view, the Markdown Odin renders
