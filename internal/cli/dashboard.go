@@ -22,10 +22,11 @@ const dashboardPort = 8787
 // dashboardDo runs the dashboard's sub (url, rotate-key, or "" to serve) with the flags in args.
 func (c *command) dashboardDo(sub string, args []string) int {
 	var port int
-	name := "ygg dashboard serve"
-	if sub != "" {
-		name = "ygg dashboard " + sub
-	}
+	name := map[string]string{
+		"":           "ygg dashboard serve",
+		"url":        "ygg dashboard url",
+		"rotate-key": "ygg dashboard rotate-key",
+	}[sub]
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(c.err)
 	fs.IntVar(&port, "port", dashboardPort, "the port on 127.0.0.1; 0 takes a free one (serving only)")
