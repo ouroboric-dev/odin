@@ -280,19 +280,27 @@ func describeWith(extra string) string {
 }
 
 // startItem starts a run of B-7 and returns the project, the adapter's folder, standard error and run.json.
-func startItem(t *testing.T, answers map[string]string, edit ...string) (dir, adir, errOut string, st map[string]any) {
+// adirOf is the adapter folder of the tracker command in a config.
+func adirOf(t *testing.T, config string) string {
 	t.Helper()
-	// itemProject makes its own adapter folder: find it from the command in the config
-	dir, config := itemProject(t, answers)
 	cf, err := os.ReadFile(config)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var adir string
 	for _, l := range strings.Split(string(cf), "\n") {
 		if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
 			adir = filepath.Dir(c)
 		}
 	}
+	return adir
+}
+
+func startItem(t *testing.T, answers map[string]string, edit ...string) (dir, adir, errOut string, st map[string]any) {
+	t.Helper()
+	// itemProject makes its own adapter folder: find it from the command in the config
+	dir, config := itemProject(t, answers)
+	adir = adirOf(t, config)
 	if len(edit) > 0 {
 		itemEdit(t, dir, edit...)
 	}
@@ -437,13 +445,7 @@ func TestRunItemStartedWhenTheStartFails(t *testing.T) {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	id := runID(t, dir)
-	var adir string
-	cf, _ := os.ReadFile(config)
-	for _, l := range strings.Split(string(cf), "\n") {
-		if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
-			adir = filepath.Dir(c)
-		}
-	}
+	adir := adirOf(t, config)
 	ups, _ := startUpdates(t, adir)
 	if len(ups) != 1 || ups[0].Key != "B-7" || ups[0].ID != "ygg-run-"+id || !strings.HasPrefix(ups[0].Comment, "ygg run "+id+": started") {
 		t.Errorf("updates %+v", ups)
@@ -636,13 +638,7 @@ func TestRunItemStops(t *testing.T) {
 func TestRunItemChanged(t *testing.T) {
 	t.Parallel()
 	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
-	cf, _ := os.ReadFile(config)
-	var adir string
-	for _, l := range strings.Split(string(cf), "\n") {
-		if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
-			adir = filepath.Dir(c)
-		}
-	}
+	adir := adirOf(t, config)
 	// the title differs from the first moment on: the stop of the start says so
 	newer := `{"version":1,"op":"get","item":` + item("B-7", "todo", "Add logout") + `}`
 	serve := func(ans string) {
@@ -718,13 +714,7 @@ func TestRunItemGivenUp(t *testing.T) {
 			t.Parallel()
 			dir, cfg, _, _ := givenUpProject(t)
 			itemSetup(t, map[string]string{"describe": describeWith(canAll + `,"public":"yes"`), "get": getAns(), "update": updateAns}, dir, cfg)
-			cf, _ := os.ReadFile(cfg)
-			var adir string
-			for _, l := range strings.Split(string(cf), "\n") {
-				if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
-					adir = filepath.Dir(c)
-				}
-			}
+			adir := adirOf(t, cfg)
 			if !private {
 				itemEdit(t, dir, "visibility: private\n", "visibility: public\n")
 			}
@@ -742,5 +732,21 @@ func TestRunItemGivenUp(t *testing.T) {
 				t.Errorf("comment %q (private %v)", last.Comment, private)
 			}
 		})
+	}
+}
+
+func TestRunItemPaused(t *testing.T) {
+	t.Parallel()
+	_, config := project(t, "script-quota.yaml", "")
+	dir := treetest.Project(t, "repos/app")
+	itemSetup(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}, dir, config)
+	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--item", "B-7")
+	if code != ExitPaused {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	id := runID(t, dir)
+	ups, raw := updates(t, adirOf(t, config))
+	if len(ups) != 2 || momentOf(t, ups[1], id) != "needs you" || ups[1].State != "" || strings.Contains(raw[1], `"state"`) {
+		t.Errorf("a paused run sends started, then needs you: %+v", ups)
 	}
 }
