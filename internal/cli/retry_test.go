@@ -10,7 +10,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
-// ygg retry (spec §7.3, change given-up-tasks): a given-up task of a run that is not running is taken up again.
+// ygg run retry (spec §7.3, change given-up-tasks): a given-up task of a run that is not running is taken up again.
 
 // givenUpGallery runs the toy realms' graph unattended on "Example Studio"'s toy product, from a realm store of the
 // test's own: task 2's implementer builds nothing twice, so its loop gives up, task 4 is blocked with it, and the

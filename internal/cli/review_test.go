@@ -68,7 +68,7 @@ func uiToy(t *testing.T) (dir, id string) {
 	return dir, id
 }
 
-// chooseOnThePage serves the review with ygg review, saves choices on it as the page does, and stops the server.
+// chooseOnThePage serves the review with ygg run review, saves choices on it as the page does, and stops the server.
 func chooseOnThePage(t *testing.T, dir, id, choices string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -146,7 +146,7 @@ const (
 	screenToChange  = `{"verdict": "change", "screens": [{"id": "home", "verdict": "change", "reason": "Too dense."}, {"id": "gallery", "verdict": "approve"}]}`
 )
 
-// ygg review saves the owner's choices; ygg approve and ygg reject read them, and each refuses the file of the other.
+// ygg run review saves the owner's choices; ygg run approve and ygg run reject read them, and each refuses the file of the other.
 func TestApproveAndRejectReadTheChoicesSavedOnTheReviewPage(t *testing.T) {
 	t.Parallel()
 	dir, id := uiToy(t)

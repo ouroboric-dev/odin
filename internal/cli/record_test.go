@@ -49,7 +49,7 @@ func TestRecordJSONValidates(t *testing.T) {
 		got.Setup.Roles["planner"] == nil || got.Harness == nil {
 		t.Errorf("record.json = %+v, %v:\n%s", got, err, data)
 	}
-	// ygg metrics --json prints the same document.
+	// ygg view metrics --json prints the same document.
 	code, out, _ = ygg(t, "view", "metrics", id, "--project", dir, "--json")
 	if code != ExitDone || out != string(data) {
 		t.Errorf("metrics --json: exit %d, and its document is not record.json:\n%s", code, out)
@@ -152,7 +152,7 @@ func runGraph(t *testing.T, dir, config, graph string) string {
 	return id
 }
 
-// recordOf runs ygg record for id and returns the record's setup.
+// recordOf runs ygg run record for id and returns the record's setup.
 func recordOf(t *testing.T, dir, id string) metrics.Setup {
 	t.Helper()
 	if code, out, errOut := ygg(t, "run", "record", id, "--project", dir); code != ExitDone {

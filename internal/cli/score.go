@@ -17,10 +17,10 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// scoreClock is the clock of ygg score, which a test replaces.
+// scoreClock is the clock of ygg run score, which a test replaces.
 var scoreClock = time.Now
 
-// writeJudgements writes judgements.json for ygg score; a test replaces it with one that fails.
+// writeJudgements writes judgements.json for ygg run score; a test replaces it with one that fails.
 var writeJudgements = metrics.WriteJudgements
 
 // score runs ygg run score: the operator's judgement of a run, or with --task of one of its tasks, as a score from 0 to

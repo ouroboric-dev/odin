@@ -418,7 +418,7 @@ func (c *command) approve(args []string) int { return c.decide("approve", args) 
 func (c *command) reject(args []string) int  { return c.decide("reject", args) }
 
 // retry runs ygg run retry (spec §7.3): it takes up again a task that a run gave up, with the tasks blocked only because
-// of it, and goes on with the run. The task is named by its id, as ygg status prints it. It refuses, and changes
+// of it, and goes on with the run. The task is named by its id, as ygg view status prints it. It refuses, and changes
 // nothing, when the run is running, when the task is not blocked, when it is blocked only because a task it depends
 // on is blocked (the message names the task to take up), and when the run cannot be resumed. The first three are
 // asked of the run's files before the run is opened, since opening a run that failed puts its leaves back.

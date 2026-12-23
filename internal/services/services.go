@@ -1,6 +1,6 @@
 // Package services says which services a leaf's sandbox starts: the runtime realm's provider of each need
 // of the leaf's realm, and the services an older pack still names itself (spec §6.1, §9.4). It reads no
-// run's state, so a run and ygg deps, which has none, give a leaf the same services.
+// run's state, so a run and ygg project deps bump, which has none, give a leaf the same services.
 package services
 
 import (
