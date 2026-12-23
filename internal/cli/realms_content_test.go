@@ -52,7 +52,7 @@ func realRealm(t *testing.T, store, name string) {
 		switch {
 		case kept[strings.TrimSpace(check)]:
 			return line
-		case command == "[/opt/ygg/checks/accept-e2e.sh]":
+		case command == "[/opt/ygg/checks/accept-e2e.sh]", command == "[/opt/ygg/checks/accept-api.sh]":
 			return check + ": [test, -f, umbrella.yaml]"
 		}
 		return check + ": [test, -f, AGENTS.md]"
