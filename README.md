@@ -331,7 +331,6 @@ your user id, and records that in the first line of the bump's ledger. With a sa
 
 ygg project guardrails lists the guarded paths of each repository of the project, the root first and then each checked-out leaf, in the tree `--project` names (default the project the current folder is in), and in nothing outside it.
 
-
 `--project` names a project umbrella. A project is usually its own tree, its `umbrella.yaml` setting
 `root: true`; inside a company umbrella, every umbrella above it lists the one below, up to the one
 that sets `root: true`. A run works on its
