@@ -116,7 +116,7 @@ func TestTheRetroRunsAfterTheGradeAndSeesTotalsOnly(t *testing.T) {
 	if err := metrics.WriteJudgements(g.r.Dir, []schema.Judgement{judged}); err != nil {
 		t.Fatal(err)
 	}
-	// ygg score logs the score as a judged line too (cli/score.go).
+	// ygg run score logs the score as a judged line too (cli/score.go).
 	if err := g.r.Log(gungnir.Event{Name: gungnir.EventJudged, Result: strconv.Itoa(judged.Score), Time: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestTheRetroRunsWhenTheFullRecordCannotBeWritten(t *testing.T) {
 		t.Error("the retro kept no output")
 	}
 	warned := strings.Join(out.Warn, "\n")
-	if !strings.Contains(warned, "record.json could not be written") || !strings.Contains(warned, "ygg record "+g.r.State.ID) {
+	if !strings.Contains(warned, "record.json could not be written") || !strings.Contains(warned, "ygg run record "+g.r.State.ID) {
 		t.Errorf("Warn = %q; want the record's warning with its next step", out.Warn)
 	}
 	// The write before the retro and the one at the end both failed: the operator is told once.
@@ -404,15 +404,15 @@ func TestTheRetroRunsWhenTheFullRecordCannotBeWritten(t *testing.T) {
 // one warning is left when it fails, or when it is not tried because Odin itself failed.
 func TestTheEndOfARunLeavesOneRecordWarningAtMost(t *testing.T) {
 	t.Parallel()
-	early := []string{"a sandbox would not stop", recordWarned + "early; ygg record x writes it", recordWarned + "retry; ygg record x writes it"}
+	early := []string{"a sandbox would not stop", recordWarned + "early; ygg run record x writes it", recordWarned + "retry; ygg run record x writes it"}
 	for name, c := range map[string]struct {
 		tried bool
 		final string
 		want  []string
 	}{
 		"written at the end": {tried: true, want: []string{"a sandbox would not stop"}},
-		"failed at the end":  {tried: true, final: recordWarned + "end; ygg record x writes it", want: []string{"a sandbox would not stop", recordWarned + "end; ygg record x writes it"}},
-		"not tried":          {want: []string{"a sandbox would not stop", recordWarned + "retry; ygg record x writes it"}},
+		"failed at the end":  {tried: true, final: recordWarned + "end; ygg run record x writes it", want: []string{"a sandbox would not stop", recordWarned + "end; ygg run record x writes it"}},
+		"not tried":          {want: []string{"a sandbox would not stop", recordWarned + "retry; ygg run record x writes it"}},
 	} {
 		if got := settleRecordWarnings(slices.Clone(early), c.tried, c.final); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)

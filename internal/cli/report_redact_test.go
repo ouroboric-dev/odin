@@ -34,8 +34,8 @@ func TestReportRedactHidesSecrets(t *testing.T) {
 	os.WriteFile(outFile, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 
 	for _, args := range [][]string{
-		{"report", id, "--redact", "--output", outFile, "--project", dir, "--config", config},
-		{"report", "--redact", "--output", outFile, "--project", dir},
+		{"run", "report", id, "--redact", "--output", outFile, "--project", dir, "--config", config},
+		{"run", "report", "--redact", "--output", outFile, "--project", dir},
 	} {
 		code, out, errOut := ygg(t, args...)
 		if code != ExitDone {
@@ -68,7 +68,7 @@ func TestReportRedactWithoutMatchingLedgerLines(t *testing.T) {
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	os.WriteFile(filepath.Join(run.Dir(dir, id), "ledger.jsonl"), []byte(`{"event":"other"}`+"\n"), 0o644)
-	code, out, _ := ygg(t, "report", id, "--redact", "--project", dir)
+	code, out, _ := ygg(t, "run", "report", id, "--redact", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "(no matching ledger lines)") || strings.Contains(out, "## doctor") || strings.Contains(out, "## run output") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
@@ -83,12 +83,12 @@ func TestReportRedactRefuses(t *testing.T) {
 	os.MkdirAll(run.Dir(noLedger, id), 0o755)
 	os.WriteFile(filepath.Join(run.Dir(noLedger, id), "run.json"), []byte("{}"), 0o644)
 	for name, args := range map[string][]string{
-		"missing project":       {"report", "--redact", "--project", filepath.Join(empty, "nope")},
-		"no run":                {"report", "--redact", "--project", empty},
-		"no ledger":             {"report", id, "--redact", "--project", noLedger},
-		"no ledger newest":      {"report", "--redact", "--project", noLedger},
-		"commit":                {"report", id, "--redact", "--commit", "--project", dir},
-		"output without redact": {"report", id, "--output", "x", "--project", dir},
+		"missing project":       {"run", "report", "--redact", "--project", filepath.Join(empty, "nope")},
+		"no run":                {"run", "report", "--redact", "--project", empty},
+		"no ledger":             {"run", "report", id, "--redact", "--project", noLedger},
+		"no ledger newest":      {"run", "report", "--redact", "--project", noLedger},
+		"commit":                {"run", "report", id, "--redact", "--commit", "--project", dir},
+		"output without redact": {"run", "report", id, "--output", "x", "--project", dir},
 	} {
 		if code, out, _ := ygg(t, args...); code != ExitRefused || out != "" {
 			t.Errorf("%s: exit %d, out %q; want 2 and no output", name, code, out)

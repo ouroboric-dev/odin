@@ -19,11 +19,11 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// A given-up task is taken up again (spec §7.3, change given-up-tasks). ygg retry puts a blocked task, and the tasks
+// A given-up task is taken up again (spec §7.3, change given-up-tasks). ygg run retry puts a blocked task, and the tasks
 // blocked only because of it, back to "to do", and the walk then builds them: nextTodo takes it to the first task
 // that is to do, in the plan's order, and past the tasks that are done.
 
-// Retriable finds the task of s that ygg retry may take up again: the task with the id as ygg status prints it, which
+// Retriable finds the task of s that ygg run retry may take up again: the task with the id as ygg view status prints it, which
 // must be blocked because it was given up itself. It refuses a task the plan lacks, a task that is not blocked, and a
 // task that is blocked only because a task it depends on is blocked; that refusal names the task to take up in its
 // place. It reads s and changes nothing, so a command can ask before it opens the run.
@@ -43,7 +43,7 @@ func Retriable(s *run.State, id string) (int, error) {
 	}
 	f := s.Features[i]
 	if f.Status != schema.TaskBlocked {
-		return 0, fmt.Errorf("task %s is %s, not blocked: ygg retry takes up a task that the run gave up", id, f.Status)
+		return 0, fmt.Errorf("task %s is %s, not blocked: ygg run retry takes up a task that the run gave up", id, f.Status)
 	}
 	if dep := blockedDependency(s, f); dep >= 0 {
 		// The task that was given up itself is at the top of the chain: a task starts only when all it depends on is done.
@@ -51,7 +51,7 @@ func Retriable(s *run.State, id string) (int, error) {
 		for up := blockedDependency(s, s.Features[root]); up >= 0; up = blockedDependency(s, s.Features[root]) {
 			root = up
 		}
-		return 0, fmt.Errorf("task %s is blocked only because it depends on %s, which is blocked. Take up %s, the task that was given up, and %s is to do again with it: ygg retry %s %s",
+		return 0, fmt.Errorf("task %s is blocked only because it depends on %s, which is blocked. Take up %s, the task that was given up, and %s is to do again with it: ygg run retry %s %s",
 			id, s.Features[dep].ID, s.Features[root].ID, id, s.ID, s.Features[root].ID)
 	}
 	return i, nil
@@ -104,7 +104,7 @@ func Retry(ctx context.Context, r *run.Run, id, reason string) (todo []string, k
 	}
 	if s.Pending == "" {
 		// The run goes on with this command, as with a resume: the time since it stopped or ended is not work.
-		note := "ygg retry " + id
+		note := "ygg run retry " + id
 		if len(r.Saved) > 0 {
 			note += "; " + strings.Join(r.Saved, "; ")
 		}

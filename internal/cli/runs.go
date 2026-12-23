@@ -20,7 +20,10 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runview"
 )
 
-const runsUsage = "ygg runs: want rename <run-id> [<name>] [--project <dir>] | rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] " +
+const runsUsage = "ygg runs: want rename <run-id> [<name>] [--project <dir>]"
+
+// runRmUsage is the ygg run rm line of usage.
+const runRmUsage = "ygg run rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] " +
 	"[--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]"
 
 // listStates are the state words of the run list (gungnir's run-list.schema.json, runview's runState): what --state
@@ -33,14 +36,12 @@ var runsNow = time.Now
 // unassigned is the dashboard's name for the runs of no workspace, which --workspace takes for them.
 const unassigned = "unassigned"
 
-// runs runs ygg runs; its verbs are rm and rename.
+// runs runs ygg runs; its one verb is rename.
 func (c *command) runs(args []string) int {
 	if len(args) == 0 {
 		return c.refuse(errors.New(runsUsage))
 	}
 	switch args[0] {
-	case "rm":
-		return c.runsRm(args[1:])
 	case "rename":
 		return c.runsRename(args[1:])
 	}
@@ -119,20 +120,20 @@ func (c *command) runsRename(args []string) int {
 	return ExitDone
 }
 
-// rmOptions are the flags of ygg runs rm.
+// rmOptions are the flags of ygg run rm.
 type rmOptions struct {
-	level, olderThan, state, workspace                             string
-	dryRun, apply, yes, skipRefused, discardUnpushed, noContainers bool
+	level, olderThan, state, workspace                        string
+	dryRun, apply, skipRefused, discardUnpushed, noContainers bool
 }
 
-// runsRm runs ygg runs rm (spec run-cleaning §3.4): it cleans the runs named by id, or selected by --older-than,
+// runsRm runs ygg run rm (spec run-cleaning §3.4): it cleans the runs named by id, or selected by --older-than,
 // --state and --workspace (together, an intersection), at --level (default run). It prints the plan, one line a run,
 // before it does anything; a plan that refuses a run removes nothing unless --skip-refused; --dry-run stops there, and
-// so does a command with no --apply, which exits 3. Only --apply removes; --yes is its alias for one release. No run's path comes from an argument: an id is
+// so does a command with no --apply, which exits 3. Only --apply removes. No run's path comes from an argument: an id is
 // looked up in the index, and --project only picks, of the folders the index holds, the one in that project.
 func (c *command) runsRm(args []string) int {
 	var o rmOptions
-	f, ids, ok := c.parse("runs rm", args, -1, func(fs *flag.FlagSet, f *flags) {
+	f, ids, ok := c.parse("run rm", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&o.level, "level", "run", "how much goes: forget (the run's lines of the index), run (and its folder and containers) or clone (and its disposable clone)")
 		fs.StringVar(&o.olderThan, "older-than", "", "select the runs whose last update is older than this `duration` (such as 36h or 7d)")
 		fs.StringVar(&o.state, "state", "", "select the runs in this `state` of the run list: "+strings.Join(listStates, ", "))
@@ -140,7 +141,6 @@ func (c *command) runsRm(args []string) int {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the runs' containers: the config each run recorded must name the same engine")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "print the plan and change nothing")
 		fs.BoolVar(&o.apply, "apply", false, "clean: without it the command prints the plan and changes nothing")
-		fs.BoolVar(&o.yes, "yes", false, "the old name of --apply; it goes in the next release")
 		fs.BoolVar(&o.skipRefused, "skip-refused", false, "clean the runs that may go when others are refused")
 		fs.BoolVar(&o.discardUnpushed, "discard-unpushed", false, "let a run go whose landed commits no pull request holds")
 		fs.BoolVar(&o.noContainers, "no-containers", false, "remove the run folders with no sandbox config: their containers are left, and no doctor can tie them to a run after")
@@ -149,11 +149,7 @@ func (c *command) runsRm(args []string) int {
 		return ExitRefused
 	}
 	if f.set["mode"] {
-		return c.refuse(errors.New(runsUsage))
-	}
-	if o.yes {
-		o.apply = true
-		fmt.Fprintln(c.err, "ygg: --yes is now --apply; --yes goes in the next release")
+		return c.refuse(errors.New(runRmUsage))
 	}
 	if o.noContainers && f.set["config"] {
 		return c.refuse(errors.New("give --config or --no-containers, not both: --no-containers says no config's engine stops the runs' containers"))
@@ -165,9 +161,9 @@ func (c *command) runsRm(args []string) int {
 	selecting := f.set["older-than"] || f.set["state"] || f.set["workspace"]
 	switch {
 	case len(ids) == 0 && !selecting && !f.set["project"]:
-		return c.refuse(errors.New("ygg runs rm names no run: give run ids, or select runs with --older-than, --state, --workspace or --project"))
+		return c.refuse(errors.New("ygg run rm names no run: give run ids, or select runs with --older-than, --state, --workspace or --project"))
 	case len(ids) > 0 && selecting:
-		return c.refuse(errors.New("ygg runs rm takes run ids or --older-than, --state and --workspace, not both"))
+		return c.refuse(errors.New("ygg run rm takes run ids or --older-than, --state and --workspace, not both"))
 	}
 	var age time.Duration
 	if f.set["older-than"] {
@@ -357,7 +353,7 @@ func runsConfig(path string, given, noContainers bool) (*schema.Factory, string,
 	if noContainers {
 		return nil, "containers: not cleaned: --no-containers says the runs' containers are left as they are", nil
 	}
-	ways := "the runs' containers are found through their folders, so ygg runs rm removes no folder before it can stop them: " +
+	ways := "the runs' containers are found through their folders, so ygg run rm removes no folder before it can stop them: " +
 		"--config <factory.yaml> names a factory config with a sandbox engine, --no-containers removes the folders and leaves the containers, " +
 		"and --level forget removes only the index's lines"
 	f, err := loadFactory(path)

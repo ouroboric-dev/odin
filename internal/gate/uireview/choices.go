@@ -1,7 +1,7 @@
 // Package uireview is the review of the UI gate (spec §7.1): the page on which the product owner looks at the
 // prototypes of a UI design and decides, the server that gives the page to a browser on this machine only, and the
-// decisions file (ygg.decisions/v1) her choices become. Saving a choice approves nothing: a person runs ygg approve
-// or ygg reject.
+// decisions file (ygg.decisions/v1) her choices become. Saving a choice approves nothing: a person runs ygg run approve
+// or ygg run reject.
 //
 // What the page shows was written by an agent, and what it saves is read by later sessions, so neither is trusted:
 // the prototypes are the pages Odin wrote (uipage), each in a frame that may run no script and has no origin, and a
@@ -21,7 +21,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/views"
 )
 
-// MaxFile bounds a decisions file: ygg approve and ygg reject read no larger one.
+// MaxFile bounds a decisions file: ygg run approve and ygg run reject read no larger one.
 const MaxFile = 64 << 10
 
 // Encode writes v as the files of a review are written, and as the script of the exported page writes them.
@@ -167,7 +167,7 @@ func Decisions(u schema.UI, round int, c Choices) (schema.Decisions, error) {
 		return schema.Decisions{}, err
 	}
 	if len(file) > MaxFile {
-		return schema.Decisions{}, refused("the reasons make a decisions file over 64 KiB, which ygg approve does not read: shorten them")
+		return schema.Decisions{}, refused("the reasons make a decisions file over 64 KiB, which ygg run approve does not read: shorten them")
 	}
 	return d, nil
 }

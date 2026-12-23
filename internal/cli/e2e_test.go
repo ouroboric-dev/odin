@@ -60,7 +60,7 @@ func walk(t *testing.T, dir, config string, runArgs ...string) (string, []string
 		if len(stops) > 10 {
 			t.Fatalf("more than 10 stops: %v", stops)
 		}
-		code, out, errOut = ygg(t, "approve", id, s.Pending, "--project", dir)
+		code, out, errOut = ygg(t, "run", "approve", id, s.Pending, "--project", dir)
 	}
 	if code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
@@ -156,8 +156,8 @@ func TestToyGraphEndToEnd(t *testing.T) {
 		dir, config := project(t, "script.yaml", "mode: key-points\ngates: { spec: stop }\n")
 		ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 		id := runID(t, dir)
-		ygg(t, "approve", id, "design-gate", "--project", dir)
-		code, _, errOut := ygg(t, "reject", id, "spec-gate", "--project", dir, "--reason", "Name the users.")
+		ygg(t, "run", "approve", id, "design-gate", "--project", dir)
+		code, _, errOut := ygg(t, "run", "reject", id, "spec-gate", "--project", dir, "--reason", "Name the users.")
 		if code != ExitStopped {
 			t.Fatalf("reject: exit %d, %s; want 3 at spec-gate again", code, errOut)
 		}
@@ -165,7 +165,7 @@ func TestToyGraphEndToEnd(t *testing.T) {
 		if !strings.Contains(string(b), "Name the users.") {
 			t.Errorf("spec's second attempt didn't get the reason:\n%s", b)
 		}
-		if code, _, _ := ygg(t, "approve", id, "spec-gate", "--project", dir); code != ExitDone {
+		if code, _, _ := ygg(t, "run", "approve", id, "spec-gate", "--project", dir); code != ExitDone {
 			t.Errorf("approve: exit %d, want 0", code)
 		}
 		if spec, _ := os.ReadFile(filepath.Join(dir, "repos", "app", "spec.md")); !strings.Contains(string(spec), "photographers") {
@@ -198,7 +198,7 @@ func TestToyGraphEndToEnd(t *testing.T) {
 		}
 		cmd.Process.Kill()
 		cmd.Wait()
-		code, out, _ := ygg(t, "status", id, "--project", dir)
+		code, out, _ := ygg(t, "view", "status", id, "--project", dir)
 		if code != ExitDone || !strings.Contains(out, "interrupted") {
 			t.Errorf("status after the kill: exit %d:\n%s", code, out)
 		}
@@ -206,7 +206,7 @@ func TestToyGraphEndToEnd(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "repos", "app", "fixed.txt"), []byte("a person's fix\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		code, out, errOut := ygg(t, "resume", id, "--project", dir)
+		code, out, errOut := ygg(t, "run", "resume", id, "--project", dir)
 		if code != ExitDone {
 			t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
 		}
@@ -243,7 +243,7 @@ func TestToyGraphEndToEnd(t *testing.T) {
 		id := runID(t, dir)
 		b, _ := os.ReadFile(config)
 		os.WriteFile(config, []byte(strings.Split(string(b), "budget:")[0]), 0o644)
-		for _, args := range [][]string{{"resume", id}, {"approve", id, "design-gate"}} {
+		for _, args := range [][]string{{"run", "resume", id}, {"run", "approve", id, "design-gate"}} {
 			code, _, errOut := ygg(t, append(args, "--project", dir)...)
 			if code != ExitRefused || !strings.Contains(errOut, "budget.per_run") {
 				t.Errorf("%s: exit %d:\n%s", args[0], code, errOut)
@@ -260,25 +260,25 @@ func TestARunThatReachesItsCapStopsAtBudgetCapAndOnlyApproveIsOffered(t *testing
 	if code != ExitStopped {
 		t.Fatalf("run: exit %d, %q", code, out)
 	}
-	code, out, errOut := ygg(t, "approve", id, "design-gate", "--project", dir)
+	code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--project", dir)
 	if code != ExitStopped || !strings.Contains(out, "stopped at the hard approval point budget-cap") ||
-		!strings.Contains(out, "ygg approve "+id+" build") || strings.Contains(out, "ygg reject") || !strings.Contains(out, "no rejection") {
+		!strings.Contains(out, "ygg run approve "+id+" build") || strings.Contains(out, "ygg run reject") || !strings.Contains(out, "no rejection") {
 		t.Fatalf("approve: exit %d:\n%s%s\nwant a stop at budget-cap that offers approve only", code, out, errOut)
 	}
-	if code, _, errOut := ygg(t, "reject", id, "build", "--reason", "no", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "takes approve") {
+	if code, _, errOut := ygg(t, "run", "reject", id, "build", "--reason", "no", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "takes approve") {
 		t.Errorf("reject: exit %d, %q", code, errOut)
 	}
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  build (budget-cap)") || !strings.Contains(out, "usage:    3000 tokens in") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
 	// Raise the cap, approve, and the run goes on to the end (the design gate is behind it).
 	b, _ := os.ReadFile(config)
 	os.WriteFile(config, []byte(strings.Replace(string(b), "tokens: 2500", "tokens: 50000", 1)), 0o644)
-	code, out, errOut = ygg(t, "approve", id, "build", "--project", dir)
+	code, out, errOut = ygg(t, "run", "approve", id, "build", "--project", dir)
 	for code == ExitStopped {
 		s, _ := run.LoadState(run.Dir(dir, id))
-		code, out, errOut = ygg(t, "approve", id, s.Pending, "--project", dir)
+		code, out, errOut = ygg(t, "run", "approve", id, s.Pending, "--project", dir)
 	}
 	if code != ExitDone {
 		t.Errorf("after the cap was raised: exit %d:\n%s%s", code, out, errOut)
@@ -289,22 +289,22 @@ func TestAUsedUpQuotaPausesTheRunWithExitCode4AndResumeGoesOn(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script-quota.yaml", "")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
-	if code != ExitPaused || ExitPaused != 4 || !strings.Contains(errOut, "paused") || !strings.Contains(errOut, "usage limit reached") || !strings.Contains(errOut, "ygg resume") {
+	if code != ExitPaused || ExitPaused != 4 || !strings.Contains(errOut, "paused") || !strings.Contains(errOut, "usage limit reached") || !strings.Contains(errOut, "ygg run resume") {
 		t.Fatalf("run: exit %d:\n%s%s\nwant exit 4 and a message that says why and how to resume", code, out, errOut)
 	}
 	id := runID(t, dir)
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "status:   paused") || !strings.Contains(out, "paused:   at design since") || !strings.Contains(out, "usage limit reached") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
-	if code, _, errOut := ygg(t, "approve", id, "design", "--project", dir); code != ExitRefused {
+	if code, _, errOut := ygg(t, "run", "approve", id, "design", "--project", dir); code != ExitRefused {
 		t.Errorf("approve of a paused run: exit %d, %q; it waits for the provider, not for a decision", code, errOut)
 	}
-	code, out, errOut = ygg(t, "resume", id, "--project", dir)
+	code, out, errOut = ygg(t, "run", "resume", id, "--project", dir)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Errorf("resume: exit %d:\n%s%s; want the run to go on to the design gate", code, out, errOut)
 	}
-	if _, out, _ = ygg(t, "status", id, "--project", dir); strings.Contains(out, "paused:") {
+	if _, out, _ = ygg(t, "view", "status", id, "--project", dir); strings.Contains(out, "paused:") {
 		t.Errorf("status still says paused:\n%s", out)
 	}
 }
@@ -314,13 +314,13 @@ func TestStatusShowsHowMuchOfTheCapsTheRunAndTheDayHaveUsed(t *testing.T) {
 	dir, config := project(t, "script.yaml", "")
 	ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
-	_, out, _ := ygg(t, "status", id, "--project", dir)
+	_, out, _ := ygg(t, "view", "status", id, "--project", dir)
 	if !strings.Contains(out, "caps:     this run 1100 of 100000 tokens, 2 of 100 turns; today 1100 of 200000 tokens, 2 of 200 turns") {
 		t.Errorf("status:\n%s", out)
 	}
 	// A config that can't be read adds nothing to status; the rest still shows.
 	os.WriteFile(config, []byte("not: [valid"), 0o644)
-	if code, out, _ := ygg(t, "status", id, "--project", dir); code != ExitDone || strings.Contains(out, "caps:") || !strings.Contains(out, "usage:") {
+	if code, out, _ := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || strings.Contains(out, "caps:") || !strings.Contains(out, "usage:") {
 		t.Errorf("status with a broken config: exit %d:\n%s", code, out)
 	}
 }

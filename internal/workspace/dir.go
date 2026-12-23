@@ -1,5 +1,5 @@
 // Package workspace holds the operator's list of workspaces of the run dashboard, the dashboard's key file and the
-// example config that `ygg workspace add` writes (spec run-dashboard-workspaces §3.2).
+// example config that `ygg dashboard workspace add` writes (spec run-dashboard-workspaces §3.2).
 package workspace
 
 import (

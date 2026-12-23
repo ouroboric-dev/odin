@@ -102,7 +102,7 @@ func TestAHookInTheLeafsGitDirNeverRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := runID(t, dir)
-	if code, out, errOut := ygg(t, "approve", id, "design-gate", "--project", dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--project", dir); code != ExitDone {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -128,7 +128,7 @@ func TestARewrittenGitFileStopsTheRun(t *testing.T) {
 	}
 	verifies(t, dir, id)
 	// Approving the stop puts the leaf back to its checkpoint and runs the node again (decision 9).
-	if code, out, errOut := ygg(t, "approve", id, "design", "--project", dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "approve", id, "design", "--project", dir); code != ExitDone {
 		t.Fatalf("approve: exit %d, want %d:\n%s%s", code, ExitDone, out, errOut)
 	}
 	if entries, _ := os.ReadDir(evil); len(entries) != 0 {

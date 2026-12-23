@@ -196,7 +196,7 @@ func (c *command) checkProject(f *flags, project string, report func(level, what
 			continue
 		}
 		if s.Status == run.StatusRunning && !run.Locked(dir) {
-			report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; ygg resume "+s.ID)
+			report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; ygg run resume "+s.ID)
 			continue
 		}
 		report("OK", "run "+s.ID, string(s.Status))

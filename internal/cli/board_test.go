@@ -12,7 +12,7 @@ import (
 func TestYggBoardShowsTheProjectsTasksByColumnAndAnEmptyProjectSaysSo(t *testing.T) {
 	t.Parallel()
 	dir, _ := project(t, "script.yaml", "")
-	code, out, errOut := ygg(t, "board", "--project", dir)
+	code, out, errOut := ygg(t, "view", "board", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "no tasks") {
 		t.Fatalf("empty project: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -24,7 +24,7 @@ func TestYggBoardShowsTheProjectsTasksByColumnAndAnEmptyProjectSaysSo(t *testing
 	if err := f.Save(filepath.Join(dir, ".factory", "features.json")); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut = ygg(t, "board", "--project", dir)
+	code, out, errOut = ygg(t, "view", "board", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "Ready (1)") || !strings.Contains(out, "g-T1") {
 		t.Errorf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -38,21 +38,21 @@ func TestYggBoardAllShowsEveryProjectOfTheLocalListAndRefusesAListWithAnImpostor
 	if err := os.WriteFile(list, []byte("projects:\n  - "+a+"\n  - "+b+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "board", "--all", "--projects", list)
+	code, out, errOut := ygg(t, "view", "board", "--all", "--projects", list)
 	if code != ExitDone || !strings.Contains(out, a) || !strings.Contains(out, b) {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	if err := os.WriteFile(list, []byte("projects:\n  - "+a+"\n  - "+t.TempDir()+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := ygg(t, "board", "--all", "--projects", list); code != ExitRefused || out != "" || errOut == "" {
+	if code, out, errOut := ygg(t, "view", "board", "--all", "--projects", list); code != ExitRefused || out != "" || errOut == "" {
 		t.Errorf("a list with a folder that is no project: exit %d, stdout %q, stderr %q; want a refusal and no board", code, out, errOut)
 	}
 	t.Setenv("YGG_HOME", filepath.Join(t.TempDir(), "ygg"))
-	if code, _, errOut := ygg(t, "board", "--all"); code != ExitRefused || !strings.Contains(errOut, "projects.yaml") {
+	if code, _, errOut := ygg(t, "view", "board", "--all"); code != ExitRefused || !strings.Contains(errOut, "projects.yaml") {
 		t.Errorf("no list: exit %d, stderr %q; want a refusal that says where the list goes", code, errOut)
 	}
-	if code, _, _ := ygg(t, "board", "--all", "--project", a); code != ExitRefused {
+	if code, _, _ := ygg(t, "view", "board", "--all", "--project", a); code != ExitRefused {
 		t.Errorf("--all with --project: exit %d, want a refusal", code)
 	}
 }
@@ -72,7 +72,7 @@ func TestYggBoardAllRefusesTheWholeListWhenOneProjectsBoardFails(t *testing.T) {
 	if err := os.WriteFile(list, []byte("projects:\n  - "+a+"\n  - "+b+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "board", "--all", "--projects", list)
+	code, out, errOut := ygg(t, "view", "board", "--all", "--projects", list)
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, b) {
 		t.Errorf("a corrupt features.json in the second project: exit %d, stdout %q, stderr %q; want exit %d, no board, and the stderr to name %s", code, out, errOut, ExitRefused, b)
 	}
@@ -90,7 +90,7 @@ func TestYggBoardAllQuotesAControlCharacterInAPath(t *testing.T) {
 	if err := os.WriteFile(list, []byte("projects:\n  - \""+strings.Replace(bad, "\x1b", `\e`, 1)+"\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "board", "--all", "--projects", list)
+	code, out, errOut := ygg(t, "view", "board", "--all", "--projects", list)
 	if code != ExitRefused || out != "" || strings.ContainsRune(errOut, '\x1b') || !strings.Contains(errOut, `\x1b`) {
 		t.Errorf("exit %d, stdout %q, stderr %q; want a refusal with the path quoted and no raw control character", code, out, errOut)
 	}
@@ -99,7 +99,7 @@ func TestYggBoardAllQuotesAControlCharacterInAPath(t *testing.T) {
 func TestYggBoardRefusesProjectsWithoutAll(t *testing.T) {
 	t.Parallel()
 	dir, _ := project(t, "script.yaml", "")
-	code, out, errOut := ygg(t, "board", "--project", dir, "--projects", filepath.Join(t.TempDir(), "projects.yaml"))
+	code, out, errOut := ygg(t, "view", "board", "--project", dir, "--projects", filepath.Join(t.TempDir(), "projects.yaml"))
 	if code != ExitRefused || !strings.Contains(errOut, "--projects") || !strings.Contains(errOut, "--all") {
 		t.Errorf("exit %d, want %d and a message naming --projects and --all:\n%s%s", code, ExitRefused, out, errOut)
 	}

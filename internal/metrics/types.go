@@ -67,7 +67,7 @@ type Setting struct {
 	Model string `json:"model"`
 }
 
-// Run is everything ygg metrics says about one run.
+// Run is everything ygg view metrics says about one run.
 type Run struct {
 	ID           string             `json:"run"`
 	Status       string             `json:"status"`

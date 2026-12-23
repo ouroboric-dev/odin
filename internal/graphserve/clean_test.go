@@ -20,7 +20,7 @@ import (
 )
 
 // The plan and clean routes of the dashboard (run-cleaning spec §3.5 and §4): GET api/clean-plan asks the engine for
-// the plan of one run and changes nothing; POST api/clean starts ygg runs rm in a process of its own, under the checks
+// the plan of one run and changes nothing; POST api/clean starts ygg run rm in a process of its own, under the checks
 // of the answer routes.
 
 // sandboxFactory is a factory.yaml that loads and has a sandbox section: what the clean's process needs to stop a
@@ -173,14 +173,14 @@ func TestCleanPlan(t *testing.T) {
 		if p.Decision != "refused" || p.Level != level || p.Bytes != 0 {
 			t.Errorf("%s with no factory.yaml: %+v", level, p)
 		}
-		for _, w := range []string{"factory.yaml", "ygg runs rm", "--config", "--level forget"} {
+		for _, w := range []string{"factory.yaml", "ygg run rm", "--config", "--level forget"} {
 			if !strings.Contains(p.Reason, w) {
 				t.Errorf("%s with no factory.yaml: the reason lacks %q: %s", level, w, p.Reason)
 			}
 		}
 	}
 	// The runs of no workspace have no workspace folder, so no config either.
-	if p := getPlan(t, x, "unassigned", x.loose, "run", discard); p.Decision != "refused" || !strings.Contains(p.Reason, "ygg runs rm") {
+	if p := getPlan(t, x, "unassigned", x.loose, "run", discard); p.Decision != "refused" || !strings.Contains(p.Reason, "ygg run rm") {
 		t.Errorf("run level of an unassigned run: %+v", p)
 	}
 	if p := getPlan(t, x, "unassigned", x.loose, "forget"); p.Decision != "ok" {
@@ -188,7 +188,7 @@ func TestCleanPlan(t *testing.T) {
 	}
 	// A running run is refused at every level, with the command that shows it.
 	for _, level := range []string{"forget", "run", "clone"} {
-		if p := getPlan(t, x, "example-studio", x.live, level); p.Decision != "refused" || !strings.Contains(p.Reason, "ygg status") {
+		if p := getPlan(t, x, "example-studio", x.live, level); p.Decision != "refused" || !strings.Contains(p.Reason, "ygg view status") {
 			t.Errorf("a running run at %s: %+v", level, p)
 		}
 	}
@@ -257,8 +257,8 @@ func TestCleanPlanRefusals(t *testing.T) {
 	}
 }
 
-// TestCleanStartsYggRunsRm: a clean starts ygg runs rm of the run, in the run's project from the index, and answers 202.
-func TestCleanStartsYggRunsRm(t *testing.T) {
+// TestCleanStartsYggRunRm: a clean starts ygg run rm of the run, in the run's project from the index, and answers 202.
+func TestCleanStartsYggRunRm(t *testing.T) {
 	x, sinks := cleanDashboard(t)
 	w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil)
 	if w.Code != http.StatusAccepted {
@@ -268,7 +268,7 @@ func TestCleanStartsYggRunsRm(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got["run"] != x.done || got["level"] != "forget" || got["started"] != true {
 		t.Fatalf("answer %s", w.Body)
 	}
-	want := []string{"runs", "rm", x.done, "--level", "forget", "--yes", "--project", x.b}
+	want := []string{"run", "rm", x.done, "--level", "forget", "--apply", "--project", x.b}
 	if g := x.start.started[0].Args; !slices.Equal(g, want) {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -300,7 +300,7 @@ func TestCleanStartsYggRunsRm(t *testing.T) {
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "run", true), nil); w.Code != http.StatusAccepted {
 		t.Fatalf("clean at level run = %d: %s", w.Code, w.Body)
 	}
-	want = []string{"runs", "rm", x.done, "--level", "run", "--yes", "--discard-unpushed", "--project", x.b, "--config", config}
+	want = []string{"run", "rm", x.done, "--level", "run", "--apply", "--discard-unpushed", "--project", x.b, "--config", config}
 	if g := x.start.started[1].Args; !slices.Equal(g, want) {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -418,7 +418,7 @@ func TestCleanTakesNoPathFromTheRequest(t *testing.T) {
 	if w := cleanPost(x, "example-studio", q, cleanBodyOf(x.done, "run", true), nil); w.Code != http.StatusAccepted {
 		t.Fatalf("clean = %d: %s", w.Code, w.Body)
 	}
-	allowed := []string{"runs", "rm", x.done, "--level", "run", "--yes", "--discard-unpushed", "--project", x.b, "--config", config}
+	allowed := []string{"run", "rm", x.done, "--level", "run", "--apply", "--discard-unpushed", "--project", x.b, "--config", config}
 	for _, a := range x.start.started[0].Args {
 		if !slices.Contains(allowed, a) {
 			t.Errorf("the command line holds %q", a)
@@ -483,8 +483,12 @@ func TestCleanOfARunWhoseIDAnotherWorkspaceHolds(t *testing.T) {
 func TestCleanStarterFailureFreesTheRun(t *testing.T) {
 	x, _ := cleanDashboard(t)
 	x.start.err = os.ErrPermission
-	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil); w.Code != http.StatusInternalServerError {
+	w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil)
+	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("= %d, want 500", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "could not start ygg run rm") {
+		t.Errorf("body = %s, want it to say could not start ygg run rm", w.Body.String())
 	}
 	x.start.err = nil
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "forget", false), nil); w.Code != http.StatusAccepted {
@@ -634,7 +638,7 @@ func TestCleanUsesTheConfigTheRunRan(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "with\nnewline", "factory.yaml")
 	recordConfig(t, run.Dir(x.b, x.done), other)
 	p := getPlan(t, x, "example-studio", x.done, "run", discard)
-	if p.Decision != "refused" || !strings.Contains(p.Reason, "ygg runs rm "+x.done+" --level run") ||
+	if p.Decision != "refused" || !strings.Contains(p.Reason, "ygg run rm "+x.done+" --level run") ||
 		!strings.Contains(p.Reason, strconv.Quote(other)) || strings.Contains(p.Reason, "\n") {
 		t.Errorf("another config: %+v", p)
 	}
@@ -705,7 +709,7 @@ func TestCleanOfADisposableClone(t *testing.T) {
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(id, "clone", true), nil); w.Code != http.StatusAccepted {
 		t.Fatalf("clean = %d: %s", w.Code, w.Body)
 	}
-	want := []string{"runs", "rm", id, "--level", "clone", "--yes", "--discard-unpushed", "--project", project, "--config", config}
+	want := []string{"run", "rm", id, "--level", "clone", "--apply", "--discard-unpushed", "--project", project, "--config", config}
 	if g := x.start.started[0].Args; !slices.Equal(g, want) {
 		t.Errorf("args %q, want %q", g, want)
 	}

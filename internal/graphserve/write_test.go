@@ -93,7 +93,7 @@ func TestApproveStartsOneProcess(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("started %d processes, want 1", f.count())
 	}
-	want := []string{"approve", id, "design-gate", "--project", project, "--note", "Looks right."}
+	want := []string{"run", "approve", id, "design-gate", "--project", project, "--note", "Looks right."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -121,7 +121,7 @@ func TestRejectArgs(t *testing.T) {
 	if w := post(s, "reject", id, `{"gate":"design-gate","reason":"Name the users."}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
-	want := []string{"reject", id, "design-gate", "--project", project, "--reason", "Name the users."}
+	want := []string{"run", "reject", id, "design-gate", "--project", project, "--reason", "Name the users."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -177,8 +177,12 @@ func TestWriteRefusedWhileLocked(t *testing.T) {
 func TestStarterFailureFreesTheRun(t *testing.T) {
 	s, f, _, id := writeServer(t)
 	f.err = os.ErrPermission
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusInternalServerError {
+	w := post(s, "approve", id, `{"gate":"design-gate"}`, nil)
+	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("= %d, want 500", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "could not start ygg run approve") {
+		t.Errorf("body = %s, want it to say could not start ygg run approve", w.Body.String())
 	}
 	f.err = nil
 	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {

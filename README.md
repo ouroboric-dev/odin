@@ -278,8 +278,8 @@ is refused until `--project <dir>` names the one. Or they are selected by `--old
 `stopped`, `failed`, `paused` or `done`), `--workspace` (`unassigned` for the runs of none) and `--project`; together
 they select the runs that match each. A run those flags cannot judge, whose `run.json` cannot be read or has no last
 update, is listed as skipped and not selected. The command prints the plan first, one line a run with its decision
-and the bytes that would go, and changes nothing unless `--apply` is given: without it, it exits 3; `--yes` is an alias of `--apply` for one release; `--dry-run` changes
-nothing, with `--apply` too, and exits 0 when the plan can go, 2 when a run is refused.
+and the bytes that would go, and changes nothing unless `--apply` is given: without it, it exits 3; `--dry-run` changes
+nothing, with `--apply` too, and exits 0 when the plan can go, 2 when a run is refused. `--yes` is not a flag of `ygg run rm`: `ygg run rm <run-id> --yes` is refused as an unknown flag, removes nothing and exits 2.
 A run that is running (ygg has no command that stops one: wait for it to end or stop its process), that landed a
 commit no pull request holds (`prs.txt` of a disposable clone's work folder does not name it and it is not on the
 leaf's `origin/main`; levels `run` and `clone`, unless `--discard-unpushed`), a `clone` of a project with no marker or
@@ -330,8 +330,6 @@ section it refuses (exit 2) unless you pass `--host`, which runs the bump on the
 your user id, and records that in the first line of the bump's ledger. With a sandbox section `--host` has no effect.
 
 ygg project guardrails lists the guarded paths of each repository of the project, the root first and then each checked-out leaf, in the tree `--project` names (default the project the current folder is in), and in nothing outside it.
-
-These old names still work for this release. Each prints its new name on standard error, and the old name goes in the next release: `ygg starter` is `ygg project init`; `ygg pin` is `ygg library pin`; `ygg deps bump` is `ygg project deps bump`; `ygg runs rm` is `ygg run rm`; `ygg resume`, `approve`, `reject`, `retry`, `review`, `grade`, `score`, `record` and `report` are `ygg run <same>`; `ygg status`, `metrics` and `board` are `ygg view <same>`; `ygg workspace` is `ygg dashboard workspace`; a bare `ygg dashboard` is `ygg dashboard serve`.
 
 `--project` names a project umbrella. A project is usually its own tree, its `umbrella.yaml` setting
 `root: true`; inside a company umbrella, every umbrella above it lists the one below, up to the one

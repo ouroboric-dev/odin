@@ -15,7 +15,7 @@ func TestARetryCountsAsAnInterventionAsARejectionDoesAndItsItemSaysRetry(t *test
 	f.log(0, gungnir.Event{Name: gungnir.EventRunStarted})
 	f.log(1, gungnir.Event{Name: gungnir.EventGateRejected, Node: "plan-gate", Gate: "plan-gate", Note: "split task 3"})
 	f.log(2, gungnir.Event{Name: gungnir.EventRunFinished, Result: "done, with 2 task(s) blocked: p-T002, p-T004"})
-	f.log(30, gungnir.Event{Name: gungnir.EventRunResumed, Note: "ygg retry p-T002"})
+	f.log(30, gungnir.Event{Name: gungnir.EventRunResumed, Note: "ygg run retry p-T002"})
 	f.log(30, gungnir.Event{Name: gungnir.EventTaskRetried, Task: "p-t002", Note: "The realm's rule wins.", Result: "p-T002 p-T004"})
 	f.log(31, gungnir.Event{Name: gungnir.EventRunFinished, Result: "done"})
 	r := mustCollect(t, f.done())

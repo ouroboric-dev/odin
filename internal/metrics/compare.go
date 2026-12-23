@@ -40,7 +40,7 @@ type Difference struct {
 	B    string `json:"b"`
 }
 
-// Comparison is ygg metrics --compare: what differed, whether the two runs may be compared, and the deltas.
+// Comparison is ygg view metrics --compare: what differed, whether the two runs may be compared, and the deltas.
 type Comparison struct {
 	A           string       `json:"a"`
 	B           string       `json:"b"`

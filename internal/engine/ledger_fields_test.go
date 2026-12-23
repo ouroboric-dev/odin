@@ -9,7 +9,7 @@ import (
 )
 
 // Spec §10.2 counts a reviewer's veto and an ignored dispute. The ledger names which raised a finding, and a
-// dispute that could not be used has an event of its own, so ygg metrics reads fields and parses no text.
+// dispute that could not be used has an event of its own, so ygg view metrics reads fields and parses no text.
 func TestTheLedgerSaysWhetherACheckOrAReviewerRaisedAFinding(t *testing.T) {
 	t.Parallel()
 	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +

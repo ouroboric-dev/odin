@@ -48,7 +48,7 @@ func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T
 		}
 	}()
 	var errOut bytes.Buffer
-	code := Main(context.Background(), []string{"status", id, "--watch", "--interval", "100ms", "--project", dir}, out, &errOut)
+	code := Main(context.Background(), []string{"view", "status", id, "--watch", "--interval", "100ms", "--project", dir}, out, &errOut)
 	close(returned)
 	if err := <-ended; err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestStatusWatchOfARunNoProcessHoldsPrintsOnceAndReturns(t *testing.T) {
 	done := make(chan struct{})
 	var out string
 	go func() {
-		_, out, _ = ygg(t, "status", id, "--watch", "--interval", "50ms", "--project", dir)
+		_, out, _ = ygg(t, "view", "status", id, "--watch", "--interval", "50ms", "--project", dir)
 		close(done)
 	}()
 	select {
@@ -151,9 +151,9 @@ func TestStatusWatchNeedsAPositiveIntervalAndOnlyWithWatch(t *testing.T) {
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	for name, args := range map[string][]string{
-		"a zero interval":      {"status", id, "--watch", "--interval", "0s", "--project", dir},
-		"an interval too long": {"status", id, "--watch", "--interval", "2h", "--project", dir},
-		"an interval alone":    {"status", id, "--interval", "5s", "--project", dir},
+		"a zero interval":      {"view", "status", id, "--watch", "--interval", "0s", "--project", dir},
+		"an interval too long": {"view", "status", id, "--watch", "--interval", "2h", "--project", dir},
+		"an interval alone":    {"view", "status", id, "--interval", "5s", "--project", dir},
 	} {
 		if code, _, errOut := ygg(t, args...); code != ExitRefused || errOut == "" {
 			t.Errorf("%s: exit %d, stderr %q; want a refusal", name, code, errOut)

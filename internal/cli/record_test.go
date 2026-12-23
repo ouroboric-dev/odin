@@ -19,7 +19,7 @@ func TestRecordJSONValidates(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
-	code, out, errOut := ygg(t, "record", id, "--project", dir)
+	code, out, errOut := ygg(t, "run", "record", id, "--project", dir)
 	path := filepath.Join(run.Dir(dir, id), "record.json")
 	if code != ExitDone || out != path+"\n" {
 		t.Fatalf("record: exit %d, %q, %q; want 0 and the path", code, out, errOut)
@@ -50,12 +50,12 @@ func TestRecordJSONValidates(t *testing.T) {
 		t.Errorf("record.json = %+v, %v:\n%s", got, err, data)
 	}
 	// ygg metrics --json prints the same document.
-	code, out, _ = ygg(t, "metrics", id, "--project", dir, "--json")
+	code, out, _ = ygg(t, "view", "metrics", id, "--project", dir, "--json")
 	if code != ExitDone || out != string(data) {
 		t.Errorf("metrics --json: exit %d, and its document is not record.json:\n%s", code, out)
 	}
 	// Rebuilt, it is the same.
-	if code, _, _ := ygg(t, "record", id, "--project", dir); code != ExitDone {
+	if code, _, _ := ygg(t, "run", "record", id, "--project", dir); code != ExitDone {
 		t.Fatalf("record again: exit %d", code)
 	}
 	again, err := os.ReadFile(path)
@@ -92,7 +92,7 @@ func TestTheRecordOfARunInUseIsPrintedNotWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "record", id, "--project", dir)
+	code, out, errOut := ygg(t, "run", "record", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(errOut, "run "+id+" is in use; its record.json is written when it stops") {
 		t.Errorf("exit %d, stderr %q; want 0 and that the run is in use", code, errOut)
 	}
@@ -112,10 +112,10 @@ func TestRecordTakesOneRun(t *testing.T) {
 	t.Parallel()
 	dir, _ := project(t, "script.yaml", "")
 	for name, args := range map[string][]string{
-		"a range":     {"record", "20261015-090000-a1b2c3..20261015-090000-a1b2c4", "--project", dir},
-		"no such run": {"record", "20261015-090000-a1b2c3", "--project", dir},
-		"a path":      {"record", "../..", "--project", dir},
-		"no run":      {"record", "--project", dir},
+		"a range":     {"run", "record", "20261015-090000-a1b2c3..20261015-090000-a1b2c4", "--project", dir},
+		"no such run": {"run", "record", "20261015-090000-a1b2c3", "--project", dir},
+		"a path":      {"run", "record", "../..", "--project", dir},
+		"no run":      {"run", "record", "--project", dir},
 	} {
 		if code, _, _ := ygg(t, args...); code != ExitRefused {
 			t.Errorf("%s: exit %d, want %d", name, code, ExitRefused)
@@ -144,7 +144,7 @@ func runGraph(t *testing.T, dir, config, graph string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		code, out, errOut = ygg(t, "approve", id, s.Pending, "--project", dir)
+		code, out, errOut = ygg(t, "run", "approve", id, s.Pending, "--project", dir)
 	}
 	if code != ExitDone || id == "" {
 		t.Fatalf("exit %d, run %q:\n%s%s", code, id, out, errOut)
@@ -155,7 +155,7 @@ func runGraph(t *testing.T, dir, config, graph string) string {
 // recordOf runs ygg record for id and returns the record's setup.
 func recordOf(t *testing.T, dir, id string) metrics.Setup {
 	t.Helper()
-	if code, out, errOut := ygg(t, "record", id, "--project", dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "record", id, "--project", dir); code != ExitDone {
 		t.Fatalf("record %s: exit %d:\n%s%s", id, code, out, errOut)
 	}
 	data, err := os.ReadFile(filepath.Join(run.Dir(dir, id), "record.json"))

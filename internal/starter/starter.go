@@ -3,7 +3,7 @@
 // container), and each leaf realm's Containerfile and .dockerignore into the leaf. It builds Gungnir's starter.Model
 // from umbrella.yaml, the packs and each leaf's dev container, renders with Gungnir's starter.Render, and writes only
 // a file that is missing unless told to replace; the umbrella's .gitignore is merged by lines instead (MergeLines),
-// never replaced. It stages and commits nothing. `ygg starter` runs it: Load, Plan,
+// never replaced. It stages and commits nothing. `ygg project init` runs it: Load, Plan,
 // Write. init can call the same three, or Plan alone on a Product it fills from the realms it has loaded.
 package starter
 

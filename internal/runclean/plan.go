@@ -58,7 +58,7 @@ type Request struct {
 	Level           Level
 	DiscardUnpushed bool // let a run go whose landed commits no pull request holds
 	SkipRefused     bool // apply the rest when some runs are refused
-	// NoContainers says that no doctor sweeps the runs' containers (ygg runs rm --no-containers): the checks that keep
+	// NoContainers says that no doctor sweeps the runs' containers (ygg run rm --no-containers): the checks that keep
 	// the sweep from reaching another run's containers do not apply. The dashboard never sets it.
 	NoContainers bool
 	// Engine is the sandbox engine of the config whose doctor stops the runs' containers. At levels run and clone,
@@ -221,7 +221,7 @@ func byDir(all []runindex.Ref, dir string) (*runindex.Ref, Decision) {
 }
 
 func unknown(what string) string {
-	return fmt.Sprintf("%s is not in the index: ygg workspace reindex adds the runs of a folder", what)
+	return fmt.Sprintf("%s is not in the index: ygg dashboard workspace reindex adds the runs of a folder", what)
 }
 
 // shaped reports whether ref's folder is <project>/.factory/runs/<its id>, absolute and clean.
@@ -324,7 +324,7 @@ func running(id, dir string, level Level, probe Probe) string {
 		}
 		return ""
 	}
-	status := fmt.Sprintf("ygg status %s --project %s", id, runindex.ProjectOf(dir))
+	status := fmt.Sprintf("ygg view status %s --project %s", id, runindex.ProjectOf(dir))
 	if !known {
 		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s shows it; %s", id, status, stopIt)
 	}
@@ -356,7 +356,7 @@ func twin(project, id string, all []runindex.Ref) string {
 			}
 			// Stopping the other run lifts nothing: its folder still holds the id. Forgetting it does.
 			return fmt.Sprintf("%sanother run folder holds the same run id (an experiment cell?), %s: the container sweep cannot tell them apart; "+
-				"use --no-containers, or forget the other folder first (ygg runs rm %s --project %s --level forget)",
+				"use --no-containers, or forget the other folder first (ygg run rm %s --project %s --level forget)",
 				whose, quote(r.Dir), quote(r.Run), quote(runindex.ProjectOf(r.Dir)))
 		}
 	}
@@ -539,7 +539,7 @@ func cloneHolds(project string, going func(dir string) bool, probe Probe, busy b
 			return fmt.Sprintf("the clone %s holds the run %s, which is not in the request: name it too, or use --level run", project, e.Name())
 		}
 		if on, _ := probe.Running(dir); on {
-			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg status %s --project %s shows it; %s",
+			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg view status %s --project %s shows it; %s",
 				project, e.Name(), e.Name(), project, stopIt)
 		}
 	}

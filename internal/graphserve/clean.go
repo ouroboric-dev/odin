@@ -27,7 +27,7 @@ import (
 
 // The dashboard's plan and clean routes (run-cleaning spec §3.5 and §4, RC-T05). GET api/clean-plan?id=&level= asks
 // the cleaning engine for the plan of one run of the workspace and changes nothing. POST api/clean re-asks it, then
-// starts `ygg runs rm` of the run in a process of its own, as write.go starts an answer, and answers 202: the server
+// starts `ygg run rm` of the run in a process of its own, as write.go starts an answer, and answers 202: the server
 // never removes anything itself.
 //
 // No path of the request reaches the command line. The run is named by an id that run.ValidID accepts, looked up in
@@ -159,7 +159,7 @@ func (d *Dashboard) serveCleanPlan(w http.ResponseWriter, r *http.Request, ws wo
 
 // serveClean answers POST api/clean with a body of exactly {id, level, discard_unpushed}. The order of the refusals is
 // that of serveAnswer: the request's own faults first (403, 400, 422, 404), then what the run and the engine say (409).
-// It starts `ygg runs rm ID --level L --yes [--discard-unpushed] --project P [--config C]` and answers 202. The process
+// It starts `ygg run rm ID --level L --apply [--discard-unpushed] --project P [--config C]` and answers 202. The process
 // prints to the run's clean log (openCleanLog), and when it ends the dashboard adds how it ended; the run has no other
 // process of the dashboard's until then, and no other clean of its id, which shares the log, runs meanwhile.
 func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws workspace.Entry) {
@@ -212,7 +212,7 @@ func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws worksp
 		return
 	}
 	project := runindex.ProjectOf(ref.Dir)
-	args := []string{"runs", "rm", ref.Run, "--level", level.String(), "--yes"}
+	args := []string{"run", "rm", ref.Run, "--level", level.String(), "--apply"}
 	if b.DiscardUnpushed {
 		args = append(args, "--discard-unpushed")
 	}
@@ -232,7 +232,7 @@ func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws worksp
 		fmt.Fprintf(out, "start failed: %s\n", err)
 		_ = out.Close() // the process is not running: nothing else is written
 		free()
-		fail(w, http.StatusInternalServerError, fmt.Errorf("could not start ygg runs rm: %w", err))
+		fail(w, http.StatusInternalServerError, fmt.Errorf("could not start ygg run rm: %w", err))
 		return
 	}
 	go func() { // the process outlives the request; the run is free for another clean or answer when it ends
@@ -295,7 +295,7 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level ru
 	if why != "" {
 		dec.Refused, dec.Bytes = true, 0
 		dec.Reason = fmt.Sprintf("the dashboard removes a run's folder only once the sandbox engine of the config the run ran with "+
-			"has stopped the run's containers, and %s: run ygg runs rm %s --level %s --project %s --config %s in a shell, "+
+			"has stopped the run's containers, and %s: run ygg run rm %s --level %s --project %s --config %s in a shell, "+
 			"or use --level forget, which removes only the run's lines of the index", why, ref.Run, level, quoted(runindex.ProjectOf(ref.Dir)), way)
 	}
 	return dec, config, nil
@@ -337,7 +337,7 @@ func cleanConfig(ws workspace.Entry, dir string) (config, engine, why, way strin
 }
 
 // quoted is s as it is when it holds no control or format character, else quoted with those escaped, so a path with a
-// newline in it cannot forge a line of what the page shows (the rule of ygg runs rm's output).
+// newline in it cannot forge a line of what the page shows (the rule of ygg run rm's output).
 func quoted(s string) string {
 	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
 		return s

@@ -172,8 +172,8 @@ const overruleText = "With --reason, add --overrule <finding id>[,<finding id>] 
 // neither is a check that could not run. esc is the loop's escalation record, which names a blocked reviewer, or the
 // check and its service.
 func decideText(id string, n schema.Node, reason string, esc *run.Escalation) string {
-	reject := fmt.Sprintf("    ygg reject %s %s --reason \"...\" | --decisions <file>\n\n", id, n.ID)
-	approve := fmt.Sprintf("\n    ygg approve %s %s [--note \"...\" | --decisions <file>]\n\n", id, n.ID)
+	reject := fmt.Sprintf("    ygg run reject %s %s --reason \"...\" | --decisions <file>\n\n", id, n.ID)
+	approve := fmt.Sprintf("\n    ygg run approve %s %s [--note \"...\" | --decisions <file>]\n\n", id, n.ID)
 	again := fmt.Sprintf("The reason goes to the implementer's next attempt, as its rejection input, and to each reviewer of the loop, as the operator's ruling. "+
 		"The loop gets %d more attempts, with the findings above.\n", n.Attempts) + overruleText
 	// What an approval's note does (change given-up-tasks, §7.2): it is kept for the loop's sessions, which read it if

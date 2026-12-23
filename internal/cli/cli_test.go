@@ -94,10 +94,10 @@ func TestUsageErrorsRefuseAndCreateNothing(t *testing.T) {
 		"an unknown command":    {"deploy"},
 		"run without --graph":   {"run", "--project", dir, "--config", config},
 		"run with a bad mode":   {"run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "fast"},
-		"approve without gate":  {"approve", "20261015-090000-a1b2c3", "--project", dir},
-		"a path as the run id":  {"approve", "../../../tmp", "design-gate", "--project", dir},
-		"status of a path":      {"status", "../..", "--project", dir},
-		"resume of no such run": {"resume", "20261015-090000-a1b2c3", "--project", dir},
+		"approve without gate":  {"run", "approve", "20261015-090000-a1b2c3", "--project", dir},
+		"a path as the run id":  {"run", "approve", "../../../tmp", "design-gate", "--project", dir},
+		"status of a path":      {"view", "status", "../..", "--project", dir},
+		"resume of no such run": {"run", "resume", "20261015-090000-a1b2c3", "--project", dir},
 	}
 	for name, args := range cases {
 		if code, _, _ := ygg(t, args...); code != ExitRefused {
@@ -117,22 +117,22 @@ func TestRunStopsAndApproveContinues(t *testing.T) {
 		t.Fatalf("run: exit %d, %q; want 3 at design-gate", code, out)
 	}
 	id := runID(t, dir)
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  design-gate (design)") || !strings.Contains(out, "leaf:     repos/app on ygg/"+id+" at ") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
 	// Each decision takes only its own flag.
-	if code, _, _ := ygg(t, "approve", id, "design-gate", "--project", dir, "--reason", "x"); code != ExitRefused {
+	if code, _, _ := ygg(t, "run", "approve", id, "design-gate", "--project", dir, "--reason", "x"); code != ExitRefused {
 		t.Errorf("approve --reason: exit %d, want %d", code, ExitRefused)
 	}
-	if code, _, _ := ygg(t, "reject", id, "design-gate", "--project", dir, "--note", "x"); code != ExitRefused {
+	if code, _, _ := ygg(t, "run", "reject", id, "design-gate", "--project", dir, "--note", "x"); code != ExitRefused {
 		t.Errorf("reject --note: exit %d, want %d", code, ExitRefused)
 	}
 	// Flags may follow the positional arguments.
-	if code, out, errOut := ygg(t, "approve", id, "design-gate", "--project", dir, "--note", "fine"); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--project", dir, "--note", "fine"); code != ExitDone {
 		t.Errorf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
-	if code, _, errOut := ygg(t, "resume", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "is done") {
+	if code, _, errOut := ygg(t, "run", "resume", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "is done") {
 		t.Errorf("resume of a done run: exit %d, %q", code, errOut)
 	}
 }
@@ -156,8 +156,8 @@ func TestARefusedCommandChangesNothing(t *testing.T) {
 	os.WriteFile(config, append(cfg, "privacy: strict\n"...), 0o644)
 	state, ledger := read("run.json"), read("ledger.jsonl")
 	for _, args := range [][]string{
-		{"approve", id, "design-gat", "--mode", "unattended"},
-		{"reject", id, "design-gate", "--reason", " ", "--mode", "unattended"},
+		{"run", "approve", id, "design-gat", "--mode", "unattended"},
+		{"run", "reject", id, "design-gate", "--reason", " ", "--mode", "unattended"},
 	} {
 		if code, _, _ := ygg(t, append(args, "--project", dir)...); code != ExitRefused {
 			t.Errorf("%s: exit %d, want %d", args[0], code, ExitRefused)
@@ -166,15 +166,15 @@ func TestARefusedCommandChangesNothing(t *testing.T) {
 			t.Errorf("a refused %s changed run.json or the ledger", args[0])
 		}
 	}
-	if code, _, _ := ygg(t, "resume", id, "--project", dir, "--mode", "unattended"); code != ExitStopped {
+	if code, _, _ := ygg(t, "run", "resume", id, "--project", dir, "--mode", "unattended"); code != ExitStopped {
 		t.Fatalf("resume of a stopped run: exit %d, want %d", code, ExitStopped)
 	}
 	if l := read("ledger.jsonl"); !strings.Contains(l, `"event":"config_changed"`) || !strings.Contains(l, `"event":"mode_changed"`) {
 		t.Errorf("resume at a pause didn't record the switch:\n%s", l)
 	}
-	ygg(t, "approve", id, "design-gate", "--project", dir)
+	ygg(t, "run", "approve", id, "design-gate", "--project", dir)
 	state, ledger = read("run.json"), read("ledger.jsonl")
-	if code, _, _ := ygg(t, "resume", id, "--project", dir, "--mode", "step-by-step"); code != ExitRefused {
+	if code, _, _ := ygg(t, "run", "resume", id, "--project", dir, "--mode", "step-by-step"); code != ExitRefused {
 		t.Errorf("resume of a done run: exit %d, want %d", code, ExitRefused)
 	}
 	if read("run.json") != state || read("ledger.jsonl") != ledger {
@@ -196,7 +196,7 @@ func TestAFailedStartExitsOne(t *testing.T) {
 	}
 	code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
-	if code != ExitFailed || !strings.Contains(errOut, "ygg resume "+id) || !strings.Contains(errOut, "refs/ygg/"+id+"/discarded/") {
+	if code != ExitFailed || !strings.Contains(errOut, "ygg run resume "+id) || !strings.Contains(errOut, "refs/ygg/"+id+"/discarded/") {
 		t.Errorf("run with a dirty leaf: exit %d, want %d with the resume hint:\n%s", code, ExitFailed, errOut)
 	}
 }
@@ -265,11 +265,11 @@ func TestAResumeOfARunLedByARealmExitsTwoWithTheWayOn(t *testing.T) {
 	if err := os.WriteFile(file, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := ygg(t, "resume", id, "--project", dir)
+	code, _, errOut := ygg(t, "run", "resume", id, "--project", dir)
 	if code != ExitRefused || !strings.Contains(errOut, "can't be resumed") || !strings.Contains(errOut, "start a new run with --graph") {
 		t.Errorf("resume: exit %d, stderr %q", code, errOut)
 	}
-	code, out, errOut := ygg(t, "status", id, "--project", dir)
+	code, out, errOut := ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, "can't be resumed") || !strings.Contains(errOut, "start a new run with --graph") {
 		t.Errorf("status: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -298,13 +298,13 @@ func TestARunFromBeforeTypedBoundariesStaysReadable(t *testing.T) {
 	if !reflect.DeepEqual(s.Decisions, want) || s.Outputs != nil {
 		t.Errorf("LoadState: decisions %+v, outputs %v; want %+v and none", s.Decisions, s.Outputs, want)
 	}
-	if code, out, errOut := ygg(t, "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "run:      "+id) {
+	if code, out, errOut := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "run:      "+id) {
 		t.Errorf("status: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if code, out, errOut := ygg(t, "report", id, "--project", dir); code != ExitDone || !strings.Contains(out, id) {
+	if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone || !strings.Contains(out, id) {
 		t.Errorf("report: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if code, out, errOut := ygg(t, "metrics", id, "--project", dir); code != ExitDone || out == "" {
+	if code, out, errOut := ygg(t, "view", "metrics", id, "--project", dir); code != ExitDone || out == "" {
 		t.Errorf("metrics: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
@@ -312,7 +312,7 @@ func TestARunFromBeforeTypedBoundariesStaysReadable(t *testing.T) {
 		t.Errorf("doctor: exit %d; want %q and no error for the run:\n%s", code, want, out)
 	}
 	before, _ := os.ReadFile(filepath.Join(runDir, "ledger.jsonl"))
-	code, out, errOut := ygg(t, "resume", id, "--project", dir)
+	code, out, errOut := ygg(t, "run", "resume", id, "--project", dir)
 	if code != ExitRefused || !strings.Contains(errOut, "run "+id+" was started before typed boundaries; start a new run") {
 		t.Errorf("resume: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -364,7 +364,7 @@ func TestAScoreKeepsARunFromBeforeTypedBoundariesAsItWas(t *testing.T) {
 	if b, err := os.ReadFile(file); err != nil || json.Unmarshal(b, &before) != nil {
 		t.Fatalf("run.json: %v", err)
 	}
-	if code, _, errOut := ygg(t, "score", id, "--project", dir, "--score", "5", "--well", "a", "--wrong", "b"); code != ExitDone {
+	if code, _, errOut := ygg(t, "run", "score", id, "--project", dir, "--score", "5", "--well", "a", "--wrong", "b"); code != ExitDone {
 		t.Fatalf("score: exit %d, %s", code, errOut)
 	}
 	if n := len(judgedLines(t, runDir)); n != 1 { // the chain verifies against the new anchor
@@ -395,7 +395,7 @@ func TestAScoreKeepsARunFromBeforeTypedBoundariesAsItWas(t *testing.T) {
 	if len(after) != len(before) {
 		t.Errorf("run.json has %d fields after the score, %d before", len(after), len(before))
 	}
-	code, out, errOut := ygg(t, "resume", id, "--project", dir)
+	code, out, errOut := ygg(t, "run", "resume", id, "--project", dir)
 	if code != ExitRefused || !strings.Contains(errOut, "run "+id+" was started before typed boundaries; start a new run") {
 		t.Errorf("resume: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -423,7 +423,7 @@ func stoppedToy(t *testing.T) (dir, id, runDir string) {
 	if code != ExitStopped {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
-	if !strings.Contains(out, `ygg approve `) || !strings.Contains(out, "--decisions <file>") {
+	if !strings.Contains(out, `ygg run approve `) || !strings.Contains(out, "--decisions <file>") {
 		t.Errorf("the stop does not name --decisions:\n%s", out)
 	}
 	id = runID(t, dir)
@@ -455,19 +455,19 @@ func TestApproveTakesADecisionsFile(t *testing.T) {
 		args []string
 		want string
 	}{
-		"a file and a note":           {[]string{"approve", id, "design-gate", "--decisions", good, "--note", "x"}, "not both"},
-		"a file and a reason":         {[]string{"reject", id, "design-gate", "--decisions", good, "--reason", "x"}, "not both"},
-		"a reason in an approval":     {[]string{"approve", id, "design-gate", "--decisions", writeFile(t, "r.json", `{"reason": "x", "decisions": [{"id": "a", "text": "b"}]}`)}, "reason belongs to a rejection"},
-		"a rejection with no reason":  {[]string{"reject", id, "design-gate", "--decisions", good}, "a rejection needs a reason"},
-		"a symbolic link":             {[]string{"approve", id, "design-gate", "--decisions", link}, "symbolic link"},
-		"a folder":                    {[]string{"approve", id, "design-gate", "--decisions", t.TempDir()}, "not a regular file"},
-		"a file over 64 KiB":          {[]string{"approve", id, "design-gate", "--decisions", writeFile(t, "big.json", `{"decisions": [{"id": "a", "text": "`+strings.Repeat("x", 70<<10)+`"}]}`)}, "64 KiB"},
-		"not the contract":            {[]string{"approve", id, "design-gate", "--decisions", writeFile(t, "bad.json", `{"decisions": [{"id": "a", "text": "b", "why": "c"}]}`)}, "ygg.decisions/v1"},
-		"an id used twice":            {[]string{"approve", id, "design-gate", "--decisions", writeFile(t, "twice.json", `{"decisions": [{"id": "a", "text": "b"}, {"id": "a", "text": "c"}]}`)}, "used twice"},
-		"a file that says nothing":    {[]string{"approve", id, "design-gate", "--decisions", writeFile(t, "empty.json", `{}`)}, "holds no decision"},
-		"a key twice in the document": {[]string{"approve", id, "design-gate", "--decisions", writeFile(t, "dup.json", `{"decisions": [{"id": "a", "text": "b"}], "decisions": [{"id": "c", "text": "d"}]}`)}, "key decisions appears twice"},
-		"a key twice in a decision":   {[]string{"approve", id, "design-gate", "--decisions", writeFile(t, "dup2.json", `{"decisions": [{"id": "a", "text": "b", "text": "c"}]}`)}, "key text appears twice"},
-		"no such file":                {[]string{"approve", id, "design-gate", "--decisions", filepath.Join(t.TempDir(), "none.json")}, "none.json"},
+		"a file and a note":           {[]string{"run", "approve", id, "design-gate", "--decisions", good, "--note", "x"}, "not both"},
+		"a file and a reason":         {[]string{"run", "reject", id, "design-gate", "--decisions", good, "--reason", "x"}, "not both"},
+		"a reason in an approval":     {[]string{"run", "approve", id, "design-gate", "--decisions", writeFile(t, "r.json", `{"reason": "x", "decisions": [{"id": "a", "text": "b"}]}`)}, "reason belongs to a rejection"},
+		"a rejection with no reason":  {[]string{"run", "reject", id, "design-gate", "--decisions", good}, "a rejection needs a reason"},
+		"a symbolic link":             {[]string{"run", "approve", id, "design-gate", "--decisions", link}, "symbolic link"},
+		"a folder":                    {[]string{"run", "approve", id, "design-gate", "--decisions", t.TempDir()}, "not a regular file"},
+		"a file over 64 KiB":          {[]string{"run", "approve", id, "design-gate", "--decisions", writeFile(t, "big.json", `{"decisions": [{"id": "a", "text": "`+strings.Repeat("x", 70<<10)+`"}]}`)}, "64 KiB"},
+		"not the contract":            {[]string{"run", "approve", id, "design-gate", "--decisions", writeFile(t, "bad.json", `{"decisions": [{"id": "a", "text": "b", "why": "c"}]}`)}, "ygg.decisions/v1"},
+		"an id used twice":            {[]string{"run", "approve", id, "design-gate", "--decisions", writeFile(t, "twice.json", `{"decisions": [{"id": "a", "text": "b"}, {"id": "a", "text": "c"}]}`)}, "used twice"},
+		"a file that says nothing":    {[]string{"run", "approve", id, "design-gate", "--decisions", writeFile(t, "empty.json", `{}`)}, "holds no decision"},
+		"a key twice in the document": {[]string{"run", "approve", id, "design-gate", "--decisions", writeFile(t, "dup.json", `{"decisions": [{"id": "a", "text": "b"}], "decisions": [{"id": "c", "text": "d"}]}`)}, "key decisions appears twice"},
+		"a key twice in a decision":   {[]string{"run", "approve", id, "design-gate", "--decisions", writeFile(t, "dup2.json", `{"decisions": [{"id": "a", "text": "b", "text": "c"}]}`)}, "key text appears twice"},
+		"no such file":                {[]string{"run", "approve", id, "design-gate", "--decisions", filepath.Join(t.TempDir(), "none.json")}, "none.json"},
 	} {
 		code, _, errOut := ygg(t, append(c.args, "--project", dir)...)
 		if code != ExitRefused || !strings.Contains(errOut, c.want) {
@@ -481,7 +481,7 @@ func TestApproveTakesADecisionsFile(t *testing.T) {
 		t.Error("a refused decision changed the ledger")
 	}
 
-	code, out, errOut := ygg(t, "approve", id, "design-gate", "--decisions", good, "--project", dir)
+	code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--decisions", good, "--project", dir)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point spec-gate") {
 		t.Fatalf("approve --decisions: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -497,7 +497,7 @@ func TestApproveTakesADecisionsFile(t *testing.T) {
 
 	// A rejection's file holds its reason, which goes back to the node; its decisions are the gate's.
 	reject := writeFile(t, "reject.json", `{"reason": "Name the users.", "decisions": [{"id": "two-users", "text": "The owner and a guest."}]}`)
-	if code, out, errOut := ygg(t, "reject", id, "spec-gate", "--decisions", reject, "--project", dir); code != ExitStopped {
+	if code, out, errOut := ygg(t, "run", "reject", id, "spec-gate", "--decisions", reject, "--project", dir); code != ExitStopped {
 		t.Fatalf("reject --decisions: exit %d:\n%s%s", code, out, errOut)
 	}
 	if got := gateDecisions(t, runDir); len(got) != 2 || got[1].Gate != "spec-gate" || got[1].Decisions.Decisions[0].ID != "two-users" {
@@ -509,22 +509,22 @@ func TestANoteIsOneDecision(t *testing.T) {
 	t.Parallel()
 	dir, id, runDir := stoppedToy(t)
 	for _, note := range []string{"a\nb", "a\tb", "a\u2028b"} {
-		if code, _, errOut := ygg(t, "approve", id, "design-gate", "--note", note, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "one line") {
+		if code, _, errOut := ygg(t, "run", "approve", id, "design-gate", "--note", note, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "one line") {
 			t.Errorf("--note %q: exit %d, %q; want a refusal: a note is one line, and a decisions file holds more", note, code, errOut)
 		}
 	}
-	if code, out, errOut := ygg(t, "approve", id, "design-gate", "--note", "Use the warm palette.", "--project", dir); code != ExitStopped {
+	if code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--note", "Use the warm palette.", "--project", dir); code != ExitStopped {
 		t.Fatalf("approve --note: exit %d:\n%s%s", code, out, errOut)
 	}
 	want := []run.GateDecisions{{Gate: "design-gate", Decisions: schema.Decisions{Decisions: []schema.Decision{{ID: "note-design-gate", Text: "Use the warm palette."}}}}}
 	if got := gateDecisions(t, runDir); !reflect.DeepEqual(got, want) {
 		t.Errorf("run.json keeps %+v; want the note as one decision with the id note-design-gate", got)
 	}
-	if code, _, errOut := ygg(t, "reject", id, "spec-gate", "--reason", "a\nb", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "--reason is one line") {
+	if code, _, errOut := ygg(t, "run", "reject", id, "spec-gate", "--reason", "a\nb", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "--reason is one line") {
 		t.Errorf("--reason over two lines: exit %d, %q; want a refusal", code, errOut)
 	}
 	// --reason is a file with only the reason.
-	if code, out, errOut := ygg(t, "reject", id, "spec-gate", "--reason", "Name the users.", "--project", dir); code != ExitStopped {
+	if code, out, errOut := ygg(t, "run", "reject", id, "spec-gate", "--reason", "Name the users.", "--project", dir); code != ExitStopped {
 		t.Fatalf("reject --reason: exit %d:\n%s%s", code, out, errOut)
 	}
 	l, _ := os.ReadFile(filepath.Join(runDir, "ledger.jsonl"))
@@ -546,11 +546,36 @@ func TestAWarningNamesItsOwnNextStep(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(runDir, "record.json", "keep"), 0o755); err != nil { // no rename replaces it
 		t.Fatal(err)
 	}
-	_, _, errOut := ygg(t, "approve", id, "design-gate", "--project", dir)
-	if !strings.Contains(errOut, "ygg: warning: record.json could not be written") || !strings.Contains(errOut, "ygg record "+id) {
+	_, _, errOut := ygg(t, "run", "approve", id, "design-gate", "--project", dir)
+	if !strings.Contains(errOut, "ygg: warning: record.json could not be written") || !strings.Contains(errOut, "ygg run record "+id) {
 		t.Errorf("stderr %q does not warn of the record with its next step", errOut)
 	}
 	if strings.Contains(errOut, "ygg doctor") {
 		t.Errorf("stderr %q sends the operator to ygg doctor for a record", errOut)
+	}
+}
+
+// TestRunCommandsNameTheirNewNames: the run commands name themselves as ygg run <verb> in their usage and refusals.
+func TestRunCommandsNameTheirNewNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want string
+		not  string
+	}{
+		{[]string{"run", "approve"}, "ygg run approve", "ygg approve"},
+		{[]string{"run", "report", "a", "b"}, "ygg run report", "ygg report:"},
+		{[]string{"run", "rm"}, "ygg run rm", "ygg runs rm"},
+	} {
+		code, _, errOut := ygg(t, tc.args...)
+		if code == 0 {
+			t.Errorf("%v: exit 0, want a refusal", tc.args)
+		}
+		if !strings.Contains(errOut, tc.want) {
+			t.Errorf("%v: stderr %q does not name %q", tc.args, errOut, tc.want)
+		}
+		if strings.Contains(errOut, tc.not) {
+			t.Errorf("%v: stderr %q holds %q", tc.args, errOut, tc.not)
+		}
 	}
 }

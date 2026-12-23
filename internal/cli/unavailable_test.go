@@ -54,11 +54,11 @@ func TestApprovingALoopWhoseCheckDidNotRunIsRefusedAtTheCommandLine(t *testing.T
 	}
 	engineStub(t, "{}", "[]")
 
-	code, text, _ := ygg(t, "status", id, "--project", dir)
+	code, text, _ := ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(text, "waiting:  build (escalation)") || !strings.Contains(text, "in attempt 1 (check-unavailable), 0 finding(s) open") {
 		t.Errorf("status: exit %d:\n%s", code, text)
 	}
-	code, text, errOut := ygg(t, "approve", id, "build", "--note", "the database was down", "--project", dir)
+	code, text, errOut := ygg(t, "run", "approve", id, "build", "--note", "the database was down", "--project", dir)
 	if code != ExitRefused || !strings.Contains(errOut, "its check unit could not run, and a check that did not run has passed nothing") || !strings.Contains(errOut, "reject the stop to run the checks again") {
 		t.Errorf("approve: exit %d, %q%q; want a refusal that says a check that did not run has passed nothing", code, text, errOut)
 	}
@@ -67,8 +67,8 @@ func TestApprovingALoopWhoseCheckDidNotRunIsRefusedAtTheCommandLine(t *testing.T
 		t.Errorf("after the refused approval the run is %+v, %v; want it stopped at the loop as it was", s, err)
 	}
 	// The run stays stopped, with exit 3, and the stop offers a rejection only.
-	code, text, errOut = ygg(t, "resume", id, "--project", dir)
-	if code != ExitStopped || !strings.Contains(text, "stopped at approval point build, which takes no approval") || !strings.Contains(text, "ygg reject "+id+" build --reason") || strings.Contains(text, "ygg approve") {
+	code, text, errOut = ygg(t, "run", "resume", id, "--project", dir)
+	if code != ExitStopped || !strings.Contains(text, "stopped at approval point build, which takes no approval") || !strings.Contains(text, "ygg run reject "+id+" build --reason") || strings.Contains(text, "ygg run approve") {
 		t.Errorf("resume: exit %d:\n%s%s\nwant exit 3 and a stop that offers a rejection only", code, text, errOut)
 	}
 }

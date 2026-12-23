@@ -78,7 +78,7 @@ func judgedLines(t *testing.T, runDir string) []gungnir.Event {
 func TestAJudgementReplacesTheLastAndTheLedgerKeepsEach(t *testing.T) {
 	dir, id, runDir := scored(t)
 	score := func(args ...string) (int, string) {
-		code, _, errOut := ygg(t, append([]string{"score", id, "--project", dir}, args...)...)
+		code, _, errOut := ygg(t, append([]string{"run", "score", id, "--project", dir}, args...)...)
 		return code, errOut
 	}
 	if code, e := score("--score", "6", "--well", "the plan was tight", "--wrong", "the first loop wandered"); code != ExitDone {
@@ -150,7 +150,7 @@ func TestAScoreThatTheContractRefusesChangesNothing(t *testing.T) {
 		"a task not planned":  append([]string{"--score", "5", "--task", "p-T9"}, good...),
 		"a task as a pattern": append([]string{"--score", "5", "--task", "../p-T1"}, good...),
 	} {
-		code, _, errOut := ygg(t, append([]string{"score", id, "--project", dir}, args...)...)
+		code, _, errOut := ygg(t, append([]string{"run", "score", id, "--project", dir}, args...)...)
 		if code != ExitRefused {
 			t.Errorf("%s: exit %d, want %d (%s)", name, code, ExitRefused, errOut)
 		}
@@ -167,7 +167,7 @@ func TestAScoreThatTheContractRefusesChangesNothing(t *testing.T) {
 	if n := len(judgedLines(t, runDir)); n != 0 {
 		t.Errorf("a refused score logged %d judged lines", n)
 	}
-	for _, args := range [][]string{{"score", "--project", dir}, {"score", "20261015-090000-a1b2c3", "--project", dir, "--score", "5", "--well", "a", "--wrong", "b"}} {
+	for _, args := range [][]string{{"run", "score", "--project", dir}, {"run", "score", "20261015-090000-a1b2c3", "--project", dir, "--score", "5", "--well", "a", "--wrong", "b"}} {
 		if code, _, _ := ygg(t, args...); code != ExitRefused {
 			t.Errorf("%v: exit %d, want %d", args, code, ExitRefused)
 		}
@@ -182,7 +182,7 @@ func TestARunInUseIsNotJudgedBehindItsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	code, _, errOut := ygg(t, "score", id, "--project", dir, "--score", "5", "--well", "a", "--wrong", "b")
+	code, _, errOut := ygg(t, "run", "score", id, "--project", dir, "--score", "5", "--well", "a", "--wrong", "b")
 	if code != ExitRefused || !strings.Contains(errOut, "in use") && !strings.Contains(errOut, "advanc") {
 		t.Errorf("exit %d, %q; want a refusal that says the run is in use", code, errOut)
 	}
@@ -199,7 +199,7 @@ func TestAStoppedRunWithNoLockIsJudged(t *testing.T) {
 	if err := st.Save(runDir); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, e := ygg(t, "score", id, "--project", dir, "--score", "0", "--well", "a", "--wrong", "b"); code != ExitDone {
+	if code, _, e := ygg(t, "run", "score", id, "--project", dir, "--score", "0", "--well", "a", "--wrong", "b"); code != ExitDone {
 		t.Fatalf("exit %d, %s", code, e)
 	}
 	if after, _ := run.LoadState(runDir); after.Status != run.StatusRunning {
@@ -216,11 +216,11 @@ func TestAJudgementIsKeptWhenTheRecordCannotBeRebuilt(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(runDir, "record.json"), 0o755); err != nil { // the rebuild cannot rename over a folder
 		t.Fatal(err)
 	}
-	code, _, errOut := ygg(t, "score", id, "--project", dir, "--score", "4", "--well", "a", "--wrong", "b")
+	code, _, errOut := ygg(t, "run", "score", id, "--project", dir, "--score", "4", "--well", "a", "--wrong", "b")
 	if code != ExitFailed {
 		t.Errorf("exit %d, want %d: the judgement is kept, the command did not finish", code, ExitFailed)
 	}
-	for _, want := range []string{"judgement was recorded", "could not be rebuilt", "ygg record " + id} {
+	for _, want := range []string{"judgement was recorded", "could not be rebuilt", "ygg run record " + id} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr %q does not say %q", errOut, want)
 		}
@@ -235,7 +235,7 @@ func TestAJudgementIsKeptWhenTheRecordCannotBeRebuilt(t *testing.T) {
 	if err := os.Remove(filepath.Join(runDir, "record.json")); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, e := ygg(t, "record", id, "--project", dir); code != ExitDone {
+	if code, _, e := ygg(t, "run", "record", id, "--project", dir); code != ExitDone {
 		t.Fatalf("record: exit %d, %s", code, e)
 	}
 	if n := len(judgedLines(t, runDir)); n != 1 {
@@ -251,11 +251,11 @@ func TestAJudgementInTheLedgerOnlyIsAFailureNotARefusal(t *testing.T) {
 	was := writeJudgements
 	writeJudgements = func(string, []schema.Judgement) error { return errors.New("disk full") }
 	t.Cleanup(func() { writeJudgements = was })
-	code, _, errOut := ygg(t, "score", id, "--project", dir, "--score", "4", "--well", "a", "--wrong", "b")
+	code, _, errOut := ygg(t, "run", "score", id, "--project", dir, "--score", "4", "--well", "a", "--wrong", "b")
 	if code != ExitFailed {
 		t.Errorf("exit %d, want %d: the ledger holds the judgement", code, ExitFailed)
 	}
-	for _, want := range []string{"the judgement is in the ledger", "judgements.json could not be written: disk full", "ygg score again would log it twice"} {
+	for _, want := range []string{"the judgement is in the ledger", "judgements.json could not be written: disk full", "ygg run score again would log it twice"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr %q does not say %q", errOut, want)
 		}

@@ -10,13 +10,13 @@ import (
 	"github.com/ouroboric-dev/odin/internal/task"
 )
 
-// grade runs ygg grade: it grades the project of a finished run against the hidden suite of a task and
+// grade runs ygg run grade: it grades the project of a finished run against the hidden suite of a task and
 // writes score.json to the run's folder (spec §11). A run whose graph has a grade node is graded at its
 // end; this command grades a run that has none, or whose grade was skipped for want of a grader section (ruling
 // R63), or grades again after a refusal was fixed. It needs the grader section all the same. It prints the
 // score to the operator, and to nobody else. A refusal exits 2 and builds nothing.
 func (c *command) grade(args []string) int {
-	f, pos, ok := c.parse("grade", args, 1, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("run grade", args, 1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.task, "task", "", "the task to grade against: a folder of grader.tasks_dir; the default is the task whose instruction.md was the run's brief")
 	})
 	if !ok {

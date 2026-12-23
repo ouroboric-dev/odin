@@ -56,10 +56,10 @@ func runLoop(ctx context.Context, r *run.Run, n schema.Node) (err error) {
 		delete(s.Refusals, n.ID)
 		s.Summaries[n.ID] = fmt.Sprintf("passed in attempt %d of %d with %d minor finding(s) open", out.Attempts, rec.State.Limit, len(rec.State.Book.Open()))
 		if over := Overruled(&rec.State); len(over) > 0 {
-			s.Summaries[n.ID] += fmt.Sprintf(" and %d overruled (ygg status lists them with both sides)", len(over))
+			s.Summaries[n.ID] += fmt.Sprintf(" and %d overruled (ygg view status lists them with both sides)", len(over))
 		}
 		if over := ByPerson(&rec.State); len(over) > 0 {
-			s.Summaries[n.ID] += fmt.Sprintf(" and %d a person overruled (ygg status lists them with the reason)", len(over))
+			s.Summaries[n.ID] += fmt.Sprintf(" and %d a person overruled (ygg view status lists them with the reason)", len(over))
 		}
 		return r.Log(gungnir.Event{Name: gungnir.EventLoopAttempt, Node: n.ID, Attempt: out.Attempts, Result: "passed"})
 	case jormungandr.Capped:

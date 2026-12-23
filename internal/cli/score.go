@@ -23,13 +23,13 @@ var scoreClock = time.Now
 // writeJudgements writes judgements.json for ygg score; a test replaces it with one that fails.
 var writeJudgements = metrics.WriteJudgements
 
-// score runs ygg score: the operator's judgement of a run, or with --task of one of its tasks, as a score from 0 to
+// score runs ygg run score: the operator's judgement of a run, or with --task of one of its tasks, as a score from 0 to
 // 10 and what went well and what went wrong (ygg.judgement/v1). The new judgement replaces the last one of the run
 // or the task in judgements.json, the ledger keeps each as a judged line, and record.json is rebuilt with it. It can
 // be given at any time after the run started, a run that stopped or is not done included. A run that another ygg
 // process is advancing is refused: that process owns the ledger.
 func (c *command) score(args []string) int {
-	f, pos, ok := c.parse("score", args, 1, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("run score", args, 1, func(fs *flag.FlagSet, f *flags) {
 		fs.IntVar(&f.score, "score", -1, "the score, a whole number from 0 to 10 (10 is best)")
 		fs.StringVar(&f.well, "well", "", "what went well, 1 to 16384 characters")
 		fs.StringVar(&f.wrong, "wrong", "", "what went wrong, 1 to 16384 characters")
@@ -39,7 +39,7 @@ func (c *command) score(args []string) int {
 		return ExitRefused
 	}
 	if strings.Contains(pos[0], "..") {
-		return c.refuse(fmt.Errorf("%q is not one run id: ygg score takes one run", pos[0]))
+		return c.refuse(fmt.Errorf("%q is not one run id: ygg run score takes one run", pos[0]))
 	}
 	if !f.set["score"] {
 		return c.refuse(errors.New("score needs --score, a whole number from 0 to 10"))
@@ -99,13 +99,13 @@ func (c *command) score(args []string) int {
 	}
 	if err := writeJudgements(dir, old); err != nil {
 		// The ledger holds the judgement already: running score again would log it twice.
-		fmt.Fprintf(c.err, "ygg: the judgement is in the ledger, but judgements.json could not be written: %v\nRunning ygg score again would log it twice.\n", err)
+		fmt.Fprintf(c.err, "ygg: the judgement is in the ledger, but judgements.json could not be written: %v\nRunning ygg run score again would log it twice.\n", err)
 		return ExitFailed
 	}
 	path, err := metrics.WriteRecord(dir)
 	if err != nil {
 		// The judgement is in the ledger and in judgements.json: running score again would log it twice.
-		fmt.Fprintf(c.err, "ygg: the judgement was recorded (judgements.json and the ledger), but record.json could not be rebuilt: %v\nRun: ygg record %s\n", err, id)
+		fmt.Fprintf(c.err, "ygg: the judgement was recorded (judgements.json and the ledger), but record.json could not be rebuilt: %v\nRun: ygg run record %s\n", err, id)
 		return ExitFailed
 	}
 	what := "run " + id

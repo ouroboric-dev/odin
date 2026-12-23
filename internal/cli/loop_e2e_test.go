@@ -58,20 +58,20 @@ func TestAMalformedReviewerOutputStopsTheLoopForAPerson(t *testing.T) {
 	dir, config, realm := loopProject(t, script, "")
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", realm, "--mode", "unattended", "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
 	id := runID(t, dir)
-	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build, which takes no approval") || !strings.Contains(out, "ygg reject "+id+" build --reason") || strings.Contains(out, "ygg approve") {
+	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build, which takes no approval") || !strings.Contains(out, "ygg run reject "+id+" build --reason") || strings.Contains(out, "ygg run approve") {
 		t.Fatalf("run: exit %d:\n%s%s\nwant a stop that offers a rejection only", code, out, errOut)
 	}
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  build (escalation)") || !strings.Contains(out, "gave up in attempt 1 (reviewer-unreadable)") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
-	if code, _, errOut := ygg(t, "approve", id, "build", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "can't be read") {
+	if code, _, errOut := ygg(t, "run", "approve", id, "build", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "can't be read") {
 		t.Errorf("approve: exit %d, %q; an answer nobody can read is not an approval", code, errOut)
 	}
-	if code, out, _ := ygg(t, "resume", id, "--project", dir); code != ExitStopped {
+	if code, out, _ := ygg(t, "run", "resume", id, "--project", dir); code != ExitStopped {
 		t.Errorf("resume: exit %d:\n%s; a stopped run stays stopped", code, out)
 	}
-	code, out, errOut = ygg(t, "reject", id, "build", "--reason", "The reviewer's prompt was fixed.", "--project", dir)
+	code, out, errOut = ygg(t, "run", "reject", id, "build", "--reason", "The reviewer's prompt was fixed.", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "is done") {
 		t.Errorf("reject: exit %d:\n%s%s; want the loop to go on to the end", code, out, errOut)
 	}
@@ -97,21 +97,21 @@ func TestARunThatHitsACapStopsResumableAndGoesOnWhenTheCapIsRaised(t *testing.T)
 	dir, config, realm := loopProject(t, script, caps)
 	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", realm, "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
 	id := runID(t, dir)
-	if code != ExitStopped || !strings.Contains(out, "stopped at the hard approval point budget-cap") || strings.Contains(out, "ygg reject") {
+	if code != ExitStopped || !strings.Contains(out, "stopped at the hard approval point budget-cap") || strings.Contains(out, "ygg run reject") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  build (budget-cap)") || !strings.Contains(out, "loop:     build: attempt 2 of 3, implement, 1 finding(s) open") ||
 		!strings.Contains(out, "caps:     this run 2400 of 2000 tokens") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
 	// Approving while the cap is reached stops again at once; raising the cap lets the run go on.
-	if code, out, _ := ygg(t, "approve", id, "build", "--project", dir); code != ExitStopped || !strings.Contains(out, "budget-cap") {
+	if code, out, _ := ygg(t, "run", "approve", id, "build", "--project", dir); code != ExitStopped || !strings.Contains(out, "budget-cap") {
 		t.Errorf("approve with the cap still reached: exit %d:\n%s", code, out)
 	}
 	b, _ := os.ReadFile(config)
 	os.WriteFile(config, []byte(strings.Replace(string(b), "tokens: 2000", "tokens: 30000", 1)), 0o644)
-	code, out, errOut = ygg(t, "approve", id, "build", "--project", dir)
+	code, out, errOut = ygg(t, "run", "approve", id, "build", "--project", dir)
 	if code != ExitDone {
 		t.Errorf("approve after the cap was raised: exit %d:\n%s%s", code, out, errOut)
 	}

@@ -3,7 +3,7 @@
 // page.js draws the dialog from what it gives. Every request takes the fetch to use, so a test can give its own.
 //
 //   YggClean.levels                        [{ key, name, words }]: forget, run and clone, in this order
-//   YggClean.size(bytes)                   "1.5 KiB", as ygg runs rm prints a size
+//   YggClean.size(bytes)                   "1.5 KiB", as ygg run rm prints a size
 //   YggClean.why(reason)                   the refusal in words of the page: the run runs, unpushed work, the config, the
 //                                          clone not marked disposable, another run of the clone, a run folder of the
 //                                          same id, a lock that cannot be read, the documents of the umbrella's pull
@@ -104,7 +104,7 @@ var YggClean = (function () {
       case 'deleted': return { lead: 'Run ' + id + ' is deleted.', detail: '', tone: 'ok' };
       case 'ended': return { lead: 'The delete ended, and the run is still listed.', detail: 'What it printed:', tone: 'refused' };
       case 'gone-badly': return { lead: 'Run ' + id + ' left the list, but its delete did not end well.', detail: 'What it printed:', tone: 'refused' };
-      case 'absent': return { lead: 'This server cannot delete runs.', detail: 'ygg dashboard can, and so can ygg runs rm in a shell.', tone: 'refused' };
+      case 'absent': return { lead: 'This server cannot delete runs.', detail: 'ygg dashboard serve can, and so can ygg run rm in a shell.', tone: 'refused' };
     }
     if (!p) return { lead: 'Choose what to delete.', detail: '', tone: '' };
     if (p.kind === 'ok') {

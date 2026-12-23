@@ -12,7 +12,7 @@ const Unassigned = "unassigned"
 
 // CheckName says why name cannot be a workspace of the list: the rule of schema.ValidWorkspace (lower case letters,
 // digits and -, starting with a letter, at most 32 characters, never a or api), and never the reserved word
-// unassigned. ygg workspace add and ygg run hold this rule; the list's reader takes unassigned, so a list that holds
+// unassigned. ygg dashboard workspace add and ygg run hold this rule; the list's reader takes unassigned, so a list that holds
 // it still reads and remove can repair it.
 func CheckName(name string) error {
 	if name == Unassigned {

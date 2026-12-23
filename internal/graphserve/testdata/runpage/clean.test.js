@@ -21,12 +21,12 @@ const C = (() => {
 
 const UNPUSHED = "run r1 landed abc123 in tools/hello, which no pull request holds (prs.txt does not name it and it is not on origin/main): open its pull request, or pass --discard-unpushed";
 const RUNNING = "run r1 is running: ygg status r1 --project /w/p shows it; it can go once it has stopped: wait for it to end or stop its process";
-const CONFIG = "the dashboard removes a run's folder only once the sandbox engine of the config the run ran with has stopped the run's containers, and its run.json records no config, so the engine that holds its containers is not known: run ygg runs rm r1 --level run --project /w/p --config <factory.yaml> in a shell, or use --level forget, which removes only the run's lines of the index";
+const CONFIG = "the dashboard removes a run's folder only once the sandbox engine of the config the run ran with has stopped the run's containers, and its run.json records no config, so the engine that holds its containers is not known: run ygg run rm r1 --level run --project /w/p --config <factory.yaml> in a shell, or use --level forget, which removes only the run's lines of the index";
 const MARKER = "the project /w/p is not a disposable clone: the index has no marker for run r1; --level run removes the run alone";
 const SHARED = "the clone /w/p holds the run r2, which is not in the request: name it too, or use --level run";
 const UMBRELLA = "the clone holds the run's documents for the umbrella's pull request: run scripts/ygg-run-prs.sh --after-merge first, or --discard-unpushed";
 const HALF = "ygg: remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them\nexit 1\n";
-const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; use --no-containers, or forget the other folder first (ygg runs rm r1 --project /w/cell/project --level forget)";
+const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; use --no-containers, or forget the other folder first (ygg run rm r1 --project /w/cell/project --level forget)";
 const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot tell a live run of /w/p from a stopped one: --level forget removes its lines alone";
 
 (async () => {
@@ -35,7 +35,7 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
   assert.ok(/list only; files stay/.test(C.levels[0].words), C.levels[0].words);
   assert.ok(/folder and stop its containers/.test(C.levels[1].words), C.levels[1].words);
   assert.ok(/whole clone made for this run/.test(C.levels[2].words), C.levels[2].words);
-  // Sizes as ygg runs rm prints them.
+  // Sizes as ygg run rm prints them.
   assert.strictEqual(C.size(0), "0 B");
   assert.strictEqual(C.size(1023), "1023 B");
   assert.strictEqual(C.size(1536), "1.5 KiB");
@@ -71,6 +71,7 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
   // A 404 that is not the dashboard's answer: the server has no such route.
   p = await C.plan(fake(404), "r1", "run", false);
   assert.strictEqual(p.kind, "absent");
+  assert.ok(C.words("absent", null, "r1").detail.includes("ygg dashboard serve can, and so can ygg run rm in a shell."));
   // A 404 of the dashboard's (JSON with an error): the run is not there, and the words say so.
   p = await C.plan(fake(404, { error: "no run r1 in the workspace" }), "r1", "run", false);
   assert.strictEqual(p.kind, "error");

@@ -274,7 +274,7 @@ type sandboxReleaser struct {
 	timeout time.Duration
 }
 
-// SandboxReleaser is the releaser of an export (ygg grade, ygg bridge): the project's acceptance sandbox's.
+// SandboxReleaser is the releaser of an export (ygg run grade, ygg bridge): the project's acceptance sandbox's.
 // It is nil when the run has no sandbox or no realm of the project's leaves has an acceptance sandbox: the
 // export then holds no release, as before releases.
 func (r *Run) SandboxReleaser() (Releaser, error) {

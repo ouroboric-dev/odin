@@ -610,7 +610,7 @@ func TestReindexThroughASymlinkedPathAddsNothing(t *testing.T) {
 }
 
 // All is the runs of every workspace, and of none, one for each run folder, sorted by id and then by folder: the runs
-// ygg runs rm looks an id up in.
+// ygg run rm looks an id up in.
 func TestAll(t *testing.T) {
 	t.Parallel()
 	i := Open(t.TempDir())

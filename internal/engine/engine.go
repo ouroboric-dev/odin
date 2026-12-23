@@ -30,7 +30,7 @@ type Outcome struct {
 	Status run.Status // done, stopped or failed
 	Gate   string     // stopped: the gate node waiting for a decision
 	Err    error      // failed: why
-	Warn   []string   // what Odin couldn't do and the operator can, each ending with its next step: a sandbox that wouldn't stop (ygg doctor), a record.json not written (ygg record)
+	Warn   []string   // what Odin couldn't do and the operator can, each ending with its next step: a sandbox that wouldn't stop (ygg doctor), a record.json not written (ygg run record)
 }
 
 // Advance runs nodes from the run's position until the graph ends, an approval point stops the
@@ -66,9 +66,9 @@ func Advance(ctx context.Context, r *run.Run) (out Outcome, err error) {
 const recordWarned = "record.json could not be written: "
 
 // recordWarning is the warning of a record.json that could not be built or written. It does not change how the run
-// goes or ended, and ygg record builds it again.
+// goes or ended, and ygg run record builds it again.
 func recordWarning(r *run.Run, err error) string {
-	return fmt.Sprintf(recordWarned+"%v; ygg record %s writes it", err, r.State.ID)
+	return fmt.Sprintf(recordWarned+"%v; ygg run record %s writes it", err, r.State.ID)
 }
 
 // settleRecordWarnings leaves one record warning at most in warn, at the end of a run: the record written there

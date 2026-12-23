@@ -18,7 +18,7 @@ import (
 
 const redacted = "[REDACTED]"
 
-// evidenceEvents are the ledger events ygg report --redact keeps.
+// evidenceEvents are the ledger events ygg run report --redact keeps.
 var evidenceEvents = map[string]bool{
 	"run_started": true, "run_resumed": true, "run_finished": true, "run_failed": true, "run_paused": true,
 	"node_finished": true, "node_failed": true, "loop_attempt": true, "finding_raised": true,
@@ -94,7 +94,7 @@ func (c *command) captured(f func(*command) int) string {
 	return b.String()
 }
 
-// reportRedact runs ygg report --redact: evidence of a run, safe to paste. It writes no file.
+// reportRedact runs ygg run report --redact: evidence of a run, safe to paste. It writes no file.
 func (c *command) reportRedact(project, id, config, output string) int {
 	if st, err := os.Stat(project); err != nil || !st.IsDir() {
 		return c.refuse(fmt.Errorf("project %s is not a folder", project))

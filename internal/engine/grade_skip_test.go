@@ -69,7 +69,7 @@ func TestAGradeNodeWithoutAGraderIsSkippedAndTheRunGoesOn(t *testing.T) {
 		t.Errorf("record.json: grade %v, retro %v; want the retro and no grade", rec["grade"], rec["retro"])
 	}
 
-	// The metrics, which ygg report renders, say why there is no grade.
+	// The metrics, which ygg run report renders, say why there is no grade.
 	m, err := metrics.Collect(g.r.Dir)
 	if err != nil {
 		t.Fatal(err)

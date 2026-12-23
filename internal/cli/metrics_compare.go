@@ -8,9 +8,9 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// compare runs ygg metrics --compare <runA> <runB>: what differed between two runs and the deltas (spec §10.2).
+// compare runs ygg view metrics --compare <runA> <runB>: what differed between two runs and the deltas (spec §10.2).
 func (c *command) compare(args []string) int {
-	f, pos, ok := c.parse("metrics --compare", args, 2, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("view metrics --compare", args, 2, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&f.json, "json", false, "print JSON, not text")
 	})
 	if !ok {

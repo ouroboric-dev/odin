@@ -8,17 +8,17 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// pin runs ygg pin: it moves the project's pin of a library to a commit of the library's folder (default its HEAD), in
+// pin runs ygg library pin: it moves the project's pin of a library to a commit of the library's folder (default its HEAD), in
 // a commit of umbrella.yaml alone, and prints the old and the new commit. The commit is the full 40 hex digits.
 func (c *command) pin(args []string) int {
-	f, pos, ok := c.parse("pin", args, -1, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("library pin", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 	})
 	if !ok {
 		return ExitRefused
 	}
 	if len(pos) != 1 && len(pos) != 2 {
-		fmt.Fprintf(c.err, "ygg pin: want a library and, optionally, a commit; got %d argument(s)\n%s", len(pos), usage)
+		fmt.Fprintf(c.err, "ygg library pin: want a library and, optionally, a commit; got %d argument(s)\n%s", len(pos), usage)
 		return ExitRefused
 	}
 	commit := ""

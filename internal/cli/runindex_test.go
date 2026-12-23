@@ -44,7 +44,7 @@ func TestRunWritesIndex(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	for _, name := range []string{"es", "other"} {
-		if code, _, e := ygg(t, "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
+		if code, _, e := ygg(t, "dashboard", "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
 			t.Fatalf("workspace add %s: %d %s", name, code, e)
 		}
 	}
@@ -85,7 +85,7 @@ func TestRunWritesIndex(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			code, _, errOut = ygg(t, "approve", id, s.Pending, "--project", dir)
+			code, _, errOut = ygg(t, "run", "approve", id, s.Pending, "--project", dir)
 			if code != ExitStopped && code != ExitDone {
 				t.Fatalf("approve: %d %s", code, errOut)
 			}
@@ -143,8 +143,8 @@ func TestRunWritesIndex(t *testing.T) {
 				args = append(args, "--workspace", c.flag)
 			}
 			code, _, errOut := ygg(t, args...)
-			if code != ExitRefused || !strings.Contains(errOut, "ygg workspace list") {
-				t.Errorf("%+v: exit %d, %q; want 2 naming ygg workspace list", c, code, errOut)
+			if code != ExitRefused || !strings.Contains(errOut, "ygg dashboard workspace list") {
+				t.Errorf("%+v: exit %d, %q; want 2 naming ygg dashboard workspace list", c, code, errOut)
 			}
 			if _, err := os.Stat(filepath.Join(dir, ".factory", "runs")); err == nil {
 				t.Errorf("%+v: a refused run made .factory/runs", c)
@@ -212,7 +212,7 @@ func TestWorkspaceReindexAndRemove(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	ws := filepath.Join(t.TempDir(), "es")
-	if code, _, e := ygg(t, "workspace", "add", "es", ws); code != 0 {
+	if code, _, e := ygg(t, "dashboard", "workspace", "add", "es", ws); code != 0 {
 		t.Fatalf("add: %d %s", code, e)
 	}
 	root := t.TempDir()
@@ -225,18 +225,18 @@ func TestWorkspaceReindexAndRemove(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, out, errOut := ygg(t, "workspace", "reindex", "es", "--root", root)
+	code, out, errOut := ygg(t, "dashboard", "workspace", "reindex", "es", "--root", root)
 	if code != ExitDone || !strings.Contains(out, "2") {
 		t.Fatalf("reindex: %d %q %q", code, out, errOut)
 	}
-	if code, out, _ := ygg(t, "workspace", "reindex", "es", "--root", root); code != ExitDone || !strings.Contains(out, "0") {
+	if code, out, _ := ygg(t, "dashboard", "workspace", "reindex", "es", "--root", root); code != ExitDone || !strings.Contains(out, "0") {
 		t.Errorf("second reindex: %d %q", code, out)
 	}
 	// The workspace's folder is the default root.
-	if code, out, _ := ygg(t, "workspace", "reindex", "es"); code != ExitDone || !strings.Contains(out, "0") {
+	if code, out, _ := ygg(t, "dashboard", "workspace", "reindex", "es"); code != ExitDone || !strings.Contains(out, "0") {
 		t.Errorf("reindex of the workspace folder: %d %q", code, out)
 	}
-	for _, args := range [][]string{{"workspace", "reindex", "nope"}, {"workspace", "reindex"}, {"workspace", "reindex", "es", "--root", "relative"}} {
+	for _, args := range [][]string{{"dashboard", "workspace", "reindex", "nope"}, {"dashboard", "workspace", "reindex"}, {"dashboard", "workspace", "reindex", "es", "--root", "relative"}} {
 		if code, _, _ := ygg(t, args...); code != ExitRefused {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
@@ -244,7 +244,7 @@ func TestWorkspaceReindexAndRemove(t *testing.T) {
 	if refs, _ := runindex.Open(filepath.Join(cfg, "ygg")).Runs("es"); len(refs) != 2 {
 		t.Fatalf("refs %+v", refs)
 	}
-	if code, _, e := ygg(t, "workspace", "remove", "es"); code != ExitDone {
+	if code, _, e := ygg(t, "dashboard", "workspace", "remove", "es"); code != ExitDone {
 		t.Fatalf("remove: %d %s", code, e)
 	}
 	if refs, _ := runindex.Open(filepath.Join(cfg, "ygg")).Runs("es"); len(refs) != 0 {
@@ -257,17 +257,17 @@ func TestWorkspaceReindexAndRemove(t *testing.T) {
 func TestWorkspaceRemoveWarnsWhenTheIndexCannotBeRewritten(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
-	if code, _, e := ygg(t, "workspace", "add", "es", filepath.Join(t.TempDir(), "es")); code != 0 {
+	if code, _, e := ygg(t, "dashboard", "workspace", "add", "es", filepath.Join(t.TempDir(), "es")); code != 0 {
 		t.Fatalf("add: %d %s", code, e)
 	}
 	if err := os.MkdirAll(filepath.Join(cfg, "ygg", "index.jsonl"), 0o755); err != nil { // a folder where the file goes
 		t.Fatal(err)
 	}
-	code, _, errOut := ygg(t, "workspace", "remove", "es")
-	if code != ExitDone || !strings.Contains(errOut, "warning") || !strings.Contains(errOut, "ygg workspace reindex") {
+	code, _, errOut := ygg(t, "dashboard", "workspace", "remove", "es")
+	if code != ExitDone || !strings.Contains(errOut, "warning") || !strings.Contains(errOut, "ygg dashboard workspace reindex") {
 		t.Errorf("remove: exit %d, %q; want 0 and a warning that says how to retry", code, errOut)
 	}
-	if _, out, _ := ygg(t, "workspace", "list"); out != "" {
+	if _, out, _ := ygg(t, "dashboard", "workspace", "list"); out != "" {
 		t.Errorf("list after remove: %q", out)
 	}
 }

@@ -41,7 +41,7 @@ function problem(ids, round, c) {
   const changes = c.screens.some(s => s.verdict === 'change');
   if (c.verdict === 'approve' && changes) return 'A design with a screen to change is sent back, not approved.';
   if (c.verdict === 'change' && !changes && !(c.reason || '').trim()) return 'Say why the design goes back, or what to change on a screen.';
-  // ygg approve reads a decisions file of 64 KiB at most.
+  // ygg run approve reads a decisions file of 64 KiB at most.
   if (new TextEncoder().encode(JSON.stringify(compose(ids, round, c), null, 2) + '\n').length > 65536) return 'The reasons make a decisions file over 64 KiB: shorten them.';
   return '';
 }
@@ -135,7 +135,7 @@ function start() {
         return null;
       }
       try { localStorage.setItem(kept, JSON.stringify(c)); } catch (e) { /* the download holds them */ }
-      return {decisions: decisions, command: decisions.reason ? 'ygg reject' : 'ygg approve'};
+      return {decisions: decisions, command: decisions.reason ? 'ygg run reject' : 'ygg run approve'};
     }
     const key = location.pathname.split('/')[2];
     try {
@@ -147,7 +147,7 @@ function start() {
       result.textContent = 'Saved in ' + answer.path + '. The operator now runs: ' + answer.command;
       return answer;
     } catch (e) {
-      result.textContent = 'The server did not answer: is ygg review still running? ' + e.message;
+      result.textContent = 'The server did not answer: is ygg run review still running? ' + e.message;
       return null;
     }
   }

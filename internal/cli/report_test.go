@@ -15,7 +15,7 @@ func TestYggReportWritesReportMDInTheRunFolderAndWritesItTheSameWayTwice(t *test
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
-	code, out, errOut := ygg(t, "report", id, "--project", dir)
+	code, out, errOut := ygg(t, "run", "report", id, "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -27,7 +27,7 @@ func TestYggReportWritesReportMDInTheRunFolderAndWritesItTheSameWayTwice(t *test
 	if !strings.Contains(out, path) || !strings.HasPrefix(string(first), "# Run "+id) || !strings.Contains(string(first), "## Blocked tasks") {
 		t.Errorf("stdout %q, report.md:\n%s", out, first)
 	}
-	if code, _, _ = ygg(t, "report", id, "--project", dir); code != ExitDone {
+	if code, _, _ = ygg(t, "run", "report", id, "--project", dir); code != ExitDone {
 		t.Fatal("a second report failed")
 	}
 	if second, _ := os.ReadFile(path); string(second) != string(first) {
@@ -43,7 +43,7 @@ func TestYggReportCommitCopiesTheReportIntoTheProjectAndCommitsOnlyIt(t *testing
 	if _, err := git.Run(context.Background(), dir, "add", "unrelated.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := ygg(t, "report", id, "--commit", "--project", dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "report", id, "--commit", "--project", dir); code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	copy, err := os.ReadFile(filepath.Join(dir, "docs", "runs", id+".md"))
@@ -69,8 +69,8 @@ func TestYggReportRefusesWhatItCannotTrust(t *testing.T) {
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	for name, args := range map[string][]string{
-		"no id": {"report", "--project", dir}, "a path": {"report", "../x", "--project", dir},
-		"a range": {"report", id + ".." + id, "--project", dir}, "a run that is not there": {"report", "20200101-000000-aaaaaa", "--project", dir},
+		"no id": {"run", "report", "--project", dir}, "a path": {"run", "report", "../x", "--project", dir},
+		"a range": {"run", "report", id + ".." + id, "--project", dir}, "a run that is not there": {"run", "report", "20200101-000000-aaaaaa", "--project", dir},
 	} {
 		if code, _, errOut := ygg(t, args...); code != ExitRefused || errOut == "" {
 			t.Errorf("%s: exit %d, stderr %q", name, code, errOut)

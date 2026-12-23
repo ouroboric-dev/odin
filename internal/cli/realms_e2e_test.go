@@ -55,7 +55,7 @@ func TestARunOfTheToyRealmsBuildsAProductFromTwoRealms(t *testing.T) {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
 	id := runID(t, dir)
-	code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir)
+	code, out, errOut = ygg(t, "run", "approve", id, "design-gate", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "is done.") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -115,7 +115,7 @@ func TestARunOfTheToyRealmsBuildsAProductFromTwoRealms(t *testing.T) {
 	if st.Graph != "midgard-toy" || st.GraphVersion != "0.1.0" || len(st.Realms) != 2 || st.Leaves["repos/api"].Realm != "helheim-toy" || st.Leaves["repos/web"].Realm != "midgard-toy" {
 		t.Errorf("run.json: graph %s %s, realms %v, leaves %+v", st.Graph, st.GraphVersion, st.Realms, st.Leaves)
 	}
-	_, status, _ := ygg(t, "status", id, "--project", dir)
+	_, status, _ := ygg(t, "view", "status", id, "--project", dir)
 	for _, want := range []string{"graph:    midgard-toy 0.1.0", "(helheim-toy 0.1.0)", "(midgard-toy 0.1.0)", "tasks:    4 (4 done, 0 doing, 0 to do, 0 blocked)"} {
 		if !strings.Contains(status, want) {
 			t.Errorf("status lacks %q:\n%s", want, status)
@@ -174,7 +174,7 @@ func TestAnUnattendedRunOfTheToyRealmsGivesUpATaskAndExitsFive(t *testing.T) {
 	if got["gallery-T001"] != schema.TaskDone || got["gallery-T003"] != schema.TaskDone || got["gallery-T002"] != schema.TaskBlocked || got["gallery-T004"] != schema.TaskBlocked {
 		t.Errorf("task statuses = %v; the API tasks go on, and the web tasks are given up", got)
 	}
-	_, status, _ := ygg(t, "status", runID(t, dir), "--project", dir)
+	_, status, _ := ygg(t, "view", "status", runID(t, dir), "--project", dir)
 	if !strings.Contains(status, "blocked:  gallery-T002:") || !strings.Contains(status, "tasks:    4 (2 done, 0 doing, 0 to do, 2 blocked)") {
 		t.Errorf("status:\n%s", status)
 	}
@@ -203,7 +203,7 @@ func TestAnUnattendedRunWhoseConfigSaysEscalationStopStopsAtTheLoopAndExitsThree
 	if code != ExitStopped {
 		t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 	}
-	for _, want := range []string{"stopped at approval point gallery-t002-implement.", "ygg approve ", "ygg reject "} {
+	for _, want := range []string{"stopped at approval point gallery-t002-implement.", "ygg run approve ", "ygg run reject "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}

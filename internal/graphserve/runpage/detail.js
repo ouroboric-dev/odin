@@ -196,7 +196,7 @@
     note.setAttribute('role', 'status');
     note.hidden = said === '';
     box.append(note);
-    // what the answers printed (ygg approve and ygg reject), as text: the head line, then the text as it came
+    // what the answers printed (ygg run approve and ygg run reject), as text: the head line, then the text as it came
     YggRun.answerLines(doc, Date.now()).forEach(function (words) {
       var p = make('p', 'answer', words);
       box.append(p);

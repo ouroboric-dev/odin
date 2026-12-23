@@ -34,7 +34,7 @@ func (c *command) runWorkspace(f *flags) (string, error) {
 	}
 	if _, err := workspace.OpenList(dir).Lookup(name); err != nil {
 		if errors.Is(err, workspace.ErrUnknown) {
-			return "", fmt.Errorf("%s names the workspace %q, which is not in the list of workspaces: ygg workspace list shows them, ygg workspace add <name> <dir> adds one", from, name)
+			return "", fmt.Errorf("%s names the workspace %q, which is not in the list of workspaces: ygg dashboard workspace list shows them, ygg dashboard workspace add <name> <dir> adds one", from, name)
 		}
 		return "", err
 	}
@@ -130,5 +130,5 @@ func (c *command) indexAppend(l runindex.Line) {
 
 func (c *command) indexWarn(err error) {
 	fmt.Fprintf(c.err, "ygg: warning: the run index was not written (%v). The run goes on as it was; "+
-		"ygg workspace reindex <name> adds its runs to the index later.\n", err)
+		"ygg dashboard workspace reindex <name> adds its runs to the index later.\n", err)
 }

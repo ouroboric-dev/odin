@@ -81,7 +81,7 @@ func TestTheUIGateBlocksUntilApproved(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"## Screens of the UI design", "home", "viewer", "address /photo/1", "state expired", "An expired link shows that it has expired.", "ygg review " + r.State.ID + " ui-gate"} {
+			for _, want := range []string{"## Screens of the UI design", "home", "viewer", "address /photo/1", "state expired", "An expired link shows that it has expired.", "ygg run review " + r.State.ID + " ui-gate"} {
 				if !strings.Contains(string(b), want) {
 					t.Errorf("the gate file lacks %q:\n%s", want, b)
 				}
@@ -117,7 +117,7 @@ func TestARunWithNoUIRealmSkipsTheUIGate(t *testing.T) {
 	}
 }
 
-// choose opens the review of the run's pending UI gate, as ygg review does, and saves c on it. The run must be closed,
+// choose opens the review of the run's pending UI gate, as ygg run review does, and saves c on it. The run must be closed,
 // as it is once ygg has stopped at the gate.
 func choose(t *testing.T, project, id string, c uireview.Choices) string {
 	t.Helper()

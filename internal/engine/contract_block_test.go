@@ -88,7 +88,7 @@ func TestAnUnattendedRunBlocksTheTaskWhoseMoveChangesAContractAndGoesOn(t *testi
 			t.Errorf("the gate file lacks %q:\n%s", want, b)
 		}
 	}
-	for _, bad := range []string{"ygg approve", "ygg reject", "stopped for a decision"} {
+	for _, bad := range []string{"ygg run approve", "ygg run reject", "stopped for a decision"} {
 		if strings.Contains(string(b), bad) {
 			t.Errorf("the gate file has %q, and nobody is to decide it:\n%s", bad, b)
 		}
@@ -116,7 +116,7 @@ func TestAContractGateOutsideATaskStillStopsUnattended(t *testing.T) {
 		t.Fatalf("Advance() = %+v, %v; want a stop at the gate", out, err)
 	}
 	b, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "contract-gate-1.md"))
-	if !strings.Contains(string(b), "ygg approve") || !strings.Contains(string(b), "stopped for a decision") {
+	if !strings.Contains(string(b), "ygg run approve") || !strings.Contains(string(b), "stopped for a decision") {
 		t.Errorf("the gate file doesn't ask for a decision:\n%s", b)
 	}
 }

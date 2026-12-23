@@ -102,7 +102,7 @@ func TestDashboardServes(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	for _, name := range []string{"es", "other"} {
-		if code, _, e := ygg(t, "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
+		if code, _, e := ygg(t, "dashboard", "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
 			t.Fatalf("workspace add %s: %d %s", name, code, e)
 		}
 	}
@@ -110,7 +110,7 @@ func TestDashboardServes(t *testing.T) {
 	if code, _, e := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--workspace", "es"); code != ExitStopped {
 		t.Fatalf("run: exit %d, %s", code, e)
 	}
-	address, stop := graphServing(t, "dashboard", "--port", "0")
+	address, stop := graphServing(t, "dashboard", "serve", "--port", "0")
 	if !strings.HasSuffix(address, "/g/"+dashboardKey(t, cfg)+"/") {
 		t.Errorf("the address %s does not hold the file's key", address)
 	}
@@ -164,7 +164,7 @@ func TestDashboardPortInUse(t *testing.T) {
 	}
 	defer l.Close()
 	port := l.Addr().(*net.TCPAddr).Port
-	code, out, e := ygg(t, "dashboard", "--port", fmt.Sprint(port))
+	code, out, e := ygg(t, "dashboard", "serve", "--port", fmt.Sprint(port))
 	if code != ExitFailed {
 		t.Errorf("exit %d, want 1", code)
 	}

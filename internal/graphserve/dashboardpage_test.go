@@ -91,7 +91,7 @@ func TestLandingPageHasTheListAndTheWayToMakeOne(t *testing.T) {
 		`id="workspaces"`,
 		`id="note" role="status"`,
 		`id="empty" hidden`,
-		`<code>ygg workspace add NAME DIR</code>`,
+		`<code>ygg dashboard workspace add NAME DIR</code>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %s", want)

@@ -464,7 +464,7 @@ func (s *State) Newer(dir string) error {
 	return &newerRunError{dir: dir, fields: s.Unknown}
 }
 
-// LoadStateToRead reads dir/run.json for a caller that never saves it, such as ygg status or the run's page. It
+// LoadStateToRead reads dir/run.json for a caller that never saves it, such as ygg view status or the run's page. It
 // refuses what LoadState refuses, except the fields this build does not know: it reads the others, and names those in
 // State.Unknown.
 func LoadStateToRead(dir string) (*State, error) {

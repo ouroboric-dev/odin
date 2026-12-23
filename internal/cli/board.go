@@ -16,7 +16,7 @@ import (
 func (c *command) board(args []string) int {
 	var all bool
 	var list string
-	f, _, ok := c.parse("board", args, 0, func(fs *flag.FlagSet, f *flags) {
+	f, _, ok := c.parse("view board", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&all, "all", false, "show every project of the local list")
 		fs.StringVar(&list, "projects", "", "the list of projects (default $YGG_HOME/projects.yaml, else ~/.ygg/projects.yaml)")
 	})

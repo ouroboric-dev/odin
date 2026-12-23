@@ -141,7 +141,7 @@ func TestALeafThatPinsNoRealmIsRefusedWhateverTheUmbrellaPins(t *testing.T) {
 	if _, err := git.Run(ctx, dir, "commit", "-q", "-am", "repos/old pins no realm"); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host",
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host",
 		"--canary", "repos/old", "--rollout", "repos/web")
 	if code != ExitRefused || !strings.Contains(errOut, "pins no realm") {
 		t.Errorf("exit %d, want %d and %q:\n%s%s", code, ExitRefused, "pins no realm", out, errOut)
@@ -151,7 +151,7 @@ func TestALeafThatPinsNoRealmIsRefusedWhateverTheUmbrellaPins(t *testing.T) {
 // serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpMovesTheCanaryThenTheRolloutProduct(t *testing.T) {
 	dir, config := depsProject(t, "")
-	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host",
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host",
 		"--canary", filepath.Join(dir, "repos/api"), "--rollout", "repos/web")
 	if code != ExitDone || !strings.Contains(out, "repos/api (canary): 0.41.0 to 0.42.0: pass") || !strings.Contains(out, "repos/web (rollout): 0.41.0 to 0.42.0: pass") {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
@@ -173,7 +173,7 @@ func TestDepsBumpPutsAFailedCanaryBackAndTouchesNoRolloutProduct(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "repos/api/ok.txt")); err != nil { // the unit rung of api now fails
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api", "--rollout", "repos/web")
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api", "--rollout", "repos/web")
 	if code != ExitFailed || !strings.Contains(out, "repos/api (canary): 0.41.0 to 0.42.0: fail (the check unit failed") || !strings.Contains(errOut, "repos/api failed") {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -194,16 +194,16 @@ func TestDepsBumpRefusalsExitTwoAndLeaveNoTrace(t *testing.T) {
 		args []string
 		want string
 	}{
-		"a bump down":           {[]string{"deps", "bump", "golang.org/x/text", "0.40.0", "--canary", "repos/api"}, "goes down"},
-		"a rollout bump down":   {[]string{"deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "repos/api", "--rollout", "repos/old"}, "goes down"},
-		"no canary":             {[]string{"deps", "bump", "golang.org/x/text", "0.42.0"}, "needs --canary"},
-		"the project as canary": {[]string{"deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "."}, "not a leaf of the project"},
-		"a folder outside":      {[]string{"deps", "bump", "golang.org/x/text", "0.42.0", "--canary", t.TempDir()}, "not inside the project"},
-		"a package not there":   {[]string{"deps", "bump", "golang.org/x/other", "1.0.0", "--canary", "repos/api"}, "requires no package"},
-		"a pre-release":         {[]string{"deps", "bump", "golang.org/x/text", "0.42.0-rc.1", "--canary", "repos/api"}, "pre-release"},
-		"an option as package":  {[]string{"deps", "bump", "--", "-g", "0.42.0", "--canary", "repos/api"}, "not a package name"},
-		"too few arguments":     {[]string{"deps", "bump", "golang.org/x/text", "--canary", "repos/api"}, "want 2 argument(s)"},
-		"another subcommand":    {[]string{"deps", "audit"}, "usage:"},
+		"a bump down":           {[]string{"project", "deps", "bump", "golang.org/x/text", "0.40.0", "--canary", "repos/api"}, "goes down"},
+		"a rollout bump down":   {[]string{"project", "deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "repos/api", "--rollout", "repos/old"}, "goes down"},
+		"no canary":             {[]string{"project", "deps", "bump", "golang.org/x/text", "0.42.0"}, "needs --canary"},
+		"the project as canary": {[]string{"project", "deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "."}, "not a leaf of the project"},
+		"a folder outside":      {[]string{"project", "deps", "bump", "golang.org/x/text", "0.42.0", "--canary", t.TempDir()}, "not inside the project"},
+		"a package not there":   {[]string{"project", "deps", "bump", "golang.org/x/other", "1.0.0", "--canary", "repos/api"}, "requires no package"},
+		"a pre-release":         {[]string{"project", "deps", "bump", "golang.org/x/text", "0.42.0-rc.1", "--canary", "repos/api"}, "pre-release"},
+		"an option as package":  {[]string{"project", "deps", "bump", "--", "-g", "0.42.0", "--canary", "repos/api"}, "not a package name"},
+		"too few arguments":     {[]string{"project", "deps", "bump", "golang.org/x/text", "--canary", "repos/api"}, "want 2 argument(s)"},
+		"another subcommand":    {[]string{"project", "deps", "audit"}, "usage:"},
 	}
 	for name, c := range cases {
 		if code, out, errOut := ygg(t, append(c.args, common...)...); code != ExitRefused || !strings.Contains(errOut, c.want) {
@@ -225,7 +225,7 @@ func TestDepsBumpRunsToolAndChecksInTheSandboxOfEachLeafAndStopsIt(t *testing.T)
 	old := newDepsSandbox
 	newDepsSandbox = func(engine string, cfg sandbox.Config, work string) (gungnir.Sandbox, error) { return fake, nil }
 	t.Cleanup(func() { newDepsSandbox = old })
-	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api", "--rollout", "repos/web")
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api", "--rollout", "repos/web")
 	if code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -274,7 +274,7 @@ func TestDepsBumpRefusesALeafWhoseManifestHasUncommittedChanges(t *testing.T) {
 		if err := os.WriteFile(p, []byte(goMod("0.41.0")+"// dirty\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api", "--rollout", "repos/web")
+		code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api", "--rollout", "repos/web")
 		if code != ExitRefused || !strings.Contains(errOut, "uncommitted") || !strings.Contains(errOut, "commit or stash") {
 			t.Errorf("%s: exit %d:\n%s%s", file, code, out, errOut)
 		}
@@ -290,7 +290,7 @@ func TestDepsBumpRefusesALeafWhoseManifestHasUncommittedChanges(t *testing.T) {
 // serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpWritesAStartedLineBeforeTheToolRuns(t *testing.T) {
 	dir, config := depsProject(t, "")
-	if code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api"); code != ExitDone {
+	if code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api"); code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	_, rest, _ := strings.Cut(bumpLedger(t, dir), "\n") // the first line is the host line
@@ -311,9 +311,9 @@ func TestDepsBumpRefusalsWithASandboxStartNoSandboxAndLeaveNoTrace(t *testing.T)
 	}
 	t.Cleanup(func() { newDepsSandbox = old })
 	for name, args := range map[string][]string{
-		"a bump down":    {"deps", "bump", "golang.org/x/text", "0.40.0", "--canary", "repos/api"},
-		"a package none": {"deps", "bump", "golang.org/x/other", "1.0.0", "--canary", "repos/api"},
-		"a rollout down": {"deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "repos/api", "--rollout", "repos/old"},
+		"a bump down":    {"project", "deps", "bump", "golang.org/x/text", "0.40.0", "--canary", "repos/api"},
+		"a package none": {"project", "deps", "bump", "golang.org/x/other", "1.0.0", "--canary", "repos/api"},
+		"a rollout down": {"project", "deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "repos/api", "--rollout", "repos/old"},
 	} {
 		if code, out, errOut := ygg(t, append(args, "--project", dir, "--config", config)...); code != ExitRefused {
 			t.Errorf("%s: exit %d:\n%s%s", name, code, out, errOut)
@@ -329,7 +329,7 @@ func TestDepsBumpFailsAToolThatPlantsAGitRepositoryUnderNodeModulesAndRemovesIt(
 	depsFakeGoExtra = "mkdir -p node_modules/.c/.git && echo '[core]' > node_modules/.c/.git/config\n"
 	t.Cleanup(func() { depsFakeGoExtra = "" })
 	dir, config := depsProject(t, "")
-	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api", "--rollout", "repos/web")
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--host", "--canary", "repos/api", "--rollout", "repos/web")
 	if code != ExitFailed || !strings.Contains(errOut, "repos/api failed") || !strings.Contains(out, "git repository") {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -365,7 +365,7 @@ func TestDepsBumpWithNoSandboxAndNoHostIsRefusedBeforeTheLockAndLeavesNoTrace(t 
 // serial: uses a helper that changes the process environment or a package variable.
 func TestDepsBumpOnTheHostStartsItsLedgerWithTheHostLine(t *testing.T) {
 	dir, config := depsProject(t, "")
-	if code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api", "--host"); code != ExitDone {
+	if code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api", "--host"); code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	lines := strings.Split(strings.TrimSpace(bumpLedger(t, dir)), "\n")
@@ -388,7 +388,7 @@ func TestDepsBumpWithASandboxNeedsNoHostAndWritesNoHostLine(t *testing.T) {
 		old := newDepsSandbox
 		newDepsSandbox = func(engine string, cfg sandbox.Config, work string) (gungnir.Sandbox, error) { return fake, nil }
 		t.Cleanup(func() { newDepsSandbox = old })
-		args := append([]string{"deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api"}, extra...)
+		args := append([]string{"project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api"}, extra...)
 		if code, out, errOut := ygg(t, args...); code != ExitDone {
 			t.Fatalf("%v: exit %d:\n%s%s", extra, code, out, errOut)
 		}
@@ -407,7 +407,7 @@ func TestDepsBumpWhoseSandboxDoesNotStartIsNotReportedUnfinished(t *testing.T) {
 	old := newDepsSandbox
 	newDepsSandbox = func(string, sandbox.Config, string) (gungnir.Sandbox, error) { return nil, errors.New("no engine") }
 	t.Cleanup(func() { newDepsSandbox = old })
-	code, out, errOut := ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api")
+	code, out, errOut := ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api")
 	if code != ExitFailed {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -427,7 +427,7 @@ func depsServices(t *testing.T, dir, config string) (fake *sandboxfake.Sandbox, 
 		return fake, nil
 	}
 	t.Cleanup(func() { newDepsSandbox = old })
-	code, _, errOut = ygg(t, "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api")
+	code, _, errOut = ygg(t, "project", "deps", "bump", "golang.org/x/text", "0.42.0", "--project", dir, "--config", config, "--canary", "repos/api")
 	return fake, code, errOut, started
 }
 

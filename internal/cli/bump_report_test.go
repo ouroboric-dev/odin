@@ -73,7 +73,7 @@ func TestDoctorAndStatusAreSilentOnABumpThatEnded(t *testing.T) {
 	if code, _, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatal("run")
 	}
-	if _, out, _ := ygg(t, "status", runID(t, dir), "--project", dir); strings.Contains(out, "bump") {
+	if _, out, _ := ygg(t, "view", "status", runID(t, dir), "--project", dir); strings.Contains(out, "bump") {
 		t.Errorf("status on a bump that ended:\n%s", out)
 	}
 }
@@ -142,7 +142,7 @@ func TestStatusListsAnUnfinishedBumpAndItsContainers(t *testing.T) {
 		t.Fatalf("run: %s", errOut)
 	}
 	id := runID(t, dir)
-	_, out, _ := ygg(t, "status", id, "--project", dir)
+	_, out, _ := ygg(t, "view", "status", id, "--project", dir)
 	if strings.Contains(out, "bump") {
 		t.Errorf("status with no bump:\n%s", out)
 	}
@@ -153,7 +153,7 @@ func TestStatusListsAnUnfinishedBumpAndItsContainers(t *testing.T) {
 	if err := os.WriteFile(plain, append(b, sandboxExtra...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, out, _ = ygg(t, "status", id, "--project", dir)
+	_, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if strings.Contains(out, "git -C") {
 		t.Errorf("status offered git while a container may hold the product:\n%s", out)
 	}
@@ -192,7 +192,7 @@ func TestDoctorAndStatusDoNotOfferGitInAProductWhoseGitWasChanged(t *testing.T) 
 	if err := os.WriteFile(plain, append(b, sandboxExtra...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, out, _ = ygg(t, "status", runID(t, dir), "--project", dir)
+	_, out, _ = ygg(t, "view", "status", runID(t, dir), "--project", dir)
 	if strings.Contains(out, "Do not run git") || strings.Contains(out, "Run: git -C") {
 		t.Errorf("status:\n%s", out)
 	}

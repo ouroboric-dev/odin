@@ -8,7 +8,7 @@ import (
 )
 
 // Clock gives the run's times from its ledger's lines, of which it needs one or more. The clock ends at the last
-// run_finished, so grading a day later is not run time. ygg metrics and the graph editor's run view call it.
+// run_finished, so grading a day later is not run time. ygg view metrics and the graph editor's run view call it.
 func Clock(events []gungnir.Event) Time {
 	start, end := events[0].Time, events[len(events)-1].Time
 	for i := len(events) - 1; i >= 0; i-- {

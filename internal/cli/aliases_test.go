@@ -1,58 +1,62 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func notice(old, nw string) string {
-	return `ygg: "ygg ` + old + `" is now "ygg ` + nw + `"; the old name goes in the next release` + "\n"
-}
-
-func TestOldNamesPrintTheNewName(t *testing.T) {
+// All sixteen old top-level names are unknown commands: they run nothing and print no notice.
+func TestOldNamesAreUnknown(t *testing.T) {
 	t.Parallel()
 	p := t.TempDir()
-	cases := []struct {
-		old, nw       string
-		oldArgs, args []string
-	}{
-		{"starter", "project init", []string{"starter", "a", "b"}, []string{"project", "init", "a", "b"}},
-		{"pin", "library pin", []string{"pin", "--project", p}, []string{"library", "pin", "--project", p}},
-		{"deps bump", "project deps bump", []string{"deps", "bump"}, []string{"project", "deps", "bump"}},
-		{"deps", "project deps", []string{"deps"}, []string{"project", "deps"}},
-		{"runs rm", "run rm", []string{"runs", "rm", "nosuch", "--project", p}, []string{"run", "rm", "nosuch", "--project", p}},
-		{"runs rm", "run rm", []string{"runs", "rm", "--yes", "nosuch", "--project", p}, []string{"run", "rm", "--yes", "nosuch", "--project", p}},
-		{"status", "view status", []string{"status", "nosuch", "--project", p}, []string{"view", "status", "nosuch", "--project", p}},
-		{"metrics", "view metrics", []string{"metrics", "nosuch", "--project", p}, []string{"view", "metrics", "nosuch", "--project", p}},
-		{"board", "view board", []string{"board", "extra", "--project", p}, []string{"view", "board", "extra", "--project", p}},
-		{"workspace", "dashboard workspace", []string{"workspace"}, []string{"dashboard", "workspace"}},
-		{"workspace add", "dashboard workspace add", []string{"workspace", "add"}, []string{"dashboard", "workspace", "add"}},
-		{"record", "run record", []string{"record", "nosuch", "--project", p}, []string{"run", "record", "nosuch", "--project", p}},
-		{"report", "run report", []string{"report", "nosuch", "--project", p}, []string{"run", "report", "nosuch", "--project", p}},
-		{"resume", "run resume", []string{"resume", "nosuch", "--project", p}, []string{"run", "resume", "nosuch", "--project", p}},
-		{"approve", "run approve", []string{"approve", "nosuch", "g", "--project", p}, []string{"run", "approve", "nosuch", "g", "--project", p}},
-		{"reject", "run reject", []string{"reject", "nosuch", "g", "--project", p}, []string{"run", "reject", "nosuch", "g", "--project", p}},
-		{"retry", "run retry", []string{"retry", "nosuch", "t", "--project", p}, []string{"run", "retry", "nosuch", "t", "--project", p}},
-		{"review", "run review", []string{"review", "nosuch", "g", "--project", p}, []string{"run", "review", "nosuch", "g", "--project", p}},
-		{"grade", "run grade", []string{"grade", "nosuch", "--project", p}, []string{"run", "grade", "nosuch", "--project", p}},
-		{"score", "run score", []string{"score", "nosuch", "--project", p}, []string{"run", "score", "nosuch", "--project", p}},
-		{"dashboard", "dashboard serve", []string{"dashboard", "--port", "99999"}, []string{"dashboard", "serve", "--port", "99999"}},
+	umbrella := filepath.Join(p, "umbrella.yaml")
+	const body = "name: demo\n"
+	if err := os.WriteFile(umbrella, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(strings.Join(tc.oldArgs, " "), func(t *testing.T) {
+	cases := [][]string{
+		{"starter", "a", "b"},
+		{"pin", "lib", "abc123", "--project", p},
+		{"deps", "bump", "x", "1.0.0", "--canary", "a", "--project", p},
+		{"resume", "r1", "--project", p},
+		{"approve", "r1", "gate", "--project", p},
+		{"reject", "r1", "gate", "--project", p},
+		{"retry", "r1", "task", "--project", p},
+		{"review", "r1", "gate", "--project", p},
+		{"grade", "r1", "--project", p},
+		{"score", "r1", "--project", p},
+		{"record", "r1", "--project", p},
+		{"report", "r1", "--project", p},
+		{"status", "--project", p},
+		{"metrics"},
+		{"board"},
+		{"workspace", "list"},
+	}
+	if len(cases) != 16 {
+		t.Fatalf("%d cases, want 16", len(cases))
+	}
+	for _, args := range cases {
+		t.Run(args[0], func(t *testing.T) {
 			t.Parallel()
-			code, out, errs := runYgg(tc.oldArgs...)
-			ncode, nout, nerrs := runYgg(tc.args...)
-			if code != ncode || out != nout {
-				t.Errorf("old: exit %d out %q; new: exit %d out %q", code, out, ncode, nout)
+			code, out, errs := runYgg(args...)
+			if code != ExitRefused {
+				t.Errorf("exit %d, want %d", code, ExitRefused)
 			}
-			if n := notice(tc.old, tc.nw); !strings.HasPrefix(errs, n) {
-				t.Errorf("old stderr %q does not start with %q", errs, n)
+			if want := "ygg: unknown command \"" + args[0] + "\"\n"; !strings.HasPrefix(errs, want) || !strings.HasSuffix(errs, usage) {
+				t.Errorf("stderr %q, want it to start with %q and end with the usage", errs, want)
 			}
-			if strings.Contains(nerrs, "the old name goes in the next release\n") && strings.Contains(nerrs, `" is now "`) {
-				t.Errorf("the new name prints a notice: %q", nerrs)
+			if out != "" {
+				t.Errorf("stdout %q, want none", out)
+			}
+			if strings.Contains(errs, "the old name goes in the next release") || strings.Contains(errs, " is now ") {
+				t.Errorf("stderr holds a notice: %q", errs)
 			}
 		})
+	}
+	if got, err := os.ReadFile(umbrella); err != nil || string(got) != body {
+		t.Errorf("umbrella.yaml changed: %q, %v", got, err)
 	}
 }
 
@@ -71,6 +75,84 @@ func TestNewNamesPrintNoNotice(t *testing.T) {
 		_, _, errs := runYgg(args...)
 		if strings.Contains(errs, `" is now "`) {
 			t.Errorf("ygg %v: notice %q", args, errs)
+		}
+	}
+}
+
+// The nine old names of the run group are gone: each is an unknown command, and runs nothing.
+func TestOldRunNamesAreUnknown(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	code, out, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
+	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
+		t.Fatalf("run: exit %d, %q; want 3 at design-gate", code, out)
+	}
+	id := runID(t, dir)
+	before, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", id, "state.json"))
+	if err != nil {
+		t.Logf("no state.json to compare: %v", err)
+	}
+	for _, name := range []string{"resume", "approve", "reject", "retry", "review", "grade", "score", "record", "report"} {
+		args := []string{name, id, "--project", dir}
+		if name == "approve" || name == "reject" || name == "retry" || name == "review" {
+			args = []string{name, id, "design-gate", "--project", dir}
+		}
+		code, out, errs := runYgg(args...)
+		if code != ExitRefused {
+			t.Errorf("ygg %s: exit %d, want %d", name, code, ExitRefused)
+		}
+		if want := "ygg: unknown command \"" + name + "\"\n"; !strings.HasPrefix(errs, want) || !strings.HasSuffix(errs, usage) {
+			t.Errorf("ygg %s: stderr %q, want it to start with %q and end with the usage", name, errs, want)
+		}
+		if out != "" {
+			t.Errorf("ygg %s: stdout %q, want none", name, out)
+		}
+	}
+	if code, out, _ := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "waiting:  design-gate") {
+		t.Errorf("the gate no longer waits: exit %d:\n%s", code, out)
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", id, "state.json")); err == nil && string(after) != string(before) {
+		t.Error("an old name changed the state of the run")
+	}
+}
+
+// serial: sets YGG_HOME.
+func TestRunsRmYesAndBareDashboardAreRefused(t *testing.T) {
+	w := newRmWorld(t)
+	project := rmProject(t, "slotbook")
+	dir := w.add(t, project, rmRun{id: rmA, ws: "es"})
+
+	code, out, errOut := ygg(t, "runs", "rm", rmA, "--no-containers", "--project", project)
+	if code != ExitRefused || out != "" {
+		t.Fatalf("runs rm: exit %d, out %q, err %q; want 2 and no output", code, out, errOut)
+	}
+	wants(t, "the refusal", errOut, `ygg runs: unknown subcommand "rm"`, "rename <run-id> [<name>] [--project <dir>]")
+	if strings.Contains(errOut, "--level") {
+		t.Errorf("the runs usage still names rm: %q", errOut)
+	}
+	if gone(t, dir) || !w.held(t, dir) {
+		t.Errorf("runs rm touched the run: folder gone %v, in the index %v", gone(t, dir), w.held(t, dir))
+	}
+
+	code, out, errOut = ygg(t, "run", "rm", rmA, "--yes", "--no-containers", "--project", project)
+	if code != ExitRefused {
+		t.Fatalf("run rm --yes: exit %d, out %q, err %q; want 2", code, out, errOut)
+	}
+	if gone(t, dir) || !w.held(t, dir) {
+		t.Errorf("run rm --yes touched the run")
+	}
+	if strings.Contains(errOut, "goes in the next release") {
+		t.Errorf("a notice about --yes: %q", errOut)
+	}
+
+	helpCode, helpOut, _ := ygg(t, "dashboard", "--help")
+	if helpCode != ExitDone || helpOut == "" {
+		t.Fatalf("dashboard --help: exit %d, out %q", helpCode, helpOut)
+	}
+	for _, args := range [][]string{{"dashboard"}, {"dashboard", "--port", "0"}} {
+		code, out, errOut = ygg(t, args...)
+		if code != ExitRefused || out != "" || errOut != helpOut {
+			t.Errorf("%v: exit %d, out %q, err %q; want 2, no output and the help on stderr", args, code, out, errOut)
 		}
 	}
 }

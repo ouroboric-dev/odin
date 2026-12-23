@@ -93,7 +93,7 @@ func gradedRunOf(t *testing.T, withGrader bool, more string) (dir, config, id st
 func TestGradeGradesADoneRunAndPrintsTheScore(t *testing.T) {
 	dir, _, id, _ := gradedRun(t, true)
 	log := engineStub(t, tasktest.Results(map[string]string{"a thing is private": "failed"}), "[]")
-	code, out, errOut := ygg(t, "grade", id, "--project", dir)
+	code, out, errOut := ygg(t, "run", "grade", id, "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("grade: exit %d\n%s%s", code, out, errOut)
 	}
@@ -133,7 +133,7 @@ func TestGradeRefusesWithExitTwoAndBuildsNothing(t *testing.T) {
 	log := engineStub(t, tasktest.Results(nil), "[]")
 	os.MkdirAll(filepath.Join(tk.Dir, "retired"), 0o755)
 	os.WriteFile(filepath.Join(tk.Dir, "retired", "v1"), []byte("retired\n"), 0o644)
-	code, out, errOut := ygg(t, "grade", id, "--project", dir)
+	code, out, errOut := ygg(t, "run", "grade", id, "--project", dir)
 	if code != ExitRefused || !strings.Contains(errOut, "refused (retired)") || strings.Contains(out, "reward") {
 		t.Errorf("grade: exit %d\n%s%s", code, out, errOut)
 	}
@@ -148,11 +148,11 @@ func TestGradeRefusesWithExitTwoAndBuildsNothing(t *testing.T) {
 		t.Errorf("the ledger lacks the refusal:\n%s", led)
 	}
 	// A task named on the command line must be a task of the store; the run's brief must be its brief.
-	if code, _, errOut := ygg(t, "grade", id, "--project", dir, "--task", "no-such-task"); code != ExitRefused || !strings.Contains(errOut, "bad_task") {
+	if code, _, errOut := ygg(t, "run", "grade", id, "--project", dir, "--task", "no-such-task"); code != ExitRefused || !strings.Contains(errOut, "bad_task") {
 		t.Errorf("grade --task no-such-task: exit %d, %q", code, errOut)
 	}
 	// An id that is not a task id at all is a refusal too, not an error of Odin's own.
-	if code, _, errOut := ygg(t, "grade", id, "--project", dir, "--task", "Smoke_Notes"); code != ExitRefused || !strings.Contains(errOut, "bad_task") {
+	if code, _, errOut := ygg(t, "run", "grade", id, "--project", dir, "--task", "Smoke_Notes"); code != ExitRefused || !strings.Contains(errOut, "bad_task") {
 		t.Errorf("grade --task Smoke_Notes: exit %d, %q", code, errOut)
 	}
 }
@@ -161,20 +161,20 @@ func TestGradeRefusesWithExitTwoAndBuildsNothing(t *testing.T) {
 func TestGradeNeedsADoneRunAndTheGraderSection(t *testing.T) {
 	dir, _, id, _ := gradedRun(t, false)
 	engineStub(t, tasktest.Results(nil), "[]")
-	if code, _, errOut := ygg(t, "grade", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "grader") {
+	if code, _, errOut := ygg(t, "run", "grade", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "grader") {
 		t.Errorf("grade without a grader section: exit %d, %q", code, errOut)
 	}
-	if code, _, errOut := ygg(t, "grade", "20261015-090000-a1b2c3", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "no run") {
+	if code, _, errOut := ygg(t, "run", "grade", "20261015-090000-a1b2c3", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "no run") {
 		t.Errorf("grade of no run: exit %d, %q", code, errOut)
 	}
-	if code, _, _ := ygg(t, "grade", "--project", dir); code != ExitRefused {
+	if code, _, _ := ygg(t, "run", "grade", "--project", dir); code != ExitRefused {
 		t.Errorf("grade without a run id: exit %d", code)
 	}
 	// A run that did not finish is not graded: its sandboxes may be up and its work is not final.
 	p, _ := filepath.Abs("../../testdata/toy")
 	dir2, config2 := project(t, "script.yaml", "")
 	ygg(t, "run", "--project", dir2, "--config", config2, "--graph", p)
-	if code, _, errOut := ygg(t, "grade", runID(t, dir2), "--project", dir2); code != ExitRefused {
+	if code, _, errOut := ygg(t, "run", "grade", runID(t, dir2), "--project", dir2); code != ExitRefused {
 		t.Errorf("grade of a stopped run: exit %d, %q", code, errOut)
 	}
 	// With the grader section there, the status alone refuses a run that did not finish.
@@ -186,7 +186,7 @@ func TestGradeNeedsADoneRunAndTheGraderSection(t *testing.T) {
 		t.Fatalf("run.json = %v, %.200s", err, b)
 	}
 	os.WriteFile(state, []byte(strings.Replace(string(b), `"status": "done"`, `"status": "stopped"`, 1)), 0o644)
-	if code, _, errOut := ygg(t, "grade", id3, "--project", dir3); code != ExitRefused || !strings.Contains(errOut, "stopped") {
+	if code, _, errOut := ygg(t, "run", "grade", id3, "--project", dir3); code != ExitRefused || !strings.Contains(errOut, "stopped") {
 		t.Errorf("grade of a stopped run with a grader section: exit %d, %q", code, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(dir3, ".factory", "runs", id3, "score.json")); err == nil {
@@ -200,7 +200,7 @@ func TestGradeNeedsADoneRunAndTheGraderSection(t *testing.T) {
 func TestGradeGradesARunWhoseGradeWasSkipped(t *testing.T) {
 	dir, config, id, tk := gradedRunOf(t, false, "  - { id: score, kind: grade }\n")
 	engineStub(t, tasktest.Results(nil), "[]")
-	if code, _, errOut := ygg(t, "grade", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "grader") {
+	if code, _, errOut := ygg(t, "run", "grade", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "grader") {
 		t.Errorf("grade without a grader section: exit %d, %q", code, errOut)
 	}
 	b, _ := os.ReadFile(config)
@@ -208,7 +208,7 @@ func TestGradeGradesARunWhoseGradeWasSkipped(t *testing.T) {
 	if err := os.WriteFile(config, append(b, grader...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := ygg(t, "grade", id, "--project", dir); code != ExitDone || !strings.Contains(out, "reward:        1.0000") {
+	if code, out, errOut := ygg(t, "run", "grade", id, "--project", dir); code != ExitDone || !strings.Contains(out, "reward:        1.0000") {
 		t.Errorf("grade with the grader section: exit %d\n%s%s", code, out, errOut)
 	}
 }

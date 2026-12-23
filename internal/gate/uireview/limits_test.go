@@ -25,7 +25,7 @@ func manyScreens(n int) (schema.UI, Choices) {
 	return u, c
 }
 
-// ygg approve reads a decisions file of 64 KiB at most, so a larger one is refused when it is saved.
+// ygg run approve reads a decisions file of 64 KiB at most, so a larger one is refused when it is saved.
 func TestAFileTooLargeToBeReadIsRefused(t *testing.T) {
 	u, c := manyScreens(2100)
 	_, err := Decisions(u, 1, c)

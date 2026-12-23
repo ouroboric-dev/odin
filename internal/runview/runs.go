@@ -374,7 +374,7 @@ func viewRuns(spans []*span, on bool, last time.Time) []schema.RunViewRun {
 }
 
 // usageOf is the usage of a ledger line that records one session, or nil. It is metrics' rule (SessionUsage), so a
-// run's lines add up to what ygg metrics says; the run's own totals (run_finished, run_paused, run_failed) repeat the
+// run's lines add up to what ygg view metrics says; the run's own totals (run_finished, run_paused, run_failed) repeat the
 // sessions and carry none. A session of a local model bills nothing, and says so in local_sessions. A session
 // that spent nothing writes no usage fields: it is no usage. Metrics' unpriced sessions have no field in the view.
 func usageOf(e gungnir.Event) *schema.RunViewUsage {
