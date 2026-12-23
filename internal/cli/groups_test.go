@@ -74,9 +74,6 @@ func TestGroupUnknownSubcommandIsRefused(t *testing.T) {
 	}
 }
 
-// The new forms reach what the old names reach: same stdout, exit code and stderr
-// once the command's own name is set aside. Each pair gets real arguments.
-// serial: t.Setenv points HOME and the XDG folders at temp folders, which t.Parallel forbids.
 func TestBareRunStillDispatches(t *testing.T) {
 	t.Parallel()
 	proj := t.TempDir()

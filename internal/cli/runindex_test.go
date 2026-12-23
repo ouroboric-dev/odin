@@ -236,7 +236,7 @@ func TestWorkspaceReindexAndRemove(t *testing.T) {
 	if code, out, _ := ygg(t, "dashboard", "workspace", "reindex", "es"); code != ExitDone || !strings.Contains(out, "0") {
 		t.Errorf("reindex of the workspace folder: %d %q", code, out)
 	}
-	for _, args := range [][]string{{"workspace", "reindex", "nope"}, {"workspace", "reindex"}, {"workspace", "reindex", "es", "--root", "relative"}} {
+	for _, args := range [][]string{{"dashboard", "workspace", "reindex", "nope"}, {"dashboard", "workspace", "reindex"}, {"dashboard", "workspace", "reindex", "es", "--root", "relative"}} {
 		if code, _, _ := ygg(t, args...); code != ExitRefused {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}

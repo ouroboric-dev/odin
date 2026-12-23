@@ -311,9 +311,9 @@ func TestDepsBumpRefusalsWithASandboxStartNoSandboxAndLeaveNoTrace(t *testing.T)
 	}
 	t.Cleanup(func() { newDepsSandbox = old })
 	for name, args := range map[string][]string{
-		"a bump down":    {"deps", "bump", "golang.org/x/text", "0.40.0", "--canary", "repos/api"},
-		"a package none": {"deps", "bump", "golang.org/x/other", "1.0.0", "--canary", "repos/api"},
-		"a rollout down": {"deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "repos/api", "--rollout", "repos/old"},
+		"a bump down":    {"project", "deps", "bump", "golang.org/x/text", "0.40.0", "--canary", "repos/api"},
+		"a package none": {"project", "deps", "bump", "golang.org/x/other", "1.0.0", "--canary", "repos/api"},
+		"a rollout down": {"project", "deps", "bump", "golang.org/x/text", "0.42.0", "--canary", "repos/api", "--rollout", "repos/old"},
 	} {
 		if code, out, errOut := ygg(t, append(args, "--project", dir, "--config", config)...); code != ExitRefused {
 			t.Errorf("%s: exit %d:\n%s%s", name, code, out, errOut)

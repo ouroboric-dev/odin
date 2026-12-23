@@ -35,12 +35,12 @@ func TestWorkspaceCommands(t *testing.T) {
 	list := filepath.Join(cfg, "ygg", "workspaces.yaml")
 	before, _ := os.ReadFile(list)
 	for _, args := range [][]string{
-		{"workspace", "add", "example-studio", filepath.Join(root, "x")},
-		{"workspace", "add", "api", filepath.Join(root, "y")},
-		{"workspace", "add", "fine", "relative/dir"},
-		{"workspace", "remove", "nope"},
-		{"workspace", "bogus"},
-		{"workspace"},
+		{"dashboard", "workspace", "add", "example-studio", filepath.Join(root, "x")},
+		{"dashboard", "workspace", "add", "api", filepath.Join(root, "y")},
+		{"dashboard", "workspace", "add", "fine", "relative/dir"},
+		{"dashboard", "workspace", "remove", "nope"},
+		{"dashboard", "workspace", "bogus"},
+		{"dashboard", "workspace"},
 	} {
 		if code, _, _ := wsMain(t, args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)

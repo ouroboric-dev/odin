@@ -96,7 +96,7 @@ func TestUsageErrorsRefuseAndCreateNothing(t *testing.T) {
 		"run with a bad mode":   {"run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "fast"},
 		"approve without gate":  {"run", "approve", "20261015-090000-a1b2c3", "--project", dir},
 		"a path as the run id":  {"run", "approve", "../../../tmp", "design-gate", "--project", dir},
-		"status of a path":      {"status", "../..", "--project", dir},
+		"status of a path":      {"view", "status", "../..", "--project", dir},
 		"resume of no such run": {"run", "resume", "20261015-090000-a1b2c3", "--project", dir},
 	}
 	for name, args := range cases {

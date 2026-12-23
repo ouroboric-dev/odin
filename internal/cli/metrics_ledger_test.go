@@ -200,10 +200,10 @@ func TestYggMetricsRepairPathOfARunIDOnlyWhenNamed(t *testing.T) {
 		t.Errorf("--json: exit %d:\n%s", code, out)
 	}
 	for name, args := range map[string][]string{
-		"a range":  {"metrics", id + ".." + id, "--project", dir, "--repair-path"},
-		"compare":  {"metrics", "--compare", id, id, "--project", dir, "--repair-path"},
-		"json":     {"metrics", id, "--project", dir, "--repair-path", "--json"},
-		"a ledger": {"metrics", "--ledger", filepath.Join(run.Dir(dir, id), "ledger.jsonl"), "--repair-path"},
+		"a range":  {"view", "metrics", id + ".." + id, "--project", dir, "--repair-path"},
+		"compare":  {"view", "metrics", "--compare", id, id, "--project", dir, "--repair-path"},
+		"json":     {"view", "metrics", id, "--project", dir, "--repair-path", "--json"},
+		"a ledger": {"view", "metrics", "--ledger", filepath.Join(run.Dir(dir, id), "ledger.jsonl"), "--repair-path"},
 	} {
 		if code, out, errOut := ygg(t, args...); code != ExitRefused || out != "" || errOut == "" {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want a refusal", name, code, out, errOut)

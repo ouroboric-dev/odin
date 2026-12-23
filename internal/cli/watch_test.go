@@ -151,9 +151,9 @@ func TestStatusWatchNeedsAPositiveIntervalAndOnlyWithWatch(t *testing.T) {
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
 	for name, args := range map[string][]string{
-		"a zero interval":      {"status", id, "--watch", "--interval", "0s", "--project", dir},
-		"an interval too long": {"status", id, "--watch", "--interval", "2h", "--project", dir},
-		"an interval alone":    {"status", id, "--interval", "5s", "--project", dir},
+		"a zero interval":      {"view", "status", id, "--watch", "--interval", "0s", "--project", dir},
+		"an interval too long": {"view", "status", id, "--watch", "--interval", "2h", "--project", dir},
+		"an interval alone":    {"view", "status", id, "--interval", "5s", "--project", dir},
 	} {
 		if code, _, errOut := ygg(t, args...); code != ExitRefused || errOut == "" {
 			t.Errorf("%s: exit %d, stderr %q; want a refusal", name, code, errOut)

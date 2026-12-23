@@ -86,12 +86,12 @@ func TestYggMetricsRefusesWhatItCannotTrustOrReadAndWritesNothing(t *testing.T) 
 	}
 	sameTree(t, "a successful ygg metrics", before, snapshot(t, dir))
 	for name, args := range map[string][]string{
-		"no run id":               {"metrics", "--project", dir},
-		"a path as run id":        {"metrics", "../../x", "--project", dir},
-		"a run that is not there": {"metrics", "20200101-000000-aaaaaa", "--project", dir},
-		"a range backwards":       {"metrics", "20300101-000000-aaaaaa..20200101-000000-aaaaaa", "--project", dir},
-		"a range with no run":     {"metrics", "20200101-000000-aaaaaa..20200102-000000-aaaaaa", "--project", dir},
-		"compare with one":        {"metrics", "--compare", id, "--project", dir},
+		"no run id":               {"view", "metrics", "--project", dir},
+		"a path as run id":        {"view", "metrics", "../../x", "--project", dir},
+		"a run that is not there": {"view", "metrics", "20200101-000000-aaaaaa", "--project", dir},
+		"a range backwards":       {"view", "metrics", "20300101-000000-aaaaaa..20200101-000000-aaaaaa", "--project", dir},
+		"a range with no run":     {"view", "metrics", "20200101-000000-aaaaaa..20200102-000000-aaaaaa", "--project", dir},
+		"compare with one":        {"view", "metrics", "--compare", id, "--project", dir},
 	} {
 		if code, _, errOut := ygg(t, args...); code != ExitRefused || errOut == "" {
 			t.Errorf("%s: exit %d, stderr %q; want a refusal", name, code, errOut)
@@ -137,10 +137,10 @@ func TestYggMetricsCompareRefusals(t *testing.T) {
 	other := anotherRun(t, dir, config)
 	before := snapshot(t, dir)
 	for name, args := range map[string][]string{
-		"a range argument": {"metrics", "--compare", id + ".." + other, other, "--project", dir},
-		"one id":           {"metrics", "--compare", id, "--project", dir},
-		"a missing id":     {"metrics", "--compare", id, "20200101-000000-aaaaaa", "--project", dir},
-		"a traversal id":   {"metrics", "--compare", id, "../x", "--project", dir},
+		"a range argument": {"view", "metrics", "--compare", id + ".." + other, other, "--project", dir},
+		"one id":           {"view", "metrics", "--compare", id, "--project", dir},
+		"a missing id":     {"view", "metrics", "--compare", id, "20200101-000000-aaaaaa", "--project", dir},
+		"a traversal id":   {"view", "metrics", "--compare", id, "../x", "--project", dir},
 	} {
 		code, out, errOut := ygg(t, args...)
 		if code != ExitRefused || out != "" || errOut == "" {
