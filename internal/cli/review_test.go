@@ -61,7 +61,7 @@ func uiToy(t *testing.T) (dir, id string) {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
 	id = runID(t, dir)
-	code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir)
+	code, out, errOut = ygg(t, "run", "approve", id, "design-gate", "--project", dir)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point ui-gate") || !strings.Contains(out, "ygg run review "+id+" ui-gate") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -77,7 +77,7 @@ func chooseOnThePage(t *testing.T, dir, id, choices string) {
 	var errOut strings.Builder
 	exit := make(chan int, 1)
 	go func() {
-		code := Main(ctx, []string{"review", id, "ui-gate", "--project", dir}, write, &errOut)
+		code := Main(ctx, []string{"run", "review", id, "ui-gate", "--project", dir}, write, &errOut)
 		write.Close()
 		exit <- code
 	}()
@@ -151,22 +151,22 @@ func TestApproveAndRejectReadTheChoicesSavedOnTheReviewPage(t *testing.T) {
 	t.Parallel()
 	dir, id := uiToy(t)
 	chooseOnThePage(t, dir, id, screenToChange)
-	if code, _, errOut := ygg(t, "approve", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg run reject "+id+" ui-gate") {
+	if code, _, errOut := ygg(t, "run", "approve", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg run reject "+id+" ui-gate") {
 		t.Fatalf("approve over a change: exit %d: %s", code, errOut)
 	}
-	code, out, errOut := ygg(t, "reject", id, "ui-gate", "--project", dir)
+	code, out, errOut := ygg(t, "run", "reject", id, "ui-gate", "--project", dir)
 	if code != ExitStopped || !strings.Contains(out, "choices saved in") || !strings.Contains(out, "stopped at approval point ui-gate") {
 		t.Fatalf("reject: exit %d:\n%s%s", code, out, errOut)
 	}
 	// The new design has no choice saved: a rejection needs one, or a reason.
-	if code, _, errOut = ygg(t, "reject", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "reason") {
+	if code, _, errOut = ygg(t, "run", "reject", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "reason") {
 		t.Fatalf("reject with nothing: exit %d: %s", code, errOut)
 	}
 	chooseOnThePage(t, dir, id, screensApproved)
-	if code, _, errOut = ygg(t, "reject", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg run approve "+id+" ui-gate") {
+	if code, _, errOut = ygg(t, "run", "reject", id, "ui-gate", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "ygg run approve "+id+" ui-gate") {
 		t.Fatalf("reject over an approval: exit %d: %s", code, errOut)
 	}
-	code, out, errOut = ygg(t, "approve", id, "ui-gate", "--project", dir)
+	code, out, errOut = ygg(t, "run", "approve", id, "ui-gate", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "choices saved in") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -186,23 +186,23 @@ func TestOnlyANamedDecisionsFileOverridesTheSavedVerdict(t *testing.T) {
 	dir, id := uiToy(t)
 	chooseOnThePage(t, dir, id, screenToChange)
 	for name, args := range map[string][]string{"a note": {"--note", "Approved after a call."}, "an empty note": {"--note", ""}} {
-		code, _, errOut := ygg(t, append([]string{"approve", id, "ui-gate", "--project", dir}, args...)...)
+		code, _, errOut := ygg(t, append([]string{"run", "approve", id, "ui-gate", "--project", dir}, args...)...)
 		if code != ExitRefused || !strings.Contains(errOut, "--decisions") {
 			t.Fatalf("approve with %s over a send-back: exit %d: %s", name, code, errOut)
 		}
 	}
 	file := writeFile(t, "decisions.json", `{"decisions": [{"id": "after-the-call", "text": "Approved after a call."}]}`)
-	code, out, errOut := ygg(t, "approve", id, "ui-gate", "--project", dir, "--decisions", file)
+	code, out, errOut := ygg(t, "run", "approve", id, "ui-gate", "--project", dir, "--decisions", file)
 	if code != ExitDone || !strings.Contains(errOut, "were not used") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
 
 	dir, id = uiToy(t)
 	chooseOnThePage(t, dir, id, screensApproved)
-	if code, _, errOut = ygg(t, "reject", id, "ui-gate", "--project", dir, "--reason", "No."); code != ExitRefused || !strings.Contains(errOut, "--decisions") {
+	if code, _, errOut = ygg(t, "run", "reject", id, "ui-gate", "--project", dir, "--reason", "No."); code != ExitRefused || !strings.Contains(errOut, "--decisions") {
 		t.Fatalf("reject with a reason over an approval: exit %d: %s", code, errOut)
 	}
-	code, out, errOut = ygg(t, "approve", id, "ui-gate", "--project", dir, "--note", "Go.")
+	code, out, errOut = ygg(t, "run", "approve", id, "ui-gate", "--project", dir, "--note", "Go.")
 	if code != ExitDone || !strings.Contains(errOut, "were not used") {
 		t.Fatalf("approve with a note over an approval: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -213,25 +213,25 @@ func TestReviewRefusesWhatHasNoPageAndExportsOne(t *testing.T) {
 	dir, id := uiToy(t)
 	file := filepath.Join(t.TempDir(), "review.html")
 	for name, args := range map[string][]string{
-		"another gate":   {"review", id, "design-gate", "--project", dir},
-		"no gate":        {"review", id, "--project", dir},
-		"no run":         {"review", "20261015-090000-a1b2c3", "ui-gate", "--project", dir},
-		"a path as id":   {"review", "../..", "ui-gate", "--project", dir},
-		"a port and out": {"review", id, "ui-gate", "--project", dir, "--port", "8000", "--export", file},
-		"a bad port":     {"review", id, "ui-gate", "--project", dir, "--port", "70000"},
+		"another gate":   {"run", "review", id, "design-gate", "--project", dir},
+		"no gate":        {"run", "review", id, "--project", dir},
+		"no run":         {"run", "review", "20261015-090000-a1b2c3", "ui-gate", "--project", dir},
+		"a path as id":   {"run", "review", "../..", "ui-gate", "--project", dir},
+		"a port and out": {"run", "review", id, "ui-gate", "--project", dir, "--port", "8000", "--export", file},
+		"a bad port":     {"run", "review", id, "ui-gate", "--project", dir, "--port", "70000"},
 	} {
 		if code, _, errOut := ygg(t, args...); code != ExitRefused {
 			t.Errorf("%s: exit %d: %s", name, code, errOut)
 		}
 	}
-	if code, out, errOut := ygg(t, "review", id, "ui-gate", "--project", dir, "--export", file); code != ExitDone || !strings.Contains(out, file) {
+	if code, out, errOut := ygg(t, "run", "review", id, "ui-gate", "--project", dir, "--export", file); code != ExitDone || !strings.Contains(out, file) {
 		t.Fatalf("export: exit %d:\n%s%s", code, out, errOut)
 	}
 	if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), "srcdoc=") {
 		t.Errorf("the exported page: %v", err)
 	}
 	// An export never writes over a file.
-	if code, _, _ := ygg(t, "review", id, "ui-gate", "--project", dir, "--export", file); code != ExitRefused {
+	if code, _, _ := ygg(t, "run", "review", id, "ui-gate", "--project", dir, "--export", file); code != ExitRefused {
 		t.Errorf("a second export: exit %d", code)
 	}
 	if s, err := run.LoadState(run.Dir(dir, id)); err != nil || s.Pending != "ui-gate" {

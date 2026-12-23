@@ -84,8 +84,8 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	cmds := map[string]func([]string) int{
-		"run": c.runGroup, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review, "graph": c.graph,
-		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "grade": c.grade, "deps": c.deps, "metrics": c.metrics, "record": c.record, "pin": c.pin, "starter": c.starter, "score": c.score, "report": c.report, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "runs": c.runs, "init": c.init, "project": c.project,
+		"run": c.runGroup, "graph": c.graph,
+		"status": c.status, "doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "deps": c.deps, "metrics": c.metrics, "pin": c.pin, "starter": c.starter, "board": c.board, "bridge": c.bridge, "workspace": c.workspace, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "runs": c.runs, "init": c.init, "project": c.project,
 	}
 	switch args[0] {
 	case "--help", "-h", "help":
@@ -115,15 +115,6 @@ var oldNames = []oldName{
 	{old: "pin", new: "library pin"},
 	{old: "deps", new: "project deps", withSub: true},
 	{old: "runs rm", new: "run rm"},
-	{old: "resume", new: "run resume"},
-	{old: "approve", new: "run approve"},
-	{old: "reject", new: "run reject"},
-	{old: "retry", new: "run retry"},
-	{old: "review", new: "run review"},
-	{old: "grade", new: "run grade"},
-	{old: "score", new: "run score"},
-	{old: "record", new: "run record"},
-	{old: "report", new: "run report"},
 	{old: "status", new: "view status"},
 	{old: "metrics", new: "view metrics"},
 	{old: "board", new: "view board"},

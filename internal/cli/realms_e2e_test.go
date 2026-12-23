@@ -55,7 +55,7 @@ func TestARunOfTheToyRealmsBuildsAProductFromTwoRealms(t *testing.T) {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
 	id := runID(t, dir)
-	code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir)
+	code, out, errOut = ygg(t, "run", "approve", id, "design-gate", "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "is done.") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}

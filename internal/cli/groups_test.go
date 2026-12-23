@@ -86,15 +86,6 @@ func TestNewFormsDoWhatTheOldNamesDo(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	p := "--project=" + proj
 	pairs := [][2][]string{
-		{{"run", "resume", "r-1", p}, {"resume", "r-1", p}},
-		{{"run", "approve", "r-1", "gate", p}, {"approve", "r-1", "gate", p}},
-		{{"run", "reject", "r-1", "gate", "--reason", "no", p}, {"reject", "r-1", "gate", "--reason", "no", p}},
-		{{"run", "retry", "r-1", "task", p}, {"retry", "r-1", "task", p}},
-		{{"run", "review", "r-1", "gate", "--export", "x.html", p}, {"review", "r-1", "gate", "--export", "x.html", p}},
-		{{"run", "grade", "r-1", p}, {"grade", "r-1", p}},
-		{{"run", "score", "r-1", "--score", "5", "--well", "a", "--wrong", "b", p}, {"score", "r-1", "--score", "5", "--well", "a", "--wrong", "b", p}},
-		{{"run", "record", "r-1", p}, {"record", "r-1", p}},
-		{{"run", "report", "r-1", p}, {"report", "r-1", p}},
 		{{"run", "start", "--graph", "nope", p}, {"run", "--graph", "nope", p}},
 		{{"run", "--graph", "nope", p}, {"run", "--graph", "nope", p}},
 		{{"run", "rm", "r-1", "--dry-run", "--no-containers", p}, {"runs", "rm", "r-1", "--dry-run", "--no-containers", p}},

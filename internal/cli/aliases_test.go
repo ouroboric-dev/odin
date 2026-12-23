@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,15 +29,6 @@ func TestOldNamesPrintTheNewName(t *testing.T) {
 		{"board", "view board", []string{"board", "extra", "--project", p}, []string{"view", "board", "extra", "--project", p}},
 		{"workspace", "dashboard workspace", []string{"workspace"}, []string{"dashboard", "workspace"}},
 		{"workspace add", "dashboard workspace add", []string{"workspace", "add"}, []string{"dashboard", "workspace", "add"}},
-		{"record", "run record", []string{"record", "nosuch", "--project", p}, []string{"run", "record", "nosuch", "--project", p}},
-		{"report", "run report", []string{"report", "nosuch", "--project", p}, []string{"run", "report", "nosuch", "--project", p}},
-		{"resume", "run resume", []string{"resume", "nosuch", "--project", p}, []string{"run", "resume", "nosuch", "--project", p}},
-		{"approve", "run approve", []string{"approve", "nosuch", "g", "--project", p}, []string{"run", "approve", "nosuch", "g", "--project", p}},
-		{"reject", "run reject", []string{"reject", "nosuch", "g", "--project", p}, []string{"run", "reject", "nosuch", "g", "--project", p}},
-		{"retry", "run retry", []string{"retry", "nosuch", "t", "--project", p}, []string{"run", "retry", "nosuch", "t", "--project", p}},
-		{"review", "run review", []string{"review", "nosuch", "g", "--project", p}, []string{"run", "review", "nosuch", "g", "--project", p}},
-		{"grade", "run grade", []string{"grade", "nosuch", "--project", p}, []string{"run", "grade", "nosuch", "--project", p}},
-		{"score", "run score", []string{"score", "nosuch", "--project", p}, []string{"run", "score", "nosuch", "--project", p}},
 		{"dashboard", "dashboard serve", []string{"dashboard", "--port", "99999"}, []string{"dashboard", "serve", "--port", "99999"}},
 	}
 	for _, tc := range cases {
@@ -72,5 +65,42 @@ func TestNewNamesPrintNoNotice(t *testing.T) {
 		if strings.Contains(errs, `" is now "`) {
 			t.Errorf("ygg %v: notice %q", args, errs)
 		}
+	}
+}
+
+// The nine old names of the run group are gone: each is an unknown command, and runs nothing.
+func TestOldRunNamesAreUnknown(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	code, out, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
+	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
+		t.Fatalf("run: exit %d, %q; want 3 at design-gate", code, out)
+	}
+	id := runID(t, dir)
+	before, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", id, "state.json"))
+	if err != nil {
+		t.Logf("no state.json to compare: %v", err)
+	}
+	for _, name := range []string{"resume", "approve", "reject", "retry", "review", "grade", "score", "record", "report"} {
+		args := []string{name, id, "--project", dir}
+		if name == "approve" || name == "reject" || name == "retry" || name == "review" {
+			args = []string{name, id, "design-gate", "--project", dir}
+		}
+		code, out, errs := runYgg(args...)
+		if code != ExitRefused {
+			t.Errorf("ygg %s: exit %d, want %d", name, code, ExitRefused)
+		}
+		if want := "ygg: unknown command \"" + name + "\"\n"; !strings.HasPrefix(errs, want) || !strings.HasSuffix(errs, usage) {
+			t.Errorf("ygg %s: stderr %q, want it to start with %q and end with the usage", name, errs, want)
+		}
+		if out != "" {
+			t.Errorf("ygg %s: stdout %q, want none", name, out)
+		}
+	}
+	if code, out, _ := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "waiting:  design-gate") {
+		t.Errorf("the gate no longer waits: exit %d:\n%s", code, out)
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", id, "state.json")); err == nil && string(after) != string(before) {
+		t.Error("an old name changed the state of the run")
 	}
 }

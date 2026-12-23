@@ -78,7 +78,7 @@ func TestRejectOverruleIsRefusedWithNothingChangedUnlessItNamesAReviewersOpenFin
 		"no id":                        {[]string{"--reason", reason, "--overrule", ""}, "--overrule takes finding ids with commas between them, and one of these is empty"},
 	}
 	for name, c := range refusals {
-		code, out, errOut := ygg(t, append([]string{"reject", id, "build", "--project", dir}, c.args...)...)
+		code, out, errOut := ygg(t, append([]string{"run", "reject", id, "build", "--project", dir}, c.args...)...)
 		if code != ExitRefused || !strings.Contains(errOut, c.want) {
 			t.Errorf("%s: exit %d:\n%s%s\nwant a refusal that says %q", name, code, out, errOut, c.want)
 		}
@@ -89,7 +89,7 @@ func TestRejectOverruleIsRefusedWithNothingChangedUnlessItNamesAReviewersOpenFin
 		}
 	}
 
-	code, out, errOut = ygg(t, "reject", id, "build", "--project", dir, "--reason", reason, "--overrule", "spec-1")
+	code, out, errOut = ygg(t, "run", "reject", id, "build", "--project", dir, "--reason", reason, "--overrule", "spec-1")
 	if code != ExitDone || !strings.Contains(out, "is done") {
 		t.Fatalf("reject --overrule: exit %d:\n%s%s\nwant the loop to pass, though the reviewer repeats spec-1", code, out, errOut)
 	}
@@ -116,7 +116,7 @@ func TestRejectOverruleIsRefusedWithNothingChangedUnlessItNamesAReviewersOpenFin
 	if strings.Contains(out, "\noverruled: ") {
 		t.Errorf("status lists a person's overruling among those of a check:\n%s", out)
 	}
-	if code, out, errOut := ygg(t, "report", id, "--project", dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone {
 		t.Fatalf("report: exit %d:\n%s%s", code, out, errOut)
 	}
 	report, _ := os.ReadFile(filepath.Join(run.Dir(dir, id), "report.md"))

@@ -194,7 +194,7 @@ func anotherRun(t *testing.T, dir, config string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		code, out, errOut = ygg(t, "approve", id, s.Pending, "--project", dir)
+		code, out, errOut = ygg(t, "run", "approve", id, s.Pending, "--project", dir)
 	}
 	if code != ExitDone || id == "" {
 		t.Fatalf("exit %d, run %q:\n%s%s", code, id, out, errOut)

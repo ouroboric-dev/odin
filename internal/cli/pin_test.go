@@ -231,7 +231,7 @@ func TestARunInFlightIgnoresAPinMove(t *testing.T) {
 	}
 
 	// The resume reads the pack: it goes on, the pack's bytes and the recorded hash stay.
-	if code, out, errOut := ygg(t, "approve", id, "design-gate", "--project", p.dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--project", p.dir); code != ExitDone {
 		t.Fatalf("approve after the pin move: exit %d:\n%s%s", code, out, errOut)
 	}
 	if got, disk := hashOf(); got != recorded || disk != recorded {
@@ -265,7 +265,7 @@ func TestTheRecordCarriesTheProcess(t *testing.T) {
 	t.Parallel()
 	p := newLibProject(t)
 	id := p.runToGate(t)
-	if code, out, errOut := ygg(t, "record", id, "--project", p.dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "record", id, "--project", p.dir); code != ExitDone {
 		t.Fatalf("record: exit %d:\n%s%s", code, out, errOut)
 	}
 	data := mustRead(t, filepath.Join(p.dir, ".factory", "runs", id, "record.json"))
@@ -305,7 +305,7 @@ func TestTheRecordCarriesTheProcess(t *testing.T) {
 	// A legacy run's record has no process, and validates as before.
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	legacy, _ := walk(t, dir, config)
-	if code, out, errOut := ygg(t, "record", legacy, "--project", dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "record", legacy, "--project", dir); code != ExitDone {
 		t.Fatalf("record of a legacy run: exit %d:\n%s%s", code, out, errOut)
 	}
 	old := mustRead(t, filepath.Join(dir, ".factory", "runs", legacy, "record.json"))

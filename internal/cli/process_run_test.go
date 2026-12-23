@@ -117,7 +117,7 @@ func TestALibraryGraphRunsFromTheCommandLine(t *testing.T) {
 	if err != nil || !strings.Contains(string(graph), "max_turns: 4") {
 		t.Errorf("the process pack's graph.yaml (%v):\n%s", err, graph)
 	}
-	if code, out, errOut := ygg(t, "approve", id, "design-gate", "--project", dir); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--project", dir); code != ExitDone {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 	}
 	u, err := schema.LoadUmbrella(dir)

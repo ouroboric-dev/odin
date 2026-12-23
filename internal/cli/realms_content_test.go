@@ -392,7 +392,7 @@ func (r *realRealms) build(t *testing.T, config, graph string) (dir, id string, 
 	// The owner decides at the design gate and answers the design's question: the spec must cite the decision.
 	decisions := writeFile(t, "decisions.json", `{"decisions": [{"id": "guest-download", "text": "Guests may download photos."}], `+
 		`"answers": [{"question": "q1", "text": "Yes, guests may."}]}`)
-	code, out, errOut = ygg(t, "approve", id, "design-gate", "--project", dir, "--decisions", decisions)
+	code, out, errOut = ygg(t, "run", "approve", id, "design-gate", "--project", dir, "--decisions", decisions)
 	// When the graph has the UI gate, the run waits there: the owner chooses on the review page, and ygg approve reads
 	// what she saved (change product UI, UI-T07).
 	if r.graph.Index("ui-gate") >= 0 {
@@ -401,7 +401,7 @@ func (r *realRealms) build(t *testing.T, config, graph string) (dir, id string, 
 			t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
 		}
 		chooseOnThePage(t, dir, id, screensApproved)
-		code, out, errOut = ygg(t, "approve", id, "ui-gate", "--project", dir)
+		code, out, errOut = ygg(t, "run", "approve", id, "ui-gate", "--project", dir)
 	}
 	if code != ExitDone || !strings.Contains(out, "is done.") {
 		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)

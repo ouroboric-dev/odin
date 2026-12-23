@@ -71,7 +71,7 @@ func runFiles(t *testing.T, runDir string) string {
 func TestRetryBuildsAGivenUpTaskOfARunThatEndedAndItsDependents(t *testing.T) {
 	t.Parallel()
 	dir, id, runDir, _, _ := givenUpGallery(t)
-	code, out, errOut := ygg(t, "retry", id, "gallery-T002", "--reason", "Build the page this time.", "--project", dir)
+	code, out, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--reason", "Build the page this time.", "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("retry: exit %d, want %d:\n%s%s", code, ExitDone, out, errOut)
 	}
@@ -101,7 +101,7 @@ func TestRetryBuildsAGivenUpTaskOfARunThatEndedAndItsDependents(t *testing.T) {
 		t.Errorf("ygg metrics does not count the retry as an intervention:\n%s", metrics)
 	}
 	// Nothing is blocked now: a second retry is refused.
-	if code, _, errOut := ygg(t, "retry", id, "gallery-T002", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "not blocked") {
+	if code, _, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "not blocked") {
 		t.Errorf("a retry of a done task: exit %d, %q", code, errOut)
 	}
 }
@@ -114,7 +114,7 @@ func TestRetryRefusesARunThatIsRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "retry", id, "gallery-T002", "--project", dir)
+	code, out, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--project", dir)
 	unlock()
 	if code != ExitRefused || !strings.Contains(errOut, "is running") || !strings.Contains(errOut, id) {
 		t.Errorf("retry of a running run: exit %d:\n%s%s\nwant a refusal that says the run is running", code, out, errOut)
@@ -128,11 +128,11 @@ func TestRetryRefusesATaskThatIsNotBlocked(t *testing.T) {
 	t.Parallel()
 	dir, id, runDir, _, _ := givenUpGallery(t)
 	before := runFiles(t, runDir)
-	code, out, errOut := ygg(t, "retry", id, "gallery-T001", "--project", dir)
+	code, out, errOut := ygg(t, "run", "retry", id, "gallery-T001", "--project", dir)
 	if code != ExitRefused || !strings.Contains(errOut, "task gallery-T001 is done, not blocked") {
 		t.Errorf("retry of a done task: exit %d:\n%s%s", code, out, errOut)
 	}
-	if code, _, errOut := ygg(t, "retry", id, "gallery-T009", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "has no task gallery-T009") || !strings.Contains(errOut, "gallery-T002") {
+	if code, _, errOut := ygg(t, "run", "retry", id, "gallery-T009", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "has no task gallery-T009") || !strings.Contains(errOut, "gallery-T002") {
 		t.Errorf("retry of a task the plan lacks: exit %d, %q; want a refusal that lists the task given up", code, errOut)
 	}
 	if runFiles(t, runDir) != before {
@@ -144,7 +144,7 @@ func TestRetryRefusesATaskBlockedOnlyBecauseOfAnotherAndNamesThatTask(t *testing
 	t.Parallel()
 	dir, id, runDir, _, _ := givenUpGallery(t)
 	before := runFiles(t, runDir)
-	code, out, errOut := ygg(t, "retry", id, "gallery-T004", "--project", dir)
+	code, out, errOut := ygg(t, "run", "retry", id, "gallery-T004", "--project", dir)
 	if code != ExitRefused || !strings.Contains(errOut, "task gallery-T004 is blocked only because it depends on gallery-T002") || !strings.Contains(errOut, "ygg run retry "+id+" gallery-T002") {
 		t.Errorf("retry of a dependent: exit %d:\n%s%s\nwant a refusal that names gallery-T002", code, out, errOut)
 	}
@@ -168,7 +168,7 @@ func TestRetryRefusesARunThatCannotBeResumed(t *testing.T) {
 		if err := os.WriteFile(rules, append(old, []byte("\nA rule added after the run started.\n")...), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		code, out, errOut := ygg(t, "retry", id, "gallery-T002", "--project", dir)
+		code, out, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--project", dir)
 		if code != ExitRefused || !strings.Contains(errOut, "can't be resumed") || !strings.Contains(errOut, "the realm helheim-toy changed since the run started") {
 			t.Errorf("retry after a realm changed: exit %d:\n%s%s\nwant the refusal of a resume", code, out, errOut)
 		}
@@ -183,7 +183,7 @@ func TestRetryRefusesARunThatCannotBeResumed(t *testing.T) {
 		if err := os.WriteFile(brief, []byte("Build another product.\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		code, out, errOut := ygg(t, "retry", id, "gallery-T002", "--project", dir)
+		code, out, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--project", dir)
 		if code != ExitRefused || !strings.Contains(errOut, "can't be resumed") || !strings.Contains(errOut, "the brief changed") {
 			t.Errorf("retry after the brief changed: exit %d:\n%s%s", code, out, errOut)
 		}
@@ -198,10 +198,10 @@ func TestRetryRefusesBadUsageAndAReasonOfMoreThanOneLine(t *testing.T) {
 	dir, id, runDir, _, _ := givenUpGallery(t)
 	before := runFiles(t, runDir)
 	for name, args := range map[string][]string{
-		"no task":             {"retry", id, "--project", dir},
-		"a reason of 2 lines": {"retry", id, "gallery-T002", "--reason", "one\ntwo", "--project", dir},
-		"a bad run id":        {"retry", "not-a-run", "gallery-T002", "--project", dir},
-		"a run that is not":   {"retry", "20200101-000000-abcdef", "gallery-T002", "--project", dir},
+		"no task":             {"run", "retry", id, "--project", dir},
+		"a reason of 2 lines": {"run", "retry", id, "gallery-T002", "--reason", "one\ntwo", "--project", dir},
+		"a bad run id":        {"run", "retry", "not-a-run", "gallery-T002", "--project", dir},
+		"a run that is not":   {"run", "retry", "20200101-000000-abcdef", "gallery-T002", "--project", dir},
 	} {
 		if code, out, errOut := ygg(t, args...); code != ExitRefused {
 			t.Errorf("%s: exit %d, want %d:\n%s%s", name, code, ExitRefused, out, errOut)

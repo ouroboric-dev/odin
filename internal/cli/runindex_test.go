@@ -85,7 +85,7 @@ func TestRunWritesIndex(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			code, _, errOut = ygg(t, "approve", id, s.Pending, "--project", dir)
+			code, _, errOut = ygg(t, "run", "approve", id, s.Pending, "--project", dir)
 			if code != ExitStopped && code != ExitDone {
 				t.Fatalf("approve: %d %s", code, errOut)
 			}

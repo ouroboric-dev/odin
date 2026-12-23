@@ -33,7 +33,7 @@ func TestANewerYggsRunIsReadButNotWritten(t *testing.T) {
 		if code, out, errOut := ygg(t, "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "waiting:  design-gate") {
 			t.Errorf("status: exit %d, %q, %q", code, out, errOut)
 		}
-		if code, out, errOut := ygg(t, "report", id, "--project", dir); code != ExitDone {
+		if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone {
 			t.Errorf("report: exit %d, %q, %q", code, out, errOut)
 		}
 		code, out, errOut := ygg(t, "doctor", "--project", dir)
@@ -43,10 +43,10 @@ func TestANewerYggsRunIsReadButNotWritten(t *testing.T) {
 	})
 	t.Run("writers", func(t *testing.T) {
 		for verb, args := range map[string][]string{
-			"approve": {"approve", id, "design-gate", "--project", dir},
-			"reject":  {"reject", id, "design-gate", "--reason", "again", "--project", dir},
-			"resume":  {"resume", id, "--project", dir},
-			"retry":   {"retry", id, "T001", "--reason", "again", "--project", dir},
+			"approve": {"run", "approve", id, "design-gate", "--project", dir},
+			"reject":  {"run", "reject", id, "design-gate", "--reason", "again", "--project", dir},
+			"resume":  {"run", "resume", id, "--project", dir},
+			"retry":   {"run", "retry", id, "T001", "--reason", "again", "--project", dir},
 		} {
 			code, _, errOut := ygg(t, args...)
 			if code != ExitRefused || !strings.Contains(errOut, why) {
