@@ -356,3 +356,50 @@ func TestANodeThatAnswersWithAUIDesignDeclaresTheDesignInput(t *testing.T) {
 		t.Fatalf("Start() = %v", err)
 	}
 }
+
+func TestTheDesignInputSectionNamesTheFurtherStylesheets(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../testdata/design-input")); err != nil {
+		t.Fatal(err)
+	}
+	extra := `.ds-tabs { display: flex; } .ds-grid { display: grid; } [data-gap="99"] { gap: 0; }`
+	if err := os.WriteFile(filepath.Join(dir, "reference", "extra.css"), []byte(extra), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte("stylesheets: [reference/extra.css]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := design.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := designInputBody(&run.Run{Setup: &run.Setup{Design: in}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, base := designFixture(t)
+	want, err := designInputBody(&run.Run{Setup: &run.Setup{Design: base}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "- " + designFolder + "/reference/components.css: the base components, in every variant and state. Read it whole.\n" +
+		"- " + designFolder + "/reference/extra.css: further base components of the company, which a prototype may use beside components.css. Read it whole.\n"
+	if !strings.Contains(got, line) {
+		t.Errorf("the extra.css line is missing or misplaced:\n%s", got)
+	}
+	if !strings.Contains(got, "### Classes\n\nThe classes of components.css and of the further stylesheets, the only ones a prototype may use:\n\n") {
+		t.Errorf("the Classes opening is wrong:\n%s", got)
+	}
+	classes := got[strings.Index(got, "### Classes"):strings.Index(got, "### Layout")]
+	if !strings.Contains(classes, "`ds-tabs`") {
+		t.Errorf("ds-tabs is missing from the classes: %s", classes)
+	}
+	layout := func(s string) string { return s[strings.Index(s, "### Layout"):strings.Index(s, "### Pictures")] }
+	if layout(got) != layout(want) {
+		t.Errorf("the Layout part changed:\n%s\nwant:\n%s", layout(got), layout(want))
+	}
+	if strings.Contains(want, "extra.css") || strings.Contains(want, "further stylesheets") {
+		t.Errorf("the plain input names further stylesheets:\n%s", want)
+	}
+}
