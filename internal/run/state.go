@@ -83,6 +83,7 @@ type State struct {
 	ItemSHA256      string                   `json:"item_sha256,omitempty"`       // of item.json
 	ItemRevision    string                   `json:"item_revision,omitempty"`     // gungnir.TrackerRevision of the item as the tracker answered
 	ItemState       string                   `json:"item_state,omitempty"`        // the item's state in the copy
+	ItemSent        string                   `json:"item_sent,omitempty"`         // the last stop or end sent to the tracker: moment, status, gate or node, position
 	DesignSHA256    string                   `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
 	EarlierUISHA256 string                   `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
 	Roles           map[string]RoleRecord    `json:"roles"`

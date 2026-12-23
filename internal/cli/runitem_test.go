@@ -319,6 +319,18 @@ func updates(t *testing.T, adir string) (ups []gungnir.TrackerRequest, raw []str
 	return ups, raw
 }
 
+// startUpdates is updates without the needs you of the stop the start ends at: those are TestRunItemStops's.
+func startUpdates(t *testing.T, adir string) (ups []gungnir.TrackerRequest, raw []string) {
+	t.Helper()
+	all, allRaw := updates(t, adir)
+	for i, u := range all {
+		if !strings.Contains(u.Comment, ": needs you") {
+			ups, raw = append(ups, u), append(raw, allRaw[i])
+		}
+	}
+	return ups, raw
+}
+
 func getAns() string {
 	return `{"version":1,"op":"get","item":` + item("B-7", "todo", "Add login") + `}`
 }
@@ -330,7 +342,7 @@ func TestRunItemStarted(t *testing.T) {
 	t.Run("moves off", func(t *testing.T) {
 		t.Parallel()
 		_, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
-		ups, raw := updates(t, adir)
+		ups, raw := startUpdates(t, adir)
 		if len(ups) != 1 {
 			t.Fatalf("%d updates", len(ups))
 		}
@@ -354,7 +366,7 @@ func TestRunItemStarted(t *testing.T) {
 	t.Run("moves on", func(t *testing.T) {
 		t.Parallel()
 		_, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}, moves...)
-		ups, _ := updates(t, adir)
+		ups, _ := startUpdates(t, adir)
 		if len(ups) != 1 || ups[0].State != "doing" || ups[0].Expected != "todo" || !strings.HasPrefix(ups[0].Comment, "ygg run "+st["id"].(string)+": started") {
 			t.Fatalf("updates %+v", ups)
 		}
@@ -372,7 +384,7 @@ func TestRunItemStarted(t *testing.T) {
 			e += `}`
 			_, adir, errOut, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(),
 				"update": `{"version":1,"op":"update","error":` + e + `}`}, append(append([]string(nil), moves...), pub...)...)
-			ups, raw := updates(t, adir)
+			ups, raw := startUpdates(t, adir)
 			if len(ups) != 2 {
 				t.Fatalf("%d updates", len(ups))
 			}
@@ -429,9 +441,12 @@ func TestRunItemStartedWhenTheStartFails(t *testing.T) {
 			adir = filepath.Dir(c)
 		}
 	}
-	ups, _ := updates(t, adir)
+	ups, _ := startUpdates(t, adir)
 	if len(ups) != 1 || ups[0].Key != "B-7" || ups[0].ID != "ygg-run-"+id || !strings.HasPrefix(ups[0].Comment, "ygg run "+id+": started") {
 		t.Errorf("updates %+v", ups)
+	}
+	if all, _ := updates(t, adir); len(all) != 2 || momentOf(t, all[1], id) != "needs you" || all[1].State != "" {
+		t.Errorf("a start that failed sends started, then needs you: %+v", all)
 	}
 }
 
@@ -470,7 +485,7 @@ func TestRunItemCannot(t *testing.T) {
 					t.Errorf("standard error %q has %q", errOut, w)
 				}
 			}
-			ups, _ := updates(t, adir)
+			ups, _ := startUpdates(t, adir)
 			if len(ups) != tc.updates {
 				t.Fatalf("%d updates, want %d", len(ups), tc.updates)
 			}
@@ -503,7 +518,7 @@ func TestRunItemPrivate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			_, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll + tc.public), "get": getAns(), "update": updateAns}, tc.edit...)
-			ups, _ := updates(t, adir)
+			ups, _ := startUpdates(t, adir)
 			if len(ups) != 1 {
 				t.Fatalf("%d updates", len(ups))
 			}
@@ -513,6 +528,215 @@ func TestRunItemPrivate(t *testing.T) {
 			}
 			if !tc.private && !strings.HasPrefix(ups[0].Comment, first+"\n") {
 				t.Errorf("comment %q has no further line", ups[0].Comment)
+			}
+		})
+	}
+}
+
+// momentOf is the moment of an update's comment, after "ygg run <id>: ".
+func momentOf(t *testing.T, u gungnir.TrackerRequest, id string) string {
+	t.Helper()
+	first, _, _ := strings.Cut(u.Comment, "\n")
+	m, ok := strings.CutPrefix(first, "ygg run "+id+": ")
+	if !ok {
+		t.Fatalf("comment %q does not start with the run's id", u.Comment)
+	}
+	return m
+}
+
+// pendingGate is the gate run.json says the run waits at.
+func pendingGate(t *testing.T, dir, id string) string {
+	t.Helper()
+	var st struct {
+		Pending string `json:"pending"`
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", id, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st.Pending
+}
+
+func TestRunItemStops(t *testing.T) {
+	t.Parallel()
+	moves := []string{"tracker:\n", "tracker:\n  moves: true\n", "visibility: private\n", "visibility: public\n"}
+	dir, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll + `,"public":"yes"`), "get": getAns(), "update": updateAns}, moves...)
+	id := st["id"].(string)
+	cmdArgs := func(args ...string) []string { return append(args, "--project", dir) }
+	gate := pendingGate(t, dir, id)
+	if gate != "design-gate" {
+		t.Fatalf("pending %q", gate)
+	}
+	ups, raw := updates(t, adir)
+	if len(ups) != 2 || momentOf(t, ups[1], id) != "needs you" || ups[1].State != "" || strings.Contains(raw[1], `"state"`) {
+		t.Fatalf("updates after the first stop: %+v", ups)
+	}
+	if !strings.Contains(ups[1].Comment, "\nstopped at design") {
+		t.Errorf("comment %q does not say where the run stopped", ups[1].Comment)
+	}
+	// a resume of a run stopped at the same gate sends nothing
+	for range 2 {
+		if code, out, errOut := runItem(t, cmdArgs("resume", id)...); code != ExitStopped {
+			t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+		}
+	}
+	if again, _ := updates(t, adir); len(again) != 2 {
+		t.Fatalf("a resume at the same gate sent %d updates, want 2 in all", len(again))
+	}
+	// the fake's item is active after the start
+	if b, _ := os.ReadFile(filepath.Join(adir, "state")); string(b) != "doing" {
+		t.Errorf("the item is in %q after the start, want doing", b)
+	}
+	var code int
+	var out, errOut string
+	for range 20 {
+		gate = pendingGate(t, dir, id)
+		code, out, errOut = runItem(t, cmdArgs("approve", id, gate)...)
+		if code != ExitStopped {
+			break
+		}
+	}
+	if code != ExitDone {
+		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+	}
+	ups, raw = updates(t, adir)
+	last := ups[len(ups)-1]
+	if momentOf(t, last, id) != "delivered" || last.State != "in-review" || last.Expected != "doing" {
+		t.Errorf("last update %+v", last)
+	}
+	for i, u := range ups {
+		if u.ID != "ygg-run-"+id || u.Key != "B-7" {
+			t.Errorf("update %d has id %q key %q", i, u.ID, u.Key)
+		}
+		if m := momentOf(t, u, id); m == "needs you" && strings.Contains(raw[i], `"state"`) {
+			t.Errorf("a needs you update carries a state: %s", raw[i])
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(adir, "state")); string(b) != "in-review" {
+		t.Errorf("the item is in %q after the end, want in-review", b)
+	}
+	// each gate gave one needs you, and the end one delivered
+	needs := 0
+	for _, u := range ups {
+		if momentOf(t, u, id) == "needs you" {
+			needs++
+		}
+	}
+	if needs < 2 || len(ups) != needs+2 {
+		t.Errorf("%d updates with %d needs you: want started, one needs you per stop, delivered", len(ups), needs)
+	}
+}
+
+func TestRunItemChanged(t *testing.T) {
+	t.Parallel()
+	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
+	cf, _ := os.ReadFile(config)
+	var adir string
+	for _, l := range strings.Split(string(cf), "\n") {
+		if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
+			adir = filepath.Dir(c)
+		}
+	}
+	// the title differs from the first moment on: the stop of the start says so
+	newer := `{"version":1,"op":"get","item":` + item("B-7", "todo", "Add logout") + `}`
+	serve := func(ans string) {
+		if err := os.WriteFile(filepath.Join(adir, "ans-get"), []byte(ans), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	if code != ExitStopped || strings.Contains(errOut, "changed since") {
+		t.Fatalf("start: exit %d:\n%s%s", code, out, errOut)
+	}
+	id := runID(t, dir)
+	runDir := filepath.Join(dir, ".factory", "runs", id)
+	before := runFiles2(t, runDir)
+	serve(newer)
+	code, out, errOut = runItem(t, "approve", id, pendingGate(t, dir, id), "--project", dir)
+	if code != ExitStopped {
+		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+	}
+	want := "item B-7 changed since the run started (its title or body); the run works from its copy in item.json"
+	if !strings.Contains(errOut, want) {
+		t.Errorf("standard error %q lacks %q", errOut, want)
+	}
+	after := runFiles2(t, runDir)
+	for _, f := range []string{"item.json", "brief.md"} {
+		if before[f] != after[f] {
+			t.Errorf("%s changed", f)
+		}
+	}
+	if before["item_revision"] != after["item_revision"] || before["item_state"] != after["item_state"] {
+		t.Errorf("item_revision or item_state changed: %q %q -> %q %q", before["item_revision"], before["item_state"], after["item_revision"], after["item_state"])
+	}
+	// a get that fails at a stop is a warning, and the exit code stays
+	serve(`{"version":1,"op":"get","error":{"kind":"unreachable","message":"down"}}`)
+	code, _, errOut = runItem(t, "approve", id, pendingGate(t, dir, id), "--project", dir)
+	if code != ExitStopped || !strings.Contains(errOut, "ygg: warning: item B-7: unreachable") {
+		t.Errorf("exit %d, standard error %q", code, errOut)
+	}
+}
+
+// runFiles2 is item.json, brief.md and run.json's item_revision and item_state of a run.
+func runFiles2(t *testing.T, runDir string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	for _, f := range []string{"item.json", "brief.md"} {
+		b, err := os.ReadFile(filepath.Join(runDir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[f] = string(b)
+	}
+	var st map[string]any
+	b, err := os.ReadFile(filepath.Join(runDir, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	m["item_revision"], _ = st["item_revision"].(string)
+	m["item_state"], _ = st["item_state"].(string)
+	return m
+}
+
+func TestRunItemGivenUp(t *testing.T) {
+	t.Parallel()
+	for _, private := range []bool{false, true} {
+		name := "public"
+		if private {
+			name = "private"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, cfg, _, _ := givenUpProject(t)
+			itemSetup(t, map[string]string{"describe": describeWith(canAll + `,"public":"yes"`), "get": getAns(), "update": updateAns}, dir, cfg)
+			cf, _ := os.ReadFile(cfg)
+			var adir string
+			for _, l := range strings.Split(string(cf), "\n") {
+				if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
+					adir = filepath.Dir(c)
+				}
+			}
+			if !private {
+				itemEdit(t, dir, "visibility: private\n", "visibility: public\n")
+			}
+			code, out, errOut := runItem(t, "start", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--item", "B-7")
+			if code != ExitBlocked {
+				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+			}
+			id := runID(t, dir)
+			ups, _ := updates(t, adir)
+			last := ups[len(ups)-1]
+			if m := momentOf(t, last, id); m != "needs you" || last.State != "" {
+				t.Errorf("last update %+v", last)
+			}
+			if got := strings.Contains(last.Comment, "tasks given up: gallery-T002, gallery-T004"); got == private {
+				t.Errorf("comment %q (private %v)", last.Comment, private)
 			}
 		})
 	}

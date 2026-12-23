@@ -258,6 +258,7 @@ func (c *command) runStart(args []string) int {
 			if st, lerr := run.LoadState(run.Dir(f.project, failed.ID)); lerr == nil {
 				tracker.state = st
 				tracker.started(c.ctx, c.err)
+				tracker.once(c.ctx, c.err, itemNeedsYou, nil, fmt.Sprintf("%s failed %d", itemNeedsYou, st.Position), nil, run.Dir(f.project, failed.ID))
 			}
 		}
 		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(failed.ID))
@@ -483,6 +484,13 @@ func (c *command) advance(r *run.Run) int {
 		fmt.Fprintf(c.err, "ygg: run %s: %v\n", r.State.ID, err)
 		return ExitFailed
 	}
+	code := c.reportAdvance(r, out)
+	c.itemMoment(r, code, out)
+	return code
+}
+
+// reportAdvance prints where the run stopped and returns the exit code for it.
+func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	id := r.State.ID
 	for _, w := range out.Warn { // each warning ends with its own next step
 		fmt.Fprintf(c.err, "ygg: warning: %s.\n", w)

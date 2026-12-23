@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/backlog"
+	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runname"
 )
@@ -177,4 +178,115 @@ func spaced(s string) string {
 		}
 		return r
 	}, s)
+}
+
+const (
+	itemNeedsYou  = "needs you"
+	itemDelivered = "delivered"
+)
+
+// once sends one moment of the run, unless sent, which names the stop, is what the last send already told. A `needs you`
+// first looks for a change of the item. What was sent is kept in run.json, in dir, once the send succeeded.
+func (t *itemTracker) once(ctx context.Context, w io.Writer, moment string, stage *gungnir.TrackerStage, sent string, lines []string, dir string) {
+	s := t.state
+	if s.ItemSent == sent {
+		return
+	}
+	if moment == itemNeedsYou {
+		t.warnChanged(ctx, w)
+	}
+	st := gungnir.TrackerStage("")
+	if stage != nil {
+		st = *stage
+	}
+	if err := t.send(ctx, w, moment, st, lines); err != nil {
+		fmt.Fprintf(w, "ygg: warning: item %s: %v\n", s.Item, err)
+		return
+	}
+	s.ItemSent = sent
+	if err := s.Save(dir); err != nil {
+		fmt.Fprintf(w, "ygg: warning: item %s: %v\n", s.Item, err)
+	}
+}
+
+// warnChanged asks the tracker for the item and says on w when its title or body differ from the copy. It rewrites nothing.
+func (t *itemTracker) warnChanged(ctx context.Context, w io.Writer) {
+	key := t.state.Item
+	ans, err := t.cfg.Do(ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: key})
+	if err == nil && ans.Item == nil {
+		err = errors.New("the adapter's answer to get holds no item")
+	}
+	if err != nil {
+		what := err.Error()
+		var ae *backlog.AnswerError
+		if errors.As(err, &ae) {
+			what = string(ae.Err.Kind)
+		}
+		fmt.Fprintf(w, "ygg: warning: item %s: %s\n", key, spaced(what))
+		return
+	}
+	if gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body) != t.state.ItemRevision {
+		fmt.Fprintf(w, "item %s changed since the run started (its title or body); the run works from its copy in item.json\n", key)
+	}
+}
+
+// itemMoment tells the tracker where advance left a run started with --item. It never changes the exit code.
+func (c *command) itemMoment(r *run.Run, code int, out engine.Outcome) {
+	s := r.State
+	if s.Item == "" {
+		return
+	}
+	var moment string
+	var stage *gungnir.TrackerStage
+	var lines []string
+	switch {
+	case code == ExitStopped:
+		moment = itemNeedsYou
+		lines = []string{"stopped at " + string(s.PendingGate)}
+	case code == ExitPaused || (code == ExitFailed && s.Status == run.StatusFailed):
+		moment = itemNeedsYou
+	case code == ExitBlocked:
+		moment = itemNeedsYou
+		var ids []string
+		for _, f := range s.Features {
+			if f.Status == schema.TaskBlocked {
+				ids = append(ids, oneLine(f.ID))
+			}
+		}
+		lines = []string{"tasks given up: " + strings.Join(ids, ", ")}
+	case code == ExitDone:
+		moment = itemDelivered
+		review := gungnir.TrackerStageReview
+		stage = &review
+	default:
+		return
+	}
+	t, err := c.trackerOf(r)
+	if err != nil {
+		fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
+		return
+	}
+	where := string(s.PendingGate)
+	if where == "" {
+		where = s.Pending
+	}
+	t.once(c.ctx, c.err, moment, stage, fmt.Sprintf("%s %s %s %d", moment, out.Status, where, s.Position), lines, r.Dir)
+}
+
+// trackerOf rebuilds what a run started with --item needs to tell the tracker about it, from the run's own record.
+func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
+	environ := os.Environ
+	if c.environ != nil {
+		environ = c.environ
+	}
+	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, environ(), loadFactory)
+	if err != nil {
+		return nil, err
+	}
+	desc, err := cfg.Describe(c.ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(r.Project),
+		project: r.Project, state: r.State}, nil
 }

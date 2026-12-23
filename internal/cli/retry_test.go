@@ -18,6 +18,18 @@ import (
 // and folder, the realm store and the brief.
 func givenUpGallery(t *testing.T) (dir, id, runDir, store, brief string) {
 	t.Helper()
+	dir, cfg, store, brief := givenUpProject(t)
+	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", brief)
+	if code != ExitBlocked || !strings.Contains(out, "gallery-T004: it depends on gallery-T002, which is blocked") {
+		t.Fatalf("run: exit %d, want %d with tasks 2 and 4 given up:\n%s%s", code, ExitBlocked, out, errOut)
+	}
+	id = runID(t, dir)
+	return dir, id, run.Dir(dir, id), store, brief
+}
+
+// givenUpProject is the project, the config, the realm store and the brief of givenUpGallery, before the run.
+func givenUpProject(t *testing.T) (dir, cfg, store, brief string) {
+	t.Helper()
 	dir = treetest.Project(t)
 	script, err := os.ReadFile("../../testdata/realms-scripts/gallery.yaml")
 	if err != nil {
@@ -39,17 +51,12 @@ func givenUpGallery(t *testing.T) (dir, id, runDir, store, brief string) {
 	}
 	body := "mode: unattended\ngates:\n  design: auto\nroles:\n  planner: { agent: scripted, model: none, options: { script: " + path + " } }\n  implementer: { agent: scripted, model: none, options: { script: " + path + " } }\n" +
 		"budget:\n  per_run: { tokens: 1000000, turns: 1000 }\n  per_day: { tokens: 2000000, turns: 2000 }\nrealms:\n  dir: " + store + "\ngraphs:\n  dir: " + store + "\n"
-	cfg := filepath.Join(t.TempDir(), "factory.yaml")
+	cfg = filepath.Join(t.TempDir(), "factory.yaml")
 	if err := os.WriteFile(cfg, []byte(withJournal(t, body)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	brief = writeFile(t, "brief.md", "Build the toy product of Example Studio.\n")
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", brief)
-	if code != ExitBlocked || !strings.Contains(out, "gallery-T004: it depends on gallery-T002, which is blocked") {
-		t.Fatalf("run: exit %d, want %d with tasks 2 and 4 given up:\n%s%s", code, ExitBlocked, out, errOut)
-	}
-	id = runID(t, dir)
-	return dir, id, run.Dir(dir, id), store, brief
+	return dir, cfg, store, brief
 }
 
 // runFiles are the run's state and ledger, as bytes: a refused command leaves both as they were.
