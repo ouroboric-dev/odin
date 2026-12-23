@@ -110,6 +110,25 @@ func TestASessionOfALoopAtTheTopOfTheGraphGetsExactlyItsDeclaredInputs(t *testin
 	}
 }
 
+// A shared step declares resources, the operator's files, which a run may not have: its sessions start all the same,
+// with no section for it.
+func TestARunWithNoResourceFilesStartsASessionThatDeclaresThem(t *testing.T) {
+	t.Parallel()
+	nodes := "  - id: build\n    kind: loop\n    input: [rejection, resources]\n    output: ygg.implement/v1\n    repo: repos/app\n    role: planner\n    prompt: p.md\n" +
+		"    checks: [unit]\n    reviewers:\n      - { id: spec, role: planner, prompt: p.md, input: [change, rejection, resources], output: ygg.review/v1 }\n"
+	script := "steps:\n  build:\n    - actions: [ " + write("build.txt", "done") + " ]\n      result: { status: ok, output: '{\"summary\": \"done\"}' }\n" +
+		"  build-spec:\n    - result: { status: ok, report: [] }\n"
+	r := startWith(t, setup{pack: unitCheck, nodes: nodes, script: script})
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
+	for session, want := range map[string][]string{"build-1": {"rejection"}, "build-spec-1": {"change", "rejection"}} {
+		if h := inputHeadings(promptOf(t, r, session)); !slices.Equal(h, want) {
+			t.Errorf("the input sections of %s are %v, want %v", session, h, want)
+		}
+	}
+}
+
 func TestAMissingInputStopsBeforeTheSession(t *testing.T) {
 	t.Parallel()
 	r := start(t, "key-points", "", "  - { id: a, kind: agent, role: planner, prompt: p.md, repo: repos/app, input: [brief, rejection], output: ygg.implement/v1 }\n",

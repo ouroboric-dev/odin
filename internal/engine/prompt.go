@@ -89,6 +89,9 @@ func promptFor(r *run.Run, n schema.Node, rv *schema.Reviewer, extra map[string]
 		}
 	}()
 	for _, name := range inputs {
+		if name == schema.SourceResources {
+			continue // nothing gives a run resource files yet (B-558), and a run with none has no section
+		}
 		body, err := sessionInput(r, n, who, name, extra, files)
 		if err != nil {
 			return "", err
