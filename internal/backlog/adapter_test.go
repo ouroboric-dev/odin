@@ -233,3 +233,81 @@ func TestDoTimeout(t *testing.T) {
 		t.Errorf("took %v", time.Since(start))
 	}
 }
+
+func TestDoMappedStates(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r2 := gungnir.TrackerStages{"triage": {"open"}, "ready": {"ygg:ready"}, "done": {"closed"}}
+	get := gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"}
+	send := func(t *testing.T, stages gungnir.TrackerStages, req gungnir.TrackerRequest) string {
+		t.Helper()
+		c, dir := fakeAdapter(t, `{"version":1,"op":"`+string(req.Op)+`"}`)
+		c.Tracker.Stages = stages
+		c.Entry.URL = "https://api.github.com"
+		if _, err := doRetry(c, ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(read(t, dir+"/stdin"))
+	}
+
+	t.Run("exact_bytes", func(t *testing.T) {
+		t.Parallel()
+		want := `{"version":1,"op":"get","key":"K-1","mapped_states":["open","ygg:ready","closed"],"target":{"scope":"acme/shop","url":"https://api.github.com"}}`
+		if got := send(t, r2, get); got != want {
+			t.Errorf("stdin = %s", got)
+		}
+	})
+	t.Run("stage_order_then_map_order", func(t *testing.T) {
+		t.Parallel()
+		got := send(t, gungnir.TrackerStages{"done": {"closed"}, "triage": {"open", "new"}}, get)
+		if !strings.Contains(got, `"mapped_states":["open","new","closed"]`) {
+			t.Errorf("stdin = %s", got)
+		}
+	})
+	t.Run("each_word_once", func(t *testing.T) {
+		t.Parallel()
+		got := send(t, gungnir.TrackerStages{"triage": {"open"}, "ready": {"open", "go"}}, get)
+		if !strings.Contains(got, `"mapped_states":["open","go"]`) {
+			t.Errorf("stdin = %s", got)
+		}
+	})
+	t.Run("caller_value_replaced", func(t *testing.T) {
+		t.Parallel()
+		req := get
+		req.MappedStates = []string{"x"}
+		got := send(t, r2, req)
+		if !strings.Contains(got, `"mapped_states":["open","ygg:ready","closed"]`) || strings.Contains(got, `"x"`) {
+			t.Errorf("stdin = %s", got)
+		}
+	})
+	t.Run("empty_map_leaves_key_out", func(t *testing.T) {
+		t.Parallel()
+		req := get
+		req.MappedStates = []string{"x"}
+		if got := send(t, gungnir.TrackerStages{}, req); strings.Contains(got, "mapped_states") {
+			t.Errorf("stdin = %s", got)
+		}
+	})
+	t.Run("schema_valid", func(t *testing.T) {
+		t.Parallel()
+		body := "b"
+		reqs := []gungnir.TrackerRequest{
+			{Op: gungnir.TrackerOpDescribe},
+			get,
+			{Op: gungnir.TrackerOpList, States: []string{"open"}},
+			{Op: gungnir.TrackerOpAdd, ID: "r-1", Title: "t", Body: &body, State: "open"},
+			{Op: gungnir.TrackerOpUpdate, Key: "K-1", State: "closed", Expected: "open"},
+			{Op: gungnir.TrackerOpDelete, Key: "K-1"},
+		}
+		for name, stages := range map[string]gungnir.TrackerStages{"r2": r2, "empty": {}} {
+			for _, req := range reqs {
+				t.Run(name+"/"+string(req.Op), func(t *testing.T) {
+					t.Parallel()
+					if err := schema.ValidateTrackerRequest([]byte(send(t, stages, req))); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+		}
+	})
+}

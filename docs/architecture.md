@@ -999,7 +999,7 @@ tracker with five commands: `ygg backlog list`, `ygg backlog get`, `ygg backlog 
 `ygg backlog delete`. The tracker config comes from two places: the `tracker` block of the project's umbrella.yaml (type,
 stage map, `moves`), and the operator's entry in the `trackers` list of factory.yaml, matched by the project's `origin`
 remote or, with no origin, by its absolute folder path, which gives `command`, `scope`, `url` and `token_env`. `ygg` runs
-the adapter program once for each request, without a shell, in the project folder, with a fixed 60-second limit. Its
+the adapter program once for each request, without a shell, in the project folder, with a fixed 60-second limit. Every request carries `mapped_states`: every state word of the stage map, each once, in stage flow order (triage, ready, active, review, done, dropped) and then as the map lists them. It says nothing about stages; `ygg` alone applies the map. With no state word in the map, the field is left out. Its
 environment holds only `PATH`, `HOME`, `TMPDIR`, the locale variables and `YGG_TRACKER_TOKEN`, which is set to the
 variable that `token_env` names. It refuses a factory.yaml inside the project, since a run could change it. `ygg backlog`
 is not `ygg view board`, which shows a run's own tasks. Exit codes: 0 done, 1 the adapter failed, 2 refused.

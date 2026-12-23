@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1080,5 +1081,92 @@ func TestRunItemRm(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, ".factory", "runs", id)); err == nil {
 			t.Error("the run folder is still there")
 		}
+	})
+}
+
+func TestRunItemMappedStates(t *testing.T) {
+	t.Parallel()
+	r2 := []string{"    ready: [todo]\n    active: [doing]\n    review: [in-review]\n", "    ready: [\"ygg:ready\"]\n", "    dropped: [wontfix]\n", ""}
+	want := []string{"open", "ygg:ready", "closed"}
+	check := func(t *testing.T, adir string) {
+		t.Helper()
+		reqs := requests(t, adir)
+		if len(reqs) == 0 {
+			t.Fatal("the fake saw no request")
+		}
+		for i, r := range reqs {
+			if !slices.Equal(r.MappedStates, want) {
+				t.Errorf("request %d (%s): mapped_states %v", i+1, r.Op, r.MappedStates)
+			}
+		}
+	}
+	get := `{"version":1,"op":"get","item":` + item("B-7", "ygg:ready", "Add login") + `}`
+	answers := map[string]string{"describe": describeWith(canAll), "get": get, "update": updateAns}
+
+	t.Run("start, stops and the end", func(t *testing.T) {
+		t.Parallel()
+		dir, adir, _, st := startItem(t, answers, r2...)
+		id := st["id"].(string)
+		var code int
+		var out, errOut string
+		for range 20 {
+			code, out, errOut = runItem(t, "approve", id, pendingGate(t, dir, id), "--project", dir)
+			if code != ExitStopped {
+				break
+			}
+		}
+		if code != ExitDone {
+			t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+		}
+		check(t, adir)
+		ops := map[gungnir.TrackerOp]bool{}
+		for _, r := range requests(t, adir) {
+			ops[r.Op] = true
+		}
+		if !ops[gungnir.TrackerOpDescribe] || !ops[gungnir.TrackerOpGet] || !ops[gungnir.TrackerOpUpdate] {
+			t.Errorf("ops seen %v", ops)
+		}
+		noToken(t, dir, id, out, errOut)
+	})
+	t.Run("given up by rm", func(t *testing.T) {
+		t.Parallel()
+		dir, adir, _, st := startItem(t, answers, r2...)
+		id := st["id"].(string)
+		code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--level", "run", "--discard-unpushed", "--apply")
+		if code != ExitDone {
+			t.Fatalf("rm: exit %d:\n%s%s", code, out, errOut)
+		}
+		if u := requests(t, adir); momentOf(t, u[len(u)-1], id) != "ended: given up" {
+			t.Errorf("last request %+v", u[len(u)-1])
+		}
+		check(t, adir)
+	})
+	t.Run("a pending update sent again", func(t *testing.T) {
+		t.Parallel()
+		dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": get, "update": updateDown})
+		itemEdit(t, dir, r2...)
+		adir := adirOf(t, config)
+		code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		if code != ExitStopped {
+			t.Fatalf("start: exit %d:\n%s%s", code, out, errOut)
+		}
+		id := runID(t, dir)
+		if _, _, ok := readPendingFile(t, dir, id); !ok {
+			t.Fatal("no tracker-pending.json after the failed updates")
+		}
+		setUpdate(t, adir, updateAns)
+		before := len(requests(t, adir))
+		code, out, errOut = runItem(t, "approve", id, pendingGate(t, dir, id), "--project", dir)
+		if code != ExitStopped {
+			t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+		}
+		if reqs := requests(t, adir); len(reqs) <= before || reqs[before].Op != gungnir.TrackerOpUpdate || !strings.Contains(reqs[before].Comment, ": needs you") {
+			t.Errorf("the pending update is not sent first: %+v", reqs)
+		}
+		if _, _, ok := readPendingFile(t, dir, id); ok {
+			t.Error("the file stays after the update was sent")
+		}
+		check(t, adir)
+		noToken(t, dir, id, out, errOut)
 	})
 }

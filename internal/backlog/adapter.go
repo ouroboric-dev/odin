@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,9 +34,23 @@ func (e *AnswerError) Error() string {
 	return s
 }
 
+// mappedStates lists every state word of the stage map, each once, in stage flow order and then map order.
+func (c *Config) mappedStates() []string {
+	var words []string
+	for _, stage := range gungnir.AllTrackerStages() {
+		for _, w := range c.Tracker.Stages[stage] {
+			if !slices.Contains(words, w) {
+				words = append(words, w)
+			}
+		}
+	}
+	return words
+}
+
 // Do runs the adapter once with req and returns its checked answer.
 func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.TrackerAnswer, error) {
 	req.Version = gungnir.TrackerProtocolVersion
+	req.MappedStates = c.mappedStates()
 	req.Target = &gungnir.TrackerTarget{Scope: c.Entry.Scope, URL: c.Entry.URL}
 	in, err := json.Marshal(req)
 	if err != nil {
