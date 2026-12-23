@@ -114,12 +114,10 @@ var oldNames = []oldName{
 	{old: "starter", new: "project init"},
 	{old: "pin", new: "library pin"},
 	{old: "deps", new: "project deps", withSub: true},
-	{old: "runs rm", new: "run rm"},
 	{old: "status", new: "view status"},
 	{old: "metrics", new: "view metrics"},
 	{old: "board", new: "view board"},
 	{old: "workspace", new: "dashboard workspace", withSub: true},
-	{old: "dashboard", new: "dashboard serve", bare: true},
 }
 
 // aliasNotice prints the one line of standard error that names the new name, when args start with an old name.

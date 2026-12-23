@@ -19,17 +19,6 @@ const dashboardUsage = "want ygg dashboard serve [--port <port>] | url [--port <
 // the next, so a bookmark of it keeps working.
 const dashboardPort = 8787
 
-// dashboard runs ygg dashboard (run-dashboard-workspaces spec §3.5): with no subcommand it serves the run dashboard on
-// 127.0.0.1 until it is interrupted; url prints its address; rotate-key writes a new key. The key is the file
-// dashboard.key of the config folder, made when it is missing.
-func (c *command) dashboard(args []string) int {
-	sub := ""
-	if len(args) > 0 && (args[0] == "url" || args[0] == "rotate-key") {
-		sub, args = args[0], args[1:]
-	}
-	return c.dashboardDo(sub, args)
-}
-
 // dashboardDo runs the dashboard's sub (url, rotate-key, or "" to serve) with the flags in args.
 func (c *command) dashboardDo(sub string, args []string) int {
 	var port int

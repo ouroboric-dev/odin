@@ -87,5 +87,8 @@ func (c *command) dashboardGroup(args []string) int {
 		"url":        func(a []string) int { return c.dashboardDo("url", a) },
 		"rotate-key": func(a []string) int { return c.dashboardDo("rotate-key", a) },
 		"workspace":  c.workspace,
-	}, c.dashboard)
+	}, func([]string) int {
+		fmt.Fprint(c.err, groupHelp("dashboard"))
+		return ExitRefused
+	})
 }

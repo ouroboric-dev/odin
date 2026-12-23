@@ -88,8 +88,6 @@ func TestNewFormsDoWhatTheOldNamesDo(t *testing.T) {
 	pairs := [][2][]string{
 		{{"run", "start", "--graph", "nope", p}, {"run", "--graph", "nope", p}},
 		{{"run", "--graph", "nope", p}, {"run", "--graph", "nope", p}},
-		{{"run", "rm", "r-1", "--dry-run", "--no-containers", p}, {"runs", "rm", "r-1", "--dry-run", "--no-containers", p}},
-		{{"run", "rm", "--level", "bad", p}, {"runs", "rm", "--level", "bad", p}},
 		{{"view", "status", "r-1", p}, {"status", "r-1", p}},
 		{{"view", "metrics", "r-1", "--json", p}, {"metrics", "r-1", "--json", p}},
 		{{"view", "board", p}, {"board", p}},
@@ -101,7 +99,6 @@ func TestNewFormsDoWhatTheOldNamesDo(t *testing.T) {
 		{{"dashboard", "workspace", "reindex", "nope"}, {"workspace", "reindex", "nope"}},
 		{{"dashboard", "url", "--port", "bad"}, {"dashboard", "url", "--port", "bad"}},
 		{{"dashboard", "rotate-key", "--port", "bad"}, {"dashboard", "rotate-key", "--port", "bad"}},
-		{{"dashboard", "serve", "--port", "bad"}, {"dashboard", "--port", "bad"}},
 	}
 	norm := func(s string, args []string) string {
 		return strings.NewReplacer("ygg dashboard serve", "ygg X", "ygg project init", "ygg X", "ygg "+strings.Join(args[:2], " "), "ygg X", "ygg "+args[0], "ygg X", "ygg starter", "ygg X").Replace(s)
