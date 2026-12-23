@@ -247,6 +247,11 @@ func (c *command) backlogUpdate(args []string) int {
 	if !f.set["title"] && !f.set["body-file"] && !f.set["state"] && !f.set["stage"] && !f.set["comment"] {
 		return refuse("nothing to update: give --title, --body-file, --state, --stage or --comment")
 	}
+	for _, v := range []struct{ name, val string }{{"title", f.title}, {"comment", f.comment}, {"state", f.state}} {
+		if f.set[v.name] && strings.TrimSpace(v.val) == "" {
+			return refuse(fmt.Sprintf("--%s must not be empty", v.name))
+		}
+	}
 	req := gungnir.TrackerRequest{Op: gungnir.TrackerOpUpdate, Key: pos[0]}
 	if f.set["title"] {
 		req.Title = f.title

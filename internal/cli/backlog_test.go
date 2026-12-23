@@ -589,6 +589,9 @@ func TestBacklogUpdate(t *testing.T) {
 			"nothing":       {},
 			"unknown stage": {"--stage", "bogus"},
 			"missing body":  {"--body-file", "/nonexistent/body"},
+			"empty title":   {"--title", ""},
+			"blank comment": {"--comment", "  "},
+			"empty state":   {"--state", ""},
 		} {
 			project, config, adir := backlogSetup(t, addAnswers())
 			code, _, errOut := runBacklog(t, append([]string{"update", "A-1", "--project", project, "--config", config}, args...)...)
