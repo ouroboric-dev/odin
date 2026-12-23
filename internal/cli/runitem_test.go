@@ -9,18 +9,27 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/backlog"
+	"github.com/ouroboric-dev/odin/internal/tree"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
 // itemProject is a project with the tracker block and the factory.yaml entry of backlogSetup, over the toy realm.
 func itemProject(t *testing.T, answers map[string]string) (dir, config string) {
 	t.Helper()
-	cmd, _ := fakeAdapter(t, answers)
 	dir, config = project(t, "script.yaml", "")
+	return dir, itemSetup(t, answers, dir, config)
+}
+
+// itemSetup adds the tracker block to the umbrella of dir and the tracker entry to config; it returns config.
+func itemSetup(t *testing.T, answers map[string]string, dir, config string) string {
+	t.Helper()
+	cmd, _ := fakeAdapter(t, answers)
 	um := filepath.Join(dir, "umbrella.yaml")
 	b, err := os.ReadFile(um)
 	if err != nil {
@@ -45,7 +54,7 @@ func itemProject(t *testing.T, answers map[string]string) (dir, config string) {
 	if err := os.WriteFile(config, append([]byte(extra), cf...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return dir, config
+	return config
 }
 
 func runItem(t *testing.T, args ...string) (code int, out, errOut string) {
@@ -303,7 +312,7 @@ func updates(t *testing.T, adir string) (ups []gungnir.TrackerRequest, raw []str
 	for n, r := range requests(t, adir) {
 		if r.Op == gungnir.TrackerOpUpdate {
 			ups = append(ups, r)
-			b, _ := os.ReadFile(filepath.Join(adir, "req-"+string(rune('0'+n+1))+".json"))
+			b, _ := os.ReadFile(filepath.Join(adir, "req-"+strconv.Itoa(n+1)+".json"))
 			raw = append(raw, string(b))
 		}
 	}
@@ -361,7 +370,7 @@ func TestRunItemStarted(t *testing.T) {
 				e += `,"state":"In Progress"`
 			}
 			e += `}`
-			dir, adir, errOut, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(),
+			_, adir, errOut, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(),
 				"update": `{"version":1,"op":"update","error":` + e + `}`}, append(append([]string(nil), moves...), pub...)...)
 			ups, raw := updates(t, adir)
 			if len(ups) != 2 {
@@ -384,7 +393,6 @@ func TestRunItemStarted(t *testing.T) {
 			if st["item_state"] != "todo" {
 				t.Errorf("item_state = %v", st["item_state"])
 			}
-			_ = dir
 		})
 	}
 	t.Run("a failing send only warns", func(t *testing.T) {
@@ -395,6 +403,36 @@ func TestRunItemStarted(t *testing.T) {
 			t.Errorf("standard error %q", errOut)
 		}
 	})
+}
+
+// A start that fails after the run exists still tells the tracker it started.
+func TestRunItemStartedWhenTheStartFails(t *testing.T) {
+	t.Parallel()
+	_, config := project(t, "script.yaml", "")
+	dir := treetest.Project(t, "repos/app")
+	itemSetup(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}, dir, config)
+	if _, err := tree.Resolve(context.Background(), dir, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "repos", "app", "README.md"), []byte("a person's edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	if code != ExitFailed {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	id := runID(t, dir)
+	var adir string
+	cf, _ := os.ReadFile(config)
+	for _, l := range strings.Split(string(cf), "\n") {
+		if c, ok := strings.CutPrefix(strings.TrimSpace(l), "command: "); ok {
+			adir = filepath.Dir(c)
+		}
+	}
+	ups, _ := updates(t, adir)
+	if len(ups) != 1 || ups[0].Key != "B-7" || ups[0].ID != "ygg-run-"+id || !strings.HasPrefix(ups[0].Comment, "ygg run "+id+": started") {
+		t.Errorf("updates %+v", ups)
+	}
 }
 
 func TestRunItemCannot(t *testing.T) {
