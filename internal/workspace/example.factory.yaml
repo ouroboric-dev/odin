@@ -1,4 +1,4 @@
-# An example factory.yaml for a workspace of the run dashboard. `ygg workspace add NAME DIR` writes it as
+# An example factory.yaml for a workspace of the run dashboard. `ygg dashboard workspace add NAME DIR` writes it as
 # DIR/factory.yaml with the workspace's name below. Every value is a placeholder: set the roles, the caps, the
 # sandbox engine and the folders for your machine before the first run. It holds no credential.
 workspace: NAME
