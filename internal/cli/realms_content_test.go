@@ -52,7 +52,7 @@ func realRealm(t *testing.T, store, name string) {
 		switch {
 		case kept[strings.TrimSpace(check)]:
 			return line
-		case command == "[/opt/ygg/checks/accept-e2e.sh]":
+		case command == "[/opt/ygg/checks/accept-e2e.sh]", command == "[/opt/ygg/checks/accept-api.sh]":
 			return check + ": [test, -f, umbrella.yaml]"
 		}
 		return check + ": [test, -f, AGENTS.md]"
@@ -331,12 +331,22 @@ func newRealRealms(t *testing.T) *realRealms {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The spec prompt offers each realm at the version it has: a spec that names another fails the leaves check.
-	specPrompt, _ := os.ReadFile(filepath.Join(graphs, "software", "prompts", "spec.md"))
-	for name, v := range versions {
-		if !strings.Contains(string(specPrompt), "`"+name+"` "+v) {
-			t.Errorf("the software graph's spec prompt does not offer %s %s", name, v)
+	// The spec prompt offers each realm and writes no version: the author takes it from realm_rules, so a version typed
+	// into the prompt would grow old and fail the leaves check.
+	specPrompt, err := os.ReadFile(filepath.Join(graphs, "software", "prompts", "spec.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range versions {
+		if !strings.Contains(string(specPrompt), "`"+name+"`") {
+			t.Errorf("the software graph's spec prompt does not offer %s", name)
 		}
+		if m := regexp.MustCompile(regexp.QuoteMeta(name) + "[`\\s:]*v?[0-9]+(\\.[0-9]+)+").Find(specPrompt); m != nil {
+			t.Errorf("the software graph's spec prompt pins a realm version: %q", m)
+		}
+	}
+	if m := regexp.MustCompile(`"?realm_version"?\s*:\s*"?v?[0-9]`).Find(specPrompt); m != nil {
+		t.Errorf("the software graph's spec prompt pins a realm version: %q", m)
 	}
 	// A task lists the screens of the UI design that it builds (spec §4.2), and a screen in no task keeps the plan from
 	// being ready. So the plan names the two screens when the graph has the stage. With no stage there is no design,
