@@ -114,6 +114,9 @@ func (c *command) backlogList(args []string) int {
 	if left > 0 {
 		fmt.Fprintf(c.err, "left out %d items whose state the stage map does not name\n", left)
 	}
+	if ans.LeftOut > 0 {
+		fmt.Fprintf(c.err, "the adapter left out %d items\n", ans.LeftOut)
+	}
 	return ExitDone
 }
 

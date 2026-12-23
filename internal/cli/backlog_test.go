@@ -731,3 +731,56 @@ func TestBacklogDelete(t *testing.T) {
 		}
 	})
 }
+
+func TestBacklogListLeftOut(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, list string, extra ...string) (int, string, string) {
+		t.Helper()
+		project, config, _ := backlogSetup(t, map[string]string{"describe": describeGithub, "list": list})
+		args := append([]string{"list", "--project", project, "--config", config}, extra...)
+		return runBacklog(t, args...)
+	}
+	answer := func(leftOut string, items ...string) string {
+		return `{"version":1,"op":"list","items":[` + strings.Join(items, ",") + `]` + leftOut + `}`
+	}
+
+	t.Run("left_out 3", func(t *testing.T) {
+		t.Parallel()
+		code, out, errOut := run(t, answer(`,"left_out":3`))
+		if code != 0 || out != "" || !strings.Contains(errOut, "the adapter left out 3 items\n") {
+			t.Errorf("exit %d out %q err %q", code, out, errOut)
+		}
+	})
+
+	t.Run("both lines", func(t *testing.T) {
+		t.Parallel()
+		code, out, errOut := run(t, answer(`,"left_out":2`, item("A-1", "open", "first"), item("A-2", "mystery", "odd")))
+		if code != 0 || out != "A-1\ttriage\topen\tfirst\n" {
+			t.Errorf("exit %d out %q", code, out)
+		}
+		for _, want := range []string{"the adapter left out 2 items\n", "left out 1 items whose state the stage map does not name\n"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("stderr %q lacks %q", errOut, want)
+			}
+		}
+	})
+
+	t.Run("json", func(t *testing.T) {
+		t.Parallel()
+		_, plain, _ := run(t, answer("", item("A-1", "todo", "first")), "--json")
+		code, out, errOut := run(t, answer(`,"left_out":3`, item("A-1", "todo", "first")), "--json")
+		if code != 0 || out != plain || strings.Contains(out, "left out") || !strings.Contains(errOut, "the adapter left out 3 items") {
+			t.Errorf("exit %d out %q plain %q err %q", code, out, plain, errOut)
+		}
+	})
+
+	for name, extra := range map[string]string{"absent": "", "zero": `,"left_out":0`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			code, _, errOut := run(t, answer(extra, item("A-1", "open", "first")))
+			if code != 0 || errOut != "" {
+				t.Errorf("exit %d err %q", code, errOut)
+			}
+		})
+	}
+}
