@@ -87,10 +87,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   from another or from one on disk. Bad usage is exit 2.
 - Takes a run's design input (change product-ui-from-design-system, spec §4.1): `ygg run --design DIR` names a
   folder in the shape of a company's identity, and `internal/design` checks it against the token contract, naming
-  every problem. Its `reference/components.css` is the list of what a prototype is built from, so one that lacks a
-  layout class (`ds-page`, `ds-stack`, `ds-row`, `ds-grid`) is refused with Gungnir's reason, `schema.LayoutRefusal`,
-  which says to regenerate the reference. `design.Load` is the one check: `ygg run` and a resume call it before any
-  session starts, and `ygg run review` calls it on the project's copy; `ygg doctor` reads no design input.
+  every problem. Its `reference/components.css` is the list of what a prototype is built from, with the further
+  stylesheets that an optional `manifest.yaml` at its top lists (`stylesheets: [reference/extra.css]`): their classes
+  count like those of `components.css`, while the layout classes, the steps of `data-gap` and the line length are
+  read from `components.css` only. A manifest with a key other than `stylesheets`, a listed path that is not a `.css`
+  file of the folder, or a listed stylesheet holding `@import`, `url(`, `image-set(`, `src(` or a backslash is
+  refused, as is a `reference/components.css` that lacks a layout class (`ds-page`, `ds-stack`, `ds-row`,
+  `ds-grid`), with Gungnir's reason, `schema.LayoutRefusal`, which says to regenerate the reference.
+  `design.Load` is the one check: `ygg run` and a resume call it before any session starts, and `ygg run review` calls it on the project's copy; `ygg doctor` reads no design input.
   A graph pack that declares `design_input` is refused at start without one. Start copies it to
   `.factory/design/` and records its hash in the ledger's first line and in `run.json`; a resume reads that copy and
   refuses one that changed. `init` writes the copy to `design/` in each leaf whose recipe declares `leaf.ui`, in a
@@ -146,11 +150,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   of the run's design input in `design/` of its workspace, and its prompt names the tokens, classes, pictures and
   component variants a design may use. An `ygg.ui/v1` answer is held to the input (`internal/uipage`): every token a
   recipe names is set by `tokens.css`, and each prototype is well-formed XHTML of listed elements and
-  attributes, with the classes of `reference/components.css`, the design's recipes, links to its own screens and the
+  attributes, with the classes of `reference/components.css` and of the further stylesheets the manifest lists, the design's recipes, links to its own screens and the
   listed pictures only. What it refuses is asked for once more, as an invalid output is. Publishing writes
   `2-engineering/ui/<date>-<slug>/`: `ui.json`, `ui.md`, and `ui/` with one page for each screen, which Odin writes
   around the prototype, and what the pages load (`tokens.css`, `fonts.css` and its fonts with their licences,
-  `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). A later session reads
+  `components.css`, the further stylesheets at `stylesheets/<path>`, loaded after `components.css`, `recipes.css` built from the recipes, the logo and a placeholder picture). The design session's `design_input` section and the UI design section of a session in a UI leaf name each further stylesheet beside `reference/components.css`. A later session reads
   the design with each prototype named by its page in place of its markup.
   A session in a leaf of a UI realm that declares the design (the implementer and reviewers of a task) gets a copy
   in its leaf, since no agent mounts the project (UI-T08, `internal/engine/uibuild.go`): `ui.md` and `ui/`, rebuilt
@@ -193,7 +197,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   prototype's markup are Gungnir's, `schema.CheckPrototype` and `schema.CheckShell`: a prototype is one `main` with
   its content in one `ds-page` and no navigation, and the static rules of the measured check hold in it (the word
   budgets, one button of the company's variant in a section, a link beside a button in a row or a stack). Odin gives
-  each check what only the design input holds, in one place (`uipage.contextOf`): the classes of its stylesheet
+  each check what only the design input holds, in one place (`uipage.contextOf`): the classes of its stylesheet and of the further stylesheets
   (`design.Input.Classes`), the steps `data-gap` takes, read from the stylesheet's `[data-gap="N"]` rules with
   `schema.GapSteps` (`GapSteps`), and the button variant of `tokens.json` `components.button` (`PrimaryButton`). An
   input that names no variant, a value that is no text, has its buttons not counted. Every check passes them: the

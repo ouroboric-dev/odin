@@ -127,7 +127,15 @@ func loaded(components []schema.Recipe, in *design.Input) ([]File, error) {
 	if !ok {
 		return nil, errors.New("the design input holds no reference/components.css")
 	}
-	return append(out, File{"components.css", ref}), nil
+	out = append(out, File{"components.css", ref})
+	for _, p := range in.Stylesheets() {
+		b, ok := in.File(p)
+		if !ok {
+			return nil, fmt.Errorf("the design input holds no %s", p)
+		}
+		out = append(out, File{"stylesheets/" + p, b})
+	}
+	return out, nil
 }
 
 // read checks u and returns the pages of its screens, in their order, each screen's before its states': what is
@@ -226,6 +234,10 @@ func Pictures(in *design.Input) []string {
 // around the main.
 func page(title, body string, in *design.Input) []byte {
 	body = drawIcons(modeLogos(body), in)
+	var sheets strings.Builder
+	for _, p := range in.Stylesheets() {
+		sheets.WriteString(`<link rel="stylesheet" href="stylesheets/` + html.EscapeString(p) + `">` + "\n")
+	}
 	return []byte(`<!doctype html>
 <html lang="en">
 <head>
@@ -235,7 +247,7 @@ func page(title, body string, in *design.Input) []byte {
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="components.css">
-<link rel="stylesheet" href="recipes.css">
+` + sheets.String() + `<link rel="stylesheet" href="recipes.css">
 </head>
 <body>
 ` + body + `
