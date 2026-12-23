@@ -209,6 +209,7 @@ func (c *command) depsProduct(cfg *schema.Factory, root, projectPath string, pro
 	if err != nil {
 		return deps.Product{}, depsPlace{}, err
 	}
+	r = r.ForLeaf(child.Consumes) // the leaf's shape gives its checks and its needs
 	ns, err := tree.Resolve(c.ctx, root, filepath.Join(projectPath, rel))
 	if err != nil {
 		return deps.Product{}, depsPlace{}, err
@@ -234,7 +235,7 @@ func (c *command) depsProduct(cfg *schema.Factory, root, projectPath string, pro
 }
 
 // depsLoader is the services.Loader of ygg project deps: the realms the project's umbrella pins, found in the realm
-// store. leaf is the realm already loaded for the product at repo.
+// store, each as its leaf sees it. leaf is the realm already loaded and shaped for the product at repo.
 type depsLoader struct {
 	u     *schema.Umbrella
 	store *realm.Store
@@ -247,7 +248,11 @@ func (l depsLoader) Leaf(repo string) (*realm.Realm, error) {
 	if repo == l.repo {
 		return l.checked(l.leaf, repo, c.RealmVersion)
 	}
-	return l.load(c.Realm, c.RealmVersion, repo, "the leaf "+repo)
+	r, err := l.load(c.Realm, c.RealmVersion, repo, "the leaf "+repo)
+	if err != nil {
+		return nil, err
+	}
+	return r.ForLeaf(c.Consumes), nil
 }
 
 func (l depsLoader) Runtime() (*realm.Realm, error) {
