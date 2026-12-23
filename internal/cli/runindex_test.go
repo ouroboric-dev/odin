@@ -143,8 +143,8 @@ func TestRunWritesIndex(t *testing.T) {
 				args = append(args, "--workspace", c.flag)
 			}
 			code, _, errOut := ygg(t, args...)
-			if code != ExitRefused || !strings.Contains(errOut, "ygg workspace list") {
-				t.Errorf("%+v: exit %d, %q; want 2 naming ygg workspace list", c, code, errOut)
+			if code != ExitRefused || !strings.Contains(errOut, "ygg dashboard workspace list") {
+				t.Errorf("%+v: exit %d, %q; want 2 naming ygg dashboard workspace list", c, code, errOut)
 			}
 			if _, err := os.Stat(filepath.Join(dir, ".factory", "runs")); err == nil {
 				t.Errorf("%+v: a refused run made .factory/runs", c)
@@ -264,7 +264,7 @@ func TestWorkspaceRemoveWarnsWhenTheIndexCannotBeRewritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _, errOut := ygg(t, "workspace", "remove", "es")
-	if code != ExitDone || !strings.Contains(errOut, "warning") || !strings.Contains(errOut, "ygg workspace reindex") {
+	if code != ExitDone || !strings.Contains(errOut, "warning") || !strings.Contains(errOut, "ygg dashboard workspace reindex") {
 		t.Errorf("remove: exit %d, %q; want 0 and a warning that says how to retry", code, errOut)
 	}
 	if _, out, _ := ygg(t, "workspace", "list"); out != "" {

@@ -11,9 +11,9 @@ import (
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
-const workspaceUsage = "ygg workspace (a workspace is the operator's own slice of projects for the dashboard, not the work folder): want add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]"
+const workspaceUsage = "ygg dashboard workspace (a workspace is the operator's own slice of projects for the dashboard, not the work folder): want add <name> <dir> | list | remove <name> | reindex <name> [--root <dir>]"
 
-// workspace runs ygg workspace: the operator's list of workspaces of the run dashboard.
+// workspace runs ygg dashboard workspace: the operator's list of workspaces of the run dashboard.
 func (c *command) workspace(args []string) int {
 	if len(args) == 0 {
 		return c.refuse(errors.New(workspaceUsage))
@@ -54,13 +54,13 @@ func (c *command) workspace(args []string) int {
 		if err := runindex.Open(cfg).Forget(rest[0]); err != nil {
 			fmt.Fprintf(c.err, "ygg: warning: workspace %s is removed from the list, but its lines stay in the run index (%v). "+
 				"No page shows them while the list holds no workspace %s; if you add it again they come back with it, "+
-				"and ygg workspace reindex %s adds the runs they miss.\n", rest[0], err, rest[0], rest[0])
+				"and ygg dashboard workspace reindex %s adds the runs they miss.\n", rest[0], err, rest[0], rest[0])
 		}
 		return ExitDone
 	case "reindex":
 		return c.workspaceReindex(cfg, list, rest)
 	}
-	return c.refuse(fmt.Errorf("ygg workspace: unknown subcommand %q; %s", args[0], workspaceUsage))
+	return c.refuse(fmt.Errorf("ygg dashboard workspace: unknown subcommand %q; %s", args[0], workspaceUsage))
 }
 
 func (c *command) workspaceAdd(list *workspace.List, name, dir string) int {
@@ -83,12 +83,12 @@ func (c *command) workspaceAdd(list *workspace.List, name, dir string) int {
 	return ExitDone
 }
 
-// workspaceReindex runs ygg workspace reindex <name> [--root <dir>]: it adds to the run index a start line, in the
+// workspaceReindex runs ygg dashboard workspace reindex <name> [--root <dir>]: it adds to the run index a start line, in the
 // workspace, for each run under the root (default the workspace's folder) that the index does not hold. It deletes
 // nothing and marks nothing.
 func (c *command) workspaceReindex(cfg string, list *workspace.List, args []string) int {
 	var root string
-	f, pos, ok := c.parse("workspace reindex", args, 1, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("dashboard workspace reindex", args, 1, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&root, "root", "", "the `folder` to scan for runs, to a depth of 4 (default the workspace's folder)")
 	})
 	if !ok {

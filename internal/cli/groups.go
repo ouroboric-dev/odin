@@ -18,8 +18,8 @@ const treeOnly = "acts on the tree that --project names (or the project the curr
 var subHelp = map[string]string{
 	"project sync":       "fast-forwards the project's leaves to origin's main; it " + treeOnly,
 	"project guardrails": "lists the guarded paths of each repository; it " + treeOnly,
-	"starter":            "writes one product's root files (compose.yaml, Makefile, .env.example); it acts on the umbrella folder and its leaves, and on nothing outside them.",
-	"deps bump":          "moves one package to one version, canary first; it " + treeOnly,
+	"project init":       "writes one product's root files (compose.yaml, Makefile, .env.example); it acts on the umbrella folder and its leaves, and on nothing outside them.",
+	"project deps bump":  "moves one package to one version, canary first; it " + treeOnly,
 }
 
 // groupLines returns the command lines of usage that belong to the group.

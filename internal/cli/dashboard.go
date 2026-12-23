@@ -13,7 +13,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
-const dashboardUsage = "ygg dashboard: want serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>] | workspace ..."
+const dashboardUsage = "want ygg dashboard serve [--port <port>] | url [--port <port>] | rotate-key [--port <port>] | workspace ..."
 
 // dashboardPort is the port of the dashboard when --port is not given: the address stays the same from one start to
 // the next, so a bookmark of it keeps working.
@@ -33,7 +33,11 @@ func (c *command) dashboard(args []string) int {
 // dashboardDo runs the dashboard's sub (url, rotate-key, or "" to serve) with the flags in args.
 func (c *command) dashboardDo(sub string, args []string) int {
 	var port int
-	fs := flag.NewFlagSet("ygg dashboard", flag.ContinueOnError)
+	name := "ygg dashboard serve"
+	if sub != "" {
+		name = "ygg dashboard " + sub
+	}
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(c.err)
 	fs.IntVar(&port, "port", dashboardPort, "the port on 127.0.0.1; 0 takes a free one (serving only)")
 	if err := fs.Parse(args); err != nil {
@@ -81,7 +85,7 @@ func (c *command) dashboardDo(sub string, args []string) int {
 	err = d.Serve(c.ctx, port, func(address string) {
 		fmt.Fprintf(c.out, "The run dashboard at:\n\n  %s\n\n"+
 			"The address holds a key: give it to nobody. It works on this machine only. The page lists the runs of your "+
-			"workspaces; its Approve and Reject answer a gate as ygg approve and ygg reject do.\n"+
+			"workspaces; its Approve and Reject answer a gate as ygg run approve and ygg run reject do.\n"+
 			"Stop this with Ctrl-C.\n", address)
 	})
 	if errors.Is(err, syscall.EADDRINUSE) {

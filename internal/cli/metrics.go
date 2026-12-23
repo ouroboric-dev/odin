@@ -16,7 +16,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// metrics runs ygg metrics: the figures of spec §10.2 for one run, or for the runs between two ids (A..B). It
+// metrics runs ygg view metrics: the figures of spec §10.2 for one run, or for the runs between two ids (A..B). It
 // reads the run's folder and writes nothing. --json prints the same figures as JSON, for a tool.
 func (c *command) metrics(args []string) int {
 	ledgerGiven := slices.ContainsFunc(args, isLedgerArg)
@@ -29,7 +29,7 @@ func (c *command) metrics(args []string) int {
 		}
 		return c.compare(slices.Delete(slices.Clone(args), i, i+1))
 	}
-	f, pos, ok := c.parse("metrics", args, -1, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("view metrics", args, -1, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&f.json, "json", false, "print JSON, not text")
 		fs.BoolVar(&f.repairPath, "repair-path", false, "print the repair path verdict of one run")
 		fs.StringVar(&f.ledger, "ledger", "", "read the ledger file at this path, in place of a run")
@@ -53,7 +53,7 @@ func (c *command) metrics(args []string) int {
 		return c.ledgerCost(f, pos, perRunCap)
 	}
 	if len(pos) != 1 {
-		fmt.Fprintf(c.err, "ygg metrics: want 1 argument(s), got %d\n%s", len(pos), usage)
+		fmt.Fprintf(c.err, "ygg view metrics: want 1 argument(s), got %d\n%s", len(pos), usage)
 		return ExitRefused
 	}
 	if f.repairPath && (strings.Contains(pos[0], "..") || f.json) {
@@ -114,7 +114,7 @@ func isLedgerArg(arg string) bool {
 	return false
 }
 
-// ledgerCost runs ygg metrics --ledger FILE: the ygg-cost lines of a ledger file at any path. It needs no project
+// ledgerCost runs ygg view metrics --ledger FILE: the ygg-cost lines of a ledger file at any path. It needs no project
 // and no run, does not check the hash chain, and writes nothing.
 func (c *command) ledgerCost(f *flags, pos []string, perRunCap *metrics.PerRunCap) int {
 	switch {

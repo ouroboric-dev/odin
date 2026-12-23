@@ -559,7 +559,7 @@ func (c *command) advance(r *run.Run) int {
 func (c *command) status(args []string) int {
 	var watch bool
 	var every time.Duration
-	f, pos, ok := c.parse("status", args, 1, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("view status", args, 1, func(fs *flag.FlagSet, f *flags) {
 		fs.BoolVar(&watch, "watch", false, "print the status again until the run stops running")
 		fs.DurationVar(&every, "interval", 2*time.Second, "with --watch, how often to print again")
 	})

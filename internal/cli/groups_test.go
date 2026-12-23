@@ -113,7 +113,7 @@ func TestNewFormsDoWhatTheOldNamesDo(t *testing.T) {
 		{{"dashboard", "serve", "--port", "bad"}, {"dashboard", "--port", "bad"}},
 	}
 	norm := func(s string, args []string) string {
-		return strings.NewReplacer("ygg "+strings.Join(args[:2], " "), "ygg X", "ygg "+args[0], "ygg X", "ygg starter", "ygg X").Replace(s)
+		return strings.NewReplacer("ygg dashboard serve", "ygg X", "ygg project init", "ygg X", "ygg "+strings.Join(args[:2], " "), "ygg X", "ygg "+args[0], "ygg X", "ygg starter", "ygg X").Replace(s)
 	}
 	for _, c := range pairs {
 		c1, o1, e1 := runYgg(c[0]...)
@@ -136,5 +136,30 @@ func TestInitHelpDoesNotSayStarter(t *testing.T) {
 	all := out + errs
 	if strings.Contains(strings.ToLower(all), "starter") || !strings.Contains(all, "sets up this machine") || !strings.Contains(all, "-yes") {
 		t.Errorf("init help: %q", all)
+	}
+}
+
+// TestGroupCommandsNameTheirNewNames: the messages of the grouped commands name the new names, never the old ones.
+func TestGroupCommandsNameTheirNewNames(t *testing.T) {
+	t.Parallel()
+	old := regexp.MustCompile(`\bygg (metrics|pin|workspace)\b`)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"view", "metrics"}, "ygg view metrics"},
+		{[]string{"library", "pin"}, "ygg library pin"},
+		{[]string{"dashboard", "workspace", "nosuch"}, "ygg dashboard workspace"},
+	} {
+		code, _, errs := runYgg(tc.args...)
+		if code == 0 {
+			t.Errorf("%v: exit 0, want a refusal", tc.args)
+		}
+		if !strings.Contains(errs, tc.want) {
+			t.Errorf("%v: stderr %q lacks %q", tc.args, errs, tc.want)
+		}
+		if m := old.FindString(errs); m != "" {
+			t.Errorf("%v: stderr %q holds the old name %q", tc.args, errs, m)
+		}
 	}
 }

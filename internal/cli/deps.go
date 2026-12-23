@@ -31,7 +31,7 @@ var newDepsSandbox = func(engine string, cfg sandbox.Config, work string) (gungn
 	return engineenv.NewDriver(engine, cfg, work, engineenv.OperatorWork())
 }
 
-// deps runs ygg deps bump (spec §9.6): one package to one version in a canary product, and only if the
+// deps runs ygg project deps bump (spec §9.6): one package to one version in a canary product, and only if the
 // canary's deps and unit rungs pass, in each rollout product, one at a time. A product that fails is put
 // back as it was and the bump stops. The change stays in the working copies, uncommitted: a human, or
 // a run, commits it. Each product's own realm decides its checks; no policy file is read or written here.
@@ -40,7 +40,7 @@ func (c *command) deps(args []string) int {
 		fmt.Fprint(c.err, usage)
 		return ExitRefused
 	}
-	f, pos, ok := c.parse("deps bump", args[1:], 2, func(fs *flag.FlagSet, f *flags) {
+	f, pos, ok := c.parse("project deps bump", args[1:], 2, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.canary, "canary", "", "the product that takes the bump first: a leaf of the project: a path from the project, or absolute")
 		fs.Func("rollout", "a product that takes the bump after the canary passes: a leaf of the project; repeat it for more", func(v string) error {
@@ -233,7 +233,7 @@ func (c *command) depsProduct(cfg *schema.Factory, root, projectPath string, pro
 	return p, depsPlace{parent: ns[len(ns)-2], leaf: ns[len(ns)-1], realm: r, services: svcs}, nil
 }
 
-// depsLoader is the services.Loader of ygg deps: the realms the project's umbrella pins, found in the realm
+// depsLoader is the services.Loader of ygg project deps: the realms the project's umbrella pins, found in the realm
 // store. leaf is the realm already loaded for the product at repo.
 type depsLoader struct {
 	u     *schema.Umbrella
