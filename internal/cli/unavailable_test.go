@@ -54,7 +54,7 @@ func TestApprovingALoopWhoseCheckDidNotRunIsRefusedAtTheCommandLine(t *testing.T
 	}
 	engineStub(t, "{}", "[]")
 
-	code, text, _ := ygg(t, "status", id, "--project", dir)
+	code, text, _ := ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(text, "waiting:  build (escalation)") || !strings.Contains(text, "in attempt 1 (check-unavailable), 0 finding(s) open") {
 		t.Errorf("status: exit %d:\n%s", code, text)
 	}

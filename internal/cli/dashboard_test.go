@@ -102,7 +102,7 @@ func TestDashboardServes(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	for _, name := range []string{"es", "other"} {
-		if code, _, e := ygg(t, "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
+		if code, _, e := ygg(t, "dashboard", "workspace", "add", name, filepath.Join(t.TempDir(), name)); code != 0 {
 			t.Fatalf("workspace add %s: %d %s", name, code, e)
 		}
 	}

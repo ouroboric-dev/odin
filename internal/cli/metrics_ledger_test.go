@@ -58,8 +58,8 @@ func TestYggMetricsLedgerPrintsTheCostLinesOfAFileOutsideAnyProject(t *testing.T
 	if after := folderNames(t, filepath.Dir(path)); !slices.Equal(before, after) {
 		t.Fatalf("folder held %v, now %v", before, after)
 	}
-	// The alias and the single-dash and = spellings read the same file.
-	for _, args := range [][]string{{"metrics", "--ledger", path}, {"metrics", "-ledger=" + path}, {"metrics", "--ledger=" + path}} {
+	// The single-dash and = spellings read the same file.
+	for _, args := range [][]string{{"view", "metrics", "--ledger", path}, {"view", "metrics", "-ledger=" + path}, {"view", "metrics", "--ledger=" + path}} {
 		if c, o, e := ygg(t, args...); c != 1 || !strings.HasPrefix(o, want[0]+"\n"+want[1]+"\n") {
 			t.Errorf("%v: exit %d, out %q, err %q", args, c, o, e)
 		}
@@ -182,7 +182,7 @@ func TestYggMetricsRepairPathOfARunIDOnlyWhenNamed(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
-	code, out, errOut := ygg(t, "metrics", id, "--project", dir, "--repair-path")
+	code, out, errOut := ygg(t, "view", "metrics", id, "--project", dir, "--repair-path")
 	if code != ExitFailed {
 		t.Fatalf("exit %d, stderr %q:\n%s", code, errOut, out)
 	}
@@ -191,11 +191,11 @@ func TestYggMetricsRepairPathOfARunIDOnlyWhenNamed(t *testing.T) {
 	if cost < 0 || !strings.HasSuffix(out, tail) || strings.Index(out, "repair path:") < cost {
 		t.Errorf("want the text output, then %q:\n%s", tail, out)
 	}
-	code, out, errOut = ygg(t, "metrics", id, "--project", dir)
+	code, out, errOut = ygg(t, "view", "metrics", id, "--project", dir)
 	if code != ExitDone || strings.Contains(out, "repair path:") {
 		t.Errorf("without the flag: exit %d, stderr %q:\n%s", code, errOut, out)
 	}
-	code, out, _ = ygg(t, "metrics", id, "--project", dir, "--json")
+	code, out, _ = ygg(t, "view", "metrics", id, "--project", dir, "--json")
 	if code != ExitDone || strings.Contains(out, "repair_path") || strings.Contains(out, "RepairPath") {
 		t.Errorf("--json: exit %d:\n%s", code, out)
 	}
@@ -214,7 +214,7 @@ func TestYggMetricsRepairPathOfARunIDOnlyWhenNamed(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(string(good), `"ygg.mode":"key-points"`, `"ygg.mode":"unattended"`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := ygg(t, "metrics", id, "--project", dir, "--repair-path"); code != ExitRefused || out != "" || !strings.Contains(errOut, "can't be trusted") {
+	if code, out, errOut := ygg(t, "view", "metrics", id, "--project", dir, "--repair-path"); code != ExitRefused || out != "" || !strings.Contains(errOut, "can't be trusted") {
 		t.Errorf("a changed ledger: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

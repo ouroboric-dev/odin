@@ -117,7 +117,7 @@ func TestRunStopsAndApproveContinues(t *testing.T) {
 		t.Fatalf("run: exit %d, %q; want 3 at design-gate", code, out)
 	}
 	id := runID(t, dir)
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  design-gate (design)") || !strings.Contains(out, "leaf:     repos/app on ygg/"+id+" at ") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
@@ -269,7 +269,7 @@ func TestAResumeOfARunLedByARealmExitsTwoWithTheWayOn(t *testing.T) {
 	if code != ExitRefused || !strings.Contains(errOut, "can't be resumed") || !strings.Contains(errOut, "start a new run with --graph") {
 		t.Errorf("resume: exit %d, stderr %q", code, errOut)
 	}
-	code, out, errOut := ygg(t, "status", id, "--project", dir)
+	code, out, errOut := ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, "can't be resumed") || !strings.Contains(errOut, "start a new run with --graph") {
 		t.Errorf("status: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -298,13 +298,13 @@ func TestARunFromBeforeTypedBoundariesStaysReadable(t *testing.T) {
 	if !reflect.DeepEqual(s.Decisions, want) || s.Outputs != nil {
 		t.Errorf("LoadState: decisions %+v, outputs %v; want %+v and none", s.Decisions, s.Outputs, want)
 	}
-	if code, out, errOut := ygg(t, "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "run:      "+id) {
+	if code, out, errOut := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "run:      "+id) {
 		t.Errorf("status: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone || !strings.Contains(out, id) {
 		t.Errorf("report: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if code, out, errOut := ygg(t, "metrics", id, "--project", dir); code != ExitDone || out == "" {
+	if code, out, errOut := ygg(t, "view", "metrics", id, "--project", dir); code != ExitDone || out == "" {
 		t.Errorf("metrics: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)

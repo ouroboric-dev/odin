@@ -115,7 +115,7 @@ func ledgerLines(t *testing.T, dir string) []gungnir.Event {
 // count of the loops it compared.
 func sameAsStatus(t *testing.T, f runviewtest.Fixture, v *schema.RunView) int {
 	t.Helper()
-	code, out, errOut := ygg(t, "status", f.ID, "--project", f.Project)
+	code, out, errOut := ygg(t, "view", "status", f.ID, "--project", f.Project)
 	if code != ExitDone {
 		t.Fatalf("ygg status: exit %d\n%s%s", code, out, errOut)
 	}
@@ -180,7 +180,7 @@ func sameAsStatus(t *testing.T, f runviewtest.Fixture, v *schema.RunView) int {
 // the count of the rejections it compared.
 func sameAsMetrics(t *testing.T, f runviewtest.Fixture, v *schema.RunView) int {
 	t.Helper()
-	code, out, errOut := ygg(t, "metrics", f.ID, "--project", f.Project, "--json")
+	code, out, errOut := ygg(t, "view", "metrics", f.ID, "--project", f.Project, "--json")
 	if code != ExitDone {
 		t.Fatalf("ygg metrics --json: exit %d\n%s%s", code, out, errOut)
 	}

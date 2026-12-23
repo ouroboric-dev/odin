@@ -585,7 +585,7 @@ func TestTheRealRealmsBuildAProductFromABriefWithScriptedAgents(t *testing.T) {
 	if st.Returns["spec"] != 0 {
 		t.Errorf("the owner check sent the spec back %d time(s); it cites the one decision", st.Returns["spec"])
 	}
-	_, status, _ := ygg(t, "status", id, "--project", dir)
+	_, status, _ := ygg(t, "view", "status", id, "--project", dir)
 	for _, want := range []string{"graph:    software " + gp.Version, "(helheim-go " + versions["helheim-go"] + ")", "tasks:    3 (3 done, 0 doing, 0 to do, 0 blocked)"} {
 		if !strings.Contains(status, want) {
 			t.Errorf("status lacks %q:\n%s", want, status)

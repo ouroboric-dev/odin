@@ -44,7 +44,7 @@ func TestStatusPrintsName(t *testing.T) {
 		if want == "" {
 			want = id[:4] + "-" + id[4:6] + "-" + id[6:8] + " " + st.Graph
 		}
-		code, out, errOut := ygg(t, "status", id, "--project", dir)
+		code, out, errOut := ygg(t, "view", "status", id, "--project", dir)
 		if code != ExitDone {
 			t.Fatalf("%s: status exit %d: %s", c.label, code, errOut)
 		}

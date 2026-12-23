@@ -115,7 +115,7 @@ func TestARunOfTheToyRealmsBuildsAProductFromTwoRealms(t *testing.T) {
 	if st.Graph != "midgard-toy" || st.GraphVersion != "0.1.0" || len(st.Realms) != 2 || st.Leaves["repos/api"].Realm != "helheim-toy" || st.Leaves["repos/web"].Realm != "midgard-toy" {
 		t.Errorf("run.json: graph %s %s, realms %v, leaves %+v", st.Graph, st.GraphVersion, st.Realms, st.Leaves)
 	}
-	_, status, _ := ygg(t, "status", id, "--project", dir)
+	_, status, _ := ygg(t, "view", "status", id, "--project", dir)
 	for _, want := range []string{"graph:    midgard-toy 0.1.0", "(helheim-toy 0.1.0)", "(midgard-toy 0.1.0)", "tasks:    4 (4 done, 0 doing, 0 to do, 0 blocked)"} {
 		if !strings.Contains(status, want) {
 			t.Errorf("status lacks %q:\n%s", want, status)
@@ -174,7 +174,7 @@ func TestAnUnattendedRunOfTheToyRealmsGivesUpATaskAndExitsFive(t *testing.T) {
 	if got["gallery-T001"] != schema.TaskDone || got["gallery-T003"] != schema.TaskDone || got["gallery-T002"] != schema.TaskBlocked || got["gallery-T004"] != schema.TaskBlocked {
 		t.Errorf("task statuses = %v; the API tasks go on, and the web tasks are given up", got)
 	}
-	_, status, _ := ygg(t, "status", runID(t, dir), "--project", dir)
+	_, status, _ := ygg(t, "view", "status", runID(t, dir), "--project", dir)
 	if !strings.Contains(status, "blocked:  gallery-T002:") || !strings.Contains(status, "tasks:    4 (2 done, 0 doing, 0 to do, 2 blocked)") {
 		t.Errorf("status:\n%s", status)
 	}

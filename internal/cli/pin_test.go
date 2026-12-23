@@ -84,7 +84,7 @@ func TestPinMovesALibrarysPinInOneCommit(t *testing.T) {
 	t.Parallel()
 	p := newLibProject(t)
 	pin := func(args ...string) (int, string, string) {
-		return ygg(t, append([]string{"pin", "--project", p.dir, "--config", p.config}, args...)...)
+		return ygg(t, append([]string{"library", "pin", "--project", p.dir, "--config", p.config}, args...)...)
 	}
 	pinned := func() string {
 		u, err := schema.LoadUmbrella(p.dir)
@@ -178,7 +178,7 @@ func TestPinRefusesAProjectThatPinsAGraphPack(t *testing.T) {
 	libGit(t, p.dir, "add", schema.UmbrellaFile)
 	libGit(t, p.dir, "commit", "-q", "-m", "pin a graph pack")
 	head := gitOut(t, p.dir, "rev-parse", "HEAD")
-	code, out, errOut := ygg(t, "pin", "--project", p.dir, "--config", p.config, "flow")
+	code, out, errOut := ygg(t, "library", "pin", "--project", p.dir, "--config", p.config, "flow")
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, "pins the graph software 1.0.0") {
 		t.Errorf("pin in a project that pins a graph: exit %d, %q, %q; want refused naming the graph pin", code, out, errOut)
 	}
@@ -191,7 +191,7 @@ func TestPinOfALibraryNeverPinnedSaysNone(t *testing.T) {
 	t.Parallel()
 	p := newLibProject(t)
 	head := gitOut(t, p.flow, "rev-parse", "HEAD")
-	code, out, errOut := ygg(t, "pin", "--project", p.dir, "--config", p.config, "flow")
+	code, out, errOut := ygg(t, "library", "pin", "--project", p.dir, "--config", p.config, "flow")
 	if code != ExitDone || !strings.Contains(out, "none") || !strings.Contains(out, head) {
 		t.Fatalf("pin flow: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -223,7 +223,7 @@ func TestARunInFlightIgnoresAPinMove(t *testing.T) {
 
 	// The library moves on with other part bytes, and ygg pin moves the project's pin to it.
 	second := moveOn(t, p.parts, "A prompt the run must never read.\n")
-	if code, out, errOut := ygg(t, "pin", "--project", p.dir, "--config", p.config, "parts"); code != ExitDone {
+	if code, out, errOut := ygg(t, "library", "pin", "--project", p.dir, "--config", p.config, "parts"); code != ExitDone {
 		t.Fatalf("pin: exit %d:\n%s%s", code, out, errOut)
 	}
 	if u, err := schema.LoadUmbrella(p.dir); err != nil || u.Libraries["parts"] != second {

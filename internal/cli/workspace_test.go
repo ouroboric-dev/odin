@@ -22,13 +22,13 @@ func TestWorkspaceCommands(t *testing.T) {
 	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	root := t.TempDir()
 	dir := filepath.Join(root, "made", "es")
-	if code, _, e := wsMain(t, "workspace", "add", "example-studio", dir); code != 0 {
+	if code, _, e := wsMain(t, "dashboard", "workspace", "add", "example-studio", dir); code != 0 {
 		t.Fatalf("add: %d %s", code, e)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "factory.yaml")); err != nil {
 		t.Errorf("add did not write factory.yaml: %v", err)
 	}
-	code, out, _ := wsMain(t, "workspace", "list")
+	code, out, _ := wsMain(t, "dashboard", "workspace", "list")
 	if code != 0 || out != "example-studio\t"+dir+"\n" {
 		t.Errorf("list: %d %q", code, out)
 	}
@@ -52,10 +52,10 @@ func TestWorkspaceCommands(t *testing.T) {
 	if after, _ := os.ReadFile(list); string(after) != string(before) {
 		t.Error("a refusal changed the list")
 	}
-	if code, _, e := wsMain(t, "workspace", "remove", "example-studio"); code != 0 {
+	if code, _, e := wsMain(t, "dashboard", "workspace", "remove", "example-studio"); code != 0 {
 		t.Fatalf("remove: %d %s", code, e)
 	}
-	if _, out, _ := wsMain(t, "workspace", "list"); out != "" {
+	if _, out, _ := wsMain(t, "dashboard", "workspace", "list"); out != "" {
 		t.Errorf("list after remove: %q", out)
 	}
 	if _, err := os.Stat(dir); err != nil {
@@ -72,7 +72,7 @@ func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
 	if err := os.WriteFile(file, text, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, e := wsMain(t, "workspace", "add", "example-studio", dir)
+	code, out, e := wsMain(t, "dashboard", "workspace", "add", "example-studio", dir)
 	if code != 0 {
 		t.Fatalf("exit %d %s", code, e)
 	}
@@ -82,7 +82,7 @@ func TestWorkspaceAddKeepsAnExistingConfig(t *testing.T) {
 	if got, _ := os.ReadFile(file); !bytes.Equal(got, text) {
 		t.Error("the file changed")
 	}
-	if _, out, _ := wsMain(t, "workspace", "list"); !strings.HasPrefix(out, "example-studio\t") {
+	if _, out, _ := wsMain(t, "dashboard", "workspace", "list"); !strings.HasPrefix(out, "example-studio\t") {
 		t.Errorf("entry not added: %q", out)
 	}
 }
@@ -93,7 +93,7 @@ func TestWorkspaceAddRefusesUnassigned(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
 	dir := filepath.Join(t.TempDir(), "u")
-	code, _, e := wsMain(t, "workspace", "add", "unassigned", dir)
+	code, _, e := wsMain(t, "dashboard", "workspace", "add", "unassigned", dir)
 	if code != ExitRefused || !strings.Contains(e, "unassigned") || !strings.Contains(e, "reserved") {
 		t.Errorf("add unassigned: exit %d, %q; want 2 naming the reserved word", code, e)
 	}
@@ -117,16 +117,16 @@ func TestWorkspaceRemoveRepairsUnassigned(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfg, "ygg", "workspaces.yaml"), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, e := wsMain(t, "workspace", "list"); code != 0 || out != "example-studio\t/w/es\nunassigned\t/w/u\n" {
+	if code, out, e := wsMain(t, "dashboard", "workspace", "list"); code != 0 || out != "example-studio\t/w/es\nunassigned\t/w/u\n" {
 		t.Errorf("list: %d %q %s", code, out, e)
 	}
-	if code, _, e := wsMain(t, "workspace", "remove", "unassigned"); code != 0 {
+	if code, _, e := wsMain(t, "dashboard", "workspace", "remove", "unassigned"); code != 0 {
 		t.Fatalf("remove unassigned: %d %s", code, e)
 	}
-	if code, out, e := wsMain(t, "workspace", "list"); code != 0 || out != "example-studio\t/w/es\n" {
+	if code, out, e := wsMain(t, "dashboard", "workspace", "list"); code != 0 || out != "example-studio\t/w/es\n" {
 		t.Errorf("list after remove: %d %q %s", code, out, e)
 	}
-	if code, _, _ := wsMain(t, "workspace", "add", "unassigned", filepath.Join(t.TempDir(), "u")); code != ExitRefused {
+	if code, _, _ := wsMain(t, "dashboard", "workspace", "add", "unassigned", filepath.Join(t.TempDir(), "u")); code != ExitRefused {
 		t.Errorf("add unassigned after the repair: exit %d, want 2", code)
 	}
 }
@@ -138,11 +138,11 @@ func TestWorkspaceAddRollsBackWhenTheConfigFails(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, _, _ := wsMain(t, "workspace", "add", "example-studio", filepath.Join(blocker, "es"))
+	code, _, _ := wsMain(t, "dashboard", "workspace", "add", "example-studio", filepath.Join(blocker, "es"))
 	if code == 0 {
 		t.Fatal("add should fail")
 	}
-	if _, out, _ := wsMain(t, "workspace", "list"); out != "" {
+	if _, out, _ := wsMain(t, "dashboard", "workspace", "list"); out != "" {
 		t.Errorf("the entry was not rolled back: %q", out)
 	}
 }

@@ -61,7 +61,7 @@ func TestAMalformedReviewerOutputStopsTheLoopForAPerson(t *testing.T) {
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build, which takes no approval") || !strings.Contains(out, "ygg run reject "+id+" build --reason") || strings.Contains(out, "ygg run approve") {
 		t.Fatalf("run: exit %d:\n%s%s\nwant a stop that offers a rejection only", code, out, errOut)
 	}
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  build (escalation)") || !strings.Contains(out, "gave up in attempt 1 (reviewer-unreadable)") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
@@ -100,7 +100,7 @@ func TestARunThatHitsACapStopsResumableAndGoesOnWhenTheCapIsRaised(t *testing.T)
 	if code != ExitStopped || !strings.Contains(out, "stopped at the hard approval point budget-cap") || strings.Contains(out, "ygg run reject") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  build (budget-cap)") || !strings.Contains(out, "loop:     build: attempt 2 of 3, implement, 1 finding(s) open") ||
 		!strings.Contains(out, "caps:     this run 2400 of 2000 tokens") {
 		t.Errorf("status: exit %d:\n%s", code, out)

@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -78,41 +77,9 @@ func TestGroupUnknownSubcommandIsRefused(t *testing.T) {
 // The new forms reach what the old names reach: same stdout, exit code and stderr
 // once the command's own name is set aside. Each pair gets real arguments.
 // serial: t.Setenv points HOME and the XDG folders at temp folders, which t.Parallel forbids.
-func TestNewFormsDoWhatTheOldNamesDo(t *testing.T) {
+func TestBareRunStillDispatches(t *testing.T) {
+	t.Parallel()
 	proj := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	p := "--project=" + proj
-	pairs := [][2][]string{
-		{{"run", "start", "--graph", "nope", p}, {"run", "--graph", "nope", p}},
-		{{"run", "--graph", "nope", p}, {"run", "--graph", "nope", p}},
-		{{"view", "status", "r-1", p}, {"status", "r-1", p}},
-		{{"view", "metrics", "r-1", "--json", p}, {"metrics", "r-1", "--json", p}},
-		{{"view", "board", p}, {"board", p}},
-		{{"library", "pin", "lib", p}, {"pin", "lib", p}},
-		{{"project", "deps", "bump", "pkg", "v1", "--canary", "leaf", p}, {"deps", "bump", "pkg", "v1", "--canary", "leaf", p}},
-		{{"project", "init", "--dry-run", filepath.Join(proj, "u")}, {"starter", "--dry-run", filepath.Join(proj, "u")}},
-		{{"dashboard", "workspace", "list"}, {"workspace", "list"}},
-		{{"dashboard", "workspace", "remove", "nope"}, {"workspace", "remove", "nope"}},
-		{{"dashboard", "workspace", "reindex", "nope"}, {"workspace", "reindex", "nope"}},
-		{{"dashboard", "url", "--port", "bad"}, {"dashboard", "url", "--port", "bad"}},
-		{{"dashboard", "rotate-key", "--port", "bad"}, {"dashboard", "rotate-key", "--port", "bad"}},
-	}
-	norm := func(s string, args []string) string {
-		return strings.NewReplacer("ygg dashboard serve", "ygg X", "ygg project init", "ygg X", "ygg "+strings.Join(args[:2], " "), "ygg X", "ygg "+args[0], "ygg X", "ygg starter", "ygg X").Replace(s)
-	}
-	for _, c := range pairs {
-		c1, o1, e1 := runYgg(c[0]...)
-		c2, o2, e2 := runYgg(c[1]...)
-		if _, rest, ok := strings.Cut(e2, "the old name goes in the next release\n"); ok { // the notice is TestOldNamesPrintTheNewName's
-			e2 = rest
-		}
-		if c1 != c2 || o1 != o2 || norm(e1, c[0]) != norm(e2, c[1]) {
-			t.Errorf("%v: exit %d out %q err %q; old %v: exit %d out %q err %q", c[0], c1, o1, e1, c[1], c2, o2, e2)
-		}
-	}
 	if code, _, errs := runYgg("run", "--graph", "x", "--project", proj); code != 2 || strings.Contains(errs, "unknown subcommand") {
 		t.Errorf("bare run: exit %d, %q", code, errs)
 	}

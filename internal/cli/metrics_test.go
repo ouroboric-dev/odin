@@ -17,7 +17,7 @@ func TestYggMetricsPrintsTheFiguresOfARealRunAsTextAndAsJSON(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	id, _ := walk(t, dir, config)
-	code, out, errOut := ygg(t, "metrics", id, "--project", dir)
+	code, out, errOut := ygg(t, "view", "metrics", id, "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -26,7 +26,7 @@ func TestYggMetricsPrintsTheFiguresOfARealRunAsTextAndAsJSON(t *testing.T) {
 			t.Errorf("the report lacks %q:\n%s", want, out)
 		}
 	}
-	code, out, _ = ygg(t, "metrics", id, "--project", dir, "--json")
+	code, out, _ = ygg(t, "view", "metrics", id, "--project", dir, "--json")
 	var got struct {
 		Run  string `json:"run"`
 		Time struct {
@@ -81,7 +81,7 @@ func TestYggMetricsRefusesWhatItCannotTrustOrReadAndWritesNothing(t *testing.T) 
 	path := filepath.Join(run.Dir(dir, id), "ledger.jsonl")
 	good, _ := os.ReadFile(path)
 	before := snapshot(t, dir)
-	if code, out, errOut := ygg(t, "metrics", id, "--project", dir); code != ExitDone || out == "" {
+	if code, out, errOut := ygg(t, "view", "metrics", id, "--project", dir); code != ExitDone || out == "" {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	sameTree(t, "a successful ygg metrics", before, snapshot(t, dir))
@@ -102,7 +102,7 @@ func TestYggMetricsRefusesWhatItCannotTrustOrReadAndWritesNothing(t *testing.T) 
 		t.Fatal(err)
 	}
 	changed := snapshot(t, dir)
-	if code, _, errOut := ygg(t, "metrics", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "can't be trusted") {
+	if code, _, errOut := ygg(t, "view", "metrics", id, "--project", dir); code != ExitRefused || !strings.Contains(errOut, "can't be trusted") {
 		t.Errorf("a changed ledger: exit %d, stderr %q; want a refusal that says it can't be trusted", code, errOut)
 	}
 	sameTree(t, "a changed ledger", changed, snapshot(t, dir))
@@ -123,7 +123,7 @@ func TestYggMetricsRangeRefusesWholeWhenTheMiddleRunsLedgerWasChanged(t *testing
 		t.Fatal(err)
 	}
 	before := snapshot(t, dir)
-	code, out, errOut := ygg(t, "metrics", ids[0]+".."+ids[2], "--project", dir)
+	code, out, errOut := ygg(t, "view", "metrics", ids[0]+".."+ids[2], "--project", dir)
 	if code != ExitRefused || out != "" || !strings.Contains(errOut, ids[1]) {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 2, nothing, and the middle run named", code, out, errOut)
 	}
@@ -157,7 +157,7 @@ func TestYggMetricsRangeListsEveryRunBetweenTwoIDsAndTotalsThem(t *testing.T) {
 	second := anotherRun(t, dir, config)
 	ids := []string{first, second}
 	slices.Sort(ids)
-	code, out, errOut := ygg(t, "metrics", ids[0]+".."+ids[1], "--project", dir)
+	code, out, errOut := ygg(t, "view", "metrics", ids[0]+".."+ids[1], "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -166,7 +166,7 @@ func TestYggMetricsRangeListsEveryRunBetweenTwoIDsAndTotalsThem(t *testing.T) {
 			t.Errorf("the range lacks %q:\n%s", want, out)
 		}
 	}
-	code, out, _ = ygg(t, "metrics", ids[0]+".."+ids[1], "--project", dir, "--json")
+	code, out, _ = ygg(t, "view", "metrics", ids[0]+".."+ids[1], "--project", dir, "--json")
 	var runs []struct{ Run string }
 	if err := json.Unmarshal([]byte(out), &runs); code != ExitDone || err != nil || len(runs) != 2 {
 		t.Errorf("--json of a range: exit %d, %v, %d runs", code, err, len(runs))
@@ -207,7 +207,7 @@ func TestYggMetricsCompareOfTwoRealRunsPrintsTheDeltas(t *testing.T) {
 	dir, config := project(t, "script.yaml", "mode: key-points\n")
 	first, _ := walk(t, dir, config)
 	second := anotherRun(t, dir, config)
-	code, out, errOut := ygg(t, "metrics", "--compare", first, second, "--project", dir)
+	code, out, errOut := ygg(t, "view", "metrics", "--compare", first, second, "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -216,7 +216,7 @@ func TestYggMetricsCompareOfTwoRealRunsPrintsTheDeltas(t *testing.T) {
 			t.Errorf("the comparison lacks %q:\n%s", want, out)
 		}
 	}
-	code, out, _ = ygg(t, "metrics", "--compare", first, second, "--project", dir, "--json")
+	code, out, _ = ygg(t, "view", "metrics", "--compare", first, second, "--project", dir, "--json")
 	var got struct {
 		Comparable bool
 		Rows       []struct{ Name string }

@@ -106,7 +106,7 @@ func TestRejectOverruleIsRefusedWithNothingChangedUnlessItNamesAReviewersOpenFin
 			t.Errorf("the ledger after the rejection lacks %q", want)
 		}
 	}
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	for _, want := range []string{"overruled by a person: build: spec-1 (major, from spec) at build.txt:1", "reviewer's claim: build.txt says less than the brief asks",
 		"A person overruled it: " + reason} {
 		if code != ExitDone || !strings.Contains(out, want) {
@@ -128,7 +128,7 @@ func TestRejectOverruleIsRefusedWithNothingChangedUnlessItNamesAReviewersOpenFin
 	if strings.Contains(string(report), "## Findings a dispute overruled") {
 		t.Errorf("the report lists a person's overruling as a dispute's:\n%s", report)
 	}
-	if code, out, _ := ygg(t, "metrics", id, "--project", dir); code != ExitDone || !strings.Contains(out, "1 rejections") || !strings.Contains(out, "overruled 1") {
+	if code, out, _ := ygg(t, "view", "metrics", id, "--project", dir); code != ExitDone || !strings.Contains(out, "1 rejections") || !strings.Contains(out, "overruled 1") {
 		t.Errorf("metrics: exit %d; want the rejection and the overruling counted:\n%s", code, out)
 	}
 }

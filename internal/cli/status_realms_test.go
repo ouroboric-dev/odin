@@ -31,7 +31,7 @@ func TestStatusShowsEachLeafsRealmAndTheTasksStartingWithTheOnesGivenUp(t *testi
 	if err := st.Save(run.Dir(dir, id)); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "status", id, "--project", dir)
+	code, out, errOut := ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("status: exit %d: %s", code, errOut)
 	}
@@ -110,7 +110,7 @@ func TestStatusListsAnOverruledFindingWithBothSides(t *testing.T) {
 	if err := st.Save(run.Dir(dir, id)); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "status", id, "--project", dir)
+	code, out, errOut := ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("status: exit %d: %s", code, errOut)
 	}
@@ -142,7 +142,7 @@ func TestStatusCleansAgentTextOnOneLine(t *testing.T) {
 	if err := st.Save(run.Dir(dir, id)); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "status", id, "--project", dir)
+	code, out, errOut := ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone {
 		t.Fatalf("status: exit %d: %s", code, errOut)
 	}

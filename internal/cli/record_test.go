@@ -50,7 +50,7 @@ func TestRecordJSONValidates(t *testing.T) {
 		t.Errorf("record.json = %+v, %v:\n%s", got, err, data)
 	}
 	// ygg metrics --json prints the same document.
-	code, out, _ = ygg(t, "metrics", id, "--project", dir, "--json")
+	code, out, _ = ygg(t, "view", "metrics", id, "--project", dir, "--json")
 	if code != ExitDone || out != string(data) {
 		t.Errorf("metrics --json: exit %d, and its document is not record.json:\n%s", code, out)
 	}

@@ -7,42 +7,56 @@ import (
 	"testing"
 )
 
-func notice(old, nw string) string {
-	return `ygg: "ygg ` + old + `" is now "ygg ` + nw + `"; the old name goes in the next release` + "\n"
-}
-
-func TestOldNamesPrintTheNewName(t *testing.T) {
+// All sixteen old top-level names are unknown commands: they run nothing and print no notice.
+func TestOldNamesAreUnknown(t *testing.T) {
 	t.Parallel()
 	p := t.TempDir()
-	cases := []struct {
-		old, nw       string
-		oldArgs, args []string
-	}{
-		{"starter", "project init", []string{"starter", "a", "b"}, []string{"project", "init", "a", "b"}},
-		{"pin", "library pin", []string{"pin", "--project", p}, []string{"library", "pin", "--project", p}},
-		{"deps bump", "project deps bump", []string{"deps", "bump"}, []string{"project", "deps", "bump"}},
-		{"deps", "project deps", []string{"deps"}, []string{"project", "deps"}},
-		{"status", "view status", []string{"status", "nosuch", "--project", p}, []string{"view", "status", "nosuch", "--project", p}},
-		{"metrics", "view metrics", []string{"metrics", "nosuch", "--project", p}, []string{"view", "metrics", "nosuch", "--project", p}},
-		{"board", "view board", []string{"board", "extra", "--project", p}, []string{"view", "board", "extra", "--project", p}},
-		{"workspace", "dashboard workspace", []string{"workspace"}, []string{"dashboard", "workspace"}},
-		{"workspace add", "dashboard workspace add", []string{"workspace", "add"}, []string{"dashboard", "workspace", "add"}},
+	umbrella := filepath.Join(p, "umbrella.yaml")
+	const body = "name: demo\n"
+	if err := os.WriteFile(umbrella, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(strings.Join(tc.oldArgs, " "), func(t *testing.T) {
+	cases := [][]string{
+		{"starter", "a", "b"},
+		{"pin", "lib", "abc123", "--project", p},
+		{"deps", "bump", "x", "1.0.0", "--canary", "a", "--project", p},
+		{"resume", "r1", "--project", p},
+		{"approve", "r1", "gate", "--project", p},
+		{"reject", "r1", "gate", "--project", p},
+		{"retry", "r1", "task", "--project", p},
+		{"review", "r1", "gate", "--project", p},
+		{"grade", "r1", "--project", p},
+		{"score", "r1", "--project", p},
+		{"record", "r1", "--project", p},
+		{"report", "r1", "--project", p},
+		{"status", "--project", p},
+		{"metrics"},
+		{"board"},
+		{"workspace", "list"},
+	}
+	if len(cases) != 16 {
+		t.Fatalf("%d cases, want 16", len(cases))
+	}
+	for _, args := range cases {
+		t.Run(args[0], func(t *testing.T) {
 			t.Parallel()
-			code, out, errs := runYgg(tc.oldArgs...)
-			ncode, nout, nerrs := runYgg(tc.args...)
-			if code != ncode || out != nout {
-				t.Errorf("old: exit %d out %q; new: exit %d out %q", code, out, ncode, nout)
+			code, out, errs := runYgg(args...)
+			if code != ExitRefused {
+				t.Errorf("exit %d, want %d", code, ExitRefused)
 			}
-			if n := notice(tc.old, tc.nw); !strings.HasPrefix(errs, n) {
-				t.Errorf("old stderr %q does not start with %q", errs, n)
+			if want := "ygg: unknown command \"" + args[0] + "\"\n"; !strings.HasPrefix(errs, want) || !strings.HasSuffix(errs, usage) {
+				t.Errorf("stderr %q, want it to start with %q and end with the usage", errs, want)
 			}
-			if strings.Contains(nerrs, "the old name goes in the next release\n") && strings.Contains(nerrs, `" is now "`) {
-				t.Errorf("the new name prints a notice: %q", nerrs)
+			if out != "" {
+				t.Errorf("stdout %q, want none", out)
+			}
+			if strings.Contains(errs, "the old name goes in the next release") || strings.Contains(errs, " is now ") {
+				t.Errorf("stderr holds a notice: %q", errs)
 			}
 		})
+	}
+	if got, err := os.ReadFile(umbrella); err != nil || string(got) != body {
+		t.Errorf("umbrella.yaml changed: %q, %v", got, err)
 	}
 }
 

@@ -80,7 +80,7 @@ func TestRetryBuildsAGivenUpTaskOfARunThatEndedAndItsDependents(t *testing.T) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
 	}
-	_, status, _ := ygg(t, "status", id, "--project", dir)
+	_, status, _ := ygg(t, "view", "status", id, "--project", dir)
 	if !strings.Contains(status, "tasks:    4 (4 done, 0 doing, 0 to do, 0 blocked)") || strings.Contains(status, "blocked:") {
 		t.Errorf("status after the retry:\n%s", status)
 	}
@@ -96,7 +96,7 @@ func TestRetryBuildsAGivenUpTaskOfARunThatEndedAndItsDependents(t *testing.T) {
 	if s.Attempts["gallery-t001-implement"] != 1 || s.Attempts["gallery-t003-implement"] != 1 || s.Attempts["gallery-t002-implement"] != 3 || s.Attempts["gallery-t004-implement"] != 1 {
 		t.Errorf("sessions = %v; want the done tasks 1 and 3 built once, task 2 a third time, task 4 once", s.Attempts)
 	}
-	_, metrics, _ := ygg(t, "metrics", id, "--project", dir)
+	_, metrics, _ := ygg(t, "view", "metrics", id, "--project", dir)
 	if !strings.Contains(metrics, "1 of them retries of a given-up task") {
 		t.Errorf("ygg metrics does not count the retry as an intervention:\n%s", metrics)
 	}

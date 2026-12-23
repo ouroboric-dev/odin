@@ -198,7 +198,7 @@ func TestToyGraphEndToEnd(t *testing.T) {
 		}
 		cmd.Process.Kill()
 		cmd.Wait()
-		code, out, _ := ygg(t, "status", id, "--project", dir)
+		code, out, _ := ygg(t, "view", "status", id, "--project", dir)
 		if code != ExitDone || !strings.Contains(out, "interrupted") {
 			t.Errorf("status after the kill: exit %d:\n%s", code, out)
 		}
@@ -268,7 +268,7 @@ func TestARunThatReachesItsCapStopsAtBudgetCapAndOnlyApproveIsOffered(t *testing
 	if code, _, errOut := ygg(t, "run", "reject", id, "build", "--reason", "no", "--project", dir); code != ExitRefused || !strings.Contains(errOut, "takes approve") {
 		t.Errorf("reject: exit %d, %q", code, errOut)
 	}
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "waiting:  build (budget-cap)") || !strings.Contains(out, "usage:    3000 tokens in") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
@@ -293,7 +293,7 @@ func TestAUsedUpQuotaPausesTheRunWithExitCode4AndResumeGoesOn(t *testing.T) {
 		t.Fatalf("run: exit %d:\n%s%s\nwant exit 4 and a message that says why and how to resume", code, out, errOut)
 	}
 	id := runID(t, dir)
-	code, out, _ = ygg(t, "status", id, "--project", dir)
+	code, out, _ = ygg(t, "view", "status", id, "--project", dir)
 	if code != ExitDone || !strings.Contains(out, "status:   paused") || !strings.Contains(out, "paused:   at design since") || !strings.Contains(out, "usage limit reached") {
 		t.Errorf("status: exit %d:\n%s", code, out)
 	}
@@ -304,7 +304,7 @@ func TestAUsedUpQuotaPausesTheRunWithExitCode4AndResumeGoesOn(t *testing.T) {
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Errorf("resume: exit %d:\n%s%s; want the run to go on to the design gate", code, out, errOut)
 	}
-	if _, out, _ = ygg(t, "status", id, "--project", dir); strings.Contains(out, "paused:") {
+	if _, out, _ = ygg(t, "view", "status", id, "--project", dir); strings.Contains(out, "paused:") {
 		t.Errorf("status still says paused:\n%s", out)
 	}
 }
@@ -314,13 +314,13 @@ func TestStatusShowsHowMuchOfTheCapsTheRunAndTheDayHaveUsed(t *testing.T) {
 	dir, config := project(t, "script.yaml", "")
 	ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
-	_, out, _ := ygg(t, "status", id, "--project", dir)
+	_, out, _ := ygg(t, "view", "status", id, "--project", dir)
 	if !strings.Contains(out, "caps:     this run 1100 of 100000 tokens, 2 of 100 turns; today 1100 of 200000 tokens, 2 of 200 turns") {
 		t.Errorf("status:\n%s", out)
 	}
 	// A config that can't be read adds nothing to status; the rest still shows.
 	os.WriteFile(config, []byte("not: [valid"), 0o644)
-	if code, out, _ := ygg(t, "status", id, "--project", dir); code != ExitDone || strings.Contains(out, "caps:") || !strings.Contains(out, "usage:") {
+	if code, out, _ := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || strings.Contains(out, "caps:") || !strings.Contains(out, "usage:") {
 		t.Errorf("status with a broken config: exit %d:\n%s", code, out)
 	}
 }

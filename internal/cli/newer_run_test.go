@@ -30,7 +30,7 @@ func TestANewerYggsRunIsReadButNotWritten(t *testing.T) {
 	const why = "was written by a newer ygg (it has fields this ygg does not know: newer_note); update ygg to go on with this run"
 
 	t.Run("readers", func(t *testing.T) {
-		if code, out, errOut := ygg(t, "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "waiting:  design-gate") {
+		if code, out, errOut := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "waiting:  design-gate") {
 			t.Errorf("status: exit %d, %q, %q", code, out, errOut)
 		}
 		if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone {

@@ -48,7 +48,7 @@ func TestStatusWatchPrintsAgainEveryIntervalUntilTheRunStopsRunning(t *testing.T
 		}
 	}()
 	var errOut bytes.Buffer
-	code := Main(context.Background(), []string{"status", id, "--watch", "--interval", "100ms", "--project", dir}, out, &errOut)
+	code := Main(context.Background(), []string{"view", "status", id, "--watch", "--interval", "100ms", "--project", dir}, out, &errOut)
 	close(returned)
 	if err := <-ended; err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestStatusWatchOfARunNoProcessHoldsPrintsOnceAndReturns(t *testing.T) {
 	done := make(chan struct{})
 	var out string
 	go func() {
-		_, out, _ = ygg(t, "status", id, "--watch", "--interval", "50ms", "--project", dir)
+		_, out, _ = ygg(t, "view", "status", id, "--watch", "--interval", "50ms", "--project", dir)
 		close(done)
 	}()
 	select {
