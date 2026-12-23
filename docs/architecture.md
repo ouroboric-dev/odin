@@ -93,8 +93,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   read from `components.css` only. A manifest with a key other than `stylesheets`, a listed path that is not a `.css`
   file of the folder, or a listed stylesheet holding `@import`, `url(`, `image-set(`, `src(` or a backslash is
   refused, as is a `reference/components.css` that lacks a layout class (`ds-page`, `ds-stack`, `ds-row`,
-  `ds-grid`), with Gungnir's reason, `schema.LayoutRefusal`, which says to regenerate the reference. `design.Load` is the one check: `ygg run` and a resume call it before any
-  session starts, and `ygg run review` calls it on the project's copy; `ygg doctor` reads no design input.
+  `ds-grid`), with Gungnir's reason, `schema.LayoutRefusal`, which says to regenerate the reference.
+  `design.Load` is the one check: `ygg run` and a resume call it before any session starts, and `ygg run review` calls it on the project's copy; `ygg doctor` reads no design input.
   A graph pack that declares `design_input` is refused at start without one. Start copies it to
   `.factory/design/` and records its hash in the ledger's first line and in `run.json`; a resume reads that copy and
   refuses one that changed. `init` writes the copy to `design/` in each leaf whose recipe declares `leaf.ui`, in a
