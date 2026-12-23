@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -782,5 +783,53 @@ func TestBacklogListLeftOut(t *testing.T) {
 				t.Errorf("exit %d err %q", code, errOut)
 			}
 		})
+	}
+}
+
+func TestBacklogMappedStates(t *testing.T) {
+	t.Parallel()
+	answers := map[string]string{
+		"describe": describeCan,
+		"list":     listing(item("A-1", "open", "first")),
+		"get":      `{"version":1,"op":"get","item":` + item("A-1", "open", "first") + `}`,
+		"add":      `{"version":1,"op":"add","item":` + item("A-9", "open", "new") + `}`,
+		"update":   `{"version":1,"op":"update"}`,
+		"delete":   `{"version":1,"op":"delete"}`,
+	}
+	project, config, adir := backlogSetup(t, answers)
+	um := "owner: acme\nvisibility: private\ntracker:\n  type: github\n  stages:\n    triage: [open]\n    ready: [\"ygg:ready\"]\n    done: [closed]\n"
+	if err := os.WriteFile(filepath.Join(project, "umbrella.yaml"), []byte(um), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proj := []string{"--project", project, "--config", config}
+	steps := []struct {
+		args []string
+		out  string
+	}{
+		{[]string{"list"}, "A-1\ttriage\topen\tfirst\n"},
+		{[]string{"get", "A-1"}, ""},
+		{[]string{"add", "--title", "new thing"}, "A-9\n"},
+		{[]string{"update", "A-1", "--state", "closed"}, "updated A-1\n"},
+		{[]string{"delete", "A-1", "--yes"}, "deleted A-1\n"},
+	}
+	for _, s := range steps {
+		code, out, errOut := runBacklog(t, append(append([]string{}, s.args...), proj...)...)
+		if code != 0 || errOut != "" || (s.out != "" && out != s.out) {
+			t.Fatalf("%v: exit %d out %q err %q", s.args, code, out, errOut)
+		}
+	}
+	reqs := requests(t, adir)
+	ops := map[gungnir.TrackerOp]bool{}
+	want := []string{"open", "ygg:ready", "closed"}
+	for _, r := range reqs {
+		ops[r.Op] = true
+		if !slices.Equal(r.MappedStates, want) {
+			t.Errorf("%s: mapped_states %v", r.Op, r.MappedStates)
+		}
+	}
+	for _, op := range []gungnir.TrackerOp{"describe", "list", "get", "add", "update", "delete"} {
+		if !ops[op] {
+			t.Errorf("no %s request in %+v", op, reqs)
+		}
 	}
 }
