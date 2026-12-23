@@ -1,0 +1,240 @@
+package backlog
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/gleipnir/adapters"
+	"github.com/ouroboric-dev/gungnir/schema"
+)
+
+const umbrellaBody = `owner: acme
+visibility: private
+tracker:
+  type: github
+  stages:
+    triage: [open]
+    ready: [todo]
+    active: [doing]
+    review: [in-review]
+    done: [closed]
+    dropped: [wontfix]
+`
+
+const rolesBody = `roles:
+  planner: { agent: scripted, model: none, options: { script: /nonexistent/script.yaml } }
+  implementer: { agent: scripted, model: none, options: { script: /nonexistent/script.yaml } }
+budget:
+  per_run: { tokens: 100000, turns: 100 }
+  per_day: { tokens: 200000, turns: 200 }
+`
+
+func load(p string) (*schema.Factory, error) { return schema.LoadFactory(p, adapters.All) }
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+// project makes a project with a tracker block and, when origin is set, that origin.
+func project(t *testing.T, umbrella, origin string) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "umbrella.yaml"), umbrella)
+	if origin != "" {
+		gitIn(t, dir, "init", "-q")
+		gitIn(t, dir, "remote", "add", "origin", origin)
+	}
+	return dir
+}
+
+func factory(t *testing.T, trackers string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "factory.yaml")
+	write(t, p, trackers+rolesBody)
+	return p
+}
+
+func entry(key, tokenEnv string) string {
+	s := "trackers:\n  - project: " + key + "\n    kind: command\n    command: bifrost-github\n    scope: acme/shop\n"
+	if tokenEnv != "" {
+		s += "    token_env: " + tokenEnv + "\n"
+	}
+	return s
+}
+
+func wantRefusal(t *testing.T, err error, parts ...string) {
+	t.Helper()
+	var r *Refusal
+	if !errors.As(err, &r) {
+		t.Fatalf("err = %v (%T), want a *Refusal", err, err)
+	}
+	for _, p := range parts {
+		if !strings.Contains(err.Error(), p) {
+			t.Errorf("err = %q, want it to contain %q", err, p)
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("factory_inside_project", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "")
+		for _, rel := range []string{"factory.yaml", "sub/factory.yaml"} {
+			cfg := filepath.Join(dir, rel)
+			write(t, cfg, entry(dir, ""))
+			_, err := Resolve(ctx, dir, cfg, nil, load)
+			wantRefusal(t, err, "a run could change a factory.yaml inside the project", "it must lie outside the project")
+		}
+	})
+
+	t.Run("factory_inside_via_symlink", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "")
+		write(t, filepath.Join(dir, "real", "factory.yaml"), entry(dir, ""))
+		link := filepath.Join(t.TempDir(), "link.yaml")
+		if err := os.Symlink(filepath.Join(dir, "real", "factory.yaml"), link); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Resolve(ctx, dir, link, nil, load)
+		wantRefusal(t, err, "must lie outside the project")
+		// A link to the project folder itself, from outside, is refused too.
+		alias := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(dir, alias); err != nil {
+			t.Fatal(err)
+		}
+		_, err = Resolve(ctx, alias, filepath.Join(dir, "real", "factory.yaml"), nil, load)
+		wantRefusal(t, err, "must lie outside the project")
+	})
+
+	t.Run("no_tracker_block", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, "owner: acme\nvisibility: private\n", "")
+		_, err := Resolve(ctx, dir, factory(t, entry(dir, "")), nil, load)
+		wantRefusal(t, err, "has no tracker block in umbrella.yaml")
+	})
+
+	t.Run("origin_forms", func(t *testing.T) {
+		t.Parallel()
+		for _, origin := range []string{
+			"git@github.com:acme/shop.git",
+			"https://github.com/acme/shop.git",
+			"ssh://git@github.com/acme/shop",
+			"git://github.com/acme/shop/",
+		} {
+			dir := project(t, umbrellaBody, origin)
+			if got := MatchKey(ctx, dir); got != "github.com/acme/shop" {
+				t.Errorf("MatchKey(%s) = %q", origin, got)
+			}
+			c, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "")), nil, load)
+			if err != nil {
+				t.Fatalf("%s: Resolve() = %v", origin, err)
+			}
+			if c.Entry.Project != "github.com/acme/shop" || c.Tracker.Type != "github" {
+				t.Errorf("%s: Config = %+v", origin, c)
+			}
+		}
+		for in, want := range map[string]string{
+			"https://github.com/acme/shop.git/": "github.com/acme/shop",
+			"http://example.org/a/b.git":        "example.org/a/b",
+			"host:path/x.git":                   "host/path/x",
+			"https://user@host.org/a":           "host.org/a",
+		} {
+			if got := NormalizeRemote(in); got != want {
+				t.Errorf("NormalizeRemote(%q) = %q, want %q", in, got, want)
+			}
+		}
+	})
+
+	t.Run("folder_match", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "")
+		want := filepath.Clean(dir)
+		if got := MatchKey(ctx, dir+"/"); got != want {
+			t.Errorf("MatchKey = %q, want %q", got, want)
+		}
+		c, err := Resolve(ctx, dir, factory(t, entry(want, "")), nil, load)
+		if err != nil {
+			t.Fatalf("Resolve() = %v", err)
+		}
+		if c.Project != want {
+			t.Errorf("Project = %q, want %q", c.Project, want)
+		}
+	})
+
+	t.Run("no_matching_entry", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "https://github.com/acme/shop.git")
+		for _, body := range []string{entry("github.com/acme/other", ""), ""} {
+			cfg := factory(t, body)
+			_, err := Resolve(ctx, dir, cfg, nil, load)
+			wantRefusal(t, err, "no entry of trackers in "+cfg+" matches the project github.com/acme/shop",
+				"trackers:\n  - project: github.com/acme/shop\n    kind: command\n", "token_env:")
+		}
+	})
+
+	t.Run("environment", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "https://github.com/acme/shop.git")
+		environ := []string{
+			"PATH=/bin", "HOME=/home/x", "TMPDIR=/tmp", "LANG=C", "LANGUAGE=en", "LC_ALL=C", "LC_TIME=C",
+			"SECRET=nope", "MY_TOKEN=fake-token-123", "YGG_TRACKER_TOKEN=other", "GH_TOKEN=nope",
+		}
+		c, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "MY_TOKEN")), environ, load)
+		if err != nil {
+			t.Fatalf("Resolve() = %v", err)
+		}
+		want := []string{"PATH=/bin", "HOME=/home/x", "TMPDIR=/tmp", "LANG=C", "LANGUAGE=en", "LC_ALL=C", "LC_TIME=C", "YGG_TRACKER_TOKEN=fake-token-123"}
+		slices.Sort(want)
+		got := slices.Clone(c.Env)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("Env = %v, want %v", got, want)
+		}
+		if c.Token != "fake-token-123" {
+			t.Errorf("Token = %q", c.Token)
+		}
+
+		// With no token_env, no token reaches the adapter, even if the environment holds one; unset names stay out.
+		c, err = Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "")), []string{"PATH=/bin", "YGG_TRACKER_TOKEN=other"}, load)
+		if err != nil {
+			t.Fatalf("Resolve() = %v", err)
+		}
+		if !slices.Equal(c.Env, []string{"PATH=/bin"}) || c.Token != "" {
+			t.Errorf("Env = %v, Token = %q", c.Env, c.Token)
+		}
+	})
+
+	t.Run("token_env_unset", func(t *testing.T) {
+		t.Parallel()
+		dir := project(t, umbrellaBody, "https://github.com/acme/shop.git")
+		_, err := Resolve(ctx, dir, factory(t, entry("github.com/acme/shop", "MY_TOKEN")), []string{"PATH=/bin", "OTHER=fake-value-9"}, load)
+		wantRefusal(t, err, "token_env names the variable MY_TOKEN, which is not set")
+		if strings.Contains(err.Error(), "fake-value-9") {
+			t.Errorf("err = %q holds a value", err)
+		}
+	})
+}
