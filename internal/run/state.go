@@ -79,6 +79,10 @@ type State struct {
 	Reference       string                   `json:"reference,omitempty"`         // the brief's reference (a ticket id), from the factory config's run_name pattern
 	Title           string                   `json:"title,omitempty"`             // the run's title, when one is given
 	Name            string                   `json:"name,omitempty"`              // the name the run was given
+	Item            string                   `json:"item,omitempty"`              // the tracker item the run started from (--item)
+	ItemSHA256      string                   `json:"item_sha256,omitempty"`       // of item.json
+	ItemRevision    string                   `json:"item_revision,omitempty"`     // gungnir.TrackerRevision of the item as the tracker answered
+	ItemState       string                   `json:"item_state,omitempty"`        // the item's state in the copy
 	DesignSHA256    string                   `json:"design_sha256,omitempty"`     // of the design input copied to .factory/design (spec §4.1)
 	EarlierUISHA256 string                   `json:"earlier_ui_sha256,omitempty"` // of earlier-ui.json, what the run read of the earlier UI designs (spec §4.2)
 	Roles           map[string]RoleRecord    `json:"roles"`
