@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -141,7 +142,7 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 	}
 	var ae *backlog.AnswerError
 	if !canMove || !errors.As(err, &ae) {
-		return err
+		return t.keep(req, err)
 	}
 	seen := s.ItemState
 	switch ae.Err.Kind {
@@ -149,7 +150,7 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 		seen = ae.Err.State
 	case gungnir.TrackerErrorUnknownState, gungnir.TrackerErrorTransitionRefused:
 	default:
-		return err
+		return t.keep(req, err)
 	}
 	skipped := "move to " + to + " skipped: the item is in " + seen
 	fmt.Fprintln(w, skipped)
@@ -158,8 +159,10 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 	}
 	req.State, req.Expected = "", ""
 	req.Comment = comment(append(append([]string(nil), lines...), skipped))
-	_, err = t.cfg.Do(ctx, req)
-	return err
+	if _, err = t.cfg.Do(ctx, req); err != nil {
+		return t.keep(req, err)
+	}
+	return nil
 }
 
 // started sends the started update of a run, and only warns when it fails.
@@ -289,4 +292,148 @@ func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
 	}
 	return &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(r.Project),
 		project: r.Project, state: r.State}, nil
+}
+
+const pendingFile = "tracker-pending.json"
+
+// keptError is the error of an update the tracker did not take and that is now kept in the run folder.
+type keptError struct {
+	kind string
+	path string
+}
+
+func (e *keptError) Error() string { return e.kind + "; the update is kept in " + e.path }
+
+// errKind is the kind of the tracker's answer in err, or err's text on one line.
+func errKind(err error) string {
+	var ae *backlog.AnswerError
+	if errors.As(err, &ae) {
+		return spaced(string(ae.Err.Kind))
+	}
+	return spaced(err.Error())
+}
+
+// keep writes req, which failed with err, into the run's tracker-pending.json, in place of the request that was there. The
+// old request's State and Expected stay when req has none. The file holds neither the version, the target nor a credential.
+func (t *itemTracker) keep(req gungnir.TrackerRequest, err error) error {
+	dir := run.Dir(t.project, t.state.ID)
+	path := filepath.Join(dir, pendingFile)
+	if old, rerr := readPending(path); rerr == nil && req.State == "" && old.State != "" && old.Expected != "" {
+		req.State, req.Expected = old.State, old.Expected
+	}
+	req.Version, req.Target = 0, nil
+	b, merr := json.Marshal(req)
+	if merr == nil {
+		var m map[string]any
+		if merr = json.Unmarshal(b, &m); merr == nil {
+			delete(m, "version")
+			b, merr = json.MarshalIndent(m, "", "  ")
+		}
+	}
+	if merr == nil {
+		merr = writePending(dir, path, append(b, '\n'))
+	}
+	if merr != nil {
+		return fmt.Errorf("%w (the update could not be kept: %w)", err, merr)
+	}
+	return &keptError{kind: errKind(err), path: path}
+}
+
+func readPending(path string) (gungnir.TrackerRequest, error) {
+	var req gungnir.TrackerRequest
+	b, err := os.ReadFile(path) //nolint:gosec // the path is in a run folder of this project
+	if err != nil {
+		return req, err
+	}
+	err = json.Unmarshal(b, &req)
+	return req, err
+}
+
+// writePending writes data to path atomically: a temp file in dir, then a rename.
+func writePending(dir, path string, data []byte) error {
+	f, err := os.CreateTemp(dir, pendingFile+".*.tmp")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(name, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	if err != nil {
+		_ = os.Remove(name)
+	}
+	return err
+}
+
+// sendPending sends the update that run id of project kept in tracker-pending.json, once, before the command does its
+// work. It removes the file when the tracker takes the update, and warns and keeps it when not. It never changes the exit code.
+func (c *command) sendPending(project, id string) {
+	if !run.ValidID(id) {
+		return
+	}
+	project, err := filepath.Abs(project)
+	if err != nil {
+		return
+	}
+	dir := run.Dir(project, id)
+	path := filepath.Join(dir, pendingFile)
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+	s, err := run.LoadState(dir)
+	if err != nil || s.Item == "" {
+		return
+	}
+	warn := func(why string) {
+		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; the update is kept in %s\n", s.Item, why, path)
+	}
+	req, err := readPending(path)
+	if err != nil {
+		warn(errKind(err))
+		return
+	}
+	req.Op, req.Key = gungnir.TrackerOpUpdate, s.Item
+	environ := os.Environ
+	if c.environ != nil {
+		environ = c.environ
+	}
+	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, environ(), loadFactory)
+	if err != nil {
+		warn(errKind(err))
+		return
+	}
+	_, err = cfg.Do(c.ctx, req)
+	var ae *backlog.AnswerError
+	if err != nil && req.State != "" && errors.As(err, &ae) {
+		switch ae.Err.Kind {
+		case gungnir.TrackerErrorMoved, gungnir.TrackerErrorUnknownState, gungnir.TrackerErrorTransitionRefused:
+			fmt.Fprintf(c.err, "move to %s skipped: the item is not in %s\n", req.State, req.Expected)
+			req.State, req.Expected = "", ""
+			err = nil
+			if req.Comment != "" {
+				_, err = cfg.Do(c.ctx, req)
+			}
+		}
+	}
+	if err != nil {
+		warn(errKind(err))
+		return
+	}
+	if err := os.Remove(path); err != nil {
+		warn(errKind(err))
+		return
+	}
+	if req.State != "" {
+		s.ItemState = req.State
+		if err := s.Save(dir); err != nil {
+			fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
+		}
+	}
 }

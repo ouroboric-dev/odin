@@ -750,3 +750,190 @@ func TestRunItemPaused(t *testing.T) {
 		t.Errorf("a paused run sends started, then needs you: %+v", ups)
 	}
 }
+
+const updateDown = `{"version":1,"op":"update","error":{"kind":"unreachable","message":"down"}}`
+
+func setUpdate(t *testing.T, adir, ans string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(adir, "ans-update"), []byte(ans), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readPendingFile(t *testing.T, dir, id string) (gungnir.TrackerRequest, string, bool) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", id, "tracker-pending.json"))
+	if os.IsNotExist(err) {
+		return gungnir.TrackerRequest{}, "", false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req gungnir.TrackerRequest
+	if err := json.Unmarshal(b, &req); err != nil {
+		t.Fatal(err)
+	}
+	return req, string(b), true
+}
+
+func noToken(t *testing.T, dir, id string, streams ...string) {
+	t.Helper()
+	runDir := filepath.Join(dir, ".factory", "runs", id)
+	err := filepath.WalkDir(runDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if b, rerr := os.ReadFile(p); rerr == nil && strings.Contains(string(b), "fake-token-123") {
+			t.Errorf("%s holds the token", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range streams {
+		if strings.Contains(s, "fake-token-123") {
+			t.Errorf("a stream holds the token: %s", s)
+		}
+	}
+}
+
+func TestRunItemPending(t *testing.T) {
+	t.Parallel()
+	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
+	itemEdit(t, dir, "tracker:\n", "tracker:\n  moves: true\n")
+	adir := adirOf(t, config)
+	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	if code != ExitStopped {
+		t.Fatalf("a failed update changes the exit code: %d:\n%s%s", code, out, errOut)
+	}
+	id := runID(t, dir)
+	if !strings.Contains(errOut, "item B-7: unreachable; the update is kept in "+filepath.Join(dir, ".factory", "runs", id, "tracker-pending.json")) {
+		t.Errorf("standard error: %s", errOut)
+	}
+	// started failed, then needs you failed too: the newer replaces the older, and keeps its state and expected
+	req, raw, ok := readPendingFile(t, dir, id)
+	if !ok {
+		t.Fatal("no tracker-pending.json after the failed updates")
+	}
+	if !strings.Contains(req.Comment, ": needs you") || strings.Contains(req.Comment, ": started") {
+		t.Errorf("the newer update does not replace the older: %q", req.Comment)
+	}
+	if req.State != "doing" || req.Expected != "todo" || req.Key != "B-7" || req.ID != "ygg-run-"+id {
+		t.Errorf("pending %+v: the older state and expected are not kept", req)
+	}
+	if strings.Contains(raw, `"version"`) || strings.Contains(raw, `"target"`) {
+		t.Errorf("pending holds version or target: %s", raw)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, ".factory", "runs", id, "tracker-pending.json")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", fi, err)
+	}
+	noToken(t, dir, id, out, errOut)
+
+	// a second failure at approve: the file stays, the command warns, the exit code is the one it has without a tracker
+	before := len(requests(t, adir))
+	gate := pendingGate(t, dir, id)
+	code, out, errOut = runItem(t, "approve", id, gate, "--project", dir)
+	if code != ExitStopped {
+		t.Fatalf("approve with a failing tracker: exit %d:\n%s%s", code, out, errOut)
+	}
+	if _, _, ok := readPendingFile(t, dir, id); !ok {
+		t.Error("the file is gone after a second failure")
+	}
+	if !strings.Contains(errOut, "unreachable; the update is kept in") {
+		t.Errorf("no warning: %s", errOut)
+	}
+	if reqs := requests(t, adir); reqs[before].Op != gungnir.TrackerOpUpdate || !strings.Contains(reqs[before].Comment, ": needs you") || reqs[before].State != "doing" {
+		t.Errorf("the pending update is not sent first: %+v", reqs[before])
+	}
+
+	// a working tracker: the pending update goes first, once, and the file is removed
+	setUpdate(t, adir, updateAns)
+	before = len(requests(t, adir))
+	gate = pendingGate(t, dir, id)
+	code, out, errOut = runItem(t, "approve", id, gate, "--project", dir)
+	if code != ExitStopped {
+		t.Fatalf("approve: exit %d:\n%s%s", code, out, errOut)
+	}
+	reqs := requests(t, adir)
+	first := reqs[before]
+	if first.Op != gungnir.TrackerOpUpdate || first.State != "doing" || first.Expected != "todo" || !strings.Contains(first.Comment, ": needs you") {
+		t.Errorf("first request %+v", first)
+	}
+	n := 0
+	for _, r := range reqs[before:] {
+		if r.State == "doing" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the pending update was sent %d times", n)
+	}
+	if _, _, ok := readPendingFile(t, dir, id); ok {
+		t.Error("the file stays after the update was sent")
+	}
+	if strings.Contains(errOut, "kept in") {
+		t.Errorf("warning: %s", errOut)
+	}
+	if got := runFiles2(t, filepath.Join(dir, ".factory", "runs", id))["item_state"]; got != "doing" {
+		t.Errorf("item_state %q, want doing", got)
+	}
+	noToken(t, dir, id, out, errOut)
+}
+
+// TestRunItemPendingCommands: each command with a run id sends the pending update first.
+func TestRunItemPendingCommands(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"resume", "approve", "reject", "retry", "review", "grade", "score", "record", "report"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
+			itemEdit(t, dir, "tracker:\n", "tracker:\n  moves: true\n")
+			adir := adirOf(t, config)
+			if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+			}
+			id := runID(t, dir)
+			setUpdate(t, adir, updateAns)
+			before := len(requests(t, adir))
+			args := map[string][]string{
+				"resume":  {"resume", id},
+				"approve": {"approve", id, pendingGate(t, dir, id)},
+				"reject":  {"reject", id, pendingGate(t, dir, id), "--reason", "no"},
+				"retry":   {"retry", id, "gallery-T001"},
+				"review":  {"review", id, pendingGate(t, dir, id), "--export", filepath.Join(t.TempDir(), "page.html")},
+				"grade":   {"grade", id},
+				"score":   {"score", id, "--score", "5", "--well", "a", "--wrong", "b"},
+				"record":  {"record", id},
+				"report":  {"report", id},
+			}[name]
+			runItem(t, append(args, "--project", dir)...)
+			reqs := requests(t, adir)
+			if len(reqs) <= before || reqs[before].Op != gungnir.TrackerOpUpdate || !strings.Contains(reqs[before].Comment, ": needs you") {
+				t.Fatalf("%s did not send the pending update first: %+v", name, reqs[before:])
+			}
+			if _, _, ok := readPendingFile(t, dir, id); ok {
+				t.Errorf("%s left the file", name)
+			}
+		})
+	}
+}
+
+func TestRunWithoutItemNoAdapter(t *testing.T) {
+	t.Parallel()
+	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
+	adir := adirOf(t, config)
+	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	id := runID(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, ".factory", "runs", id, "tracker-pending.json"), []byte(`{"op":"update","key":"B-7","comment":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runItem(t, "resume", id, "--project", dir); code != ExitStopped {
+		t.Fatalf("resume: exit %d:\n%s%s", code, out, errOut)
+	}
+	if reqs := requests(t, adir); len(reqs) != 0 {
+		t.Errorf("a run without item made %d adapter calls: %+v", len(reqs), reqs)
+	}
+}

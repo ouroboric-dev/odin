@@ -307,6 +307,7 @@ func (c *command) resume(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	c.sendPending(f.project, pos[0])
 	r, code := c.open(f, pos[0])
 	if r == nil {
 		return code
@@ -348,6 +349,7 @@ func (c *command) decide(name string, args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	c.sendPending(f.project, pos[0])
 	// A person overrules a finding with a reason of their own (spec §4.6): checked before the run is opened.
 	var overrule []string
 	if f.set["overrule"] {
@@ -438,6 +440,7 @@ func (c *command) retry(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
+	c.sendPending(project, id)
 	dir := run.Dir(project, id)
 	s, err := run.LoadState(dir)
 	if err != nil {

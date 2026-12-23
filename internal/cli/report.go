@@ -37,6 +37,9 @@ func (c *command) report(args []string) int {
 		fmt.Fprintf(c.err, "ygg run report: want one run id, got %d\n%s", len(pos), usage)
 		return ExitRefused
 	}
+	if len(pos) == 1 {
+		c.sendPending(f.project, pos[0])
+	}
 	project, err := filepath.Abs(f.project)
 	if err != nil {
 		return c.refuse(err)
