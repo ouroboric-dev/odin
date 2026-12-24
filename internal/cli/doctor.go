@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/agent"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/agents"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -52,6 +53,10 @@ func (c *command) doctor(args []string) int {
 		}
 	}
 	rootOnly := f.set["root"] && !f.set["project"] && !f.host && !f.gpu // an instance root alone: its tree, no runs
+	if err := misplacedConfig(f, rootOnly); err != nil {
+		report("ERROR", "config", err.Error())
+		return ExitRefused
+	}
 	if rootOnly {
 		c.checkProject(f, f.project, report, true)
 		return exit(bad)
@@ -105,6 +110,33 @@ func (c *command) doctor(args []string) int {
 		return ExitRefused
 	}
 	return exit(bad)
+}
+
+// misplacedConfig is the refusal of a config doctor would read that names a credential's command from inside a
+// repository, before any section reads it: the one --config names, else the factory.yaml the project section loads
+// and the work folder's, which the sections of the host read. A config with any other fault is left to its section.
+func misplacedConfig(f *flags, rootOnly bool) error {
+	paths := []string{f.config}
+	if !f.set["config"] {
+		if rootOnly {
+			return nil // an instance root alone reads no config
+		}
+		section := f.host || f.gpu || f.models
+		if _, found := projectAbove(f.project); !found || section && !f.set["project"] {
+			paths = nil // the project section does not run
+		}
+		if section || !f.set["project"] {
+			if work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir); err == nil {
+				paths = append(paths, filepath.Join(work, "factory.yaml"))
+			}
+		}
+	}
+	for _, path := range paths {
+		if _, err := loadFactory(path); errors.Is(err, credentials.ErrInRepository) {
+			return err
+		}
+	}
+	return nil
 }
 
 // projectAbove is the nearest folder at or above dir that holds umbrella.yaml.

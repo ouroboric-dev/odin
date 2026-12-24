@@ -17,6 +17,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
 // The plan and clean routes of the dashboard (run-cleaning spec §3.5 and §4): GET api/clean-plan asks the engine for
@@ -712,5 +713,20 @@ func TestCleanOfADisposableClone(t *testing.T) {
 	want := []string{"run", "rm", id, "--level", "clone", "--apply", "--discard-unpushed", "--project", project, "--config", config}
 	if g := x.start.started[0].Args; !slices.Equal(g, want) {
 		t.Errorf("args %q, want %q", g, want)
+	}
+}
+
+// A config that names a credential's command inside a repository is not one the dashboard's clean may run with.
+func TestCleanConfigRefusesACredentialCommandInsideARepository(t *testing.T) {
+	t.Parallel()
+	studio := t.TempDir()
+	config := filepath.Join(studio, "factory.yaml")
+	writeTo(t, filepath.Join(studio, ".git"), "gitdir: elsewhere\n")
+	writeTo(t, config, "credentials:\n  claude:\n    command: [op]\n"+sandboxFactory)
+	runDir := t.TempDir()
+	writeTo(t, filepath.Join(runDir, "run.json"), `{"schema":"ygg.run/v3","id":"20261224-000000-a1b2c3","status":"done","config_path":"`+config+`"}`)
+	got, engine, why, _ := cleanConfig(workspace.Entry{Name: "studio", Dir: studio}, runDir)
+	if got != "" || engine != "" || !strings.Contains(why, "a credential's command may only be named in a config outside every repository") {
+		t.Errorf("cleanConfig = %q, %q, %q; want the refusal", got, engine, why)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/graphserve"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -64,6 +65,9 @@ func (c *command) graph(args []string) int {
 	}
 	cfg, err := schema.ParseFactory(config, data, adapters.All)
 	if err != nil {
+		return c.refuse(err)
+	}
+	if err := credentials.CheckPlace(config, cfg); err != nil {
 		return c.refuse(err)
 	}
 	open := ""

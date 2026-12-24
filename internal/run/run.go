@@ -23,6 +23,7 @@ import (
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/budget"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/leaf"
@@ -139,6 +140,9 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 		}
 	}
 	if s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData, adapters.All); err != nil {
+		return nil, err
+	}
+	if err := credentials.CheckPlace(s.ConfigPath, s.Config); err != nil {
 		return nil, err
 	}
 	s.ConfigSHA256 = sum(cfgData)
