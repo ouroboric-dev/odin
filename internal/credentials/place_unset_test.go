@@ -12,11 +12,12 @@ import (
 )
 
 // Every token_env the loader takes is taken out of the environment, however the YAML spells it: what a program started
-// after the load is given lacks the variable.
+// after the load is given lacks the variable's value.
 //
 // serial: it sets the process environment and the package's UnsetOnLoad.
 func TestLoadTakesOutATokenEnvHoweverItIsSpelled(t *testing.T) {
-	credentials.UnsetOnLoad = os.Unsetenv
+	// In place of os.Unsetenv: the variable is left empty, and the test's end puts it back.
+	credentials.UnsetOnLoad = func(name string) error { t.Setenv(name, ""); return nil }
 	t.Cleanup(func() { credentials.UnsetOnLoad = nil })
 	const name = "MADE_UP_SHOP_TOKEN"
 	binary := func(s string) string { return "!!binary " + base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -34,10 +35,10 @@ func TestLoadTakesOutATokenEnvHoweverItIsSpelled(t *testing.T) {
 			t.Errorf("%s: Load() = %v, %v; want the tracker that names %s", what, f, err, name)
 			continue
 		}
-		// The child writes the names, of those asked after, that its environment holds.
+		// The child writes the names, of those asked after, whose value its environment holds.
 		out := filepath.Join(t.TempDir(), "names")
 		child := exec.Command("/bin/sh", "-c", //nolint:gosec // a fixed script
-			`: > "$1"; [ -z "${PATH+x}" ] || echo PATH >> "$1"; [ -z "${`+name+`+x}" ] || echo `+name+` >> "$1"`, "sh", out)
+			`: > "$1"; [ -z "${PATH-}" ] || echo PATH >> "$1"; [ -z "${`+name+`-}" ] || echo `+name+` >> "$1"`, "sh", out)
 		if err := child.Run(); err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +47,7 @@ func TestLoadTakesOutATokenEnvHoweverItIsSpelled(t *testing.T) {
 			t.Fatal(err)
 		}
 		if string(got) != "PATH\n" {
-			t.Errorf("%s: the child's environment holds %q, want only PATH of the two", what, got)
+			t.Errorf("%s: the child's environment has a value for %q, want only for PATH of the two", what, got)
 		}
 	}
 }

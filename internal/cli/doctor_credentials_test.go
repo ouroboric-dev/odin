@@ -138,7 +138,9 @@ func TestDoctorFindsAVariableTheProgramTookOutOfItsEnvironment(t *testing.T) {
 	var out bytes.Buffer
 	c := &command{ctx: context.Background(), out: &out, err: &out}
 	defer c.closeCredentials()
-	if err := c.takeCredentials(os.Unsetenv); err != nil {
+	// In place of os.Unsetenv: the variable is left empty, which reads as not set, and the test's end puts it back.
+	takeOut := func(name string) error { t.Setenv(name, ""); return nil }
+	if err := c.takeCredentials(takeOut); err != nil {
 		t.Fatal(err)
 	}
 	c.doctor([]string{"--project", dir, "--config", config})
