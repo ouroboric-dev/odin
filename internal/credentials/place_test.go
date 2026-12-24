@@ -2,10 +2,14 @@ package credentials_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 )
@@ -113,10 +117,55 @@ func TestCheckPlace(t *testing.T) {
 		file(t, filepath.Join(repo, "factory.yaml"))
 		file(t, filepath.Join(base, "factory.yaml"))
 		refused(t, folder+"/../factory.yaml", naming())
-		// The link lies in the repository, the file it names does not.
-		out := file(t, filepath.Join(base, "out.yaml"))
-		if err := credentials.CheckPlace(link(t, out, filepath.Join(repo, "out-link.yaml")), naming()); err != nil {
-			t.Errorf("a link out of a repository: CheckPlace = %v, want nil", err)
+	})
+
+	// Who can edit a link chooses the file it names: a link in a repository is refused wherever it points.
+	t.Run("a link in a repository to an outside file", func(t *testing.T) {
+		t.Parallel()
+		base, repo := outsideDir(t), t.TempDir()
+		mkdir(t, filepath.Join(repo, ".git"))
+		out := file(t, filepath.Join(base, "out", "factory.yaml"))
+		inLink := link(t, out, filepath.Join(repo, "factory.yaml"))
+		refused(t, inLink, naming())
+		// The same when the path as given is outside and a link on its way is not.
+		refused(t, link(t, inLink, filepath.Join(base, "to-repo.yaml")), naming())
+		folder := link(t, filepath.Dir(out), filepath.Join(mkdir(t, filepath.Join(repo, "sub")), "conf"))
+		refused(t, filepath.Join(folder, "factory.yaml"), naming())
+	})
+
+	t.Run("a chain with the middle link in a repository", func(t *testing.T) {
+		t.Parallel()
+		base, repo := outsideDir(t), t.TempDir()
+		mkdir(t, filepath.Join(repo, ".git"))
+		out := file(t, filepath.Join(base, "factory.yaml"))
+		middle := link(t, out, filepath.Join(repo, "middle.yaml"))
+		refused(t, link(t, middle, filepath.Join(base, "first.yaml")), naming())
+	})
+
+	t.Run("links that are all outside", func(t *testing.T) {
+		t.Parallel()
+		base := outsideDir(t)
+		file(t, filepath.Join(base, "real", "factory.yaml"))
+		link(t, "real", filepath.Join(base, "folder"))                                                       // a relative folder link
+		second := link(t, filepath.Join(base, "folder", "factory.yaml"), filepath.Join(base, "second.yaml")) // through it
+		first := link(t, "second.yaml", filepath.Join(base, "first.yaml"))
+		for _, path := range []string{first, second, base + "/folder/../real/factory.yaml"} {
+			if err := credentials.CheckPlace(path, naming()); err != nil {
+				t.Errorf("CheckPlace(%s) = %v, want nil", path, err)
+			}
+		}
+	})
+
+	t.Run("a link loop", func(t *testing.T) {
+		t.Parallel()
+		base := outsideDir(t)
+		a := link(t, "b.yaml", filepath.Join(base, "a.yaml"))
+		link(t, "a.yaml", filepath.Join(base, "b.yaml"))
+		if err := credentials.CheckPlace(a, naming()); !errors.Is(err, syscall.ELOOP) {
+			t.Errorf("CheckPlace = %v, want a link loop", err)
+		}
+		if _, _, err := credentials.Load(a, adapters.All); !errors.Is(err, syscall.ELOOP) {
+			t.Errorf("Load = %v, want a link loop", err)
 		}
 	})
 
@@ -151,4 +200,51 @@ func TestCheckPlaceFromALinkedFolder(t *testing.T) {
 	file(t, filepath.Join(repo, "conf", "factory.yaml"))
 	t.Chdir(link(t, filepath.Join(repo, "conf"), filepath.Join(base, "cwd"))) // $PWD now names the link
 	refused(t, "factory.yaml", naming())
+}
+
+const factory = "roles:\n  planner: { agent: scripted, model: none, options: { script: s.yaml } }\n" +
+	"budget:\n  per_run: { tokens: 1, turns: 1 }\n  per_day: { tokens: 1, turns: 1 }\n"
+
+const withCommand = "credentials:\n  claude:\n    command: [op]\n" + factory
+
+func TestLoad(t *testing.T) {
+	t.Parallel()
+	base, repo := outsideDir(t), t.TempDir()
+	mkdir(t, filepath.Join(repo, ".git"))
+	write := func(path, text string) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	out := write(filepath.Join(base, "factory.yaml"), withCommand)
+	inLink := link(t, out, filepath.Join(repo, "link.yaml"))
+	plain := write(filepath.Join(repo, "plain.yaml"), factory)
+
+	f, data, err := credentials.Load(out, adapters.All)
+	if err != nil || !f.NamesCredentialCommand() || string(data) != withCommand {
+		t.Errorf("Load outside = %v, %q, %v", f, data, err)
+	}
+	if f, _, err := credentials.Load(plain, adapters.All); err != nil || f == nil {
+		t.Errorf("Load of a config with no command in a repository = %v, %v", f, err)
+	}
+	// The refusal names the path as it was given; the bytes come back, so a caller can still tell what it read.
+	f, data, err = credentials.Load(inLink, adapters.All)
+	want := inLink + ": a credential's command may only be named in a config outside every repository"
+	if f != nil || string(data) != withCommand || err == nil || err.Error() != want {
+		t.Errorf("Load through a link in a repository = %v, %q, %v; want %q", f, data, err, want)
+	}
+	// A file that is not there, or whose link leads nowhere, gives the error a plain read would give.
+	for _, path := range []string{filepath.Join(base, "gone.yaml"), link(t, "gone.yaml", filepath.Join(base, "dangling.yaml"))} {
+		_, wantErr := os.ReadFile(path)
+		if _, _, err := credentials.Load(path, adapters.All); !errors.Is(err, fs.ErrNotExist) || err.Error() != wantErr.Error() {
+			t.Errorf("Load(%s) = %v, want %v", path, err, wantErr)
+		}
+	}
+	// A refusal of the config itself names the path as given, not the file a link leads to.
+	bad := link(t, write(filepath.Join(base, "bad.yaml"), "nonsense: 1\n"), filepath.Join(base, "bad-link.yaml"))
+	if _, _, err := credentials.Load(bad, adapters.All); err == nil || !strings.Contains(err.Error(), "bad-link.yaml") {
+		t.Errorf("Load of a bad config = %v, want one that names bad-link.yaml", err)
+	}
 }

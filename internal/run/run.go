@@ -135,14 +135,11 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 	}
 	cfgData := o.configData
 	if cfgData == nil {
-		if cfgData, err = os.ReadFile(s.ConfigPath); err != nil {
-			return nil, err
-		}
+		s.Config, cfgData, err = credentials.Load(s.ConfigPath, adapters.All)
+	} else { // readFactory's bytes, which Load judged when it read them
+		s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData, adapters.All)
 	}
-	if s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData, adapters.All); err != nil {
-		return nil, err
-	}
-	if err := credentials.CheckPlace(s.ConfigPath, s.Config); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	s.ConfigSHA256 = sum(cfgData)

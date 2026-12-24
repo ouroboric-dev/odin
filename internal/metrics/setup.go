@@ -83,18 +83,14 @@ func (r *Run) reasoning(state *record) map[string]string {
 	if state.ConfigPath == "" {
 		return out
 	}
-	data, err := os.ReadFile(state.ConfigPath)
-	if err != nil {
+	f, data, err := credentials.Load(state.ConfigPath, adapters.All)
+	if data == nil {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("the roles' reasoning is left out: %v", err))
 		return out
 	}
 	if got := sha256.Sum256(data); hex.EncodeToString(got[:]) != state.ConfigSHA256 {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("the roles' reasoning is left out: %s changed since the run last used it", state.ConfigPath))
 		return out
-	}
-	f, err := schema.ParseFactory(state.ConfigPath, data, adapters.All)
-	if err == nil {
-		err = credentials.CheckPlace(state.ConfigPath, f)
 	}
 	if err != nil {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("the roles' reasoning is left out: %v", err))

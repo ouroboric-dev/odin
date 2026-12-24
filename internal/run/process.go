@@ -75,15 +75,8 @@ func readFactory(config string) (*schema.Factory, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := os.ReadFile(p)
+	cfg, data, err := credentials.Load(p, adapters.All)
 	if err != nil {
-		return nil, nil, err
-	}
-	cfg, err := schema.ParseFactory(p, data, adapters.All)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := credentials.CheckPlace(p, cfg); err != nil {
 		return nil, nil, err
 	}
 	return cfg, data, nil

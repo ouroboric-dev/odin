@@ -6,36 +6,121 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
-// ErrInRepository is wrapped by CheckPlace's refusal of a config that lies inside a git work tree.
+// ErrInRepository is wrapped by the refusal of a config that names a credential's command and is reached through a git
+// work tree.
 var ErrInRepository = errors.New("a credential's command may only be named in a config outside every repository")
 
-// CheckPlace refuses a config that names a credential's command and lies inside a git work tree: a file an agent can
-// edit must never name a program that ygg runs on the host. The place is the file's after its links are resolved, and
-// a work tree is a folder that holds .git, a folder or a file, or any folder below one. It starts no git. f is the
-// config as read from configPath.
+// maxLinks is how many links the walk to a config follows before it calls the path a loop, as Linux does.
+const maxLinks = 40
+
+// Load reads and parses the operator's factory.yaml at configPath, and refuses it by its place as CheckPlace does.
+// It reads the very file whose place it judged: the path's links are resolved once, before the read. Errors name the
+// path as given. The bytes are returned whenever they were read, with a refusal too; the config only without one.
+func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
+	file, place, err := resolve(configPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // the config the operator names
+	if err != nil {
+		return nil, nil, asGiven(configPath, err)
+	}
+	f, err := schema.ParseFactory(configPath, data, ad)
+	if err != nil {
+		return nil, data, err
+	}
+	if f.NamesCredentialCommand() && place != nil {
+		return nil, data, place
+	}
+	return f, data, nil
+}
+
+// CheckPlace refuses a config that names a credential's command and is reached through a git work tree: a file an
+// agent can edit must never name a program that ygg runs on the host, and a link an agent can edit would choose that
+// file. So neither the file nor any link followed to it, a folder's link included, may lie in a work tree: a folder
+// that holds .git, a folder or a file, or any folder below one. It starts no git. A caller that has yet to read the
+// config uses Load, which reads what it checked.
 func CheckPlace(configPath string, f *schema.Factory) error {
 	if !f.NamesCredentialCommand() {
 		return nil
 	}
-	path := configPath
-	if !filepath.IsAbs(path) {
+	_, place, err := resolve(configPath)
+	if err != nil {
+		return err
+	}
+	return place
+}
+
+// resolve walks configPath one name at a time and returns the file it ends at, a path with no link in it. place is why
+// a command may not be named there: the file, or a link followed on the way, lies in a work tree. err is a path that
+// leads to no file, with the words a read of it would give.
+func resolve(configPath string) (file string, place, err error) {
+	rest := configPath
+	if !filepath.IsAbs(rest) {
 		// The working folder may be named through a link, and filepath.Abs would take a ".." off the text before the
-		// links are resolved: join, and let EvalSymlinks walk the whole of it.
+		// links are followed: join, and walk the whole of it.
 		wd, err := os.Getwd()
 		if err != nil {
-			return fmt.Errorf("%s: %w", configPath, err)
+			return "", nil, asGiven(configPath, err)
 		}
-		path = wd + string(filepath.Separator) + path
+		rest = wd + string(filepath.Separator) + rest
 	}
-	path, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return fmt.Errorf("%s: %w", configPath, err)
+	// judge keeps the first reason against the folder dir, which holds a link or the file itself.
+	judge := func(dir string) {
+		if place == nil {
+			place = outside(configPath, dir)
+		}
 	}
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+	dir := string(filepath.Separator) // never holds a link: what follows is added only once it is known not to be one
+	names := strings.Split(rest, string(filepath.Separator))
+	for links := 0; len(names) > 0; {
+		name := names[0]
+		names = names[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+		next := filepath.Join(dir, name)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return "", nil, asGiven(configPath, err)
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			if len(names) > 0 && !info.IsDir() {
+				return "", nil, &fs.PathError{Op: "open", Path: configPath, Err: syscall.ENOTDIR}
+			}
+			dir = next
+			continue
+		}
+		judge(dir)
+		if links++; links > maxLinks {
+			return "", nil, &fs.PathError{Op: "open", Path: configPath, Err: syscall.ELOOP}
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", nil, asGiven(configPath, err)
+		}
+		if filepath.IsAbs(target) {
+			dir = string(filepath.Separator)
+		}
+		names = append(strings.Split(target, string(filepath.Separator)), names...)
+	}
+	judge(filepath.Dir(dir))
+	return dir, place, nil
+}
+
+// outside is nil when neither dir, a path with no link in it, nor a folder above it holds .git.
+func outside(configPath, dir string) error {
+	for {
 		switch _, err := os.Lstat(filepath.Join(dir, ".git")); {
 		case err == nil:
 			return fmt.Errorf("%s: %w", configPath, ErrInRepository)
@@ -45,5 +130,15 @@ func CheckPlace(configPath string, f *schema.Factory) error {
 		if dir == filepath.Dir(dir) {
 			return nil
 		}
+		dir = filepath.Dir(dir)
 	}
+}
+
+// asGiven is err as a read of the config by the path the operator gave would report it.
+func asGiven(configPath string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: "open", Path: configPath, Err: pe.Err}
+	}
+	return fmt.Errorf("%s: %w", configPath, err)
 }

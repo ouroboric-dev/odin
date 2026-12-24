@@ -96,6 +96,22 @@ func TestACredentialCommandInsideARepositoryIsRefused(t *testing.T) {
 		wantRefusal(t, code, out+errOut, line, marker)
 	})
 
+	// The config lies outside every repository, and the path to it goes through a link inside one.
+	t.Run("through a link in a repository", func(t *testing.T) {
+		t.Parallel()
+		_, plain := project(t, "script.yaml", "")
+		inRepo, _, marker := refusedConfig(t, read(t, plain))
+		out := filepath.Join(t.TempDir(), "factory.yaml")
+		if err := os.Rename(inRepo, out); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(out, inRepo); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, errOut := ygg(t, "graph", "--project", t.TempDir(), "--config", inRepo)
+		wantRefusal(t, code, stdout+errOut, inRepo+": a credential's command may only be named in a config outside every repository", marker)
+	})
+
 	t.Run("a run's own config", func(t *testing.T) {
 		t.Parallel()
 		_, plain := project(t, "script.yaml", "")

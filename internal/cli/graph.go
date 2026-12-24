@@ -59,15 +59,8 @@ func (c *command) graph(args []string) int {
 			return c.refuse(fmt.Errorf("no run %s in %s", runID, project))
 		}
 	}
-	data, err := os.ReadFile(config)
+	cfg, _, err := credentials.Load(config, adapters.All)
 	if err != nil {
-		return c.refuse(err)
-	}
-	cfg, err := schema.ParseFactory(config, data, adapters.All)
-	if err != nil {
-		return c.refuse(err)
-	}
-	if err := credentials.CheckPlace(config, cfg); err != nil {
 		return c.refuse(err)
 	}
 	open := ""
