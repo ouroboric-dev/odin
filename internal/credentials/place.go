@@ -20,12 +20,14 @@ var ErrInRepository = errors.New("a credential's command may only be named in a 
 const maxLinks = 40
 
 // Load reads and parses the operator's factory.yaml at configPath, and refuses it by its place as CheckPlace does.
-// It reads the very file whose place it judged: the path's links are resolved once, before the read. Errors name the
-// path as given. The bytes are returned whenever they were read, with a refusal too; the config only without one.
+// It reads the very file whose place it judged: the path's links are resolved once, before the read. A path that
+// cannot be resolved and can be read, such as a pipe, has no place to judge: its config is taken only when it names
+// no command. Errors name the path as given. The bytes are returned whenever they were read, with a refusal too; the
+// config only without one.
 func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
-	file, place, err := resolve(configPath)
-	if err != nil {
-		return nil, nil, err
+	file, place, unresolved := resolve(configPath)
+	if unresolved != nil {
+		file, place = configPath, unresolved
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // the config the operator names
 	if err != nil {

@@ -2,6 +2,7 @@ package credentials_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -247,4 +248,55 @@ func TestLoad(t *testing.T) {
 	if _, _, err := credentials.Load(bad, adapters.All); err == nil || !strings.Contains(err.Error(), "bad-link.yaml") {
 		t.Errorf("Load of a bad config = %v, want one that names bad-link.yaml", err)
 	}
+}
+
+// pipe is a path to a pipe that holds text, as --config <(...) and /dev/stdin give one.
+func pipe(t *testing.T, text string) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Skipf("no pipe: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	if _, err := w.WriteString(text); err != nil { // far less than a pipe holds
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/proc/self/fd/%d", r.Fd())
+	if _, err := os.Stat(path); err != nil {
+		t.Skipf("this platform names no open file under /proc/self/fd: %v", err)
+	}
+	return path
+}
+
+// A pipe has no place to judge: its config loads when it names no command, and is refused when it names one.
+func TestLoadFromAPipe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no command", func(t *testing.T) {
+		t.Parallel()
+		f, data, err := credentials.Load(pipe(t, factory), adapters.All)
+		if err != nil || f == nil || string(data) != factory {
+			t.Errorf("Load = %v, %q, %v; want the config", f, data, err)
+		}
+	})
+
+	t.Run("a command", func(t *testing.T) {
+		t.Parallel()
+		path := pipe(t, withCommand)
+		f, _, err := credentials.Load(path, adapters.All)
+		if f != nil || err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("Load = %v, %v; want a refusal that names %s", f, err, path)
+		}
+	})
+
+	t.Run("a bad config", func(t *testing.T) {
+		t.Parallel()
+		f, _, err := credentials.Load(pipe(t, "nonsense: 1\n"), adapters.All)
+		if f != nil || err == nil || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Load = %v, %v; want the config's own refusal", f, err)
+		}
+	})
 }

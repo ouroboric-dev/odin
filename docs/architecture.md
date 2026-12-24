@@ -941,7 +941,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - `ygg` refuses a config in which `credentials` or a tracker's `token` names a command when the config file, or any
   link followed to it (a file's or a folder's), lies inside a git work tree: a folder that holds `.git`, or any folder
   below one. A link that can be edited would choose the file. `ygg` resolves the path once and reads the file it
-  checked. The message:
+  checked. A path it cannot resolve but can read, such as a pipe, is taken only when it names no command. The message:
   `<file>: a credential's command may only be named in a config outside every repository`. The refusal comes when the
   config is loaded, before any command or session runs.
 
