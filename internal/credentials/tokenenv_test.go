@@ -1,0 +1,102 @@
+package credentials_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/ouroboric-dev/gleipnir/adapters"
+	"github.com/ouroboric-dev/odin/internal/credentials"
+)
+
+const validRest = `roles:
+  planner: { agent: scripted, model: none, options: { script: /nonexistent/script.yaml } }
+  implementer: { agent: scripted, model: none, options: { script: /nonexistent/script.yaml } }
+budget:
+  per_run: { tokens: 100000, turns: 100 }
+  per_day: { tokens: 200000, turns: 200 }
+`
+
+func tracker(project, tokenEnv string) string {
+	return "  - { project: " + project + ", kind: command, command: adapter, scope: a/b, token_env: " + tokenEnv + " }\n"
+}
+
+func configOf(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "factory.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A token_env names the variable of a secret: ygg takes it out of its own environment, so it is never one that ygg or
+// its tools read.
+func TestLoadRefusesATokenEnvThatDoesNotLookLikeASecret(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"PATH", "HOME", "XDG_STATE_HOME", "HTTPS_PROXY"} {
+		path := configOf(t, "trackers:\n"+tracker("acme/shop", name)+validRest)
+		f, data, err := credentials.Load(path, adapters.All)
+		want := path + `: trackers: project "acme/shop": token_env ` + name +
+			" does not look like the name of a secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT"
+		if f != nil || data == nil || err == nil || err.Error() != want {
+			t.Errorf("Load() with %s = %v, %v; want no config and %q", name, f, err, want)
+		}
+	}
+	for _, name := range []string{"TRACKER_TOKEN", "GH_PAT", "api_key", "SHOP_SECRET", "DB_PASSWORD", "GCP_CREDENTIALS"} {
+		if _, _, err := credentials.Load(configOf(t, "trackers:\n"+tracker("acme/shop", name)+validRest), adapters.All); err != nil {
+			t.Errorf("Load() with %s = %v", name, err)
+		}
+	}
+}
+
+// What is taken out comes from the config's bytes, so a config that does not load, whose bytes a command may still use,
+// takes its names out too; and a name that does not look like a secret's is taken out nowhere.
+//
+// serial: the test sets the package's UnsetOnLoad.
+func TestTheTokenNamesOfAConfigsBytesAreTakenOut(t *testing.T) {
+	var out []string
+	credentials.UnsetOnLoad = func(name string) error { out = append(out, name); return nil }
+	t.Cleanup(func() { credentials.UnsetOnLoad = nil })
+	names := tracker("a/a", "FIRST_TOKEN") + tracker("a/b", "PATH") + tracker("a/c", "HOME") + tracker("a/d", "XDG_STATE_HOME")
+	for what, c := range map[string]struct {
+		body string
+		want []string
+	}{
+		"no roles":                   {"trackers:\n" + names, []string{"FIRST_TOKEN"}},
+		"a key ygg does not know":    {"nonsense: 1\ntrackers:\n" + names + validRest, []string{"FIRST_TOKEN"}},
+		"trackers in the wrong form": {"trackers: { a: { token_env: MAP_TOKEN } }\n", []string{"MAP_TOKEN"}},
+		"a value by an alias":        {"x: &n ALIAS_TOKEN\ntrackers:\n  - { token_env: *n }\n", []string{"ALIAS_TOKEN"}},
+		"not YAML":                   {"trackers: [ { token_env: LOST_TOKEN\n\t:::", nil},
+		"not a mapping":              {"just words", nil},
+	} {
+		out = nil
+		_, _, err := credentials.Load(configOf(t, c.body), adapters.All)
+		if err == nil {
+			t.Errorf("%s: Load() took it", what)
+		}
+		if !slices.Equal(out, c.want) {
+			t.Errorf("%s: taken out %q, want %q", what, out, c.want)
+		}
+		out = nil
+		if err := credentials.UnsetTokenEnvs([]byte(c.body)); err != nil || !slices.Equal(out, c.want) {
+			t.Errorf("%s: UnsetTokenEnvs() = %v, taken out %q, want %q", what, err, out, c.want)
+		}
+	}
+}
+
+// A personal access token's variable ends in _PAT. PAT anywhere else makes no secret: PATH holds it.
+func TestSecretNameTakesAPersonalAccessTokensName(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"GH_PAT", "GITLAB_PAT", "gh_pat"} {
+		if !credentials.SecretName(name) {
+			t.Errorf("SecretName(%q) = false", name)
+		}
+	}
+	for _, name := range []string{"PATH", "XDG_DATA_PATH", "PATTERN", "PAT_DIR", "COMPAT"} {
+		if credentials.SecretName(name) {
+			t.Errorf("SecretName(%q) = true", name)
+		}
+	}
+}

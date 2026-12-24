@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -363,5 +364,25 @@ func TestACommandOnTheHostTakesNoEnvironmentOfItsOwn(t *testing.T) {
 		gungnir.Cmd{Argv: []string{"true"}, Env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "x"}})
 	if err == nil {
 		t.Error("a credential reached the host through a command's environment")
+	}
+}
+
+// A command on the host gets PATH, HOME and LANG: no credential of ygg's environment.
+// serial: the test sets environment variables with t.Setenv.
+func TestACommandOnTheHostInheritsNoCredential(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up-claude")
+	t.Setenv("OPENROUTER_API_KEY", "made-up-openrouter")
+	t.Setenv("SHOP_PAT", "made-up-shop")
+	r := start(t, "key-points", "", oneNode, "steps: {}\n")
+	var out strings.Builder
+	_, err := hostRunner{r: r, node: "x", dir: t.TempDir()}.Run(context.Background(), gungnir.Cmd{
+		Argv: []string{"sh", "-c", `tr '\0' '\n' </proc/$$/environ | cut -d= -f1`}, Stdout: &out, Stderr: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := strings.Fields(out.String())
+	slices.Sort(names)
+	if want := []string{"HOME", "LANG", "PATH"}; !slices.Equal(names, want) {
+		t.Errorf("the command's variables are %q, want %q", names, want)
 	}
 }

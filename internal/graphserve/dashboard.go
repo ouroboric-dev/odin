@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -60,6 +61,8 @@ type DashboardOptions struct {
 	Start  Starter     // as Options.Start
 	Output OutputSink  // as Options.Output
 	Probe  EngineProbe // as Options.Probe; nil: ProbeEngine
+	// Credentials is as Options.Credentials.
+	Credentials *credentials.Holder
 	// ConfigDir is the operator's config folder: the logs of the dashboard's cleans are in its clean-logs/, outside
 	// anything a clean removes. "": the dashboard starts no clean.
 	ConfigDir string
@@ -75,6 +78,7 @@ type Dashboard struct {
 	output     OutputSink
 	answers    *answers // one answer or clean at a time for a run folder, across every workspace
 	probe      EngineProbe
+	holder     *credentials.Holder // DashboardOptions.Credentials
 	cleanProbe runclean.Probe
 	config     string // DashboardOptions.ConfigDir
 }
@@ -98,7 +102,7 @@ func NewDashboard(o DashboardOptions) (*Dashboard, error) {
 		return nil, errors.New("the dashboard's key is 32 lower case hex characters")
 	}
 	d := &Dashboard{src: o.Source, key: key, runs: runview.NewReader(16), start: o.Start, output: o.Output,
-		answers: &answers{running: map[string]bool{}}, probe: o.Probe, cleanProbe: runclean.NewProbe(),
+		answers: &answers{running: map[string]bool{}}, probe: o.Probe, holder: o.Credentials, cleanProbe: runclean.NewProbe(),
 		config: o.ConfigDir}
 	if d.probe == nil {
 		d.probe = ProbeEngine
@@ -228,7 +232,7 @@ func (d *Dashboard) workspace(name string) (workspace.Entry, int, error) {
 // server is a Server of project for one request, with the dashboard's reader, key, Starter, OutputSink and answers.
 func (d *Dashboard) server(project string) *Server {
 	return &Server{cfg: &schema.Factory{}, project: project, runs: d.runs, key: d.key, start: d.start, output: d.output,
-		answers: d.answers}
+		credentials: d.holder, answers: d.answers}
 }
 
 // runServer is the Server of the project of the run that the request's one value of key names (runRef); else it

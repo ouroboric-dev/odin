@@ -94,7 +94,11 @@ func (c *command) graph(args []string) int {
 			return c.refuse(fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", pack.Name))
 		}
 	}
-	server, err := graphserve.NewServer(graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, Output: graphserve.AnswerLog})
+	options, err := c.graphOptions(cfg, config, open, project)
+	if err != nil {
+		return c.refuse(err)
+	}
+	server, err := graphserve.NewServer(options)
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -111,6 +115,13 @@ func (c *command) graph(args []string) int {
 		return ExitFailed
 	}
 	return ExitDone
+}
+
+// graphOptions is what ygg graph serves with: the holder of config, for the environment that a ygg it starts gets.
+func (c *command) graphOptions(cfg *schema.Factory, config, open, project string) (graphserve.Options, error) {
+	holder, err := c.holderFor(config)
+	return graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, Output: graphserve.AnswerLog,
+		Credentials: holder}, err
 }
 
 // folderOrLink says that path is a folder, or a symbolic link, which it does not follow: the server refuses a link on a

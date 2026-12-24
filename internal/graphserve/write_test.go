@@ -8,11 +8,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -380,4 +383,76 @@ func TestOutputSinkIsGiven(t *testing.T) {
 	if gotVerb != "approve" || f.started[0].Out == nil {
 		t.Errorf("sink verb %q, out %v", gotVerb, f.started[0].Out)
 	}
+}
+
+// The test process is also the program a Starter starts: with this variable set it writes the names of its
+// environment to the file named and ends.
+const namesTo = "YGG_TEST_WRITE_NAMES_TO"
+
+func TestHelperWritesItsVariableNames(t *testing.T) {
+	t.Parallel()
+	path := os.Getenv(namesTo)
+	if path == "" {
+		return
+	}
+	var names []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		names = append(names, name)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(names, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAStartedYggGetsTheCredentialVariables(t *testing.T) {
+	t.Parallel()
+	environ := []string{"PATH=/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN=made-up-claude",
+		"OPENROUTER_API_KEY=made-up-openrouter", "SHOP_PAT=made-up-shop"}
+	holder := credentials.New(&schema.Factory{}, environ, nil, true)
+	t.Cleanup(holder.Close)
+
+	t.Run("the server gives its starter the environment", func(t *testing.T) {
+		t.Parallel()
+		project := t.TempDir()
+		id := runID(900)
+		copyRun(t, fixture(t, "Gate"), project, id, nil)
+		f := &fakeStarter{}
+		s := newServer(t, Options{Config: &schema.Factory{}, ConfigPath: "factory.yaml", Project: project, Start: f.start, Credentials: holder})
+		if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+			t.Fatalf("approve: %d %s", w.Code, w.Body)
+		}
+		if got := f.started[0].Env; !slices.Equal(got, environ) {
+			t.Errorf("Command.Env = %q, want %q", got, environ)
+		}
+		close(f.release[0])
+	})
+
+	t.Run("the default starter runs the process with it", func(t *testing.T) {
+		t.Parallel()
+		out := filepath.Join(t.TempDir(), "names")
+		null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer null.Close()
+		wait, err := startYgg(Command{Args: []string{"-test.run=^TestHelperWritesItsVariableNames$"}, Out: null,
+			Env: append(slices.Clone(environ), namesTo+"="+out)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := strings.Fields(string(b))
+		for _, want := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "SHOP_PAT"} {
+			if !slices.Contains(names, want) {
+				t.Errorf("the started process has no %s: %q", want, names)
+			}
+		}
+	})
 }

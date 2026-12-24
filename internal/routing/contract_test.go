@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -250,5 +251,29 @@ func TestAContractFileKeepsItsVerdictInItsFolder(t *testing.T) {
 	both := []Change{modeChange("leaf-app/openapi.yaml", "100644", "100644"), modeChange("leaf-app/sqlc.yaml", "100644", "100644")}
 	if j := Judge(context.Background(), imp, both, nil); j.Verdict != Escalate || len(j.Contracts) != 1 || j.Contracts[0] != "leaf-app/sqlc.yaml" {
 		t.Errorf("the contract and a sibling: %+v; want escalate on the sibling", j)
+	}
+}
+
+// oasdiff gets PATH alone: no credential of ygg's environment.
+// serial: the test sets environment variables with t.Setenv.
+func TestOasdiffInheritsNoCredential(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up-claude")
+	t.Setenv("OPENROUTER_API_KEY", "made-up-openrouter")
+	t.Setenv("SHOP_PAT", "made-up-shop")
+	seen := filepath.Join(t.TempDir(), "names")
+	bin := filepath.Join(t.TempDir(), "oasdiff")
+	script := "#!/bin/sh\ntr '\\0' '\\n' </proc/$$/environ | cut -d= -f1 >'" + seen + "'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // a test script must be executable
+		t.Fatal(err)
+	}
+	if _, err := (OasdiffCLI{Bin: bin}).Diff(context.Background(), []byte("old"), []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Fields(string(b)); !slices.Equal(got, []string{"PATH"}) {
+		t.Errorf("oasdiff's variables are %q, want PATH alone", got)
 	}
 }

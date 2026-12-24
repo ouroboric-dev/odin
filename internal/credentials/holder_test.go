@@ -576,8 +576,8 @@ func TestValues(t *testing.T) {
 	}
 }
 
-// A holder takes further configs after it is made: what was asked is not asked again, and no command that runs from
-// then on is given a variable that any of them names for a token.
+// A holder takes further configs after it is made, before any command starts: none is given a variable that any of
+// them names for a token, and what was asked is not asked again.
 func TestAdd(t *testing.T) {
 	t.Parallel()
 	runs := filepath.Join(t.TempDir(), "runs")
@@ -590,19 +590,21 @@ func TestAdd(t *testing.T) {
 	h := New(first, environ("SECOND_PAT=made-up-second", "LATER_PAT=made-up-later"), nil, true)
 	defer h.Close()
 	ctx := context.Background()
-	if _, err := h.Get(ctx, schema.CredentialClaude); err != nil {
-		t.Fatal(err)
-	}
 	var wg sync.WaitGroup
 	for _, f := range []*schema.Factory{second, third} {
-		wg.Add(2)
-		go func() { defer wg.Done(); h.Add(f) }()
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
+			if err := h.Add(f); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	for range 3 {
+		wg.Go(func() {
 			if _, err := h.Get(ctx, schema.CredentialClaude); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	got, err := h.Values(ctx)
@@ -615,5 +617,107 @@ func TestAdd(t *testing.T) {
 	}
 	if n := lines(t, runs); n != 1 {
 		t.Errorf("the command ran %d times, want once", n)
+	}
+}
+
+func TestAddOfNoConfigDoesNothing(t *testing.T) {
+	t.Parallel()
+	h := New(nil, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
+	defer h.Close()
+	h.Add(nil)
+	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+		t.Errorf("Get() = %q, %v", got, err)
+	}
+}
+
+// Once a command has started, it has the environment of then: a config that names a further variable for a token,
+// one that is set, is refused. A config whose names the holder has, or whose variable is not set, is taken.
+func TestAddAfterACommandStartedRefusesANewTokenVariable(t *testing.T) {
+	t.Parallel()
+	first := claudeBy(script(t, `echo made-up-claude`))
+	first.Trackers = []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "FIRST_PAT"}}
+	late := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "LATE_PAT"}}}
+	h := New(first, environ("FIRST_PAT=made-up-first", "LATE_PAT=made-up-late"), nil, true)
+	defer h.Close()
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		err := h.Add(late)
+		if !errors.Is(err, ErrAddedLate) || !strings.Contains(err.Error(), "LATE_PAT") || strings.Contains(err.Error(), "made-up") {
+			t.Errorf("Add() = %v, want ErrAddedLate naming LATE_PAT and no value", err)
+		}
+	}
+	if err := h.Add(first); err != nil {
+		t.Errorf("the same config again: %v", err)
+	}
+	unset := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/blog", TokenEnv: "UNSET_PAT"}}}
+	if err := h.Add(unset); err != nil {
+		t.Errorf("a variable that is not set: %v", err)
+	}
+}
+
+// taken records the names a holder or a load takes out of the environment.
+type taken struct{ names []string }
+
+func (t *taken) unset(name string) error {
+	t.names = append(t.names, name)
+	slices.Sort(t.names)
+	return nil
+}
+
+func TestTheHolderTakesWhatItReadOutOfTheEnvironment(t *testing.T) {
+	t.Parallel()
+	f := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "SHOP_TOKEN"}}}
+	env := environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude", "SHOP_TOKEN=made-up-shop", "OTHER=kept")
+	var out taken
+	h := New(f, env, nil, true, Unsetting(out.unset))
+	defer h.Close()
+	want := []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "SHOP_TOKEN", "YGG_TRACKER_TOKEN"}
+	if !slices.Equal(out.names, want) {
+		t.Errorf("taken out: %q, want %q", out.names, want)
+	}
+	// What was read is still served, and Environ gives what the holder was given.
+	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+		t.Errorf("Get() = %q, %v", got, err)
+	}
+	if got, ok, err := h.Tracker(context.Background(), f.Trackers[0]); err != nil || !ok || got != "made-up-shop" {
+		t.Errorf("Tracker() = %q, %t, %v", got, ok, err)
+	}
+	if got := h.Environ(); !slices.Equal(got, env) {
+		t.Errorf("Environ() = %q, want %q", got, env)
+	}
+	// A config taken later has its new name taken out, and no name twice.
+	if err := h.Add(&schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "DOCS_TOKEN"}, f.Trackers[0]}}); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"CLAUDE_CODE_OAUTH_TOKEN", "DOCS_TOKEN", "OPENROUTER_API_KEY", "SHOP_TOKEN", "YGG_TRACKER_TOKEN"}
+	if !slices.Equal(out.names, want) {
+		t.Errorf("taken out after Add: %q, want %q", out.names, want)
+	}
+}
+
+// serial: the test sets environment variables with t.Setenv.
+func TestAHolderWithNoHookChangesNoEnvironment(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up-claude")
+	h := New(nil, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
+	defer h.Close()
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "made-up-claude" {
+		t.Error("the variable left the process's environment")
+	}
+}
+
+// A config that did not come from Load may name anything: the hook still gets no name that is not a secret's.
+func TestTheHookNeverGetsANameThatIsNotASecrets(t *testing.T) {
+	t.Parallel()
+	var out taken
+	h := New(&schema.Factory{Trackers: []schema.FactoryTracker{{Project: "p", TokenEnv: "PATH"}, {Project: "q", TokenEnv: "XDG_STATE_HOME"}}},
+		environ(), nil, true, Unsetting(out.unset))
+	defer h.Close()
+	if !slices.Equal(out.names, Variables()) {
+		t.Errorf("taken out: %q, want %q", out.names, Variables())
 	}
 }

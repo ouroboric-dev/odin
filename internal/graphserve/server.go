@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/runview"
 )
@@ -34,6 +35,8 @@ type Options struct {
 	Start      Starter     // starts the process of an answer; empty: this executable (write.go)
 	Output     OutputSink  // opens the file that process prints to; empty: the null device
 	Probe      EngineProbe // reports whether the engine answers; empty: no check (write.go)
+	// Credentials holds the environment a started process gets (write.go); nil: this process's. The caller closes it.
+	Credentials *credentials.Holder
 }
 
 // Server serves the graph editor: its page, the page's files and the routes that read, all under a key that is new
@@ -51,11 +54,12 @@ type Server struct {
 	runs    *runview.Reader // what the run routes read of each run, kept for the next request
 	key     string
 
-	start   Starter
-	output  OutputSink
-	engine  string // the engine from Config.Sandbox, or empty when there is none
-	probe   EngineProbe
-	answers *answers // the runs being answered, shared with every server of a dashboard (dashboard.go)
+	start       Starter
+	credentials *credentials.Holder
+	output      OutputSink
+	engine      string // the engine from Config.Sandbox, or empty when there is none
+	probe       EngineProbe
+	answers     *answers // the runs being answered, shared with every server of a dashboard (dashboard.go)
 }
 
 // answers are the runs with an answer's process started and not ended, by run folder: two projects can hold a run of
@@ -75,7 +79,7 @@ func NewServer(o Options) (*Server, error) {
 		return nil, err
 	}
 	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
-		key: hex.EncodeToString(b), start: o.Start, output: o.Output, probe: o.Probe, answers: &answers{running: map[string]bool{}}}
+		key: hex.EncodeToString(b), start: o.Start, output: o.Output, probe: o.Probe, credentials: o.Credentials, answers: &answers{running: map[string]bool{}}}
 	if o.Config.Sandbox != nil {
 		srv.engine = o.Config.Sandbox.Engine
 	}

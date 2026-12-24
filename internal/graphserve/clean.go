@@ -227,7 +227,7 @@ func (d *Dashboard) serveClean(w http.ResponseWriter, r *http.Request, ws worksp
 		fail(w, http.StatusInternalServerError, fmt.Errorf("the log of the clean: %w", err))
 		return
 	}
-	wait, err := d.start(Command{Args: args, Out: out})
+	wait, err := d.start(Command{Args: args, Env: environOf(d.holder), Out: out})
 	if err != nil {
 		fmt.Fprintf(out, "start failed: %s\n", err)
 		_ = out.Close() // the process is not running: nothing else is written

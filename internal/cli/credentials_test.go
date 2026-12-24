@@ -3,16 +3,20 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -316,5 +320,85 @@ func TestNoCredentialCommandOutlivesYgg(t *testing.T) {
 	if err := syscall.Kill(pid, 0); err == nil {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 		t.Errorf("the credential's command (%d) outlives ygg", pid)
+	}
+}
+
+// The holder's refusal of a config that comes too late is not dropped on the way to the command.
+func TestHolderForReturnsTheRefusalOfALateConfig(t *testing.T) {
+	t.Parallel()
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "factory.yaml")
+		if err := os.WriteFile(path, []byte(body+backlogRoles), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first := write("credentials:\n  claude:\n    command: [echo, made-up-claude]\n")
+	late := write("trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: LATE_TOKEN\n")
+	c := &command{ctx: context.Background(), err: &bytes.Buffer{},
+		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "LATE_TOKEN=made-up-late"} }}
+	defer c.closeCredentials()
+	h, err := c.holderFor(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Get(c.ctx, schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.holderFor(late); !errors.Is(err, credentials.ErrAddedLate) {
+		t.Errorf("holderFor() = %v, want ErrAddedLate", err)
+	}
+	if _, _, err := c.trackerToken(late)(c.ctx, schema.FactoryTracker{Project: "acme/shop", TokenEnv: "LATE_TOKEN"}); !errors.Is(err, credentials.ErrAddedLate) {
+		t.Errorf("trackerToken() = %v, want ErrAddedLate", err)
+	}
+}
+
+// startedWith is a command of an environment made up for the test, which records what it takes out instead of taking
+// it out of the test process.
+func startedWith(t *testing.T, environ ...string) (*command, *[]string) {
+	t.Helper()
+	current := slices.Clone(environ)
+	var out []string
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), err: &bytes.Buffer{},
+		environ: func() []string { return slices.Clone(current) }}
+	t.Cleanup(c.closeCredentials)
+	err := c.takeCredentials(func(name string) error {
+		out = append(out, name)
+		current = slices.DeleteFunc(current, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, &out
+}
+
+// What ygg was started with is kept for what reads a credential, after the variables have left the process: by the
+// command itself, by one that runs inside it, and by what the dashboard and the graph editor give a ygg they start.
+func TestTheEnvironmentOfTheStartServesEveryReaderOfACredential(t *testing.T) {
+	t.Parallel()
+	environ := []string{"PATH=/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN=made-up-claude", "OPENROUTER_API_KEY=made-up-openrouter"}
+	c, out := startedWith(t, environ...)
+	if want := []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "YGG_TRACKER_TOKEN"}; !slices.Equal(*out, want) {
+		t.Errorf("taken out: %q, want %q", *out, want)
+	}
+	if got := c.sub(c.ctx, &bytes.Buffer{}).env(); !slices.Equal(got, environ) {
+		t.Errorf("a command inside has %q, want %q", got, environ)
+	}
+	if got := c.dashboardOptions(t.TempDir(), "").Credentials.Environ(); !slices.Equal(got, environ) {
+		t.Errorf("the dashboard's starter gets %q, want %q", got, environ)
+	}
+
+	c, _ = startedWith(t, environ...)
+	config := filepath.Join(t.TempDir(), "factory.yaml")
+	if err := os.WriteFile(config, []byte(backlogRoles), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options, err := c.graphOptions(&schema.Factory{}, config, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options.Credentials.Environ(); !slices.Equal(got, environ) {
+		t.Errorf("the graph editor's starter gets %q, want %q", got, environ)
 	}
 }

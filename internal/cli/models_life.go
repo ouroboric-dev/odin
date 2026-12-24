@@ -18,6 +18,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 	"go.yaml.in/yaml/v3"
@@ -170,6 +171,10 @@ func (m *modelsCtx) parse(data []byte) error {
 	m.config = filepath.Join(m.folder, "factory.yaml")
 	cfgData, err := os.ReadFile(m.config) //nolint:gosec // the work folder's config
 	if err != nil {
+		return err
+	}
+	// The config is read here and not loaded: its token variables leave the environment before podman starts.
+	if err := credentials.UnsetTokenEnvs(cfgData); err != nil {
 		return err
 	}
 	var hc hostConfig

@@ -169,7 +169,7 @@ func redactedReport(t *testing.T, args ...string) (code int, out, errOut string)
 	t.Helper()
 	var o, e bytes.Buffer
 	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &o, err: &e, environ: func() []string {
-		return []string{"PATH=/usr/bin:/bin", "GH_PAT=" + fromPlain}
+		return []string{"PATH=/usr/bin:/bin", "GH_TOKEN=" + fromPlain}
 	}}
 	defer c.closeCredentials()
 	code = c.runGroup(append([]string{"report", "--redact"}, args...))
@@ -201,7 +201,7 @@ func TestRedactHidesACredentialFromACommand(t *testing.T) {
 		tracker, trackerRuns := printer(t, fromTracker, "")
 		prepend(t, config, "credentials:\n  claude:\n    command: "+claude+"\n  openrouter:\n    command: "+router+
 			"\ntrackers:\n  - { project: a/b, kind: command, command: none, scope: a/b, token: { command: "+tracker+" } }\n"+
-			"  - { project: a/c, kind: command, command: none, scope: a/c, token_env: GH_PAT }\n")
+			"  - { project: a/c, kind: command, command: none, scope: a/c, token_env: GH_TOKEN }\n")
 		output := plant(t, dir, id, inJSON+" "+planted)
 		// The config the run recorded is read with no --config too.
 		for i, more := range [][]string{nil, {"--config", config}} {
@@ -342,16 +342,16 @@ func TestReportRedactAfterAPendingUpdateHidesTheOtherConfig(t *testing.T) {
 			}
 			claude, claudeRuns := printer(t, fromClaude, more)
 			other := "credentials:\n  claude:\n    command: " + claude + "\n" +
-				strings.Replace(read(t, recorded), "token_env: MY_TOKEN\n", "token_env: OTHER_PAT\n", 1)
+				strings.Replace(read(t, recorded), "token_env: MY_TOKEN\n", "token_env: OTHER_TOKEN\n", 1)
 			if err := os.WriteFile(given, []byte(other), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			tracker, seen := seeing(t, fromTracker, "OTHER_PAT")
-			if err := os.WriteFile(recorded, []byte(byCommand(t, recorded, tracker, "FIRST_PAT")), 0o600); err != nil {
+			tracker, seen := seeing(t, fromTracker, "OTHER_TOKEN")
+			if err := os.WriteFile(recorded, []byte(byCommand(t, recorded, tracker, "FIRST_TOKEN")), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			output := plant(t, dir, id, fromClaude)
-			code, out, errOut := runGroupIn(t, []string{"OTHER_PAT=" + fromPlain}, "report", id, "--redact",
+			code, out, errOut := runGroupIn(t, []string{"OTHER_TOKEN=" + fromPlain}, "report", id, "--redact",
 				"--project", dir, "--output", output, "--config", given)
 			if got := read(t, seen); got != "ran\n" {
 				t.Errorf("the recorded config's command saw %q, want no variable of --config", got)
@@ -372,13 +372,13 @@ func TestReportRedactAfterAPendingUpdateHidesTheOtherConfig(t *testing.T) {
 
 func TestRunRmGivesNoConfigsCommandATokenVariable(t *testing.T) {
 	t.Parallel()
-	environ := []string{"MY_TOKEN=fake-token-123", "FIRST_PAT=made-up-first", "SECOND_PAT=made-up-second"}
+	environ := []string{"MY_TOKEN=fake-token-123", "FIRST_TOKEN=made-up-first", "SECOND_TOKEN=made-up-second"}
 	args := []string{"rm"}
 	var seen []string
-	for _, pat := range []string{"FIRST_PAT", "SECOND_PAT"} {
+	for _, pat := range []string{"FIRST_TOKEN", "SECOND_TOKEN"} {
 		_, _, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
 		config := st["config_path"].(string)
-		command, file := seeing(t, fromTracker, "FIRST_PAT", "SECOND_PAT")
+		command, file := seeing(t, fromTracker, "FIRST_TOKEN", "SECOND_TOKEN")
 		if err := os.WriteFile(config, []byte(byCommand(t, config, command, pat)), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -392,5 +392,26 @@ func TestRunRmGivesNoConfigsCommandATokenVariable(t *testing.T) {
 		if got := read(t, file); got != "ran\n" {
 			t.Errorf("the command of config %d saw %q, want it run once with no token variable", i+1, got)
 		}
+	}
+}
+
+// The floor for a secret-looking variable is on the value without its white space: a padded word hides no word.
+func TestRedactFloorIsOnTheTrimmedValue(t *testing.T) {
+	t.Parallel()
+	text := "the switch is on, and stays on"
+	if got := redact(text, []string{"FEATURE_KEY=on      "}, nil); got != text {
+		t.Errorf("redact() = %q, want the text as it is", got)
+	}
+	if got, want := redact("the value is made-up-value here", []string{"SOME_KEY=  made-up-value  "}, nil), "the value is "+redacted+" here"; got != want {
+		t.Errorf("redact() = %q, want %q", got, want)
+	}
+}
+
+// The value of a variable whose name ends in _PAT is hidden with no config naming it.
+func TestRedactHidesAPersonalAccessToken(t *testing.T) {
+	t.Parallel()
+	got := redact("a made-up-access-value b /made-up/search/path", []string{"GH_PAT=made-up-access-value", "PATH=/made-up/search/path"}, nil)
+	if want := "a " + redacted + " b /made-up/search/path"; got != want {
+		t.Errorf("redact() = %q, want %q", got, want)
 	}
 }

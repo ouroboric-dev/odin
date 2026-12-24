@@ -65,10 +65,7 @@ func (c *command) dashboardDo(sub string, args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	d, err := graphserve.NewDashboard(graphserve.DashboardOptions{
-		Source: dashboardSource{list: workspace.OpenList(cfg), index: runindex.Open(cfg)},
-		Key:    key, Output: graphserve.AnswerLog, ConfigDir: cfg,
-	})
+	d, err := graphserve.NewDashboard(c.dashboardOptions(cfg, key))
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -87,6 +84,18 @@ func (c *command) dashboardDo(sub string, args []string) int {
 		return ExitFailed
 	}
 	return ExitDone
+}
+
+// dashboardOptions is what ygg dashboard serve serves with, for the operator's config folder cfg. The dashboard reads
+// no one config, so its holder has none: it holds the environment that a ygg the dashboard starts gets.
+func (c *command) dashboardOptions(cfg, key string) graphserve.DashboardOptions {
+	if c.holder == nil {
+		c.holder = c.newHolder(nil)
+	}
+	return graphserve.DashboardOptions{
+		Source: dashboardSource{list: workspace.OpenList(cfg), index: runindex.Open(cfg)},
+		Key:    key, Output: graphserve.AnswerLog, ConfigDir: cfg, Credentials: c.holder,
+	}
 }
 
 // dashboardAddress is the address the dashboard serves on port with key: the one Serve prints.

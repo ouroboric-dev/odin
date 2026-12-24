@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -42,15 +43,11 @@ func redact(text string, environ, hidden []string) string {
 	var values []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
-		if !ok || len(value) < 8 {
+		if !ok || len(strings.TrimSpace(value)) < 8 {
 			continue
 		}
-		up := strings.ToUpper(name)
-		for _, w := range []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"} {
-			if strings.Contains(up, w) {
-				values = append(values, value)
-				break
-			}
+		if credentials.SecretName(name) {
+			values = append(values, value)
 		}
 	}
 	values = forms(append(values, hidden...))
@@ -131,8 +128,7 @@ func newestRun(project string) (string, error) {
 // captured runs one command with its output in a buffer.
 func (c *command) captured(f func(*command) int) string {
 	var b bytes.Buffer
-	sub := &command{ctx: c.ctx, in: c.in, out: &b, err: &b, host: c.host}
-	f(sub)
+	f(c.sub(c.ctx, &b))
 	return b.String()
 }
 
