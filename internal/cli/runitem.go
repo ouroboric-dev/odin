@@ -26,7 +26,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 		fmt.Fprintf(c.err, "ygg run: "+format+"\n", a...)
 		return nil, nil, ExitRefused
 	}
-	cfg, err := backlog.Resolve(c.ctx, f.project, f.config, c.env(), loadFactory)
+	cfg, err := backlog.Resolve(c.ctx, f.project, f.config, c.env(), loadFactory, c.trackerToken(f.config))
 	if err != nil {
 		return refuse("%v", err)
 	}
@@ -272,7 +272,7 @@ func (c *command) itemMoment(r *run.Run, code int, out engine.Outcome) {
 
 // trackerOf rebuilds what a run started with --item needs to tell the tracker about it, from the run's own record.
 func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
-	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, c.env(), loadFactory)
+	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, c.env(), loadFactory, c.trackerToken(r.State.ConfigPath))
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +427,7 @@ func (c *command) sendPending(project, id string) {
 		return
 	}
 	req.Op, req.Key = gungnir.TrackerOpUpdate, s.Item
-	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, c.env(), loadFactory)
+	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, c.env(), loadFactory, c.trackerToken(s.ConfigPath))
 	if err != nil {
 		warn(errKind(err))
 		return

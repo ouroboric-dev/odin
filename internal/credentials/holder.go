@@ -45,6 +45,8 @@ type Holder struct {
 	sources  map[string]schema.CredentialSource
 	environ  []string
 	child    []string // environ less every credential variable: the environment of a command
+	configs  []*schema.Factory
+	secret   map[string]bool // the names of the credential variables
 	stderr   io.Writer
 	terminal bool
 
@@ -73,7 +75,10 @@ type answer struct {
 
 // New makes the holder of one ygg process. environ is the environment as "NAME=value" lines. The commands'
 // standard error goes to stderr; terminal says whether a person can be asked to unlock a secret tool.
-func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *Holder {
+//
+// The credentials of Get come from f. A config in also adds what it names to the variables that no command is given
+// and to Values, for a process that must hide the credentials of more than one config.
+func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool, also ...*schema.Factory) *Holder {
 	if f == nil {
 		f = &schema.Factory{}
 	}
@@ -81,9 +86,12 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 	for _, v := range envVars {
 		secret[v] = true
 	}
-	for _, t := range f.Trackers {
-		if t.TokenEnv != "" {
-			secret[t.TokenEnv] = true
+	configs := append([]*schema.Factory{f}, also...)
+	for _, c := range configs {
+		for _, t := range c.Trackers {
+			if t.TokenEnv != "" {
+				secret[t.TokenEnv] = true
+			}
 		}
 	}
 	// Never nil: exec hands a command with a nil environment the whole environment of this process.
@@ -98,7 +106,8 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 		stderr = &lockedWriter{w: stderr}
 	}
 	life, end := context.WithCancel(context.Background())
-	return &Holder{sources: f.Credentials, environ: slices.Clone(environ), child: child, stderr: stderr,
+	return &Holder{sources: f.Credentials, environ: slices.Clone(environ), child: child, configs: configs, secret: secret,
+		stderr:   stderr,
 		terminal: terminal, life: life, end: end, answers: map[string]*answer{}}
 }
 
@@ -152,6 +161,45 @@ func (h *Holder) Tracker(ctx context.Context, t schema.FactoryTracker) (token st
 		return "", false, nil
 	}
 	return token, true, err
+}
+
+// Values returns every credential that the holder's configs can name, for what must hide them: the value of each
+// credential variable that is set, and the answer of every command, asked for as Get asks. An error is the first
+// failure, and then there are no values: the caller has not learned what to hide.
+func (h *Holder) Values(ctx context.Context) ([]string, error) {
+	if h.isClosed() {
+		return nil, fmt.Errorf("credentials: %w", ErrClosed)
+	}
+	var values []string
+	for _, kv := range h.environ {
+		if name, value, ok := strings.Cut(kv, "="); ok && h.secret[name] && value != "" {
+			values = append(values, value)
+		}
+	}
+	ask := func(key string, command []string) error {
+		if len(command) == 0 {
+			return nil
+		}
+		value, err := h.once(ctx, key, command)
+		values = append(values, value)
+		return err
+	}
+	for _, f := range h.configs {
+		for _, name := range []string{schema.CredentialClaude, schema.CredentialOpenRouter} {
+			if err := ask("credentials."+name, f.Credentials[name].Command); err != nil {
+				return nil, err
+			}
+		}
+		for _, t := range f.Trackers {
+			if t.Token == nil {
+				continue
+			}
+			if err := ask("trackers."+t.Project+".token", t.Token.Command); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return values, nil
 }
 
 // variable reads name from the holder's environment; the last one wins, as in a process environment.

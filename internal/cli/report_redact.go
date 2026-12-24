@@ -35,8 +35,9 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]{16,}`),
 }
 
-// redact replaces the values of secret-looking environment variables, then the shapes of known tokens, with [REDACTED].
-func redact(text string, environ []string) string {
+// redact replaces the values of secret-looking environment variables and the values in hidden, then the shapes of
+// known tokens, with [REDACTED]. A value is replaced as it is and as a JSON string, the ledger's form, writes it.
+func redact(text string, environ, hidden []string) string {
 	var values []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
@@ -51,6 +52,14 @@ func redact(text string, environ []string) string {
 			}
 		}
 	}
+	for _, v := range hidden {
+		if v != "" {
+			values = append(values, v)
+		}
+	}
+	for _, v := range values {
+		values = append(values, inJSONString(v)...)
+	}
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	for _, v := range values {
 		text = strings.ReplaceAll(text, v, redacted)
@@ -59,6 +68,20 @@ func redact(text string, environ []string) string {
 		text = re.ReplaceAllString(text, redacted)
 	}
 	return text
+}
+
+// inJSONString is v as it stands inside a JSON string, with <, > and & escaped and as they are.
+func inJSONString(v string) []string {
+	var forms []string
+	for _, escapeHTML := range []bool{true, false} {
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(escapeHTML)
+		if e.Encode(v) == nil {
+			forms = append(forms, strings.TrimSuffix(strings.TrimPrefix(b.String(), `"`), "\"\n"))
+		}
+	}
+	return forms
 }
 
 // newestRun returns the id of the valid run folder whose run.json was modified last.
@@ -115,6 +138,11 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		return c.refuse(fmt.Errorf("run %s has no ledger: %w", id, err))
 	}
 	defer ledger.Close()
+	// Learnt before anything is read for the report: one that could not learn what to hide is not written.
+	hidden, err := c.hiddenValues(project, id, config)
+	if err != nil {
+		return c.refuse(err)
+	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ygg evidence: run %s\n\n## status\n\n", id)
@@ -156,6 +184,6 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		b.WriteString(strings.Join(lines, "\n"))
 		b.WriteByte('\n')
 	}
-	fmt.Fprint(c.out, redact(b.String(), os.Environ()))
+	fmt.Fprint(c.out, redact(b.String(), c.env(), hidden))
 	return ExitDone
 }

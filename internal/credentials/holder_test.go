@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -535,5 +536,41 @@ func TestGetenvServesOnlyACredentialsVariable(t *testing.T) {
 		if got := h.Getenv(variable); got != "" {
 			t.Errorf("Getenv(%s) after Close = %q", variable, got)
 		}
+	}
+}
+
+func TestValues(t *testing.T) {
+	t.Parallel()
+	runs := filepath.Join(t.TempDir(), "runs")
+	claude := claudeBy(script(t, `echo run >> "$1"; [ -z "$OTHER_PAT" ] || exit 9; echo made-up-claude`, runs))
+	other := &schema.Factory{Trackers: []schema.FactoryTracker{
+		{Project: "acme/shop", Token: &schema.CredentialSource{Command: script(t, `echo made-up-shop`)}},
+		{Project: "acme/docs", TokenEnv: "OTHER_PAT"},
+		{Project: "acme/blog", TokenEnv: "UNSET_PAT"},
+	}}
+	env := environ("OTHER_PAT=made-up-pat", "OPENROUTER_API_KEY=made-up-router", "PLAIN=kept")
+	h := New(claude, env, nil, true, other)
+	defer h.Close()
+	// The command sees no variable that either config names as a token's.
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.Values(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if want := []string{"made-up-claude", "made-up-pat", "made-up-router", "made-up-shop"}; !slices.Equal(got, want) {
+		t.Errorf("Values() = %q, want %q", got, want)
+	}
+	if n := lines(t, runs); n != 1 {
+		t.Errorf("the command ran %d times, want once", n)
+	}
+
+	failing := New(claudeBy(script(t, `echo s3cret-value; exit 1`)), env, nil, true)
+	defer failing.Close()
+	got, err = failing.Values(context.Background())
+	if want := "credentials.claude: the command sh failed: exit status 1"; got != nil || err == nil || err.Error() != want {
+		t.Errorf("Values() = %q, %v, want no values and %q", got, err, want)
 	}
 }

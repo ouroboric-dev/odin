@@ -4,6 +4,7 @@ package backlog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/git"
 )
 
@@ -27,11 +29,13 @@ type Config struct {
 	Tracker schema.UmbrellaTracker
 	Entry   schema.FactoryTracker
 	Env     []string // the adapter's environment
-	Token   string   // the credential, or "" when the entry has no token_env
+	Token   string   // the credential, or "" when the entry names none
 }
 
-// Resolve checks the setup and builds the config. Each refusal comes before an adapter could run.
-func Resolve(ctx context.Context, projectDir, configPath string, environ []string, load func(string) (*schema.Factory, error)) (*Config, error) {
+// Resolve checks the setup and builds the config. Each refusal comes before an adapter could run. token gives the
+// entry's token, as credentials.Holder.Tracker does; it is asked for once every other check has passed.
+func Resolve(ctx context.Context, projectDir, configPath string, environ []string, load func(string) (*schema.Factory, error),
+	token func(context.Context, schema.FactoryTracker) (string, bool, error)) (*Config, error) {
 	project, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, err
@@ -89,11 +93,18 @@ func Resolve(ctx context.Context, projectDir, configPath string, environ []strin
 			}
 		}
 	}
-	if entry.TokenEnv != "" {
-		value, ok := lookup(environ, entry.TokenEnv)
-		if !ok {
+	value, named, err := token(ctx, *entry)
+	if errors.Is(err, credentials.ErrNotSet) && entry.TokenEnv != "" {
+		// A variable that is set and empty is handed to the adapter as it is.
+		if _, set := lookup(environ, entry.TokenEnv); !set {
 			return nil, refuse("token_env names the variable %s, which is not set", entry.TokenEnv)
 		}
+		value, err = "", nil
+	}
+	if err != nil {
+		return nil, &Refusal{Msg: err.Error()}
+	}
+	if named {
 		c.Token = value
 		c.Env = append(c.Env, gungnir.TrackerTokenEnv+"="+value)
 	}
