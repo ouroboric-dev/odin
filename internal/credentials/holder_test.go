@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -359,5 +360,107 @@ func TestAHolderPrintsNothingItHolds(t *testing.T) {
 	got := fmt.Sprintf("%v %+v %#v %s", h, h, h, h)
 	if want := strings.TrimSuffix(strings.Repeat("credentials.Holder{...} ", 4), " "); got != want {
 		t.Errorf("a holder prints as %q, want %q", got, want)
+	}
+}
+
+// gone fails unless the process whose id the file at path holds is no more.
+func gone(t *testing.T, path string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatalf("%s holds %q: %v", path, b, err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		// A process that has ended and that nobody has reaped yet runs no more.
+		if err != nil || strings.Contains(string(stat), ") Z ") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the process %d of %s still runs", pid, filepath.Base(path))
+		}
+	}
+}
+
+func TestCloseStopsARunningCommandAndWhatItStarted(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	self, child, started := filepath.Join(dir, "self"), filepath.Join(dir, "child"), filepath.Join(dir, "started")
+	h := New(claudeBy(script(t, `echo $$ > "$1"; sleep 30 & echo $! > "$2"; : > "$3"; wait; echo made-up-value`, self, child, started)),
+		environ(), nil, true)
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := h.Get(context.Background(), schema.CredentialClaude)
+		waiting <- err
+	}()
+	waitFor(t, started)
+	began := time.Now()
+	h.Close()
+	if d := time.Since(began); d > 10*time.Second {
+		t.Errorf("Close() took %s", d)
+	}
+	// Close has waited for the command, so it is gone already.
+	gone(t, self)
+	gone(t, child)
+	select {
+	case err := <-waiting:
+		if want := "credentials.claude: the command sh was stopped: ygg is ending"; err == nil || err.Error() != want {
+			t.Errorf("the waiting Get() = %v, want %q", err, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a caller still waits after Close")
+	}
+	h.Close() // a second Close does nothing
+}
+
+func TestAClosedHolderStartsNothing(t *testing.T) {
+	t.Parallel()
+	runs := filepath.Join(t.TempDir(), "runs")
+	f := claudeBy(script(t, `echo run >> "$1"; echo made-up-value`, runs))
+	f.Trackers = []schema.FactoryTracker{{Project: "acme/shop", Token: &schema.CredentialSource{Command: f.Credentials[schema.CredentialClaude].Command}}}
+	h := New(f, environ("OPENROUTER_API_KEY=made-up-variable"), nil, true)
+	h.Close()
+	for _, name := range []string{schema.CredentialClaude, schema.CredentialOpenRouter} {
+		if got, err := h.Get(context.Background(), name); got != "" || !errors.Is(err, ErrClosed) {
+			t.Errorf("Get(%s) after Close = %q, %v", name, got, err)
+		}
+	}
+	if token, ok, err := h.Tracker(context.Background(), f.Trackers[0]); token != "" || !ok || !errors.Is(err, ErrClosed) {
+		t.Errorf("Tracker() after Close = %q, %t, %v", token, ok, err)
+	}
+	if n := lines(t, runs); n != 0 {
+		t.Errorf("the command ran %d times after Close", n)
+	}
+}
+
+func TestAnAnswerAlreadyGivenServesACallerThatHasEnded(t *testing.T) {
+	t.Parallel()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	h := New(claudeBy(script(t, `echo made-up-value`)), environ(), nil, true)
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	// A select with two ready cases picks at random: many calls tell a check of the answer from a lucky pick.
+	for range 200 {
+		if got, err := h.Get(ended, schema.CredentialClaude); got != "made-up-value" || err != nil {
+			t.Fatalf("Get() with an ended context after the answer = %q, %v", got, err)
+		}
+	}
+}
+
+func TestACallerThatDidNotWaitGetsTheUnlockHint(t *testing.T) {
+	t.Parallel()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	h := New(claudeBy(script(t, `echo made-up-value`)), environ(), nil, false)
+	_, err := h.Get(ended, schema.CredentialClaude)
+	want := "credentials.claude: the command sh was not waited for: context canceled; with no terminal, unlock the secret tool first"
+	if !errors.Is(err, context.Canceled) || err.Error() != want {
+		t.Errorf("Get() = %v, want %q", err, want)
 	}
 }

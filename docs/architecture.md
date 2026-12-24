@@ -934,6 +934,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   most once in the life of the process. The command runs under no caller's context: a caller that is cancelled stops
   waiting, and the command goes on and answers the others. For a credential with no command it reads the environment variable
   (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`, the tracker's `token_env`).
+- An answer the command has given is returned to every later caller, one whose own context has ended too. When `ygg`
+  ends, a command that still runs is killed, with the processes below it, and waited for: no command outlives `ygg`.
 - A command that exits with a failure, prints nothing, prints more than 64 KiB or does not end within five minutes
   fails the `ygg` command that needed it. The message names the credential and the program and never holds the
   command's output: `credentials.claude: the command op failed: exit status 1`. When `ygg` has no terminal on its
