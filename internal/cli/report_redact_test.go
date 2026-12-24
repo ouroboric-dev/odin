@@ -269,8 +269,128 @@ func TestRedactHidesACredentialFromACommand(t *testing.T) {
 			t.Fatal(err)
 		}
 		refused("the recorded config is gone")
+		if _, _, errOut := redactedReport(t, id, "--project", dir); !strings.Contains(errOut, "--config") {
+			t.Errorf("the refusal does not name --config: %q", errOut)
+		}
 		if code, out, errOut := redactedReport(t, id, "--project", dir, "--config", good); code != ExitDone || !strings.Contains(out, "## ledger") {
 			t.Errorf("the recorded config is gone, another is given: exit %d:\n%s%s", code, out, errOut)
 		}
 	})
+}
+
+func TestRedactHidesAValueWithoutItsWhiteSpaceAndByItsLines(t *testing.T) {
+	t.Parallel()
+	hidden := []string{"made-up-trailing-space  \n", "made-up-first-line\nbrief\n  made-up-last-line \r\n", "x ", "   "}
+	environ := []string{"MY_TOKEN=made-up-in-a-variable   "}
+	got := redact("a made-up-trailing-space b made-up-first-line c made-up-last-line d brief e x y   f made-up-in-a-variable g", environ, hidden)
+	if want := "a [REDACTED] b [REDACTED] c [REDACTED] d brief e x y   f [REDACTED] g"; got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// seeing is a credential's command that prints value and notes which of names it was given, never a value.
+func seeing(t *testing.T, value string, names ...string) (command, seen string) {
+	t.Helper()
+	var more string
+	seen = filepath.Join(t.TempDir(), "seen")
+	more = "echo ran >> '" + seen + "'\n"
+	for _, n := range names {
+		more += "[ -z \"${" + n + "+set}\" ] || echo " + n + " >> '" + seen + "'\n"
+	}
+	command, _ = printer(t, value, more)
+	return command, seen
+}
+
+// runGroupIn runs ygg run with args over a made-up environment.
+func runGroupIn(t *testing.T, environ []string, args ...string) (code int, out, errOut string) {
+	t.Helper()
+	var o, e bytes.Buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &o, err: &e,
+		environ: func() []string { return append([]string{"PATH=/usr/bin:/bin"}, environ...) }}
+	defer c.closeCredentials()
+	code = c.runGroup(args)
+	return code, o.String(), e.String()
+}
+
+// byCommand has the tracker entry of config take its token from command, not from MY_TOKEN, and adds an entry of
+// another project that names patEnv.
+func byCommand(t *testing.T, config, command, patEnv string) string {
+	t.Helper()
+	body := read(t, config)
+	entry := "token: { command: " + command + " }\n  - { project: other/one, kind: command, command: none, scope: a/b, token_env: " + patEnv + " }\n"
+	if !strings.Contains(body, "token_env: MY_TOKEN\n") {
+		t.Fatalf("the config has no token_env:\n%s", body)
+	}
+	return strings.Replace(body, "token_env: MY_TOKEN\n", entry, 1)
+}
+
+// A report of a run with an update still to send asks the holder before it reads --config: it takes that one too.
+func TestReportRedactAfterAPendingUpdateHidesTheOtherConfig(t *testing.T) {
+	t.Parallel()
+	for _, fails := range []bool{false, true} {
+		t.Run(map[bool]string{false: "hidden", true: "a command fails"}[fails], func(t *testing.T) {
+			t.Parallel()
+			dir, _, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
+			id, recorded := st["id"].(string), st["config_path"].(string)
+			if _, _, ok := readPendingFile(t, dir, id); !ok {
+				t.Fatal("no pending update")
+			}
+			given := filepath.Join(t.TempDir(), "factory.yaml")
+			more := ""
+			if fails {
+				more = "exit 1"
+			}
+			claude, claudeRuns := printer(t, fromClaude, more)
+			other := "credentials:\n  claude:\n    command: " + claude + "\n" +
+				strings.Replace(read(t, recorded), "token_env: MY_TOKEN\n", "token_env: OTHER_PAT\n", 1)
+			if err := os.WriteFile(given, []byte(other), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tracker, seen := seeing(t, fromTracker, "OTHER_PAT")
+			if err := os.WriteFile(recorded, []byte(byCommand(t, recorded, tracker, "FIRST_PAT")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			output := plant(t, dir, id, fromClaude)
+			code, out, errOut := runGroupIn(t, []string{"OTHER_PAT=" + fromPlain}, "report", id, "--redact",
+				"--project", dir, "--output", output, "--config", given)
+			if got := read(t, seen); got != "ran\n" {
+				t.Errorf("the recorded config's command saw %q, want no variable of --config", got)
+			}
+			if fails {
+				if code != ExitRefused || out != "" || !strings.Contains(errOut, "credentials.claude: the command sh failed") {
+					t.Errorf("exit %d, out %q, err %q; want 2, no output and the holder's message", code, out, errOut)
+				}
+				return
+			}
+			wantHidden(t, code, out, errOut, fromClaude)
+			if n := strings.Count(read(t, claudeRuns), "\n"); n != 1 {
+				t.Errorf("the command of --config ran %d times", n)
+			}
+		})
+	}
+}
+
+func TestRunRmGivesNoConfigsCommandATokenVariable(t *testing.T) {
+	t.Parallel()
+	environ := []string{"MY_TOKEN=fake-token-123", "FIRST_PAT=made-up-first", "SECOND_PAT=made-up-second"}
+	args := []string{"rm"}
+	var seen []string
+	for _, pat := range []string{"FIRST_PAT", "SECOND_PAT"} {
+		_, _, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
+		config := st["config_path"].(string)
+		command, file := seeing(t, fromTracker, "FIRST_PAT", "SECOND_PAT")
+		if err := os.WriteFile(config, []byte(byCommand(t, config, command, pat)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args, seen = append(args, st["id"].(string)), append(seen, file)
+	}
+	code, out, errOut := runGroupIn(t, environ, append(args, "--no-containers", "--apply")...)
+	if code != ExitDone {
+		t.Fatalf("rm: exit %d:\n%s%s", code, out, errOut)
+	}
+	for i, file := range seen {
+		if got := read(t, file); got != "ran\n" {
+			t.Errorf("the command of config %d saw %q, want it run once with no token variable", i+1, got)
+		}
+	}
 }

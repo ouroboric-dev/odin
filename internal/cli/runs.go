@@ -448,6 +448,15 @@ type unfinishedRun struct {
 // kept in tracker-pending.json before the removal. A run whose run.json cannot be read is left out.
 func (c *command) unfinishedItems(plan *runclean.Plan) []unfinishedRun {
 	var out []unfinishedRun
+	// The runs may have configs of their own: the holder takes them all before the first asks for its token.
+	for _, d := range plan.Decisions {
+		if d.Refused {
+			continue
+		}
+		if s, err := run.LoadState(d.Dir); err == nil && s.Item != "" && s.Status != run.StatusDone {
+			c.holderFor(s.ConfigPath)
+		}
+	}
 	for _, d := range plan.Decisions {
 		if d.Refused {
 			continue

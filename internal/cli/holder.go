@@ -8,26 +8,39 @@ import (
 	"os"
 
 	"github.com/ouroboric-dev/gungnir/schema"
-
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// holderFor is the holder of this process's credentials, made at its first use from the config at path. It is nil
-// for a config that does not load: the run that is given none refuses that config in its own words.
+// holderFor is the one holder of this process's credentials, which has taken the config at path too. It is made at
+// the first config that loads, and is nil while none has: the run that is given none refuses that config in its own
+// words.
 func (c *command) holderFor(path string) *credentials.Holder {
-	if c.holder == nil {
-		f, err := loadFactory(path)
-		if err != nil {
-			return nil
-		}
-		c.holder = c.newHolder(f)
-	}
+	_ = c.learn(path)
 	return c.holder
 }
 
-func (c *command) newHolder(f *schema.Factory, also ...*schema.Factory) *credentials.Holder {
-	return credentials.New(f, c.env(), c.err, isTerminal(c.in), also...)
+// learn loads the config at path, once for each process, and has the holder take it. A command of several configs
+// learns them all before it asks for a credential of any, so that no credential's command is handed a variable that
+// another of them names for a token.
+func (c *command) learn(path string) error {
+	if c.learnt[path] {
+		return nil
+	}
+	f, err := loadFactory(path)
+	if err != nil {
+		return err
+	}
+	if c.holder == nil {
+		c.holder = credentials.New(f, c.env(), c.err, isTerminal(c.in))
+	} else {
+		c.holder.Add(f)
+	}
+	if c.learnt == nil {
+		c.learnt = map[string]bool{}
+	}
+	c.learnt[path] = true
+	return nil
 }
 
 // trackerToken is the token of a tracker entry from the holder of the config at path. The holder is made when the
@@ -55,23 +68,21 @@ func (c *command) hiddenValues(project, id, config string) ([]string, error) {
 	case err != nil && config == "":
 		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
 	case err == nil && s.ConfigPath != "" && s.ConfigPath != config:
-		if _, gone := os.Stat(s.ConfigPath); config == "" || !errors.Is(gone, fs.ErrNotExist) {
+		switch _, serr := os.Stat(s.ConfigPath); {
+		case !errors.Is(serr, fs.ErrNotExist):
 			paths = append(paths, s.ConfigPath)
+		case config == "":
+			return nil, fmt.Errorf("the report is not written: what to hide is unknown: the config run %s recorded is gone; "+
+				"name one with --config: %w", id, serr)
 		}
 	}
-	var configs []*schema.Factory
 	for _, path := range paths {
-		f, err := loadFactory(path)
-		if err != nil {
+		if err := c.learn(path); err != nil {
 			return nil, fmt.Errorf("the report is not written: what to hide is unknown: %w", err)
 		}
-		configs = append(configs, f)
 	}
-	if len(configs) == 0 {
+	if c.holder == nil {
 		return nil, nil
-	}
-	if c.holder == nil { // one holder for each process, so that no command runs twice
-		c.holder = c.newHolder(configs[0], configs[1:]...)
 	}
 	return c.holder.Values(c.ctx)
 }

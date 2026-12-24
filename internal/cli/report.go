@@ -38,6 +38,9 @@ func (c *command) report(args []string) int {
 		return ExitRefused
 	}
 	if len(pos) == 1 {
+		if f.config != "" {
+			c.holderFor(f.config) // before a pending update asks for the token of the run's own config
+		}
 		c.sendPending(f.project, pos[0])
 	}
 	project, err := filepath.Abs(f.project)

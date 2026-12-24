@@ -936,10 +936,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`, the tracker's `token_env`).
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
 - `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
-  each credential variable that is set, as written and as a JSON string writes it. It reads the config the run
+  each credential variable that is set. It hides each as written, without the white space around it, line by line
+  (lines of eight characters or more) and as a JSON string writes it. It reads the config the run
   recorded, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
   written: a command that fails, or a config that does not load, refuses it. Only a recorded config that is gone is
   passed over, when `--config` gives one.
+- A command that deals with several configs (`report --redact --config`, `ygg run rm` over runs) has one holder take
+  them all before it asks for a credential of any, so no credential's command is given a variable that another of
+  them names for a token.
 - An answer the command has given is returned to every later caller, one whose own context has ended too. When `ygg`
   ends, a command that still runs is killed, with the processes below it, and waited for: no command outlives `ygg`.
 - The agent adapters take each credential from the holder, never from the environment of `ygg`: `claude-code` takes

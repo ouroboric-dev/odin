@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -36,7 +37,7 @@ var secretPatterns = []*regexp.Regexp{
 }
 
 // redact replaces the values of secret-looking environment variables and the values in hidden, then the shapes of
-// known tokens, with [REDACTED]. A value is replaced as it is and as a JSON string, the ledger's form, writes it.
+// known tokens, with [REDACTED].
 func redact(text string, environ, hidden []string) string {
 	var values []string
 	for _, kv := range environ {
@@ -52,14 +53,7 @@ func redact(text string, environ, hidden []string) string {
 			}
 		}
 	}
-	for _, v := range hidden {
-		if v != "" {
-			values = append(values, v)
-		}
-	}
-	for _, v := range values {
-		values = append(values, inJSONString(v)...)
-	}
+	values = forms(append(values, hidden...))
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	for _, v := range values {
 		text = strings.ReplaceAll(text, v, redacted)
@@ -68,6 +62,31 @@ func redact(text string, environ, hidden []string) string {
 		text = re.ReplaceAllString(text, redacted)
 	}
 	return text
+}
+
+// forms is every way a value may stand in a text: as it is, without the white space around it, each line of it of
+// eight characters or more when it has several, and each of those as a JSON string writes it, the ledger's form. A
+// value of less than two characters that are not white space is left out: hiding it would spoil the report.
+func forms(values []string) []string {
+	var out []string
+	for _, v := range values {
+		trimmed := strings.TrimSpace(v)
+		if utf8.RuneCountInString(trimmed) < 2 {
+			continue
+		}
+		found := []string{v, trimmed}
+		if strings.Contains(trimmed, "\n") {
+			for _, line := range strings.Split(trimmed, "\n") {
+				if line = strings.TrimSpace(line); utf8.RuneCountInString(line) >= 8 {
+					found = append(found, line)
+				}
+			}
+		}
+		for _, f := range found {
+			out = append(append(out, f), inJSONString(f)...)
+		}
+	}
+	return out
 }
 
 // inJSONString is v as it stands inside a JSON string, with <, > and & escaped and as they are.

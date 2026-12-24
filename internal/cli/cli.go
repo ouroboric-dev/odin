@@ -114,6 +114,7 @@ type command struct {
 	host     hostPaths           // the host files ygg doctor --host reads; the zero value is the real ones
 	environ  func() []string     // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
 	holder   *credentials.Holder // the credentials of this process, made at their first use
+	learnt   map[string]bool     // the configs the holder has taken, by path
 }
 
 // flags holds every flag; each command reads the ones it defines.
