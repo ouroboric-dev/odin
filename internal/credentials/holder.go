@@ -23,6 +23,9 @@ import (
 // ErrNotSet is wrapped by the error for a credential whose variable is absent or empty.
 var ErrNotSet = errors.New("is not set")
 
+// ErrClosed is wrapped by the error of a holder that was closed.
+var ErrClosed = errors.New("the credentials are closed: ygg is ending")
+
 // Timeout is how long a credential's command may take: a person may have to unlock the tool. Tests shorten it.
 var Timeout = 5 * time.Minute
 
@@ -45,8 +48,14 @@ type Holder struct {
 	stderr   io.Writer
 	terminal bool
 
+	// life is the context of every command: Close ends it, no caller does.
+	life    context.Context
+	end     context.CancelFunc
+	running sync.WaitGroup // the commands that have not ended
+
 	mu      sync.Mutex
 	answers map[string]*answer
+	closed  bool
 }
 
 // String and GoString keep the environment and the answers of a holder out of anything that prints one.
@@ -88,16 +97,37 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 	if _, file := stderr.(*os.File); stderr != nil && !file {
 		stderr = &lockedWriter{w: stderr}
 	}
+	life, end := context.WithCancel(context.Background())
 	return &Holder{sources: f.Credentials, environ: slices.Clone(environ), child: child, stderr: stderr,
-		terminal: terminal, answers: map[string]*answer{}}
+		terminal: terminal, life: life, end: end, answers: map[string]*answer{}}
 }
 
-// Get returns the credential name: schema.CredentialClaude or schema.CredentialOpenRouter. When ctx ends before
-// the command has answered, Get returns the error of ctx; the command runs on, and its answer serves the others.
+// Close stops every command that still runs, and returns when they have ended: no command outlives the holder. A
+// holder that is closed gives nothing and starts nothing. A second Close does nothing.
+func (h *Holder) Close() {
+	h.mu.Lock()
+	h.closed = true
+	h.mu.Unlock()
+	h.end()
+	h.running.Wait()
+}
+
+func (h *Holder) isClosed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closed
+}
+
+// Get returns the credential name: schema.CredentialClaude or schema.CredentialOpenRouter. An answer the command has
+// given is returned whatever ctx says. When ctx ends before the command has answered, Get returns the error of ctx;
+// the command runs on, and its answer serves the others. After Close, the error wraps ErrClosed.
 func (h *Holder) Get(ctx context.Context, name string) (string, error) {
 	variable := EnvVar(name)
 	if variable == "" {
 		return "", fmt.Errorf("credentials.%s: there is no such credential", name)
+	}
+	if h.isClosed() {
+		return "", fmt.Errorf("credentials.%s: %w", name, ErrClosed)
 	}
 	if command := h.sources[name].Command; len(command) > 0 {
 		return h.once(ctx, "credentials."+name, command)
@@ -110,6 +140,10 @@ func (h *Holder) Get(ctx context.Context, name string) (string, error) {
 // credentials; ok is true with an error too, so that a failure never passes for an entry with no token.
 func (h *Holder) Tracker(ctx context.Context, t schema.FactoryTracker) (token string, ok bool, err error) {
 	switch {
+	case t.Token == nil && t.TokenEnv == "":
+		return "", false, nil
+	case h.isClosed():
+		return "", true, fmt.Errorf("trackers.%s.token: %w", t.Project, ErrClosed)
 	case t.Token != nil && len(t.Token.Command) > 0:
 		token, err = h.once(ctx, "trackers."+t.Project+".token", t.Token.Command)
 	case t.TokenEnv != "":
@@ -135,39 +169,66 @@ func (h *Holder) variable(name string) (string, error) {
 }
 
 // once runs the command of the credential at key at its first need, and answers the same ever after. The command
-// runs under no caller's context, so that one caller's end is never the answer of another: Timeout alone ends it.
+// runs under no caller's context, so that one caller's end is never the answer of another: Timeout and Close alone
+// end it.
 func (h *Holder) once(ctx context.Context, key string, command []string) (string, error) {
 	// Two tracker entries of one project may name two commands.
-	id := key + "\x00" + strings.Join(command, "\x00")
+	id := answerID(key, command)
 	h.mu.Lock()
 	a := h.answers[id]
+	if a == nil && h.closed { // Close came since the caller looked
+		h.mu.Unlock()
+		return "", fmt.Errorf("%s: %w", key, ErrClosed)
+	}
 	// A caller that has already ended starts nothing: no person is asked to unlock a tool for it.
 	if a == nil && ctx.Err() == nil {
 		a = &answer{done: make(chan struct{})}
 		h.answers[id] = a
-		go h.answer(context.WithoutCancel(ctx), a, Timeout, key, command)
+		h.running.Add(1) // under the lock that Close takes first, so that its Wait counts this command
+		go h.answer(a, Timeout, key, command)
 	}
 	h.mu.Unlock()
 	if a != nil {
 		select {
 		case <-a.done:
-			return a.value, a.err
 		case <-ctx.Done():
 		}
+		// Asked for again: of two ready cases a select takes either, and an answer that is there is always given.
+		if a.ready() {
+			return a.value, a.err
+		}
 	}
-	return "", fmt.Errorf("%s: the command %s was not waited for: %w", key, command[0], ctx.Err())
+	return "", fmt.Errorf("%s: the command %s was not waited for: %w%s", key, command[0], ctx.Err(), h.hint())
+}
+
+func answerID(key string, command []string) string {
+	return key + "\x00" + strings.Join(command, "\x00")
+}
+
+func (a *answer) ready() bool {
+	select {
+	case <-a.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// hint is what a failure adds when nobody can be asked to unlock a secret tool.
+func (h *Holder) hint() string {
+	if h.terminal {
+		return ""
+	}
+	return "; with no terminal, unlock the secret tool first"
 }
 
 // answer runs command and sets a.
-func (h *Holder) answer(ctx context.Context, a *answer, limit time.Duration, key string, command []string) {
+func (h *Holder) answer(a *answer, limit time.Duration, key string, command []string) {
+	defer h.running.Done()
 	defer close(a.done)
-	value, err := h.run(ctx, limit, command)
+	value, err := h.run(h.life, limit, command)
 	if err != nil {
-		hint := ""
-		if !h.terminal {
-			hint = "; with no terminal, unlock the secret tool first"
-		}
-		a.err = fmt.Errorf("%s: the command %s %w%s", key, command[0], err, hint)
+		a.err = fmt.Errorf("%s: the command %s %w%s", key, command[0], err, h.hint())
 		return
 	}
 	a.value = value
@@ -184,6 +245,7 @@ func (h *Holder) run(ctx context.Context, limit time.Duration, command []string)
 	cmd.Stdout = &out
 	cmd.Stderr = h.stderr
 	cmd.WaitDelay = 2 * time.Second
+	cmd.Cancel = func() error { return killTree(cmd.Process) }
 	err := cmd.Run()
 	// The command ended well and left a child that keeps its output open, such as an agent of the secret tool.
 	if errors.Is(err, exec.ErrWaitDelay) {
@@ -192,6 +254,8 @@ func (h *Holder) run(ctx context.Context, limit time.Duration, command []string)
 	switch {
 	case out.over:
 		return "", fmt.Errorf("printed more than %d KiB", maxOutput>>10)
+	case err != nil && ctx.Err() != nil:
+		return "", errors.New("was stopped: ygg is ending")
 	case err != nil && limited.Err() != nil:
 		return "", fmt.Errorf("did not end within %s", limit)
 	case err != nil:

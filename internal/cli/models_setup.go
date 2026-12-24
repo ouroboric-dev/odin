@@ -346,17 +346,14 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 	return ExitDone
 }
 
-// isTerminal is whether in is a terminal: a character device, or a reader that says so with IsTerminal.
+// isTerminal is whether in is a terminal: a file that the system says is one, or a reader that says so with
+// IsTerminal. /dev/null, the standard input of a detached ygg, is a character device and no terminal.
 func isTerminal(in io.Reader) bool {
 	if t, ok := in.(interface{ IsTerminal() bool }); ok {
 		return t.IsTerminal()
 	}
 	f, ok := in.(*os.File)
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return ok && fileIsTerminal(f)
 }
 
 func isFile(p string) bool {
