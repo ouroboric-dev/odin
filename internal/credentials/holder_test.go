@@ -576,8 +576,8 @@ func TestValues(t *testing.T) {
 	}
 }
 
-// A holder takes further configs after it is made: what was asked is not asked again, and no command that runs from
-// then on is given a variable that any of them names for a token.
+// A holder takes further configs after it is made, before any command starts: none is given a variable that any of
+// them names for a token, and what was asked is not asked again.
 func TestAdd(t *testing.T) {
 	t.Parallel()
 	runs := filepath.Join(t.TempDir(), "runs")
@@ -590,19 +590,21 @@ func TestAdd(t *testing.T) {
 	h := New(first, environ("SECOND_PAT=made-up-second", "LATER_PAT=made-up-later"), nil, true)
 	defer h.Close()
 	ctx := context.Background()
-	if _, err := h.Get(ctx, schema.CredentialClaude); err != nil {
-		t.Fatal(err)
-	}
 	var wg sync.WaitGroup
 	for _, f := range []*schema.Factory{second, third} {
-		wg.Add(2)
-		go func() { defer wg.Done(); h.Add(f) }()
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
+			if err := h.Add(f); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	for range 3 {
+		wg.Go(func() {
 			if _, err := h.Get(ctx, schema.CredentialClaude); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	got, err := h.Values(ctx)
@@ -625,5 +627,32 @@ func TestAddOfNoConfigDoesNothing(t *testing.T) {
 	h.Add(nil)
 	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
 		t.Errorf("Get() = %q, %v", got, err)
+	}
+}
+
+// Once a command has started, it has the environment of then: a config that names a further variable for a token,
+// one that is set, is refused. A config whose names the holder has, or whose variable is not set, is taken.
+func TestAddAfterACommandStartedRefusesANewTokenVariable(t *testing.T) {
+	t.Parallel()
+	first := claudeBy(script(t, `echo made-up-claude`))
+	first.Trackers = []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "FIRST_PAT"}}
+	late := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "LATE_PAT"}}}
+	h := New(first, environ("FIRST_PAT=made-up-first", "LATE_PAT=made-up-late"), nil, true)
+	defer h.Close()
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		err := h.Add(late)
+		if !errors.Is(err, ErrAddedLate) || !strings.Contains(err.Error(), "LATE_PAT") || strings.Contains(err.Error(), "made-up") {
+			t.Errorf("Add() = %v, want ErrAddedLate naming LATE_PAT and no value", err)
+		}
+	}
+	if err := h.Add(first); err != nil {
+		t.Errorf("the same config again: %v", err)
+	}
+	unset := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/blog", TokenEnv: "UNSET_PAT"}}}
+	if err := h.Add(unset); err != nil {
+		t.Errorf("a variable that is not set: %v", err)
 	}
 }

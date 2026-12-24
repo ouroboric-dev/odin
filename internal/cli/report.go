@@ -39,7 +39,10 @@ func (c *command) report(args []string) int {
 	}
 	if len(pos) == 1 {
 		if f.config != "" {
-			c.holderFor(f.config) // before a pending update asks for the token of the run's own config
+			// Before a pending update asks for the token of the run's own config.
+			if _, err := c.holderFor(f.config); err != nil {
+				return c.refuse(err)
+			}
 		}
 		c.sendPending(f.project, pos[0])
 	}

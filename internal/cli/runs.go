@@ -454,7 +454,10 @@ func (c *command) unfinishedItems(plan *runclean.Plan) []unfinishedRun {
 			continue
 		}
 		if s, err := run.LoadState(d.Dir); err == nil && s.Item != "" && s.Status != run.StatusDone {
-			c.holderFor(s.ConfigPath)
+			// Every config is taken before any command starts, so none comes too late.
+			if _, err := c.holderFor(s.ConfigPath); err != nil {
+				fmt.Fprintf(c.err, "ygg: %v\n", err)
+			}
 		}
 	}
 	for _, d := range plan.Decisions {

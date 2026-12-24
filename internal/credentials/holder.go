@@ -26,6 +26,10 @@ var ErrNotSet = errors.New("is not set")
 // ErrClosed is wrapped by the error of a holder that was closed.
 var ErrClosed = errors.New("the credentials are closed: ygg is ending")
 
+// ErrAddedLate is wrapped by the refusal of a config that names a further variable for a token once a command has
+// started: that command was given the variable.
+var ErrAddedLate = errors.New("a credential's command has already been given that variable")
+
 // Timeout is how long a credential's command may take: a person may have to unlock the tool. Tests shorten it.
 var Timeout = 5 * time.Minute
 
@@ -57,6 +61,7 @@ type Holder struct {
 	secret  map[string]bool   // the names of the credential variables
 	child   []string          // environ less those: the environment of a command; replaced, never written to
 	answers map[string]*answer
+	started bool // a command has started
 	closed  bool
 }
 
@@ -89,20 +94,28 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 	for _, v := range envVars {
 		h.secret[v] = true
 	}
-	h.Add(f)
+	_ = h.Add(f) // no command has started, so none is refused
 	return h
 }
 
 // Add has the holder take a further config, for a process that deals with more than one. Values covers what f names,
 // and no command that starts from now on is given a variable f names for a token. So a caller adds every config before
 // it asks for a credential of any. Get still answers from the config the holder was made from. A command that has
-// been asked is not asked again.
-func (h *Holder) Add(f *schema.Factory) {
+// been asked is not asked again. A nil f is no config.
+//
+// A config that names, for a token, a variable that is set and that a command which has started was given is refused
+// with ErrAddedLate, and nothing of it is taken.
+func (h *Holder) Add(f *schema.Factory) error {
 	if f == nil {
-		return
+		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for _, t := range f.Trackers {
+		if h.started && t.TokenEnv != "" && !h.secret[t.TokenEnv] && h.set(t.TokenEnv) {
+			return fmt.Errorf("trackers.%s.token_env names %s: %w", t.Project, t.TokenEnv, ErrAddedLate)
+		}
+	}
 	h.configs = append(h.configs, f)
 	for _, t := range f.Trackers {
 		if t.TokenEnv != "" {
@@ -117,6 +130,15 @@ func (h *Holder) Add(f *schema.Factory) {
 		}
 	}
 	h.child = child
+	return nil
+}
+
+// set says whether the environment the holder was given has the variable name.
+func (h *Holder) set(name string) bool {
+	return slices.ContainsFunc(h.environ, func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return k == name
+	})
 }
 
 // Close stops every command that still runs, and returns when they have ended: no command outlives the holder. A
@@ -243,6 +265,7 @@ func (h *Holder) once(ctx context.Context, key string, command []string) (string
 	if a == nil && ctx.Err() == nil {
 		a = &answer{done: make(chan struct{})}
 		h.answers[id] = a
+		h.started = true
 		h.running.Add(1) // under the lock that Close takes first, so that its Wait counts this command
 		go h.answer(a, Timeout, key, command, h.child)
 	}

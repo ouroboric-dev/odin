@@ -254,8 +254,12 @@ func (c *command) runStart(args []string) int {
 			return code
 		}
 	}
+	holder, err := c.holderFor(f.config)
+	if err != nil {
+		return c.refuse(err)
+	}
 	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
-		Set: f.sets, Libraries: f.libraries, Item: it, Credentials: c.holderFor(f.config)})
+		Set: f.sets, Libraries: f.libraries, Item: it, Credentials: holder})
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		c.indexFailedStart(ws, f, failed.ID)
@@ -297,7 +301,11 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if !ok {
 		return nil, ExitRefused
 	}
-	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(c.holderOfRun(f.project, id)))
+	holder, err := c.holderOfRun(f.project, id)
+	if err != nil {
+		return nil, c.refuse(err)
+	}
+	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(holder))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -461,7 +469,11 @@ func (c *command) retry(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(c.holderFor(s.ConfigPath)))
+	holder, err := c.holderFor(s.ConfigPath)
+	if err != nil {
+		return c.refuse(err)
+	}
+	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(holder))
 	if err != nil {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -316,5 +319,35 @@ func TestNoCredentialCommandOutlivesYgg(t *testing.T) {
 	if err := syscall.Kill(pid, 0); err == nil {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 		t.Errorf("the credential's command (%d) outlives ygg", pid)
+	}
+}
+
+// The holder's refusal of a config that comes too late is not dropped on the way to the command.
+func TestHolderForReturnsTheRefusalOfALateConfig(t *testing.T) {
+	t.Parallel()
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "factory.yaml")
+		if err := os.WriteFile(path, []byte(body+backlogRoles), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first := write("credentials:\n  claude:\n    command: [echo, made-up-claude]\n")
+	late := write("trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: LATE_PAT\n")
+	c := &command{ctx: context.Background(), err: &bytes.Buffer{},
+		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "LATE_PAT=made-up-late"} }}
+	defer c.closeCredentials()
+	h, err := c.holderFor(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Get(c.ctx, schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.holderFor(late); !errors.Is(err, credentials.ErrAddedLate) {
+		t.Errorf("holderFor() = %v, want ErrAddedLate", err)
+	}
+	if _, _, err := c.trackerToken(late)(c.ctx, schema.FactoryTracker{Project: "acme/shop", TokenEnv: "LATE_PAT"}); !errors.Is(err, credentials.ErrAddedLate) {
+		t.Errorf("trackerToken() = %v, want ErrAddedLate", err)
 	}
 }
