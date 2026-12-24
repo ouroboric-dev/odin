@@ -40,7 +40,7 @@ func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
 	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := sandboxConfig(t, "{ agent: claude-code, model: sonnet }", "")
-	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t)})
+	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t), Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 	if err := os.WriteFile(cfg, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke})
+	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestALeafWhoseRealmHasASandboxBlockButNoStackIsRefused(t *testing.T) {
 	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := sandboxConfig(t, "{ agent: claude-code, model: sonnet }", "")
-	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t)})
+	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t), Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

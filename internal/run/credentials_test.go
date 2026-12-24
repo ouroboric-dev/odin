@@ -45,6 +45,15 @@ func paid(t *testing.T, path string) {
 	}
 }
 
+// madeUpCredentials is a holder that was given a made-up variable for each credential, for a test that prepares a
+// real adapter and is about something else.
+func madeUpCredentials(t *testing.T) *credentials.Holder {
+	t.Helper()
+	h := credentials.New(nil, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up", "OPENROUTER_API_KEY=made-up"}, io.Discard, false)
+	t.Cleanup(h.Close)
+	return h
+}
+
 // sessionToken runs one session of the role's adapter with a runner that runs nothing, and returns what the session
 // command's environment holds under variable.
 func sessionToken(t *testing.T, s *Setup, role, variable string) string {

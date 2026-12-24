@@ -23,6 +23,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/agents"
+	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/budget"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/design"
@@ -288,13 +289,31 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		}
 		s.BriefText, s.BriefSHA256 = string(b), sum(b)
 	}
-	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session.
+	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session and
+	// anything a command records: Start writes the run, and Open its changes, only after this.
 	if !o.noSessions {
-		if err := s.credentials.Need(ctx, s.Config, slices.Sorted(maps.Keys(s.Agents))); err != nil {
+		if err := s.needCredentials(ctx); err != nil {
 			return nil, err
 		}
 	}
 	return s, nil
+}
+
+// needCredentials asks for the credentials of the roles the graph uses, and for the token of the project's tracker
+// entry when that names a token_env: the first entry that matches the project, as backlog.Resolve takes it.
+func (s *Setup) needCredentials(ctx context.Context) error {
+	if err := s.credentials.Need(ctx, s.Config, slices.Sorted(maps.Keys(s.Agents))); err != nil {
+		return err
+	}
+	if len(s.Config.Trackers) == 0 {
+		return nil
+	}
+	key := backlog.MatchKey(ctx, s.Project.Dir)
+	i := slices.IndexFunc(s.Config.Trackers, func(t schema.FactoryTracker) bool { return t.Project == key })
+	if i < 0 {
+		return nil
+	}
+	return s.credentials.NeedTracker(ctx, s.Config.Trackers[i])
 }
 
 // prepareBudget says where the spend journal is, and the retry policy. The journal's folder is made

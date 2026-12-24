@@ -55,7 +55,7 @@ func TestTheGraderSmokeRealmPreparesWithRealAgentsAndRealCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	config, tasks, suites := realExample(t, nil)
-	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: config, Graph: smoke})
+	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: config, Graph: smoke, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

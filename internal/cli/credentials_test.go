@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -401,4 +404,165 @@ func TestTheEnvironmentOfTheStartServesEveryReaderOfACredential(t *testing.T) {
 	if got := options.Credentials.Environ(); !slices.Equal(got, environ) {
 		t.Errorf("the graph editor's starter gets %q, want %q", got, environ)
 	}
+}
+
+// commandStartedWith runs one ygg run command of a process started with the made-up environment environ.
+func commandStartedWith(t *testing.T, environ []string, args ...string) (int, string) {
+	t.Helper()
+	var out bytes.Buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &out,
+		environ: func() []string { return append([]string{"PATH=/usr/bin:/bin"}, environ...) }}
+	defer c.closeCredentials()
+	code := c.runGroup(args)
+	return code, out.String()
+}
+
+const (
+	madeUpClaude = "CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"
+	noClaude     = "credentials.claude: CLAUDE_CODE_OAUTH_TOKEN is not set: name a command under credentials.claude, or set the variable"
+)
+
+// claudeRole writes the config at path again with role on claude-code, which runs only in a sandbox: its engine is one
+// that is not there, so no session of any role can start.
+func claudeRole(t *testing.T, path, role string) {
+	t.Helper()
+	line := regexp.MustCompile(`(?m)^  ` + role + `:.*$`)
+	body := read(t, path)
+	if !line.MatchString(body) {
+		t.Fatalf("the config holds no %s line:\n%s", role, body)
+	}
+	body = line.ReplaceAllString(body, "  "+role+": { agent: claude-code, model: sonnet }") + "sandbox:\n  engine: unix:///nonexistent/podman.sock\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runFolder is every file of a run's folder with its bytes: a refused command leaves each as it was.
+func runFolder(t *testing.T, runDir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(runDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		files[path] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestRunRefusesAtTheStartWithNoSource(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a role's credential", func(t *testing.T) {
+		t.Parallel()
+		dir, config := project(t, "script.yaml", "")
+		claudeRole(t, config, "implementer") // the planner's sessions come first, and none of them starts
+		code, out := commandStartedWith(t, nil, "start", "--project", dir, "--config", config, "--graph", sandboxToy(t))
+		if code != ExitRefused || !strings.Contains(out, noClaude) || strings.Contains(out, "started in") {
+			t.Errorf("run: exit %d, %q; want %d and %q", code, out, ExitRefused, noClaude)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(dir, ".factory", "runs")); len(entries) != 0 {
+			t.Errorf("a refused run made a run folder: %v", entries)
+		}
+	})
+
+	t.Run("the token of the project's tracker", func(t *testing.T) {
+		t.Parallel()
+		dir, config := project(t, "script.yaml", "")
+		key := backlog.MatchKey(context.Background(), dir)
+		entry := "trackers:\n  - project: " + key + "\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: SHOP_TOKEN\n"
+		if err := os.WriteFile(config, []byte(entry+read(t, config)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"start", "--project", dir, "--config", config, "--graph", sandboxToy(t)}
+		code, out := commandStartedWith(t, nil, args...)
+		want := "trackers." + key + ".token: SHOP_TOKEN is not set: name a command under trackers." + key + ".token, or set the variable"
+		if code != ExitRefused || !strings.Contains(out, want) {
+			t.Errorf("run: exit %d, %q; want %d and %q", code, out, ExitRefused, want)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(dir, ".factory", "runs")); len(entries) != 0 {
+			t.Errorf("a refused run made a run folder: %v", entries)
+		}
+		if code, out := commandStartedWith(t, []string{"SHOP_TOKEN=made-up"}, args...); code != ExitStopped {
+			t.Errorf("run with the token: exit %d, %q; want %d", code, out, ExitStopped)
+		}
+	})
+}
+
+// Each command that takes a run up again refuses with no source and records nothing. With one, the same command is
+// taken: it records what it was given, and only then does the run fail, at the engine that is not there.
+func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
+	t.Parallel()
+	stopped := func(t *testing.T) (dir, config, id string) {
+		t.Helper()
+		dir, config = project(t, "script.yaml", "")
+		if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", sandboxToy(t)); code != ExitStopped {
+			t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
+		}
+		claudeRole(t, config, "planner")
+		return dir, config, runID(t, dir)
+	}
+	refusedThenTaken := func(t *testing.T, dir, id, event string, args ...string) {
+		t.Helper()
+		args = append(args, "--project", dir)
+		before := runFolder(t, run.Dir(dir, id))
+		code, out := commandStartedWith(t, nil, args...)
+		if code != ExitRefused || !strings.Contains(out, noClaude) {
+			t.Fatalf("%s with no source: exit %d, %q; want %d and %q", args[0], code, out, ExitRefused, noClaude)
+		}
+		if after := runFolder(t, run.Dir(dir, id)); !maps.Equal(before, after) {
+			t.Errorf("the refused %s changed the run's folder", args[0])
+		}
+		code, out = commandStartedWith(t, []string{madeUpClaude}, args...)
+		if code == ExitRefused || strings.Contains(out, noClaude) {
+			t.Fatalf("%s with a source: exit %d, %q; want it taken", args[0], code, out)
+		}
+		ledger := read(t, filepath.Join(run.Dir(dir, id), "ledger.jsonl"))
+		if event != "" && !strings.Contains(ledger, `"event":"`+event+`"`) {
+			t.Errorf("%s with a source: the ledger lacks %s:\n%s", args[0], event, ledger)
+		}
+	}
+
+	t.Run("approve", func(t *testing.T) {
+		t.Parallel()
+		dir, _, id := stopped(t)
+		refusedThenTaken(t, dir, id, "gate_approved", "approve", id, "design-gate")
+	})
+	t.Run("reject", func(t *testing.T) {
+		t.Parallel()
+		dir, _, id := stopped(t)
+		refusedThenTaken(t, dir, id, "gate_rejected", "reject", id, "design-gate", "--reason", "made-up")
+	})
+	t.Run("resume", func(t *testing.T) {
+		t.Parallel()
+		dir, _, id := stopped(t)
+		refusedThenTaken(t, dir, id, "", "resume", id)
+	})
+	t.Run("retry", func(t *testing.T) {
+		t.Parallel()
+		dir, cfg, store, brief := givenUpProject(t)
+		// The realms as a config with a sandbox takes them: each names a stack, and no node runs an acceptance check.
+		for _, realm := range []string{"midgard-toy", "helheim-toy"} {
+			pack := filepath.Join(store, realm, "pack.yaml")
+			stack := "sandbox:\n  stack: docker.io/library/golang:1.26@sha256:" + strings.Repeat("0", 64) + "\n  egress: []\n"
+			if err := os.WriteFile(pack, []byte(read(t, pack)+stack), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		graph := filepath.Join(store, "midgard-toy", "graph.yaml")
+		if err := os.WriteFile(graph, []byte(strings.Replace(read(t, graph), "acceptance: [accept], ", "", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", brief); code != ExitBlocked {
+			t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
+		}
+		id := runID(t, dir)
+		claudeRole(t, cfg, "planner")
+		refusedThenTaken(t, dir, id, "task_retried", "retry", id, "gallery-T002")
+	})
 }
