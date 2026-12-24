@@ -987,6 +987,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   read, such as a pipe, is taken only when it names no command. The message:
   `<file>: a credential's command may only be named in a config file whose place can be checked`.
 - Both refusals come when the config is loaded, before any command or session runs.
+- `ygg doctor` names the source of each credential that a role's agent or a tracker entry of the project's config needs,
+  and runs no credential's command: `credentials.claude: from the command op` or `credentials.claude: from the
+  environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's
+  line is `credentials.trackers.<project>`. It prints the program alone, never an argument or a value.
 
 ## Metrics
 

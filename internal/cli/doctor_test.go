@@ -164,12 +164,12 @@ func TestDoctorGivesAdaptersTheModelList(t *testing.T) {
 	roles := map[string]schema.Role{"implementer": {Agent: "fake", Model: "local/qwen"}}
 	config := filepath.Join(dir, "factory.yaml")
 
-	adapterWarnings(reg, &schema.Factory{Roles: roles, Models: &schema.Models{File: list}}, config)
+	adapterWarnings(reg, &schema.Factory{Roles: roles, Models: &schema.Models{File: list}}, config, nil)
 	if len(got) != 1 || got[0].Models == nil || got[0].ConfigDir != dir {
 		t.Fatalf("with models: file: the Doctor got %+v; want a non-nil Models and ConfigDir %s", got, dir)
 	}
 	got = nil
-	adapterWarnings(reg, &schema.Factory{Roles: roles}, config)
+	adapterWarnings(reg, &schema.Factory{Roles: roles}, config, nil)
 	if len(got) != 1 || got[0].Models != nil || got[0].ConfigDir != dir {
 		t.Fatalf("with no list: the Doctor got %+v; want a nil Models and ConfigDir %s", got, dir)
 	}
