@@ -31,8 +31,8 @@ func configOf(t *testing.T, body string) string {
 	return path
 }
 
-// A token_env names the variable of a secret: ygg takes it out of its own environment, so it is never one that ygg or
-// its tools read.
+// A token_env names the variable of a secret: ygg takes it out of its own environment, so it is never one of the names
+// ygg relies on.
 func TestLoadRefusesATokenEnvThatDoesNotLookLikeASecret(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"PATH", "HOME", "XDG_STATE_HOME", "HTTPS_PROXY"} {

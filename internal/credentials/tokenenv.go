@@ -23,8 +23,9 @@ var secretWords = []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"}
 const secretSuffix = "_PAT"
 
 // SecretName says whether the environment variable name looks like the name of a secret. A report hides the value of
-// such a variable, and a tracker's token_env must be one: ygg takes it out of its environment, so it is never a
-// variable that ygg or its tools read, such as PATH.
+// such a variable, and a tracker's token_env must be one, since ygg takes it out of its environment: the rule keeps out
+// the names ygg relies on, such as PATH, HOME and the XDG folders. An operator can still name a variable that a tool
+// reads, such as a registry token.
 func SecretName(name string) bool {
 	up := strings.ToUpper(name)
 	return strings.HasSuffix(up, secretSuffix) ||
@@ -47,12 +48,21 @@ func UnsetTokenEnvs(data []byte) error {
 		return nil
 	}
 	for _, name := range tokenEnvs(&doc) {
-		if !SecretName(name) {
-			continue
+		if err := unsetOnLoad(name); err != nil {
+			return err
 		}
-		if err := UnsetOnLoad(name); err != nil {
-			return fmt.Errorf("taking %s out of the environment: %w", name, err)
-		}
+	}
+	return nil
+}
+
+// unsetOnLoad takes name out of the program's environment through UnsetOnLoad, when that is set and name looks like
+// the name of a secret.
+func unsetOnLoad(name string) error {
+	if UnsetOnLoad == nil || !SecretName(name) {
+		return nil
+	}
+	if err := UnsetOnLoad(name); err != nil {
+		return fmt.Errorf("taking %s out of the environment: %w", name, err)
 	}
 	return nil
 }

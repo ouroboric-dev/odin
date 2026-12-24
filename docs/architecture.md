@@ -939,8 +939,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   environment it was started with for the holder and for `report --redact`, and takes those variables out of its own:
   the three fixed names before it starts anything, a `token_env` name as soon as `ygg` reads a config that names it.
   The names come from the file's bytes, so a config that does not load gives them too (`ygg doctor` still starts an
-  engine from one), and so does the work folder's config that `ygg models` reads for itself. The host's checks,
-  `oasdiff`, the tracker's adapter and the sandbox's engine calls get only the variables each names for itself.
+  engine from one), and so does the work folder's config that `ygg models` reads for itself. A config that loads gives
+  them from its parsed form as well, so that no spelling the loader takes is missed. The host's checks, `oasdiff`, the
+  tracker's adapter and the sandbox's engine calls get only the variables each names for itself.
 - The accepted limit: a command that reads no config cannot know a tracker's `token_env` name, so its children keep
   that variable; the three fixed names are always removed. Such are `ygg init`, `ygg project sync`,
   `ygg library pin`, `ygg run rm --no-containers`, and `ygg dashboard serve` until it has loaded a run's config.

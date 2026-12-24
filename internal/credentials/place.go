@@ -52,6 +52,12 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 				configPath, t.Project, t.TokenEnv, secretForm())
 		}
 	}
+	// The names as parsed: the bytes' reading above misses some spellings the loader takes, such as an alias as the key.
+	for _, t := range f.Trackers {
+		if err := unsetOnLoad(t.TokenEnv); err != nil {
+			return nil, data, fmt.Errorf("%s: %w", configPath, err)
+		}
+	}
 	if f.NamesCredentialCommand() && place != nil {
 		return nil, data, place
 	}
