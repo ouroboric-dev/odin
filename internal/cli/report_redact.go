@@ -42,7 +42,7 @@ func redact(text string, environ, hidden []string) string {
 	var values []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
-		if !ok || len(value) < 8 {
+		if !ok || len(strings.TrimSpace(value)) < 8 {
 			continue
 		}
 		up := strings.ToUpper(name)

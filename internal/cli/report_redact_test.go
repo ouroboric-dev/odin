@@ -394,3 +394,15 @@ func TestRunRmGivesNoConfigsCommandATokenVariable(t *testing.T) {
 		}
 	}
 }
+
+// The floor for a secret-looking variable is on the value without its white space: a padded word hides no word.
+func TestRedactFloorIsOnTheTrimmedValue(t *testing.T) {
+	t.Parallel()
+	text := "the switch is on, and stays on"
+	if got := redact(text, []string{"FEATURE_KEY=on      "}, nil); got != text {
+		t.Errorf("redact() = %q, want the text as it is", got)
+	}
+	if got, want := redact("the value is made-up-value here", []string{"SOME_KEY=  made-up-value  "}, nil), "the value is "+redacted+" here"; got != want {
+		t.Errorf("redact() = %q, want %q", got, want)
+	}
+}
