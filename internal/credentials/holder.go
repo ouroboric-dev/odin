@@ -42,9 +42,8 @@ func EnvVar(name string) string { return envVars[name] }
 
 // Holder serves the credentials of one ygg process. It is safe for use by several goroutines.
 type Holder struct {
-	sources  map[string]schema.CredentialSource
+	sources  map[string]schema.CredentialSource // of the config the holder was made from
 	environ  []string
-	child    []string // environ less every credential variable: the environment of a command
 	stderr   io.Writer
 	terminal bool
 
@@ -54,6 +53,9 @@ type Holder struct {
 	running sync.WaitGroup // the commands that have not ended
 
 	mu      sync.Mutex
+	configs []*schema.Factory // the one the holder was made from, and those it took since
+	secret  map[string]bool   // the names of the credential variables
+	child   []string          // environ less those: the environment of a command; replaced, never written to
 	answers map[string]*answer
 	closed  bool
 }
@@ -77,29 +79,41 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 	if f == nil {
 		f = &schema.Factory{}
 	}
-	secret := map[string]bool{gungnir.TrackerTokenEnv: true}
-	for _, v := range envVars {
-		secret[v] = true
-	}
-	for _, t := range f.Trackers {
-		if t.TokenEnv != "" {
-			secret[t.TokenEnv] = true
-		}
-	}
-	// Never nil: exec hands a command with a nil environment the whole environment of this process.
-	child := []string{}
-	for _, kv := range environ {
-		if name, _, _ := strings.Cut(kv, "="); !secret[name] {
-			child = append(child, kv)
-		}
-	}
 	// A file goes to a command as it is. Any other writer is shared by commands that may run at the same time.
 	if _, file := stderr.(*os.File); stderr != nil && !file {
 		stderr = &lockedWriter{w: stderr}
 	}
 	life, end := context.WithCancel(context.Background())
-	return &Holder{sources: f.Credentials, environ: slices.Clone(environ), child: child, stderr: stderr,
-		terminal: terminal, life: life, end: end, answers: map[string]*answer{}}
+	h := &Holder{sources: f.Credentials, environ: slices.Clone(environ), stderr: stderr, terminal: terminal,
+		life: life, end: end, answers: map[string]*answer{}, secret: map[string]bool{gungnir.TrackerTokenEnv: true}}
+	for _, v := range envVars {
+		h.secret[v] = true
+	}
+	h.Add(f)
+	return h
+}
+
+// Add has the holder take a further config, for a process that deals with more than one. Values covers what f names,
+// and no command that starts from now on is given a variable f names for a token. So a caller adds every config before
+// it asks for a credential of any. Get still answers from the config the holder was made from. A command that has
+// been asked is not asked again.
+func (h *Holder) Add(f *schema.Factory) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.configs = append(h.configs, f)
+	for _, t := range f.Trackers {
+		if t.TokenEnv != "" {
+			h.secret[t.TokenEnv] = true
+		}
+	}
+	// Never nil: exec hands a command with a nil environment the whole environment of this process.
+	child := []string{}
+	for _, kv := range h.environ {
+		if name, _, _ := strings.Cut(kv, "="); !h.secret[name] {
+			child = append(child, kv)
+		}
+	}
+	h.child = child
 }
 
 // Close stops every command that still runs, and returns when they have ended: no command outlives the holder. A
@@ -154,6 +168,48 @@ func (h *Holder) Tracker(ctx context.Context, t schema.FactoryTracker) (token st
 	return token, true, err
 }
 
+// Values returns every credential that the holder's configs can name, for what must hide them: the value of each
+// credential variable that is set, and the answer of every command, asked for as Get asks. An error is the first
+// failure, and then there are no values: the caller has not learned what to hide.
+func (h *Holder) Values(ctx context.Context) ([]string, error) {
+	if h.isClosed() {
+		return nil, fmt.Errorf("credentials: %w", ErrClosed)
+	}
+	var values []string
+	h.mu.Lock()
+	configs := slices.Clone(h.configs)
+	for _, kv := range h.environ {
+		if name, value, ok := strings.Cut(kv, "="); ok && h.secret[name] && value != "" {
+			values = append(values, value)
+		}
+	}
+	h.mu.Unlock()
+	ask := func(key string, command []string) error {
+		if len(command) == 0 {
+			return nil
+		}
+		value, err := h.once(ctx, key, command)
+		values = append(values, value)
+		return err
+	}
+	for _, f := range configs {
+		for _, name := range []string{schema.CredentialClaude, schema.CredentialOpenRouter} {
+			if err := ask("credentials."+name, f.Credentials[name].Command); err != nil {
+				return nil, err
+			}
+		}
+		for _, t := range f.Trackers {
+			if t.Token == nil {
+				continue
+			}
+			if err := ask("trackers."+t.Project+".token", t.Token.Command); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return values, nil
+}
+
 // variable reads name from the holder's environment; the last one wins, as in a process environment.
 func (h *Holder) variable(name string) (string, error) {
 	var value string
@@ -185,7 +241,7 @@ func (h *Holder) once(ctx context.Context, key string, command []string) (string
 		a = &answer{done: make(chan struct{})}
 		h.answers[id] = a
 		h.running.Add(1) // under the lock that Close takes first, so that its Wait counts this command
-		go h.answer(a, Timeout, key, command)
+		go h.answer(a, Timeout, key, command, h.child)
 	}
 	h.mu.Unlock()
 	if a != nil {
@@ -223,10 +279,10 @@ func (h *Holder) hint() string {
 }
 
 // answer runs command and sets a.
-func (h *Holder) answer(a *answer, limit time.Duration, key string, command []string) {
+func (h *Holder) answer(a *answer, limit time.Duration, key string, command, env []string) {
 	defer h.running.Done()
 	defer close(a.done)
-	value, err := h.run(h.life, limit, command)
+	value, err := h.run(h.life, limit, command, env)
 	if err != nil {
 		a.err = fmt.Errorf("%s: the command %s %w%s", key, command[0], err, h.hint())
 		return
@@ -236,12 +292,12 @@ func (h *Holder) answer(a *answer, limit time.Duration, key string, command []st
 
 // run runs command and returns its standard output less one line end. Its errors complete the words
 // "the command <program>".
-func (h *Holder) run(ctx context.Context, limit time.Duration, command []string) (string, error) {
+func (h *Holder) run(ctx context.Context, limit time.Duration, command, env []string) (string, error) {
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var out limitedBuffer
 	cmd := exec.CommandContext(limited, command[0], command[1:]...)
-	cmd.Env = h.child
+	cmd.Env = env
 	cmd.Stdout = &out
 	cmd.Stderr = h.stderr
 	cmd.WaitDelay = 2 * time.Second

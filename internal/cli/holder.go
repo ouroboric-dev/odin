@@ -1,27 +1,90 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-// holderFor is the holder of this process's credentials, made at its first use from the config at path. It is nil
-// for a config that does not load: the run that is given none refuses that config in its own words.
+// holderFor is the one holder of this process's credentials, which has taken the config at path too. It is made at
+// the first config that loads, and is nil while none has: the run that is given none refuses that config in its own
+// words.
 func (c *command) holderFor(path string) *credentials.Holder {
-	if c.holder == nil {
-		f, err := loadFactory(path)
-		if err != nil {
-			return nil
-		}
-		environ := os.Environ
-		if c.environ != nil {
-			environ = c.environ
-		}
-		c.holder = credentials.New(f, environ(), c.err, isTerminal(c.in))
-	}
+	_ = c.learn(path)
 	return c.holder
+}
+
+// learn loads the config at path, once for each process, and has the holder take it. A command of several configs
+// learns them all before it asks for a credential of any, so that no credential's command is handed a variable that
+// another of them names for a token.
+func (c *command) learn(path string) error {
+	if c.learnt[path] {
+		return nil
+	}
+	f, err := loadFactory(path)
+	if err != nil {
+		return err
+	}
+	if c.holder == nil {
+		c.holder = credentials.New(f, c.env(), c.err, isTerminal(c.in))
+	} else {
+		c.holder.Add(f)
+	}
+	if c.learnt == nil {
+		c.learnt = map[string]bool{}
+	}
+	c.learnt[path] = true
+	return nil
+}
+
+// trackerToken is the token of a tracker entry from the holder of the config at path. The holder is made when the
+// token is asked for, so that a refusal of backlog.Resolve comes first.
+func (c *command) trackerToken(path string) func(context.Context, schema.FactoryTracker) (string, bool, error) {
+	return func(ctx context.Context, t schema.FactoryTracker) (string, bool, error) {
+		h := c.holderFor(path)
+		if h == nil {
+			return "", true, fmt.Errorf("%s no longer loads", path)
+		}
+		return h.Tracker(ctx, t)
+	}
+}
+
+// hiddenValues is every credential that a report of run id must hide: those of the config the run recorded, and of
+// config when it names another. A config that cannot be read is an error, since what it names is then unknown; only a
+// recorded config that is gone is passed over, for the one the operator gives in its place.
+func (c *command) hiddenValues(project, id, config string) ([]string, error) {
+	var paths []string
+	if config != "" {
+		paths = append(paths, config)
+	}
+	s, err := run.LoadState(run.Dir(project, id))
+	switch {
+	case err != nil && config == "":
+		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
+	case err == nil && s.ConfigPath != "" && s.ConfigPath != config:
+		switch _, serr := os.Stat(s.ConfigPath); {
+		case !errors.Is(serr, fs.ErrNotExist):
+			paths = append(paths, s.ConfigPath)
+		case config == "":
+			return nil, fmt.Errorf("the report is not written: what to hide is unknown: the config run %s recorded is gone; "+
+				"name one with --config: %w", id, serr)
+		}
+	}
+	for _, path := range paths {
+		if err := c.learn(path); err != nil {
+			return nil, fmt.Errorf("the report is not written: what to hide is unknown: %w", err)
+		}
+	}
+	if c.holder == nil {
+		return nil, nil
+	}
+	return c.holder.Values(c.ctx)
 }
 
 // holderOfRun is holderFor the config that run id of project records; nil when there is no such run to read.

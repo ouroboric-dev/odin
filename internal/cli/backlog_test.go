@@ -833,3 +833,29 @@ func TestBacklogMappedStates(t *testing.T) {
 		}
 	}
 }
+
+func TestBacklogListTakesTheTokenFromACommand(t *testing.T) {
+	t.Parallel()
+	project, config, adir := backlogSetup(t, map[string]string{"describe": describeGithub, "list": listing()})
+	command, runs := printer(t, "made-up-token-from-command", "")
+	body := strings.Replace(read(t, config), "token_env: MY_TOKEN", "token: { command: "+command+" }", 1)
+	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runBacklog(t, "list", "--project", project, "--config", config)
+	if code != ExitDone {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	for _, env := range []string{"env-1", "env-2"} {
+		if got := read(t, filepath.Join(adir, env)); !strings.Contains(got, "YGG_TRACKER_TOKEN=made-up-token-from-command\n") {
+			t.Errorf("%s: the adapter's environment has no token from the command", env)
+		}
+	}
+	// Two requests to the adapter, one run of the command.
+	if got := read(t, runs); got != "run\n" {
+		t.Errorf("the command's runs: %q", got)
+	}
+	if strings.Contains(out+errOut, "made-up-token-from-command") {
+		t.Error("the token is in an output stream")
+	}
+}

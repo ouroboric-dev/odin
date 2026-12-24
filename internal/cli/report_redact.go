@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -35,8 +36,9 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]{16,}`),
 }
 
-// redact replaces the values of secret-looking environment variables, then the shapes of known tokens, with [REDACTED].
-func redact(text string, environ []string) string {
+// redact replaces the values of secret-looking environment variables and the values in hidden, then the shapes of
+// known tokens, with [REDACTED].
+func redact(text string, environ, hidden []string) string {
 	var values []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
@@ -51,6 +53,7 @@ func redact(text string, environ []string) string {
 			}
 		}
 	}
+	values = forms(append(values, hidden...))
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	for _, v := range values {
 		text = strings.ReplaceAll(text, v, redacted)
@@ -59,6 +62,45 @@ func redact(text string, environ []string) string {
 		text = re.ReplaceAllString(text, redacted)
 	}
 	return text
+}
+
+// forms is every way a value may stand in a text: as it is, without the white space around it, each line of it of
+// eight characters or more when it has several, and each of those as a JSON string writes it, the ledger's form. A
+// value of less than two characters that are not white space is left out: hiding it would spoil the report.
+func forms(values []string) []string {
+	var out []string
+	for _, v := range values {
+		trimmed := strings.TrimSpace(v)
+		if utf8.RuneCountInString(trimmed) < 2 {
+			continue
+		}
+		found := []string{v, trimmed}
+		if strings.Contains(trimmed, "\n") {
+			for _, line := range strings.Split(trimmed, "\n") {
+				if line = strings.TrimSpace(line); utf8.RuneCountInString(line) >= 8 {
+					found = append(found, line)
+				}
+			}
+		}
+		for _, f := range found {
+			out = append(append(out, f), inJSONString(f)...)
+		}
+	}
+	return out
+}
+
+// inJSONString is v as it stands inside a JSON string, with <, > and & escaped and as they are.
+func inJSONString(v string) []string {
+	var forms []string
+	for _, escapeHTML := range []bool{true, false} {
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(escapeHTML)
+		if e.Encode(v) == nil {
+			forms = append(forms, strings.TrimSuffix(strings.TrimPrefix(b.String(), `"`), "\"\n"))
+		}
+	}
+	return forms
 }
 
 // newestRun returns the id of the valid run folder whose run.json was modified last.
@@ -115,6 +157,11 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		return c.refuse(fmt.Errorf("run %s has no ledger: %w", id, err))
 	}
 	defer ledger.Close()
+	// Learnt before anything is read for the report: one that could not learn what to hide is not written.
+	hidden, err := c.hiddenValues(project, id, config)
+	if err != nil {
+		return c.refuse(err)
+	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ygg evidence: run %s\n\n## status\n\n", id)
@@ -156,6 +203,6 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		b.WriteString(strings.Join(lines, "\n"))
 		b.WriteByte('\n')
 	}
-	fmt.Fprint(c.out, redact(b.String(), os.Environ()))
+	fmt.Fprint(c.out, redact(b.String(), c.env(), hidden))
 	return ExitDone
 }

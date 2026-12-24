@@ -934,6 +934,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   most once in the life of the process. The command runs under no caller's context: a caller that is cancelled stops
   waiting, and the command goes on and answers the others. For a credential with no command it reads the environment variable
   (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`, the tracker's `token_env`).
+- The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
+- `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
+  each credential variable that is set. It hides each as written, without the white space around it, line by line
+  (lines of eight characters or more) and as a JSON string writes it. It reads the config the run
+  recorded, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
+  written: a command that fails, or a config that does not load, refuses it. Only a recorded config that is gone is
+  passed over, when `--config` gives one.
+- A command that deals with several configs (`report --redact --config`, `ygg run rm` over runs) has one holder take
+  them all before it asks for a credential of any, so no credential's command is given a variable that another of
+  them names for a token.
 - An answer the command has given is returned to every later caller, one whose own context has ended too. When `ygg`
   ends, a command that still runs is killed, with the processes below it, and waited for: no command outlives `ygg`.
 - The agent adapters take each credential from the holder, never from the environment of `ygg`: `claude-code` takes
@@ -1030,10 +1040,10 @@ one of its gates, is paused, failed, or ended with the task still doing. The ope
 tracker with five commands: `ygg backlog list`, `ygg backlog get`, `ygg backlog add`, `ygg backlog update` and
 `ygg backlog delete`. The tracker config comes from two places: the `tracker` block of the project's umbrella.yaml (type,
 stage map, `moves`), and the operator's entry in the `trackers` list of factory.yaml, matched by the project's `origin`
-remote or, with no origin, by its absolute folder path, which gives `command`, `scope`, `url` and `token_env`. `ygg` runs
+remote or, with no origin, by its absolute folder path, which gives `command`, `scope`, `url` and `token_env` or `token`. `ygg` runs
 the adapter program once for each request, without a shell, in the project folder, with a fixed 60-second limit. Every request carries `mapped_states`: every state word of the stage map, each once, in stage flow order (triage, ready, active, review, done, dropped) and then as the map lists them. It says nothing about stages; `ygg` alone applies the map. With no state word in the map, the field is left out. Its
 environment holds only `PATH`, `HOME`, `TMPDIR`, the locale variables and `YGG_TRACKER_TOKEN`, which is set to the
-variable that `token_env` names. It refuses a factory.yaml inside the project, since a run could change it. `ygg backlog`
+entry's token: the answer of `token.command`, or the variable that `token_env` names. It refuses a factory.yaml inside the project, since a run could change it. `ygg backlog`
 is not `ygg view board`, which shows a run's own tasks. Exit codes: 0 done, 1 the adapter failed, 2 refused.
 
 `ygg run start --item <key>` starts a run from a tracker item. As built:
