@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
@@ -48,9 +49,15 @@ type Holder struct {
 	answers map[string]*answer
 }
 
-// answer is what one command gave, a failure too, so that it runs once.
+// String and GoString keep the environment and the answers of a holder out of anything that prints one.
+func (h *Holder) String() string { return "credentials.Holder{...}" }
+
+// GoString is the %#v of a holder.
+func (h *Holder) GoString() string { return h.String() }
+
+// answer is what one command gave, a failure too, so that it runs once. done is closed when value and err are set.
 type answer struct {
-	once  sync.Once
+	done  chan struct{}
 	value string
 	err   error
 }
@@ -61,7 +68,7 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 	if f == nil {
 		f = &schema.Factory{}
 	}
-	secret := map[string]bool{}
+	secret := map[string]bool{gungnir.TrackerTokenEnv: true}
 	for _, v := range envVars {
 		secret[v] = true
 	}
@@ -85,7 +92,8 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 		terminal: terminal, answers: map[string]*answer{}}
 }
 
-// Get returns the credential name: schema.CredentialClaude or schema.CredentialOpenRouter.
+// Get returns the credential name: schema.CredentialClaude or schema.CredentialOpenRouter. When ctx ends before
+// the command has answered, Get returns the error of ctx; the command runs on, and its answer serves the others.
 func (h *Holder) Get(ctx context.Context, name string) (string, error) {
 	variable := EnvVar(name)
 	if variable == "" {
@@ -97,7 +105,9 @@ func (h *Holder) Get(ctx context.Context, name string) (string, error) {
 	return h.variable(variable)
 }
 
-// Tracker returns the token of a tracker entry; ok is false when the entry names none.
+// Tracker returns the token of a tracker entry; ok is false when the entry names none. It waits as Get does. The
+// errors of its command begin trackers.<project>.token, the key in the config, since a tracker has no name under
+// credentials; ok is true with an error too, so that a failure never passes for an entry with no token.
 func (h *Holder) Tracker(ctx context.Context, t schema.FactoryTracker) (token string, ok bool, err error) {
 	switch {
 	case t.Token != nil && len(t.Token.Command) > 0:
@@ -124,36 +134,49 @@ func (h *Holder) variable(name string) (string, error) {
 	return value, nil
 }
 
-// once runs the command of the credential at key at its first need, and answers the same ever after.
+// once runs the command of the credential at key at its first need, and answers the same ever after. The command
+// runs under no caller's context, so that one caller's end is never the answer of another: Timeout alone ends it.
 func (h *Holder) once(ctx context.Context, key string, command []string) (string, error) {
 	// Two tracker entries of one project may name two commands.
 	id := key + "\x00" + strings.Join(command, "\x00")
 	h.mu.Lock()
 	a := h.answers[id]
-	if a == nil {
-		a = &answer{}
+	// A caller that has already ended starts nothing: no person is asked to unlock a tool for it.
+	if a == nil && ctx.Err() == nil {
+		a = &answer{done: make(chan struct{})}
 		h.answers[id] = a
+		go h.answer(context.WithoutCancel(ctx), a, Timeout, key, command)
 	}
 	h.mu.Unlock()
-	a.once.Do(func() {
-		value, err := h.run(ctx, command)
-		if err != nil {
-			hint := ""
-			if !h.terminal {
-				hint = "; with no terminal, unlock the secret tool first"
-			}
-			a.err = fmt.Errorf("%s: the command %s %w%s", key, command[0], err, hint)
-			return
+	if a != nil {
+		select {
+		case <-a.done:
+			return a.value, a.err
+		case <-ctx.Done():
 		}
-		a.value = value
-	})
-	return a.value, a.err
+	}
+	return "", fmt.Errorf("%s: the command %s was not waited for: %w", key, command[0], ctx.Err())
+}
+
+// answer runs command and sets a.
+func (h *Holder) answer(ctx context.Context, a *answer, limit time.Duration, key string, command []string) {
+	defer close(a.done)
+	value, err := h.run(ctx, limit, command)
+	if err != nil {
+		hint := ""
+		if !h.terminal {
+			hint = "; with no terminal, unlock the secret tool first"
+		}
+		a.err = fmt.Errorf("%s: the command %s %w%s", key, command[0], err, hint)
+		return
+	}
+	a.value = value
 }
 
 // run runs command and returns its standard output less one line end. Its errors complete the words
 // "the command <program>".
-func (h *Holder) run(ctx context.Context, command []string) (string, error) {
-	limited, cancel := context.WithTimeout(ctx, Timeout)
+func (h *Holder) run(ctx context.Context, limit time.Duration, command []string) (string, error) {
+	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var out limitedBuffer
 	cmd := exec.CommandContext(limited, command[0], command[1:]...)
@@ -169,10 +192,8 @@ func (h *Holder) run(ctx context.Context, command []string) (string, error) {
 	switch {
 	case out.over:
 		return "", fmt.Errorf("printed more than %d KiB", maxOutput>>10)
-	case err != nil && ctx.Err() != nil:
-		return "", fmt.Errorf("was stopped: %w", ctx.Err())
 	case err != nil && limited.Err() != nil:
-		return "", fmt.Errorf("did not end within %s", Timeout)
+		return "", fmt.Errorf("did not end within %s", limit)
 	case err != nil:
 		return "", fmt.Errorf("failed: %w", err)
 	}

@@ -929,9 +929,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - One holder serves the credentials of a `ygg` process (`internal/credentials`): `claude`, `openrouter` and each
   tracker's token. For a credential whose config names a command, it runs the program with its arguments and no
   shell, with the environment of `ygg` less every credential variable (`CLAUDE_CODE_OAUTH_TOKEN`,
-  `OPENROUTER_API_KEY`, each tracker's `token_env`), its standard error on the standard error of `ygg`, and reads
+  `OPENROUTER_API_KEY`, each tracker's `token_env`, and `YGG_TRACKER_TOKEN`), its standard error on the standard error of `ygg`, and reads
   the credential from its standard output, less one trailing line end. It runs the command at the first need and at
-  most once in the life of the process. For a credential with no command it reads the environment variable
+  most once in the life of the process. The command runs under no caller's context: a caller that is cancelled stops
+  waiting, and the command goes on and answers the others. For a credential with no command it reads the environment variable
   (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`, the tracker's `token_env`).
 - A command that exits with a failure, prints nothing, prints more than 64 KiB or does not end within five minutes
   fails the `ygg` command that needed it. The message names the credential and the program and never holds the

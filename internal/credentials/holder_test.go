@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,7 +242,7 @@ func TestACommandIsGivenNoCredentialVariable(t *testing.T) {
 	t.Parallel()
 	seen := filepath.Join(t.TempDir(), "seen")
 	// The script writes which of these names are set, never a value.
-	command := script(t, `for n in CLAUDE_CODE_OAUTH_TOKEN OPENROUTER_API_KEY SHOP_TOKEN DOCS_TOKEN KEPT; do
+	command := script(t, `for n in CLAUDE_CODE_OAUTH_TOKEN OPENROUTER_API_KEY SHOP_TOKEN DOCS_TOKEN YGG_TRACKER_TOKEN KEPT; do
 	eval "[ -n \"\${$n+set}\" ]" && echo "$n" >> "$1"
 done
 echo made-up-value`, seen)
@@ -252,7 +253,7 @@ echo made-up-value`, seen)
 		{Project: "acme/blog", Token: &schema.CredentialSource{Command: command}},
 	}
 	env := environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-a", "OPENROUTER_API_KEY=made-up-b", "SHOP_TOKEN=made-up-c",
-		"DOCS_TOKEN=made-up-d", "KEPT=1")
+		"DOCS_TOKEN=made-up-d", "YGG_TRACKER_TOKEN=made-up-e", "KEPT=1")
 	h := New(f, env, nil, true)
 	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
 		t.Fatal(err)
@@ -270,5 +271,93 @@ echo made-up-value`, seen)
 	// The holder keeps the environment it was given: openrouter is still read from it.
 	if v, err := h.Get(context.Background(), schema.CredentialOpenRouter); err != nil || v != "made-up-b" {
 		t.Errorf("Get(openrouter) = %q, %v", v, err)
+	}
+}
+
+// waitFor returns when path exists.
+func waitFor(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("%s did not appear: %v", path, err)
+		}
+	}
+}
+
+func TestACancelledCallerDoesNotSpoilTheAnswer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runs, started, release := filepath.Join(dir, "runs"), filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	// The command prints its value only when the test says so, and gives up after some seconds.
+	h := New(claudeBy(script(t, `echo run >> "$1"; : > "$2"
+i=0
+while [ ! -e "$3" ]; do i=$((i+1)); [ "$i" -gt 1000 ] && exit 1; sleep 0.01; done
+echo made-up-value`, runs, started, release)), environ(), nil, true)
+
+	// A caller that has already ended starts nothing.
+	ended, cancelEnded := context.WithCancel(context.Background())
+	cancelEnded()
+	if _, err := h.Get(ended, schema.CredentialClaude); !errors.Is(err, context.Canceled) {
+		t.Errorf("Get() with an ended context = %v", err)
+	}
+	if n := lines(t, runs); n != 0 {
+		t.Fatalf("the command ran %d times for a caller that had ended", n)
+	}
+
+	type result struct {
+		value string
+		err   error
+	}
+	get := func(ctx context.Context) <-chan result {
+		ch := make(chan result, 1)
+		go func() {
+			v, err := h.Get(ctx, schema.CredentialClaude)
+			ch <- result{v, err}
+		}()
+		return ch
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first := get(ctx)
+	waitFor(t, started)
+	second := get(context.Background())
+	cancel()
+	// The first caller returns while the command still runs.
+	got := <-first
+	want := "credentials.claude: the command sh was not waited for: context canceled"
+	if got.value != "" || !errors.Is(got.err, context.Canceled) || got.err.Error() != want {
+		t.Errorf("the cancelled Get() = %q, %v, want %q", got.value, got.err, want)
+	}
+	// A waiting caller leaves at its own deadline.
+	short, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	if got := <-get(short); !errors.Is(got.err, context.DeadlineExceeded) {
+		t.Errorf("Get() past its own deadline = %q, %v", got.value, got.err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, ch := range map[string]<-chan result{"waiting": second, "later": get(context.Background())} {
+		if got := <-ch; got.err != nil || got.value != "made-up-value" {
+			t.Errorf("the %s Get() = %q, %v, want the value", name, got.value, got.err)
+		}
+	}
+	if n := lines(t, runs); n != 1 {
+		t.Errorf("the command ran %d times, want once", n)
+	}
+}
+
+func TestAHolderPrintsNothingItHolds(t *testing.T) {
+	t.Parallel()
+	f := claudeBy(script(t, `echo made-up-answer`))
+	h := New(f, environ("OPENROUTER_API_KEY=made-up-variable", "OTHER=made-up-other"), nil, true)
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprintf("%v %+v %#v %s", h, h, h, h)
+	if want := strings.TrimSuffix(strings.Repeat("credentials.Holder{...} ", 4), " "); got != want {
+		t.Errorf("a holder prints as %q, want %q", got, want)
 	}
 }
