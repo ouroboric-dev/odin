@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -46,6 +48,15 @@ func startRealms(t *testing.T, o realmsSetup) *run.Run {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// madeUpCredentials is a holder that was given a made-up variable for each credential, so that a run whose roles
+// name a real adapter starts: a run refuses a credential with no source.
+func madeUpCredentials(t *testing.T) *credentials.Holder {
+	t.Helper()
+	h := credentials.New(nil, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up", "OPENROUTER_API_KEY=made-up"}, io.Discard, false)
+	t.Cleanup(h.Close)
+	return h
 }
 
 // tryRealms is startRealms that returns the error Start refused with.
@@ -115,7 +126,8 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 			t.Fatal(err)
 		}
 	}
-	r, err := run.Start(context.Background(), run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: lead.name, Design: o.design, Hooks: o.hooks})
+	r, err := run.Start(context.Background(), run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: lead.name, Design: o.design, Hooks: o.hooks,
+		Credentials: madeUpCredentials(t)})
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,6 +44,15 @@ func paid(t *testing.T, path string) {
 	if err := os.WriteFile(path, []byte(limited), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// madeUpCredentials is a holder that was given a made-up variable for each credential, for a test that prepares a
+// real adapter and is about something else.
+func madeUpCredentials(t *testing.T) *credentials.Holder {
+	t.Helper()
+	h := credentials.New(nil, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up", "OPENROUTER_API_KEY=made-up"}, io.Discard, false)
+	t.Cleanup(h.Close)
+	return h
 }
 
 // sessionToken runs one session of the role's adapter with a runner that runs nothing, and returns what the session
@@ -136,6 +146,27 @@ func TestStartAsksForTheCredentialsItsRolesNeed(t *testing.T) {
 			t.Errorf("the session's token = %q after %d runs of the command", got, ran(t, runs))
 		}
 	})
+}
+
+// A role whose variable is not set refuses the start before another role's command runs.
+func TestNoCommandRunsForAStartThatAVariableRefuses(t *testing.T) {
+	t.Parallel()
+	l := newLocalSetup(t, "alpha")
+	runs := filepath.Join(t.TempDir(), "runs")
+	cfg := l.config(t, "{ agent: opencode, model: openrouter/x/y }", "{ agent: claude-code, model: sonnet }",
+		"credentials:\n  claude: "+secretTool(t, runs, "echo made-up-answer")+"\n")
+	paid(t, cfg)
+	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks, Credentials: holderOf(t, cfg)})
+	if err == nil {
+		r.Close()
+	}
+	if !errors.Is(err, credentials.ErrNotSet) || !strings.HasPrefix(err.Error(), "credentials.openrouter: ") {
+		t.Errorf("Start() = %v, want the refusal of openrouter", err)
+	}
+	if n := ran(t, runs); n != 0 {
+		t.Errorf("claude's command ran %d times", n)
+	}
+	noRunFolder(t, l.project)
 }
 
 func TestAScriptedRunAsksForNone(t *testing.T) {

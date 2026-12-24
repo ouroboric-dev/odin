@@ -19,7 +19,8 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runname"
 )
 
-// readItem reads the ready tracker item that --item names, before the run's folder exists, so a refusal creates nothing.
+// readItem reads the ready tracker item that --item names, while run.Start prepares the run (Options.ReadItem): a
+// refusal leaves nothing behind.
 func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 	key := f.item
 	refuse := func(format string, a ...any) (*run.Item, *itemTracker, int) {
@@ -397,6 +398,28 @@ func writePending(dir, path string, data []byte) error {
 		_ = os.Remove(name)
 	}
 	return err
+}
+
+// checkThenSendPending is sendPending for a command that takes the run up again, goesOn for a retry: such a command
+// refuses a credential with no source before anything is sent or written, so the check of the open is made first. With
+// no update kept there is nothing to come before the open.
+func (c *command) checkThenSendPending(project, id string, goesOn bool) error {
+	if !run.ValidID(id) {
+		return nil
+	}
+	dir := run.Dir(project, id)
+	if _, err := os.Stat(filepath.Join(dir, pendingFile)); err != nil {
+		return nil //nolint:nilerr // nothing is kept
+	}
+	holder, err := c.holderOfRun(project, id)
+	if err != nil {
+		return err
+	}
+	if err := run.CheckCredentials(c.ctx, project, id, goesOn, run.WithCredentials(holder)); err != nil {
+		return err
+	}
+	c.sendPending(project, id)
+	return nil
 }
 
 // sendPending sends the update that run id of project kept in tracker-pending.json, once, before the command does its

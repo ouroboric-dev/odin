@@ -506,10 +506,6 @@ func TestNeedAsksForTheRolesCredentialsAlone(t *testing.T) {
 	if want := "credentials.openrouter: the command sh failed: exit status 1"; err == nil || err.Error() != want {
 		t.Errorf("Need() = %v, want %q", err, want)
 	}
-	// A variable that is not set is no failure here: the session that needs it says so, as before.
-	if err := New(&schema.Factory{}, environ(), nil, true).Need(context.Background(), f, []string{"planner", "reviewer"}); err != nil {
-		t.Errorf("Need() with no command and no variable = %v", err)
-	}
 }
 
 func TestGetenvServesOnlyACredentialsVariable(t *testing.T) {

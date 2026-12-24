@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -87,6 +89,14 @@ func TestTheSmokeRealmsRunWithScriptedAgentsThatWriteWhatThePromptsAsk(t *testin
 	}
 }
 
+// madeUpCredentials is a holder that was given a made-up variable for the credential of claude-code.
+func madeUpCredentials(t *testing.T) *credentials.Holder {
+	t.Helper()
+	h := credentials.New(nil, []string{"CLAUDE_CODE_OAUTH_TOKEN=made-up"}, io.Discard, false)
+	t.Cleanup(h.Close)
+	return h
+}
+
 // The example config, with the placeholders filled, prepares with the real adapter and finds both realms.
 // serial: changes the process environment or folder.
 func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
@@ -100,7 +110,8 @@ func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := run.Prepare(ctx, run.Options{Project: treetest.Project(t), Config: cfg, Graph: "smoke-lead"})
+	s, err := run.Prepare(ctx, run.Options{Project: treetest.Project(t), Config: cfg, Graph: "smoke-lead",
+		Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
