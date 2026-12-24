@@ -52,6 +52,12 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 				configPath, t.Project, t.TokenEnv, secretForm())
 		}
 	}
+	// The names as parsed too: what the loader took is taken out, however the bytes' reading above saw it.
+	for _, t := range f.Trackers {
+		if err := unsetOnLoad(t.TokenEnv); err != nil {
+			return nil, data, fmt.Errorf("%s: %w", configPath, err)
+		}
+	}
 	if f.NamesCredentialCommand() && place != nil {
 		return nil, data, place
 	}

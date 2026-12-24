@@ -188,6 +188,9 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	if !rootOnly || f.set["config"] {
 		factory = checkConfig(f.config, read, report)
 	}
+	if factory != nil {
+		c.checkCredentials(factory, report)
+	}
 	root := f.root
 	if root == "" {
 		var err error
@@ -432,13 +435,41 @@ func checkBudget(f *schema.Factory, report func(level, what, msg string)) {
 	report("OK", "budget", describeCaps(f, gungnir.Usage{}, day)+" (journal "+j.Dir+")")
 }
 
+// checkCredentials names the source of each credential that a role or a tracker of f needs, and warns of one that is
+// to come from a variable that is not set. It runs no credential's command.
+func (c *command) checkCredentials(f *schema.Factory, report func(level, what, msg string)) {
+	if c.holder == nil {
+		c.holder = c.newHolder(f)
+	}
+	for _, s := range c.holder.Sources(f) {
+		what := "credentials." + s.Name
+		if s.Program != "" {
+			report("OK", what, "from the command "+s.Program)
+			continue
+		}
+		report("OK", what, "from the environment ("+s.EnvVar+"), the weakest source")
+		if !s.Set {
+			report("WARN", what, s.EnvVar+" is not set")
+		}
+	}
+}
+
 // adapterWarnings asks the adapter of each role, in the roles' sorted order, for its warnings (agent.Spec.Doctor): each
-// is "<what>: <message>", with {role} where the role's name goes. It returns each with its role's name put in.
-func adapterWarnings(reg agent.Registry, f *schema.Factory, configPath string) (whats, msgs []string) {
+// is "<what>: <message>", with {role} where the role's name goes. It returns each with its role's name put in. An
+// adapter reads a variable from environ, the "NAME=value" lines ygg was started with.
+func adapterWarnings(reg agent.Registry, f *schema.Factory, configPath string, environ []string) (whats, msgs []string) {
 	// A list that cannot be read stays nil here: checkModels reports why, once.
 	models, _ := agents.LoadModels(f.Models)
 	env := agents.EnvFor(agents.Options{Privacy: f.Privacy, Models: models}, agents.ConfigDir(configPath))
-	env.Getenv = os.Getenv
+	env.Getenv = func(name string) string {
+		var value string // the last one wins, as in a process environment
+		for _, kv := range environ {
+			if k, v, _ := strings.Cut(kv, "="); k == name {
+				value = v
+			}
+		}
+		return value
+	}
 	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
 		r := f.Roles[name]
 		spec, ok := reg.Find(r.Agent)
@@ -462,7 +493,7 @@ func adapterWarnings(reg agent.Registry, f *schema.Factory, configPath string) (
 // reports a cost of 0 for those models, so the session adds no dollars to per_run.usd or per_day.usd, and gleipnir
 // refuses it after the tokens are spent. A warning, not an error: the factory may not use the role.
 func checkPrices(f *schema.Factory, configPath string, report func(level, what, msg string)) {
-	whats, msgs := adapterWarnings(adapters.All, f, configPath)
+	whats, msgs := adapterWarnings(adapters.All, f, configPath, nil) // the environment's warnings are checkEnv's
 	for i, what := range whats {
 		if what != "env" {
 			report("WARN", what, msgs[i])
@@ -471,8 +502,8 @@ func checkPrices(f *schema.Factory, configPath string, report func(level, what, 
 }
 
 // checkEnv reports the adapters' warnings about this shell's environment, each text once.
-func checkEnv(f *schema.Factory, configPath string, report func(level, what, msg string)) {
-	whats, msgs := adapterWarnings(adapters.All, f, configPath)
+func (c *command) checkEnv(f *schema.Factory, configPath string, report func(level, what, msg string)) {
+	whats, msgs := adapterWarnings(adapters.All, f, configPath, c.env())
 	var seen []string
 	for i, what := range whats {
 		if what == "env" && !slices.Contains(seen, msgs[i]) {
@@ -487,7 +518,7 @@ func checkEnv(f *schema.Factory, configPath string, report func(level, what, msg
 // and no container a killed ygg left is still running. It names what it finds and changes nothing: ygg run clean
 // stops it.
 func (c *command) checkSandbox(project, configPath string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
-	checkEnv(f, configPath, report)
+	c.checkEnv(f, configPath, report)
 	if f.Sandbox == nil {
 		report("WARN", "sandbox", "no sandbox section: leaf commands run on the host, and checkpoints aren't scanned for secrets (only scripted roles can run)")
 		return true // no container of a bump can hold a product

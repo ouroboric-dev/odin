@@ -1,4 +1,7 @@
 OK    config: {TMP}/factory.yaml
+OK    credentials.claude: from the environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source
+OK    credentials.openrouter: from the environment (OPENROUTER_API_KEY), the weakest source
+WARN  credentials.openrouter: OPENROUTER_API_KEY is not set
 OK    tree: {PROJECT}: 1 nodes, 1 checked out
 WARN  realms: no realms section: a project can't pin a realm leaf
 WARN  graphs: no graphs section: --graph takes a path, and a project can't pin a graph
