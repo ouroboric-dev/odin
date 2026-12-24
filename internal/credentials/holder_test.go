@@ -617,3 +617,13 @@ func TestAdd(t *testing.T) {
 		t.Errorf("the command ran %d times, want once", n)
 	}
 }
+
+func TestAddOfNoConfigDoesNothing(t *testing.T) {
+	t.Parallel()
+	h := New(nil, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
+	defer h.Close()
+	h.Add(nil)
+	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+		t.Errorf("Get() = %q, %v", got, err)
+	}
+}

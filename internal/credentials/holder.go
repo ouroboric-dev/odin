@@ -98,6 +98,9 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 // it asks for a credential of any. Get still answers from the config the holder was made from. A command that has
 // been asked is not asked again.
 func (h *Holder) Add(f *schema.Factory) {
+	if f == nil {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.configs = append(h.configs, f)
