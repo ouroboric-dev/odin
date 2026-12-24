@@ -86,6 +86,7 @@ func (c *command) bridge(args []string) int {
 	}()
 	// The run prints to standard error: standard output is the bridge.
 	sub := &command{ctx: runCtx, out: c.err, err: c.err}
+	defer sub.closeCredentials() // it has a holder of its own: no credential's command outlives ygg
 	stopSpend := c.reportSpend(conn, project, cancelRun)
 	runArgs := []string{"--project", project, "--config", f.config, "--graph", f.graph, "--brief", brief}
 	if f.mode != "" {

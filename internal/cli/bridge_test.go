@@ -4,12 +4,16 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -366,5 +370,51 @@ func TestBridgeCleansTheAdaptersSelfCheckDetail(t *testing.T) {
 	}
 	if strings.ContainsAny(h.stderr, "\x1b\u202e") {
 		t.Errorf("stderr holds a control character:\n%q", h.stderr)
+	}
+}
+
+// The run of the bridge has a holder of its own: a signal must not leave its credential's command running.
+func TestNoCredentialCommandOutlivesYggBridge(t *testing.T) {
+	t.Parallel()
+	_, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
+	marks := t.TempDir()
+	self, started, tool := filepath.Join(marks, "self"), filepath.Join(marks, "started"), filepath.Join(marks, "secret-tool.sh")
+	if err := os.WriteFile(tool, []byte("echo $$ > "+self+"\n: > "+started+"\nsleep 30\necho made-up\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	planner := regexp.MustCompile(`(?m)^  planner:.*$`)
+	body := planner.ReplaceAllString(read(t, config), "  planner: { agent: claude-code, model: sonnet }") +
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\ncredentials:\n  claude:\n    command: [sh, " + tool + "]\n"
+	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	inW, _, code, stderr := bridgeAlone(t, ctx, filepath.Join(t.TempDir(), "w"), "--config", config, "--graph", sandboxToy(t))
+	go fmt.Fprintln(inW, bridgeStart("100")) //nolint:errcheck // the pipe closes when the test ends
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		select {
+		case c := <-code:
+			t.Fatalf("the bridge ended with %d before the command started:\n%s", c, stderr)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the credential's command did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	waitCode(t, code)
+	pid, err := strconv.Atoi(strings.TrimSpace(read(t, self)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("the credential's command still runs after the bridge ended (%v)", err)
 	}
 }
