@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/user"
@@ -55,10 +56,14 @@ type Options struct {
 	Mode      gungnir.Mode      // "" means the config's mode
 	Hooks     Hooks             // tests only
 
-	Set        []string          // a library graph: --set <name>=<value>, as given
-	Libraries  map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
-	process    bool              // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
-	configData []byte            // a new library run: factory.yaml's bytes, as the resolver read them; nil reads Config
+	Set       []string          // a library graph: --set <name>=<value>, as given
+	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
+	// Credentials gives the sessions their credentials, and is the caller's to close; nil is a holder of the run's
+	// own, which reads no environment.
+	Credentials *credentials.Holder
+	noSessions  bool   // the run is opened to run no session, so no credential is asked for
+	process     bool   // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
+	configData  []byte // a new library run: factory.yaml's bytes, as the resolver read them; nil reads Config
 }
 
 // Hooks replace parts of a run in tests: the skill libraries, the sandbox driver, the clock that
@@ -115,6 +120,8 @@ type Setup struct {
 	fingerprint  string                                           // a new library run: the fingerprint of its process
 	pinLibs      map[string]string                                // a new library run: the libraries Start pins, at their commits
 	notes        []string                                         // a new library run: what Start says on one line each
+	credentials  *credentials.Holder                              // what the agents read their credentials from
+	ownsHolder   bool                                             // Prepare made the holder, so the run closes it
 
 	Root        string               // the tree's root: the project, or an umbrella above it
 	ProjectPath string               // the project's path from the root
@@ -127,9 +134,8 @@ type Setup struct {
 // instance tree, and builds the agents. It writes nothing, and checks out only the submodules on
 // the paths to the project and its repos. Incomplete caps give a *schema.CapsError (change
 // require-budget-caps).
-func Prepare(ctx context.Context, o Options) (*Setup, error) {
+func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	s := &Setup{Agents: map[string]gungnir.Agent{}, Repos: map[string]tree.Node{}}
-	var err error
 	if s.ConfigPath, err = filepath.Abs(o.Config); err != nil {
 		return nil, err
 	}
@@ -143,6 +149,14 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 		return nil, err
 	}
 	s.ConfigSHA256 = sum(cfgData)
+	if s.credentials = o.Credentials; s.credentials == nil {
+		s.credentials, s.ownsHolder = credentials.New(s.Config, nil, io.Discard, false), true
+		defer func() {
+			if err != nil {
+				s.credentials.Close()
+			}
+		}()
+	}
 	// ParseFactory checked the gate overrides against the file's own mode. A --mode switch needs no
 	// second check: design: auto, the one loosening, applies only in unattended mode (gate.Decide).
 	s.Mode = s.Config.Mode
@@ -273,6 +287,12 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 			return nil, err
 		}
 		s.BriefText, s.BriefSHA256 = string(b), sum(b)
+	}
+	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session.
+	if !o.noSessions {
+		if err := s.credentials.Need(ctx, s.Config, slices.Sorted(maps.Keys(s.Agents))); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -508,7 +528,7 @@ func (s *Setup) checkBody(graphPath string, fe schema.Node) error {
 				return err
 			}
 			if s.Agents[n.Role] == nil {
-				a, err := agents.New(s.Config.Roles[n.Role], filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models})
+				a, err := agents.New(s.Config.Roles[n.Role], filepath.Dir(s.ConfigPath), s.agentOptions())
 				if err != nil {
 					return fmt.Errorf("role %s: %w", n.Role, err)
 				}
@@ -537,10 +557,15 @@ func (s *Setup) checkSession(graphPath, node, role, prompt string) error {
 		return err
 	}
 	var err error
-	if s.Agents[role], err = agents.New(s.Config.Roles[role], filepath.Dir(s.ConfigPath), agents.Options{Privacy: s.Config.Privacy, Models: s.Models}); err != nil {
+	if s.Agents[role], err = agents.New(s.Config.Roles[role], filepath.Dir(s.ConfigPath), s.agentOptions()); err != nil {
 		return fmt.Errorf("role %s: %w", role, err)
 	}
 	return nil
+}
+
+// agentOptions are the settings every agent of the run is made with.
+func (s *Setup) agentOptions() agents.Options {
+	return agents.Options{Privacy: s.Config.Privacy, Models: s.Models, Getenv: s.credentials.Getenv}
 }
 
 // projectPins returns the realm pins of the project's leaves, and the pin of its runtime realm.
@@ -1085,6 +1110,9 @@ func (r *Run) Save() error {
 
 // Close closes the ledger and releases the locks.
 func (r *Run) Close() error {
+	if r.Setup != nil && r.Setup.ownsHolder {
+		r.Setup.credentials.Close()
+	}
 	err := r.Ledger.Close()
 	r.unlock()
 	return err
@@ -1449,26 +1477,37 @@ func (r *Run) createLeaf(ctx context.Context, p string) error {
 // run.json, and every leaf is at its checkpoint. A run that was interrupted or failed has its
 // leaves reset to their checkpoints, since its node restarts from scratch (spec §4.3). mode
 // switches the run's mode at this pause ("" keeps it); a switch is logged.
-func Open(ctx context.Context, project, id string, mode gungnir.Mode) (*Run, error) {
-	return OpenWith(ctx, project, id, mode, Hooks{})
+func Open(ctx context.Context, project, id string, mode gungnir.Mode, opts ...OpenOption) (*Run, error) {
+	return OpenWith(ctx, project, id, mode, Hooks{}, opts...)
+}
+
+// OpenOption changes how a run is taken up again.
+type OpenOption func(*openOptions)
+
+type openOptions struct{ credentials *credentials.Holder }
+
+// WithCredentials takes the run's credentials from h, which is the caller's to close. Without it the run has a
+// holder of its own, which reads no environment (Options.Credentials).
+func WithCredentials(h *credentials.Holder) OpenOption {
+	return func(o *openOptions) { o.credentials = h }
 }
 
 // OpenWith is Open with parts replaced, for tests.
-func OpenWith(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks) (*Run, error) {
-	return openRun(ctx, project, id, mode, h, true, false)
+func OpenWith(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks, opts ...OpenOption) (*Run, error) {
+	return openRun(ctx, project, id, mode, h, true, false, opts...)
 }
 
 // OpenForRetry is Open for ygg run retry (spec §7.3), which may take up a task of a run that ended: a run that is done
 // is opened as one that goes on. Its local model is readied, its leaves must be at their checkpoints, as those of a
 // run that waited, and a leaf with no record yet gets its branch. Every other run is opened as Open opens it, and
 // every refusal of Open holds: a realm that changed under the run is refused as on a resume.
-func OpenForRetry(ctx context.Context, project, id string, mode gungnir.Mode) (*Run, error) {
-	return OpenForRetryWith(ctx, project, id, mode, Hooks{})
+func OpenForRetry(ctx context.Context, project, id string, mode gungnir.Mode, opts ...OpenOption) (*Run, error) {
+	return OpenForRetryWith(ctx, project, id, mode, Hooks{}, opts...)
 }
 
 // OpenForRetryWith is OpenForRetry with parts replaced, for tests.
-func OpenForRetryWith(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks) (*Run, error) {
-	return openRun(ctx, project, id, mode, h, true, true)
+func OpenForRetryWith(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks, opts ...OpenOption) (*Run, error) {
+	return openRun(ctx, project, id, mode, h, true, true, opts...)
 }
 
 // OpenForExport is Open for a caller that runs no session, such as the bridge's export: it does not ready the
@@ -1477,7 +1516,11 @@ func OpenForExport(ctx context.Context, project, id string, h Hooks) (*Run, erro
 	return openRun(ctx, project, id, "", h, false, false)
 }
 
-func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks, ready, goesOn bool) (*Run, error) {
+func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks, ready, goesOn bool, opts ...OpenOption) (*Run, error) {
+	var opened openOptions
+	for _, opt := range opts {
+		opt(&opened)
+	}
 	if !ValidID(id) {
 		return nil, fmt.Errorf("%q is not a run id", id)
 	}
@@ -1493,7 +1536,7 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	if err != nil {
 		return nil, err
 	}
-	r, err := open(ctx, project, dir, mode, h, ready, goesOn)
+	r, err := open(ctx, project, dir, mode, h, opened, ready, goesOn)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -1503,7 +1546,7 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 }
 
 // open loads and checks the run in dir. goesOn opens a run that is done as one that goes on (OpenForRetry).
-func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, ready, goesOn bool) (*Run, error) {
+func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, opened openOptions, ready, goesOn bool) (*Run, error) {
 	s, err := LoadState(dir)
 	if err != nil {
 		return nil, err
@@ -1529,7 +1572,8 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 		}
 	}
 	setup, err := Prepare(ctx, Options{Project: project, Config: s.ConfigPath, Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
-		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process})
+		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process,
+		Credentials: opened.credentials, noSessions: ended || !ready})
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,9 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gleipnir/claudecode"
 	"github.com/ouroboric-dev/gleipnir/opencode"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 )
 
 // effortOf builds the adapter of role and reads the reasoning effort that its session config names for the model.
@@ -71,6 +75,12 @@ func TestOtherAdaptersIgnoreReasoning(t *testing.T) {
 		t.Errorf("a claude-code role with reasoning: %v, %v", a, err)
 	}
 	b, err := New(schema.Role{Agent: "claude-code", Model: "sonnet"}, t.TempDir(), Options{})
+	// Each adapter reads through a function, and no two functions are equal to DeepEqual.
+	for _, x := range []gungnir.Agent{a, b} {
+		if c, ok := x.(*claudecode.Agent); ok {
+			c.Getenv = nil
+		}
+	}
 	if err != nil || b.Name() != a.Name() || !reflect.DeepEqual(a, b) {
 		t.Errorf("the setting changed the adapter: %v vs %v (%v)", a, b, err)
 	}
@@ -179,5 +189,72 @@ func TestAScriptedRoleTakesItsScriptFromOptions(t *testing.T) {
 	}
 	if _, err := New(schema.Role{Agent: "scripted", Model: "none"}, dir, Options{}); err == nil {
 		t.Error("a scripted role with no options.script was accepted")
+	}
+}
+
+// recording is a sandbox runner that keeps the environment of the command it is asked to run, and runs nothing.
+type recording struct{ env map[string]string }
+
+func (r *recording) Run(_ context.Context, c gungnir.Cmd) (gungnir.ExecResult, error) {
+	r.env = c.Env
+	return gungnir.ExecResult{ExitCode: 1}, nil
+}
+
+// sessionEnv runs one session of the adapter that New makes of role, and returns its command's environment.
+func sessionEnv(t *testing.T, role schema.Role, o Options) (map[string]string, error) {
+	t.Helper()
+	a, err := New(role, t.TempDir(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &recording{}
+	_, err = a.Run(context.Background(), gungnir.Task{Role: "implementer", Node: "build", Attempt: 1, Prompt: "made-up",
+		Workdir: t.TempDir(), TranscriptDir: t.TempDir(), Sandbox: rec})
+	return rec.env, err
+}
+
+var credentialRoles = []struct {
+	role     schema.Role
+	variable string
+	value    string
+}{
+	{schema.Role{Agent: "claude-code", Model: "sonnet"}, "CLAUDE_CODE_OAUTH_TOKEN", "made-up-claude"},
+	{schema.Role{Agent: "opencode", Model: "openrouter/x/y"}, "OPENROUTER_API_KEY", "made-up-openrouter"},
+	{schema.Role{Agent: "pi", Model: "openrouter/x/y"}, "OPENROUTER_API_KEY", "made-up-openrouter"},
+}
+
+func TestNewGivesTheAdapterTheHoldersCredential(t *testing.T) {
+	t.Parallel()
+	command := func(value string) schema.CredentialSource {
+		return schema.CredentialSource{Command: []string{"sh", "-c", "echo " + value}}
+	}
+	f := &schema.Factory{Credentials: map[string]schema.CredentialSource{
+		schema.CredentialClaude:     command("made-up-claude"),
+		schema.CredentialOpenRouter: command("made-up-openrouter"),
+	}}
+	h := credentials.New(f, []string{"PATH=/usr/bin:/bin"}, io.Discard, false)
+	t.Cleanup(h.Close)
+	for _, name := range []string{schema.CredentialClaude, schema.CredentialOpenRouter} {
+		if _, err := h.Get(context.Background(), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range credentialRoles {
+		env, _ := sessionEnv(t, c.role, Options{Getenv: h.Getenv}) // the session fails: the runner runs nothing
+		if got := env[c.variable]; got != c.value {
+			t.Errorf("%s: the session command's %s = %q, want the command's output", c.role.Agent, c.variable, got)
+		}
+	}
+}
+
+// serial: it sets the process environment
+func TestNewWithNoGetenvReadsNothing(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up-process")
+	t.Setenv("OPENROUTER_API_KEY", "made-up-process")
+	for _, c := range credentialRoles {
+		env, err := sessionEnv(t, c.role, Options{})
+		if env != nil || err == nil || !strings.Contains(err.Error(), c.variable+" is not set") {
+			t.Errorf("%s with no Getenv: env set: %t, err = %v; want %s not set", c.role.Agent, env != nil, err, c.variable)
+		}
 	}
 }

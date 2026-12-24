@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -209,5 +214,107 @@ func TestDoctorOfTheHostReadsAConfigOnAPipeOnce(t *testing.T) {
 	code, out := doctor(path)
 	if got := strings.ReplaceAll(out, path, g.config); code != wantCode || got != want {
 		t.Errorf("doctor of a pipe: exit %d\n%s\nwant exit %d\n%s", code, got, wantCode, want)
+	}
+}
+
+// sandboxToy is the toy graph with no acceptance check, so that a config with a sandbox section takes it.
+func sandboxToy(t *testing.T) string {
+	t.Helper()
+	p, err := filepath.Abs("../../testdata/toy-sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// credentialCommand runs one ygg command with a made-up environment and no terminal, and returns its code and output.
+func credentialCommand(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	var out bytes.Buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &out,
+		environ: func() []string { return []string{"PATH=/usr/bin:/bin"} }}
+	defer c.closeCredentials()
+	code := c.runGroup(args)
+	return code, out.String()
+}
+
+func TestARunCommandAsksTheHolderOfItsConfig(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", sandboxToy(t))
+	if code != ExitStopped {
+		t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
+	}
+	id := runID(t, dir)
+	// The config now gives the planner a real agent, whose credential's command fails.
+	tool := filepath.Join(t.TempDir(), "secret-tool.sh")
+	if err := os.WriteFile(tool, []byte("echo unlock-the-tool >&2\nexit 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := read(t, config)
+	planner := regexp.MustCompile(`(?m)^  planner:.*$`)
+	if !planner.MatchString(body) {
+		t.Fatalf("the config holds no planner line:\n%s", body)
+	}
+	body = planner.ReplaceAllString(body, "  planner: { agent: claude-code, model: sonnet }") +
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\ncredentials:\n  claude:\n    command: [sh, " + tool + "]\n"
+	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := "credentials.claude: the command sh failed: exit status 1; with no terminal, unlock the secret tool first"
+	for name, args := range map[string][]string{
+		"resume":  {"resume", id, "--project", dir},
+		"approve": {"approve", id, "design-gate", "--project", dir},
+		"reject":  {"reject", id, "design-gate", "--reason", "made-up", "--project", dir},
+		"start":   {"start", "--project", dir, "--config", config, "--graph", sandboxToy(t)},
+	} {
+		code, out := credentialCommand(t, args...)
+		// The command's standard error is ygg's: the holder is the one this command made.
+		if code != ExitRefused || !strings.Contains(out, want) || !strings.Contains(out, "unlock-the-tool") {
+			t.Errorf("%s: exit %d, %q; want %d, the command's standard error and %q", name, code, out, ExitRefused, want)
+		}
+	}
+}
+
+// A signal ends ygg's context: the credential's command that still runs must end with ygg.
+func TestNoCredentialCommandOutlivesYgg(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	marks := t.TempDir()
+	self, started, tool := filepath.Join(marks, "self"), filepath.Join(marks, "started"), filepath.Join(marks, "secret-tool.sh")
+	if err := os.WriteFile(tool, []byte("echo $$ > "+self+"\n: > "+started+"\nsleep 30\necho made-up\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	planner := regexp.MustCompile(`(?m)^  planner:.*$`)
+	body := planner.ReplaceAllString(read(t, config), "  planner: { agent: claude-code, model: sonnet }") +
+		"sandbox:\n  engine: unix:///nonexistent/podman.sock\ncredentials:\n  claude:\n    command: [sh, " + tool + "]\n"
+	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	var out bytes.Buffer
+	go func() {
+		done <- MainWithInput(ctx, []string{"run", "--project", dir, "--config", config, "--graph", sandboxToy(t)}, strings.NewReader(""), &out, &out)
+	}()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the credential's command never started")
+		}
+	}
+	cancel()
+	if code := <-done; code != ExitRefused {
+		t.Errorf("exit %d\n%s", code, out.String())
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(read(t, self)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("the credential's command (%d) outlives ygg", pid)
 	}
 }

@@ -464,3 +464,76 @@ func TestACallerThatDidNotWaitGetsTheUnlockHint(t *testing.T) {
 		t.Errorf("Get() = %v, want %q", err, want)
 	}
 }
+
+func TestForNamesTheCredentialARoleNeeds(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ agent, model, want string }{
+		{"claude-code", "sonnet", schema.CredentialClaude},
+		{"opencode", "openrouter/x/y", schema.CredentialOpenRouter},
+		{"opencode", "local/qwen", ""},
+		{"pi", "openrouter/x/y", schema.CredentialOpenRouter},
+		{"pi", "local/qwen", ""},
+		{"scripted", "none", ""},
+	} {
+		if got := For(schema.Role{Agent: c.agent, Model: c.model}); got != c.want {
+			t.Errorf("For(%s on %s) = %q, want %q", c.agent, c.model, got, c.want)
+		}
+	}
+}
+
+func TestNeedAsksForTheRolesCredentialsAlone(t *testing.T) {
+	t.Parallel()
+	runs := filepath.Join(t.TempDir(), "runs")
+	f := &schema.Factory{
+		Roles: map[string]schema.Role{
+			"planner": {Agent: "claude-code", Model: "sonnet"}, "implementer": {Agent: "claude-code", Model: "opus"},
+			"reviewer": {Agent: "opencode", Model: "openrouter/x/y"}, "spare": {Agent: "scripted", Model: "none"},
+		},
+		Credentials: map[string]schema.CredentialSource{
+			schema.CredentialClaude:     {Command: script(t, `echo claude >> "$1"; echo made-up-value`, runs)},
+			schema.CredentialOpenRouter: {Command: script(t, `echo openrouter >> "$1"; exit 1`, runs)},
+		},
+	}
+	h := New(f, environ(), nil, true)
+	if err := h.Need(context.Background(), f, []string{"spare"}); err != nil || lines(t, runs) != 0 {
+		t.Fatalf("Need(a scripted role) = %v, after %d commands", err, lines(t, runs))
+	}
+	if err := h.Need(context.Background(), f, []string{"implementer", "planner", "spare"}); err != nil || lines(t, runs) != 1 {
+		t.Fatalf("Need(two claude-code roles) = %v, after %d commands, want one", err, lines(t, runs))
+	}
+	err := h.Need(context.Background(), f, []string{"planner", "reviewer"})
+	if want := "credentials.openrouter: the command sh failed: exit status 1"; err == nil || err.Error() != want {
+		t.Errorf("Need() = %v, want %q", err, want)
+	}
+	// A variable that is not set is no failure here: the session that needs it says so, as before.
+	if err := New(&schema.Factory{}, environ(), nil, true).Need(context.Background(), f, []string{"planner", "reviewer"}); err != nil {
+		t.Errorf("Need() with no command and no variable = %v", err)
+	}
+}
+
+func TestGetenvServesOnlyACredentialsVariable(t *testing.T) {
+	t.Parallel()
+	runs := filepath.Join(t.TempDir(), "runs")
+	h := New(claudeBy(script(t, `echo run >> "$1"; echo made-up-command`, runs)),
+		environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-variable", "OPENROUTER_API_KEY=made-up-key", "OTHER=made-up-other"), nil, true)
+	// It runs no command: before Get has its answer there is none, and never the variable in its place.
+	if got := h.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "" || lines(t, runs) != 0 {
+		t.Errorf("Getenv() before Get = %q, after %d commands", got, lines(t, runs))
+	}
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	for variable, want := range map[string]string{
+		"CLAUDE_CODE_OAUTH_TOKEN": "made-up-command", "OPENROUTER_API_KEY": "made-up-key", "OTHER": "", "PATH": "",
+	} {
+		if got := h.Getenv(variable); got != want {
+			t.Errorf("Getenv(%s) = %q, want %q", variable, got, want)
+		}
+	}
+	h.Close()
+	for _, variable := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY"} {
+		if got := h.Getenv(variable); got != "" {
+			t.Errorf("Getenv(%s) after Close = %q", variable, got)
+		}
+	}
+}

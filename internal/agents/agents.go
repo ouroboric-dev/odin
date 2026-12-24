@@ -14,8 +14,9 @@ import (
 
 // Options are the settings every adapter shares.
 type Options struct {
-	Privacy string            // factory.yaml's privacy: standard or strict
-	Models  *schema.ModelList // the list of local models; a role that names local/<name> needs it
+	Privacy string              // factory.yaml's privacy: standard or strict
+	Models  *schema.ModelList   // the list of local models; a role that names local/<name> needs it
+	Getenv  func(string) string // what an adapter reads a credential from; nil reads nothing
 }
 
 // New returns the adapter for role, as the registry's spec for its agent makes it. A scripted role's script path is
@@ -31,9 +32,14 @@ func New(role schema.Role, configDir string, o Options) (gungnir.Agent, error) {
 }
 
 // EnvFor is what the engine gives an adapter: the options and the folder of the config file. A run's New and ygg
-// doctor's adapter checks both build it here, so an adapter sees the same Env in each.
+// doctor's adapter checks both build it here, so an adapter sees the same Env in each. The Getenv it gives is never
+// nil, since an adapter with none reads the environment of ygg.
 func EnvFor(o Options, configDir string) agent.Env {
-	return agent.Env{Privacy: o.Privacy, Models: o.Models, ConfigDir: configDir}
+	get := o.Getenv
+	if get == nil {
+		get = func(string) string { return "" }
+	}
+	return agent.Env{Privacy: o.Privacy, Models: o.Models, ConfigDir: configDir, Getenv: get}
 }
 
 // ConfigDir is the folder of the config file at configPath.

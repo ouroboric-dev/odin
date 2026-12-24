@@ -936,6 +936,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`, the tracker's `token_env`).
 - An answer the command has given is returned to every later caller, one whose own context has ended too. When `ygg`
   ends, a command that still runs is killed, with the processes below it, and waited for: no command outlives `ygg`.
+- The agent adapters take each credential from the holder, never from the environment of `ygg`: `claude-code` takes
+  `claude`, and `opencode` and `pi` take `openrouter` on a model that is not `local/<name>`. A run asks for the
+  credentials of its graph's roles when it starts or is taken up again, after its other checks and before its first
+  session, so a command that fails refuses the command and starts no session. A resume takes the source that the
+  config names then. A run with only scripted roles or local models asks for none, and neither does opening a run
+  to run no session (an export, or a run that is done). A variable that is not set refuses nothing here: the
+  session that needs it fails and names it.
 - A command that exits with a failure, prints nothing, prints more than 64 KiB or does not end within five minutes
   fails the `ygg` command that needed it. The message names the credential and the program and never holds the
   command's output: `credentials.claude: the command op failed: exit status 1`. When `ygg` has no terminal on its

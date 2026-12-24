@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/budget"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -88,6 +89,7 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		return ExitRefused
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
+	defer c.closeCredentials() // a signal ends ctx and the command returns: no credential's command outlives ygg
 	cmds := map[string]func([]string) int{
 		"run": c.runGroup, "graph": c.graph,
 		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "backlog": c.backlogGroup, "runs": c.runs, "init": c.init, "project": c.project,
@@ -109,8 +111,9 @@ type command struct {
 	ctx      context.Context
 	in       io.Reader
 	out, err io.Writer
-	host     hostPaths       // the host files ygg doctor --host reads; the zero value is the real ones
-	environ  func() []string // the environment the backlog commands give the adapter; nil means os.Environ
+	host     hostPaths           // the host files ygg doctor --host reads; the zero value is the real ones
+	environ  func() []string     // the environment of the backlog adapter and of the credentials; nil means os.Environ
+	holder   *credentials.Holder // the credentials of this process, made at their first use
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -251,7 +254,7 @@ func (c *command) runStart(args []string) int {
 		}
 	}
 	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
-		Set: f.sets, Libraries: f.libraries, Item: it})
+		Set: f.sets, Libraries: f.libraries, Item: it, Credentials: c.holderFor(f.config)})
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		c.indexFailedStart(ws, f, failed.ID)
@@ -293,7 +296,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if !ok {
 		return nil, ExitRefused
 	}
-	r, err := run.Open(c.ctx, f.project, id, mode)
+	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(c.holderOfRun(f.project, id)))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -457,7 +460,7 @@ func (c *command) retry(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	r, err := run.OpenForRetry(c.ctx, project, id, mode)
+	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(c.holderFor(s.ConfigPath)))
 	if err != nil {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}
