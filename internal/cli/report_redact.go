@@ -131,8 +131,7 @@ func newestRun(project string) (string, error) {
 // captured runs one command with its output in a buffer.
 func (c *command) captured(f func(*command) int) string {
 	var b bytes.Buffer
-	sub := &command{ctx: c.ctx, in: c.in, out: &b, err: &b, host: c.host}
-	f(sub)
+	f(c.sub(c.ctx, &b))
 	return b.String()
 }
 

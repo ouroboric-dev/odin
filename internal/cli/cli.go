@@ -77,6 +77,11 @@ exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 
   5 done, with tasks given up (unattended)
 `
 
+// Unsetenv, when it is set, takes a variable out of the program's own environment, so that no program ygg starts
+// inherits a credential. Only cmd/ygg sets it, to os.Unsetenv; in-process tests leave it nil, and their environment
+// alone.
+var Unsetenv func(string) error
+
 // Main runs one ygg command and returns its exit code.
 func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return MainWithInput(ctx, args, os.Stdin, stdout, stderr)
@@ -90,6 +95,12 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
 	defer c.closeCredentials() // a signal ends ctx and the command returns: no credential's command outlives ygg
+	if Unsetenv != nil {
+		if err := c.takeCredentials(Unsetenv); err != nil {
+			return c.refuse(err)
+		}
+		credentials.UnsetOnLoad = Unsetenv
+	}
 	cmds := map[string]func([]string) int{
 		"run": c.runGroup, "graph": c.graph,
 		"doctor": c.doctor, "sandbox": c.sandbox, "models": c.models, "bridge": c.bridge, "dashboard": c.dashboardGroup, "library": c.libraryGroup, "view": c.viewGroup, "backlog": c.backlogGroup, "runs": c.runs, "init": c.init, "project": c.project,
@@ -113,6 +124,7 @@ type command struct {
 	out, err io.Writer
 	host     hostPaths           // the host files ygg doctor --host reads; the zero value is the real ones
 	environ  func() []string     // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
+	unset    func(string) error  // takes a variable out of the process's environment; nil leaves it
 	holder   *credentials.Holder // the credentials of this process, made at their first use
 	learnt   map[string]bool     // the configs the holder has taken, by path
 }

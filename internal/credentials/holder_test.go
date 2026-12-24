@@ -656,3 +656,56 @@ func TestAddAfterACommandStartedRefusesANewTokenVariable(t *testing.T) {
 		t.Errorf("a variable that is not set: %v", err)
 	}
 }
+
+// taken records the names a holder or a load takes out of the environment.
+type taken struct{ names []string }
+
+func (t *taken) unset(name string) error {
+	t.names = append(t.names, name)
+	slices.Sort(t.names)
+	return nil
+}
+
+func TestTheHolderTakesWhatItReadOutOfTheEnvironment(t *testing.T) {
+	t.Parallel()
+	f := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "SHOP_PAT"}}}
+	env := environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude", "SHOP_PAT=made-up-shop", "OTHER=kept")
+	var out taken
+	h := New(f, env, nil, true, Unsetting(out.unset))
+	defer h.Close()
+	want := []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "SHOP_PAT", "YGG_TRACKER_TOKEN"}
+	if !slices.Equal(out.names, want) {
+		t.Errorf("taken out: %q, want %q", out.names, want)
+	}
+	// What was read is still served, and Environ gives what the holder was given.
+	if got, err := h.Get(context.Background(), schema.CredentialClaude); err != nil || got != "made-up-claude" {
+		t.Errorf("Get() = %q, %v", got, err)
+	}
+	if got, ok, err := h.Tracker(context.Background(), f.Trackers[0]); err != nil || !ok || got != "made-up-shop" {
+		t.Errorf("Tracker() = %q, %t, %v", got, ok, err)
+	}
+	if got := h.Environ(); !slices.Equal(got, env) {
+		t.Errorf("Environ() = %q, want %q", got, env)
+	}
+	// A config taken later has its new name taken out, and no name twice.
+	if err := h.Add(&schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "DOCS_PAT"}, f.Trackers[0]}}); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"CLAUDE_CODE_OAUTH_TOKEN", "DOCS_PAT", "OPENROUTER_API_KEY", "SHOP_PAT", "YGG_TRACKER_TOKEN"}
+	if !slices.Equal(out.names, want) {
+		t.Errorf("taken out after Add: %q, want %q", out.names, want)
+	}
+}
+
+// serial: the test sets environment variables with t.Setenv.
+func TestAHolderWithNoHookChangesNoEnvironment(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up-claude")
+	h := New(nil, environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude"), nil, true)
+	defer h.Close()
+	if _, err := h.Get(context.Background(), schema.CredentialClaude); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "made-up-claude" {
+		t.Error("the variable left the process's environment")
+	}
+}

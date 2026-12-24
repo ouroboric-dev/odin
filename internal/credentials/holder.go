@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -44,12 +45,31 @@ var envVars = map[string]string{
 // EnvVar is the variable a credential is read from when the config names no command.
 func EnvVar(name string) string { return envVars[name] }
 
+// Variables names the variables that hold a credential whatever a config says: the two credentials' and the one a
+// tracker's adapter is handed its token in. A config's token_env variables come on top of them.
+func Variables() []string {
+	names := slices.AppendSeq([]string{gungnir.TrackerTokenEnv}, maps.Values(envVars))
+	slices.Sort(names)
+	return names
+}
+
+// Option changes how New makes a holder.
+type Option func(*Holder)
+
+// Unsetting has the holder call unset for each credential variable of every config it takes, once it has the
+// environment it was given, so that unset may take the variable out of the process's environment: the holder still
+// serves it. Only the real program does that. With no Unsetting a holder changes no environment.
+func Unsetting(unset func(string) error) Option {
+	return func(h *Holder) { h.unset = unset }
+}
+
 // Holder serves the credentials of one ygg process. It is safe for use by several goroutines.
 type Holder struct {
 	sources  map[string]schema.CredentialSource // of the config the holder was made from
 	environ  []string
 	stderr   io.Writer
 	terminal bool
+	unset    func(string) error // nil, or Unsetting's
 
 	// life is the context of every command: Close ends it, no caller does.
 	life    context.Context
@@ -80,7 +100,7 @@ type answer struct {
 
 // New makes the holder of one ygg process. environ is the environment as "NAME=value" lines. The commands'
 // standard error goes to stderr; terminal says whether a person can be asked to unlock a secret tool.
-func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *Holder {
+func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool, opts ...Option) *Holder {
 	if f == nil {
 		f = &schema.Factory{}
 	}
@@ -90,13 +110,26 @@ func New(f *schema.Factory, environ []string, stderr io.Writer, terminal bool) *
 	}
 	life, end := context.WithCancel(context.Background())
 	h := &Holder{sources: f.Credentials, environ: slices.Clone(environ), stderr: stderr, terminal: terminal,
-		life: life, end: end, answers: map[string]*answer{}, secret: map[string]bool{gungnir.TrackerTokenEnv: true}}
-	for _, v := range envVars {
-		h.secret[v] = true
+		life: life, end: end, answers: map[string]*answer{}, secret: map[string]bool{}}
+	for _, opt := range opts {
+		opt(h)
 	}
-	_ = h.Add(f) // no command has started, so none is refused
+	for _, name := range Variables() {
+		h.secret[name] = true
+		if h.unset != nil {
+			// Only an empty or impossible name fails, and these are neither.
+			_ = h.unset(name)
+		}
+	}
+	// No command has started, so none is refused. A variable that could not be taken out of the process is kept from
+	// every command all the same, and UnsetOnLoad has already refused the config that named it.
+	_ = h.Add(f)
 	return h
 }
+
+// Environ returns the environment the holder was given, credential variables included: what a ygg that this one
+// starts gets, so that it works when the source is the environment.
+func (h *Holder) Environ() []string { return slices.Clone(h.environ) }
 
 // Add has the holder take a further config, for a process that deals with more than one. Values covers what f names,
 // and no command that starts from now on is given a variable f names for a token. So a caller adds every config before
@@ -117,9 +150,13 @@ func (h *Holder) Add(f *schema.Factory) error {
 		}
 	}
 	h.configs = append(h.configs, f)
+	var unsetErr error
 	for _, t := range f.Trackers {
-		if t.TokenEnv != "" {
+		if t.TokenEnv != "" && !h.secret[t.TokenEnv] {
 			h.secret[t.TokenEnv] = true
+			if h.unset != nil {
+				unsetErr = errors.Join(unsetErr, h.unset(t.TokenEnv))
+			}
 		}
 	}
 	// Never nil: exec hands a command with a nil environment the whole environment of this process.
@@ -130,7 +167,7 @@ func (h *Holder) Add(f *schema.Factory) error {
 		}
 	}
 	h.child = child
-	return nil
+	return unsetErr
 }
 
 // set says whether the environment the holder was given has the variable name.

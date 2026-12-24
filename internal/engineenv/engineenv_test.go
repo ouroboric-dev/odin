@@ -164,3 +164,22 @@ func TestNewDriverFindsTheInstalledCLI(t *testing.T) {
 		t.Fatalf("with CLI: %q, %v", d.Devcontainer, err)
 	}
 }
+
+// The sandbox driver's engine calls get the variables its allowlist names: no credential of ygg's environment.
+// serial: the test sets environment variables with t.Setenv.
+func TestTheDriversToolsInheritNoCredential(t *testing.T) {
+	credentials := []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "YGG_TRACKER_TOKEN", "SHOP_PAT"}
+	for _, name := range credentials {
+		t.Setenv(name, "made-up")
+	}
+	d, err := NewDriver("unix:///nonexistent.sock", sandbox.Config{}, t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := d.Env()
+	for _, name := range credentials {
+		if _, ok := lookup(env, name); ok {
+			t.Errorf("an engine call gets %s", name)
+		}
+	}
+}

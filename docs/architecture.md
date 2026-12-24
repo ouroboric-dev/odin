@@ -934,6 +934,19 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   most once in the life of the process. The command runs under no caller's context: a caller that is cancelled stops
   waiting, and the command goes on and answers the others. For a credential with no command it reads the environment variable
   (`CLAUDE_CODE_OAUTH_TOKEN`, `OPENROUTER_API_KEY`, the tracker's `token_env`).
+- Every program that `ygg` starts on the host gets an environment without `CLAUDE_CODE_OAUTH_TOKEN`,
+  `OPENROUTER_API_KEY`, `YGG_TRACKER_TOKEN` and each variable that a tracker's `token_env` names. The program keeps the
+  environment it was started with for the holder and for `report --redact`, and takes those variables out of its own:
+  the three fixed names before it starts anything, a `token_env` name as soon as a config that names it loads. A
+  command that loads no config (`ygg init`, `ygg models setup`, `ygg project sync`) knows no `token_env` name, so its
+  programs still get such a variable. The host's checks, `oasdiff`, the tracker's adapter and the sandbox's engine
+  calls get only the variables each names for itself.
+- Two programs get a credential: the session, to which the adapter gives the one it needs, and a `ygg` that the
+  dashboard or the graph editor starts, which gets the environment the server was started with, so that it works when
+  the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.
+- The environment is the weakest source: the system still shows the environment a process was started with, in
+  `/proc/<pid>/environ`, to every process of the same user for as long as `ygg` lives, whatever `ygg` takes out of it
+  afterwards. A command in the config leaves no credential there.
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
 - `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
   each credential variable that is set. It hides each as written, without the white space around it, line by line

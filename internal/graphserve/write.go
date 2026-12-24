@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -30,6 +31,7 @@ import (
 // Command is one process the server asks its Starter to start.
 type Command struct {
 	Args []string // the arguments of ygg: run approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT], or run rm (clean.go)
+	Env  []string // the process's environment, credential variables included; nil inherits this process's
 	Out  *os.File // where the process's standard output and error go; never nil (the Output sink, else the null device)
 }
 
@@ -52,12 +54,23 @@ func startYgg(c Command) (func() error, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe, c.Args...) //nolint:gosec // G204: the program is this executable and no shell is involved; the arguments are the verb, a run id that run.ValidID accepted, a gate and a one-line note, built in serveAnswer
+	cmd.Env = c.Env
 	cmd.Stdout, cmd.Stderr = c.Out, c.Out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	return cmd.Wait, nil
+}
+
+// environOf is the environment a ygg that the server starts gets: the one the holder was given, which this process's
+// own no longer is, so that the started ygg works when a credential's source is the environment. With no holder it is
+// this process's.
+func environOf(h *credentials.Holder) []string {
+	if h == nil {
+		return nil
+	}
+	return h.Environ()
 }
 
 // maxAnswerBody is the most a request of these routes may carry.
@@ -153,7 +166,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	wait, err := s.start(Command{Args: args, Out: out})
+	wait, err := s.start(Command{Args: args, Env: environOf(s.credentials), Out: out})
 	if err != nil {
 		_ = out.Close() // the process is not running: nothing was written to lose
 		s.release(dir)

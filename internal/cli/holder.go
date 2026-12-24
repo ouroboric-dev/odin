@@ -4,13 +4,40 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"slices"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
+
+// takeCredentials keeps the environment ygg was started with for what reads a credential, and takes the credential
+// variables out of the process's own, before any program starts. A config's token_env variables follow as each config
+// loads (Main sets credentials.UnsetOnLoad).
+func (c *command) takeCredentials(unset func(string) error) error {
+	environ := c.env()
+	c.environ = func() []string { return slices.Clone(environ) }
+	c.unset = unset
+	for _, name := range credentials.Variables() {
+		if err := unset(name); err != nil {
+			return fmt.Errorf("taking %s out of the environment: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// sub is a command that runs inside c, with its output on out: it reads credentials from where c does.
+func (c *command) sub(ctx context.Context, out io.Writer) *command {
+	return &command{ctx: ctx, in: c.in, out: out, err: out, host: c.host, environ: c.environ, unset: c.unset}
+}
+
+// newHolder is the holder of this process, made of f, which is nil for a command that reads no config.
+func (c *command) newHolder(f *schema.Factory) *credentials.Holder {
+	return credentials.New(f, c.env(), c.err, isTerminal(c.in), credentials.Unsetting(c.unset))
+}
 
 // holderFor is the one holder of this process's credentials, which has taken the config at path too. It is made at
 // the first config that loads, and is nil while none has: the run that is given none refuses that config in its own
@@ -34,7 +61,7 @@ func (c *command) learn(path string) error {
 		return err
 	}
 	if c.holder == nil {
-		c.holder = credentials.New(f, c.env(), c.err, isTerminal(c.in))
+		c.holder = c.newHolder(f)
 	} else if err := c.holder.Add(f); err != nil {
 		return err
 	}
