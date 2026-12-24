@@ -39,12 +39,12 @@ func TestLoadRefusesATokenEnvThatDoesNotLookLikeASecret(t *testing.T) {
 		path := configOf(t, "trackers:\n"+tracker("acme/shop", name)+validRest)
 		f, data, err := credentials.Load(path, adapters.All)
 		want := path + `: trackers: project "acme/shop": token_env ` + name +
-			" does not look like the name of a secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL"
+			" does not look like the name of a secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT"
 		if f != nil || data == nil || err == nil || err.Error() != want {
 			t.Errorf("Load() with %s = %v, %v; want no config and %q", name, f, err, want)
 		}
 	}
-	for _, name := range []string{"TRACKER_TOKEN", "api_key", "SHOP_SECRET", "DB_PASSWORD", "GCP_CREDENTIALS"} {
+	for _, name := range []string{"TRACKER_TOKEN", "GH_PAT", "api_key", "SHOP_SECRET", "DB_PASSWORD", "GCP_CREDENTIALS"} {
 		if _, _, err := credentials.Load(configOf(t, "trackers:\n"+tracker("acme/shop", name)+validRest), adapters.All); err != nil {
 			t.Errorf("Load() with %s = %v", name, err)
 		}
@@ -82,6 +82,21 @@ func TestTheTokenNamesOfAConfigsBytesAreTakenOut(t *testing.T) {
 		out = nil
 		if err := credentials.UnsetTokenEnvs([]byte(c.body)); err != nil || !slices.Equal(out, c.want) {
 			t.Errorf("%s: UnsetTokenEnvs() = %v, taken out %q, want %q", what, err, out, c.want)
+		}
+	}
+}
+
+// A personal access token's variable ends in _PAT. PAT anywhere else makes no secret: PATH holds it.
+func TestSecretNameTakesAPersonalAccessTokensName(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"GH_PAT", "GITLAB_PAT", "gh_pat"} {
+		if !credentials.SecretName(name) {
+			t.Errorf("SecretName(%q) = false", name)
+		}
+	}
+	for _, name := range []string{"PATH", "XDG_DATA_PATH", "PATTERN", "PAT_DIR", "COMPAT"} {
+		if credentials.SecretName(name) {
+			t.Errorf("SecretName(%q) = true", name)
 		}
 	}
 }

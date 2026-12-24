@@ -406,3 +406,12 @@ func TestRedactFloorIsOnTheTrimmedValue(t *testing.T) {
 		t.Errorf("redact() = %q, want %q", got, want)
 	}
 }
+
+// The value of a variable whose name ends in _PAT is hidden with no config naming it.
+func TestRedactHidesAPersonalAccessToken(t *testing.T) {
+	t.Parallel()
+	got := redact("a made-up-access-value b /made-up/search/path", []string{"GH_PAT=made-up-access-value", "PATH=/made-up/search/path"}, nil)
+	if want := "a " + redacted + " b /made-up/search/path"; got != want {
+		t.Errorf("redact() = %q, want %q", got, want)
+	}
+}

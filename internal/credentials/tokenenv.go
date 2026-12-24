@@ -18,18 +18,23 @@ var UnsetOnLoad func(string) error
 // secretWords are what the name of a secret's variable holds, in any letter case.
 var secretWords = []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"}
 
+// secretSuffix ends the name of a personal access token's variable, such as GH_PAT. It is a suffix and not one of the
+// words, since PATH holds PAT.
+const secretSuffix = "_PAT"
+
 // SecretName says whether the environment variable name looks like the name of a secret. A report hides the value of
 // such a variable, and a tracker's token_env must be one: ygg takes it out of its environment, so it is never a
 // variable that ygg or its tools read, such as PATH.
 func SecretName(name string) bool {
 	up := strings.ToUpper(name)
-	return slices.ContainsFunc(secretWords, func(w string) bool { return strings.Contains(up, w) })
+	return strings.HasSuffix(up, secretSuffix) ||
+		slices.ContainsFunc(secretWords, func(w string) bool { return strings.Contains(up, w) })
 }
 
 // secretForm completes the refusal of a name that SecretName does not take.
 func secretForm() string {
 	last := len(secretWords) - 1
-	return "such a name holds " + strings.Join(secretWords[:last], ", ") + " or " + secretWords[last]
+	return "such a name holds " + strings.Join(secretWords[:last], ", ") + " or " + secretWords[last] + ", or ends in " + secretSuffix
 }
 
 // UnsetTokenEnvs takes the variables that the factory config in data names with token_env out of the program's

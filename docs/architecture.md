@@ -945,10 +945,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that variable; the three fixed names are always removed. Such are `ygg init`, `ygg project sync`,
   `ygg library pin`, `ygg run rm --no-containers`, and `ygg dashboard serve` until it has loaded a run's config.
 - A `token_env` must look like the name of a secret, since `ygg` takes it out of its own environment: its name holds
-  `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, in any letter case (the rule by which a report takes a
-  variable for a secret). Any other, such as `PATH`, `HOME` or `XDG_STATE_HOME`, is never taken out, and the config is
-  refused: `<file>: trackers: project "<name>": token_env <NAME> does not look like the name of a secret: such a name
-  holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL`.
+  `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, or ends in `_PAT`, in any letter case (the rule by which a
+  report takes a variable for a secret). Any other, such as `PATH`, `HOME` or `XDG_STATE_HOME`, is never taken out,
+  and the config is refused: `<file>: trackers: project "<name>": token_env <NAME> does not look like the name of a
+  secret: such a name holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL, or ends in _PAT`.
 - Two programs get a credential: the session, to which the adapter gives the one it needs, and a `ygg` that the
   dashboard or the graph editor starts, which gets the environment the server was started with, so that it works when
   the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.
