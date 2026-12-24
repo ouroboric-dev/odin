@@ -287,8 +287,13 @@ func TestLoadFromAPipe(t *testing.T) {
 		t.Parallel()
 		path := pipe(t, withCommand)
 		f, _, err := credentials.Load(path, adapters.All)
-		if f != nil || err == nil || !strings.Contains(err.Error(), path) {
-			t.Errorf("Load = %v, %v; want a refusal that names %s", f, err, path)
+		want := path + ": a credential's command may only be named in a config file whose place can be checked"
+		if f != nil || err == nil || err.Error() != want || !errors.Is(err, credentials.ErrPlaceUnknown) {
+			t.Errorf("Load = %v, %v; want %q", f, err, want)
+		}
+		again := pipe(t, withCommand)
+		if err := credentials.CheckPlace(again, naming()); !errors.Is(err, credentials.ErrPlaceUnknown) {
+			t.Errorf("CheckPlace = %v, want ErrPlaceUnknown", err)
 		}
 	})
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,5 +146,68 @@ func TestDoctorOfTheHostRefusesACredentialCommandInsideARepository(t *testing.T)
 	for _, args := range [][]string{{"doctor", "--host"}, {"doctor", "--gpu", "--config", config}, {"doctor", "--models"}} {
 		code, out, errOut := ygg(t, args...)
 		wantRefusal(t, code, out+errOut, line, marker)
+	}
+}
+
+// pipe is a path to a pipe that holds text, as --config <(...) gives one. It can be read once.
+func pipe(t *testing.T, text string) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Skipf("no pipe: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	if _, err := w.WriteString(text); err != nil { // far less than a pipe holds
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/proc/self/fd/%d", r.Fd())
+	if _, err := os.Stat(path); err != nil {
+		t.Skipf("this platform names no open file under /proc/self/fd: %v", err)
+	}
+	return path
+}
+
+// Doctor reads a config once, so a config on a pipe gives the report the same config gives in a file.
+func TestDoctorOfAConfigOnAPipe(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+
+	t.Run("no command", func(t *testing.T) {
+		t.Parallel()
+		wantCode, want, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+		path := pipe(t, read(t, config))
+		code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", path)
+		if got := strings.ReplaceAll(out, path, config); code != wantCode || got != want {
+			t.Errorf("doctor of a pipe: exit %d (%s)\n%s\nwant exit %d\n%s", code, errOut, got, wantCode, want)
+		}
+	})
+
+	t.Run("a command", func(t *testing.T) {
+		t.Parallel()
+		refusedCopy, _, marker := refusedConfig(t, read(t, config))
+		path := pipe(t, read(t, refusedCopy))
+		code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", path)
+		wantRefusal(t, code, out+errOut, path+": a credential's command may only be named in a config file whose place can be checked", marker)
+	})
+}
+
+// The sections of the host read the config too, and share the one reading with each other and the project section.
+// serial: it sets the process environment
+func TestDoctorOfTheHostReadsAConfigOnAPipeOnce(t *testing.T) {
+	g := newGPUFixture(t)
+	dir, _ := project(t, "script.yaml", "")
+	doctor := func(config string) (int, string) {
+		g.out.Reset()
+		code := g.cmd.doctor([]string{"--host", "--gpu", "--models", "--project", dir, "--config", config})
+		return code, g.out.String()
+	}
+	wantCode, want := doctor(g.config)
+	path := pipe(t, read(t, g.config))
+	code, out := doctor(path)
+	if got := strings.ReplaceAll(out, path, g.config); code != wantCode || got != want {
+		t.Errorf("doctor of a pipe: exit %d\n%s\nwant exit %d\n%s", code, got, wantCode, want)
 	}
 }

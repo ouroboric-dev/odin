@@ -99,8 +99,8 @@ func loadedModel(entries []modelEntry) string {
 
 // checkModelServer is the models section of ygg doctor. It returns why the section cannot run (the config has no
 // models: entry or no sandbox engine), or "" when it ran. It starts, stops and loads nothing.
-func (c *command) checkModelServer(configPath string, report func(level, what, msg string)) (why string) {
-	work, engine, data, why := sectionConfig(configPath)
+func (c *command) checkModelServer(configPath string, read configReader, report func(level, what, msg string)) (why string) {
+	work, engine, data, why := sectionConfig(configPath, read)
 	if why != "" {
 		return why
 	}

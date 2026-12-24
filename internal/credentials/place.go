@@ -16,18 +16,22 @@ import (
 // work tree.
 var ErrInRepository = errors.New("a credential's command may only be named in a config outside every repository")
 
+// ErrPlaceUnknown is wrapped by the refusal of a config that names a credential's command and can be read, but whose
+// path cannot be resolved, such as a pipe.
+var ErrPlaceUnknown = errors.New("a credential's command may only be named in a config file whose place can be checked")
+
 // maxLinks is how many links the walk to a config follows before it calls the path a loop, as Linux does.
 const maxLinks = 40
 
 // Load reads and parses the operator's factory.yaml at configPath, and refuses it by its place as CheckPlace does.
 // It reads the very file whose place it judged: the path's links are resolved once, before the read. A path that
 // cannot be resolved and can be read, such as a pipe, has no place to judge: its config is taken only when it names
-// no command. Errors name the path as given. The bytes are returned whenever they were read, with a refusal too; the
+// no command (ErrPlaceUnknown). Errors name the path as given. The bytes are returned whenever they were read, with a refusal too; the
 // config only without one.
 func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
 	file, place, unresolved := resolve(configPath)
 	if unresolved != nil {
-		file, place = configPath, unresolved
+		file, place = configPath, fmt.Errorf("%s: %w", configPath, ErrPlaceUnknown)
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // the config the operator names
 	if err != nil {
@@ -53,10 +57,13 @@ func CheckPlace(configPath string, f *schema.Factory) error {
 		return nil
 	}
 	_, place, err := resolve(configPath)
-	if err != nil {
-		return err
+	if err == nil {
+		return place
 	}
-	return place
+	if _, statErr := os.Stat(configPath); statErr == nil { // it is there, as a pipe is, and has no place
+		return fmt.Errorf("%s: %w", configPath, ErrPlaceUnknown)
+	}
+	return err
 }
 
 // resolve walks configPath one name at a time and returns the file it ends at, a path with no link in it. place is why

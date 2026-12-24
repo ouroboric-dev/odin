@@ -52,25 +52,26 @@ func (c *command) doctor(args []string) int {
 			bad = true
 		}
 	}
+	read := readOnce()
 	rootOnly := f.set["root"] && !f.set["project"] && !f.host && !f.gpu // an instance root alone: its tree, no runs
-	if err := misplacedConfig(f, rootOnly); err != nil {
+	if err := misplacedConfig(f, rootOnly, read); err != nil {
 		report("ERROR", "config", err.Error())
 		return ExitRefused
 	}
 	if rootOnly {
-		c.checkProject(f, f.project, report, true)
+		c.checkProject(f, f.project, read, report, true)
 		return exit(bad)
 	}
 	all := !f.host && !f.gpu && !f.models && !f.set["project"] // no section flag: every section
 	if all || f.host {
-		c.checkHost(f.config, f.set["config"], report)
+		c.checkHost(f.config, f.set["config"], read, report)
 	}
 	if all || f.gpu {
 		cfg := ""
 		if f.set["config"] {
 			cfg = f.config
 		}
-		if why := c.checkGPU(cfg, report); why != "" {
+		if why := c.checkGPU(cfg, read, report); why != "" {
 			if all {
 				report("SKIP", "gpu", "skipped: "+why)
 			} else {
@@ -84,7 +85,7 @@ func (c *command) doctor(args []string) int {
 		if f.set["config"] {
 			cfg = f.config
 		}
-		if why := c.checkModelServer(cfg, report); why != "" {
+		if why := c.checkModelServer(cfg, read, report); why != "" {
 			if all {
 				report("SKIP", "models", "skipped: "+why)
 			} else {
@@ -98,7 +99,7 @@ func (c *command) doctor(args []string) int {
 		project, found := projectAbove(f.project)
 		switch {
 		case found:
-			c.checkProject(f, project, report, false)
+			c.checkProject(f, project, read, report, false)
 		case all:
 			report("SKIP", "project", "skipped: "+dir+" is in no project (no umbrella.yaml above it)")
 		default:
@@ -112,10 +113,32 @@ func (c *command) doctor(args []string) int {
 	return exit(bad)
 }
 
+// configReader is credentials.Load of a config: the parsed config, the bytes read and the error.
+type configReader func(path string) (*schema.Factory, []byte, error)
+
+// readOnce is a configReader that reads each path once and answers from that reading after: doctor's sections share a
+// config, and one on a pipe can be read only once.
+func readOnce() configReader {
+	type reading struct {
+		f    *schema.Factory
+		data []byte
+		err  error
+	}
+	done := map[string]reading{}
+	return func(path string) (*schema.Factory, []byte, error) {
+		r, ok := done[path]
+		if !ok {
+			r.f, r.data, r.err = credentials.Load(path, adapters.All)
+			done[path] = r
+		}
+		return r.f, r.data, r.err
+	}
+}
+
 // misplacedConfig is the refusal of a config doctor would read that names a credential's command from inside a
-// repository, before any section reads it: the one --config names, else the factory.yaml the project section loads
+// repository, or from a place that cannot be checked, before any section runs: the one --config names, else the factory.yaml the project section loads
 // and the work folder's, which the sections of the host read. A config with any other fault is left to its section.
-func misplacedConfig(f *flags, rootOnly bool) error {
+func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 	paths := []string{f.config}
 	if !f.set["config"] {
 		if rootOnly {
@@ -132,7 +155,7 @@ func misplacedConfig(f *flags, rootOnly bool) error {
 		}
 	}
 	for _, path := range paths {
-		if _, err := loadFactory(path); errors.Is(err, credentials.ErrInRepository) {
+		if _, _, err := read(path); errors.Is(err, credentials.ErrInRepository) || errors.Is(err, credentials.ErrPlaceUnknown) {
 			return err
 		}
 	}
@@ -160,10 +183,10 @@ func projectAbove(dir string) (string, bool) {
 // checkProject is the project section: the config, the tree, the realms, graphs, budget, prices, grader, models
 // config and sandbox, then the runs, the ledger and the unfinished bumps. With rootOnly it checks the tree at
 // --root alone.
-func (c *command) checkProject(f *flags, project string, report func(level, what, msg string), rootOnly bool) {
+func (c *command) checkProject(f *flags, project string, read configReader, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
 	if !rootOnly || f.set["config"] {
-		factory = checkConfig(f.config, report)
+		factory = checkConfig(f.config, read, report)
 	}
 	root := f.root
 	if root == "" {
@@ -271,8 +294,8 @@ func exit(bad bool) int {
 	return ExitDone
 }
 
-func checkConfig(path string, report func(level, what, msg string)) *schema.Factory {
-	f, err := loadFactory(path)
+func checkConfig(path string, read configReader, report func(level, what, msg string)) *schema.Factory {
+	f, _, err := read(path)
 	if err != nil {
 		var ce *schema.CapsError
 		if errors.As(err, &ce) {
