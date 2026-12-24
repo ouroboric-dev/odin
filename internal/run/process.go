@@ -18,6 +18,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/process"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/library"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/tree"
@@ -74,12 +75,11 @@ func readFactory(config string) (*schema.Factory, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := os.ReadFile(p)
+	cfg, data, err := credentials.Load(p, adapters.All)
 	if err != nil {
 		return nil, nil, err
 	}
-	cfg, err := schema.ParseFactory(p, data, adapters.All)
-	return cfg, data, err
+	return cfg, data, nil
 }
 
 // parseSet reads the --set values: <name>=<value>, the name and the value trimmed, each name once. The value stays

@@ -137,8 +137,8 @@ func hostPathsExist(v any) bool {
 
 // checkGPU is the gpu section of ygg doctor. It returns why the section cannot run (no models are configured, or no
 // sandbox engine), or "" when it ran. What it found is a line of the report; it runs no sudo and writes nothing.
-func (c *command) checkGPU(configPath string, report func(level, what, msg string)) (why string) {
-	work, engine, _, why := sectionConfig(configPath)
+func (c *command) checkGPU(configPath string, read configReader, report func(level, what, msg string)) (why string) {
+	work, engine, _, why := sectionConfig(configPath, read)
 	if why != "" {
 		return why
 	}
@@ -175,7 +175,7 @@ func (c *command) checkGPU(configPath string, report func(level, what, msg strin
 
 // sectionConfig is what the gpu and models sections share: the work folder, the sandbox engine and the bytes of
 // the config at configPath (the work folder's factory.yaml when empty). why is set when the section cannot run.
-func sectionConfig(configPath string) (work, engine string, data []byte, why string) {
+func sectionConfig(configPath string, read configReader) (work, engine string, data []byte, why string) {
 	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
 	if err != nil {
 		return "", "", nil, err.Error()
@@ -184,8 +184,8 @@ func sectionConfig(configPath string) (work, engine string, data []byte, why str
 		configPath = filepath.Join(work, "factory.yaml")
 	}
 	var hc hostConfig
-	data, err = os.ReadFile(configPath) //nolint:gosec // the config the operator names, or the work folder's
-	if err != nil || yaml.Unmarshal(data, &hc) != nil || hc.Models == nil {
+	_, data, _ = read(configPath) // a config with a fault gives its bytes all the same
+	if data == nil || yaml.Unmarshal(data, &hc) != nil || hc.Models == nil {
 		return "", "", nil, "no models are configured"
 	}
 	if hc.Sandbox.Engine == "" {

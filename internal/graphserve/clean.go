@@ -18,7 +18,7 @@ import (
 	"unicode"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
-	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -324,7 +324,7 @@ func cleanConfig(ws workspace.Entry, dir string) (config, engine, why, way strin
 	if recorded != p {
 		return "", "", fmt.Sprintf("the run ran with the config %s, not %s, the factory.yaml of the workspace %s", way, quoted(p), ws.Name), way
 	}
-	f, err := schema.LoadFactory(p, adapters.All)
+	f, _, err := credentials.Load(p, adapters.All)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", "", fmt.Sprintf("the workspace %s has no %s any more", ws.Name, quoted(p)), way

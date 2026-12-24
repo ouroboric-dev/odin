@@ -23,6 +23,7 @@ import (
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/agents"
 	"github.com/ouroboric-dev/odin/internal/budget"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/leaf"
@@ -134,11 +135,11 @@ func Prepare(ctx context.Context, o Options) (*Setup, error) {
 	}
 	cfgData := o.configData
 	if cfgData == nil {
-		if cfgData, err = os.ReadFile(s.ConfigPath); err != nil {
-			return nil, err
-		}
+		s.Config, cfgData, err = credentials.Load(s.ConfigPath, adapters.All)
+	} else { // readFactory's bytes, which Load judged when it read them
+		s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData, adapters.All)
 	}
-	if s.Config, err = schema.ParseFactory(s.ConfigPath, cfgData, adapters.All); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	s.ConfigSHA256 = sum(cfgData)

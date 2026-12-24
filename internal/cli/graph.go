@@ -9,6 +9,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/graphserve"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -58,11 +59,7 @@ func (c *command) graph(args []string) int {
 			return c.refuse(fmt.Errorf("no run %s in %s", runID, project))
 		}
 	}
-	data, err := os.ReadFile(config)
-	if err != nil {
-		return c.refuse(err)
-	}
-	cfg, err := schema.ParseFactory(config, data, adapters.All)
+	cfg, _, err := credentials.Load(config, adapters.All)
 	if err != nil {
 		return c.refuse(err)
 	}

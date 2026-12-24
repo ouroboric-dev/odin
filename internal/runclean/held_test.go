@@ -166,3 +166,21 @@ func TestRealProbeEngine(t *testing.T) {
 		t.Errorf("no run.json: %q, %v", c, err)
 	}
 }
+
+// The engine of a config that names a credential's command inside a repository is not taken.
+func TestRealProbeEngineRefusesACredentialCommandInsideARepository(t *testing.T) {
+	t.Parallel()
+	dir := run.Dir(filepath.Join(t.TempDir(), "p"), idA)
+	repo := t.TempDir()
+	config := filepath.Join(repo, "factory.yaml")
+	write(t, filepath.Join(repo, ".git"), "gitdir: elsewhere\n")
+	write(t, config, "credentials:\n  claude:\n    command: [op]\n"+
+		"roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n"+
+		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"+
+		"sandbox:\n  engine: unix:///run/es.sock\n")
+	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"done","config_path":"`+config+`"}`)
+	_, engine, err := NewProbe().Engine(dir)
+	if engine != "" || err == nil || !strings.Contains(err.Error(), "a credential's command may only be named") {
+		t.Errorf("Engine = %q, %v; want the refusal", engine, err)
+	}
+}

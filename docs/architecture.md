@@ -938,6 +938,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   fails the `ygg` command that needed it. The message names the credential and the program and never holds the
   command's output: `credentials.claude: the command op failed: exit status 1`. When `ygg` has no terminal on its
   standard input the message adds that the secret tool may need to be unlocked first.
+- `ygg` refuses a config in which `credentials` or a tracker's `token` names a command when the config file, or any
+  link followed to it (a file's or a folder's), lies inside a git work tree: a folder that holds `.git`, or any folder
+  below one. A link that can be edited would choose the file. The message:
+  `<file>: a credential's command may only be named in a config outside every repository`.
+- `ygg` resolves the config's path once and reads the file it checked. A config on a path it cannot resolve but can
+  read, such as a pipe, is taken only when it names no command. The message:
+  `<file>: a credential's command may only be named in a config file whose place can be checked`.
+- Both refusals come when the config is loaded, before any command or session runs.
 
 ## Metrics
 

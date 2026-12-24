@@ -53,7 +53,7 @@ func orDefault(v, def string) string {
 // CLI ygg init installed, subordinate ids, delegated cgroup controllers and, when the config names models, a CDI
 // spec for the GPU. It needs no project, never starts or stops the engine, and writes nothing but what
 // engineenv.Env makes. After each ERROR or WARN line it reports a line of level "fix" that says what to do.
-func (c *command) checkHost(configFlag string, configGiven bool, report func(level, what, msg string)) {
+func (c *command) checkHost(configFlag string, configGiven bool, read configReader, report func(level, what, msg string)) {
 	fail := func(level, what, msg, fix string) {
 		report(level, what, msg)
 		report("fix", "", fix)
@@ -70,7 +70,7 @@ func (c *command) checkHost(configFlag string, configGiven bool, report func(lev
 			path = filepath.Join(work, "factory.yaml")
 		}
 		var hc hostConfig
-		engine, hasModels, err = hc.read(path)
+		engine, hasModels, err = hc.read(path, read)
 		if err != nil {
 			fail("ERROR", "host engine", err.Error(), "ygg init")
 		}
@@ -106,9 +106,9 @@ type hostConfig struct {
 }
 
 // read is the sandbox engine that the config at path names, and whether it has a models: entry.
-func (hc *hostConfig) read(path string) (engine string, models bool, err error) {
-	data, err := os.ReadFile(path) //nolint:gosec // the config the operator names, or the work folder's
-	if err != nil {
+func (hc *hostConfig) read(path string, read configReader) (engine string, models bool, err error) {
+	_, data, err := read(path) // a config with a fault gives its bytes all the same
+	if data == nil {
 		return "", false, err
 	}
 	if err := yaml.Unmarshal(data, hc); err != nil {
