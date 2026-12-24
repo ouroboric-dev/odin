@@ -22,23 +22,24 @@ func For(role schema.Role) string {
 	return ""
 }
 
-// Need asks for every credential the roles of f use, and for the token of each tracker entry given, and returns the
-// first failure, so that ygg refuses before a session starts: a command that fails, or a credential with no source,
-// which is one whose config names no command and whose variable is not set. The error of the latter wraps ErrNotSet.
-// A token_env variable that is set and empty passes: the adapter is handed it as it is. Every variable is looked at
-// before any command runs, so that nobody is asked to unlock a secret tool for what is refused.
+// Need asks for every credential the roles of f use, and for the token of each tracker entry given: NeedVariables,
+// which costs nothing, and then NeedCommands, so that nobody is asked to unlock a secret tool for what is refused.
 func (h *Holder) Need(ctx context.Context, f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) error {
-	var variables, commands []string
-	for _, role := range roles {
-		switch name := For(f.Roles[role]); {
-		case name == "":
-		case len(h.sources[name].Command) > 0:
-			commands = append(commands, name)
-		default:
-			variables = append(variables, name)
-		}
+	if err := h.NeedVariables(ctx, f, roles, trackers...); err != nil {
+		return err
 	}
-	for _, name := range variables {
+	return h.NeedCommands(ctx, f, roles, trackers...)
+}
+
+// NeedVariables looks at the variable of every such credential whose config names no command, and runs none. It
+// returns the refusal of the first that is not set, which wraps ErrNotSet. A token_env variable that is set and empty
+// passes: the adapter is handed it as it is.
+func (h *Holder) NeedVariables(ctx context.Context, f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) error {
+	for _, role := range roles {
+		name := For(f.Roles[role])
+		if name == "" || len(h.sources[name].Command) > 0 {
+			continue
+		}
 		if _, err := h.Get(ctx, name); errors.Is(err, ErrNotSet) {
 			return noSource("credentials."+name, err)
 		} else if err != nil {
@@ -57,9 +58,16 @@ func (h *Holder) Need(ctx context.Context, f *schema.Factory, roles []string, tr
 			return err
 		}
 	}
-	for _, name := range commands {
-		if _, err := h.Get(ctx, name); err != nil {
-			return err
+	return nil
+}
+
+// NeedCommands runs the command of every such credential that has one, once, and returns the first failure.
+func (h *Holder) NeedCommands(ctx context.Context, f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) error {
+	for _, role := range roles {
+		if name := For(f.Roles[role]); name != "" && len(h.sources[name].Command) > 0 {
+			if _, err := h.Get(ctx, name); err != nil {
+				return err
+			}
 		}
 	}
 	for _, t := range trackers {

@@ -255,23 +255,31 @@ func (c *command) runStart(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	var it *run.Item
-	var tracker *itemTracker
-	if f.set["item"] {
-		if f.item == "" {
-			return c.refuse(errors.New("--item needs a tracker item key"))
-		}
-		var code int
-		if it, tracker, code = c.readItem(f); it == nil {
-			return code
-		}
-	}
 	holder, err := c.holderFor(f.config)
 	if err != nil {
 		return c.refuse(err)
 	}
-	r, err := run.Start(c.ctx, run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
-		Set: f.sets, Libraries: f.libraries, Item: it, Credentials: holder})
+	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
+		Set: f.sets, Libraries: f.libraries, Credentials: holder}
+	var tracker *itemTracker
+	refused := errors.New("the item is refused") // readItem has said why
+	if f.set["item"] {
+		if f.item == "" {
+			return c.refuse(errors.New("--item needs a tracker item key"))
+		}
+		o.ReadItem = func(context.Context) (*run.Item, error) {
+			it, t, _ := c.readItem(f)
+			if it == nil {
+				return nil, refused
+			}
+			tracker = t
+			return it, nil
+		}
+	}
+	r, err := run.Start(c.ctx, o)
+	if errors.Is(err, refused) {
+		return ExitRefused
+	}
 	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		c.indexFailedStart(ws, f, failed.ID)

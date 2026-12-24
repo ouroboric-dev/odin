@@ -44,18 +44,21 @@ import (
 
 // Options say what to run.
 type Options struct {
-	Project   string            // the project umbrella (L1), inside an instance tree
-	Config    string            // factory.yaml
-	Graph     string            // a library graph, <library>/<graph> (spec §3.9); else the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
-	Realms    map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
-	Leaves    []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
-	Brief     string            // optional
-	Item      *Item             // a new run: the ready tracker item it starts from (--item)
-	Design    string            // the design input's folder (spec §4.1); a resume reads the project's copy instead
-	Resources string            // the folder of the operator's resource files
-	Resume    *State            // a resume: the run's state, which says whether an init node is still ahead
-	Mode      gungnir.Mode      // "" means the config's mode
-	Hooks     Hooks             // tests only
+	Project string            // the project umbrella (L1), inside an instance tree
+	Config  string            // factory.yaml
+	Graph   string            // a library graph, <library>/<graph> (spec §3.9); else the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
+	Realms  map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
+	Leaves  []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
+	Brief   string            // optional
+	Item    *Item             // a new run: the ready tracker item it starts from (--item)
+	// ReadItem, for a new run, reads that item in Item's place: after the variables of the run's credentials have been
+	// looked at, and before any credential's command runs. Its error is Start's, as it is.
+	ReadItem  func(context.Context) (*Item, error)
+	Design    string       // the design input's folder (spec §4.1); a resume reads the project's copy instead
+	Resources string       // the folder of the operator's resource files
+	Resume    *State       // a resume: the run's state, which says whether an init node is still ahead
+	Mode      gungnir.Mode // "" means the config's mode
+	Hooks     Hooks        // tests only
 
 	Set       []string          // a library graph: --set <name>=<value>, as given
 	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
@@ -292,25 +295,43 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session and
 	// anything a command records: Start writes the run, and Open its changes, only after this.
 	if !o.noSessions {
-		item := o.Item != nil || o.Resume != nil && o.Resume.Item != ""
-		if err := s.needCredentials(ctx, item); err != nil {
-			return nil, credentialRefusal{err}
+		if err := s.needCredentials(ctx, o); err != nil {
+			return nil, err
 		}
 	}
 	return s, nil
 }
 
 // needCredentials asks for the credentials of the roles the graph uses and, for a run of a tracker item, for the
-// token of the project's tracker: of the first entry that matches the project, as backlog.Resolve takes it.
-func (s *Setup) needCredentials(ctx context.Context, item bool) error {
+// token of the project's tracker: of the first entry that matches the project, as backlog.Resolve takes it. It looks
+// at every variable first; a new run of an item then has the item read, into s.Item; the commands run last. A refusal
+// of its own is a credentialRefusal, and one of the item's reading is returned as it is.
+func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	var trackers []schema.FactoryTracker
-	if item {
-		key := backlog.MatchKey(ctx, s.Project.Dir)
+	if o.Item != nil || o.ReadItem != nil || o.Resume != nil && o.Resume.Item != "" {
+		project, err := filepath.Abs(o.Project) // as backlog.Resolve matches it
+		if err != nil {
+			return err
+		}
+		key := backlog.MatchKey(ctx, project)
 		if i := slices.IndexFunc(s.Config.Trackers, func(t schema.FactoryTracker) bool { return t.Project == key }); i >= 0 {
 			trackers = s.Config.Trackers[i : i+1]
 		}
 	}
-	return s.credentials.Need(ctx, s.Config, slices.Sorted(maps.Keys(s.Agents)), trackers...)
+	roles := slices.Sorted(maps.Keys(s.Agents))
+	if err := s.credentials.NeedVariables(ctx, s.Config, roles, trackers...); err != nil {
+		return credentialRefusal{err}
+	}
+	if o.ReadItem != nil {
+		var err error
+		if s.Item, err = o.ReadItem(ctx); err != nil {
+			return err
+		}
+	}
+	if err := s.credentials.NeedCommands(ctx, s.Config, roles, trackers...); err != nil {
+		return credentialRefusal{err}
+	}
+	return nil
 }
 
 // credentialRefusal is the refusal of Prepare's credential check, which CheckCredentials tells from every other.
@@ -1228,13 +1249,15 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "home"), 0o755); err != nil {
 		return nil, err
 	}
-	if o.Item != nil {
+	if setup.Item == nil { // ReadItem gave none
 		setup.Item = o.Item
-		if err := os.WriteFile(filepath.Join(dir, "item.json"), o.Item.JSON, 0o644); err != nil { //nolint:gosec // the run's folder is as readable as run.json
+	}
+	if it := setup.Item; it != nil {
+		if err := os.WriteFile(filepath.Join(dir, "item.json"), it.JSON, 0o644); err != nil { //nolint:gosec // the run's folder is as readable as run.json
 			os.RemoveAll(dir)
 			return nil, err
 		}
-		text := itemBrief(o.Item, setup.BriefText, o.Brief != "")
+		text := itemBrief(it, setup.BriefText, o.Brief != "")
 		file := filepath.Join(dir, "brief.md")
 		if err := os.WriteFile(file, []byte(text), 0o644); err != nil { //nolint:gosec // the run's folder is as readable as run.json
 			os.RemoveAll(dir)

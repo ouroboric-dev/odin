@@ -19,7 +19,8 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runname"
 )
 
-// readItem reads the ready tracker item that --item names, before the run's folder exists, so a refusal creates nothing.
+// readItem reads the ready tracker item that --item names, while run.Start prepares the run (Options.ReadItem): a
+// refusal leaves nothing behind.
 func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 	key := f.item
 	refuse := func(format string, a ...any) (*run.Item, *itemTracker, int) {

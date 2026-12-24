@@ -679,3 +679,99 @@ func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
 		refusedThenTaken(t, dir, id, "task_retried", "retry", id, "gallery-T002")
 	})
 }
+
+// ygg run --item is under the order of every other run: every variable is looked at before a command runs and before
+// the tracker is asked for the item.
+func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
+	t.Parallel()
+	answers := map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}
+	// byCommand has the tracker's token of config come from a command, which leaves a line in the file it returns.
+	byCommand := func(t *testing.T, config string) string {
+		t.Helper()
+		marks := t.TempDir()
+		tool, runs := filepath.Join(marks, "secret-tool.sh"), filepath.Join(marks, "runs")
+		if err := os.WriteFile(tool, []byte("echo run >> "+runs+"\necho made-up-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		body := strings.Replace(read(t, config), "token_env: MY_TOKEN", "token: { command: [sh, "+tool+"] }", 1)
+		if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return runs
+	}
+	start := func(t *testing.T, dir, config string) []string {
+		return []string{"start", "--project", dir, "--config", config, "--graph", sandboxToy(t), "--item", "B-7"}
+	}
+	// refused wants the run refused with want, the tracker not asked and no run folder.
+	refused := func(t *testing.T, dir, config, want string, environ ...string) {
+		t.Helper()
+		code, out := commandStartedWith(t, environ, start(t, dir, config)...)
+		if code != ExitRefused || !strings.Contains(out, want) {
+			t.Errorf("run --item: exit %d, %q; want %d and %q", code, out, ExitRefused, want)
+		}
+		if reqs := requests(t, adirOf(t, config)); len(reqs) != 0 {
+			t.Errorf("the tracker was asked %d times", len(reqs))
+		}
+		if entries, _ := os.ReadDir(filepath.Join(dir, ".factory", "runs")); len(entries) != 0 {
+			t.Errorf("a refused run made a run folder: %v", entries)
+		}
+	}
+
+	t.Run("a role variable with a token command", func(t *testing.T) {
+		t.Parallel()
+		dir, config := itemProject(t, answers)
+		adir := adirOf(t, config) // read before the entry changes
+		claudeRole(t, config, "planner")
+		runs := byCommand(t, config)
+		code, out := commandStartedWith(t, nil, start(t, dir, config)...)
+		if code != ExitRefused || !strings.Contains(out, noClaude) {
+			t.Errorf("run --item: exit %d, %q; want %d and %q", code, out, ExitRefused, noClaude)
+		}
+		if _, err := os.Stat(runs); err == nil {
+			t.Error("the tracker's command ran")
+		}
+		if reqs := requests(t, adir); len(reqs) != 0 {
+			t.Errorf("the tracker was asked %d times", len(reqs))
+		}
+	})
+
+	t.Run("the token_env", func(t *testing.T) {
+		t.Parallel()
+		dir, config := itemProject(t, answers)
+		key := "trackers." + backlog.MatchKey(context.Background(), dir) + ".token"
+		refused(t, dir, config, key+": MY_TOKEN is not set: name a command under "+key+", or set the variable")
+	})
+
+	for name, command := range map[string]bool{"the item is read once": false, "the item is read once by a command": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := itemProject(t, answers)
+			adir := adirOf(t, config)
+			var runs string
+			environ := []string{madeUpTracker}
+			if command {
+				runs, environ = byCommand(t, config), nil
+			}
+			if code, out := commandStartedWith(t, environ, start(t, dir, config)...); code != ExitStopped {
+				t.Fatalf("run --item: exit %d, %q; want %d", code, out, ExitStopped)
+			}
+			gets := 0 // before the first update: a stop reads the item again, to warn of a change
+			for _, r := range requests(t, adir) {
+				if r.Op == gungnir.TrackerOpUpdate {
+					break
+				}
+				if r.Op == gungnir.TrackerOpGet {
+					gets++
+				}
+			}
+			if gets != 1 {
+				t.Errorf("the item was read %d times, want once", gets)
+			}
+			if command {
+				if got := read(t, runs); got != "run\n" {
+					t.Errorf("the tracker's command ran: %q, want once", got)
+				}
+			}
+		})
+	}
+}

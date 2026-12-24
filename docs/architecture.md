@@ -984,8 +984,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `token_env` variable that is set and empty passes, since the adapter is handed it as it is.
 - A run that is refused this way is left as it was: nothing is written to its files and no kept tracker update is sent
   before the check, a refused approval or rejection is not recorded, and the same command can be given again once the
-  credential has a source. `ygg run --item` reads the item from the tracker before this check, so it asks for the
-  tracker's token first.
+  credential has a source. `ygg run --item` reads the item from the tracker after every variable has been looked at,
+  and before any role's command runs; a `token.command` of the tracker runs for that reading.
 - A command that exits with a failure, prints nothing, prints more than 64 KiB or does not end within five minutes
   fails the `ygg` command that needed it. The message names the credential and the program and never holds the
   command's output: `credentials.claude: the command op failed: exit status 1`. When `ygg` has no terminal on its
