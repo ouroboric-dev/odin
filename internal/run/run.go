@@ -292,29 +292,31 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session and
 	// anything a command records: Start writes the run, and Open its changes, only after this.
 	if !o.noSessions {
-		if err := s.needCredentials(ctx); err != nil {
-			return nil, err
+		item := o.Item != nil || o.Resume != nil && o.Resume.Item != ""
+		if err := s.needCredentials(ctx, item); err != nil {
+			return nil, credentialRefusal{err}
 		}
 	}
 	return s, nil
 }
 
-// needCredentials asks for the credentials of the roles the graph uses, and for the token of the project's tracker
-// entry when that names a token_env: the first entry that matches the project, as backlog.Resolve takes it.
-func (s *Setup) needCredentials(ctx context.Context) error {
-	if err := s.credentials.Need(ctx, s.Config, slices.Sorted(maps.Keys(s.Agents))); err != nil {
-		return err
+// needCredentials asks for the credentials of the roles the graph uses and, for a run of a tracker item, for the
+// token of the project's tracker: of the first entry that matches the project, as backlog.Resolve takes it.
+func (s *Setup) needCredentials(ctx context.Context, item bool) error {
+	var trackers []schema.FactoryTracker
+	if item {
+		key := backlog.MatchKey(ctx, s.Project.Dir)
+		if i := slices.IndexFunc(s.Config.Trackers, func(t schema.FactoryTracker) bool { return t.Project == key }); i >= 0 {
+			trackers = s.Config.Trackers[i : i+1]
+		}
 	}
-	if len(s.Config.Trackers) == 0 {
-		return nil
-	}
-	key := backlog.MatchKey(ctx, s.Project.Dir)
-	i := slices.IndexFunc(s.Config.Trackers, func(t schema.FactoryTracker) bool { return t.Project == key })
-	if i < 0 {
-		return nil
-	}
-	return s.credentials.NeedTracker(ctx, s.Config.Trackers[i])
+	return s.credentials.Need(ctx, s.Config, slices.Sorted(maps.Keys(s.Agents)), trackers...)
 }
+
+// credentialRefusal is the refusal of Prepare's credential check, which CheckCredentials tells from every other.
+type credentialRefusal struct{ error }
+
+func (r credentialRefusal) Unwrap() error { return r.error }
 
 // prepareBudget says where the spend journal is, and the retry policy. The journal's folder is made
 // at the first session, not here: Prepare writes nothing.
@@ -1564,6 +1566,51 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	return r, nil
 }
 
+// CheckCredentials makes the credential check of Open, or of OpenForRetry when goesOn, and writes nothing: for a
+// command that does something for the run before it opens it. It returns the refusal of that check alone; whatever
+// else refuses the run, Open says.
+func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) error {
+	var opened openOptions
+	for _, opt := range opts {
+		opt(&opened)
+	}
+	project, err := filepath.Abs(project)
+	if err != nil || !ValidID(id) {
+		return nil //nolint:nilerr // Open refuses it
+	}
+	s, err := LoadState(Dir(project, id))
+	if err != nil || s.Outputs == nil || s.Status == StatusDone && !goesOn {
+		return nil //nolint:nilerr // Open refuses a run that cannot be read, and a done one asks for nothing
+	}
+	setup, err := prepareResumed(ctx, project, s, s.Mode, Hooks{}, opened, false)
+	var refusal credentialRefusal
+	switch {
+	case errors.As(err, &refusal):
+		return err
+	case err == nil && setup.ownsHolder:
+		setup.credentials.Close()
+	}
+	return nil
+}
+
+// prepareResumed is the Prepare of the run whose state is s. It writes nothing.
+func prepareResumed(ctx context.Context, project string, s *State, mode gungnir.Mode, h Hooks, opened openOptions, noSessions bool) (*Setup, error) {
+	dirs := map[string]string{}
+	for name, r := range s.Realms {
+		dirs[name] = r.Dir
+	}
+	// A library run resumes from its process pack, as it started: the libraries are not read again (spec §3.9).
+	process := s.ProcessSHA256 != ""
+	if process {
+		if err := s.checkProcessPack(); err != nil {
+			return nil, err
+		}
+	}
+	return Prepare(ctx, Options{Project: project, Config: s.ConfigPath, Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
+		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process,
+		Credentials: opened.credentials, noSessions: noSessions})
+}
+
 // open loads and checks the run in dir. goesOn opens a run that is done as one that goes on (OpenForRetry).
 func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, opened openOptions, ready, goesOn bool) (*Run, error) {
 	s, err := LoadState(dir)
@@ -1579,20 +1626,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	if mode == "" {
 		mode = s.Mode
 	}
-	dirs := map[string]string{}
-	for name, r := range s.Realms {
-		dirs[name] = r.Dir
-	}
-	// A library run resumes from its process pack, as it started: the libraries are not read again (spec §3.9).
-	process := s.ProcessSHA256 != ""
-	if process {
-		if err := s.checkProcessPack(); err != nil {
-			return nil, err
-		}
-	}
-	setup, err := Prepare(ctx, Options{Project: project, Config: s.ConfigPath, Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
-		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process,
-		Credentials: opened.credentials, noSessions: ended || !ready})
+	setup, err := prepareResumed(ctx, project, s, mode, h, opened, ended || !ready)
 	if err != nil {
 		return nil, err
 	}

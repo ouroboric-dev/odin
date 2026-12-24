@@ -970,17 +970,22 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   ends, a command that still runs is killed, with the processes below it, and waited for: no command outlives `ygg`.
 - The agent adapters take each credential from the holder, never from the environment of `ygg`: `claude-code` takes
   `claude`, and `opencode` and `pi` take `openrouter` on a model that is not `local/<name>`.
-- `ygg run`, and each command that takes a run up again (`resume`, `retry`, `approve`, `reject`), asks for the
-  credentials of its graph's roles after its other checks, before it starts a session or records anything. A command
-  that fails, or a credential with no source (the config names no command for it and its variable is not set, or is
-  empty), refuses it: `credentials.claude: CLAUDE_CODE_OAUTH_TOKEN is not set: name a command under
-  credentials.claude, or set the variable`. It asks in the same way for the token of the run's project when its
-  tracker entry names a `token_env`, and refuses when that variable is not set: `trackers.<project>.token: <NAME> is
-  not set: name a command under trackers.<project>.token, or set the variable`. A variable that is set and empty
-  passes, since the adapter is handed it as it is. The run is left as it was: a refused approval or rejection is not
-  recorded, and the same command can be given again once the credential has a source. A role on a local model and a
-  credential that no role of the graph uses are not asked for, and neither does opening a run to run no session (an
+- `ygg run`, and each command that takes a run up again (`resume`, `retry`, `approve`, `reject`), refuses before it
+  starts a session or records anything when a credential it needs fails: its command fails, or it has no source (the
+  config names no command for it and its variable is not set). It asks for the credentials of the roles of the run's
+  graph, on a resume too, and, for a run of a tracker item only, for the token of the run's project, by its
+  `token.command` or its `token_env`. A role on a local model, a credential that no role of the graph uses, and the
+  tracker's token of a run with no item are not asked for, and neither does opening a run to run no session (an
   export, or a run that is done) ask for any. A resume takes the source that the config names then.
+- That check looks first at every variable, which costs nothing, and only then runs the commands, once each. The
+  refusal of a credential with no source reads `credentials.claude: CLAUDE_CODE_OAUTH_TOKEN is not set: name a command
+  under credentials.claude, or set the variable`, and for a tracker `trackers.<project>.token: <NAME> is not set: name
+  a command under trackers.<project>.token, or set the variable`. A credential's variable that is empty is not set; a
+  `token_env` variable that is set and empty passes, since the adapter is handed it as it is.
+- A run that is refused this way is left as it was: nothing is written to its files and no kept tracker update is sent
+  before the check, a refused approval or rejection is not recorded, and the same command can be given again once the
+  credential has a source. `ygg run --item` reads the item from the tracker before this check, so it asks for the
+  tracker's token first.
 - A command that exits with a failure, prints nothing, prints more than 64 KiB or does not end within five minutes
   fails the `ygg` command that needed it. The message names the credential and the program and never holds the
   command's output: `credentials.claude: the command op failed: exit status 1`. When `ygg` has no terminal on its

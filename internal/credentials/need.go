@@ -22,34 +22,52 @@ func For(role schema.Role) string {
 	return ""
 }
 
-// Need asks for every credential the roles of f use, and returns the first failure, so that ygg refuses before a
-// session starts: a command that fails, or a credential with no source, which is one whose config names no command and
-// whose variable is not set. The error of the latter wraps ErrNotSet.
-func (h *Holder) Need(ctx context.Context, f *schema.Factory, roles []string) error {
+// Need asks for every credential the roles of f use, and for the token of each tracker entry given, and returns the
+// first failure, so that ygg refuses before a session starts: a command that fails, or a credential with no source,
+// which is one whose config names no command and whose variable is not set. The error of the latter wraps ErrNotSet.
+// A token_env variable that is set and empty passes: the adapter is handed it as it is. Every variable is looked at
+// before any command runs, so that nobody is asked to unlock a secret tool for what is refused.
+func (h *Holder) Need(ctx context.Context, f *schema.Factory, roles []string, trackers ...schema.FactoryTracker) error {
+	var variables, commands []string
 	for _, role := range roles {
-		name := For(f.Roles[role])
-		if name == "" {
-			continue
+		switch name := For(f.Roles[role]); {
+		case name == "":
+		case len(h.sources[name].Command) > 0:
+			commands = append(commands, name)
+		default:
+			variables = append(variables, name)
 		}
+	}
+	for _, name := range variables {
 		if _, err := h.Get(ctx, name); errors.Is(err, ErrNotSet) {
 			return noSource("credentials."+name, err)
 		} else if err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-// NeedTracker refuses a tracker entry that names a token_env whose variable is not set, with an error that wraps
-// ErrNotSet. A variable that is set and empty passes: the adapter is handed it as it is. It runs no command.
-func (h *Holder) NeedTracker(ctx context.Context, t schema.FactoryTracker) error {
-	if t.TokenEnv == "" {
-		return nil
+	for _, t := range trackers {
+		if t.TokenEnv == "" {
+			continue
+		}
+		if _, _, err := h.Tracker(ctx, t); errors.Is(err, ErrNotSet) {
+			if !h.set(t.TokenEnv) {
+				return noSource("trackers."+t.Project+".token", err)
+			}
+		} else if err != nil {
+			return err
+		}
 	}
-	if _, _, err := h.Tracker(ctx, t); errors.Is(err, ErrNotSet) && !h.set(t.TokenEnv) {
-		return noSource("trackers."+t.Project+".token", err)
-	} else if err != nil && !errors.Is(err, ErrNotSet) {
-		return err
+	for _, name := range commands {
+		if _, err := h.Get(ctx, name); err != nil {
+			return err
+		}
+	}
+	for _, t := range trackers {
+		if t.Token != nil {
+			if _, _, err := h.Tracker(ctx, t); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

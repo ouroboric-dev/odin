@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -471,25 +472,137 @@ func TestRunRefusesAtTheStartWithNoSource(t *testing.T) {
 		}
 	})
 
-	t.Run("the token of the project's tracker", func(t *testing.T) {
+	// A run with no item never asks the tracker, so its token is no need of the run.
+	t.Run("a run with no item and the tracker's variable not set", func(t *testing.T) {
 		t.Parallel()
-		dir, config := project(t, "script.yaml", "")
-		key := backlog.MatchKey(context.Background(), dir)
-		entry := "trackers:\n  - project: " + key + "\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: SHOP_TOKEN\n"
-		if err := os.WriteFile(config, []byte(entry+read(t, config)), 0o600); err != nil {
+		dir, config := itemProject(t, map[string]string{"describe": describeGithub})
+		code, out := commandStartedWith(t, nil, "start", "--project", dir, "--config", config, "--graph", sandboxToy(t))
+		if code != ExitStopped {
+			t.Errorf("run: exit %d, %q; want %d", code, out, ExitStopped)
+		}
+		id := runID(t, dir)
+		if code, out := commandStartedWith(t, nil, "resume", id, "--project", dir); code != ExitStopped {
+			t.Errorf("resume: exit %d, %q; want %d", code, out, ExitStopped)
+		}
+	})
+}
+
+// itemRunAtAGate is a run of a tracker item that waits at design-gate, started while the tracker took no update, so
+// that one is kept. It returns the project, the config, the adapter's folder and the run's id.
+func itemRunAtAGate(t *testing.T) (dir, config, adir, id string) {
+	t.Helper()
+	dir, config = itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
+	adir = adirOf(t, config)
+	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", sandboxToy(t), "--item", "B-7"); code != ExitStopped {
+		t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
+	}
+	id = runID(t, dir)
+	if _, _, kept := readPendingFile(t, dir, id); !kept {
+		t.Fatal("no update is kept")
+	}
+	setUpdate(t, adir, updateAns)
+	return dir, config, adir, id
+}
+
+const madeUpTracker = "MY_TOKEN=fake-token-123"
+
+// A refused command sends no kept tracker update and writes nothing; with the source, the same command sends it.
+func TestARefusalForNoSourceSendsNoKeptUpdate(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string][]string{
+		"resume":  {"resume"},
+		"approve": {"approve", "design-gate"},
+		"reject":  {"reject", "design-gate", "--reason", "made-up"},
+		"retry":   {"retry", "no-such-task"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, config, adir, id := itemRunAtAGate(t)
+			claudeRole(t, config, "planner")
+			args := append([]string{command[0], id}, append(command[1:], "--project", dir)...)
+			before, asked := runFolder(t, run.Dir(dir, id)), len(requests(t, adir))
+			code, out := commandStartedWith(t, []string{madeUpTracker}, args...)
+			if code != ExitRefused || !strings.Contains(out, noClaude) {
+				t.Errorf("with no source: exit %d, %q; want %d and %q", code, out, ExitRefused, noClaude)
+			}
+			if n := len(requests(t, adir)); n != asked {
+				t.Errorf("the refused command made %d adapter calls", n-asked)
+			}
+			if after := runFolder(t, run.Dir(dir, id)); !maps.Equal(before, after) {
+				t.Error("the refused command changed the run's folder")
+			}
+			_, out = commandStartedWith(t, []string{madeUpTracker, madeUpClaude}, args...)
+			if strings.Contains(out, noClaude) {
+				t.Errorf("with a source: %q", out)
+			}
+			if reqs := requests(t, adir); len(reqs) <= asked || reqs[asked].Op != gungnir.TrackerOpUpdate {
+				t.Errorf("the kept update is not sent: %+v", reqs[asked:])
+			}
+			if _, _, kept := readPendingFile(t, dir, id); kept {
+				t.Error("the update is still kept")
+			}
+		})
+	}
+}
+
+// The token of an item run's tracker is asked for at the start of a resume, whether a variable or a command gives it.
+func TestAnItemRunAsksForItsTrackersToken(t *testing.T) {
+	t.Parallel()
+	// refused resumes the run and wants want, nothing sent and nothing written.
+	refused := func(t *testing.T, dir, adir, id, want string) {
+		t.Helper()
+		before, asked := runFolder(t, run.Dir(dir, id)), len(requests(t, adir))
+		code, out := commandStartedWith(t, nil, "resume", id, "--project", dir)
+		if code != ExitRefused || !strings.Contains(out, want) {
+			t.Errorf("resume: exit %d, %q; want %d and %q", code, out, ExitRefused, want)
+		}
+		if n := len(requests(t, adir)); n != asked || !maps.Equal(before, runFolder(t, run.Dir(dir, id))) {
+			t.Errorf("the refused resume made %d adapter calls, or changed the run's folder", n-asked)
+		}
+	}
+
+	t.Run("token_env", func(t *testing.T) {
+		t.Parallel()
+		dir, config, adir, id := itemRunAtAGate(t)
+		key := "trackers." + backlog.MatchKey(context.Background(), dir) + ".token"
+		want := key + ": MY_TOKEN is not set: name a command under " + key + ", or set the variable"
+		refused(t, dir, adir, id, want)
+		// With no update kept, the check of the open is the one that refuses.
+		if err := os.Remove(filepath.Join(run.Dir(dir, id), pendingFile)); err != nil {
 			t.Fatal(err)
 		}
-		args := []string{"start", "--project", dir, "--config", config, "--graph", sandboxToy(t)}
-		code, out := commandStartedWith(t, nil, args...)
-		want := "trackers." + key + ".token: SHOP_TOKEN is not set: name a command under trackers." + key + ".token, or set the variable"
-		if code != ExitRefused || !strings.Contains(out, want) {
-			t.Errorf("run: exit %d, %q; want %d and %q", code, out, ExitRefused, want)
+		refused(t, dir, adir, id, want)
+		if code, out := commandStartedWith(t, []string{madeUpTracker}, "resume", id, "--project", dir); code != ExitStopped {
+			t.Errorf("resume with %s: exit %d, %q", config, code, out)
 		}
-		if entries, _ := os.ReadDir(filepath.Join(dir, ".factory", "runs")); len(entries) != 0 {
-			t.Errorf("a refused run made a run folder: %v", entries)
+	})
+
+	t.Run("token.command", func(t *testing.T) {
+		t.Parallel()
+		dir, config, adir, id := itemRunAtAGate(t)
+		marks := t.TempDir()
+		tool, runs := filepath.Join(marks, "secret-tool.sh"), filepath.Join(marks, "runs")
+		write := func(body string) {
+			t.Helper()
+			if err := os.WriteFile(tool, []byte("echo run >> "+runs+"\n"+body+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if code, out := commandStartedWith(t, []string{"SHOP_TOKEN=made-up"}, args...); code != ExitStopped {
-			t.Errorf("run with the token: exit %d, %q; want %d", code, out, ExitStopped)
+		body := strings.Replace(read(t, config), "token_env: MY_TOKEN", "token: { command: [sh, "+tool+"] }", 1)
+		if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		write("exit 1")
+		refused(t, dir, adir, id, "trackers."+backlog.MatchKey(context.Background(), dir)+".token: the command sh failed: exit status 1")
+		write("echo made-up-token")
+		if err := os.Remove(runs); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := commandStartedWith(t, nil, "resume", id, "--project", dir); code != ExitStopped {
+			t.Errorf("resume: exit %d, %q", code, out)
+		}
+		if got := read(t, runs); got != "run\n" {
+			t.Errorf("the tracker's command ran: %q, want once", got)
 		}
 	})
 }

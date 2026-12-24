@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -145,6 +146,27 @@ func TestStartAsksForTheCredentialsItsRolesNeed(t *testing.T) {
 			t.Errorf("the session's token = %q after %d runs of the command", got, ran(t, runs))
 		}
 	})
+}
+
+// A role whose variable is not set refuses the start before another role's command runs.
+func TestNoCommandRunsForAStartThatAVariableRefuses(t *testing.T) {
+	t.Parallel()
+	l := newLocalSetup(t, "alpha")
+	runs := filepath.Join(t.TempDir(), "runs")
+	cfg := l.config(t, "{ agent: opencode, model: openrouter/x/y }", "{ agent: claude-code, model: sonnet }",
+		"credentials:\n  claude: "+secretTool(t, runs, "echo made-up-answer")+"\n")
+	paid(t, cfg)
+	r, err := Start(ctx, Options{Project: l.project, Config: cfg, Graph: toySandbox(t), Hooks: l.hooks, Credentials: holderOf(t, cfg)})
+	if err == nil {
+		r.Close()
+	}
+	if !errors.Is(err, credentials.ErrNotSet) || !strings.HasPrefix(err.Error(), "credentials.openrouter: ") {
+		t.Errorf("Start() = %v, want the refusal of openrouter", err)
+	}
+	if n := ran(t, runs); n != 0 {
+		t.Errorf("claude's command ran %d times", n)
+	}
+	noRunFolder(t, l.project)
 }
 
 func TestAScriptedRunAsksForNone(t *testing.T) {

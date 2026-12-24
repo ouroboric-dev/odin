@@ -399,6 +399,28 @@ func writePending(dir, path string, data []byte) error {
 	return err
 }
 
+// checkThenSendPending is sendPending for a command that takes the run up again, goesOn for a retry: such a command
+// refuses a credential with no source before anything is sent or written, so the check of the open is made first. With
+// no update kept there is nothing to come before the open.
+func (c *command) checkThenSendPending(project, id string, goesOn bool) error {
+	if !run.ValidID(id) {
+		return nil
+	}
+	dir := run.Dir(project, id)
+	if _, err := os.Stat(filepath.Join(dir, pendingFile)); err != nil {
+		return nil //nolint:nilerr // nothing is kept
+	}
+	holder, err := c.holderOfRun(project, id)
+	if err != nil {
+		return err
+	}
+	if err := run.CheckCredentials(c.ctx, project, id, goesOn, run.WithCredentials(holder)); err != nil {
+		return err
+	}
+	c.sendPending(project, id)
+	return nil
+}
+
 // sendPending sends the update that run id of project kept in tracker-pending.json, once, before the command does its
 // work. It removes the file when the tracker takes the update, and warns and keeps it when not. It never changes the exit code.
 func (c *command) sendPending(project, id string) {
