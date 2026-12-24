@@ -68,8 +68,13 @@ func TestTheTokenNamesOfAConfigsBytesAreTakenOut(t *testing.T) {
 		"a key ygg does not know":    {"nonsense: 1\ntrackers:\n" + names + validRest, []string{"FIRST_TOKEN"}},
 		"trackers in the wrong form": {"trackers: { a: { token_env: MAP_TOKEN } }\n", []string{"MAP_TOKEN"}},
 		"a value by an alias":        {"x: &n ALIAS_TOKEN\ntrackers:\n  - { token_env: *n }\n", []string{"ALIAS_TOKEN"}},
-		"not YAML":                   {"trackers: [ { token_env: LOST_TOKEN\n\t:::", nil},
-		"not a mapping":              {"just words", nil},
+		// QklOQVJZX1RPS0VO is BINARY_TOKEN, and dG9rZW5fZW52 is token_env.
+		"a binary key":         {"nonsense: 1\ntrackers:\n  - { !!binary dG9rZW5fZW52 : KEY_TOKEN }\n", []string{"KEY_TOKEN"}},
+		"a binary value":       {"nonsense: 1\ntrackers:\n  - { token_env: !!binary QklOQVJZX1RPS0VO }\n", []string{"BINARY_TOKEN"}},
+		"an alias as the key":  {"nonsense: 1\nx: &k token_env\ntrackers:\n  - { *k : STAR_TOKEN }\n", []string{"STAR_TOKEN"}},
+		"in a second document": {"nonsense: 1\n---\ntrackers:\n" + names, []string{"FIRST_TOKEN"}},
+		"not YAML":             {"trackers: [ { token_env: LOST_TOKEN\n\t:::", nil},
+		"not a mapping":        {"just words", nil},
 	} {
 		out = nil
 		_, _, err := credentials.Load(configOf(t, c.body), adapters.All)

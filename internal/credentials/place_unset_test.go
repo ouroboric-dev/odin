@@ -5,14 +5,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 )
 
-// Every token_env the loader takes is taken out of the environment, however the YAML spells it: what a program started
-// after the load is given lacks the variable's value.
+// A token_env is taken out of the environment however the YAML spells it, whether the loader takes the config or
+// refuses it: what a program started after the load is given lacks the variable's value. An older Go's encoding/json
+// refuses a mapping with a !!binary key, so the loader built with it refuses that config, which a newer one takes.
 //
 // serial: it sets the process environment and the package's UnsetOnLoad.
 func TestLoadTakesOutATokenEnvHoweverItIsSpelled(t *testing.T) {
@@ -31,9 +33,13 @@ func TestLoadTakesOutATokenEnvHoweverItIsSpelled(t *testing.T) {
 	} {
 		t.Setenv(name, "made-up")
 		f, _, err := credentials.Load(configOf(t, body), adapters.All)
-		if err != nil || len(f.Trackers) != 1 || f.Trackers[0].TokenEnv != name {
-			t.Errorf("%s: Load() = %v, %v; want the tracker that names %s", what, f, err, name)
-			continue
+		switch {
+		case err != nil: // only that refusal: any other is a fault in this test's config
+			if what != "a binary key" || !strings.Contains(err.Error(), "every key must be a string") {
+				t.Errorf("%s: Load() = %v; want the tracker that names %s", what, err, name)
+			}
+		case len(f.Trackers) != 1 || f.Trackers[0].TokenEnv != name:
+			t.Errorf("%s: Load() = %v; want the tracker that names %s", what, f, name)
 		}
 		// The child writes the names, of those asked after, whose value its environment holds.
 		out := filepath.Join(t.TempDir(), "names")

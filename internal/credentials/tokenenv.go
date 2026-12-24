@@ -40,19 +40,23 @@ func secretForm() string {
 
 // UnsetTokenEnvs takes the variables that the factory config in data names with token_env out of the program's
 // environment, through UnsetOnLoad. Whoever reads the operator's config calls it before it starts a program, Load too:
-// it asks nothing of the config, which need not load. A name is taken wherever a token_env stands, and only when it
-// looks like a secret's. Bytes that are not YAML name nothing.
+// it asks nothing of the config, which need not load. A name is taken wherever a token_env stands, in each document
+// read, and only when it looks like a secret's. Bytes that are not YAML name nothing.
 func UnsetTokenEnvs(data []byte) error {
-	var doc yaml.Node
-	if UnsetOnLoad == nil || yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc) != nil {
+	if UnsetOnLoad == nil {
 		return nil
 	}
-	for _, name := range tokenEnvs(&doc) {
-		if err := unsetOnLoad(name); err != nil {
-			return err
+	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
+		var doc yaml.Node
+		if dec.Decode(&doc) != nil { // the end, or what is not YAML
+			return nil
+		}
+		for _, name := range tokenEnvs(&doc) {
+			if err := unsetOnLoad(name); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
 }
 
 // unsetOnLoad takes name out of the program's environment through UnsetOnLoad, when that is set and name looks like
@@ -67,21 +71,28 @@ func unsetOnLoad(name string) error {
 	return nil
 }
 
-// tokenEnvs is the value of every token_env key at n and below it. An alias is not walked into: what it stands for is
-// walked where it is written.
+// tokenEnvs is the value of every token_env key at n and below it, key and value read as scalarText reads them. An
+// alias is not walked into: what it stands for is walked where it is written.
 func tokenEnvs(n *yaml.Node) []string {
 	var names []string
 	for i, child := range n.Content {
-		if n.Kind == yaml.MappingNode && i%2 == 1 && n.Content[i-1].Value == "token_env" {
-			value := child
-			if value.Kind == yaml.AliasNode {
-				value = value.Alias
-			}
-			if value.Kind == yaml.ScalarNode {
-				names = append(names, value.Value)
-			}
+		if n.Kind == yaml.MappingNode && i%2 == 1 && scalarText(n.Content[i-1]) == "token_env" {
+			names = append(names, scalarText(child))
 		}
 		names = append(names, tokenEnvs(child)...)
 	}
 	return names
+}
+
+// scalarText is the string that the scalar n, or the scalar it is an alias of, stands for: a !!binary one is decoded.
+// It is empty for any other node, and for a scalar that does not decode.
+func scalarText(n *yaml.Node) string {
+	if n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	var s string
+	if n.Kind != yaml.ScalarNode || n.Decode(&s) != nil {
+		return ""
+	}
+	return s
 }
