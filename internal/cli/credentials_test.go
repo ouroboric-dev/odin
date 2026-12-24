@@ -334,9 +334,9 @@ func TestHolderForReturnsTheRefusalOfALateConfig(t *testing.T) {
 		return path
 	}
 	first := write("credentials:\n  claude:\n    command: [echo, made-up-claude]\n")
-	late := write("trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: LATE_PAT\n")
+	late := write("trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: LATE_TOKEN\n")
 	c := &command{ctx: context.Background(), err: &bytes.Buffer{},
-		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "LATE_PAT=made-up-late"} }}
+		environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "LATE_TOKEN=made-up-late"} }}
 	defer c.closeCredentials()
 	h, err := c.holderFor(first)
 	if err != nil {
@@ -348,7 +348,7 @@ func TestHolderForReturnsTheRefusalOfALateConfig(t *testing.T) {
 	if _, err := c.holderFor(late); !errors.Is(err, credentials.ErrAddedLate) {
 		t.Errorf("holderFor() = %v, want ErrAddedLate", err)
 	}
-	if _, _, err := c.trackerToken(late)(c.ctx, schema.FactoryTracker{Project: "acme/shop", TokenEnv: "LATE_PAT"}); !errors.Is(err, credentials.ErrAddedLate) {
+	if _, _, err := c.trackerToken(late)(c.ctx, schema.FactoryTracker{Project: "acme/shop", TokenEnv: "LATE_TOKEN"}); !errors.Is(err, credentials.ErrAddedLate) {
 		t.Errorf("trackerToken() = %v, want ErrAddedLate", err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -45,12 +46,8 @@ func redact(text string, environ, hidden []string) string {
 		if !ok || len(strings.TrimSpace(value)) < 8 {
 			continue
 		}
-		up := strings.ToUpper(name)
-		for _, w := range []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"} {
-			if strings.Contains(up, w) {
-				values = append(values, value)
-				break
-			}
+		if credentials.SecretName(name) {
+			values = append(values, value)
 		}
 	}
 	values = forms(append(values, hidden...))

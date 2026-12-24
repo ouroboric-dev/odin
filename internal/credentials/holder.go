@@ -154,7 +154,7 @@ func (h *Holder) Add(f *schema.Factory) error {
 	for _, t := range f.Trackers {
 		if t.TokenEnv != "" && !h.secret[t.TokenEnv] {
 			h.secret[t.TokenEnv] = true
-			if h.unset != nil {
+			if h.unset != nil && SecretName(t.TokenEnv) {
 				unsetErr = errors.Join(unsetErr, h.unset(t.TokenEnv))
 			}
 		}

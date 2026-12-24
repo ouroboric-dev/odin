@@ -668,12 +668,12 @@ func (t *taken) unset(name string) error {
 
 func TestTheHolderTakesWhatItReadOutOfTheEnvironment(t *testing.T) {
 	t.Parallel()
-	f := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "SHOP_PAT"}}}
-	env := environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude", "SHOP_PAT=made-up-shop", "OTHER=kept")
+	f := &schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/shop", TokenEnv: "SHOP_TOKEN"}}}
+	env := environ("CLAUDE_CODE_OAUTH_TOKEN=made-up-claude", "SHOP_TOKEN=made-up-shop", "OTHER=kept")
 	var out taken
 	h := New(f, env, nil, true, Unsetting(out.unset))
 	defer h.Close()
-	want := []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "SHOP_PAT", "YGG_TRACKER_TOKEN"}
+	want := []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "SHOP_TOKEN", "YGG_TRACKER_TOKEN"}
 	if !slices.Equal(out.names, want) {
 		t.Errorf("taken out: %q, want %q", out.names, want)
 	}
@@ -688,10 +688,10 @@ func TestTheHolderTakesWhatItReadOutOfTheEnvironment(t *testing.T) {
 		t.Errorf("Environ() = %q, want %q", got, env)
 	}
 	// A config taken later has its new name taken out, and no name twice.
-	if err := h.Add(&schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "DOCS_PAT"}, f.Trackers[0]}}); err != nil {
+	if err := h.Add(&schema.Factory{Trackers: []schema.FactoryTracker{{Project: "acme/docs", TokenEnv: "DOCS_TOKEN"}, f.Trackers[0]}}); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"CLAUDE_CODE_OAUTH_TOKEN", "DOCS_PAT", "OPENROUTER_API_KEY", "SHOP_PAT", "YGG_TRACKER_TOKEN"}
+	want = []string{"CLAUDE_CODE_OAUTH_TOKEN", "DOCS_TOKEN", "OPENROUTER_API_KEY", "SHOP_TOKEN", "YGG_TRACKER_TOKEN"}
 	if !slices.Equal(out.names, want) {
 		t.Errorf("taken out after Add: %q, want %q", out.names, want)
 	}
@@ -707,5 +707,17 @@ func TestAHolderWithNoHookChangesNoEnvironment(t *testing.T) {
 	}
 	if got := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); got != "made-up-claude" {
 		t.Error("the variable left the process's environment")
+	}
+}
+
+// A config that did not come from Load may name anything: the hook still gets no name that is not a secret's.
+func TestTheHookNeverGetsANameThatIsNotASecrets(t *testing.T) {
+	t.Parallel()
+	var out taken
+	h := New(&schema.Factory{Trackers: []schema.FactoryTracker{{Project: "p", TokenEnv: "PATH"}, {Project: "q", TokenEnv: "XDG_STATE_HOME"}}},
+		environ(), nil, true, Unsetting(out.unset))
+	defer h.Close()
+	if !slices.Equal(out.names, Variables()) {
+		t.Errorf("taken out: %q, want %q", out.names, Variables())
 	}
 }

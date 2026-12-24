@@ -937,10 +937,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Every program that `ygg` starts on the host gets an environment without `CLAUDE_CODE_OAUTH_TOKEN`,
   `OPENROUTER_API_KEY`, `YGG_TRACKER_TOKEN` and each variable that a tracker's `token_env` names. The program keeps the
   environment it was started with for the holder and for `report --redact`, and takes those variables out of its own:
-  the three fixed names before it starts anything, a `token_env` name as soon as a config that names it loads. A
-  command that loads no config (`ygg init`, `ygg models setup`, `ygg project sync`) knows no `token_env` name, so its
-  programs still get such a variable. The host's checks, `oasdiff`, the tracker's adapter and the sandbox's engine
-  calls get only the variables each names for itself.
+  the three fixed names before it starts anything, a `token_env` name as soon as `ygg` reads a config that names it.
+  The names come from the file's bytes, so a config that does not load gives them too (`ygg doctor` still starts an
+  engine from one), and so does the work folder's config that `ygg models` reads for itself. The host's checks,
+  `oasdiff`, the tracker's adapter and the sandbox's engine calls get only the variables each names for itself.
+- The accepted limit: a command that reads no config cannot know a tracker's `token_env` name, so its children keep
+  that variable; the three fixed names are always removed. Such are `ygg init`, `ygg project sync`,
+  `ygg library pin`, `ygg run rm --no-containers`, and `ygg dashboard serve` until it has loaded a run's config.
+- A `token_env` must look like the name of a secret, since `ygg` takes it out of its own environment: its name holds
+  `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, in any letter case (the rule by which a report takes a
+  variable for a secret). Any other, such as `PATH`, `HOME` or `XDG_STATE_HOME`, is never taken out, and the config is
+  refused: `<file>: trackers: project "<name>": token_env <NAME> does not look like the name of a secret: such a name
+  holds TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL`.
 - Two programs get a credential: the session, to which the adapter gives the one it needs, and a `ygg` that the
   dashboard or the graph editor starts, which gets the environment the server was started with, so that it works when
   the source is the environment. The adapter of the tracker is handed its token as `YGG_TRACKER_TOKEN`.

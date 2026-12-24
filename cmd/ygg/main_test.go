@@ -33,7 +33,7 @@ tracker:
 
 // secrets are the variables no program that ygg starts may have: the two fixed ones, the tracker's hand-over variable
 // and the config's token_env.
-var secrets = []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "YGG_TRACKER_TOKEN", "SHOP_PAT"}
+var secrets = []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "YGG_TRACKER_TOKEN", "SHOP_TOKEN"}
 
 // TestAChildOfYggInheritsNoCredential builds the program and runs it, with a made-up environment, against stand-ins on
 // PATH that write the names of the variables they were given.
@@ -84,8 +84,8 @@ echo '{"version":1,"op":"describe","tracker":"github","versions":[1],"can":{}}'`
 	t.Cleanup(func() { _ = listener.Close() })
 	socket := "unix://" + filepath.Join(short, "s")
 	config := write(filepath.Join(dir("config"), "factory.yaml"), "trackers:\n  - project: "+project+
-		"\n    kind: command\n    command: "+filepath.Join(bin, "adapter")+"\n    scope: acme/shop\n    token_env: SHOP_PAT\n"+factory, 0o600)
-	hosted := write(filepath.Join(dir("hosted"), "factory.yaml"), "trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: SHOP_PAT\n"+
+		"\n    kind: command\n    command: "+filepath.Join(bin, "adapter")+"\n    scope: acme/shop\n    token_env: SHOP_TOKEN\n"+factory, 0o600)
+	hosted := write(filepath.Join(dir("hosted"), "factory.yaml"), "trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n    token_env: SHOP_TOKEN\n"+
 		"sandbox:\n  engine: "+socket+"\n"+factory, 0o600)
 
 	// run runs ygg and returns the names each stand-in was given, by stand-in, and removes the records.
@@ -137,7 +137,7 @@ echo '{"version":1,"op":"describe","tracker":"github","versions":[1],"can":{}}'`
 
 	// Host git and the tracker's adapter, with the config's token_env.
 	got, out := run("backlog", "list", "--project", project, "--config", config)
-	check("backlog list", got, out, []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "SHOP_PAT"}, "git", "adapter")
+	check("backlog list", got, out, []string{"CLAUDE_CODE_OAUTH_TOKEN", "OPENROUTER_API_KEY", "SHOP_TOKEN"}, "git", "adapter")
 	for _, given := range got["adapter"] {
 		if !slices.Contains(given, "YGG_TRACKER_TOKEN") {
 			t.Errorf("the adapter was not handed its token: %q", given)
@@ -153,6 +153,27 @@ echo '{"version":1,"op":"describe","tracker":"github","versions":[1],"can":{}}'`
 	// The engine's tools, with a config that makes no holder.
 	got, out = run("doctor", "--host", "--config", hosted)
 	check("doctor --host", got, out, secrets, "podman")
+	// A config that does not load, here for want of roles, still gives ygg doctor its engine, and podman starts.
+	faulty := write(filepath.Join(dir("faulty"), "factory.yaml"), "trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n"+
+		"    scope: acme/shop\n    token_env: SHOP_TOKEN\n  - project: acme/docs\n    kind: command\n    command: adapter\n    scope: acme/docs\n"+
+		"    token_env: PATH\nsandbox:\n  engine: "+socket+"\n", 0o600)
+	got, out = run("doctor", "--host", "--config", faulty)
+	check("doctor --host, a config with a fault", got, out, secrets, "podman")
+	for _, given := range got["podman"] {
+		if !slices.Contains(given, "PATH") {
+			t.Errorf("a config took PATH out of ygg: %q", given)
+		}
+	}
+	// The model commands read the work folder's config themselves.
+	example, err := os.ReadFile("../../internal/cli/models.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := write(filepath.Join(dir("models"), "models.yaml"), string(example), 0o600)
+	write(filepath.Join(work, "factory.yaml"), "trackers:\n  - project: acme/shop\n    kind: command\n    command: adapter\n    scope: acme/shop\n"+
+		"    token_env: SHOP_TOKEN\nsandbox:\n  engine: "+socket+"\n", 0o600)
+	got, out = run("models", "--models", list, "--folder", work, "status")
+	check("models status", got, out, secrets, "podman")
 	// A program inherits the rest of the environment as before.
 	for _, given := range npm {
 		if !slices.Contains(given, "KEPT") {

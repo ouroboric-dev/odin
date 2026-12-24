@@ -23,15 +23,11 @@ var ErrPlaceUnknown = errors.New("a credential's command may only be named in a 
 // maxLinks is how many links the walk to a config follows before it calls the path a loop, as Linux does.
 const maxLinks = 40
 
-// UnsetOnLoad, when it is set, is called by Load for each token_env variable of the config it read, so that no program
-// started afterwards inherits one, the programs of a command that makes no holder too. Only the real program sets it,
-// once, before anything loads: what reads such a variable takes it from the environment ygg was started with.
-var UnsetOnLoad func(string) error
-
 // Load reads and parses the operator's factory.yaml at configPath, and refuses it by its place as CheckPlace does.
 // It reads the very file whose place it judged: the path's links are resolved once, before the read. A path that
 // cannot be resolved and can be read, such as a pipe, has no place to judge: its config is taken only when it names
-// no command (ErrPlaceUnknown). Errors name the path as given. The bytes are returned whenever they were read, with a refusal too; the
+// no command (ErrPlaceUnknown). It refuses a tracker's token_env that does not look like a secret's name (SecretName),
+// and takes the others out of the program's environment (UnsetTokenEnvs), from a config it refuses too. Errors name the path as given. The bytes are returned whenever they were read, with a refusal too; the
 // config only without one.
 func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error) {
 	file, place, unresolved := resolve(configPath)
@@ -42,18 +38,18 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 	if err != nil {
 		return nil, nil, asGiven(configPath, err)
 	}
+	// Before the config is judged: a config that does not load still has its bytes used, to start an engine.
+	if err := UnsetTokenEnvs(data); err != nil {
+		return nil, data, fmt.Errorf("%s: %w", configPath, err)
+	}
 	f, err := schema.ParseFactory(configPath, data, ad)
 	if err != nil {
 		return nil, data, err
 	}
-	if UnsetOnLoad != nil {
-		for _, t := range f.Trackers {
-			if t.TokenEnv == "" {
-				continue
-			}
-			if err := UnsetOnLoad(t.TokenEnv); err != nil {
-				return nil, data, fmt.Errorf("%s: taking %s out of the environment: %w", configPath, t.TokenEnv, err)
-			}
+	for _, t := range f.Trackers {
+		if t.TokenEnv != "" && !SecretName(t.TokenEnv) {
+			return nil, data, fmt.Errorf("%s: trackers: project %q: token_env %s does not look like the name of a secret: %s",
+				configPath, t.Project, t.TokenEnv, secretForm())
 		}
 	}
 	if f.NamesCredentialCommand() && place != nil {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -19,6 +20,9 @@ func ReadPerRunCap(path string) (PerRunCap, error) {
 	b, err := os.ReadFile(path) //nolint:gosec // the operator names the config on purpose
 	if err != nil {
 		return PerRunCap{}, fmt.Errorf("cannot read the config %s: %w", path, err)
+	}
+	if err := credentials.UnsetTokenEnvs(b); err != nil {
+		return PerRunCap{}, fmt.Errorf("the config %s: %w", path, err)
 	}
 	var doc struct {
 		Budget struct {
