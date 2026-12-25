@@ -43,6 +43,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
   stop shows it and the approval is tied to it as at a land (`guard_shown`). What a publication or init is about to write
   to the project is judged and shown as the tree it would make, built in an index of its own, before anything is written.
+- Judges where a run may start, and what its copy leaves out (`internal/runcopy`; no command uses it yet). `runcopy.Start`
+  is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
+  remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
+  before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits that
+  `origin` lacks, a branch behind `origin`, a pin behind the leaf's default branch, and files in Git LFS. Both only read, and fetch
+  nothing. A name or path from a repository is joined to a folder only when it is plain (`runcopy.GitDirOf`), and no
+  part of the way is a symbolic link. A status names the git folder that Odin chose, takes no lock, leaves submodules
+  out and turns the filter programs of the repository's config off, since a session can write a leaf's `.gitattributes`.
+  Of the operator's git settings only their ignore file counts.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

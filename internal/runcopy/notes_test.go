@@ -1,0 +1,168 @@
+package runcopy
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
+)
+
+// home gives the test a home of its own, so that no setting of the operator counts.
+func home(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("YGG_HOME", filepath.Join(dir, "ygg"))
+	return dir
+}
+
+// checkedOut is a project with its leaves checked out.
+func checkedOut(t *testing.T, leaves ...string) string {
+	t.Helper()
+	dir := treetest.Project(t, leaves...)
+	run(t, dir, "submodule", "update", "-q", "--init")
+	return dir
+}
+
+func TestNotes(t *testing.T) {
+	const (
+		missing = "not committed: the run does not have them"
+		lfs     = "with the filter lfs: the run has the pointers that git holds, not the contents"
+	)
+	for name, c := range map[string]struct {
+		change func(t *testing.T, home, dir, leaf string)
+		from   string
+		want   []string
+	}{
+		"a clean project": {change: func(*testing.T, string, string, string) {}},
+		"uncommitted changes": {
+			change: func(t *testing.T, _, dir, leaf string) {
+				put(t, filepath.Join(dir, "docs", "one.md"), "new\n")
+				put(t, filepath.Join(dir, "docs", "two.md"), "new\n")
+				put(t, filepath.Join(leaf, "README.md"), "changed\n")
+			},
+			want: []string{"the project: 2 files " + missing, "engine/a: 1 file " + missing},
+		},
+		"a leaf at another commit": {
+			change: func(t *testing.T, _, _, leaf string) {
+				run(t, leaf, "checkout", "-q", "-b", "wip")
+				commit(t, leaf, "new.txt", "new\n")
+			},
+			want: []string{"the project: 1 file " + missing},
+		},
+		"what an ignore file names": {
+			change: func(t *testing.T, home, dir, leaf string) {
+				put(t, filepath.Join(home, ".gitconfig"), "[core]\n\texcludesFile = ~/mine\n[status]\n\tshowUntrackedFiles = no\n")
+				put(t, filepath.Join(home, "mine"), "*.swp\n")
+				put(t, filepath.Join(home, ".config", "git", "ignore"), "*.txt\n") // not git's place when the config names another
+				put(t, filepath.Join(dir, "x.swp"), "")
+				put(t, filepath.Join(leaf, "x.swp"), "")
+				put(t, filepath.Join(dir, "x.txt"), "")
+			},
+			want: []string{"the project: 1 file " + missing},
+		},
+		"what the ignore file in its default place names": {
+			change: func(t *testing.T, home, dir, _ string) {
+				put(t, filepath.Join(home, ".config", "git", "ignore"), "*.swp\n")
+				put(t, filepath.Join(dir, "x.swp"), "")
+			},
+		},
+		"commits that origin lacks": {
+			change: func(t *testing.T, _, dir, _ string) {
+				commit(t, dir, "one.txt", "1\n")
+				commit(t, dir, "two.txt", "2\n")
+			},
+			want: []string{"the project: 2 commits on main that origin lacks: they are in the run"},
+		},
+		"a branch behind origin": {
+			change: func(t *testing.T, _, dir, _ string) {
+				at := run(t, dir, "rev-parse", "HEAD")
+				ahead := commit(t, dir, "one.txt", "1\n")
+				run(t, dir, "update-ref", "refs/remotes/origin/main", ahead)
+				run(t, dir, "reset", "-q", "--hard", at)
+			},
+			want: []string{"the project: 1 commit on origin/main, as last fetched, that main lacks: the run does not have them"},
+		},
+		"a pin behind": {
+			change: func(t *testing.T, _, _, leaf string) {
+				pin := run(t, leaf, "rev-parse", "HEAD")
+				run(t, leaf, "checkout", "-q", "main")
+				ahead := commit(t, leaf, "one.txt", "1\n")
+				run(t, leaf, "update-ref", "refs/remotes/origin/main", ahead)
+				run(t, leaf, "reset", "-q", "--hard", pin)
+			},
+			want: []string{"engine/a: 1 commit on main that the pinned commit lacks: the run does not have them"},
+		},
+		"files in Git LFS": {
+			change: func(t *testing.T, _, dir, leaf string) {
+				commit(t, dir, ".gitattributes", "# filter=lfs is only spoken of\n")
+				commit(t, dir, "art/.gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n")
+				commit(t, dir, "sound/.gitattributes", "*.ogg -text filter=lfs\n")
+				commit(t, dir, "x.gitattributes", "*.ogg filter=lfs\n")
+				run(t, leaf, "checkout", "-q", "main")
+				run(t, leaf, "update-ref", "refs/remotes/origin/main", commit(t, leaf, ".gitattributes", "*.bin filter=lfs\n"))
+				run(t, dir, "commit", "-q", "-m", "a pin", "--", "engine/a")
+				run(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+			},
+			want: []string{"the project: 2 .gitattributes files " + lfs, "engine/a: 1 .gitattributes file " + lfs},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := home(t)
+			dir := checkedOut(t, "engine/a", "engine/b")
+			c.change(t, h, dir, filepath.Join(dir, "engine", "a"))
+			got, err := Notes(t.Context(), dir, c.from)
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Errorf("Notes() = %q, %v; want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
+// A leaf's files are a session's: neither its .git file nor a .gitattributes there starts a program of the operator's
+// repository or finds another one.
+func TestNotesStartNoProgram(t *testing.T) {
+	home(t)
+	dir := checkedOut(t, "engine/a")
+	leaf := filepath.Join(dir, "engine", "a")
+	mark := filepath.Join(t.TempDir(), "mark")
+	program := filepath.Join(t.TempDir(), "program")
+	put(t, program, "#!/bin/sh\ntouch '"+mark+"'\ncat\n")
+	real := filepath.Join(dir, ".git", "modules", "engine", "a")
+	for _, key := range []string{"filter.a=b.clean", "filter.a=b.smudge", "filter.a=b.process", "core.fsmonitor"} {
+		run(t, leaf, "config", key, program)
+	}
+	run(t, leaf, "config", "filter.a=b.required", "true")
+	put(t, filepath.Join(leaf, ".gitattributes"), "* filter=a=b\n")
+	readme := filepath.Join(leaf, "README.md")
+	was, err := os.ReadFile(readme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, readme, strings.Repeat("x", len(was)))                             // of the same size, so git has to read it
+	_, _ = git.Run(t.Context(), leaf, "-c", "core.fsmonitor=false", "status") // Odin's plain git runs the filter
+	if _, err := os.Stat(mark); err != nil {
+		t.Fatalf("the plant does not work: %v", err)
+	}
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	planted := filepath.Join(t.TempDir(), "planted")
+	run(t, dir, "clone", "-q", "--bare", real, planted)
+	run(t, planted, "config", "core.bare", "false")
+	run(t, planted, "config", "core.fsmonitor", program)
+	put(t, filepath.Join(leaf, ".git"), "gitdir: "+planted+"\n")
+
+	got, err := Notes(t.Context(), dir, "")
+	if want := []string{"engine/a: 2 files not committed: the run does not have them"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("Notes() = %q, %v; want %q", got, err, want)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("a program of the leaf's repository ran")
+	}
+}
