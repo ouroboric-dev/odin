@@ -795,6 +795,8 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 			"Read the paths and what each guards before you approve.\n", what, map[string]string{"land": "landed", "move": "moved"}[what], what, what)
 		if n.Kind == schema.KindMerge {
 			b.WriteString("Main may move while you read: when that changes what would land in a guarded path, the run stops here again and shows it.\n")
+		} else {
+			b.WriteString("When what the move would commit in a guarded path changes while you read, the run stops here again and shows it.\n")
 		}
 	default:
 		b.WriteString("Approving lands this move with the generated files as they are.\n")

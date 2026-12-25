@@ -31,7 +31,7 @@ type Spec struct {
 	SkipShrink bool                            // the operator approved shrink-guard for this move
 	// Guard, when set, is asked before the checks, with the paths the move would commit: Child, then the Generated
 	// files. An error stops the move with that error as it is, never a *Refused: it is a stop for a person
-	// (guardrail-change), not work for a loop.
+	// (guardrail-change), not work for a loop. It is asked again after the checks, since the generated files are read then.
 	Guard   func(ctx context.Context, changed []string) error
 	Message string // the commit message
 }
@@ -93,6 +93,11 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 	// (decision 3).
 	if err := s.Leaf.Guard(); err != nil {
 		return res, err
+	}
+	if s.Guard != nil {
+		if err := s.Guard(ctx, append([]string{s.Child}, s.Generated...)); err != nil {
+			return res, err
+		}
 	}
 	if !s.SkipShrink {
 		for _, f := range s.Generated {

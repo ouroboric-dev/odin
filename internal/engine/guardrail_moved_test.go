@@ -31,9 +31,14 @@ func movedRun(t *testing.T, list string) *run.Run {
 
 func stopsAtMerge(t *testing.T, r *run.Run) {
 	t.Helper()
+	stopsAt(t, r, "merge")
+}
+
+func stopsAt(t *testing.T, r *run.Run, node string) {
+	t.Helper()
 	out, err := Advance(bg, r)
-	if err != nil || out.Status != run.StatusStopped || out.Gate != "merge" || r.State.PendingGate != gungnir.GateGuardrailChange {
-		t.Fatalf("Advance() = %+v, %v (pending %s); want a stop at guardrail-change", out, err, r.State.PendingGate)
+	if err != nil || out.Status != run.StatusStopped || out.Gate != node || r.State.PendingGate != gungnir.GateGuardrailChange {
+		t.Fatalf("Advance() = %+v, %v (pending %s); want %s stopped at guardrail-change", out, err, r.State.PendingGate, node)
 	}
 }
 
@@ -72,11 +77,16 @@ func openMoved(t *testing.T, r *run.Run) (*run.Run, error) {
 
 func approvedAgain(t *testing.T, r *run.Run) *run.Run {
 	t.Helper()
+	return approvedAt(t, r, "merge")
+}
+
+func approvedAt(t *testing.T, r *run.Run, node string) *run.Run {
+	t.Helper()
 	r, err := openMoved(t, r)
 	if err != nil {
 		t.Fatalf("the stop cannot be answered: %v", err)
 	}
-	if err := Approve(bg, r, "merge", Note(r, "merge", "it is meant")); err != nil {
+	if err := Approve(bg, r, node, Note(r, node, "it is meant")); err != nil {
 		t.Fatal(err)
 	}
 	return r

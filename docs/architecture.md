@@ -458,9 +458,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   JSON body of 64 KiB at most. Each prototype is served as a sandboxed document with no origin and no script, which
   loads only the design's files (`Content-Security-Policy`), and every file served is built in memory from the kept
   output and the design input, each checked against its hash: no request reads the disk.
-- Stops a land that changes a guarded path at `guardrail-change`. The branch with main merged in is the checkpoint while
-  the run waits, and an approval covers the guarded change that the stop showed (`guard_shown` in `run.json`, a hash):
-  main may move meanwhile, but when that changes the guarded change, the land stops again.
+- Stops a land or a pointer move that changes a guarded path at `guardrail-change`. An approval covers the guarded change
+  that the stop showed (`guard_shown` in `run.json`, a hash of the paths, modes and contents): when it is another one by
+  the time of the land or the move, the run stops again. The branch with main merged in is the checkpoint of a land that
+  waits, so main may move meanwhile. A move asks its guard before its checks and once more before it commits.
 - Repeats a task shape for every ready task (`foreach`), in the leaf and the realm of the task. A
   merge gate or pointer move that refuses the work's checks sends it back into the loop that made it
   (`back_to`, a few times). An unattended run gives up a task whose loop gave up, keeps its work on a
