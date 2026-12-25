@@ -248,7 +248,14 @@ func (g *Gateway) write(c command) {
 	}
 	g.in.Lock()
 	defer g.in.Unlock()
-	stuck := time.AfterFunc(g.o.writeWait, func() { _ = g.proc.stdin.Close() })
+	stuck := time.AfterFunc(g.o.writeWait, func() {
+		g.mu.Lock()
+		if g.broken == nil {
+			g.broken = fmt.Errorf("the gateway took no input for %s", g.o.writeWait)
+		}
+		g.mu.Unlock()
+		_ = g.proc.stdin.Close()
+	})
 	defer stuck.Stop()
 	_, _ = g.proc.stdin.Write(append(b, '\n'))
 }

@@ -46,6 +46,8 @@ type world struct {
 	onCreate  func() error  // run at "network create", once the network is there
 	stuck     error         // the error of "network rm"
 	unremoved error         // the error of the gateway's remove
+	unrm      error         // the error of "rm" of a container
+	apart     bool          // the gateway is not on its network
 	stall     chan struct{} // while it is open, the gateway reads no input
 
 	addresses []netip.Addr
@@ -157,7 +159,9 @@ func (w *world) podman(ctx context.Context, args ...string) (string, error) {
 	case strings.HasPrefix(line, "ps -a --filter network="):
 		names := slices.Clone(w.containers)
 		for n := range w.running {
-			names = append(names, n)
+			if !w.apart {
+				names = append(names, n)
+			}
 		}
 		return strings.Join(names, "\n"), nil
 	case strings.HasPrefix(line, "network rm"):
@@ -166,7 +170,11 @@ func (w *world) podman(ctx context.Context, args ...string) (string, error) {
 		}
 		delete(w.networks, last)
 	case strings.HasPrefix(line, "rm "):
+		if w.unrm != nil {
+			return "", w.unrm
+		}
 		delete(w.running, last)
+		w.left = slices.DeleteFunc(slices.Clone(w.left), func(c string) bool { n, _, _ := strings.Cut(c, " "); return n == last })
 	}
 	return "", nil
 }

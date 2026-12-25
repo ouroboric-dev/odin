@@ -43,44 +43,54 @@ func runner(e gleipnir.Engine) func(context.Context, ...string) (string, error) 
 
 // removeLeft removes what a killed ygg left of the run: the containers with the gateway's label, then the networks with
 // it. The run's lock does not say that nothing of them is live: a copy of a project has a lock of its own and the same
-// run ids. A gateway whose ygg is dead ends by itself after eight seconds, so one that runs is waited for, and one that
-// goes on running has a ygg that feeds it. Nothing is removed by force.
+// run ids. So only what has ended is removed at once. A gateway whose ygg is dead ends by itself after eight seconds, so
+// one that runs is waited for, and one that goes on running has a ygg that feeds it. A container that never ran, which a
+// client killed during the start leaves, is waited for too, since another ygg may be starting it. Nothing is removed by
+// force: the engine refuses a plain rm of a container that runs.
 func removeLeft(ctx context.Context, o Options) error {
 	label := "label=" + gleipnir.Label + "=" + o.Run
-	var ended []string
+	remove := func(name string) error {
+		_, err := o.podman(ctx, "rm", "-i", name)
+		return err
+	}
 	for deadline := time.Now().Add(o.leftWait); ; {
 		containers, err := o.podman(ctx, "ps", "-a", "--filter", label, "--format", "{{.Names}} {{.State}}")
 		if err != nil {
 			return err
 		}
-		ended = ended[:0]
-		running := false
+		var waited [][2]string // the name and state of each that has not ended
 		for _, line := range strings.Split(containers, "\n") {
 			name, state, _ := strings.Cut(strings.TrimSpace(line), " ")
 			switch {
 			case name == "":
-			case state == "exited" || state == "created" || state == "configured" || state == "stopped":
-				ended = append(ended, name)
+			case state == "exited" || state == "stopped":
+				if err := remove(name); err != nil {
+					return err
+				}
 			default:
-				running = true
+				waited = append(waited, [2]string{name, state})
 			}
 		}
-		if !running {
-			break
+		if len(waited) > 0 && time.Now().Before(deadline) {
+			select {
+			case <-time.After(o.leftPoll):
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-		if time.Now().After(deadline) {
-			return errors.New("another ygg works on this run: its gateway is running")
+		for _, c := range waited {
+			if c[1] == "running" || c[1] == "paused" {
+				return fmt.Errorf("another ygg may be working on this run, for example in a copy of the project: its gateway %s is %s. "+
+					"If none is, remove it: podman rm -f %s", c[0], c[1], c[0])
+			}
 		}
-		select {
-		case <-time.After(o.leftPoll):
-		case <-ctx.Done():
-			return ctx.Err()
+		for _, c := range waited {
+			if err := remove(c[0]); err != nil {
+				return err
+			}
 		}
-	}
-	for _, name := range ended {
-		if _, err := o.podman(ctx, "rm", "-i", name); err != nil {
-			return err
-		}
+		break
 	}
 	networks, err := o.podman(ctx, "network", "ls", "--filter", label, "--format", "{{.Name}}")
 	if err != nil {

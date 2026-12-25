@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,14 +59,18 @@ func TestARunningGatewayOfTheRun(t *testing.T) {
 		o := w.options()
 		o.leftWait, o.leftPoll = 300*time.Millisecond, 20*time.Millisecond
 		from := time.Now()
-		if msg := refusedOpen(t, t.Context(), o); !strings.Contains(msg, "another ygg works on this run") {
-			t.Errorf("Open() = %s", msg)
+		msg := refusedOpen(t, t.Context(), o)
+		for _, want := range []string{"other is running", "another ygg may be working on this run", "a copy of the project",
+			"podman rm -f other"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("Open() = %s; lacks %q", msg, want)
+			}
 		}
 		if waited := time.Since(from); waited < o.leftWait {
 			t.Errorf("waited %s, want %s", waited, o.leftWait)
 		}
-		if called(w, "rm ") {
-			t.Errorf("something was removed: %v", w.calls())
+		if !called(w, "rm -i ended") || called(w, "rm -i other") || called(w, "rm -f") || called(w, "network rm") {
+			t.Errorf("the ended one alone is removed: %v", w.calls())
 		}
 	})
 	t.Run("ends while waited for", func(t *testing.T) {
@@ -82,7 +87,7 @@ func TestARunningGatewayOfTheRun(t *testing.T) {
 	t.Run("does not run", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld()
-		w.left = []string{"a exited", "b created"}
+		w.left = []string{"a exited", "b stopped"}
 		from := time.Now()
 		open(t, w.options())
 		if !called(w, "rm -i a") || !called(w, "rm -i b") || time.Since(from) > 5*time.Second {
@@ -120,6 +125,10 @@ func TestAWriteThatBlocks(t *testing.T) {
 	case <-g.dead:
 	case <-time.After(5 * time.Second):
 		t.Error("the input was not closed")
+	}
+	if _, err := g.Begin(context.Background(), []string{"claude-sonnet-5"}); err == nil ||
+		!strings.Contains(err.Error(), "the gateway took no input for 200ms") {
+		t.Errorf("Begin() after it = %v", err)
 	}
 }
 
@@ -319,4 +328,127 @@ func TestOneLineOfEachKind(t *testing.T) {
 			t.Errorf("%s was taken", line)
 		}
 	}
+}
+
+// A client that was killed during the start leaves a container that never ran. Another ygg may be starting it, so it is
+// waited for, and then removed, without force.
+func TestAContainerThatNeverRan(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"created", "configured", "initialized"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld()
+			w.left = []string{"a " + state}
+			o := w.options()
+			o.leftWait, o.leftPoll = 200*time.Millisecond, 20*time.Millisecond
+			from := time.Now()
+			open(t, o)
+			if waited := time.Since(from); waited < o.leftWait {
+				t.Errorf("removed after %s, want %s", waited, o.leftWait)
+			}
+			if !called(w, "rm -i a") || called(w, "rm -f") {
+				t.Errorf("not removed, or forced: %v", w.calls())
+			}
+		})
+	}
+}
+
+func TestAPausedGatewayIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.left = []string{"other paused"}
+	o := w.options()
+	o.leftWait, o.leftPoll = 100*time.Millisecond, 20*time.Millisecond
+	if msg := refusedOpen(t, t.Context(), o); !strings.Contains(msg, "other is paused") || called(w, "rm ") {
+		t.Errorf("Open() = %s; calls %v", msg, w.calls())
+	}
+}
+
+func TestTheErrorOfRemovingWhatIsLeft(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.left, w.unrm = []string{"a exited"}, errors.New("the engine would not remove it")
+	if msg := refusedOpen(t, t.Context(), w.options()); !strings.Contains(msg, "would not remove it") {
+		t.Errorf("Open() = %s", msg)
+	}
+}
+
+func TestBeginIsEndedByClose(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	resume := make(chan struct{})
+	w.reply = func(w *world, key string, value map[string]any, say func(string)) {
+		if key == "begin" { // never answered, and nothing more is read, so the gateway does not end by its input
+			w.mu.Lock()
+			w.stall = resume
+			w.mu.Unlock()
+			return
+		}
+		good(w, key, value, say)
+	}
+	g := open(t, w.options())
+	done := make(chan error, 1)
+	go func() {
+		_, err := g.Begin(context.Background(), []string{"claude-sonnet-5"})
+		done <- err
+	}()
+	waitFor(t, "the begin", func() bool { return slices.Contains(w.keys(), "begin") })
+	closed := make(chan struct{})
+	go func() { _ = g.Close(); close(closed) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errClosed) {
+			t.Errorf("Begin() = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Begin() still waits")
+	}
+	close(resume)
+	<-closed
+}
+
+func TestAStartThatNeverAnswers(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.reply = func(*world, string, map[string]any, func(string)) {}
+	o := w.options()
+	o.startWait = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if msg := refusedOpen(t, ctx, o); !strings.Contains(msg, "not ready within 200ms") {
+		t.Errorf("Open() = %s", msg)
+	}
+}
+
+func TestAGatewayThatIsNotOnItsNetwork(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.apart = true
+	refusedOpen(t, t.Context(), w.options())
+}
+
+// The gateway lives longer than the context that opened it: the addresses are still looked up, and written.
+func TestTheFeedGoesOnAfterOpen(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	o := w.options()
+	o.refresh = 20 * time.Millisecond
+	lookup := o.lookup
+	o.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return lookup(ctx, host)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	g, err := Open(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = g.Close() }()
+	cancel()
+	w.mu.Lock()
+	w.addresses = []netip.Addr{netip.MustParseAddr("192.0.2.8")}
+	w.mu.Unlock()
+	waitFor(t, "the new address", func() bool { return slices.Contains(w.lines(), `{"addresses":["192.0.2.8"]}`) })
 }

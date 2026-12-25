@@ -1103,13 +1103,16 @@ names a need for it.
   and the engine is not asked.
 - **Before the engine**, a run id that is none is refused: an empty one would match the gateway of every run.
 - **Before the token**, `ygg` sets its own core limit to 0, which what it starts afterwards inherits, and removes what a
-  killed `ygg` left of the run: the containers with the label `dev.ouroboric.ygg.gateway` and the run's id that do not
-  run, then the networks with it. Nothing is removed by force. One that runs is waited for 10 seconds, since a gateway
-  whose `ygg` is dead ends by itself after 8. One that goes on running belongs to another `ygg`, such as one in a copy
-  of the project, whose lock is another file: the run is refused with `another ygg works on this run`. A network that a
-  sandbox is still on stops the run with a message that names `ygg doctor` and `ygg run clean`, so `ygg` opens the
-  gateway after it stopped the sandboxes that the run recorded. A token with fewer than 20 characters, or with a space
-  or a character that is not printable ASCII, stops the run with a message that names `credentials.claude`.
+  killed `ygg` left of the run: the containers with the label `dev.ouroboric.ygg.gateway` and the run's id, then the
+  networks with it. Nothing is removed by force. A container that has ended is removed at once. Any other is waited for
+  10 seconds, since a gateway whose `ygg` is dead ends by itself after 8, and one that never ran, which a client killed
+  during the start leaves, may be another `ygg`'s that is starting. After that one that never ran is removed. One that
+  runs or is paused belongs, it may be, to another `ygg`, such as one in a copy of the project, whose lock is another
+  file: the run is refused, with the container's name, its state and `podman rm -f NAME` for when there is none.
+  A network that a sandbox is still on stops the run with a message that names `ygg doctor` and `ygg run clean`, so
+  `ygg` opens the gateway after it stopped the sandboxes that the run recorded. A token with fewer than 20 characters,
+  or with a space or a character that is not printable ASCII, stops the run with a message that names
+  `credentials.claude`.
 - **The addresses.** `ygg` looks up `api.anthropic.com` on the host and takes the IPv4 addresses alone, and again every
   five minutes. A first look-up that gives none stops the run. A later one keeps those of before.
 - **The network** `ygg-gw-<run>` is internal and has no IPv6. `ygg` asks the engine about it before the gateway starts,
@@ -1119,7 +1122,8 @@ names a need for it.
   a session has a name and a placeholder of 128 random bits of its own. It starts after the gateway said `begun` for it,
   and `ygg` sends `end` when it is over. The report `ended` is waited for 10 seconds, and 20 seconds for a session that
   had a 401. A line that `ygg` does not know, or one that it cannot read, ends the gateway.
-- **Nothing blocks for ever.** A write that the gateway does not take for 10 seconds closes its input. A `begun` is
+- **Nothing blocks for ever.** A write that the gateway does not take for 10 seconds closes its input, and the gateway's
+  end says that it took none. A `begun` is
   waited for 30 seconds. A session with no model is not begun, since the gateway would end for every session.
 - **The engine's client** runs in a process group of its own, so an interrupt of the terminal does not end a removal.
 - **The end.** The container and the network are removed when the run ends, is interrupted or panics. A gateway that
