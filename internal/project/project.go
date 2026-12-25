@@ -11,6 +11,9 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 )
 
+// ErrNone is wrapped by Find's refusal of a folder that is in no project.
+var ErrNone = errors.New("in no project")
+
 // Find is the nearest folder at or above dir that holds a project file, as an absolute path: from a product in a
 // company's tree it is the product. With none, the error names dir and the file. Only a file that is not there is passed over: one
 // that cannot be read is the project's, for its loader to refuse, and a folder that cannot be looked into is an error,
@@ -28,7 +31,7 @@ func Find(dir string) (string, error) {
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return "", fmt.Errorf("%s is in no project (no %s above it)", from, schema.UmbrellaFile)
+			return "", fmt.Errorf("%s is %w (no %s above it)", from, ErrNone, schema.UmbrellaFile)
 		}
 		cur = parent
 	}

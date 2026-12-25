@@ -261,7 +261,7 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(err)
 	}
 	if !f.set["config"] {
-		done, err := committedConfig(c.ctx, f.project, f.config)
+		done, err := committedConfig(c.ctx, f.config)
 		if err != nil {
 			return c.refuse(err)
 		}

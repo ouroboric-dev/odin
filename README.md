@@ -359,7 +359,7 @@ folder above it is tried. Before the run starts it prints which project it took,
 the work folder that `config.yaml` names, and it prints which file it read, `config: <path>`. A `factory.yaml` in the
 current folder that cannot be read or is not valid is refused, and the other is not tried; with neither file, the
 refusal names both paths. A `--config` that is given is the only file tried. A `factory.yaml` that is found
-with no `--config` and lies in the project, in its own repository or in a leaf's, is used only when it is committed and
+with no `--config` and lies in a project, in its own repository or in a leaf's, is used only when it is committed and
 unchanged: its bytes are those at `HEAD`, whatever the index says, and `HEAD` is not on a run's branch, `ygg/<run-id>`,
 where a stopped run leaves a leaf. A symbolic link is not used either. The refusal gives the path and the reason, and for
 a run's branch its name: switch back, or name the file with `--config`. A file that `--config` names and the work folder's

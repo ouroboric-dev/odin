@@ -386,6 +386,53 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
 		}
 	})
+	t.Run("the file is in another project than the run's", func(t *testing.T) {
+		dir, config := project(t, "script.yaml", "")
+		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
+		other := treetest.Project(t, "repos/app")
+		gitIn(t, other, "submodule", "update", "--init", "-q")
+		for _, repo := range []string{other, filepath.Join(other, "repos", "app")} {
+			put(t, filepath.Join(repo, "factory.yaml"), string(good))
+			t.Chdir(repo)
+			if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+				t.Errorf("in %s: exit %d, want %d:\n%s%s", repo, code, ExitRefused, out, errOut)
+			}
+			noRun(t, dir)
+		}
+		gitIn(t, other, "add", "factory.yaml")
+		gitIn(t, other, "commit", "-q", "-m", "a config", "--", "factory.yaml")
+		t.Chdir(other)
+		if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitStopped {
+			t.Errorf("a committed one: exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
+		}
+	})
+	// The leaf is a leaf because the project above lists it, whatever a session writes into it.
+	t.Run("the leaf holds a project file and a repository of a session's", func(t *testing.T) {
+		_, config := project(t, "script.yaml", "")
+		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
+		dir := treetest.Project(t, "repos/app")
+		gitIn(t, dir, "submodule", "update", "--init", "-q")
+		leaf := filepath.Join(dir, "repos", "app")
+		put(t, filepath.Join(leaf, "factory.yaml"), string(good))
+		own, err := os.ReadFile(filepath.Join(treetest.Project(t), "umbrella.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(leaf, "umbrella.yaml"), string(own))
+		planted := filepath.Join(leaf, "planted")
+		if err := os.Mkdir(planted, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, planted, "init", "-q")
+		put(t, filepath.Join(planted, "factory.yaml"), string(good))
+		commit(t, planted)
+		put(t, filepath.Join(leaf, ".git"), "gitdir: planted/.git\n")
+		t.Chdir(leaf)
+		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+		}
+		noRun(t, leaf)
+	})
 	t.Run("the work folder is the current one", func(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
 		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
