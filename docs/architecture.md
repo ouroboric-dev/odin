@@ -43,7 +43,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
   stop shows it and the approval is tied to it as at a land (`guard_shown`). What a publication or init is about to write
   to the project is judged and shown as the tree it would make, built in an index of its own, before anything is written.
-- Judges where a run may start, and what its copy leaves out (`internal/runcopy`; no command uses it yet). `runcopy.Start`
+- Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; no command uses it yet). `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
   before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits that
@@ -51,7 +51,25 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   nothing. A name or path from a repository is joined to a folder only when it is plain (`runcopy.GitDirOf`), and no
   part of the way is a symbolic link. A status names the git folder that Odin chose, takes no lock, leaves submodules
   out and turns the filter programs of the repository's config off, since a session can write a leaf's `.gitattributes`.
+  In a repository with `core.splitIndex` git still gives the shared index file a new time; its bytes stay.
   Of the operator's git settings only their ignore file counts.
+  `runcopy.Make` copies the project and each child that it lists into `<work>/runs/<run-id>/`. The project's copy has the name
+  of its repository, with `_` for each `%`, since Docker Compose refuses such a folder; `copy.json` stands beside it, is
+  written last, and holds what no sandbox may see: the operator's paths and git folders, the start commits, and the
+  commits that the refs of the copy named. Each repository is cloned through git's transport, so it shares no file and
+  borrows no object, and a commit that no branch holds is fetched by its id. A leaf comes from the git folder that the
+  project's git folder holds (`modules/<name>`), also when its working folder is gone, or from the address in
+  `.gitmodules` when it is not checked out. Such an address, or the `origin` that it is relative to, may hold no
+  password, and a user part only over ssh: it would stand on a command line and in the copy. The leaf is then refused,
+  with the command that checks it out. Each is on `main` at its start commit. A clone runs in a session of its own
+  (`git.RunAlone`), so what git started ends with it when the run is interrupted, and no ssh asks in the terminal. The git folders of a
+  copy name no folder of the operator, in their config, logs or `FETCH_HEAD`, unless the address of an `origin` is such a
+  folder. `runcopy.Address` takes the password out of an address, and the user part unless it goes over ssh; one that a
+  `delivery.json` could not hold is left out. What is refused, a run's folder inside the project or another working tree
+  of its repository too, is refused before a folder is made, but for a leaf that cannot be cloned from its address; an
+  error or an interrupt after that removes the copy. A project that lists a child of the kind `umbrella` is
+  refused, since that child's own leaves would be missing: the run starts in the child's folder. The project's copy is
+  the root of its tree because `copy.json` names it (`internal/tree`), whatever `root` says and whatever lies above.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

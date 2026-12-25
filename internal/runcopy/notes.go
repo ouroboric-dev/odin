@@ -3,9 +3,7 @@ package runcopy
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -57,11 +55,13 @@ func (s *source) notes(ctx context.Context) ([]string, error) {
 	add("the project", n, ".gitattributes files", lfs)
 
 	for _, l := range s.leaves {
-		if l.gitDir != "" {
-			if n, err = uncommittedFiles(ctx, l.gitDir, s.dir, l.path, ignore); err != nil {
+		if s.inWorkTree(l) {
+			if n, err = uncommittedFiles(ctx, l.gitDir, filepath.Join(s.dir, l.path), ignore); err != nil {
 				return nil, err
 			}
 			add(l.path, n, "files", uncommitted)
+		} else if s.strayFiles(l) {
+			lines = append(lines, l.path+": the folder holds files and is not checked out: the run does not have them")
 		}
 		if l.objects == "" {
 			continue
@@ -143,7 +143,7 @@ func lfsFiles(ctx context.Context, gitDir, commit string) (int, error) {
 // uncommitted is how many files of the project's working tree are not as its HEAD has them, with one for each leaf that
 // is checked out at another commit. git status would ask each leaf's .git file for that, so it is told to leave them out.
 func (s *source) uncommitted(ctx context.Context, ignore string) (int, error) {
-	n, err := uncommittedFiles(ctx, s.own, s.dir, "", ignore)
+	n, err := uncommittedFiles(ctx, s.own, s.dir, ignore)
 	if err != nil {
 		return 0, err
 	}
@@ -152,7 +152,7 @@ func (s *source) uncommitted(ctx context.Context, ignore string) (int, error) {
 		return n, err
 	}
 	for _, l := range s.leaves {
-		if l.gitDir == "" {
+		if !s.inWorkTree(l) {
 			continue
 		}
 		pin, err := pinOf(ctx, s.own, head, l.path)
@@ -168,18 +168,30 @@ func (s *source) uncommitted(ctx context.Context, ignore string) (int, error) {
 	return n, nil
 }
 
-// uncommittedFiles is how many files of the working tree at path of dir are not as the HEAD of gitDir has them. A
-// working tree that is not there, or that a symbolic link leads to, has none.
-func uncommittedFiles(ctx context.Context, gitDir, dir, path, ignore string) (int, error) {
-	if path != "" {
-		if _, err := under(dir, path); err != nil {
-			return 0, nil //nolint:nilerr // nothing is read there
-		}
-		dir = filepath.Join(dir, path)
+// inWorkTree reports whether l is checked out in this working tree of the project. Its git folder can be there without
+// that: in a linked worktree, or when the operator removed its folder.
+func (s *source) inWorkTree(l leaf) bool {
+	work, err := under(s.dir, l.path)
+	if err != nil || l.gitDir == "" {
+		return false
 	}
-	if st, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) || err == nil && !st.IsDir() {
-		return 0, nil
+	_, err = os.Lstat(filepath.Join(work, ".git"))
+	return err == nil
+}
+
+// strayFiles reports whether the folder of l, which is not checked out, holds anything: its .git file can be gone, or a
+// person put files there. No git can say what they are.
+func (s *source) strayFiles(l leaf) bool {
+	work, err := under(s.dir, l.path)
+	if err != nil {
+		return false
 	}
+	entries, _ := os.ReadDir(work)
+	return len(entries) > 0
+}
+
+// uncommittedFiles is how many files of the working tree dir are not as the HEAD of gitDir has them.
+func uncommittedFiles(ctx context.Context, gitDir, dir, ignore string) (int, error) {
 	repo := at(gitDir)
 	repo.WorkTree = dir
 	off, err := noFilters(ctx, gitDir)

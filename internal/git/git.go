@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Odin's identity on every commit it makes.
@@ -84,13 +85,34 @@ func OutputEnv(ctx context.Context, dir string, extra []string, args ...string) 
 
 // output runs git with safe, then pre, then args. An error names args only: pre is Odin's own settings.
 func output(ctx context.Context, dir string, pre, extra []string, args ...string) ([]byte, error) {
+	return finish(command(ctx, dir, pre, extra, args), args)
+}
+
+// RunAlone is Run in a session of its own, for a command that starts others and can go on for long, such as a clone: when
+// ctx ends they end too. An ssh there has no terminal, so it asks nothing in one, where it would wait unseen. A
+// program that outlives a git that ended well, such as the shared connection of an ssh, is left alone.
+func RunAlone(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := command(ctx, dir, nil, nil, args)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	out, err := finish(cmd, args)
+	return strings.TrimSpace(string(out)), err
+}
+
+func command(ctx context.Context, dir string, pre, extra, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", slices.Concat(safe, pre, args)...)
 	cmd.Dir = dir
 	cmd.Env = append(env(), extra...)
+	return cmd
+}
+
+func finish(cmd *exec.Cmd, args []string) ([]byte, error) {
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s (in %s): %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(errOut.String()))
+	// ErrWaitDelay is a git that ended well, while a program that it started holds its output open (RunAlone).
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return nil, fmt.Errorf("git %s (in %s): %w: %s", strings.Join(args, " "), cmd.Dir, err, strings.TrimSpace(errOut.String()))
 	}
 	return out.Bytes(), nil
 }
@@ -195,20 +217,21 @@ func (r Repo) pipe(ctx context.Context, pre []string, stdin io.Reader, read func
 }
 
 // CheckURL refuses a repo URL that host git shouldn't fetch: anything but https, ssh (also in the
-// git@host:path form) and local paths, and anything git could read as an option.
+// git@host:path form) and local paths, and anything git could read as an option. No error repeats the address, which
+// can hold a password or a token: the caller names the repo.
 func CheckURL(url string) error {
 	switch {
 	case url == "":
 		return errors.New("an empty repo URL")
 	case strings.HasPrefix(url, "-"):
-		return fmt.Errorf("repo URL %q starts with -, so git would read it as an option", url)
+		return errors.New("the repo URL starts with -, so git would read it as an option")
 	case strings.Contains(url, "::"):
-		return fmt.Errorf("repo URL %q uses a git remote helper (::)", url)
+		return errors.New("the repo URL uses a git remote helper (::)")
 	case strings.HasPrefix(url, "https://"), strings.HasPrefix(url, "ssh://"),
 		strings.HasPrefix(url, "/"), strings.HasPrefix(url, "./"), strings.HasPrefix(url, "../"):
 		return nil
 	case !strings.Contains(url, "://") && strings.Contains(url, "@") && strings.Contains(url, ":"):
 		return nil // git@host:owner/repo
 	}
-	return fmt.Errorf("repo URL %q is not https, ssh or a local path", url)
+	return errors.New("the repo URL is not https, ssh or a local path")
 }
