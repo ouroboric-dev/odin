@@ -3,11 +3,13 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
@@ -61,11 +63,37 @@ func (c *command) indexStart(ws, dir, graph, brief string, leaves map[string]run
 	if brief != "" {
 		l.Brief = runindex.BriefLine(brief)
 	}
-	l.Org, l.Umbrella, l.Product = runindex.Chain(runindex.ProjectOf(dir))
+	place, err := placeOf(dir)
+	if err != nil {
+		c.indexWarn(err)
+		return
+	}
+	setProject(&l, place)
 	if s, err := run.LoadStateToRead(dir); err == nil {
 		l.Reference, l.Title, l.Name = s.Reference, s.Title, s.Name
 	}
 	c.indexAppend(l)
+}
+
+// setProject gives the line l the operator's project of the run at place, and what is read there.
+func setProject(l *runindex.Line, place runcopy.Place) {
+	l.Project = ""
+	if place.InCopy() {
+		l.Project = place.Project
+	}
+	l.Org, l.Umbrella, l.Product = runindex.Chain(place.Project)
+}
+
+// placeOf is the place of the run whose records are in the folder dir (runcopy.At). A config.yaml that cannot be read is an
+// error only where a copy.json stands beside the folder that holds them.
+func placeOf(dir string) (runcopy.Place, error) {
+	work, err := copiesFolder()
+	if err != nil {
+		if _, lerr := os.Lstat(filepath.Join(filepath.Dir(runindex.ProjectOf(dir)), runcopy.File)); !errors.Is(lerr, fs.ErrNotExist) {
+			return runcopy.Place{}, err
+		}
+	}
+	return runcopy.At(work, dir)
 }
 
 // indexFailedStart appends the start line of a run that run.Start began and that failed (a *run.Failed): its folder
@@ -107,7 +135,13 @@ func (c *command) indexEnd(r *run.Run) {
 		if r.State.Brief != "" {
 			l.Brief = runindex.BriefLine(r.State.Brief)
 		}
-		l.Org, l.Umbrella, l.Product = runindex.Chain(runindex.ProjectOf(dir))
+	}
+	switch place, err := placeOf(dir); {
+	case err != nil && !ok:
+		c.indexWarn(err)
+		return
+	case err == nil && (!ok || place.InCopy() && l.Project != place.Project):
+		setProject(&l, place)
 	}
 	if s, err := run.LoadStateToRead(dir); err == nil {
 		l.Reference, l.Title, l.Name = s.Reference, s.Title, s.Name

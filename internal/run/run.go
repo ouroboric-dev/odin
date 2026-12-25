@@ -45,13 +45,14 @@ import (
 
 // Options say what to run.
 type Options struct {
-	Project string            // the project umbrella (L1), inside an instance tree
-	Config  string            // factory.yaml
-	Graph   string            // a library graph, <library>/<graph> (spec §3.9); else the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
-	Realms  map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
-	Leaves  []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
-	Brief   string            // optional
-	Item    *Item             // a new run: the ready tracker item it starts from (--item)
+	Project  string            // the project umbrella (L1), inside an instance tree
+	Operator string            // the operator's project, absolute, when Project is a copy of it that the run works in; "" is Project
+	Config   string            // factory.yaml
+	Graph    string            // a library graph, <library>/<graph> (spec §3.9); else the graph pack: a graph leaf's name, found in factory.yaml's graphs.dir, or a path to the folder that holds pack.yaml
+	Realms   map[string]string // a resume: the folder of each realm the run recorded, by name; they are loaded from there
+	Leaves   []string          // a resume: the leaves the run added beyond the ones its graph names (AddLeaf)
+	Brief    string            // optional
+	Item     *Item             // a new run: the ready tracker item it starts from (--item)
 	// ReadItem, for a new run, reads that item in Item's place: after the variables of the run's credentials have been
 	// looked at, and before any credential's command runs. Its error is Start's, as it is.
 	ReadItem       func(context.Context) (*Item, error)
@@ -311,7 +312,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	var trackers []schema.FactoryTracker
 	if o.Item != nil || o.ReadItem != nil || o.Resume != nil && o.Resume.Item != "" {
-		project, err := filepath.Abs(o.Project) // as backlog.Resolve matches it
+		project, err := filepath.Abs(cmp.Or(o.Operator, o.Project)) // as backlog.Resolve matches it
 		if err != nil {
 			return err
 		}
@@ -886,6 +887,7 @@ func (s *Setup) Leaves() []string {
 // Run is an open run: its directory, state, setup, ledger and locks.
 type Run struct {
 	Project  string
+	Operator string // the operator's project, when Project is a copy of it that the run works in; "" is Project
 	Dir      string
 	State    *State
 	Setup    *Setup
@@ -1038,7 +1040,7 @@ func (r *Run) Meter() *budget.Meter {
 func (r *Run) Spend(node string, u gungnir.Usage) error {
 	jerr, serr := r.appendPending(r.Save)
 	if u != (gungnir.Usage{}) {
-		e := r.Setup.Journal.Stamp(budget.Entry{Run: r.State.ID, Project: r.Project, Node: node, Usage: u})
+		e := r.Setup.Journal.Stamp(budget.Entry{Run: r.State.ID, Project: cmp.Or(r.Operator, r.Project), Node: node, Usage: u})
 		// Behind the pending ones, if any are left, so the journal keeps the order.
 		waits := len(r.State.PendingSpend) > 0
 		if !waits {
@@ -1273,6 +1275,7 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		return nil, err
 	}
 	r.State.CommandProject = o.CommandProject
+	r.Operator = o.Operator
 	r.Notes = setup.notes
 	if err := r.pinGraph(ctx); err != nil {
 		r.Close()
@@ -1535,12 +1538,16 @@ type openOptions struct {
 	credentials *credentials.Holder
 	config      string
 	project     string
+	operator    string
 }
 
 // WithCommandProject has every command that is printed for the run name the folder project (State.CommandProject).
 func WithCommandProject(project string) OpenOption {
 	return func(o *openOptions) { o.project = project }
 }
+
+// WithOperator says that the run works in a copy of the operator's project, whose absolute folder it is; "" is a run in place.
+func WithOperator(project string) OpenOption { return func(o *openOptions) { o.operator = project } }
 
 // WithConfig has the run go on with the config at path, which it records in place of its own; "" is its own.
 func WithConfig(path string) OpenOption { return func(o *openOptions) { o.config = path } }
@@ -1644,7 +1651,7 @@ func prepareResumed(ctx context.Context, project string, s *State, mode gungnir.
 			return nil, err
 		}
 	}
-	return Prepare(ctx, Options{Project: project, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
+	return Prepare(ctx, Options{Project: project, Operator: opened.operator, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
 		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process,
 		Credentials: opened.credentials, noSessions: noSessions})
 }
@@ -1714,7 +1721,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 		s.Exec = nil
 	}
 	s.CommandProject = opened.project
-	r := &Run{Project: setup.Project.Dir, Dir: dir, State: s, Setup: setup, Ledger: l, unlock: func() {}}
+	r := &Run{Project: setup.Project.Dir, Operator: opened.operator, Dir: dir, State: s, Setup: setup, Ledger: l, unlock: func() {}}
 	if r.nodes, err = setup.NodesFor(s); err != nil { // State.check made it once, so this holds
 		l.Close()
 		return nil, err

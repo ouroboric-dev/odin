@@ -183,6 +183,25 @@ func nowhere(work, id, where string) error {
 	return fmt.Errorf("%w, and no copy of it in %s", err, filepath.Dir(root))
 }
 
+// At is the place of the run whose records lie in the folder records, <folder>/.factory/runs/<run-id>. It is in a copy only
+// when that folder is the one that a copy.json in the run's folder in work names, as FindRun and RunsOf take it. A copy.json there that
+// cannot be read is an error.
+func At(work, records string) (Place, error) {
+	id, dir := filepath.Base(records), filepath.Dir(filepath.Dir(filepath.Dir(records)))
+	place := Place{Dir: dir, Project: dir}
+	if work == "" || !runs.ValidID(id) || !same(filepath.Dir(dir), Root(work, id)) {
+		return place, nil
+	}
+	c, err := readCopy(Root(work, id), id)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Place{}, err
+	}
+	if err == nil && c.Name == filepath.Base(dir) {
+		place.Project, place.Copy = c.Project, c
+	}
+	return place, nil
+}
+
 // holdsRun reports whether the folder dir holds the records of run id. A link counts, for the reader of the records to
 // follow or refuse.
 func holdsRun(dir, id string) (bool, error) {
