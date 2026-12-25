@@ -125,7 +125,7 @@ func Retry(ctx context.Context, r *run.Run, id, reason string) (todo []string, k
 
 // startOver readies the nodes of task slug to be built again (a retry, or a ruling on a contract its implementer
 // disputed). What earlier attempts left with them goes: a refusal sent back, how often one went back, and a waiver or
-// a verdict a person gave for a move of that work. Each loop gets a full set of attempts with no finding open,
+// a verdict a person gave for a land or a move of that work. Each loop gets a full set of attempts with no finding open,
 // numbered on from the ones it had, so no log of an earlier attempt is written over; rejection, when given, is its
 // rejection input.
 func startOver(s *run.State, nodes []schema.Node, slug, rejection string) {
@@ -136,6 +136,8 @@ func startOver(s *run.State, nodes []schema.Node, slug, rejection string) {
 		delete(s.Refusals, n.ID)
 		delete(s.Returns, n.ID)
 		delete(s.Waived, n.ID)
+		delete(s.GuardWaived, n.ID)
+		delete(s.GuardShown, n.ID)
 		delete(s.Judged, n.ID)
 		if n.Kind != schema.KindLoop {
 			continue

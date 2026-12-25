@@ -1,7 +1,8 @@
 // Package git runs host git for Odin (spec §3.3). Every call disables hooks and fsmonitor, ignores
-// the operator's global and system git config and GIT_* variables, allows only the https, ssh and
-// file transports, and commits as Odin. Leaves are always run with an explicit git dir, so a leaf's
-// own .git file, which an agent can rewrite, is never trusted.
+// the operator's global and system git config and GIT_* variables, reads each object as it is stored
+// (never a refs/replace of it), allows only the https, ssh and file transports, and commits as Odin.
+// Leaves are always run with an explicit git dir, so a leaf's own .git file, which an agent can
+// rewrite, is never trusted.
 package git
 
 import (
@@ -55,6 +56,7 @@ func env() []string {
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0",
+		"GIT_NO_REPLACE_OBJECTS=1", // a refs/replace is of one copy: a push or a clone has the objects themselves
 		"GIT_AUTHOR_NAME="+Name, "GIT_AUTHOR_EMAIL="+Email,
 		"GIT_COMMITTER_NAME="+Name, "GIT_COMMITTER_EMAIL="+Email,
 		"LC_ALL=C",

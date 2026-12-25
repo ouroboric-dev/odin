@@ -2,12 +2,17 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -39,6 +44,115 @@ func (g leafGit) Output(ctx context.Context, args ...string) ([]byte, error) {
 	return g.l.Output(ctx, args...)
 }
 
+// shownGuard ties an approval at guardrail-change to what the stop showed: a node that was approved passes its guard
+// when the guarded change is the one that the person saw, and stops again when it is another.
+type shownGuard struct {
+	dir        string // the repo the change is made in
+	approved   bool
+	shown, now string   // the guarded change (guardedChange) of the stop, and the one of this land or move
+	base, to   string   // the two sides of this one: commits, or for a move the project's commit and the tree it would commit
+	paths      []string // the guarded paths it touches
+}
+
+func shownAt(s *run.State, node, dir string) *shownGuard {
+	return &shownGuard{dir: dir, approved: s.GuardWaived[node], shown: s.GuardShown[node]}
+}
+
+// pass is guardErr, what the guard said of base..head in repo, or nil when it was approved. head is asked only when
+// something is guarded.
+func (g *shownGuard) pass(ctx context.Context, repo guardrail.Git, guardErr error, base string, head func() (string, error)) error {
+	var ge *guardrail.Error
+	if !errors.As(guardErr, &ge) {
+		return guardErr
+	}
+	to, err := head()
+	if err != nil {
+		return err
+	}
+	g.base, g.to, g.paths = base, to, nil
+	for _, h := range ge.Hits {
+		g.paths = append(g.paths, h.Path)
+	}
+	if g.now, err = guardedChange(ctx, repo, base, to, g.paths); err != nil {
+		return err
+	}
+	if g.approved && g.now == g.shown {
+		return nil
+	}
+	return guardErr
+}
+
+// shows tells a person how to see the change that an approval covers: git's own diff of the guarded paths, which no
+// attribute, setting or replaced object of the repo hides. less then draws each control and formatting character of the
+// diff as text, whatever the person's LESS says. The person pastes the line into a shell of their own, so a name that is
+// more than plain is not in it: without a path the command shows the whole change, and without the folder there is none.
+func (g *shownGuard) shows() string {
+	if !plainWord(g.dir) {
+		return fmt.Sprintf("The approval covers the change of the paths above from %s to %s, and nothing else in a guarded path. "+
+			"There is no command here that shows it: the name of the project's folder holds a character that a shell may read as more than a name.\n", g.base, g.to)
+	}
+	text, words := "The approval covers what this command shows, and nothing else in a guarded path:", ""
+	for _, p := range g.paths {
+		if !plainWord(p) {
+			text = "The approval covers the change of the paths above, and nothing else in a guarded path. This command shows the whole change, " +
+				"since the name of a guarded path holds a character that a shell may read as more than a name:"
+			words = ""
+			break
+		}
+		words += " " + shellWord(p)
+	}
+	return text + "\n\n    git --no-replace-objects -c core.fsmonitor=false --literal-pathspecs -C " + shellWord(g.dir) +
+		" diff --text --no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none --submodule=short " +
+		g.base + " " + g.to + " --" + words + " | less -+R -+r -U\n"
+}
+
+// plainWord says whether bash, zsh and fish all read shellWord(s) as s: letters, digits, and the marks that mean nothing
+// between single quotes in any of them. fish reads a backslash there, and an interactive shell may read a !.
+func plainWord(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" '._-/+,=@%:;()[]{}<>~*?#$&|^", r)
+	})
+}
+
+// shellWord is s, a plainWord, as one word of a shell command.
+func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// guardedChange identifies what base..head does to paths, the guarded ones: the paths, and the mode and content of each on
+// both sides, as one hash.
+func guardedChange(ctx context.Context, repo guardrail.Git, base, head string, paths []string) (string, error) {
+	raw, err := repo.Output(ctx, append([]string{"--literal-pathspecs", "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=none", base, head, "--"}, paths...)...)
+	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(strings.Join(paths, "\x00")+"\x00\x00"), raw...))), err
+}
+
+// moveTree is the tree that a move of child to the commit to would commit in the umbrella dir, with the generated files
+// as they are now. A generated file that the checks are still to make is in neither base nor the folder, and is left
+// out. The tree is built in an index of its own, so the umbrella's index stays as it is.
+func moveTree(ctx context.Context, r *run.Run, dir, base, child, to string, generated []string) (string, error) {
+	tmp, err := os.MkdirTemp(r.Dir, "guard-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	index := filepath.Join(tmp, "index")
+	steps := [][]string{{"read-tree", base}, {"update-index", "--cacheinfo", "160000," + to + "," + child}}
+	for _, f := range generated {
+		if _, err := os.Lstat(filepath.Join(dir, f)); errors.Is(err, fs.ErrNotExist) {
+			if _, err := git.Run(ctx, dir, "cat-file", "-e", base+":"+f); err != nil {
+				continue
+			}
+		}
+		steps = append(steps, []string{"add", "--", f})
+	}
+	var out []byte
+	for _, args := range append(steps, []string{"write-tree"}) {
+		var err error
+		if out, err = git.OutputEnv(ctx, dir, []string{"GIT_INDEX_FILE=" + index}, args...); err != nil {
+			return "", err
+		}
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	attempt, err := startAttempt(r, n)
 	if err != nil {
@@ -65,21 +179,27 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 			return ok
 		}
 	}
-	if !r.State.GuardWaived[n.ID] {
-		spec.Guard = func(ctx context.Context, base, head string) error {
-			return guardrail.Check(ctx, leafGit{l}, base, head, nil)
-		}
+	// Main may have moved while a stop waited, so an approved land is checked too: it passes when the guarded change is
+	// the one that the stop showed.
+	guarded := shownAt(r.State, n.ID, l.Dir())
+	spec.Guard = func(ctx context.Context, base, head string) error {
+		return guarded.pass(ctx, leafGit{l}, guardrail.Check(ctx, leafGit{l}, base, head, nil), base, func() (string, error) { return head, nil })
 	}
 	res, landErr := merge.Land(ctx, spec)
 	// A waiver is for the next land only: whatever came of it, a later land is not waived.
 	delete(r.State.GuardWaived, n.ID)
+	delete(r.State.GuardShown, n.ID)
 	var hs *hardStop
 	if errors.As(landErr, &hs) { // the sandbox broke a hardening rule
 		return hs
 	}
 	var ge *guardrail.Error
 	if errors.As(landErr, &ge) { // the branch changes a path the leaf's guardrails.yaml guards
-		return &hardStop{gate: gungnir.GateGuardrailChange, err: landErr}
+		// The branch, with the base merged in, is what the stop shows and what waits for the person: a resume holds the
+		// leaf to it, so the approval is for this commit (restoreLeaves).
+		rec.Checkpoint = res.Checked
+		r.State.Leaves[n.Repo], r.State.GuardShown[n.ID] = rec, guarded.now
+		return &hardStop{gate: gungnir.GateGuardrailChange, err: landErr, guard: guarded}
 	}
 	if leaf.IsPolicy(landErr) { // a check rewrote the leaf's .git or planted a repository
 		return &hardStop{gate: gungnir.GatePolicyViolation, err: landErr}
@@ -212,15 +332,17 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 		check, kept = nil, landedNote(rec)
 	}
 	began := time.Now()
-	var guard func(context.Context, []string) error
-	if !s.GuardWaived[n.ID] {
-		guard = func(ctx context.Context, changed []string) error {
-			at, err := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
-			if err != nil {
-				return err
-			}
-			return guardrail.CheckPaths(ctx, guardrail.Dir(parent.Dir), at, changed)
+	guarded := shownAt(s, n.ID, parent.Dir)
+	shownRef := "refs/ygg/" + s.ID + "/shown/" + n.ID // keeps the tree that a stop shows until the move is made
+	guard := func(ctx context.Context, changed []string) error {
+		at, err := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
+		if err != nil {
+			return err
 		}
+		repo := guardrail.Dir(parent.Dir)
+		return guarded.pass(ctx, repo, guardrail.CheckPaths(ctx, repo, at, changed), at, func() (string, error) {
+			return moveTree(ctx, r, parent.Dir, at, child, to, n.Generated)
+		})
 	}
 	res, moveErr := pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: l, To: to, Guard: guard,
 		Lock:  r.LockFile(parentRepo),
@@ -237,9 +359,14 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	// A waiver is for the next move only: whatever came of it, a later move is not waived (backlog B-010).
 	delete(s.Waived, n.ID)
 	delete(s.GuardWaived, n.ID)
+	delete(s.GuardShown, n.ID)
 	var ge *guardrail.Error
 	if errors.As(moveErr, &ge) { // the move commits a path the parent's guardrails.yaml guards
-		return &hardStop{gate: gungnir.GateGuardrailChange, err: moveErr}
+		if _, err := git.Run(ctx, parent.Dir, "update-ref", shownRef, guarded.to); err != nil {
+			return err
+		}
+		s.GuardShown[n.ID] = guarded.now
+		return &hardStop{gate: gungnir.GateGuardrailChange, err: moveErr, guard: guarded}
 	}
 	var se *shrink.Error
 	if errors.As(moveErr, &se) {
@@ -248,6 +375,11 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 			DurationMS: time.Since(began).Milliseconds()}
 		if err := r.Log(fail); err != nil {
 			return err
+		}
+		if guarded.now != "" {
+			// The guard passed because a person approved it. That approval is tied to its content, so it holds for the
+			// move after this stop; the one of the shrink guard is tied to none, and is given again.
+			s.GuardWaived[n.ID], s.GuardShown[n.ID] = true, guarded.now
 		}
 		return &hardStop{gate: gungnir.GateShrinkGuard, err: moveErr}
 	}
@@ -258,6 +390,9 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 		DurationMS: time.Since(began).Milliseconds()}
 	if moveErr != nil {
 		return failLanding(r, n, ev, moveErr)
+	}
+	if guarded.shown != "" {
+		_, _ = git.Run(ctx, parent.Dir, "update-ref", "-d", shownRef) // a ref that stays costs a tree, and no move
 	}
 	if res.Commit != "" {
 		moved := gungnir.Event{Name: gungnir.EventPointerMoved, Node: n.ID, Attempt: attempt, Task: n.Task, Commit: res.Commit,

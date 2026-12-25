@@ -31,7 +31,7 @@ type Spec struct {
 	SkipShrink bool                            // the operator approved shrink-guard for this move
 	// Guard, when set, is asked before the checks, with the paths the move would commit: Child, then the Generated
 	// files. An error stops the move with that error as it is, never a *Refused: it is a stop for a person
-	// (guardrail-change), not work for a loop.
+	// (guardrail-change), not work for a loop. It is asked again after the checks, since the generated files are read then.
 	Guard   func(ctx context.Context, changed []string) error
 	Message string // the commit message
 }
@@ -70,10 +70,8 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 	if head, err := s.Leaf.Head(ctx); err != nil || head != s.To {
 		return res, fmt.Errorf("the leaf %s is at %s, not %s; check it out at the commit the pointer moves to", s.Child, head, s.To)
 	}
-	if staged, err := git.Run(ctx, p, "diff", "--cached", "--name-only"); err != nil {
+	if err := nothingStaged(ctx, p); err != nil {
 		return res, err
-	} else if staged != "" {
-		return res, fmt.Errorf("the umbrella %s has staged changes Odin didn't make (%s); commit or unstage them first", p, strings.ReplaceAll(staged, "\n", ", "))
 	}
 	if s.Guard != nil {
 		if err := s.Guard(ctx, append([]string{s.Child}, s.Generated...)); err != nil {
@@ -94,6 +92,15 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 	if err := s.Leaf.Guard(); err != nil {
 		return res, err
 	}
+	// The commit below is built from the umbrella's index, and a person may work there while the checks run.
+	if err := nothingStaged(ctx, p); err != nil {
+		return res, err
+	}
+	if s.Guard != nil {
+		if err := s.Guard(ctx, append([]string{s.Child}, s.Generated...)); err != nil {
+			return res, err
+		}
+	}
 	if !s.SkipShrink {
 		for _, f := range s.Generated {
 			prev, _ := git.Run(ctx, p, "show", "HEAD:"+f) // a file new in this move has no rows
@@ -109,7 +116,7 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 	// Record the pointer and commit through plumbing only: update-index writes the gitlink straight
 	// into the index, and write-tree/commit-tree/update-ref build the commit from the index. No step
 	// starts a git inside the leaf, so the leaf's .git file is never read. s.To is Odin's own fact,
-	// not whatever the leaf's HEAD or .git now says. The earlier staged-changes check leaves nothing
+	// not whatever the leaf's HEAD or .git now says. The staged-changes check above leaves nothing
 	// else in the index, so the commit holds only the pointer and the generated files.
 	head, err := git.Run(ctx, p, "rev-parse", "HEAD")
 	if err != nil {
@@ -137,4 +144,13 @@ func Move(ctx context.Context, s Spec) (Result, error) {
 	}
 	res.Commit = commit
 	return res, nil
+}
+
+// nothingStaged refuses an umbrella whose index holds a change: a move commits the index, and only its own.
+func nothingStaged(ctx context.Context, dir string) error {
+	staged, err := git.Run(ctx, dir, "diff", "--cached", "--name-only", "--ignore-submodules=none")
+	if err != nil || staged == "" {
+		return err
+	}
+	return fmt.Errorf("the umbrella %s has staged changes Odin didn't make (%s); commit or unstage them first", dir, strings.ReplaceAll(staged, "\n", ", "))
 }
