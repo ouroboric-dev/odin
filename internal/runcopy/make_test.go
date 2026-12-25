@@ -892,3 +892,15 @@ func TestMakeRefusesAPartialClone(t *testing.T) {
 		}
 	}
 }
+
+// Of a project in the project, only its own repository would be in the copy, and not its leaves.
+func TestMakeRefusesAProjectInTheProject(t *testing.T) {
+	home(t)
+	dir, sub := treetest.SubProject(t, "engine/a")
+	notMade(t, dir, "projects/sub", "start the run in "+sub)
+	_, err := Notes(t.Context(), dir, "")
+	refused(t, err, "projects/sub")
+	if _, copied := made(t, sub, ""); filepath.Base(copied) != "root-sub" {
+		t.Errorf("the copy of the inner project is %s", copied)
+	}
+}

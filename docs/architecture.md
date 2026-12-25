@@ -67,8 +67,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   folder. `runcopy.Address` takes the password out of an address, and the user part unless it goes over ssh; one that a
   `delivery.json` could not hold is left out. What is refused, a run's folder inside the project or another working tree
   of its repository too, is refused before a folder is made, but for a leaf that cannot be cloned from its address; an
-  error or an interrupt after that removes the copy. The project's copy is the root of its tree
-  because `copy.json` names it (`internal/tree`), whatever `root` says and whatever lies above.
+  error or an interrupt after that removes the copy. A project that lists a child of the kind `umbrella` is
+  refused, since that child's own leaves would be missing: the run starts in the child's folder. The project's copy is
+  the root of its tree because `copy.json` names it (`internal/tree`), whatever `root` says and whatever lies above.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

@@ -76,6 +76,9 @@ func openSource(ctx context.Context, dir, from string) (*source, error) {
 		return nil, err
 	}
 	for _, path := range umbrella.Paths() {
+		if umbrella.Children[path].Kind == schema.ChildUmbrella { // its own leaves would not be in the copy
+			return nil, fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and a run's copy does not hold the leaves of such a one: start the run in %s", path, filepath.Join(s.dir, path))
+		}
 		l := leaf{path: path, submodule: modules[path]}
 		if err := s.find(ctx, &l); err != nil {
 			return nil, fmt.Errorf("the leaf %s: %w", path, err)
