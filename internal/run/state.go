@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ouroboric-dev/gleipnir/skills"
 	"github.com/ouroboric-dev/gungnir"
@@ -755,6 +756,21 @@ func Locked(dir string) (held, known bool) { return lock.HeldOrUnknown(filepath.
 
 // CannotTell is what a command says of a run when Locked cannot tell.
 const CannotTell = "cannot tell whether a ygg works on this run"
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// ShellWord is s as one word of a command that a person copies into a shell: quoted when it holds more than plain
+// characters, with a control or format character escaped, so that it cannot forge a line.
+func ShellWord(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+		q := strconv.Quote(s)
+		return "$'" + strings.ReplaceAll(q[1:len(q)-1], "'", `\'`) + "'"
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
 
 // checkRealms refuses a resume when a realm changed under the run, or the project now names a realm the run
 // did not load: its graph positions and prompts would no longer mean what they meant.

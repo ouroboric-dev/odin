@@ -144,7 +144,12 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	held, known := run.Locked(dir)
 	if !known { // the command takes the run's lock itself, and so finds out
 		s.release(dir)
-		fail(w, http.StatusConflict, fmt.Errorf("%s, so the answer was not started. To answer it, run: ygg run %s %s %s", run.CannotTell, verb, id, b.Gate))
+		cmd, unsent := fmt.Sprintf("ygg run %s %s %s --project %s", verb, id, run.ShellWord(b.Gate), run.ShellWord(s.project)), ""
+		if text != "" {
+			cmd += " --" + field + ` "..."`
+			unsent = " Your " + field + " was not sent: put it in place of the dots."
+		}
+		fail(w, http.StatusConflict, fmt.Errorf("%s, so the answer was not started.%s To answer it, run: %s", run.CannotTell, unsent, cmd))
 		return
 	}
 	if held { // another ygg process, not started by this server, holds the run

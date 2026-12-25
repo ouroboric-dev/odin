@@ -477,9 +477,6 @@ func (c *command) retry(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	if err := c.checkThenSendPending(project, id, true); err != nil {
-		return c.refuse(err)
-	}
 	dir := run.Dir(project, id)
 	s, err := run.LoadState(dir)
 	if err != nil {
@@ -487,10 +484,22 @@ func (c *command) retry(args []string) int {
 	}
 	held, known := runLocked(dir)
 	if !known && s.Status != run.StatusDone { // a run that is done goes on: OpenForRetry takes its lock before it changes a thing
-		return c.refuse(fmt.Errorf("%s (%s), and ygg run retry takes up a task of a run that nothing works on. ygg run resume %s takes the run's lock itself: it continues the run when the lock is free, which can start paid sessions", run.CannotTell, id, id))
+		resume := id
+		if f.set["project"] {
+			resume += " --project " + run.ShellWord(f.project)
+		}
+		return c.refuse(fmt.Errorf("%s (%s), and ygg run retry takes up a task of a run that nothing works on. ygg run resume %s takes the run's lock itself: it continues the run when the lock is free, which can start paid sessions", run.CannotTell, id, resume))
 	}
 	if held {
 		return c.refuse(fmt.Errorf("run %s is running: ygg run retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
+	}
+	if known { // the send writes run.json; when it cannot tell, the kept update waits for a later command
+		if err := c.checkThenSendPending(project, id, true); err != nil {
+			return c.refuse(err)
+		}
+		if s, err = run.LoadState(dir); err != nil {
+			return c.refuse(err)
+		}
 	}
 	if _, err := engine.Retriable(s, task); err != nil {
 		return c.refuse(err)

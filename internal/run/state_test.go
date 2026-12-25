@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -111,6 +112,22 @@ func TestLockedHasThreeAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("a lock that cannot be looked at", false, false)
+}
+
+func TestShellWordIsOneWordOfAShell(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{"/srv/slotbook", "/srv/slot book", "/srv/it's; echo $HOME `x`", "a\nb's \"c\"", ""} {
+		out, err := exec.Command("bash", "-c", "printf %s "+ShellWord(s)).Output()
+		if err != nil || string(out) != s {
+			t.Errorf("ShellWord(%q) = %s, which a shell reads as %q, %v", s, ShellWord(s), out, err)
+		}
+		if strings.Contains(ShellWord(s), "\n") {
+			t.Errorf("ShellWord(%q) holds a line break", s)
+		}
+	}
+	if got := ShellWord("/srv/slotbook"); got != "/srv/slotbook" {
+		t.Errorf("a plain path is quoted: %s", got)
+	}
 }
 
 // newerRunJSON is the run.json of a saved state, with fields this build does not know, as a newer ygg would write

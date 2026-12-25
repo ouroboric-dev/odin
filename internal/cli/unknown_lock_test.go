@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -219,7 +221,7 @@ func TestRetryOfADoneRunTakesTheRealLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		var b strings.Builder
-		for p := range s.Leaves {
+		for _, p := range slices.Sorted(maps.Keys(s.Leaves)) {
 			for _, args := range [][]string{{"rev-parse", "HEAD"}, {"branch", "-v"}, {"status", "--porcelain"}} {
 				o, err := git.Run(context.Background(), filepath.Join(dir, p), args...)
 				if err != nil {
@@ -321,4 +323,78 @@ func TestEachCommandCallsALiveRunRunning(t *testing.T) {
 		wants(t, strings.Join(c.args[:2], " "), out+errOut, c.says)
 		lacks(t, strings.Join(c.args[:2], " "), out+errOut, "cannot tell", "interrupted")
 	}
+}
+
+// ygg run retry sends a kept tracker update only when the run's lock is free: until then it writes nothing.
+func TestRetryKeepsTheKeptUpdateUntilTheLockIsFree(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		held, done bool
+		says       string
+	}{
+		"held":              {held: true, says: "is running"},
+		"cannot tell":       {says: cannotTell},
+		"cannot tell, done": {done: true, says: "gallery-T001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
+			itemEdit(t, dir, "tracker:\n", "tracker:\n  moves: true\n")
+			adir := adirOf(t, config)
+			if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+			}
+			id := runID(t, dir)
+			runDir := run.Dir(dir, id)
+			if c.done {
+				s, err := run.LoadState(runDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.Status = run.StatusDone
+				if err := s.Save(runDir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.held {
+				release, err := run.Lock(runDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			} else {
+				hideLock(t, filepath.Join(runDir, "lock"))
+			}
+			setUpdate(t, adir, updateAns) // the tracker would take it now
+			files, sent := runFiles(t, runDir), len(requests(t, adir))
+			_, kept, ok := readPendingFile(t, dir, id)
+			if !ok {
+				t.Fatal("no update is kept")
+			}
+			code, out, errOut := runItem(t, "retry", id, "gallery-T001", "--project", dir)
+			if code != ExitRefused || !strings.Contains(errOut, c.says) {
+				t.Errorf("exit %d, want %d and %q:\n%s%s", code, ExitRefused, c.says, out, errOut)
+			}
+			if _, now, _ := readPendingFile(t, dir, id); now != kept {
+				t.Errorf("the kept update changed: %q", now)
+			}
+			if runFiles(t, runDir) != files {
+				t.Error("run.json or the ledger changed")
+			}
+			if n := len(requests(t, adir)); n != sent {
+				t.Errorf("the tracker was asked %d time(s)", n-sent)
+			}
+		})
+	}
+}
+
+// The command that a refused retry names works as printed: with the project the person named, quoted for a shell.
+func TestRetryNamesTheProjectOfTheResume(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "slot book")
+	runDir := run.Dir(dir, rmA)
+	rmWrite(t, filepath.Join(runDir, "run.json"), `{"schema":"ygg.run/v3","id":"`+rmA+`","status":"stopped"}`)
+	hideLock(t, filepath.Join(runDir, "lock"))
+	_, _, errOut := ygg(t, "run", "retry", rmA, "gallery-T002", "--project", dir)
+	wants(t, "retry", errOut, "ygg run resume "+rmA+" --project '"+dir+"'")
 }
