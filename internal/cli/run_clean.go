@@ -187,6 +187,13 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		p := &cleanProject{dir: d}
 		if s, err := run.LoadStateToRead(newest[d].Dir); err == nil && s.ConfigPath != "" {
 			p.config = filepath.Clean(s.ConfigPath)
+			done, err := run.KeptConfig(s)
+			if err != nil { // the file names the engine to ask
+				p.skip = shown(err.Error())
+				out = append(out, p)
+				continue
+			}
+			defer done()
 		}
 		if _, err := os.Stat(p.config); p.config == "" || err != nil {
 			p.config = filepath.Join(d, "factory.yaml")

@@ -755,7 +755,12 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 	if line := capsLine(s); line != "" {
 		fmt.Fprintf(c.out, "caps:     %s\n", line)
 	}
-	c.bumpLines(project, s.ConfigPath)
+	if done, err := run.KeptConfig(s); err == nil { // it asks the engine that the config names
+		c.bumpLines(project, s.ConfigPath)
+		done()
+	} else {
+		c.bumpLines(project, "")
+	}
 	return s, ExitDone
 }
 

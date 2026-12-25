@@ -362,7 +362,8 @@ refusal names both paths. A `--config` that is given is the only file tried. A `
 with no `--config` and lies in a project, in its own repository or in a leaf's, is used only when it is committed and
 unchanged: its bytes are those at `HEAD`, whatever the index says, and `HEAD` is not on a run's branch, `ygg/<run-id>`,
 where a stopped run leaves a leaf. A symbolic link is not used either. The refusal gives the path and the reason, and for
-a run's branch its name: switch back, or name the file with `--config`. A file that `--config` names and the work folder's
+a run's branch its name: switch back, or name the file with `--config`. The bytes are compared as they are, so a file
+that `core.autocrlf` rewrote at the checkout is refused too: name it with `--config`. A file that `--config` names and the work folder's
 are used as they are. A command that goes on with a run (`resume`, `approve`, `reject`, `retry`, `grade`) reads the config
 that the run recorded. When that file lies in a project and has changed since, the command is refused before it does
 anything: put the file back, or name it with `--config`, and the run records the file you name. The other commands still take the

@@ -114,6 +114,37 @@ func TestARunThatReachesItsCapStopsAtBudgetCapInEveryModeBeforeTheNextSession(t 
 	}
 }
 
+// A run takes a changed config of a project only as a person names it, so the stop says that too.
+func TestTheCapStopNamesTheConfigOfAProject(t *testing.T) {
+	t.Parallel()
+	for name, inside := range map[string]bool{"in a project": true, "outside every project": false} {
+		o := startOptions(t, setup{nodes: twoNodes, script: spendScript, budget: caps(120, 100, 200000, 200)})
+		if inside {
+			data, err := os.ReadFile(o.Config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.ReplaceAll(string(data), "script: script.yaml", "script: "+filepath.Join(filepath.Dir(o.Config), "script.yaml"))
+			o.Config = filepath.Join(o.Project, "factory.yaml")
+			if err := os.WriteFile(o.Config, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := run.Start(bg, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { r.Close() })
+		if out, err := Advance(bg, r); err != nil || r.State.PendingGate != gungnir.GateBudgetCap {
+			t.Fatalf("%s: Advance() = %+v, %v; want a stop at budget-cap", name, out, err)
+		}
+		gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "b-0.md"))
+		if got := strings.Contains(string(gate), "--config "+o.Config); got != inside || !strings.Contains(string(gate), "Raise the cap in factory.yaml") {
+			t.Errorf("%s: the stop names --config: %v, want %v:\n%s", name, got, inside, gate)
+		}
+	}
+}
+
 func TestApprovingBudgetCapDoesNotWaiveTheCapButRaisingItDoes(t *testing.T) {
 	t.Parallel()
 	r := startWith(t, setup{nodes: twoNodes, script: spendScript, budget: caps(120, 100, 200000, 200)})

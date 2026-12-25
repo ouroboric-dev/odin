@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,29 +164,194 @@ func stateAndLedger(t *testing.T, dir string) string {
 	return all
 }
 
-// The tracker's adapter is a program that the config names, and it runs on the host.
-func TestAChangedConfigOfAProjectStartsNoAdapter(t *testing.T) {
-	t.Parallel()
+// heldItem is a run of an item with a kept update, whose config lies in another project and has changed; back puts it back.
+func heldItem(t *testing.T) (dir, adir, id, file string, back func()) {
+	t.Helper()
 	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
-	adir := adirOf(t, config)
-	good, err := os.ReadFile(config) //nolint:gosec // the test's own file
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := inTheProject(treetest.Project(t)) // no config with a tracker may lie in the run's own project
-	put(t, file, string(good))
+	adir = adirOf(t, config)
+	good := read(t, config)
+	file = inTheProject(treetest.Project(t)) // no config with a tracker may lie in the run's own project
+	put(t, file, good)
 	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", file, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
-	id := runID(t, dir)
-	setUpdate(t, adir, updateAns)
-	put(t, file, string(good)+"# changed\n")
-	before := len(requests(t, adir))
-	if _, _, errOut := runItem(t, "record", id, "--project", dir); len(requests(t, adir)) != before || !strings.Contains(errOut, "kept in") {
-		t.Errorf("the adapter of a changed config was started, or nothing says so:\n%s", errOut)
+	id = runID(t, dir)
+	if _, _, ok := readPendingFile(t, dir, id); !ok {
+		t.Fatal("the run keeps no update")
 	}
-	put(t, file, string(good))
-	if runItem(t, "record", id, "--project", dir); len(requests(t, adir)) == before {
-		t.Error("the kept update is not sent once the config is back")
+	setUpdate(t, adir, updateAns)
+	put(t, file, good+"# changed\n")
+	return dir, adir, id, file, func() { put(t, file, good) }
+}
+
+// The tracker's adapter is a program that the config names, and it runs on the host.
+func TestAChangedConfigOfAProjectStartsNoAdapter(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"review", "score", "record", "report"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, adir, id, _, back := heldItem(t)
+			args := append([]string{name, id, "--project", dir}, map[string][]string{
+				"score": {"--score", "5", "--well", "a", "--wrong", "b"},
+			}[name]...)
+			if name == "review" {
+				args = []string{name, id, pendingGate(t, dir, id), "--project", dir, "--export", filepath.Join(t.TempDir(), "page.html")}
+			}
+			before := len(requests(t, adir))
+			_, _, errOut := runItem(t, args...)
+			if n := len(requests(t, adir)); n != before {
+				t.Errorf("the adapter of a changed config was started %d times", n-before)
+			}
+			if _, _, ok := readPendingFile(t, dir, id); !ok || !strings.Contains(errOut, "kept in "+filepath.Join(run.Dir(dir, id), pendingFile)) {
+				t.Errorf("the update is not kept (%v), or nothing says so:\n%s", ok, errOut)
+			}
+			back()
+			runItem(t, args...)
+			if _, _, ok := readPendingFile(t, dir, id); ok || len(requests(t, adir)) == before {
+				t.Error("the kept update is not sent once the config is back")
+			}
+		})
+	}
+	t.Run("rm", func(t *testing.T) {
+		t.Parallel()
+		dir, adir, id, file, _ := heldItem(t)
+		put(t, file, "roles: [\n") // it does not even load
+		before := len(requests(t, adir))
+		code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--apply")
+		if _, err := os.Stat(run.Dir(dir, id)); code != ExitDone || err == nil {
+			t.Fatalf("exit %d, want %d and the run gone:\n%s%s", code, ExitDone, out, errOut)
+		}
+		if n := len(requests(t, adir)); n != before {
+			t.Errorf("the adapter of a changed config was started %d times", n-before)
+		}
+		if strings.Count(errOut, "ygg: ") != 1 || strings.Contains(errOut, "kept in") || !strings.Contains(errOut, "ygg backlog update B-7 --stage ready") {
+			t.Errorf("want one warning, with the command that moves the item:\n%s", errOut)
+		}
+	})
+}
+
+// A run folder that rm removes takes a kept update with it, and nothing says that it is kept.
+func TestRmSaysOnceWhatBecomesOfAKeptUpdate(t *testing.T) {
+	t.Parallel()
+	dir, _, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown}, "tracker:\n", "tracker:\n  moves: true\n")
+	id := st["id"].(string)
+	code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--apply")
+	if code != ExitDone || strings.Count(errOut, "ygg: ") != 1 || strings.Contains(errOut, "kept in") || !strings.Contains(errOut, "ygg backlog update B-7 --stage ready") {
+		t.Errorf("exit %d, want %d and one warning, with the command that moves the item:\n%s%s", code, ExitDone, out, errOut)
+	}
+}
+
+// The tracker takes the move and refuses only the kept update: the one line says that the update is lost.
+func TestRmSaysThatAKeptUpdateIsLost(t *testing.T) {
+	t.Parallel()
+	dir, adir, _, st := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown}, "tracker:\n", "tracker:\n  moves: true\n")
+	id := st["id"].(string)
+	setUpdate(t, adir, updateAns)
+	put(t, filepath.Join(run.Dir(dir, id), pendingFile), "{")
+	code, out, errOut := runItem(t, "rm", id, "--project", dir, "--no-containers", "--apply")
+	if code != ExitDone || strings.Count(errOut, "ygg: ") != 1 || strings.Contains(errOut, "kept in") || !strings.Contains(errOut, "was not sent, and is gone") {
+		t.Errorf("exit %d, want %d and one warning that the update is gone:\n%s%s", code, ExitDone, out, errOut)
+	}
+}
+
+// What a changed config hid is unknown, and the changed file is a session's to have written.
+func TestAReportOfAChangedConfigOfAProjectIsNotWritten(t *testing.T) {
+	t.Parallel()
+	dir, file, id, raised := waiting(t, inTheProject)
+	good := read(t, file)
+	copied := filepath.Join(t.TempDir(), "mine.yaml")
+	report := func(more ...string) (int, string, string) {
+		return redactedReport(t, append([]string{id, "--project", dir}, more...)...)
+	}
+	put(t, file, raised)
+	put(t, copied, raised)
+	for _, more := range [][]string{nil, {"--config", file}, {"--config", copied}} {
+		if code, out, errOut := report(more...); code != ExitRefused || out != "" || !strings.Contains(errOut, file) || !strings.Contains(errOut, "changed since the run") {
+			t.Errorf("%v: exit %d, want %d and no report:\n%s%s", more, code, ExitRefused, out, errOut)
+		}
+	}
+	put(t, copied, good)
+	if code, out, errOut := report("--config", copied); code != ExitDone {
+		t.Errorf("a copy of what the run recorded: exit %d, want %d:\n%s%s", code, ExitDone, out, errOut)
+	}
+	put(t, file, good)
+	if code, out, errOut := report(); code != ExitDone {
+		t.Errorf("put back: exit %d, want %d:\n%s%s", code, ExitDone, out, errOut)
+	}
+}
+
+func TestTheBridgeExportsNothingWithAChangedConfigOfAProject(t *testing.T) {
+	t.Parallel()
+	dir, file, _, raised := waiting(t, inTheProject)
+	good := read(t, file)
+	export := func() (string, error) {
+		dst := t.TempDir()
+		c := &command{ctx: t.Context(), in: strings.NewReader(""), out: io.Discard, err: io.Discard}
+		return dst, c.exportProduct(dir, dst)
+	}
+	put(t, file, raised)
+	dst, err := export()
+	if files, _ := os.ReadDir(dst); err == nil || !strings.Contains(err.Error(), "changed since the run") || len(files) != 0 {
+		t.Errorf("exportProduct() = %v with %d files; want a refusal and none", err, len(files))
+	}
+	put(t, file, good)
+	if _, err := export(); err != nil && strings.Contains(err.Error(), "changed since the run") {
+		t.Errorf("a config that is back is refused: %v", err)
+	}
+}
+
+// serial: sets YGG_HOME and PATH. The socket of a changed config is not asked.
+func TestAChangedConfigOfAProjectNamesNoEngine(t *testing.T) {
+	log := stubEngine(t)
+	w := newRmWorld(t)
+	inside := inTheProject(treetest.Project(t))
+	put(t, inside, read(t, sandboxConfig(t, cleanEngine)))
+	dir := rmProject(t, "slotbook")
+	w.add(t, dir, rmRun{id: rmA, ws: "es", config: inside}) // its run.json holds no hash, as after a change
+	stubSays(t, log, "left", leftoverJSON(rmA, "repos/app", "ygg-p1"))
+	code, out, errOut := ygg(t, "run", "clean", "--workspace", "es", "--apply")
+	if !strings.Contains(out, "skipped: "+dir+": ") || !strings.Contains(out, "changed since the run") {
+		t.Errorf("clean: exit %d, want the project skipped:\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = ygg(t, "run", "rm", rmA, "--dry-run", "--config", inside)
+	if code != ExitRefused || !strings.Contains(out, "changed since the run") {
+		t.Errorf("rm: exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+	}
+	if code, out, errOut = ygg(t, "view", "status", rmA, "--project", dir); code != ExitDone {
+		t.Errorf("status: exit %d, want %d:\n%s%s", code, ExitDone, out, errOut)
+	}
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Errorf("the engine was asked:\n%s", b)
+	}
+}
+
+// The bytes that were checked are the bytes that are parsed: a file that changes after the check is not taken.
+func TestAConfigThatChangesAfterItsCheckIsNotTaken(t *testing.T) {
+	t.Parallel()
+	const late = "changed after ygg checked it"
+	dir, config := project(t, "script.yaml", "")
+	good := read(t, config)
+	file := inTheProject(dir)
+	put(t, file, good)
+	gitIn(t, dir, "add", "factory.yaml")
+	gitIn(t, dir, "commit", "-q", "-m", "a config")
+	s := &run.State{ConfigPath: file, ConfigSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(good)))}
+	for name, check := range map[string]func() (func(), error){
+		"a new run":       func() (func(), error) { return committedConfig(t.Context(), file) },
+		"a continued run": func() (func(), error) { return run.KeptConfig(s) },
+	} {
+		put(t, file, good)
+		done, err := check()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		put(t, file, good+"# changed\n")
+		if _, err := loadFactory(file); err == nil || !strings.Contains(err.Error(), late) {
+			t.Errorf("%s: a config that changed after the check loads: %v", name, err)
+		}
+		done()
+		if _, err := loadFactory(file); err != nil {
+			t.Errorf("%s: after the command: %v", name, err)
+		}
 	}
 }

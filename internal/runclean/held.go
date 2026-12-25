@@ -154,7 +154,7 @@ func (p probe) Held(workFolder string, l Landed) (bool, error) {
 }
 
 // Engine reads the config_path of the run's run.json, as the dashboard reads it, and the sandbox engine of that
-// config as it loads now.
+// config as it loads now; a changed config inside a project is refused (run.KeptConfig).
 func (p probe) Engine(runDir string) (string, string, error) {
 	s, err := run.LoadStateToRead(runDir)
 	if err != nil {
@@ -164,6 +164,11 @@ func (p probe) Engine(runDir string) (string, string, error) {
 		return "", "", errors.New("its run.json records no config")
 	}
 	config := filepath.Clean(s.ConfigPath)
+	done, err := run.KeptConfig(s)
+	if err != nil {
+		return config, "", err
+	}
+	defer done()
 	f, _, err := credentials.Load(config, adapters.All)
 	switch {
 	case err != nil:

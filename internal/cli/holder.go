@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -89,7 +90,8 @@ func (c *command) trackerToken(path string) func(context.Context, schema.Factory
 
 // hiddenValues is every credential that a report of run id must hide: those of the config the run recorded, and of
 // config when it names another. A config that cannot be read is an error, since what it names is then unknown; only a
-// recorded config that is gone is passed over, for the one the operator gives in its place.
+// recorded config that is gone is passed over, for the one the operator gives in its place, and one inside a project
+// only for an unchanged copy.
 func (c *command) hiddenValues(project, id, config string) ([]string, error) {
 	var paths []string
 	if config != "" {
@@ -106,6 +108,18 @@ func (c *command) hiddenValues(project, id, config string) ([]string, error) {
 		case config == "":
 			return nil, fmt.Errorf("the report is not written: what to hide is unknown: the config run %s recorded is gone; "+
 				"name one with --config: %w", id, serr)
+		}
+	}
+	if err == nil {
+		done, kerr := run.KeptConfig(s)
+		if kerr != nil {
+			// A copy of the file as the run recorded it names all that the run's own config would hide; no other file does.
+			if data, rerr := os.ReadFile(config); rerr != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != s.ConfigSHA256 { //nolint:gosec // the operator names this file
+				return nil, fmt.Errorf("the report is not written: what to hide is unknown: %w; put it back, or name an unchanged copy with --config", kerr)
+			}
+			paths = []string{config}
+		} else {
+			defer done()
 		}
 	}
 	for _, path := range paths {

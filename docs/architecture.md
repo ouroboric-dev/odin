@@ -24,9 +24,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   repository that holds it and `HEAD` is on no branch `ygg/<run-id>`: a run works in the project, so another may be a
   session's. The repository comes from the tree, never from a leaf's `.git` file, and `credentials.Expect` holds every
   part of the command to the bytes that were checked. The check rests on the sandbox, which mounts a leaf's git folder read-only: a run with no
-  `sandbox` section has no such protection. This lasts until no run works in the operator's project.
-- Holds a run to its config (`continued`, `keptConfig`): a command that goes on with a run, and one that starts the run's
-  tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
+  `sandbox` section has no such protection. A `HEAD` that a person detached at a commit of a run is on no branch, so the check does not see
+  whose commit it is. The bytes are compared as they are: a file that `core.autocrlf` rewrote at the checkout is refused, and
+  `--config` names it. A file below `.factory/` of a project is refused before git is asked. The check starts no program but git and
+  fetches nothing: it checks no leaf out, and `GIT_NO_LAZY_FETCH` keeps a partial clone from a fetch (git 2.45, and 2.39.4 and 2.44.1 of
+  the older lines; an older git ignores it). This lasts until no run works in the operator's project.
+- Holds a run to its config (`continued`, `run.KeptConfig`): a command that goes on with a run, and one that starts the run's
+  tracker adapter, asks its engine or hides its credentials in a report, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
   `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
   A config outside every project may change between commands, and is logged.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:

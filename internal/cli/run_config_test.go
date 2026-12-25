@@ -433,6 +433,125 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		}
 		noRun(t, leaf)
 	})
+	// setup is a project with one leaf, checked out when leaf is set, and the text of a good config.
+	setup := func(t *testing.T, leaf bool) (dir, good string) {
+		t.Helper()
+		_, config := project(t, "script.yaml", "")
+		b, err := os.ReadFile(config) //nolint:gosec // the test's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir = treetest.Project(t, "repos/app")
+		if leaf {
+			gitIn(t, dir, "submodule", "update", "--init", "-q")
+		}
+		return dir, string(b)
+	}
+	refused := func(t *testing.T, at, why string) {
+		t.Helper()
+		t.Chdir(at)
+		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, why) || !strings.Contains(errOut, refusal) {
+			t.Errorf("in %s: exit %d, want %d, %q and --config:\n%s%s", at, code, ExitRefused, why, out, errOut)
+		}
+	}
+	// own makes at a project and a repository of its own, with the config committed.
+	own := func(t *testing.T, at, good string) {
+		t.Helper()
+		umbrella, err := os.ReadFile(filepath.Join(treetest.Project(t), "umbrella.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(at, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(at, "umbrella.yaml"), string(umbrella))
+		put(t, filepath.Join(at, "factory.yaml"), good)
+		gitIn(t, at, "init", "-q")
+		gitIn(t, at, "add", "umbrella.yaml")
+		commit(t, at)
+	}
+	t.Run("a project in a run's scratch folder", func(t *testing.T) {
+		dir, good := setup(t, false)
+		at := filepath.Join(dir, ".factory", "runs", "x", "scratch", "p")
+		own(t, at, good)
+		refused(t, at, ".factory/")
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(at, link); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, link, ".factory/")
+		if err := os.RemoveAll(filepath.Join(at, ".git")); err != nil { // no git is asked: the reason is the same
+			t.Fatal(err)
+		}
+		refused(t, at, ".factory/")
+	})
+	t.Run("a worktree of the operator's in the project", func(t *testing.T) {
+		dir, good := setup(t, false)
+		put(t, filepath.Join(dir, "factory.yaml"), good)
+		commit(t, dir)
+		at := filepath.Join(dir, ".worktrees", "x")
+		gitIn(t, dir, "worktree", "add", "-q", "-b", "mine", at)
+		t.Chdir(at)
+		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitStopped {
+			t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
+		}
+		put(t, filepath.Join(at, "factory.yaml"), good+"# changed\n")
+		refused(t, at, "differs")
+	})
+	t.Run("an outer project", func(t *testing.T) {
+		const list = "owner: acme\nvisibility: private\nchildren:\n  in/p: { kind: leaf, owner: acme, visibility: private, realm: toy }\n"
+		for _, c := range []struct{ name, root, umbrella, why string }{
+			{"in no repository", "root: true\n", "owner: acme\nvisibility: private\nchildren: {}\n", ""},
+			{"with no root", "", "owner: acme\nvisibility: private\nchildren: {}\n", ""},
+			{"that lists the folder as a leaf", "", list, "cannot be found"},
+			{"that cannot be read", "", "owner: [\n", "umbrella.yaml"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				_, good := setup(t, false)
+				outer := t.TempDir()
+				at := filepath.Join(outer, "in", "p")
+				own(t, at, good)
+				put(t, filepath.Join(outer, "umbrella.yaml"), c.root+c.umbrella)
+				if c.why != "" {
+					refused(t, at, c.why)
+					return
+				}
+				t.Chdir(at)
+				if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitStopped {
+					t.Errorf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
+				}
+			})
+		}
+	})
+	t.Run("a leaf that is not checked out", func(t *testing.T) {
+		dir, good := setup(t, false)
+		leaf := filepath.Join(dir, "repos", "app")
+		put(t, filepath.Join(leaf, "factory.yaml"), good)
+		refused(t, leaf, "not committed")
+		if _, err := os.Stat(filepath.Join(dir, ".git", "modules")); err == nil {
+			t.Error("the check checked the leaf out")
+		}
+	})
+	// The clone's config names the program that a fetch would start.
+	t.Run("a partial clone without the file's blob", func(t *testing.T) {
+		dir, good := setup(t, false)
+		put(t, filepath.Join(dir, "factory.yaml"), good)
+		commit(t, dir)
+		blob := gitIn(t, dir, "rev-parse", "HEAD:factory.yaml")
+		if err := os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])); err != nil {
+			t.Fatal(err)
+		}
+		marker, tool := filepath.Join(t.TempDir(), "started"), filepath.Join(t.TempDir(), "ssh.sh")
+		put(t, tool, "touch '"+marker+"'\nexit 1\n")
+		for _, kv := range [][2]string{{"core.repositoryFormatVersion", "1"}, {"extensions.partialClone", "origin"}, {"remote.origin.promisor", "true"},
+			{"remote.origin.url", "ssh://git.example/x.git"}, {"core.sshCommand", "sh " + tool}} {
+			gitIn(t, dir, "config", kv[0], kv[1])
+		}
+		refused(t, dir, "not committed")
+		if _, err := os.Stat(marker); err == nil {
+			t.Error("the check started the program that a fetch uses")
+		}
+	})
 	t.Run("the work folder is the current one", func(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
 		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file

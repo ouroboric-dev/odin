@@ -220,7 +220,7 @@ func (c *command) exportProduct(project, dst string) error {
 	if s == nil {
 		return errors.New("the run left no record to export a product from")
 	}
-	done, err := keptConfig(s)
+	done, err := run.KeptConfig(s)
 	if err != nil {
 		return err
 	}

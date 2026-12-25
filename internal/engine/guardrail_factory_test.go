@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -292,6 +293,27 @@ func TestAPublicationWithNothingLeftToChangeIsDone(t *testing.T) {
 	approveFactory(t, r, "scenarios-docs")
 	wantDone(t, r)
 	wantNoRefs(t, r)
+}
+
+// Writing a file keeps its mode, so one that is there, executable and with the same bytes, is no change either.
+func TestAnExecutableFactoryFileThatStaysTheSameIsNoChange(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: guardMerge, pack: packChecks, script: okScript})
+	const file = "ops/factory.yaml"
+	writeGuarded(t, r, file)
+	n := schema.Node{ID: "docs", Kind: schema.KindPublish}
+	write := map[string][]byte{file: []byte("mode: key-points\n")}
+	if err := os.Chmod(filepath.Join(r.Project, file), 0o700); err != nil { //nolint:gosec // executable is the point
+		t.Fatal(err)
+	}
+	git1(t, r.Project, "commit", "-q", "-a", "-m", "executable")
+	if err := guardFiles(bg, r, n, write, nil); err != nil {
+		t.Errorf("guardFiles() = %v for a file that stays as it is", err)
+	}
+	write[file] = []byte("mode: unattended\n")
+	if err := guardFiles(bg, r, n, write, nil); err == nil {
+		t.Error("guardFiles() takes a change of the file")
+	}
 }
 
 // The three changes of init: a first commit, a template on main and the starter files.
