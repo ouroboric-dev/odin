@@ -70,16 +70,29 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 	var paths []string
 	for _, d := range docs {
+		paths = append(paths, d.path)
+	}
+	var stale []string
+	if schema.Contract(r.State.Outputs[n.From].Contract) == schema.ContractScenarios {
+		if stale, err = staleScenarios(ctx, project, view, paths); err != nil {
+			return &nodeFailure{fmt.Errorf("publishing the scenarios under %s: %w", view, err)}
+		}
+	}
+	write := map[string][]byte{}
+	for _, d := range docs {
+		write[d.path] = d.data
+	}
+	if err := guardFiles(ctx, r, n, write, stale); err != nil {
+		return err
+	}
+	for _, d := range docs {
 		if err := copyDocument(project, d.data, filepath.Join(project, filepath.FromSlash(d.path))); err != nil {
 			return &nodeFailure{fmt.Errorf("publishing %s: %w", d.path, err)}
 		}
-		paths = append(paths, d.path)
 	}
-	var gone []string
-	if schema.Contract(r.State.Outputs[n.From].Contract) == schema.ContractScenarios {
-		if gone, err = staleScenarios(ctx, project, view, paths); err != nil {
-			return &nodeFailure{fmt.Errorf("publishing the scenarios under %s: %w", view, err)}
-		}
+	gone, err := removeDocuments(project, stale)
+	if err != nil {
+		return &nodeFailure{fmt.Errorf("publishing the scenarios under %s: %w", view, err)}
 	}
 	ev := gungnir.Event{Name: gungnir.EventDocsPublished, Node: n.ID, Attempt: attempt}
 	if _, err := git.Run(ctx, project, append([]string{"add", "--"}, append(paths, gone...)...)...); err != nil {
@@ -108,6 +121,7 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	ref.View = view
 	r.State.Outputs[n.From] = ref
 	r.State.Summaries[n.ID] = ev.Note
+	forgetGuard(ctx, r, n)
 	return r.Log(ev)
 }
 
@@ -507,20 +521,22 @@ func copyDocument(project string, data []byte, dst string) error {
 	return os.WriteFile(dst, data, 0o644)
 }
 
-// staleScenarios removes from the project the files under dir, the folder of the published scenarios, that the
-// project's git tracks and the new set (published, their paths) lacks, and returns their paths, for the publication's
-// commit: the scenarios check reads every feature file of the folder, so a scenario of an earlier answer must not
-// stay there. A file git does not track is not Odin's, and is left as it is.
+// staleScenarios are the files under dir, the folder of the published scenarios, that the project's git tracks and the
+// new set (published, their paths) lacks. The publication removes them (removeDocuments): the scenarios
+// check reads every feature file of the folder, so a scenario of an earlier answer must not stay there. A file git does
+// not track is not Odin's, and is left as it is.
 func staleScenarios(ctx context.Context, project, dir string, published []string) ([]string, error) {
 	tracked, err := git.Run(ctx, project, "ls-files", "--", dir)
 	if err != nil || tracked == "" {
 		return nil, err
 	}
+	return slices.DeleteFunc(strings.Split(tracked, "\n"), func(p string) bool { return slices.Contains(published, p) }), nil
+}
+
+// removeDocuments removes the files at paths from the project, and returns the paths, for the publication's commit.
+func removeDocuments(project string, paths []string) ([]string, error) {
 	var gone []string
-	for _, p := range strings.Split(tracked, "\n") {
-		if slices.Contains(published, p) {
-			continue
-		}
+	for _, p := range paths {
 		file := filepath.Join(project, filepath.FromSlash(p))
 		if err := noSymlinks(project, file); err != nil {
 			return nil, err

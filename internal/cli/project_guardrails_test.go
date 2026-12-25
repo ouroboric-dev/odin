@@ -26,6 +26,9 @@ func runGuardrails(t *testing.T, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
+// builtIn is the reason that ygg gives for guarding every factory.yaml.
+const builtIn = "built in: this file sets the roles, the caps and the sandbox of the runs started here"
+
 func TestProjectGuardrailsListsGuardedPaths(t *testing.T) {
 	t.Parallel()
 	st := newSyncTree(t, "leaf")
@@ -35,6 +38,7 @@ func TestProjectGuardrailsListsGuardedPaths(t *testing.T) {
 	writeGuardFile(t, filepath.Join(root, "docs/two.md"), "x")
 	writeGuardFile(t, filepath.Join(root, "a b/c d.txt"), "x")
 	writeGuardFile(t, filepath.Join(leaf, "guardrails.yaml"), "version: 1\nguarded:\n  - path: \"*.txt\"\n    why: texts\n")
+	writeGuardFile(t, filepath.Join(leaf, "conf/Factory.yaml"), "x: 1\n")
 	sg(t, root, "add", "-f", ".")
 	sg(t, leaf, "add", "-f", ".")
 
@@ -46,19 +50,22 @@ func TestProjectGuardrailsListsGuardedPaths(t *testing.T) {
 		root + "\tdocs/*.md\t2 files\tdocs matter",
 		root + "\ta b/*.txt\t1 files\tspaced",
 		root + "\tsuite *_test.go\t0 files\t^TestX$\tUNMATCHED",
+		root + "\t**/factory.yaml\t0 files\t" + builtIn,
 		leaf + "\t*.txt\t1 files\ttexts",
+		leaf + "\t**/factory.yaml\t1 files\t" + builtIn,
 	}
 	if got := strings.Split(strings.TrimSpace(out), "\n"); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s\nwant\n%s", out, strings.Join(want, "\n"))
 	}
 
-	// every pattern matches: exit 0, and a repository without the file guards nothing
+	// every pattern matches: exit 0, and a repository without the file guards nothing but the built-in entry, which
+	// never counts as unmatched
 	writeGuardFile(t, filepath.Join(root, "guardrails.yaml"), "version: 1\nguarded:\n  - path: \"docs/*.md\"\n    why: docs matter\n")
 	if err := os.Remove(filepath.Join(leaf, "guardrails.yaml")); err != nil {
 		t.Fatal(err)
 	}
 	code, out, _ = runGuardrails(t, "--project", root)
-	if code != 0 || !strings.Contains(out, leaf+": guards nothing\n") || strings.Contains(out, "UNMATCHED") {
+	if code != 0 || !strings.Contains(out, leaf+": guards nothing of its own\n"+leaf+"\t**/factory.yaml\t1 files\t"+builtIn+"\n") || strings.Contains(out, "UNMATCHED") {
 		t.Fatalf("code %d, out %q", code, out)
 	}
 

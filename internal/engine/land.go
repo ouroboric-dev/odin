@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -128,29 +130,124 @@ func guardedChange(ctx context.Context, repo guardrail.Git, base, head string, p
 // as they are now. A generated file that the checks are still to make is in neither base nor the folder, and is left
 // out. The tree is built in an index of its own, so the umbrella's index stays as it is.
 func moveTree(ctx context.Context, r *run.Run, dir, base, child, to string, generated []string) (string, error) {
+	return indexTree(ctx, r, dir, base, func(string) ([][]string, error) {
+		steps := [][]string{{"update-index", "--cacheinfo", "160000," + to + "," + child}}
+		for _, f := range generated {
+			if _, err := os.Lstat(filepath.Join(dir, f)); errors.Is(err, fs.ErrNotExist) {
+				if _, err := git.Run(ctx, dir, "cat-file", "-e", base+":"+f); err != nil {
+					continue
+				}
+			}
+			steps = append(steps, []string{"add", "--", f})
+		}
+		return steps, nil
+	})
+}
+
+// indexTree is the tree that the git commands of steps make of base in the repo at dir, in an index of its own. steps
+// gets a folder for its own files, which is removed.
+func indexTree(ctx context.Context, r *run.Run, dir, base string, steps func(tmp string) ([][]string, error)) (string, error) {
 	tmp, err := os.MkdirTemp(r.Dir, "guard-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	index := filepath.Join(tmp, "index")
-	steps := [][]string{{"read-tree", base}, {"update-index", "--cacheinfo", "160000," + to + "," + child}}
-	for _, f := range generated {
-		if _, err := os.Lstat(filepath.Join(dir, f)); errors.Is(err, fs.ErrNotExist) {
-			if _, err := git.Run(ctx, dir, "cat-file", "-e", base+":"+f); err != nil {
-				continue
-			}
-		}
-		steps = append(steps, []string{"add", "--", f})
+	more, err := steps(tmp)
+	if err != nil {
+		return "", err
 	}
 	var out []byte
-	for _, args := range append(steps, []string{"write-tree"}) {
-		var err error
-		if out, err = git.OutputEnv(ctx, dir, []string{"GIT_INDEX_FILE=" + index}, args...); err != nil {
+	for _, args := range slices.Concat([][]string{{"read-tree", base}}, more, [][]string{{"write-tree"}}) {
+		if out, err = git.OutputEnv(ctx, dir, []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}, args...); err != nil {
 			return "", err
 		}
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// stopAtGuard stops node n, an init or a publication, at guardrail-change when err, what the guard said of base..to in
+// repo (a leaf's path, or "" for the project), names a guarded path, unless a person approved this change (shownGuard).
+func stopAtGuard(ctx context.Context, r *run.Run, n schema.Node, repo string, g guardrail.Git, err error, base, to string) error {
+	dir := r.Project
+	if repo != "" {
+		dir = r.RepoDir(repo)
+	}
+	guarded := shownAt(r.State, n.ID, dir)
+	err = guarded.pass(ctx, g, err, base, func() (string, error) { return to, nil })
+	var ge *guardrail.Error
+	if errors.As(err, &ge) {
+		delete(r.State.GuardWaived, n.ID)
+		r.State.GuardShown[n.ID] = guarded.now
+		if repo == "" { // a leaf's commit is on the run's branch; the tree of a change of the project is on nothing
+			if _, err := git.Run(ctx, r.Project, "update-ref", shownRef(r, n), to); err != nil {
+				return err
+			}
+		}
+		named := &guardrail.Error{}
+		for _, h := range ge.Hits {
+			named.Hits = append(named.Hits, guardrail.Hit{Path: path.Join(repo, h.Path), Why: h.Why})
+		}
+		return &hardStop{gate: gungnir.GateGuardrailChange, err: named, guard: guarded}
+	}
+	if err == nil && guarded.now != "" { // approved, and only for this change: the next one of the node stops again
+		forgetGuard(ctx, r, n)
+	}
+	return err
+}
+
+// shownRef keeps the tree that a stop of n shows, until the change is made.
+func shownRef(r *run.Run, n schema.Node) string { return "refs/ygg/" + r.State.ID + "/shown/" + n.ID }
+
+// forgetGuard drops what was shown and approved at the stops of n, an init or a publication.
+func forgetGuard(ctx context.Context, r *run.Run, n schema.Node) {
+	if r.State.GuardShown[n.ID] != "" {
+		_, _ = git.Run(ctx, r.Project, "update-ref", "-d", shownRef(r, n)) // a ref that stays costs a tree, and no change
+	}
+	delete(r.State.GuardWaived, n.ID)
+	delete(r.State.GuardShown, n.ID)
+}
+
+// guardFiles is stopAtGuard for files that n is about to write to the project, by path, and to remove from it. The
+// built-in entry alone guards them. The tree they make is what is judged and shown: a file that is there already as it
+// would be written is no change.
+func guardFiles(ctx context.Context, r *run.Run, n schema.Node, write map[string][]byte, remove []string) error {
+	paths := slices.Concat(slices.Sorted(maps.Keys(write)), remove)
+	if guardrail.CheckBuiltInPaths(paths) == nil {
+		return nil
+	}
+	base, err := git.Run(ctx, r.Project, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	to, err := indexTree(ctx, r, r.Project, base, func(tmp string) ([][]string, error) {
+		var steps [][]string
+		for _, p := range paths {
+			data, ok := write[p]
+			if !ok {
+				steps = append(steps, []string{"update-index", "--force-remove", "--", p})
+				continue
+			}
+			blob := filepath.Join(tmp, "blob")
+			if err := os.WriteFile(blob, data, 0o600); err != nil {
+				return nil, err
+			}
+			id, err := git.Run(ctx, r.Project, "hash-object", "-w", "--path="+p, blob) // as git add would store it
+			if err != nil {
+				return nil, err
+			}
+			mode := "100644"
+			if st, err := os.Lstat(filepath.Join(r.Project, filepath.FromSlash(p))); err == nil && st.Mode()&0o111 != 0 {
+				mode = "100755" // writing a file that is there keeps its mode
+			}
+			steps = append(steps, []string{"update-index", "--add", "--replace", "--cacheinfo", mode, id, p})
+		}
+		return steps, nil
+	})
+	if err != nil {
+		return err
+	}
+	g := guardrail.Dir(r.Project)
+	return stopAtGuard(ctx, r, n, "", g, guardrail.CheckBuiltIn(ctx, g, base, to), base, to)
 }
 
 func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
@@ -194,7 +291,7 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 		return hs
 	}
 	var ge *guardrail.Error
-	if errors.As(landErr, &ge) { // the branch changes a path the leaf's guardrails.yaml guards
+	if errors.As(landErr, &ge) { // the branch changes a path that is guarded in the leaf
 		// The branch, with the base merged in, is what the stop shows and what waits for the person: a resume holds the
 		// leaf to it, so the approval is for this commit (restoreLeaves).
 		rec.Checkpoint = res.Checked
@@ -333,7 +430,6 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 	began := time.Now()
 	guarded := shownAt(s, n.ID, parent.Dir)
-	shownRef := "refs/ygg/" + s.ID + "/shown/" + n.ID // keeps the tree that a stop shows until the move is made
 	guard := func(ctx context.Context, changed []string) error {
 		at, err := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
 		if err != nil {
@@ -361,8 +457,8 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	delete(s.GuardWaived, n.ID)
 	delete(s.GuardShown, n.ID)
 	var ge *guardrail.Error
-	if errors.As(moveErr, &ge) { // the move commits a path the parent's guardrails.yaml guards
-		if _, err := git.Run(ctx, parent.Dir, "update-ref", shownRef, guarded.to); err != nil {
+	if errors.As(moveErr, &ge) { // the move commits a path that is guarded in the parent
+		if _, err := git.Run(ctx, parent.Dir, "update-ref", shownRef(r, n), guarded.to); err != nil {
 			return err
 		}
 		s.GuardShown[n.ID] = guarded.now
@@ -392,7 +488,7 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 		return failLanding(r, n, ev, moveErr)
 	}
 	if guarded.shown != "" {
-		_, _ = git.Run(ctx, parent.Dir, "update-ref", "-d", shownRef) // a ref that stays costs a tree, and no move
+		_, _ = git.Run(ctx, parent.Dir, "update-ref", "-d", shownRef(r, n)) // a ref that stays costs a tree, and no move
 	}
 	if res.Commit != "" {
 		moved := gungnir.Event{Name: gungnir.EventPointerMoved, Node: n.ID, Attempt: attempt, Task: n.Task, Commit: res.Commit,

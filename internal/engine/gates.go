@@ -470,7 +470,7 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 	case s.PendingGate == gungnir.GateShrinkGuard:
 		s.Waived[n.ID] = true
 	case s.PendingGate == gungnir.GateGuardrailChange:
-		s.GuardWaived[n.ID] = true // for the next land or move of this node, and nothing after it
+		s.GuardWaived[n.ID] = true // for the next guarded change of this node, and nothing after it
 	}
 	s.Pending, s.PendingGate, s.Reviewing, s.Status = "", "", "", run.StatusRunning
 	return r.Save()
@@ -790,13 +790,18 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 		fmt.Fprintf(&b, "Nothing is lost: the work so far is committed and the run can go on. Approving does not lift a cap that is still reached. "+
 			"Raise the cap in factory.yaml (budget: per_run or per_day), or wait until the day's spend starts over, and then approve: the run goes on with %s.\n", n.ID)
 	case h.gate == gungnir.GateGuardrailChange:
-		what := "land"
-		if n.Kind == schema.KindPointer {
-			what = "move"
+		what, yet := "land", "Nothing has landed yet."
+		switch n.Kind {
+		case schema.KindPointer:
+			what, yet = "move", "Nothing has moved yet."
+		case schema.KindPublish:
+			what, yet = "publication", "Nothing has been published yet."
+		case schema.KindInit:
+			what, yet = "change", "They are not on main yet."
 		}
-		fmt.Fprintf(&b, "The paths above are guarded by a guardrails.yaml, and the change would %s them. Nothing has %s yet. "+
+		fmt.Fprintf(&b, "The paths above are guarded, by a guardrails.yaml or, where it says so, by ygg itself, and this %s would change them. %s "+
 			"Approving lets this %s go through, as the work stands, for this one only: a later %s of this node is checked again. "+
-			"Read the paths and what each guards before you approve.\n", what, map[string]string{"land": "landed", "move": "moved"}[what], what, what)
+			"Read the paths and what each guards before you approve.\n", what, yet, what, what)
 		switch g := h.guard; {
 		case g.approved && g.shown == "":
 			b.WriteString("\nThe approval given before was for a stop of an older ygg, which kept no record of what it showed: read this one and approve again.\n")
@@ -804,11 +809,14 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 			b.WriteString("\nThe guarded change that was approved here before is now another one, so this stop shows the new one.\n")
 		}
 		b.WriteString("\n" + h.guard.shows() + "\n")
-		if n.Kind == schema.KindMerge {
+		switch n.Kind {
+		case schema.KindMerge:
 			b.WriteString("Main may move while you read: when that changes what would land in a guarded path, the run stops here again and shows it.\n")
-		} else {
+		case schema.KindPointer:
 			b.WriteString("A generated file that the checks are still to make is not in it: the run stops here again once it is. " +
 				"When what the move would commit in a guarded path changes while you read, the run stops here again and shows it.\n")
+		default:
+			b.WriteString("When what the run would write in a guarded path is another change by then, the run stops here again and shows it.\n")
 		}
 	default:
 		b.WriteString("Approving lands this move with the generated files as they are.\n")

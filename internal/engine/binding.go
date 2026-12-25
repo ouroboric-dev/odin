@@ -217,7 +217,7 @@ func copyContract(ctx context.Context, r *run.Run, n schema.Node) error {
 			}
 		}
 		message := fmt.Sprintf("ygg: run %s, node %s: the binding contract %.12s", r.State.ID, n.ID, b.sha256)
-		if err := commitCopy(ctx, r, lf, p, files, message, "binding contract"); err != nil {
+		if err := commitCopy(ctx, r, n, lf, p, files, message, "binding contract"); err != nil {
 			return err
 		}
 	}

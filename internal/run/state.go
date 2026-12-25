@@ -103,8 +103,8 @@ type State struct {
 	RulingsGiven    map[string]int           `json:"rulings_given,omitempty"` // loop id: the loop's attempt before which the person gave the note in Rulings; a later attempt reads either text as an earlier ruling
 	Summaries       map[string]string        `json:"summaries,omitempty"`     // node id: its last result
 	Waived          map[string]bool          `json:"waived,omitempty"`        // pointer node id: shrink-guard approved for its next move
-	GuardWaived     map[string]bool          `json:"guard_waived,omitempty"`  // merge or pointer node id: guardrail-change approved for its next land or move
-	GuardShown      map[string]string        `json:"guard_shown,omitempty"`   // merge or pointer node id: the guarded change its last stop at guardrail-change showed, by hash; an approval covers that change alone
+	GuardWaived     map[string]bool          `json:"guard_waived,omitempty"`  // node id: guardrail-change approved for its next land, move, publication or change of init
+	GuardShown      map[string]string        `json:"guard_shown,omitempty"`   // node id: the guarded change its last stop at guardrail-change showed, by hash; an approval covers that change alone
 	Judged          map[string]string        `json:"judged,omitempty"`        // pointer node id: the commit the pointer-contract gate judged, which the move must be to
 	Skills          skills.Record            `json:"skills"`                  // every skill the graph names, with the set's hash (spec §5.1)
 	PromptSHA256    map[string]string        `json:"prompt_sha256,omitempty"` // a prompt (its path in the graph pack, or <realm>:<path>): the sha256 of the bytes the run read (ruling R55)
