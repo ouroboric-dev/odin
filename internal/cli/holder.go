@@ -55,7 +55,7 @@ func (c *command) holderFor(path string) (*credentials.Holder, error) {
 // learns them all before it asks for a credential of any, so that no credential's command is handed a variable that
 // another of them names for a token.
 func (c *command) learn(path string) error {
-	if c.learnt[path] {
+	if c.learnt[path] != nil {
 		return nil
 	}
 	f, err := loadFactory(path)
@@ -68,9 +68,9 @@ func (c *command) learn(path string) error {
 		return err
 	}
 	if c.learnt == nil {
-		c.learnt = map[string]bool{}
+		c.learnt = map[string]*schema.Factory{}
 	}
-	c.learnt[path] = true
+	c.learnt[path] = f
 	return nil
 }
 
@@ -90,21 +90,21 @@ func (c *command) trackerToken(path string) func(context.Context, schema.Factory
 }
 
 // hiddenValues is every credential that a report of run id must hide: those of each config that the run used, and of
-// config when it names another. A file with the bytes of one that the run used stands for it. The
-// current one is an error when what it named is unknown: it does not load, it lies in a project and changed or is gone, or
-// it is gone and the operator gives none in its place. An earlier one that changed or is gone is a warning. One outside
-// every project still gives what it names now; one in a project does not, since a session may have written it. learnt is called once every config
-// is taken, before any credential is asked for.
+// config when it names another. A file with the bytes of one that the run used stands for it. The current one is an error
+// when what it names is unknown: it does not load, a command of it fails, it lies in a project and changed or is gone, or
+// it is gone and the operator gives none in its place. An earlier one like that is a warning. One outside every project
+// that changed gives what it names now; an earlier one in a project does not, since a session may have written it.
+// learnt is called once every config is taken, before any credential is asked for.
 func (c *command) hiddenValues(project, id, config string, learnt func()) ([]string, error) {
 	const not = "the report is not written: what to hide is unknown: "
 	s, err := run.LoadState(run.Dir(project, id))
 	if err != nil && config == "" {
 		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
 	}
-	var paths, unsure []string
+	var must, may, unsure []string // the configs that have to give their values, those that need not, and what is missing
 	named := ""
 	if config != "" {
-		paths = append(paths, config)
+		must = append(must, config)
 		if data, err := os.ReadFile(config); err == nil { //nolint:gosec // the operator names this file
 			named = fmt.Sprintf("%x", sha256.Sum256(data))
 		}
@@ -117,51 +117,75 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 	default:
 		used := append(slices.Clone(s.EarlierConfigs), run.UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256})
 		for i, u := range used {
-			copied := named != "" && named == u.SHA256
-			done, err := run.KeptUsed(u)
-			if err != nil && copied {
-				continue
+			current, copied := i == len(used)-1, named != "" && named == u.SHA256
+			name := fmt.Sprintf("its earlier config %s (sha256 %.12s)", u.Path, u.SHA256)
+			if current {
+				name = "its current config " + u.Path
 			}
-			last := i == len(used)-1
-			if err != nil && last {
+			done, err := run.KeptUsed(u)
+			switch {
+			case err != nil && copied:
+				continue
+			case err != nil && current:
 				return nil, fmt.Errorf(not+"%w; put it back, or name a copy of it, as it was then, with --config", err)
-			} else if err != nil {
-				unsure = append(unsure, fmt.Sprintf("%s (sha256 %.12s) changed or is gone", u.Path, u.SHA256))
+			case err != nil:
+				unsure = append(unsure, name+" changed or is gone")
 				continue
 			}
 			defer done()
 			data, err := os.ReadFile(u.Path)
 			switch {
 			case errors.Is(err, fs.ErrNotExist) && copied:
-			case errors.Is(err, fs.ErrNotExist) && last && config == "":
+				continue
+			case errors.Is(err, fs.ErrNotExist) && current && config == "":
 				return nil, fmt.Errorf(not+"the config run %s recorded is gone; name one with --config: %w", id, err)
 			case errors.Is(err, fs.ErrNotExist):
-				unsure = append(unsure, u.Path+" is gone")
-			case err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) != u.SHA256:
-				if !copied {
-					unsure = append(unsure, u.Path+" changed")
-				}
-				if last || c.learn(u.Path) == nil {
-					paths = append(paths, u.Path)
-				}
-			default:
-				paths = append(paths, u.Path)
+				unsure = append(unsure, name+" is gone")
+				continue
+			case err == nil && !copied && fmt.Sprintf("%x", sha256.Sum256(data)) != u.SHA256:
+				unsure = append(unsure, name+" changed")
+			}
+			if current {
+				must = append(must, u.Path)
+			} else {
+				may = append(may, u.Path)
 			}
 		}
 	}
-	for _, path := range paths {
+	for _, path := range must {
 		if err := c.learn(path); err != nil {
 			return nil, fmt.Errorf(not+"%w", err)
 		}
 	}
-	if len(unsure) > 0 {
-		fmt.Fprintf(c.err, "ygg: warning: values of an earlier config of run %s may show in the report: %s; --config <copy> adds one, as it was then\n", id, shown(strings.Join(unsure, ", ")))
+	earlier := map[*schema.Factory]string{}
+	for _, path := range may {
+		if slices.Contains(must, path) {
+			continue
+		}
+		if err := c.learn(path); err != nil {
+			unsure = append(unsure, "its earlier config "+path+" does not load")
+			continue
+		}
+		earlier[c.learnt[path]] = path
 	}
 	learnt()
-	if c.holder == nil {
-		return nil, nil
+	var values []string
+	if c.holder != nil {
+		values, err = c.holder.ValuesBut(c.ctx, func(f *schema.Factory, err error) bool {
+			path, ok := earlier[f]
+			if ok {
+				unsure = append(unsure, fmt.Sprintf("its earlier config %s: %v", path, err))
+			}
+			return ok
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
-	return c.holder.Values(c.ctx)
+	if len(unsure) > 0 {
+		fmt.Fprintf(c.err, "ygg: warning: values of a config that run %s used may show in the report: %s; --config <copy> adds one, as it was then\n", id, shown(strings.Join(unsure, ", ")))
+	}
+	return values, nil
 }
 
 // closeCredentials stops any credential's command that still runs.

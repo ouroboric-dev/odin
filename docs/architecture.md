@@ -1023,8 +1023,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   each credential variable that is set. It hides each as written, without the white space around it, line by line
   (lines of eight characters or more) and as a JSON string writes it. It reads each config the run
   used, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
-  written: a command that fails, or a recorded config that does not load, refuses it. An earlier config that is gone, or
-  that changed inside a project, is passed over with a warning; the current one outside every project, when it is gone, only
+  written: a command of the current config that fails, or a current config that does not load, refuses it. An earlier config
+  that is gone, that does not load, that changed inside a project or whose command fails is passed over with a warning; the current one outside every project, when it is gone, only
   when `--config` gives one.
 - A command that deals with several configs (`report --redact --config`, `ygg run rm` over runs) has one holder take
   them all before it asks for a credential of any, so no credential's command is given a variable that another of

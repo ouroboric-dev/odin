@@ -344,7 +344,7 @@ func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
 		put(t, filepath.Join(dir, "umbrella.yaml"), "root: true\nowner: acme\nvisibility: private\nchildren: {}\n")
 		return inTheProject(dir)
 	}
-	const warning = "values of an earlier config"
+	const warning, earlier = "values of a config that run ", "its earlier config "
 	report := func(t *testing.T, dir, id, output string, more ...string) (int, string, string) {
 		t.Helper()
 		return redactedReport(t, append([]string{id, "--project", dir, "--output", output}, more...)...)
@@ -370,7 +370,7 @@ func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
 				}
 				code, out, errOut = report(t, dir, id, output)
 				if code != ExitDone || strings.Contains(out, fromClaude) || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) ||
-					!strings.Contains(errOut, one) || !strings.Contains(errOut, "--config <copy>") {
+					!strings.Contains(errOut, earlier+one) || !strings.Contains(errOut, "--config <copy>") {
 					t.Errorf("%s: exit %d, want %d, one warning that names the file and a copy, and the later value hidden:\n%s%s", what, code, ExitDone, out, errOut)
 				}
 				code, out, errOut = report(t, dir, id, output, "--config", copied)
@@ -381,6 +381,37 @@ func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the command of an earlier config fails, then the current one's", func(t *testing.T) {
+		t.Parallel()
+		dir, id, one, two, output := usesConfigs(t, outside)
+		tool := func(file string) string {
+			t.Helper()
+			_, tail, _ := strings.Cut(read(t, file), "[sh, ")
+			path, _, _ := strings.Cut(tail, "]")
+			return path
+		}
+		put(t, tool(one), "exit 1\n")
+		code, out, errOut := report(t, dir, id, output)
+		if code != ExitDone || strings.Contains(out, fromClaude) || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) ||
+			!strings.Contains(errOut, earlier+one) || !strings.Contains(errOut, "credentials.claude: the command sh failed") {
+			t.Errorf("exit %d, want %d and one warning that names the earlier config:\n%s%s", code, ExitDone, out, errOut)
+		}
+		put(t, tool(two), "exit 1\n")
+		if code, out, errOut := report(t, dir, id, output); code != ExitRefused || out != "" || !strings.Contains(errOut, "the command sh failed") {
+			t.Errorf("the current one's: exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+		}
+	})
+	t.Run("the current config is gone and another is named", func(t *testing.T) {
+		t.Parallel()
+		dir, id, one, two, output := usesConfigs(t, outside)
+		if err := os.Remove(two); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errOut := report(t, dir, id, output, "--config", one)
+		if code != ExitDone || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, "its current config "+two+" is gone") || strings.Contains(errOut, "earlier") {
+			t.Errorf("exit %d, want %d and one warning that calls the config the current one:\n%s%s", code, ExitDone, out, errOut)
+		}
+	})
 	t.Run("a cap raised twice in the project's file", func(t *testing.T) {
 		t.Parallel()
 		dir, file, id, raised := waiting(t, inTheProject)
@@ -395,7 +426,7 @@ func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
 		}
 		output := plant(t, dir, id, "a note")
 		code, out, errOut := report(t, dir, id, output)
-		if code != ExitDone || !strings.Contains(out, "## ledger") || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) || !strings.Contains(errOut, file) {
+		if code != ExitDone || !strings.Contains(out, "## ledger") || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) || !strings.Contains(errOut, earlier+file) {
 			t.Errorf("exit %d, want %d and one warning that names the file:\n%s%s", code, ExitDone, out, errOut)
 		}
 		put(t, file, raised) // the bytes of an earlier one are not those of the current one
@@ -507,6 +538,16 @@ func TestTheEngineOfARunWhoseConfigAPersonEdited(t *testing.T) {
 	put(t, file, raised)
 	wants(t, "a changed file", rm(ExitRefused, file), "changed since the run", "not committed", "put it back", "commit it", "an unchanged copy", "--no-containers")
 	wants(t, "a changed file", clean(), "skipped: ", "changed since the run")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	gone := clean()
+	wants(t, "a file that is gone", gone, "skipped: ", file+" is gone", "ygg run clean --project "+dir+" --config <factory.yaml>")
+	lacks(t, "a file that is gone", gone, "--config "+file)
+	if _, out, errOut := ygg(t, "run", "clean", "--project", dir, "--config", copied); !strings.Contains(out, plan) {
+		t.Errorf("the way it names does not work:\n%s%s", out, errOut)
+	}
+	put(t, file, raised)
 	rm(ExitDone, copied) // the copy
 	commit()
 	rm(ExitDone, file) // the commit

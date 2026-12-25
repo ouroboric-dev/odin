@@ -122,11 +122,11 @@ type command struct {
 	ctx      context.Context
 	in       io.Reader
 	out, err io.Writer
-	host     hostPaths           // the host files ygg doctor --host reads; the zero value is the real ones
-	environ  func() []string     // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
-	unset    func(string) error  // takes a variable out of the process's environment; nil leaves it
-	holder   *credentials.Holder // the credentials of this process, made at their first use
-	learnt   map[string]bool     // the configs the holder has taken, by path
+	host     hostPaths                  // the host files ygg doctor --host reads; the zero value is the real ones
+	environ  func() []string            // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
+	unset    func(string) error         // takes a variable out of the process's environment; nil leaves it
+	holder   *credentials.Holder        // the credentials of this process, made at their first use
+	learnt   map[string]*schema.Factory // the configs the holder has taken, by path
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -275,7 +275,7 @@ func (c *command) runStart(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	if c.learnt[f.config] { // it loaded; run.Start refuses one that did not, in its own words
+	if c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
 		read := f.config
 		if abs, err := filepath.Abs(read); err == nil {
 			read = abs

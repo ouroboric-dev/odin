@@ -233,7 +233,11 @@ func (h *Holder) Tracker(ctx context.Context, t schema.FactoryTracker) (token st
 // Values returns every credential that the holder's configs can name, for what must hide them: the value of each
 // credential variable that is set, and the answer of every command, asked for as Get asks. An error is the first
 // failure, and then there are no values: the caller has not learned what to hide.
-func (h *Holder) Values(ctx context.Context) ([]string, error) {
+func (h *Holder) Values(ctx context.Context) ([]string, error) { return h.ValuesBut(ctx, nil) }
+
+// ValuesBut is Values, but a command that fails is no error when it is of a config for which may, called with that
+// config and the failure, says true: its value is then missing.
+func (h *Holder) ValuesBut(ctx context.Context, may func(*schema.Factory, error) bool) ([]string, error) {
 	if h.isClosed() {
 		return nil, fmt.Errorf("credentials: %w", ErrClosed)
 	}
@@ -246,17 +250,20 @@ func (h *Holder) Values(ctx context.Context) ([]string, error) {
 		}
 	}
 	h.mu.Unlock()
-	ask := func(key string, command []string) error {
+	ask := func(f *schema.Factory, key string, command []string) error {
 		if len(command) == 0 {
 			return nil
 		}
 		value, err := h.once(ctx, key, command)
+		if err != nil && ctx.Err() == nil && !h.isClosed() && may != nil && may(f, err) {
+			return nil
+		}
 		values = append(values, value)
 		return err
 	}
 	for _, f := range configs {
 		for _, name := range []string{schema.CredentialClaude, schema.CredentialOpenRouter} {
-			if err := ask("credentials."+name, f.Credentials[name].Command); err != nil {
+			if err := ask(f, "credentials."+name, f.Credentials[name].Command); err != nil {
 				return nil, err
 			}
 		}
@@ -264,7 +271,7 @@ func (h *Holder) Values(ctx context.Context) ([]string, error) {
 			if t.Token == nil {
 				continue
 			}
-			if err := ask("trackers."+t.Project+".token", t.Token.Command); err != nil {
+			if err := ask(f, "trackers."+t.Project+".token", t.Token.Command); err != nil {
 				return nil, err
 			}
 		}

@@ -190,6 +190,10 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 			done, err := run.EngineConfig(c.ctx, s)
 			if err != nil { // the file names the engine to ask
 				p.skip = shown(err.Error()) + "; put it back, or name it: " + p.named()
+				if missing(p.config) {
+					p.skip = shown(p.config) + " is gone; put it back, or name a config with the same sandbox engine: ygg run clean --project " +
+						run.ShellWord(p.dir) + " --config <factory.yaml>"
+				}
 				out = append(out, p)
 				continue
 			}
