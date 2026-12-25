@@ -709,8 +709,9 @@ func blockedStop(n schema.Node, g gungnir.Gate) bool {
 // sandbox rule (policy-violation), or a generated file shrank (shrink-guard). Hard approval points
 // stop in every mode.
 type hardStop struct {
-	gate gungnir.Gate
-	err  error
+	gate  gungnir.Gate
+	err   error
+	guard *shownGuard // guardrail-change: what the approval covers
 }
 
 func (h *hardStop) Error() string { return h.err.Error() }
@@ -733,6 +734,9 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 	why := h.err.Error()
 	if blockedStop(n, h.gate) {
 		why = mdsafe.Text(why) // an agent's words
+	}
+	if h.gate == gungnir.GateGuardrailChange {
+		why = strings.TrimSuffix(mdsafe.Fenced("", why), "\n") // an agent names the paths
 	}
 	fmt.Fprintf(&b, "- Run: %s\n- Mode: %s\n- Time: %s\n\n## Why\n\n%s\n\n", s.ID, s.Mode,
 		time.Now().UTC().Format(time.RFC3339), why)
@@ -793,10 +797,18 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 		fmt.Fprintf(&b, "The paths above are guarded by a guardrails.yaml, and the change would %s them. Nothing has %s yet. "+
 			"Approving lets this %s go through, as the work stands, for this one only: a later %s of this node is checked again. "+
 			"Read the paths and what each guards before you approve.\n", what, map[string]string{"land": "landed", "move": "moved"}[what], what, what)
+		switch g := h.guard; {
+		case g.approved && g.shown == "":
+			b.WriteString("\nThe approval given before was for a stop of an older ygg, which kept no record of what it showed: read this one and approve again.\n")
+		case g.approved:
+			b.WriteString("\nThe guarded change that was approved here before is now another one, so this stop shows the new one.\n")
+		}
+		b.WriteString("\n" + h.guard.shows() + "\n")
 		if n.Kind == schema.KindMerge {
 			b.WriteString("Main may move while you read: when that changes what would land in a guarded path, the run stops here again and shows it.\n")
 		} else {
-			b.WriteString("When what the move would commit in a guarded path changes while you read, the run stops here again and shows it.\n")
+			b.WriteString("A generated file that the checks are still to make is not in it: the run stops here again once it is. " +
+				"When what the move would commit in a guarded path changes while you read, the run stops here again and shows it.\n")
 		}
 	default:
 		b.WriteString("Approving lands this move with the generated files as they are.\n")

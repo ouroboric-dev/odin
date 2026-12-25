@@ -462,6 +462,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that the stop showed (`guard_shown` in `run.json`, a hash of the paths, modes and contents): when it is another one by
   the time of the land or the move, the run stops again. The branch with main merged in is the checkpoint of a land that
   waits, so main may move meanwhile. A move asks its guard before its checks and once more before it commits.
+  The stop gives the `git diff` command that shows the change; for a move, `refs/ygg/<run>/shown/<node>` keeps the tree
+  it shows until the move is made. An approved guard stays approved over a `shrink-guard` stop of the same move while
+  its change stays the same. A move refuses changes that others staged, staged submodules too, before its checks and
+  after them. Odin's git reads the objects as they are stored, never a `refs/replace` of one, and so does the command.
 - Repeats a task shape for every ready task (`foreach`), in the leaf and the realm of the task. A
   merge gate or pointer move that refuses the work's checks sends it back into the loop that made it
   (`back_to`, a few times). An unattended run gives up a task whose loop gave up, keeps its work on a

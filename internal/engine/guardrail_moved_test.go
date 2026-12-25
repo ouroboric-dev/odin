@@ -186,5 +186,8 @@ func TestAnApprovalWithNoRecordOfWhatWasShownStopsOnceMore(t *testing.T) {
 	}
 	r = approvedAgain(t, r)
 	stopsAtMerge(t, r)
+	if got := gateText(t, r, "merge-2.md"); !strings.Contains(got, "an older ygg") {
+		t.Errorf("the second stop = %s; want it to say why it is there", got)
+	}
 	landed(t, approvedAgain(t, r), "out.txt")
 }

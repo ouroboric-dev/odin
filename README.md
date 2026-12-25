@@ -246,7 +246,8 @@ in the operator's local list, `projects.yaml` in the config folder (`$YGG_HOME`,
 `ygg backlog` works on the items of the project's tracker through the adapter program that factory.yaml names; it is not `ygg view board`, which shows a run's own tasks. `ygg backlog list` shows the items in the stages triage, ready, active and review, or the stages `--stage` names (repeat it), one `<key>`, stage, state and title per line, tab-separated; an item whose state the stage map does not name is left out and counted on standard error. When the adapter says it left items out (`left_out` above 0 in its answer), `ygg backlog list` also says so on standard error, on a line of its own: `the adapter left out <n> items`. `ygg backlog get <key>` shows one item. `--json` prints the items with their `stage`. It writes no file in the project.
 
 An approval at a `guardrail-change` stop covers the guarded change that the stop showed; when that has changed by the time
-`ygg` lands or moves it, the run stops again and shows the new one. A run that an older `ygg` stopped there has no record of
+`ygg` lands or moves it, the run stops again and shows the new one. The stop gives the `git diff` command that shows the
+change. A check that writes a guarded generated file with other content each time stops the move each time. A run that an older `ygg` stopped there has no record of
 what it showed, and stops once more after the approval. When `ygg run approve` refuses such an older stop because "the
 leaf changed while the run waited", and nobody changed the leaf, start a new run.
 

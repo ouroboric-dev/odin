@@ -11,7 +11,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
@@ -50,9 +53,32 @@ func (e *Error) Error() string {
 	var b strings.Builder
 	b.WriteString("the change touches guarded paths:")
 	for _, h := range e.Hits {
-		fmt.Fprintf(&b, "\n  %s (%s)", h.Path, strings.Join(h.Why, "; "))
+		fmt.Fprintf(&b, "\n  %s (%s)", shown(h.Path), plain(strings.Join(h.Why, "; ")))
 	}
 	return b.String()
+}
+
+// printable says whether p is text that a terminal shows as it is: valid, with no control or formatting character.
+func printable(p string) bool {
+	return utf8.ValidString(p) && !strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// shown is the path p, quoted when it is not printable, so that it stays one path on one line.
+func shown(p string) string {
+	if printable(p) {
+		return p
+	}
+	return strconv.QuoteToASCII(p)
+}
+
+// plain is a reason on one line, with a space for each character that does not print.
+func plain(why string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return ' '
+	}, why)), " ")
 }
 
 // Check compares the paths that differ between start and to in the repo at dir with the list at start. It returns
@@ -144,10 +170,10 @@ func listAt(ctx context.Context, g Git, commit string) (*schema.Guardrails, erro
 }
 
 // changedPaths lists the paths that differ between start and to: added, changed and deleted ones, and both sides of
-// a rename or a copy.
+// a rename or a copy. A submodule counts whatever .gitmodules says about it. Two commits of one tree differ in none.
 func changedPaths(ctx context.Context, g Git, start, to string) ([]string, error) {
-	out, err := g.Output(ctx, "diff", "--name-status", "-z", "-M", "-C", start, to)
-	if err != nil {
+	out, err := g.Output(ctx, "diff", "--name-status", "-z", "-M", "-C", "--ignore-submodules=none", start, to)
+	if err != nil || len(out) == 0 {
 		return nil, err
 	}
 	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")

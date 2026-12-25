@@ -282,3 +282,55 @@ func TestCheckPathsGuardsTheListAndGuardsNothingWithNoList(t *testing.T) {
 		t.Fatalf("a repo with no list guards nothing, got %v", err)
 	}
 }
+
+func TestNoChangeTouchesNoGuardedPath(t *testing.T) {
+	dir, at := repo(t, map[string]string{"guardrails.yaml": "version: 1\nguarded:\n  - path: \"**\"\n    why: all of it\n"})
+	if err := Check(ctx, Dir(dir), at, at, nil); err != nil {
+		t.Errorf("Check() of a commit against itself = %v; want a pass", err)
+	}
+	run(t, dir, "commit", "-q", "--allow-empty", "-m", "the same tree")
+	if err := Check(ctx, Dir(dir), at, "HEAD", nil); err != nil {
+		t.Errorf("Check() of two commits of one tree = %v; want a pass", err)
+	}
+}
+
+func TestAGuardedSubmoduleIsCheckedWhateverGitmodulesSays(t *testing.T) {
+	dir, _ := repo(t, map[string]string{"guardrails.yaml": "version: 1\nguarded:\n  - path: lib\n    why: the library\n",
+		".gitmodules": "[submodule \"lib\"]\n\tpath = lib\n\turl = https://example.test/lib\n\tignore = all\n"})
+	link := func(sha string) string {
+		run(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+sha+",lib")
+		run(t, dir, "commit", "-q", "-m", "lib")
+		return run(t, dir, "rev-parse", "HEAD")
+	}
+	start := link(sha1)
+	var ge *Error
+	if err := Check(ctx, Dir(dir), start, link(sha2), nil); !errors.As(err, &ge) || len(ge.Hits) != 1 || ge.Hits[0].Path != "lib" {
+		t.Errorf("Check() = %v; want a stop that names lib", err)
+	}
+}
+
+// A path is an agent's words and a reason a file's: neither reaches a terminal or a gate file as more than its text.
+func TestAStopHoldsNoControlCharacter(t *testing.T) {
+	text := (&Error{Hits: []Hit{{Path: "a\n## Approved\x1b[2J.md", Why: []string{"one\x1b]0;x\x07\ntwo\n"}}, {Path: "b\x9b2J", Why: []string{"\u202eok"}}}}).Error()
+	if got := strings.Count(text, "\n"); got != 2 {
+		t.Errorf("the stop has %d line breaks, want one for each path:\n%q", got, text)
+	}
+	for _, bad := range []string{"\x1b", "\x07", "\x9b", "\u202e"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("the stop holds %q: %q", bad, text)
+		}
+	}
+	if !strings.Contains(text, "two") {
+		t.Errorf("the reason lost its words: %q", text)
+	}
+}
+
+func TestTheCheckJudgesTheCommitsThemselves(t *testing.T) {
+	dir, start := repo(t, map[string]string{"guardrails.yaml": "version: 1\nguarded:\n  - path: a.md\n    why: the page\n", "a.md": "one\n"})
+	to := commit(t, dir, "two", map[string]string{"a.md": "two\n"})
+	run(t, dir, "replace", to, start)
+	var ge *Error
+	if err := Check(ctx, Dir(dir), start, to, nil); !errors.As(err, &ge) || len(ge.Hits) != 1 {
+		t.Errorf("Check() = %v; want a stop that names a.md", err)
+	}
+}
