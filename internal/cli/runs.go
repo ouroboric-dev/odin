@@ -52,8 +52,8 @@ func (c *command) runs(args []string) int {
 }
 
 // runsRename runs ygg runs rename <run-id> [<name>]: it sets the run's name in run.json and in a new line of the
-// index; no name, or an empty one, clears it. A run in a copy is found there, whether the index holds it or not. Any other
-// is looked up in the index, and --project picks the one in that project when the id is in more than one. A name
+// index; no name, or an empty one, clears it. The run is the one that every command with a run id finds (findRun). One that is
+// found in no place is looked up in the index, and --project picks the one in that project when the id is in more than one. A name
 // runname.Valid refuses, and a run that holds its lock, change nothing.
 func (c *command) runsRename(args []string) int {
 	f, pos, ok := c.parse("runs rename", args, -1, nil)
@@ -71,41 +71,24 @@ func (c *command) runsRename(args []string) int {
 		return c.refuse(fmt.Errorf("the name %s is not a run name: it may not hold a path (a / or \\, a leading ~, a drive letter), "+
 			"the name of the user running ygg, a control character, or more than 80 characters", shown(name)))
 	}
-	project := ""
-	if f.set["project"] {
-		var err error
-		if project, err = filepath.Abs(f.project); err != nil {
-			return c.refuse(err)
-		}
+	if !run.ValidID(id) {
+		return c.refuse(fmt.Errorf("%s is not a run id", shown(id)))
 	}
 	idx, err := index()
 	if err != nil {
 		return c.refuse(err)
 	}
-	all, err := idx.All()
-	if err != nil {
-		return c.refuse(fmt.Errorf("the run index: %w", err))
-	}
-	var dirs []string
-	for _, r := range all {
-		if r.Run == id && (project == "" || runindex.ProjectOf(r.Dir) == project) {
-			dirs = append(dirs, r.Dir)
+	var dir string
+	switch lost := c.findRun(f, id); {
+	case lost == nil:
+		dir = run.Dir(f.project, id)
+	case !errors.Is(lost, runcopy.ErrNoRun):
+		return c.refuse(lost)
+	default:
+		if dir, err = indexedRun(idx, f, id, lost); err != nil {
+			return c.refuse(err)
 		}
 	}
-	place, lost := runPlace(f.project, f.set["project"], id)
-	switch {
-	case lost != nil && !errors.Is(lost, runcopy.ErrNoRun):
-		return c.refuse(lost)
-	case place.InCopy():
-		dirs = []string{run.Dir(place.Dir, id)}
-	case len(dirs) == 0 && lost != nil:
-		return c.refuse(fmt.Errorf("the run index holds no run %s: %w", shown(id), lost))
-	case len(dirs) == 0:
-		return c.refuse(fmt.Errorf("the run index holds no run %s", shown(id)))
-	case len(dirs) > 1:
-		return c.refuse(fmt.Errorf("run %s is in more than one project (%s): --project <dir> names the one to rename", shown(id), shown(strings.Join(dirs, ", "))))
-	}
-	dir := dirs[0]
 	held, known := runLocked(dir)
 	if !known {
 		return c.refuse(fmt.Errorf("%s, so run %s is not renamed: try again later", run.CannotTell, shown(id)))
@@ -121,19 +104,55 @@ func (c *command) runsRename(args []string) int {
 	if err := s.Save(dir); err != nil {
 		return c.refuse(fmt.Errorf("run %s: %w", shown(id), err))
 	}
-	if l, ok := idx.Last(dir); ok { // else reindex takes the name from run.json, with the rest of the line
+	lacks := ""
+	if l, ok := idx.Last(dir); ok { // else no line with no more than a name
 		if l.Event == "" {
 			l.Event = runindex.EventEnd
 		}
 		l.Run, l.Dir, l.Time, l.Name = id, dir, time.Now().UTC(), name
 		c.indexAppend(l)
+	} else {
+		root := f.place.Dir
+		if f.place.InCopy() {
+			root = filepath.Dir(filepath.Dir(filepath.Dir(root))) // the work folder, which a reindex reads deep enough
+		}
+		lacks = "The run index does not hold it: ygg dashboard workspace reindex <name> --root " + run.ShellWord(root) + " adds it.\n"
 	}
 	verb := "renamed"
 	if name == "" {
 		verb = "cleared"
 	}
-	fmt.Fprintf(c.out, "%s %s\n", verb, shown(id))
+	fmt.Fprintf(c.out, "%s %s\n%s", verb, shown(id), lacks)
 	return ExitDone
+}
+
+// indexedRun is the folder of run id that the index alone knows, in the project that --project names. lost says where
+// the run was looked for before.
+func indexedRun(idx *runindex.Index, f *flags, id string, lost error) (string, error) {
+	project := ""
+	if f.set["project"] {
+		var err error
+		if project, err = filepath.Abs(f.project); err != nil {
+			return "", err
+		}
+	}
+	all, err := idx.All()
+	if err != nil {
+		return "", fmt.Errorf("the run index: %w", err)
+	}
+	var dirs []string
+	for _, r := range all {
+		if r.Run == id && (project == "" || runindex.ProjectOf(r.Dir) == project) {
+			dirs = append(dirs, r.Dir)
+		}
+	}
+	switch len(dirs) {
+	case 0:
+		return "", fmt.Errorf("the run index holds no run %s: %w", shown(id), lost)
+	case 1:
+		return dirs[0], nil
+	}
+	return "", fmt.Errorf("run %s is in more than one project (%s): --project <dir> names the one to rename", shown(id), shown(strings.Join(dirs, ", ")))
 }
 
 // rmOptions are the flags of ygg run rm.

@@ -17,7 +17,7 @@ func (c *command) compare(args []string) int {
 	}
 	var runs [2]*metrics.Run
 	for i, id := range pos {
-		place, err := runPlace(f.project, f.set["project"], id)
+		place, err := runPlace(f.command, f.project, f.set["project"], id)
 		if err != nil {
 			return c.refuse(err)
 		}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	projects "github.com/ouroboric-dev/odin/internal/project"
 	runs "github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -26,13 +27,39 @@ type Place struct {
 // InCopy reports whether the run works in a copy of its own, in the work folder.
 func (p Place) InCopy() bool { return p.Copy != nil }
 
+// UnsureError is FindRun's refusal to choose for a person who named no project: more than one at or above the current
+// folder holds the run, or one does and what lies above it cannot be looked into. A session can write a project file and
+// a run into its leaf, so the nearest one may be planted.
+type UnsureError struct {
+	ID   string
+	Dirs []string // the projects that hold the run, the nearest first
+	Why  error    // what could not be looked into, nil when Dirs has more than one
+}
+
+func (e *UnsureError) Error() string {
+	var dirs []string
+	for _, d := range e.Dirs {
+		dirs = append(dirs, runs.ShellWord(d)) // a session may have named the folder
+	}
+	if len(dirs) > 1 {
+		return fmt.Sprintf("run %s is in more than one project at or above the current folder: %s. One of them may have been written by a run, "+
+			"so none is taken: look at each, and name the right one with --project", e.ID, strings.Join(dirs, " and "))
+	}
+	return fmt.Sprintf("run %s is in %s, which may have been written by a run, and whether a project above holds the run too cannot be told (%v): "+
+		"look at it, and name the right project with --project", e.ID, strings.Join(dirs, ""), e.Why)
+}
+
 // FindRun is the place of run id. When a person named project, a run in place there comes first, then a copy whose
-// project it is; a copy of another project is refused. Else a copy comes first, then a run in place in project, the
-// nearest one. With work "" no copy is looked for. A copy counts only in the folder of its run in work: anywhere else it is a
-// run in place, whatever copy.json stands beside it. A copy.json that cannot be read or is not the run's is refused.
+// project it is; a copy of another project is refused. Else project is the folder that the person stands in, and a copy
+// comes first, then a run in place in a project at or above that folder. More than one there is an *UnsureError. With
+// work "" no copy is looked for. A copy counts only in the folder of its run in work: anywhere else it is a run in place,
+// whatever copy.json stands beside it. A copy.json that cannot be read or is not the run's is refused.
 func FindRun(work, project string, named bool, id string) (Place, error) {
 	if !runs.ValidID(id) {
 		return Place{}, fmt.Errorf("%q is not a run id", id)
+	}
+	if !named {
+		return findFrom(work, project, id)
 	}
 	project, err := filepath.Abs(project)
 	if err != nil {
@@ -42,32 +69,100 @@ func FindRun(work, project string, named bool, id string) (Place, error) {
 	if err != nil {
 		return Place{}, err
 	}
-	place := Place{Dir: project, Project: project}
-	if there && (work == "" || named && !same(filepath.Dir(project), Root(work, id))) {
-		return place, nil
+	if there && (work == "" || !same(filepath.Dir(project), Root(work, id))) {
+		return Place{Dir: project, Project: project}, nil
 	}
-	nowhere := fmt.Errorf("%w %s in %s", ErrNoRun, id, project)
+	at, found, err := findCopy(work, id)
+	switch {
+	case err != nil:
+		return Place{}, err
+	case found && !same(project, at.Project) && !same(project, at.Dir):
+		if _, err := os.Stat(at.Project); errors.Is(err, fs.ErrNotExist) {
+			return Place{}, fmt.Errorf("run %s is a run of the project %s, which is no longer there, not of %s: if the project was moved, leave --project out", id, at.Project, project)
+		}
+		return Place{}, fmt.Errorf("run %s is a run of the project %s, not of %s", id, at.Project, project)
+	case found:
+		return at, nil
+	case there: // a copy that lost its copy.json, and was named
+		return Place{Dir: project, Project: project}, nil
+	}
+	return Place{}, nowhere(work, id, " in "+project)
+}
+
+// findFrom is FindRun for a person who stands in the folder dir and named no project. What is wrong with dir, or with
+// a folder above it, hides no copy.
+func findFrom(work, dir, id string) (Place, error) {
+	above, unsure := projects.Above(dir)
+	where := " in " + strings.Join(above, " or ")
+	if here, err := filepath.Abs(dir); err != nil {
+		unsure, where = nil, fmt.Sprintf(": the current folder cannot be told (%v), so name the run's project with --project", err)
+	} else if len(above) == 0 {
+		above, where = []string{here}, fmt.Sprintf(" in %s (%s is in no project: name the run's project with --project)", here, here)
+	}
+	var holders []string
+	for _, p := range above {
+		there, err := holdsRun(p, id)
+		unsure = errors.Join(unsure, err)
+		if there {
+			holders = append(holders, p)
+		}
+	}
+	at, found, err := findCopy(work, id)
+	switch {
+	case err != nil && len(holders) == 1 && unsure == nil:
+		return Place{}, fmt.Errorf("%w; the run is in %s too: --project %s takes it there", err, holders[0], runs.ShellWord(holders[0]))
+	case err != nil:
+		return Place{}, err
+	case found:
+		return at, nil
+	case len(holders) > 1 || len(holders) == 1 && unsure != nil:
+		return Place{}, &UnsureError{ID: id, Dirs: holders, Why: unsure}
+	case len(holders) == 1:
+		return Place{Dir: holders[0], Project: holders[0]}, nil
+	case unsure != nil:
+		return Place{}, fmt.Errorf("%w; %w", nowhere(work, id, where), unsure)
+	}
+	return Place{}, nowhere(work, id, where)
+}
+
+// findCopy is the place of run id in its copy in the work folder; found is false when no finished copy is there.
+func findCopy(work, id string) (at Place, found bool, err error) {
 	if work == "" {
-		return Place{}, nowhere
+		return Place{}, false, nil
 	}
 	root := Root(work, id)
 	c, err := readCopy(root, id)
-	switch {
-	case errors.Is(err, fs.ErrNotExist) && there:
-		return place, nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return Place{}, false, nil
+	}
+	if err != nil {
+		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: %w: mend that file", id, err)
+	}
+	dir := filepath.Join(root, c.Name)
+	switch info, err := os.Lstat(dir); {
 	case errors.Is(err, fs.ErrNotExist):
-		if _, err := os.Lstat(root); err == nil {
-			return Place{}, fmt.Errorf("%w, and %s is no copy that was finished: it holds no %s", nowhere, root, File)
-		}
-		return Place{}, fmt.Errorf("%w, and no copy of it in %s", nowhere, filepath.Dir(root))
+		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: its folder %s is gone: put it back, since the run's records and work are in it", id, dir)
 	case err != nil:
-		return Place{}, fmt.Errorf("the copy of run %s cannot be used: %w", id, err)
+		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: %w", id, err)
+	case info.Mode()&fs.ModeSymlink != 0:
+		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: %s is a link, and ygg made a folder: put the folder back", id, dir)
+	case !info.IsDir():
+		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: %s is no folder", id, dir)
 	}
-	at := Place{Dir: filepath.Join(root, c.Name), Project: c.Project, Copy: c}
-	if named && !same(project, c.Project) && !same(project, at.Dir) {
-		return Place{}, fmt.Errorf("run %s is a run of the project %s, not of %s", id, c.Project, project)
+	return Place{Dir: dir, Project: c.Project, Copy: c}, true, nil
+}
+
+// nowhere is the refusal of a run that is not where (" in <folder>") nor in a copy.
+func nowhere(work, id, where string) error {
+	err := fmt.Errorf("%w %s%s", ErrNoRun, id, where)
+	if work == "" {
+		return err
 	}
-	return at, nil
+	root := Root(work, id)
+	if _, look := os.Lstat(root); look == nil {
+		return fmt.Errorf("%w, and %s is a copy that was never finished: it holds no %s. If the run never started there, start the run again, as a new one", err, root, File)
+	}
+	return fmt.Errorf("%w, and no copy of it in %s", err, filepath.Dir(root))
 }
 
 // holdsRun reports whether the folder dir holds the records of run id. A link counts, for the reader of the records to

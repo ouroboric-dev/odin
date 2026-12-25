@@ -68,6 +68,10 @@ type UsedConfig struct {
 
 // State is run.json. Odin is its only writer.
 type State struct {
+	// CommandProject is the folder that a printed command for the run names with --project: that of a run in place which
+	// this command was given with --project. "" is a run that its id finds from where the person stands. It is not kept.
+	CommandProject string `json:"-"`
+
 	Schema          string                   `json:"schema"`
 	ID              string                   `json:"id"`
 	Status          Status                   `json:"status"`

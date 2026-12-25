@@ -200,6 +200,10 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		c.checkModels(factory, report)
 		settled = c.checkSandbox(project, f.config, factory, report)
 	}
+	named := "" // the project of a printed command (run.State.CommandProject), which evidence leaves out
+	if f.set["project"] && !c.noFolders {
+		named = project
+	}
 	runs := filepath.Join(project, ".factory", "runs")
 	entries, err := os.ReadDir(runs)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -242,7 +246,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 				continue
 			}
 			if !held {
-				report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; ygg run resume "+s.ID)
+				report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; "+run.Command(named, "run resume", s.ID))
 				continue
 			}
 		}

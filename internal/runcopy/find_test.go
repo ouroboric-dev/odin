@@ -2,8 +2,11 @@ package runcopy
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -107,6 +110,12 @@ func TestFindRunRefusesABadNote(t *testing.T) {
 		"another run":           {func(c *Copy) { c.Run = "20261225-120000-bbbbbb" }, "20261225-120000-bbbbbb"},
 		"a name that leads out": {func(c *Copy) { c.Name = "../../other" }, "../../other"},
 		"a name of two parts":   {func(c *Copy) { c.Name = "a/b" }, "a/b"},
+		"the folder above":      {func(c *Copy) { c.Name = ".." }, `"..`},
+		"the folder itself":     {func(c *Copy) { c.Name = "." }, `"."`},
+		"a git folder":          {func(c *Copy) { c.Name = ".git" }, ".git"},
+		"a git folder, in caps": {func(c *Copy) { c.Name = ".GIT" }, ".GIT"},
+		"no name":               {func(c *Copy) { c.Name = "" }, "empty"},
+		"a name like a flag":    {func(c *Copy) { c.Name = "-rf" }, "-rf"},
 		"no project":            {func(c *Copy) { c.Project = "" }, "project"},
 		"a relative project":    {func(c *Copy) { c.Project = "here" }, "project"},
 	} {
@@ -130,4 +139,89 @@ func TestFindRunRefusesABadNote(t *testing.T) {
 			}
 		})
 	}
+}
+
+// serial: t.Chdir changes the process's folder.
+func TestFindRunNamesTheProjectInFull(t *testing.T) {
+	p := t.TempDir()
+	inPlace(t, p, runID)
+	t.Chdir(filepath.Dir(p))
+	if got, err := FindRun("", filepath.Base(p), true, runID); err != nil || got.Dir != p || got.Project != p {
+		t.Errorf("a relative project: %+v, %v; want %s", got, err, p)
+	}
+	t.Chdir(p)
+	if got, err := FindRun("", ".", false, runID); err != nil || got.Dir != p || got.Project != p {
+		t.Errorf("the current folder: %+v, %v; want %s", got, err, p)
+	}
+}
+
+func TestWhatStandsInPlaceOfARun(t *testing.T) {
+	t.Parallel()
+	link, file, noFolder := t.TempDir(), t.TempDir(), t.TempDir()
+	put(t, filepath.Join(link, ".factory", "runs", "x"), "")
+	if err := os.Symlink("nothing", filepath.Join(link, ".factory", "runs", runID)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FindRun(t.TempDir(), link, true, runID); err != nil || got.Dir != link {
+		t.Errorf("a link as the run's folder: %+v, %v; want it found, for its reader to refuse", got, err)
+	}
+	put(t, filepath.Join(file, ".factory", "runs", runID), "")
+	put(t, filepath.Join(noFolder, ".factory"), "")
+	for name, project := range map[string]string{"a file as the run's folder": file, "a file as .factory": noFolder} {
+		if _, err := FindRun(t.TempDir(), project, true, runID); !errors.Is(err, ErrNoRun) {
+			t.Errorf("%s: %v; want no run", name, err)
+		}
+	}
+	// A file where the copies are is no reason to say that there is none.
+	work := t.TempDir()
+	put(t, filepath.Join(work, "runs"), "")
+	if _, err := FindRun(work, file, false, runID); err == nil || errors.Is(err, ErrNoRun) || !strings.Contains(err.Error(), filepath.Join(work, "runs")) {
+		t.Errorf("a file as the folder of the copies: %v", err)
+	}
+}
+
+// With no project named, each project above the folder is looked into, and none is chosen when two hold the run.
+func TestFindRunChoosesNoneOfTwo(t *testing.T) {
+	t.Parallel()
+	work, p := t.TempDir(), t.TempDir()
+	leaf := filepath.Join(p, "leaf\n--project")
+	deep := filepath.Join(leaf, "deep")
+	for _, dir := range []string{p, leaf} {
+		put(t, filepath.Join(dir, "umbrella.yaml"), "")
+	}
+	put(t, filepath.Join(deep, "file"), "")
+	inPlace(t, p, runID)
+	if got, err := FindRun(work, deep, false, runID); err != nil || got.Dir != p {
+		t.Errorf("held by the project above the nearest alone: %+v, %v; want %s", got, err, p)
+	}
+	inPlace(t, leaf, runID)
+	_, err := FindRun(work, deep, false, runID)
+	var unsure *UnsureError
+	if !errors.As(err, &unsure) || !slices.Equal(unsure.Dirs, []string{leaf, p}) || errors.Is(err, ErrNoRun) {
+		t.Fatalf("held by two: %v", err)
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("the folder's name wrote a line of its own: %q", err)
+	}
+	if got, err := FindRun(work, p, false, runID); err != nil || got.Dir != p {
+		t.Errorf("from the project above both: %+v, %v", got, err)
+	}
+	// A copy comes before both.
+	if err := os.Mkdir(noted(t, work, p, runID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FindRun(work, deep, false, runID); err != nil || !got.InCopy() {
+		t.Errorf("with a copy: %+v, %v", got, err)
+	}
+}
+
+// noted writes the copy.json of a copy of project for run id by hand, with no repository, and returns the project's copy.
+func noted(t *testing.T, work, project, id string) string {
+	t.Helper()
+	b, err := json.Marshal(Copy{Version: 1, Run: id, Project: project, Name: "studio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(Root(work, id), File), string(b))
+	return filepath.Join(Root(work, id), "studio")
 }

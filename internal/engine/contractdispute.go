@@ -339,9 +339,9 @@ func stopForRuling(r *run.Run, nodes []schema.Node) (Outcome, error) {
 	b.WriteString(section)
 	b.WriteString("\n## Decide\n\n")
 	if d.Unready == "" {
-		fmt.Fprintf(&b, "    ygg run approve %s %s [--note \"...\" | --decisions <file>]\n", s.ID, n.ID)
+		fmt.Fprintf(&b, "    %s [--note \"...\" | --decisions <file>]\n", s.Command("run approve", n.ID))
 	}
-	fmt.Fprintf(&b, "    ygg run reject %s %s --reason \"...\" | --decisions <file>\n\n", s.ID, n.ID)
+	fmt.Fprintf(&b, "    %s --reason \"...\" | --decisions <file>\n\n", s.Command("run reject", n.ID))
 	if d.Unready == "" {
 		b.WriteString(mdsafe.Text(fmt.Sprintf("Approving writes the contract above into both leaves (the API leaf's contract and the web leaf's copy) "+
 			"and starts task %s again from its start, with the ruling. ", taskID(s, d.Task))))
@@ -454,7 +454,7 @@ func disputeDecideText(r *run.Run, n schema.Node) string {
 		where = "at the scenarios gate"
 	}
 	return "The implementer answered that the binding contract is wrong, for the reason above. It may not change the contract, and no check or reviewer judged the attempt.\n\n" +
-		fmt.Sprintf("    ygg run reject %s %s --reason \"...\" | --decisions <file>\n\n", r.State.ID, n.ID) +
+		"    " + r.State.Command("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n" +
 		mdsafe.Text("The reason is your ruling. It runs "+steps+" again, each with your ruling and the implementer's words above as its rejection, "+
 			"and the run stops "+where+" with the contract before and after. Approving there writes the contract into "+
 			"both leaves (the API leaf's contract and the web leaf's copy) and starts this task again from its start, with your ruling. "+
@@ -483,7 +483,7 @@ func rulingSection(r *run.Run) (string, error) {
 			"and not the plan, whose tasks name their "+names+". Readiness reads the plan against what the ruling wrote and finds:") + "\n\n" +
 			mdsafe.Text(d.Unready) + "\n\n" + mdsafe.Text("Approving is refused while the plan does not fit, in every mode. Reject this stop with a reason, "+
 			"which runs "+rulingSteps(r)+" again to fit the plan:") + "\n\n" +
-			fmt.Sprintf("    ygg run reject %s %s --reason \"...\" | --decisions <file>\n", s.ID, r.Nodes()[s.Position].ID))
+			"    " + s.Command("run reject", r.Nodes()[s.Position].ID) + " --reason \"...\" | --decisions <file>\n")
 	}
 	cn := contractNode(r)
 	now, err := loadOutput[schema.APIContract](r, cn)

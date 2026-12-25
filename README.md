@@ -371,10 +371,12 @@ current folder for `--project`, unless they say otherwise, and `factory.yaml` in
 
 A command that takes one run id works from any folder: `ygg run resume`, `approve`, `reject`, `retry`, `review`, `grade`,
 `score`, `record` and `report`, `ygg view status` and `metrics`, `ygg graph --run`, and the rename. It looks for a copy of
-the run in `runs/<run-id>/` of the work folder first, then for a run in place in the nearest project, at or above the
-current folder. No command makes such a copy yet. With `--project`, a run in place in that folder comes first, then a copy
+the run in `runs/<run-id>/` of the work folder first, then for a run in place in a project at or above the
+current folder. A run can write a project and a run of its own into its leaf, so when two projects there hold the id, none is
+taken: the refusal names both, and gives the command with `--project` for each. No command makes such a copy yet. With `--project`, a run in place in that folder comes first, then a copy
 whose project it is; a copy of another project is refused, with the project it is of. A run in neither place is refused
-with both. With no `config.yaml` only the run in place is looked for. The rename still finds a run in place through the run index.
+with both. With no `config.yaml` only the run in place is looked for. The rename finds a run that is in neither place through the run index, and says when the index does not hold the run it renamed.
+When `--project` named a run in place, the commands that `ygg` prints for it, also in its gate files, have `--project` too.
 `ygg view status` prints the operator's project (`project:`) and the folder of the run's records (`folder:`), which
 `ygg run report --redact` leaves out.
 

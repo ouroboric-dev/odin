@@ -6,7 +6,7 @@ import (
 )
 
 // findNote says where a command with a run id looks for the run.
-const findNote = "A command with a <run-id> works from any folder: it takes the run's copy in the work folder, else the run in place in the nearest project.\n" +
+const findNote = "A command with a <run-id> works from any folder: it takes the run's copy in the work folder, else the run in place in the project at or above the current folder that holds it; when two hold it, it takes none.\n" +
 	"With --project, a run in place in that folder comes first, then a copy whose project it is."
 
 // groupNotes is the sentence each group adds to its help, after its command lines.

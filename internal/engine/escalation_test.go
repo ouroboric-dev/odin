@@ -407,7 +407,7 @@ func TestEachDecideTextSaysWhoGetsTheReason(t *testing.T) {
 		jormungandr.ReasonUnreadable:       "The reason goes to the reviewer spec, as its rejection input",
 		jormungandr.ReasonCheckUnavailable: "The reason is kept in the ledger, for the record: no session reads it",
 	} {
-		if got := decideText("r", n, reason, &run.Escalation{Reason: reason, Reviewer: "spec"}); !strings.Contains(got, want) {
+		if got := decideText(&run.State{ID: "r"}, n, reason, &run.Escalation{Reason: reason, Reviewer: "spec"}); !strings.Contains(got, want) {
 			t.Errorf("%s: the Decide text lacks %q:\n%s", reason, want, got)
 		}
 	}

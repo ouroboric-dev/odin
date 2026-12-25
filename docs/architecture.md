@@ -72,12 +72,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the root of its tree because `copy.json` names it (`internal/tree`), whatever `root` says and whatever lies above.
 - Finds a run by its id (`runcopy.FindRun`; `findRun` in `internal/cli`, which every command with a run id but `ygg run rm`
   asks before it reads the run). A `Place` is the folder that holds the run's `.factory/`, the operator's project and, for a run in a copy, its
-  `copy.json`. With no `--project` the copy in `<work>/runs/<run-id>/` comes first, then a run in place in the nearest project; with
+  `copy.json`. With no `--project` the copy in `<work>/runs/<run-id>/` comes first, then a run in place in a project at or above the
+  current folder (`project.Above`, by the way the folder is named and by its real place); with
   `--project` a run in place there comes first, then a copy whose project it is, links resolved, and a copy of another project
   is refused. `--project` may also be the project's copy itself, as the dashboard gives it. With no `config.yaml`, or one that cannot be
   read, no copy is looked for, and a refusal says why. A folder with no `copy.json` is a copy that was never finished and is passed
   over; a `copy.json` that does not parse, has another version, or names another run or a name that is not plain, is
   refused. A whole copy anywhere else than in its place in the work folder, such as a thawed one, is a run in place.
+- Takes no run for a person when it may be a planted one: a session can write an `umbrella.yaml` and a `.factory/runs/<id>` into its
+  leaf. With no `--project`, two projects that hold the id, or one below a folder that cannot be looked into, are refused
+  (`runcopy.UnsureError`) with both folders and the command with `--project`. Only the projects above the current folder are seen, so
+  a planted run whose id no project above holds is not told apart.
+- Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
+  when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
+  copies acts on the same run. The evidence of `run report --redact` names none.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

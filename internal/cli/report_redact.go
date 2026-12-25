@@ -172,7 +172,10 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	}))
 	if config != "" {
 		b.WriteString("\n## doctor\n\n")
-		b.WriteString(c.captured(func(s *command) int { return s.doctor([]string{"--project", project, "--config", config}) }))
+		b.WriteString(c.captured(func(s *command) int {
+			s.noFolders = true
+			return s.doctor([]string{"--project", project, "--config", config})
+		}))
 	}
 	b.WriteString("\n## ledger\n\n")
 	sc := bufio.NewScanner(ledger)

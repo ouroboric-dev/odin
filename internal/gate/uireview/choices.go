@@ -18,6 +18,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/views"
 )
 
@@ -45,11 +46,13 @@ const (
 // Review is what the page of one UI gate shows: the design waiting at the gate, and the run's design input. Round
 // counts the times the run reached the gate, so what is said of one design is never taken for the next.
 type Review struct {
-	Run   string
-	Gate  string
-	Round int
-	UI    schema.UI
-	Input *design.Input
+	Run  string
+	Gate string
+	// Project is the folder that a command for the run names with --project; "" names none (run.State.CommandProject).
+	Project string
+	Round   int
+	UI      schema.UI
+	Input   *design.Input
 	// Compared is what the design keeps and changes of the earlier designs of the product; nil when there is none.
 	Compared *views.Comparison
 	// Measured is, by screen id, the open findings of the measured check: the screen was kept with them (spec §7.1).
@@ -59,6 +62,11 @@ type Review struct {
 	// outline was kept with them. A shell with none is not in it. The page shows them once, where it names the
 	// shells, and not on the screens that name the shell.
 	Shells map[string]ShellFindings
+}
+
+// Command is ygg run <verb> for the run at its gate, as a person copies it.
+func (r Review) Command(verb string) string {
+	return run.Command(r.Project, "run "+verb, r.Run, r.Gate)
 }
 
 // ShellFindings is what the measured check left open of one shell drawn alone: one line for each fault, and the

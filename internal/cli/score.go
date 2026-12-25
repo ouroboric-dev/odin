@@ -109,7 +109,7 @@ func (c *command) score(args []string) int {
 	path, err := metrics.WriteRecord(dir)
 	if err != nil {
 		// The judgement is in the ledger and in judgements.json: running score again would log it twice.
-		fmt.Fprintf(c.err, "ygg: the judgement was recorded (judgements.json and the ledger), but record.json could not be rebuilt: %v\nRun: ygg run record %s\n", err, id)
+		fmt.Fprintf(c.err, "ygg: the judgement was recorded (judgements.json and the ledger), but record.json could not be rebuilt: %v\nRun: %s\n", err, run.Command(f.named(), "run record", id))
 		return ExitFailed
 	}
 	what := "run " + id

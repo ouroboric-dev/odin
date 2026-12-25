@@ -51,8 +51,8 @@ func Retriable(s *run.State, id string) (int, error) {
 		for up := blockedDependency(s, s.Features[root]); up >= 0; up = blockedDependency(s, s.Features[root]) {
 			root = up
 		}
-		return 0, fmt.Errorf("task %s is blocked only because it depends on %s, which is blocked. Take up %s, the task that was given up, and %s is to do again with it: ygg run retry %s %s",
-			id, s.Features[dep].ID, s.Features[root].ID, id, s.ID, s.Features[root].ID)
+		return 0, fmt.Errorf("task %s is blocked only because it depends on %s, which is blocked. Take up %s, the task that was given up, and %s is to do again with it: %s",
+			id, s.Features[dep].ID, s.Features[root].ID, id, s.Command("run retry", s.Features[root].ID))
 	}
 	return i, nil
 }
