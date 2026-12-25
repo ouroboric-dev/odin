@@ -2,7 +2,9 @@
 package project
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -10,14 +12,18 @@ import (
 )
 
 // Find is the nearest folder at or above dir that holds a project file, as an absolute path: from a product in a
-// company's tree it is the product. With none, the error names dir and the file.
+// company's tree it is the product. With none, the error names dir and the file. Only a file that is not there is passed over: one
+// that cannot be read is the project's, for its loader to refuse, and a folder that cannot be looked into is an error,
+// since going on upwards would take the company for the product.
 func Find(dir string) (string, error) {
 	from, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
 	for cur := from; ; {
-		if holds(cur) {
+		if ok, err := holds(cur); err != nil {
+			return "", fmt.Errorf("the project of %s cannot be found: %w", from, err)
+		} else if ok {
 			return cur, nil
 		}
 		parent := filepath.Dir(cur)
@@ -35,13 +41,19 @@ func At(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !holds(named) {
+	if ok, err := holds(named); err != nil {
+		return "", fmt.Errorf("%s is not a project: %w", named, err)
+	} else if !ok {
 		return "", fmt.Errorf("%s is not a project: it holds no %s", named, schema.UmbrellaFile)
 	}
 	return named, nil
 }
 
-func holds(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, schema.UmbrellaFile))
-	return err == nil
+// holds reports whether a project file is in dir, also one that is a link to nothing.
+func holds(dir string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(dir, schema.UmbrellaFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }

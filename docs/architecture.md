@@ -16,8 +16,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Finds the project and the config of a new run (`internal/project`, `internal/cli/run_config.go`). `project.Find` is the
   nearest folder at or above the current one that holds `umbrella.yaml`; `ygg doctor`, `ygg project sync` and
   `ygg project guardrails` use it too. `project.At` takes the folder that `--project` names as it is, and refuses one
-  with no `umbrella.yaml`. With no `--config`, `ygg run` reads `factory.yaml` in the current folder, else the one in the
-  work folder, and prints `config: <path>` once it has loaded. Only a file that is not there is passed over, so a
+  with no `umbrella.yaml`. A project file that is there and cannot be read, a link to nothing too, stops the search, so
+  a run never starts in the company in place of its product. With no `--config`, `ygg run` reads `factory.yaml` in the current folder, else the one in the
+  work folder, and prints `project: <path>` and `config: <path>` once it has loaded. Only a file that is not there is passed over, so a
   broken one in the current folder is refused and never hidden by the other.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.

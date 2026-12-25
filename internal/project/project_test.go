@@ -69,3 +69,46 @@ func TestFindTakesARelativeFolder(t *testing.T) {
 		t.Errorf("At(..) = %q, %v; want %q", got, err, product)
 	}
 }
+
+// A project file that is there and cannot be read is the project's, for the loader to refuse by its name. Going on
+// upwards would start the run in the company.
+func TestFindStopsAtWhatItCannotRead(t *testing.T) {
+	t.Parallel()
+	t.Run("a project file that is a link to nothing", func(t *testing.T) {
+		t.Parallel()
+		_, product, _ := tree(t)
+		file := filepath.Join(product, schema.UmbrellaFile)
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(product, "gone.yaml"), file); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Find(filepath.Join(product, "engine")); err != nil || got != product {
+			t.Errorf("Find = %q, %v; want %q", got, err, product)
+		}
+		if got, err := At(product); err != nil || got != product {
+			t.Errorf("At = %q, %v; want %q", got, err, product)
+		}
+	})
+	t.Run("a folder on the way up that cannot be read", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("root reads every folder")
+		}
+		_, product, _ := tree(t)
+		if err := os.Chmod(product, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(product, 0o700) }) //nolint:gosec // the test's own folder, for its removal
+		for name, find := range map[string]func() (string, error){
+			"Find": func() (string, error) { return Find(filepath.Join(product, "engine")) },
+			"At":   func() (string, error) { return At(product) },
+		} {
+			got, err := find()
+			if err == nil || got != "" || !strings.Contains(err.Error(), product) || !strings.Contains(err.Error(), "permission denied") {
+				t.Errorf("%s = %q, %v; want a refusal that names %s and says why", name, got, err, product)
+			}
+		}
+	})
+}

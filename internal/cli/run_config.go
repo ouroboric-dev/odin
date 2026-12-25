@@ -7,19 +7,27 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	projects "github.com/ouroboric-dev/odin/internal/project"
 )
 
 // runProject is the project of a new run: the folder --project names, else the nearest one at or above the current
-// folder.
+// folder. Its project file is loaded here, so that one that cannot be read is refused by its name: tree.FindRoot takes
+// a link to nothing for a plain folder.
 func runProject(f *flags) (string, error) {
+	var dir string
+	var err error
 	if f.set["project"] {
-		return projects.At(f.project)
+		dir, err = projects.At(f.project)
+	} else if dir, err = projects.Find("."); err != nil {
+		err = fmt.Errorf("%w; give --project", err)
 	}
-	dir, err := projects.Find(".")
 	if err != nil {
-		return "", fmt.Errorf("%w; give --project", err)
+		return "", err
+	}
+	if _, err := schema.LoadUmbrella(dir); err != nil {
+		return "", err
 	}
 	return dir, nil
 }
@@ -43,6 +51,9 @@ func runConfig(f *flags) (string, error) {
 		return "", fmt.Errorf("there is no %s, and no work folder to look in (%w): run ygg init, or give --config", here, err)
 	}
 	inWork := filepath.Join(work, "factory.yaml")
+	if inWork == here {
+		return "", fmt.Errorf("there is no %s, in the current folder, which is the work folder too; give --config", here)
+	}
 	if missing(inWork) {
 		return "", fmt.Errorf("there is no factory.yaml: neither %s nor %s is there; give --config", here, inWork)
 	}

@@ -273,7 +273,7 @@ func (c *command) runStart(args []string) int {
 		if abs, err := filepath.Abs(read); err == nil {
 			read = abs
 		}
-		fmt.Fprintf(c.out, "config: %s\n", read)
+		fmt.Fprintf(c.out, "project: %s\nconfig: %s\n", f.project, read)
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		Set: f.sets, Libraries: f.libraries, Credentials: holder}

@@ -90,8 +90,8 @@ func TestRunReadsTheConfigOfTheWorkFolder(t *testing.T) {
 			}
 			code, out, errOut := ygg(t, args...)
 			if c.read != "" {
-				if code != ExitStopped || !strings.Contains(out, "config: "+paths[c.read]+"\n") {
-					t.Fatalf("exit %d, want %d and the line config: %s:\n%s%s", code, ExitStopped, paths[c.read], out, errOut)
+				if head := "project: " + dir + "\nconfig: " + paths[c.read] + "\n"; code != ExitStopped || !strings.HasPrefix(out, head) {
+					t.Fatalf("exit %d, want %d and first the lines\n%s\ngot:\n%s%s", code, ExitStopped, head, out, errOut)
 				}
 				if s, err := run.LoadState(run.Dir(dir, runID(t, dir))); err != nil || s.ConfigPath != paths[c.read] {
 					t.Errorf("the run recorded the config %q (%v), want %s", s.ConfigPath, err, paths[c.read])
@@ -120,6 +120,15 @@ func TestRunReadsTheConfigOfTheWorkFolder(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the current folder is the work folder", func(t *testing.T) {
+		dir := treetest.Project(t)
+		_ = os.Remove(inWork)
+		t.Chdir(work)
+		code, _, errOut := ygg(t, "run", "--project", dir, "--graph", toy)
+		if code != ExitRefused || strings.Count(errOut, inWork) != 1 {
+			t.Errorf("exit %d, want %d naming %s once:\n%s", code, ExitRefused, inWork, errOut)
+		}
+	})
 	t.Run("there is no config.yaml", func(t *testing.T) {
 		dir := treetest.Project(t)
 		here, home := t.TempDir(), filepath.Join(t.TempDir(), "ygg")
@@ -149,8 +158,8 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
 		t.Chdir(inside(t, dir))
 		code, out, errOut := ygg(t, "run", "--config", config, "--graph", toy)
-		if code != ExitStopped {
-			t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
+		if code != ExitStopped || !strings.HasPrefix(out, "project: "+dir+"\n") {
+			t.Fatalf("exit %d, want %d and first the line project: %s:\n%s%s", code, ExitStopped, dir, out, errOut)
 		}
 		runID(t, dir) // the one run is in the project
 	})
@@ -177,6 +186,30 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 		noRun(t, dir)
 		noRun(t, filepath.Join(dir, named))
 	})
+	for name, listed := range map[string]bool{"that the company lists": true, "that the company does not list": false} {
+		t.Run("a project file that is a link to nothing, in a product "+name, func(t *testing.T) {
+			_, config := project(t, "script.yaml", "")
+			company, product := treetest.SubProject(t)
+			if !listed {
+				product = filepath.Join(company, "products", "e")
+				if err := os.MkdirAll(product, 0o750); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := filepath.Join(product, "umbrella.yaml")
+			_ = os.Remove(file)
+			if err := os.Symlink(filepath.Join(product, "gone.yaml"), file); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(product)
+			code, out, errOut := ygg(t, "run", "--config", config, "--graph", toy)
+			if code != ExitRefused || !strings.Contains(errOut, file) {
+				t.Errorf("exit %d, want %d naming %s:\n%s%s", code, ExitRefused, file, out, errOut)
+			}
+			noRun(t, company)
+			noRun(t, product)
+		})
+	}
 	t.Run("a folder in no project", func(t *testing.T) {
 		_, config := project(t, "script.yaml", "")
 		here := t.TempDir()
