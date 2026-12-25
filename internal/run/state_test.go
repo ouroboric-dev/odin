@@ -79,32 +79,38 @@ func TestLockAllowsOneProcess(t *testing.T) {
 	if _, err := Lock(dir); !errors.Is(err, ErrInUse) {
 		t.Errorf("a second Lock() = %v, want ErrInUse", err)
 	}
-	if !Locked(dir) {
-		t.Error("Locked() = false while held")
-	}
 	unlock()
-	if Locked(dir) {
-		t.Error("Locked() = true after unlock")
-	}
 	if !strings.Contains(ErrInUse.Error(), "another ygg process") {
 		t.Error("ErrInUse doesn't say what holds the run")
 	}
 }
 
-// A lock that cannot be looked at (here a link to itself) is no lock that is free: the run may be live.
-func TestLockedTakesCannotTellForHeld(t *testing.T) {
+// Locked says that a ygg holds the run, that none does, or that it cannot tell (here the lock is a link to itself).
+func TestLockedHasThreeAnswers(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if Locked(dir) {
-		t.Error("Locked() = true for a run with no lock file")
+	is := func(what string, wantHeld, wantKnown bool) {
+		t.Helper()
+		if held, known := Locked(dir); held != wantHeld || known != wantKnown {
+			t.Errorf("%s: Locked() = %t, %t; want %t, %t", what, held, known, wantHeld, wantKnown)
+		}
 	}
+	is("no lock file", false, true)
+	unlock, err := Lock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is("held", true, true)
+	unlock()
+	is("released", false, true)
 	path := filepath.Join(dir, "lock")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(path, path); err != nil {
 		t.Fatal(err)
 	}
-	if !Locked(dir) {
-		t.Error("Locked() = false when it cannot tell")
-	}
+	is("a lock that cannot be looked at", false, false)
 }
 
 // newerRunJSON is the run.json of a saved state, with fields this build does not know, as a newer ygg would write

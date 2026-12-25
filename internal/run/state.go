@@ -749,12 +749,12 @@ func Lock(dir string) (unlock func(), err error) {
 }
 
 // Locked reports whether a process holds dir/lock. It never takes the lock, so a status check
-// can't make another process's resume fail. When it cannot tell it says true, so that nobody takes a live run for one
-// that ended.
-func Locked(dir string) bool {
-	held, known := lock.HeldOrUnknown(filepath.Join(dir, "lock"))
-	return held || !known
-}
+// can't make another process's resume fail. known is false when it cannot tell (lock.HeldOrUnknown); held is then false,
+// and a caller must not read that as a run that ended: it says CannotTell, or leaves the run alone.
+func Locked(dir string) (held, known bool) { return lock.HeldOrUnknown(filepath.Join(dir, "lock")) }
+
+// CannotTell is what a command says of a run when Locked cannot tell.
+const CannotTell = "cannot tell whether a ygg works on this run"
 
 // checkRealms refuses a resume when a realm changed under the run, or the project now names a realm the run
 // did not load: its graph positions and prompts would no longer mean what they meant.

@@ -141,7 +141,13 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is being answered", id))
 		return
 	}
-	if run.Locked(dir) { // another ygg process, not started by this server, holds the run
+	held, known := run.Locked(dir)
+	if !known { // the command takes the run's lock itself, and so finds out
+		s.release(dir)
+		fail(w, http.StatusConflict, fmt.Errorf("%s, so the answer was not started. To answer it, run: ygg run %s %s %s", run.CannotTell, verb, id, b.Gate))
+		return
+	}
+	if held { // another ygg process, not started by this server, holds the run
 		s.release(dir)
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is running: another process holds its lock", id))
 		return

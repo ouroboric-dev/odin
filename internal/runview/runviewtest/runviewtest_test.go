@@ -47,7 +47,7 @@ func verified(t *testing.T, f Fixture) *run.State {
 	if s.ID != f.ID || f.Dir != run.Dir(f.Project, f.ID) {
 		t.Errorf("the fixture names run %s in %s; run.json says %s", f.ID, f.Dir, s.ID)
 	}
-	if run.Locked(f.Dir) {
+	if held, known := run.Locked(f.Dir); held || !known {
 		t.Error("a process still holds the run's lock")
 	}
 	return s
@@ -252,7 +252,7 @@ func TestEachFixtureEndsWhereItSays(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(c.Dir, "gates", "design-gate-1.md")); err != nil || len(b) == 0 {
 			t.Errorf("the gate file was not copied: %v", err)
 		}
-		if run.Locked(c.Dir) {
+		if held, known := run.Locked(c.Dir); held || !known {
 			t.Error("a process holds the cut's lock")
 		}
 		entries, _ := os.ReadDir(c.Dir)

@@ -71,7 +71,8 @@ func (l leftover) advice(project string) string {
 
 // findLeftovers lists what the project's runs and bumps left in the engine, when no live ygg holds it: the containers
 // of their sandboxes, their empty pods and, with a grader, its containers. It stops and removes nothing. A thing of
-// another project is reported, not listed. settled is true when no container of a bump is listed.
+// another project, or of a run or bump that may be live (mayBeLive), is reported, not listed. settled is true when no
+// container of a bump is listed.
 func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Factory, report func(level, what, msg string)) (left []leftover, settled bool) {
 	listed, err := d.Leftovers(c.ctx)
 	if err != nil {
@@ -84,10 +85,14 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Fac
 		dir := run.Dir(project, l.Run)
 		if isBump(project, l.Run) { // a bump names its sandbox by its own id; a live bump holds the runs lock
 			settled = false
-			if bumpRunning(project) || seen[l.Project] {
+			if seen[l.Project] {
 				continue
 			}
 			seen[l.Project] = true
+			held, known := bumpLocked(project)
+			if mayBeLive("sandboxes", "bump "+l.Run, "sandbox of "+l.Leaf, held, known, report) {
+				continue
+			}
 			left = append(left, leftover{kind: leftBump, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
 				apply: func(ctx context.Context) error { return d.StopLeftover(ctx, l) }})
 			continue
@@ -95,11 +100,13 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Fac
 		switch _, err := os.Stat(dir); {
 		case err != nil:
 			report("WARN", "sandboxes", fmt.Sprintf("container %.12s of run %s belongs to another project; ygg run clean in that project removes it", l.Container, l.Run))
-		case run.Locked(dir):
-			// A live ygg owns it.
 		case seen[l.Project]:
 		default:
 			seen[l.Project] = true
+			held, known := runLocked(dir)
+			if mayBeLive("sandboxes", "run "+l.Run, "sandbox of "+l.Leaf, held, known, report) {
+				continue
+			}
 			left = append(left, leftover{kind: leftSandbox, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
 				apply: func(ctx context.Context) error { return d.StopLeftover(ctx, l) }})
 		}
@@ -110,6 +117,15 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Fac
 		left = append(left, c.findGraders(d, project, report)...)
 	}
 	return left, settled
+}
+
+// mayBeLive reports whether a ygg works on owner, a run or a bump whose lock says held and known, or may. What the
+// engine holds of it is then left alone; when it cannot tell, a warning says so.
+func mayBeLive(what, owner, thing string, held, known bool, report func(level, what, msg string)) bool {
+	if !known {
+		report("WARN", what, fmt.Sprintf("cannot tell whether a ygg works on %s, so its %s is left alone", owner, thing))
+	}
+	return held || !known
 }
 
 // findPods lists the empty pods that compose left when a sandbox went (backlog B-138) and no live run holds. A pod
@@ -133,8 +149,14 @@ func (c *command) findPods(d *sandbox.Driver, project string, report func(level,
 			continue
 		}
 		id := ids[i]
-		if isBump(project, id) && bumpRunning(project) || !isBump(project, id) && run.Locked(run.Dir(project, id)) {
-			continue // a live ygg owns it
+		owner := "run " + id
+		held, known := runLocked(run.Dir(project, id))
+		if isBump(project, id) {
+			owner = "bump " + id
+			held, known = bumpLocked(project)
+		}
+		if mayBeLive("pods", owner, "empty pod "+l.Pod, held, known, report) {
+			continue
 		}
 		left = append(left, leftover{kind: leftPod, id: id, thing: l.Pod, state: l.State, verb: "remove",
 			apply: func(ctx context.Context) error { return d.RemovePod(ctx, l) }})
@@ -157,9 +179,11 @@ func (c *command) findGraders(d *sandbox.Driver, project string, report func(lev
 		switch _, err := os.Stat(dir); {
 		case !run.ValidID(l.Run) || err != nil:
 			report("WARN", "graders", fmt.Sprintf("container %s of run %s belongs to another project; ygg run clean in that project removes it", short, l.Run))
-		case run.Locked(dir):
-			// A live ygg is grading.
 		default:
+			held, known := runLocked(dir)
+			if mayBeLive("graders", "run "+l.Run, "grader container "+short, held, known, report) {
+				continue // it may be grading
+			}
 			left = append(left, leftover{kind: leftGrader, id: l.Run, thing: l.Container, state: l.State, verb: "remove",
 				apply: func(ctx context.Context) error { return d.RemoveGrader(ctx, l.Container) }})
 		}
@@ -168,9 +192,10 @@ func (c *command) findGraders(d *sandbox.Driver, project string, report func(lev
 	return left
 }
 
-// findProcess is the process group that the exec node of a run left running, when no live ygg holds the run.
+// findProcess is the process group that the exec node of a run left running, when no live ygg holds the run. When
+// that cannot be told there is none to stop.
 func findProcess(dir string, exec *run.ExecProcess) (leftover, bool) {
-	if exec == nil || run.Locked(dir) || !run.LeftoverProcess(exec) {
+	if exec == nil || runMayBeLive(dir) || !run.LeftoverProcess(exec) {
 		return leftover{}, false
 	}
 	return leftover{kind: leftProcess, id: filepath.Base(dir), thing: fmt.Sprint(exec.PGID), node: exec.Node, verb: "stop",

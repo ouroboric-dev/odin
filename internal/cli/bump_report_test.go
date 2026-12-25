@@ -78,11 +78,11 @@ func TestDoctorAndStatusAreSilentOnABumpThatEnded(t *testing.T) {
 	}
 }
 
-func TestBumpRunningTakesCannotTellForHeld(t *testing.T) {
+func TestABumpThatCannotBeToldMayBeLive(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if bumpRunning(dir) {
-		t.Error("bumpRunning() = true with no runs lock")
+	if bumpMayBeLive(dir) {
+		t.Error("bumpMayBeLive() = true with no runs lock")
 	}
 	path := run.RunsLock(dir)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -91,8 +91,8 @@ func TestBumpRunningTakesCannotTellForHeld(t *testing.T) {
 	if err := os.Symlink(path, path); err != nil {
 		t.Fatal(err)
 	}
-	if !bumpRunning(dir) {
-		t.Error("bumpRunning() = false when it cannot tell")
+	if !bumpMayBeLive(dir) {
+		t.Error("bumpMayBeLive() = false when it cannot tell")
 	}
 }
 

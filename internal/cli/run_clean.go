@@ -10,14 +10,13 @@ import (
 	"slices"
 
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
-// heldOrUnknown reads a lock without taking it. A test points it at a lock that cannot be read.
-var heldOrUnknown = lock.HeldOrUnknown
+// locksList is the kernel's list of locks. A test points it at another file.
+var locksList = "/proc/locks"
 
 // cleanProject is a project that ygg run clean looks at, with the config its containers are found through.
 type cleanProject struct {
@@ -226,9 +225,9 @@ func (c *command) readLiveness(p *cleanProject) error {
 		if !e.IsDir() || !run.ValidID(e.Name()) {
 			continue
 		}
-		held, known := heldOrUnknown(filepath.Join(run.Dir(p.dir, e.Name()), "lock"))
+		held, known := runLocked(run.Dir(p.dir, e.Name()))
 		if !known {
-			return errors.New("/proc/locks cannot be read")
+			return cannotTellLive("run " + e.Name() + " of " + shown(p.dir))
 		}
 		if held {
 			p.live = append(p.live, e.Name())
@@ -236,12 +235,21 @@ func (c *command) readLiveness(p *cleanProject) error {
 	}
 	busy, known := runclean.NewProbe().Busy(p.dir)
 	if !known {
-		return errors.New("/proc/locks cannot be read")
+		return cannotTellLive("the runs lock of " + shown(p.dir))
 	}
 	if busy {
 		p.skip = "a run or bump is live (the runs lock is held)"
 	}
 	return nil
+}
+
+// cannotTellLive names the run or the project's runs lock that could not be told, and the kernel's list of locks when
+// that is what cannot be read.
+func cannotTellLive(what string) error {
+	if _, err := os.ReadFile(locksList); err != nil {
+		return fmt.Errorf("%s: %s cannot be read", what, locksList)
+	}
+	return errors.New(what)
 }
 
 // cleanFind lists the leftovers of the project's ended runs; failed is true when the engine could not be asked.

@@ -485,7 +485,11 @@ func (c *command) retry(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	if run.Locked(dir) {
+	held, known := runLocked(dir)
+	if !known && s.Status != run.StatusDone { // a run that is done goes on: OpenForRetry takes its lock before it changes a thing
+		return c.refuse(fmt.Errorf("%s (%s), and ygg run retry takes up a task of a run that nothing works on. ygg run resume %s takes the run's lock itself: it continues the run when the lock is free, which can start paid sessions", run.CannotTell, id, id))
+	}
+	if held {
 		return c.refuse(fmt.Errorf("run %s is running: ygg run retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
 	}
 	if _, err := engine.Retriable(s, task); err != nil {
@@ -612,7 +616,7 @@ func (c *command) status(args []string) int {
 	}
 	for {
 		s, code := c.printStatus(project, pos[0])
-		if s == nil || code != ExitDone || s.Status != run.StatusRunning || !run.Locked(run.Dir(project, pos[0])) {
+		if s == nil || code != ExitDone || s.Status != run.StatusRunning || !runMayBeLive(run.Dir(project, pos[0])) {
 			return code
 		}
 		fmt.Fprintln(c.out)
@@ -632,8 +636,12 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 		return nil, c.refuse(err)
 	}
 	status := string(s.Status)
-	if s.Status == run.StatusRunning && !run.Locked(dir) {
-		status += " (no ygg process holds it: interrupted; ygg run resume " + s.ID + ")"
+	if s.Status == run.StatusRunning {
+		if held, known := runLocked(dir); !known {
+			status += " (" + run.CannotTell + ")"
+		} else if !held {
+			status += " (no ygg process holds it: interrupted; ygg run resume " + s.ID + ")"
+		}
 	}
 	fmt.Fprintf(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
 		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)

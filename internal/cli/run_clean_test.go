@@ -101,11 +101,12 @@ func TestRunCleanRefusals(t *testing.T) {
 		t.Errorf("--project with --workspace: exit %d, want 2: %s", code, errOut)
 	}
 
-	heldOrUnknown = func(string) (bool, bool) { return false, false }
-	defer func() { heldOrUnknown = lock.HeldOrUnknown }()
+	old := runLocked
+	runLocked = func(string) (bool, bool) { return false, false }
+	defer func() { runLocked = old }()
 	code, _, errOut = ygg(t, "run", "clean", "--project", project, "--config", config, "--apply")
 	if code != ExitRefused || !strings.Contains(errOut, "cannot tell whether a run is live") {
-		t.Errorf("unreadable /proc/locks: exit %d: %s", code, errOut)
+		t.Errorf("a lock that cannot tell: exit %d: %s", code, errOut)
 	}
 	if b, _ := os.ReadFile(log); strings.Contains(string(b), "podman") {
 		t.Errorf("an engine call before liveness was known:\n%s", b)

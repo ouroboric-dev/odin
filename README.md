@@ -77,7 +77,9 @@ its nodes after the tasks again (the grade, the retrospective), and what they wr
 under `earlier/<n>/`. The command passes no stop: a run that waits at an approval point still waits there, and builds
 the task after the task in hand. It is refused, and changes nothing, when the run is running, when the task is not
 blocked, when the task is blocked only because a task it depends on is blocked (the message names the task to take
-up), and when the run cannot be resumed, as after a realm changed. The ledger records `task_retried`, and
+up), and when the run cannot be resumed, as after a realm changed. When it cannot tell whether a ygg works on the run,
+it goes on with a run that has ended, whose lock it then takes, and refuses any other: `ygg run resume <run-id>`
+continues that one when its lock is free, which can start paid sessions. The ledger records `task_retried`, and
 `ygg view metrics` counts it as an intervention.
 
 `factory.yaml` must set both budget caps, `per_run` and `per_day`, each with `tokens` and `turns`.
@@ -226,7 +228,7 @@ machine, copy that folder with the config folder, or the day's spend starts at z
 
 `ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, subuid and cgroups; `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget, prices and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them.
 
-ygg run clean removes those leftovers: the processes, containers and empty pods that a killed `ygg` left, and the runs' sandboxes. `--project <dir>` or `--workspace <name>` chooses what it looks at (the project the current folder is in by default; a workspace's projects from the run index). It prints the plan, one line per leftover, and changes nothing unless `--apply` is given. A run that is live is skipped and said so. Exit codes: 0 done or nothing to do, 1 a removal failed, 2 refused or bad usage, 3 needs `--apply`.
+ygg run clean removes those leftovers: the processes, containers and empty pods that a killed `ygg` left, and the runs' sandboxes. `--project <dir>` or `--workspace <name>` chooses what it looks at (the project the current folder is in by default; a workspace's projects from the run index). It prints the plan, one line per leftover, and changes nothing unless `--apply` is given. A run that is live is skipped and said so. When it cannot tell whether a run is live, it names the run and removes nothing (exit code 2). Exit codes: 0 done or nothing to do, 1 a removal failed, 2 refused or bad usage, 3 needs `--apply`.
 
 The sandbox engine of the factory is Odin's own, whatever the operator's shell holds: `ygg` sets `CONTAINER_HOST` from `sandbox.engine` of `factory.yaml`, unsets `CONTAINER_CONNECTION` and `DOCKER_HOST`, points `DOCKER_CONFIG` and `REGISTRY_AUTH_FILE` at empty files in the work folder (`empty-docker/config.json` and `empty-auth.json`, so no login of the operator's reaches a pull), and puts the devcontainer CLI that `ygg init` installed first on `PATH`.
 
