@@ -55,8 +55,8 @@ ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.ya
 ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
 ```
 
-Exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused (the provider's quota is
-used up), 5 done with tasks given up (unattended).
+Exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused (the provider takes
+no more requests for now), 5 done with tasks given up (unattended).
 
 `ygg run reject <run-id> <gate> --reason <text> --overrule <finding>[,<finding>]` sends the work back and overrules the
 named findings with the reason. Each is an open finding of a reviewer in the loop the work goes back to: the loop

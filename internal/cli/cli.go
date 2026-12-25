@@ -32,7 +32,7 @@ const (
 	ExitFailed  = 1 // a node failed; fix the cause, then resume
 	ExitRefused = 2 // bad usage or config: nothing ran
 	ExitStopped = 3 // the run waits at an approval point
-	ExitPaused  = 4 // the run waits for the provider's quota; resume it once the quota is back
+	ExitPaused  = 4 // the provider takes no more requests for now; resume once it does
 	ExitBlocked = 5 // an unattended run finished, and gave up tasks whose loops gave up: they are listed first
 )
 
@@ -74,7 +74,7 @@ const usage = `usage:
   ygg models     [--models <file>] [--folder <dir>] start | stop | status | load <name> | template <name> | clean [--state] [--weights]
   ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]   (advanced)
   ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
-exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused: the provider's quota is used up,
+exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused: the provider takes no more requests for now,
   5 done, with tasks given up (unattended)
 `
 
@@ -646,11 +646,15 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		}
 		return ExitStopped
 	case run.StatusPaused:
-		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider's quota is back, run: %s\n"+
+		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider takes requests again, run: %s\n"+
 			"A resume starts the node again from its last checkpoint.\n", id, metrics.Clean(fmt.Sprint(out.Err)), r.State.Command("run resume"))
 		return ExitPaused
 	default:
-		fmt.Fprintf(c.err, "Run %s failed: %s\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), resumeHint(r.State.Command("run resume"), id))
+		hint := resumeHint(r.State.Command("run resume"), id)
+		if engine.NoResumeHint(out.Err) { // the message says itself what to do
+			hint = ""
+		}
+		fmt.Fprintf(c.err, "Run %s failed: %s\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), hint)
 		return ExitFailed
 	}
 }

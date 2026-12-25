@@ -45,6 +45,9 @@ func Advance(ctx context.Context, r *run.Run) (out Outcome, err error) {
 	defer func() {
 		out.Warn = append(out.Warn, r.Warn...)
 		r.Warn = nil
+		if out.Status == run.StatusDone {
+			out.Warn = append(out.Warn, r.State.GatewayWarnings...)
+		}
 		if derr := r.DownSandboxes(context.WithoutCancel(ctx)); derr != nil {
 			out.Warn = append(out.Warn, derr.Error()+"; ygg doctor finds and stops what is left")
 		}
@@ -275,7 +278,7 @@ func fail(r *run.Run, n schema.Node, cause error) (Outcome, error) {
 	if err := r.Log(gungnir.Event{Name: gungnir.EventRunFailed, Node: n.ID, Result: r.State.Error}); err != nil {
 		return Outcome{}, err
 	}
-	return Outcome{Status: run.StatusFailed, Err: errors.New(r.State.Error)}, r.Save()
+	return Outcome{Status: run.StatusFailed, Err: fmt.Errorf("node %s: %w", n.ID, cause)}, r.Save()
 }
 
 // startAttempt counts a new attempt of n and saves it before the node runs, so an attempt that

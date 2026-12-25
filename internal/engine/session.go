@@ -12,6 +12,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/jormungandr"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -90,7 +91,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			return r.Log(gungnir.Event{Name: gungnir.EventRetry, Node: sp.key, Attempt: r.State.Attempts[sp.key],
 				Note: fmt.Sprintf("try %d failed for a reason that is not the agent's; it runs again in %s: %s", try, wait, why)})
 		}}
-	res, err := retrier.Do(ctx, func(ctx context.Context, _ int) (gungnir.Result, error) {
+	res, err := retrier.Do(ctx, func(ctx context.Context, try int) (gungnir.Result, error) {
 		capped, cappedErr = 0, nil
 		stop := func(err error) (gungnir.Result, error) {
 			fatal = err
@@ -151,14 +152,39 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		task := gungnir.Task{Role: sp.role, Node: sp.key, Attempt: attempt, Prompt: withTurnBudget(sp.text, sp.maxTurns, turns), Workdir: workdir,
 			Model: role.Model, ReadOnly: sp.readOnly, MaxTurns: turns, MaxTokens: sp.maxTokens, Timeout: sp.timeout,
 			TranscriptDir: filepath.Join(r.Dir, "transcripts"), Output: string(sp.output), Images: sp.images, Sandbox: runner}
+		var gs run.GatewaySession
+		var gerr error
+		released(ctx, func() { gs, gerr = beginAtGateway(ctx, r, sp) })
+		if gerr != nil {
+			return stop(gerr)
+		}
 		actx, cancel := ctx, context.CancelFunc(func() {})
 		if task.Timeout > 0 {
 			actx, cancel = context.WithTimeout(ctx, task.Timeout)
 		}
+		tctx, live := actx, context.CancelFunc(func() {})
+		if gs != nil {
+			task.Gateway = gs.Gateway()
+			actx, live = untilRejected(actx, r.Gateway)
+		}
 		began := time.Now()
 		var res gungnir.Result
 		var runErr error
-		released(ctx, func() { res, runErr = r.Setup.Agents[sp.role].Run(actx, task) }) // a parallel fanout's other sessions go on
+		var report gateway.Report
+		var atCap bool
+		released(ctx, func() { // a parallel fanout's other sessions go on
+			res, runErr = r.Setup.Agents[sp.role].Run(actx, task)
+			atCap = atItsCap(tctx, res, runErr)
+			if gs != nil {
+				report = gs.Finish(context.WithoutCancel(ctx))
+				select {
+				case <-r.Gateway.Rejected(): // the token is rejected for every session, whichever it was reported for
+					report.Rejected = true
+				default:
+				}
+			}
+		})
+		live()
 		cancel()
 		var spent gungnir.Usage
 		var se *gungnir.SessionError
@@ -188,6 +214,11 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		}
 		if err := warnBudget(r, sp.key); err != nil {
 			return stop(err)
+		}
+		// A session that the operator interrupted is not judged.
+		if gs != nil && ctx.Err() == nil {
+			res, runErr = judge(r, res, runErr, report, atCap, try > r.Setup.Backoff.Retries)
+			gatewayWarnings(r, report, runErr == nil && res.Status != gungnir.StatusFailed)
 		}
 		ev = ev.WithUsage(spent)
 		ev.DurationMS = time.Since(began).Milliseconds()
@@ -276,7 +307,7 @@ func turnsFor(node int, left int64) int {
 }
 
 // nodeError turns the error of a session into what the engine does with it, for a node that is not
-// in a loop: a budget cap that is reached is a hard stop at budget-cap, a used-up quota pauses the run,
+// in a loop: a budget cap that is reached is a hard stop at budget-cap, a provider that takes no more requests pauses the run,
 // and everything else that is the session's own, an agent failure, retries that ran out or an
 // infrastructure failure, fails the node. A session stopped for its token limit is an agent failure.
 // An error of Odin's own stays as it is.
@@ -301,7 +332,7 @@ func nodeError(err error) error {
 	return err
 }
 
-// pause is a node that ended because the provider's quota is used up: the run waits, resumable, and
+// pause is a node that ended because the provider takes no more requests for now: the run waits, resumable, and
 // says why (spec §12).
 type pause struct{ q *jormungandr.QuotaError }
 

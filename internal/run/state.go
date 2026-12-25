@@ -43,7 +43,7 @@ const (
 	StatusRunning Status = "running" // a process is walking the graph, or died while it was
 	StatusStopped Status = "stopped" // waiting at an approval point
 	StatusFailed  Status = "failed"  // a node failed; resume re-runs it
-	StatusPaused  Status = "paused"  // the provider's quota is used up; resume re-runs the node once it is back
+	StatusPaused  Status = "paused"  // the provider takes no more requests for now; resume re-runs the node once it does
 	StatusDone    Status = "done"
 )
 
@@ -154,6 +154,8 @@ type State struct {
 	// Unknown is, when a reader read run.json (LoadStateToRead), the names of the fields in it that this build does
 	// not know, sorted: a newer ygg wrote them. It is never written.
 	Unknown []string `json:"-"`
+	// GatewayWarnings are what the gateway refused that decided nothing, each once; a run that is done ends with them.
+	GatewayWarnings []string `json:"gateway_warnings,omitempty"`
 }
 
 // GateDecisions is what a person gave at a gate node, approving or rejecting it (spec §7.2, change typed-boundaries):
