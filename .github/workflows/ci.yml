@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [engine-1, engine-2, cli, others]
+        shard: [engine-1, engine-2, cli-1, cli-2, others]
     container:
       image: >-
         ghcr.io/ouroboric-dev/mirror/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
@@ -53,17 +53,18 @@ jobs:
           chown -R ci:ci "$GITHUB_WORKSPACE"
           run() { su ci -c "GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
             GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomodcache $1"; }
-          # internal/engine is split in two: its tests, sorted, go to engine-1 and engine-2 by turns, so each half stays
-          # well under go test's 10-minute limit. A test added later falls in one half by its name.
+          # internal/engine and internal/cli are split in two each: the tests of a package, sorted, go to its shards -1
+          # and -2 by turns, so each half stays well under go test's 10-minute limit. A test added later falls in one
+          # half by its name.
           case "$SHARD" in
-            engine-1 | engine-2)
-              half=${SHARD#engine-}
-              tests=$(run "go test -list '.*' ./internal/engine" | grep '^Test' | sort |
+            engine-1 | engine-2 | cli-1 | cli-2)
+              half=${SHARD##*-}
+              pkg=./internal/${SHARD%-*}
+              tests=$(run "go test -list '.*' $pkg" | grep '^Test' | sort |
                 awk -v h="$half" 'NR % 2 == h % 2' | paste -sd '|')
               [ -n "$tests" ] || { echo "no tests in shard $SHARD"; exit 1; }
-              run "go test -race -run '^($tests)\$' ./internal/engine"
+              run "go test -race -run '^($tests)\$' $pkg"
               exit 0 ;;
-            cli) pkgs=./internal/cli ;;
             *) pkgs=$(run "go list ./..." | grep -v -e /internal/engine$ -e /internal/cli$ | tr '\n' ' ') ;;
           esac
           [ -n "$pkgs" ] || { echo "no packages in shard $SHARD"; exit 1; }
