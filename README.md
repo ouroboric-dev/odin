@@ -245,6 +245,12 @@ in the operator's local list, `projects.yaml` in the config folder (`$YGG_HOME`,
 
 `ygg backlog` works on the items of the project's tracker through the adapter program that factory.yaml names; it is not `ygg view board`, which shows a run's own tasks. `ygg backlog list` shows the items in the stages triage, ready, active and review, or the stages `--stage` names (repeat it), one `<key>`, stage, state and title per line, tab-separated; an item whose state the stage map does not name is left out and counted on standard error. When the adapter says it left items out (`left_out` above 0 in its answer), `ygg backlog list` also says so on standard error, on a line of its own: `the adapter left out <n> items`. `ygg backlog get <key>` shows one item. `--json` prints the items with their `stage`. It writes no file in the project.
 
+An approval at a `guardrail-change` stop covers the guarded change that the stop showed; when that has changed by the time
+`ygg` lands or moves it, the run stops again and shows the new one. The stop gives the `git diff` command that shows the
+change. A check that writes a guarded generated file with other content each time stops the move each time. A run that an older `ygg` stopped there has no record of
+what it showed, and stops once more after the approval. When `ygg run approve` refuses such an older stop because "the
+leaf changed while the run waited", and nobody changed the leaf, start a new run.
+
 `ygg run start --item <key>` starts a run from a `ready` item of the project's tracker; naming the item is the approval to start. `--brief` with it adds the operator's notes to the brief, and the item's key is the run's reference. The run keeps the item as `item.json` and records its hash in the ledger. It comments on the item at four moments, `started`, `needs you`, `delivered` and `ended: given up`, in one comment edited in place, and moves the item to `active`, `review` and `ready` only when the tracker's `moves` is on. An update the tracker cannot take is kept in `tracker-pending.json` and sent at the next `ygg run` command on the run, or by hand with `ygg backlog update`. The comments of a private project to a public tracker, or to one that does not say, hold only the moment and the run's id. Odin opens no pull request: a run that ends done sends `delivered`, and a person moves the item to `done` with `ygg backlog update <key> --stage done` after the merge.
 
 ygg dashboard workspace keeps the operator's list of workspaces of the run dashboard, `workspaces.yaml` in the config folder (`$YGG_HOME`, else

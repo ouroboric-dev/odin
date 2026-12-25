@@ -214,3 +214,43 @@ func TestMoveCommitsWhenTheGuardPasses(t *testing.T) {
 		t.Error("the pointer did not move")
 	}
 }
+
+// The commit holds the pointer and the generated files alone, so what is staged is looked at after the checks too.
+func TestMoveRefusesAChangeThatIsStagedWhileTheChecksRun(t *testing.T) {
+	_, parent, spec := landed(t)
+	before := gitlink(t, parent.Dir, "repos/api")
+	spec.Acceptance = func(context.Context) error {
+		if err := os.WriteFile(filepath.Join(parent.Dir, "notes.md"), []byte("a person's note\n"), 0o644); err != nil {
+			return err
+		}
+		_, err := git.Run(ctx, parent.Dir, "add", "notes.md")
+		return err
+	}
+	if _, err := Move(ctx, spec); err == nil || !strings.Contains(err.Error(), "notes.md") {
+		t.Errorf("Move() = %v, want a refusal naming the staged notes.md", err)
+	}
+	if got := gitlink(t, parent.Dir, "repos/api"); got != before {
+		t.Error("the pointer moved")
+	}
+	if staged, _ := git.Run(ctx, parent.Dir, "diff", "--cached", "--name-only"); staged != "notes.md" {
+		t.Errorf("the person's staged change was touched: %q", staged)
+	}
+}
+
+func TestMoveLooksAtStagedSubmodulesToo(t *testing.T) {
+	_, parent, spec := landed(t)
+	if err := os.WriteFile(filepath.Join(parent.Dir, ".gitmodules"), []byte("[submodule \"lib\"]\n\tpath = lib\n\turl = https://example.test/lib\n\tignore = all\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := func(c string) []string {
+		return []string{"update-index", "--add", "--cacheinfo", "160000," + strings.Repeat(c, 40) + ",lib"}
+	}
+	for _, args := range [][]string{{"add", ".gitmodules"}, link("a"), {"commit", "-q", "-m", "lib"}, link("b")} {
+		if _, err := git.Run(ctx, parent.Dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Move(ctx, spec); err == nil || !strings.Contains(err.Error(), "staged changes") || !strings.Contains(err.Error(), "lib") {
+		t.Errorf("Move() = %v, want a refusal naming the staged lib", err)
+	}
+}

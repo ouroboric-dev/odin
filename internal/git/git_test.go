@@ -161,3 +161,24 @@ func TestErrorsCarryGitsMessage(t *testing.T) {
 		t.Errorf("Run() error = %v, want the command and git's message", err)
 	}
 }
+
+// What Odin reads is what a clone gets: a refs/replace of this copy stands in for nothing.
+func TestObjectsAreReadAsTheyAreStored(t *testing.T) {
+	dir := repo(t)
+	write(t, filepath.Join(dir, "f"), "one\n")
+	for _, args := range [][]string{{"add", "f"}, {"commit", "-q", "-m", "one"}} {
+		if _, err := Run(context.Background(), dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one, _ := Run(context.Background(), dir, "rev-parse", "HEAD")
+	write(t, filepath.Join(dir, "f"), "two\n")
+	for _, args := range [][]string{{"commit", "-q", "-a", "-m", "two"}, {"replace", "HEAD", one}} {
+		if _, err := Run(context.Background(), dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := Run(context.Background(), dir, "show", "HEAD:f"); err != nil || got != "two" {
+		t.Errorf("HEAD:f = %q, %v; want the file of the commit itself", got, err)
+	}
+}
