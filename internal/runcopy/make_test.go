@@ -707,8 +707,14 @@ func TestMakeLeavesNothingBehind(t *testing.T) {
 		if took := time.Since(ended); took > 10*time.Second {
 			t.Errorf("Make went on for %s", took)
 		}
-		for end := time.Now().Add(5 * time.Second); syscall.Kill(ssh, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		// A killed process may stay a zombie: PID 1 of CI's container reaps no orphan.
+		alive := func() bool {
+			b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", ssh))
+			return err == nil && !strings.Contains(string(b), ") Z ")
+		}
+		for end := time.Now().Add(5 * time.Second); alive(); time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(end) {
+				_ = syscall.Kill(ssh, syscall.SIGKILL)
 				t.Fatalf("the ssh that git started, %d, goes on", ssh)
 			}
 		}
