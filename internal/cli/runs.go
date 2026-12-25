@@ -231,6 +231,7 @@ func (c *command) runsRm(args []string) int {
 		}
 		fmt.Fprintln(c.out, note)
 		if factory != nil {
+			req.Config = f.config
 			req.Engine = factory.Sandbox.Engine // each run's recorded config must name it (runclean)
 		}
 	}
@@ -263,6 +264,8 @@ func (c *command) runsRm(args []string) int {
 	for _, u := range unfinished {
 		if slices.Contains(removed, u.dir) {
 			c.givenUp(u)
+		} else if u.unsent != nil {
+			fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", u.state.Item, u.unsent)
 		}
 	}
 	verb := "removed run"
@@ -446,6 +449,7 @@ type unfinishedRun struct {
 	state   *run.State
 	tracker *itemTracker // built before the removal: at level clone the project is gone after it
 	err     error        // why tracker could not be built
+	unsent  error        // why an update that the run kept could not be sent before the removal, which takes it away
 }
 
 // unfinishedItems is the runs of plan that may go, were started with --item and are not done, and sends the update each
@@ -458,6 +462,11 @@ func (c *command) unfinishedItems(plan *runclean.Plan) []unfinishedRun {
 			continue
 		}
 		if s, err := run.LoadState(d.Dir); err == nil && s.Item != "" && s.Status != run.StatusDone {
+			done, err := run.KeptConfig(s)
+			if err != nil {
+				continue // trackerOf refuses it, and says so
+			}
+			defer done()
 			// Every config is taken before any command starts, so none comes too late.
 			if _, err := c.holderFor(s.ConfigPath); err != nil {
 				fmt.Fprintf(c.err, "ygg: %v\n", err)
@@ -473,11 +482,11 @@ func (c *command) unfinishedItems(plan *runclean.Plan) []unfinishedRun {
 			continue
 		}
 		project := runindex.ProjectOf(d.Dir)
-		c.sendPending(project, filepath.Base(d.Dir))
+		_, unsent := c.sendKept(project, filepath.Base(d.Dir))
 		if s, err = run.LoadState(d.Dir); err != nil { // sendPending may have saved the item's new state
 			continue
 		}
-		u := unfinishedRun{dir: d.Dir, state: s}
+		u := unfinishedRun{dir: d.Dir, state: s, unsent: unsent}
 		u.tracker, u.err = c.trackerOf(&run.Run{Project: project, State: s})
 		out = append(out, u)
 	}
@@ -501,7 +510,11 @@ func (c *command) givenUp(u unfinishedRun) {
 		u.tracker.cfg = &cfg
 		err = u.tracker.send(c.ctx, c.err, "ended: given up", gungnir.TrackerStageReady, nil)
 	}
-	if err != nil {
+	var kept *keptError
+	switch {
+	case err != nil:
 		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; move it with ygg backlog update %s --stage ready\n", u.state.Item, errKind(err), u.state.Item)
+	case errors.As(u.unsent, &kept):
+		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; an earlier update of the run was not sent, and is gone with its folder\n", u.state.Item, kept.kind)
 	}
 }

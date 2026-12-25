@@ -74,6 +74,20 @@ func FindRoot(ctx context.Context, dir string) (root, rel string, err error) {
 // Resolve returns the nodes from root down to the node at rel, checking out any that aren't,
 // and nothing else.
 func Resolve(ctx context.Context, root, rel string) ([]Node, error) {
+	return resolve(ctx, root, rel, true)
+}
+
+// Locate is the node at rel, or the first one on the way to it that isn't checked out (Present false). It checks out
+// nothing.
+func Locate(ctx context.Context, root, rel string) (Node, error) {
+	nodes, err := resolve(ctx, root, rel, false)
+	if err != nil {
+		return Node{}, err
+	}
+	return nodes[len(nodes)-1], nil
+}
+
+func resolve(ctx context.Context, root, rel string, checkout bool) ([]Node, error) {
 	if rel != "" && (!filepath.IsLocal(rel) || filepath.Clean(rel) != rel) {
 		return nil, fmt.Errorf("%q is not a clean path inside the tree", rel)
 	}
@@ -96,11 +110,14 @@ func Resolve(ctx context.Context, root, rel string) ([]Node, error) {
 		if next == "" {
 			return nil, fmt.Errorf("the umbrella %q lists no child for %s", cur.Path, rest)
 		}
-		c, err := child(ctx, cur, next, true)
+		c, err := child(ctx, cur, next, checkout)
 		if err != nil {
 			return nil, err
 		}
 		nodes = append(nodes, c)
+		if !c.Present {
+			break
+		}
 		rest = strings.TrimPrefix(strings.TrimPrefix(rest, next), "/")
 	}
 	return nodes, nil

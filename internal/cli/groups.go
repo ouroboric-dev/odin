@@ -9,6 +9,7 @@ import (
 var groupNotes = map[string]string{
 	"project":   "ygg project init writes one product's root files (compose.yaml, Makefile, .env.example).\nEach ygg project subcommand acts on the tree that --project names (or the project the current folder is in) and on nothing outside it.",
 	"dashboard": "ygg dashboard workspace: a workspace is the operator's own slice of projects for the dashboard; it is not the work folder.",
+	"run":       "With no --project, a new run takes the nearest folder at or above the current one that holds umbrella.yaml.\nWith no --config, it reads factory.yaml in the current folder, else the one in the work folder of ygg init, and prints both paths.\nA factory.yaml found so inside a project is used only when it is committed and unchanged, and not on a run's branch; --config names any other.",
 	"models":    "preset, server, sources, image and build are advanced.",
 }
 

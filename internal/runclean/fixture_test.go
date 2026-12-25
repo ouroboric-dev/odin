@@ -47,7 +47,7 @@ func newProbe() *fakeProbe {
 		configs: map[string]string{}, engines: map[string]string{}, engineErr: map[string]error{}}
 }
 
-func (p *fakeProbe) Engine(dir string) (string, string, error) {
+func (p *fakeProbe) Engine(dir, _ string) (string, string, error) {
 	return p.configs[dir], p.engines[dir], p.engineErr[dir]
 }
 

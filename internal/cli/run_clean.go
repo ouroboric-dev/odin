@@ -187,9 +187,29 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		p := &cleanProject{dir: d}
 		if s, err := run.LoadStateToRead(newest[d].Dir); err == nil && s.ConfigPath != "" {
 			p.config = filepath.Clean(s.ConfigPath)
+			done, err := run.EngineConfig(c.ctx, s)
+			if err != nil { // the file names the engine to ask
+				p.skip = shown(err.Error()) + "; put it back, or name it: " + p.named()
+				if missing(p.config) {
+					p.skip = shown(p.config) + " is gone; put it back, or name a config with the same sandbox engine: ygg run clean --project " +
+						run.ShellWord(p.dir) + " --config <factory.yaml>"
+				}
+				out = append(out, p)
+				continue
+			}
+			defer done()
 		}
 		if _, err := os.Stat(p.config); p.config == "" || err != nil {
 			p.config = filepath.Join(d, "factory.yaml")
+			if !missing(p.config) { // found, and not named: as ygg run takes it
+				done, err := run.CommittedConfig(c.ctx, p.config)
+				if err != nil {
+					p.skip = shown(err.Error()) + "; " + asItIs + ": " + p.named()
+					out = append(out, p)
+					continue
+				}
+				defer done()
+			}
 		}
 		switch _, err := os.Stat(p.config); {
 		case errors.Is(err, fs.ErrNotExist):
@@ -202,6 +222,11 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// named is the command that cleans the project with its config as it is: --workspace takes no --config.
+func (p *cleanProject) named() string {
+	return "ygg run clean --project " + run.ShellWord(p.dir) + " --config " + run.ShellWord(p.config)
 }
 
 // load reads the config of the project.

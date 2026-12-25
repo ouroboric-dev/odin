@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/guardrail"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/pointer"
@@ -99,7 +101,11 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 			kept = append(kept, p)
 		}
 	}
-	if err := writeStarter(ctx, r, runtime); err != nil {
+	if err := writeStarter(ctx, r, n, runtime); err != nil {
+		var hs *hardStop
+		if errors.As(err, &hs) {
+			return hs
+		}
 		return &nodeFailure{err}
 	}
 	if err := copyDesign(ctx, r, n); err != nil {
@@ -108,6 +114,7 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err := copyContract(ctx, r, n); err != nil {
 		return err
 	}
+	forgetGuard(ctx, r, n)
 	r.State.Summaries[n.ID] = fmt.Sprintf("created %d leaf(s) (%s); %d already there (%s)", len(created), strings.Join(created, ", "), len(kept), strings.Join(kept, ", "))
 	return r.Log(gungnir.Event{Name: gungnir.EventNodeFinished, Node: n.ID, Attempt: attempt, Result: r.State.Summaries[n.ID]})
 }
@@ -283,7 +290,7 @@ func writeProductStart(ctx context.Context, project string, runtime *realm.Realm
 // project with no runtime realm, or whose runtime realm has no templates/starter/, gets nothing. A root file that is
 // the plan's and not committed as it is gets the commit, so a resumed init finishes a stop between the write and the
 // commit, and one with nothing to commit adds no commit. A file the project's .gitignore ignores is not committed.
-func writeStarter(ctx context.Context, r *run.Run, runtime *realm.Realm) error {
+func writeStarter(ctx context.Context, r *run.Run, n schema.Node, runtime *realm.Realm) error {
 	if ships, err := hasStarter(runtime); err != nil || !ships {
 		return err
 	}
@@ -302,6 +309,15 @@ func writeStarter(ctx context.Context, r *run.Run, runtime *realm.Realm) error {
 		default:
 			root = append(root, f)
 		}
+	}
+	added := map[string][]byte{} // the files the project does not have committed
+	for _, f := range root {
+		if _, err := git.Run(ctx, r.Project, "cat-file", "-e", "HEAD:"+f.Path); err != nil {
+			added[f.Path] = f.Data
+		}
+	}
+	if err := guardFiles(ctx, r, n, added, nil); err != nil {
+		return err
 	}
 	if _, err := starter.Write(ctx, r.Project, root, starter.Options{}); err != nil {
 		return fmt.Errorf("init can't write the starter files of the runtime realm %s %s: %w", runtime.Name, runtime.Version, err)
@@ -584,17 +600,21 @@ func initLeaf(ctx context.Context, r *run.Run, n schema.Node, p string, l schema
 	rl := s.Realms.Realms[l.Realm].ForLeaf(l.Consumes)
 	recipe := rl.Pack.Leaf
 	if _, has := s.Project.Umbrella.Children[p]; !has {
-		r.State.NewLeaves[p] = true
-		if err := r.Save(); err != nil {
-			return false, err
-		}
-		files := map[string][]byte{}
+		files, named := map[string][]byte{}, map[string][]byte{} // by path in the leaf, and from the project
 		for _, f := range recipe.FirstCommit {
 			b, err := os.ReadFile(filepath.Join(rl.Dir, recipe.Template, f))
 			if err != nil {
 				return false, err
 			}
-			files[f] = b
+			files[f], named[path.Join(p, f)] = b, b
+		}
+		// The leaf has no repository to show the change in yet: the project's git shows its files at their place.
+		if err := guardFiles(ctx, r, n, named, nil); err != nil {
+			return false, err
+		}
+		r.State.NewLeaves[p] = true
+		if err := r.Save(); err != nil {
+			return false, err
 		}
 		repo := gungnir.Repo{Owner: s.Project.Owner, Name: filepath.Base(p), Visibility: s.Project.Visibility, Description: l.Description,
 			Path: p, Files: files, Realm: l.Realm, RealmVersion: l.RealmVersion, Consumes: l.Consumes}
@@ -623,7 +643,7 @@ func initLeaf(ctx context.Context, r *run.Run, n schema.Node, p string, l schema
 			// Its template was applied. A stop between the checkpoint and the move of main is finished here.
 			if rec := r.State.Leaves[p]; rec.Checkpoint != "" {
 				if subj, _ := lf.Git(ctx, "log", "-1", "--format=%s", rec.Checkpoint); subj == templateMessage(r, n, l) {
-					err = templateToMain(ctx, r, lf, p, rec.Checkpoint)
+					err = templateToMain(ctx, r, n, lf, p, rec.Checkpoint)
 				}
 			}
 		}
@@ -644,7 +664,7 @@ func initLeaf(ctx context.Context, r *run.Run, n schema.Node, p string, l schema
 	if err := r.Save(); err != nil {
 		return created, err
 	}
-	return created, templateToMain(ctx, r, lf, p, head)
+	return created, templateToMain(ctx, r, n, lf, p, head)
 }
 
 func templateMessage(r *run.Run, n schema.Node, l schema.LeafSpec) string {
@@ -659,13 +679,21 @@ func templateMessage(r *run.Run, n schema.Node, l schema.LeafSpec) string {
 // so a resume that stopped between the two steps finishes it (the caller saved the checkpoint first). The
 // record does not mean "passed acceptance": it only makes the snapshot hold the template. It is refused,
 // as a pointer move is, when the umbrella has staged changes Odin didn't make.
-func templateToMain(ctx context.Context, r *run.Run, lf *leaf.Leaf, repo, head string) error {
-	return recordOnMain(ctx, r, lf, repo, head, "template")
+func templateToMain(ctx context.Context, r *run.Run, n schema.Node, lf *leaf.Leaf, repo, head string) error {
+	return recordOnMain(ctx, r, n, lf, repo, head, "template")
 }
 
 // recordOnMain moves the leaf's main to head, a commit of init's that what names, and records it in the leaf's
-// parent umbrella, as templateToMain describes.
-func recordOnMain(ctx context.Context, r *run.Run, lf *leaf.Leaf, repo, head, what string) error {
+// parent umbrella, as templateToMain describes. A commit that changes a factory.yaml stops init at guardrail-change
+// before main moves; the commit is the leaf's checkpoint, so init finishes from it once a person has approved.
+func recordOnMain(ctx context.Context, r *run.Run, n schema.Node, lf *leaf.Leaf, repo, head, what string) error {
+	if main, err := lf.Rev(ctx, "main"); err != nil {
+		return err
+	} else if _, err := lf.Git(ctx, "merge-base", "--is-ancestor", main, head); err == nil { // else main does not move
+		if err := stopAtGuard(ctx, r, n, repo, leafGit{lf}, guardrail.CheckBuiltIn(ctx, leafGit{lf}, main, head), main, head); err != nil {
+			return err
+		}
+	}
 	if err := mainToTemplate(ctx, r, lf, repo, head); err != nil {
 		return err
 	}

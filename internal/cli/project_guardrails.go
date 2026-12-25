@@ -11,6 +11,8 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/guardrail"
+	projects "github.com/ouroboric-dev/odin/internal/project"
 )
 
 // projectGuardrails prints the guarded paths of the project's repositories, root first, then each checked-out leaf.
@@ -23,9 +25,9 @@ func (c *command) projectGuardrails(args []string) int {
 	}
 	dir := f.project
 	if !f.set["project"] {
-		var found bool
-		if dir, found = projectAbove("."); !found {
-			return c.refuse(errors.New("the current folder is in no project (no umbrella.yaml above it); give --project"))
+		var err error
+		if dir, err = projects.Find("."); err != nil {
+			return c.refuse(fmt.Errorf("%w; give --project", err))
 		}
 	}
 	dir, err := filepath.Abs(dir)
@@ -57,20 +59,16 @@ func (c *command) projectGuardrails(args []string) int {
 	return code
 }
 
-// repoGuardrails prints one repository's guarded paths and reports whether all of them are sound.
+// repoGuardrails prints one repository's guarded paths, the built-in entry last, and reports whether all of them are
+// sound. The built-in entry matches no file in most repositories, and that is sound.
 func (c *command) repoGuardrails(dir string) bool {
 	g, err := schema.LoadGuardrails(dir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			fmt.Fprintf(c.out, "%s: guards nothing\n", dir)
-			return true
-		}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintf(c.err, "%s: %v\n", dir, err)
 		return false
 	}
-	if len(g.Guarded) == 0 && len(g.Suite) == 0 {
-		fmt.Fprintf(c.out, "%s: guards nothing\n", dir)
-		return true
+	if g == nil {
+		g = &schema.Guardrails{}
 	}
 	out, err := git.Output(c.ctx, dir, "ls-files", "-z")
 	if err != nil {
@@ -83,30 +81,33 @@ func (c *command) repoGuardrails(dir string) bool {
 			tracked = append(tracked, p)
 		}
 	}
-	count := func(pattern string) int {
+	sound := true
+	line := func(label, note string, matches func(string) bool, wanted bool) {
 		n := 0
 		for _, p := range tracked {
-			if schema.MatchGlob(pattern, p) {
+			if matches(p) {
 				n++
 			}
 		}
-		return n
-	}
-	sound := true
-	line := func(label, pattern, note string) {
-		n := count(pattern)
 		s := fmt.Sprintf("%s\t%s\t%d files\t%s", dir, label, n, note)
-		if n == 0 {
+		if n == 0 && wanted {
 			s += "\tUNMATCHED"
 			sound = false
 		}
 		fmt.Fprintln(c.out, s)
 	}
+	glob := func(pattern string) func(string) bool {
+		return func(p string) bool { return schema.MatchGlob(pattern, p) }
+	}
+	if len(g.Guarded) == 0 && len(g.Suite) == 0 {
+		fmt.Fprintf(c.out, "%s: guards nothing of its own\n", dir)
+	}
 	for _, e := range g.Guarded {
-		line(e.Path, e.Path, e.Why)
+		line(e.Path, e.Why, glob(e.Path), true)
 	}
 	for _, e := range g.Suite {
-		line("suite "+e.Path, e.Path, e.Tests)
+		line("suite "+e.Path, e.Tests, glob(e.Path), true)
 	}
+	line(guardrail.FactoryPattern, guardrail.BuiltIn(guardrail.FactoryPattern), func(p string) bool { return guardrail.BuiltIn(p) != "" }, false)
 	return sound
 }

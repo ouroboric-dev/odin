@@ -44,12 +44,12 @@ const usage = `usage:
   ygg project    guardrails [--project <dir>]
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
-  ygg run        resume  <run-id> [--project <dir>] [--mode <mode>]
-  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
-  ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
-  ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]
+  ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
-  ygg run        grade   <run-id> [--task <id>] [--project <dir>]
+  ygg run        grade   <run-id> [--task <id>] [--project <dir>] [--config <factory.yaml>]
   ygg run        score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
   ygg run        record  <run-id> [--project <dir>]
   ygg run        report  <run-id> [--commit] [--project <dir>]
@@ -122,11 +122,11 @@ type command struct {
 	ctx      context.Context
 	in       io.Reader
 	out, err io.Writer
-	host     hostPaths           // the host files ygg doctor --host reads; the zero value is the real ones
-	environ  func() []string     // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
-	unset    func(string) error  // takes a variable out of the process's environment; nil leaves it
-	holder   *credentials.Holder // the credentials of this process, made at their first use
-	learnt   map[string]bool     // the configs the holder has taken, by path
+	host     hostPaths                  // the host files ygg doctor --host reads; the zero value is the real ones
+	environ  func() []string            // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
+	unset    func(string) error         // takes a variable out of the process's environment; nil leaves it
+	holder   *credentials.Holder        // the credentials of this process, made at their first use
+	learnt   map[string]*schema.Factory // the configs the holder has taken, by path
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -209,7 +209,9 @@ func (c *command) refuse(err error) int {
 // runStart runs ygg run start: it starts a run.
 func (c *command) runStart(args []string) int {
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+		project := fs.Lookup("project")
+		project.Usage, project.DefValue = "the project's own `folder`, which holds umbrella.yaml (default the nearest one at or above the current folder)", ""
+		fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
@@ -251,6 +253,20 @@ func (c *command) runStart(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	var err error
+	if f.project, err = runProject(f); err != nil {
+		return c.refuse(err)
+	}
+	if f.config, err = runConfig(f); err != nil {
+		return c.refuse(err)
+	}
+	if !f.set["config"] {
+		done, err := run.CommittedConfig(c.ctx, f.config)
+		if err != nil {
+			return c.refuse(fmt.Errorf("%w; %s", err, asItIs))
+		}
+		defer done()
+	}
 	ws, err := c.runWorkspace(f) // before Start, which makes the run's folder
 	if err != nil {
 		return c.refuse(err)
@@ -258,6 +274,13 @@ func (c *command) runStart(args []string) int {
 	holder, err := c.holderFor(f.config)
 	if err != nil {
 		return c.refuse(err)
+	}
+	if c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
+		read := f.config
+		if abs, err := filepath.Abs(read); err == nil {
+			read = abs
+		}
+		fmt.Fprintf(c.out, "project: %s\nconfig: %s\n", f.project, read)
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		Set: f.sets, Libraries: f.libraries, Credentials: holder}
@@ -315,17 +338,22 @@ func resumeHint(id string) string {
 		"A resume puts each leaf back to its last checkpoint; changes made since are saved under refs/ygg/%s/discarded/.\n", id, id)
 }
 
-// open opens a run for resume, approve and reject, and says where Open saved what it discarded.
+// continuedConfigFlag adds the --config of a command that goes on with a run.
+func continuedConfigFlag(fs *flag.FlagSet, f *flags) {
+	fs.StringVar(&f.config, "config", "", "the factory config `file` that the run goes on with and records (default the one it recorded, which must be unchanged when it lies in a project)")
+}
+
+// open opens a run for resume, approve, reject and grade with f.config (continued), and says where Open saved what it discarded.
 func (c *command) open(f *flags, id string) (*run.Run, int) {
 	mode, ok := c.mode(f)
 	if !ok {
 		return nil, ExitRefused
 	}
-	holder, err := c.holderOfRun(f.project, id)
+	holder, err := c.holderFor(f.config)
 	if err != nil {
 		return nil, c.refuse(err)
 	}
-	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(holder))
+	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -336,13 +364,15 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 }
 
 func (c *command) resume(args []string) int {
-	f, pos, ok := c.parse("run resume", args, 1, func(*flag.FlagSet, *flags) {})
+	f, pos, ok := c.parse("run resume", args, 1, continuedConfigFlag)
 	if !ok {
 		return ExitRefused
 	}
-	if err := c.checkThenSendPending(f.project, pos[0], false); err != nil {
+	done, err := c.checkThenSendPending(f, pos[0], false)
+	if err != nil {
 		return c.refuse(err)
 	}
+	defer done()
 	r, code := c.open(f, pos[0])
 	if r == nil {
 		return code
@@ -371,6 +401,7 @@ func (c *command) resume(args []string) int {
 func (c *command) decide(name string, args []string) int {
 	shorthand := map[string]string{"approve": "note", "reject": "reason"}[name]
 	f, pos, ok := c.parse("run "+name, args, 2, func(fs *flag.FlagSet, f *flags) {
+		continuedConfigFlag(fs, f)
 		if name == "approve" {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: decisions under ids of your own, and answers to the design's open questions by their ids; not with --note")
 			fs.StringVar(&f.note, "note", "", "shorthand for a decisions file with one decision, whose `text` is this one line, under the next free id: note-<gate>, then note-<gate>-2, …")
@@ -384,9 +415,11 @@ func (c *command) decide(name string, args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	if err := c.checkThenSendPending(f.project, pos[0], false); err != nil {
+	done, err := c.checkThenSendPending(f, pos[0], false)
+	if err != nil {
 		return c.refuse(err)
 	}
+	defer done()
 	// A person overrules a finding with a reason of their own (spec §4.6): checked before the run is opened.
 	var overrule []string
 	if f.set["overrule"] {
@@ -461,6 +494,7 @@ func (c *command) reject(args []string) int  { return c.decide("reject", args) }
 // asked of the run's files before the run is opened, since opening a run that failed puts its leaves back.
 func (c *command) retry(args []string) int {
 	f, pos, ok := c.parse("run retry", args, 2, func(fs *flag.FlagSet, f *flags) {
+		continuedConfigFlag(fs, f)
 		fs.StringVar(&f.reason, "reason", "", "one line of `text` for the task's implementer and reviewers: why the task is taken up again, and what to do this time")
 	})
 	if !ok {
@@ -493,13 +527,18 @@ func (c *command) retry(args []string) int {
 	if held {
 		return c.refuse(fmt.Errorf("run %s is running: ygg run retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
 	}
+	var done func()
 	if known { // the send writes run.json; when it cannot tell, the kept update waits for a later command
-		if err := c.checkThenSendPending(project, id, true); err != nil {
-			return c.refuse(err)
-		}
-		if s, err = run.LoadState(dir); err != nil {
-			return c.refuse(err)
-		}
+		done, err = c.checkThenSendPending(f, id, true)
+	} else {
+		done, err = c.continued(f, id)
+	}
+	if err != nil {
+		return c.refuse(err)
+	}
+	defer done()
+	if s, err = run.LoadState(dir); err != nil {
+		return c.refuse(err)
 	}
 	if _, err := engine.Retriable(s, task); err != nil {
 		return c.refuse(err)
@@ -508,11 +547,11 @@ func (c *command) retry(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	holder, err := c.holderFor(s.ConfigPath)
+	holder, err := c.holderFor(f.config)
 	if err != nil {
 		return c.refuse(err)
 	}
-	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(holder))
+	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config))
 	if err != nil {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}
@@ -716,7 +755,12 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 	if line := capsLine(s); line != "" {
 		fmt.Fprintf(c.out, "caps:     %s\n", line)
 	}
-	c.bumpLines(project, s.ConfigPath)
+	if done, err := run.EngineConfig(c.ctx, s); err == nil { // it asks the engine that the config names
+		c.bumpLines(project, s.ConfigPath)
+		done()
+	} else {
+		c.bumpLines(project, "")
+	}
 	return s, ExitDone
 }
 

@@ -273,6 +273,11 @@ func (c *command) itemMoment(r *run.Run, code int, out engine.Outcome) {
 
 // trackerOf rebuilds what a run started with --item needs to tell the tracker about it, from the run's own record.
 func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
+	done, err := run.KeptConfig(r.State)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, c.env(), loadFactory, c.trackerToken(r.State.ConfigPath))
 	if err != nil {
 		return nil, err
@@ -401,71 +406,78 @@ func writePending(dir, path string, data []byte) error {
 }
 
 // checkThenSendPending is sendPending for a command that takes the run up again, goesOn for a retry: such a command
-// refuses a credential with no source before anything is sent or written, so the check of the open is made first. With
-// no update kept there is nothing to come before the open.
-func (c *command) checkThenSendPending(project, id string, goesOn bool) error {
-	if !run.ValidID(id) {
-		return nil
+// refuses a changed config (continued) and a credential with no source before anything is sent or written, so the check
+// of the open is made first. With no update kept there is nothing more to come before the open. done ends the hold on
+// the config's bytes.
+func (c *command) checkThenSendPending(f *flags, id string, goesOn bool) (done func(), err error) {
+	done, err = c.continued(f, id)
+	if err != nil || !run.ValidID(id) {
+		return done, err
 	}
-	dir := run.Dir(project, id)
-	if _, err := os.Stat(filepath.Join(dir, pendingFile)); err != nil {
-		return nil //nolint:nilerr // nothing is kept
+	if _, err := os.Stat(filepath.Join(run.Dir(f.project, id), pendingFile)); err != nil {
+		return done, nil //nolint:nilerr // nothing is kept
 	}
-	holder, err := c.holderOfRun(project, id)
+	holder, err := c.holderFor(f.config)
+	if err == nil {
+		err = run.CheckCredentials(c.ctx, f.project, id, goesOn, run.WithCredentials(holder), run.WithConfig(f.config))
+	}
 	if err != nil {
-		return err
+		done()
+		return nil, err
 	}
-	if err := run.CheckCredentials(c.ctx, project, id, goesOn, run.WithCredentials(holder)); err != nil {
-		return err
-	}
-	c.sendPending(project, id)
-	return nil
+	c.sendPending(f.project, id)
+	return done, nil
 }
 
 // sendPending sends the update that run id of project kept in tracker-pending.json, once, before the command does its
 // work. It removes the file when the tracker takes the update, and warns and keeps it when not. It never changes the exit code.
 func (c *command) sendPending(project, id string) {
-	if !run.ValidID(id) {
-		return
+	if item, err := c.sendKept(project, id); err != nil {
+		fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", item, err)
 	}
-	project, err := filepath.Abs(project)
-	if err != nil {
-		return
+}
+
+// sendKept is sendPending without the warning: the error, a keptError, is why the update of item is still kept.
+func (c *command) sendKept(project, id string) (item string, err error) {
+	if !run.ValidID(id) {
+		return "", nil
+	}
+	if project, err = filepath.Abs(project); err != nil {
+		return "", nil
 	}
 	dir := run.Dir(project, id)
 	path := filepath.Join(dir, pendingFile)
 	if _, err := os.Stat(path); err != nil {
-		return
+		return "", nil
 	}
 	s, err := run.LoadState(dir)
 	if err != nil || s.Item == "" {
-		return
+		return "", nil
 	}
-	warn := func(why string) {
-		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; the update is kept in %s\n", s.Item, why, path)
-	}
+	kept := func(err error) (string, error) { return s.Item, &keptError{kind: errKind(err), path: path} }
 	req, err := readPending(path)
 	if err != nil {
-		warn(errKind(err))
-		return
+		return kept(err)
 	}
 	req.Op, req.Key = gungnir.TrackerOpUpdate, s.Item
+	done, err := run.KeptConfig(s)
+	if err != nil {
+		return kept(err)
+	}
+	defer done()
 	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, c.env(), loadFactory, c.trackerToken(s.ConfigPath))
 	if err != nil {
-		warn(errKind(err))
-		return
+		return kept(err)
 	}
 	_, err = cfg.Do(c.ctx, req)
 	if skipped, ok := refusedMove(err, req); ok {
 		req, err = resendComment(c.ctx, cfg, c.err, req, skipped, req.Comment)
 	}
 	if err != nil {
-		warn(errKind(err))
-		return
+		return kept(err)
 	}
 	if err := os.Remove(path); err != nil {
-		warn(errKind(err))
-		return
+		return kept(err)
 	}
 	if req.State != "" {
 		s.ItemState = req.State
@@ -473,4 +485,5 @@ func (c *command) sendPending(project, id string) {
 			fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
 		}
 	}
+	return s.Item, nil
 }

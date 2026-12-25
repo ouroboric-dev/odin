@@ -56,6 +56,26 @@ func TestResolveChecksOutOnlyThePath(t *testing.T) {
 	}
 }
 
+func TestLocateChecksOutNothing(t *testing.T) {
+	root := treetest.Build(t, treetest.Standard())
+	for rel, last := range map[string]string{"projects/gallery/repos/api": "projects/gallery", "projects/gallery": "projects/gallery"} {
+		n, err := Locate(ctx, root, rel)
+		if err != nil || n.Path != last || n.Present {
+			t.Errorf("Locate(%s) = %+v, %v; want %s, not present", rel, n, err, last)
+		}
+	}
+	if initialised(t, root, "projects/gallery") {
+		t.Error("projects/gallery was checked out")
+	}
+	nodes, err := Resolve(ctx, root, "projects/gallery/repos/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := Locate(ctx, root, "projects/gallery/repos/api"); err != nil || !n.Present || n.GitDir != nodes[2].GitDir {
+		t.Errorf("Locate() = %+v, %v; want the leaf, present", n, err)
+	}
+}
+
 func TestResolveWalksADeeperTree(t *testing.T) {
 	root := treetest.Build(t, treetest.Deep())
 	nodes, err := Resolve(ctx, root, "projects/gallery/services/backend/repos/api")

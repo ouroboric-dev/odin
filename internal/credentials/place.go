@@ -1,12 +1,14 @@
 package credentials
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -38,6 +40,9 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 	if err != nil {
 		return nil, nil, asGiven(configPath, err)
 	}
+	if want, ok := expected.Load(configPath); ok && !bytes.Equal(want.([]byte), data) {
+		return nil, nil, fmt.Errorf("%s changed after ygg checked it", configPath)
+	}
 	// Before the config is judged: a config that does not load still has its bytes used, to start an engine.
 	if err := UnsetTokenEnvs(data); err != nil {
 		return nil, data, fmt.Errorf("%s: %w", configPath, err)
@@ -62,6 +67,20 @@ func Load(configPath string, ad schema.Adapters) (*schema.Factory, []byte, error
 		return nil, data, place
 	}
 	return f, data, nil
+}
+
+// expected holds the bytes that Load must find at a path (Expect).
+var expected sync.Map
+
+// Expect has every Load of the config at configPath refuse other bytes than data, until done is called: what a caller
+// checked is then what each part of ygg parses.
+func Expect(configPath string, data []byte) (done func()) {
+	before, had := expected.Swap(configPath, data)
+	return func() {
+		if expected.Delete(configPath); had {
+			expected.Store(configPath, before)
+		}
+	}
 }
 
 // CheckPlace refuses a config that names a credential's command and is reached through a git work tree: a file an

@@ -1,5 +1,5 @@
 // Package guardrail decides whether a change touches a path that a repo's guardrails.yaml guards (spec §7.1,
-// design §10). It is pure: it reads git and writes nothing, so merge.Land and pointer.Move can call it under their
+// design §10), or a factory.yaml, which is guarded in every repo with no list to say so. It is pure: it reads git and writes nothing, so merge.Land and pointer.Move can call it under their
 // locks. The list that applies is the one at the task's start commit, never the task's own.
 package guardrail
 
@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -22,6 +23,24 @@ import (
 
 // selfWhy is the reason the list gives for guarding itself, when no entry names it.
 const selfWhy = "the list of guarded paths"
+
+// FactoryPattern is the built-in entry: a file named factory.yaml in any folder of any repo of a run. ygg run reads the
+// one in the current folder by default, so an agent's change of it would set up a person's next run. No guardrails.yaml
+// has to name it, and none can take the guard away.
+const FactoryPattern = "**/" + factoryFile
+
+const factoryFile = "factory.yaml"
+
+const factoryWhy = "built in: this file sets the roles, the caps and the sandbox of the runs started here"
+
+// BuiltIn is the reason of the built-in entry when it guards p, else "". The case of the name does not count: on some
+// file systems ygg run opens Factory.yaml as factory.yaml.
+func BuiltIn(p string) string {
+	if strings.EqualFold(path.Base(p), factoryFile) {
+		return factoryWhy
+	}
+	return ""
+}
 
 // Hit is one changed path that the list guards, with the reason of each entry that matched it.
 type Hit struct {
@@ -81,13 +100,14 @@ func plain(why string) string {
 	}, why)), " ")
 }
 
-// Check compares the paths that differ between start and to in the repo at dir with the list at start. It returns
+// Check compares the paths that differ between start and to in the repo at dir with the list at start, and with the
+// built-in entry, which needs no list. It returns
 // nil when none is guarded, a *Error when some are, and any other error when it could not tell: a list that cannot
 // be read is never a pass. pins holds the commits that Odin made to pin a graph or a library; a commit that
 // touches umbrella.yaml is exempt only when it is one of them and changes nothing but its pin keys.
 func Check(ctx context.Context, g Git, start, to string, pins map[string]bool) error {
 	list, err := listAt(ctx, g, start)
-	if err != nil || list == nil {
+	if err != nil {
 		return err
 	}
 	changed, err := changedPaths(ctx, g, start, to)
@@ -119,9 +139,26 @@ func Check(ctx context.Context, g Git, start, to string, pins map[string]bool) e
 // the list at the commit at, and applies the same rules; it has no pins, since a move changes no umbrella.yaml.
 func CheckPaths(ctx context.Context, g Git, at string, paths []string) error {
 	list, err := listAt(ctx, g, at)
-	if err != nil || list == nil {
+	if err != nil {
 		return err
 	}
+	return stopAt(list, paths)
+}
+
+// CheckBuiltIn is Check with the built-in entry alone: for what a run puts on a branch in a node that no guardrails.yaml
+// applies to, such as the template of a repo it creates.
+func CheckBuiltIn(ctx context.Context, g Git, start, to string) error {
+	changed, err := changedPaths(ctx, g, start, to)
+	if err != nil {
+		return err
+	}
+	return CheckBuiltInPaths(changed)
+}
+
+// CheckBuiltInPaths is CheckBuiltIn for paths that are not in a commit yet.
+func CheckBuiltInPaths(paths []string) error { return stopAt(nil, paths) }
+
+func stopAt(list *schema.Guardrails, paths []string) error {
 	var hits []Hit
 	for _, p := range paths {
 		if why := whyGuarded(list, p); len(why) > 0 {
@@ -134,9 +171,16 @@ func CheckPaths(ctx context.Context, g Git, at string, paths []string) error {
 	return nil
 }
 
-// whyGuarded is the reason of each entry of the list that matches p, and the list's own for guardrails.yaml, which
-// is guarded whether or not an entry names it.
+// whyGuarded is the reason of each entry of the list that matches p, the list's own for guardrails.yaml, which is
+// guarded whether or not an entry names it, and the built-in one. A nil list is a repo with none.
 func whyGuarded(list *schema.Guardrails, p string) []string {
+	builtIn := BuiltIn(p)
+	if list == nil {
+		if builtIn != "" {
+			return []string{builtIn}
+		}
+		return nil
+	}
 	var why []string
 	for _, g := range list.Guarded {
 		if schema.MatchGlob(g.Path, p) {
@@ -146,10 +190,13 @@ func whyGuarded(list *schema.Guardrails, p string) []string {
 	if p == schema.GuardrailsFile && len(why) == 0 {
 		why = append(why, selfWhy)
 	}
+	if builtIn != "" {
+		why = append(why, builtIn)
+	}
 	return why
 }
 
-// listAt reads guardrails.yaml as it stood at commit. A repo with none guards nothing: it returns nil, nil.
+// listAt reads guardrails.yaml as it stood at commit. A repo with none has no list: it returns nil, nil.
 func listAt(ctx context.Context, g Git, commit string) (*schema.Guardrails, error) {
 	if _, err := g.Run(ctx, "cat-file", "-e", commit+":"+schema.GuardrailsFile); err != nil {
 		return nil, nil

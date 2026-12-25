@@ -21,6 +21,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/ledger"
+	projects "github.com/ouroboric-dev/odin/internal/project"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree"
@@ -95,15 +96,14 @@ func (c *command) doctor(args []string) int {
 		}
 	}
 	if all || f.set["project"] {
-		dir, _ := filepath.Abs(f.project)
-		project, found := projectAbove(f.project)
+		dir, err := projects.Find(f.project)
 		switch {
-		case found:
-			c.checkProject(f, project, read, report, false)
+		case err == nil:
+			c.checkProject(f, dir, read, report, false)
 		case all:
-			report("SKIP", "project", "skipped: "+dir+" is in no project (no umbrella.yaml above it)")
+			report("SKIP", "project", "skipped: "+err.Error())
 		default:
-			report("ERROR", "project", "cannot run: "+dir+" is in no project (no umbrella.yaml above it)")
+			report("ERROR", "project", "cannot run: "+err.Error())
 			cannot = true
 		}
 	}
@@ -145,7 +145,7 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 			return nil // an instance root alone reads no config
 		}
 		section := f.host || f.gpu || f.models
-		if _, found := projectAbove(f.project); !found || section && !f.set["project"] {
+		if _, err := projects.Find(f.project); err != nil || section && !f.set["project"] {
 			paths = nil // the project section does not run
 		}
 		if section || !f.set["project"] {
@@ -160,24 +160,6 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 		}
 	}
 	return nil
-}
-
-// projectAbove is the nearest folder at or above dir that holds umbrella.yaml.
-func projectAbove(dir string) (string, bool) {
-	cur, err := filepath.Abs(dir)
-	if err != nil {
-		return "", false
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(cur, schema.UmbrellaFile)); err == nil {
-			return cur, true
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", false
-		}
-		cur = parent
-	}
 }
 
 // checkProject is the project section: the config, the tree, the realms, graphs, budget, prices, grader, models

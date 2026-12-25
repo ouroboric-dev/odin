@@ -13,6 +13,36 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 ## Responsibilities
 
 - Loads the graph pack and `factory.yaml`.
+- Finds the project and the config of a new run (`internal/project`, `internal/cli/run_config.go`). `project.Find` is the
+  nearest folder at or above the current one that holds `umbrella.yaml`; `ygg doctor`, `ygg project sync` and
+  `ygg project guardrails` use it too. `project.At` takes the folder that `--project` names as it is, and refuses one
+  with no `umbrella.yaml`. A project file that is there and cannot be read, a link to nothing too, stops the search, so
+  a run never starts in the company in place of its product. With no `--config`, `ygg run` reads `factory.yaml` in the current folder, else the one in the
+  work folder, and prints `project: <path>` and `config: <path>` once it has loaded. Only a file that is not there is passed over, so a
+  broken one in the current folder is refused and never hidden by the other.
+  `run.CommittedConfig`, which `ygg run clean --workspace` uses too, refuses one that was found so inside a project, the run's or another, unless its bytes are the blob at `HEAD` of the
+  repository that holds it and `HEAD` is on no branch `ygg/<run-id>`: a run works in the project, so another may be a
+  session's. The repository comes from the tree, never from a leaf's `.git` file, and `credentials.Expect` holds every
+  part of the command to the bytes that were checked. The check rests on the sandbox, which mounts a leaf's git folder read-only: a run with no
+  `sandbox` section has no such protection. A `HEAD` that a person detached at a commit of a run is on no branch, so the check does not see
+  whose commit it is. The bytes are compared as they are: a file that `core.autocrlf` rewrote at the checkout is refused, and
+  `--config` names it. A file below `.factory/` of a project is refused before git is asked. The check starts no program but git and
+  fetches nothing: it checks no leaf out, and `GIT_NO_LAZY_FETCH` keeps a partial clone from a fetch (git 2.45, and 2.39.4 and 2.44.1 of
+  the older lines; an older git ignores it). At the start of a run this lasts until no run works in the operator's
+  project; for the commands below that ask a run's engine, and for `ygg run clean --workspace`, it stays.
+- Holds a run to its config (`continued`, `run.KeptConfig`): a command that goes on with a run, and one that starts the run's
+  tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
+  `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
+  A config outside every project may change between commands, and is logged. What asks only the engine that the config
+  names (`run rm`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
+  a `--config` file with the recorded bytes. `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
+  and `run report --redact` hides the values of all of them: it is refused when the current one lies inside a project and changed or is
+  gone, unless `--config` names a copy of it, and it warns when any other changed or is gone, or when the run recorded none.
+- Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
+  that file sets the roles, the caps and the sandbox of the runs started beside it. A land, a pointer move, a
+  publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
+  stop shows it and the approval is tied to it as at a land (`guard_shown`). What a publication or init is about to write
+  to the project is judged and shown as the tree it would make, built in an index of its own, before anything is written.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
@@ -991,10 +1021,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
 - `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
   each credential variable that is set. It hides each as written, without the white space around it, line by line
-  (lines of eight characters or more) and as a JSON string writes it. It reads the config the run
-  recorded, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
-  written: a command that fails, or a config that does not load, refuses it. Only a recorded config that is gone is
-  passed over, when `--config` gives one.
+  (lines of eight characters or more) and as a JSON string writes it. It reads each config the run
+  used, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
+  written: a command of the current config that fails, or a current config that does not load, refuses it. An earlier config
+  that is gone, that does not load, that changed inside a project or whose command fails is passed over with a warning; the current one outside every project, when it is gone, only
+  when `--config` gives one.
 - A command that deals with several configs (`report --redact --config`, `ygg run rm` over runs) has one holder take
   them all before it asks for a credential of any, so no credential's command is given a variable that another of
   them names for a token.

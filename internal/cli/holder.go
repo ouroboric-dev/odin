@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -53,7 +55,7 @@ func (c *command) holderFor(path string) (*credentials.Holder, error) {
 // learns them all before it asks for a credential of any, so that no credential's command is handed a variable that
 // another of them names for a token.
 func (c *command) learn(path string) error {
-	if c.learnt[path] {
+	if c.learnt[path] != nil {
 		return nil
 	}
 	f, err := loadFactory(path)
@@ -66,9 +68,9 @@ func (c *command) learn(path string) error {
 		return err
 	}
 	if c.learnt == nil {
-		c.learnt = map[string]bool{}
+		c.learnt = map[string]*schema.Factory{}
 	}
-	c.learnt[path] = true
+	c.learnt[path] = f
 	return nil
 }
 
@@ -87,48 +89,103 @@ func (c *command) trackerToken(path string) func(context.Context, schema.Factory
 	}
 }
 
-// hiddenValues is every credential that a report of run id must hide: those of the config the run recorded, and of
-// config when it names another. A config that cannot be read is an error, since what it names is then unknown; only a
-// recorded config that is gone is passed over, for the one the operator gives in its place.
-func (c *command) hiddenValues(project, id, config string) ([]string, error) {
-	var paths []string
-	if config != "" {
-		paths = append(paths, config)
-	}
+// hiddenValues is every credential that a report of run id must hide: those of each config that the run used, and of
+// config when it names another. A file with the bytes of one that the run used stands for it. The current one is an error
+// when what it names is unknown: it does not load, a command of it fails, it lies in a project and changed or is gone, or
+// it is gone and the operator gives none in its place. An earlier one like that is a warning. One outside every project
+// that changed gives what it names now; an earlier one in a project does not, since a session may have written it.
+// learnt is called once every config is taken, before any credential is asked for.
+func (c *command) hiddenValues(project, id, config string, learnt func()) ([]string, error) {
+	const not = "the report is not written: what to hide is unknown: "
 	s, err := run.LoadState(run.Dir(project, id))
-	switch {
-	case err != nil && config == "":
+	if err != nil && config == "" {
 		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
-	case err == nil && s.ConfigPath != "" && s.ConfigPath != config:
-		switch _, serr := os.Stat(s.ConfigPath); {
-		case !errors.Is(serr, fs.ErrNotExist):
-			paths = append(paths, s.ConfigPath)
-		case config == "":
-			return nil, fmt.Errorf("the report is not written: what to hide is unknown: the config run %s recorded is gone; "+
-				"name one with --config: %w", id, serr)
+	}
+	var must, may, unsure []string // the configs that have to give their values, those that need not, and what is missing
+	named := ""
+	if config != "" {
+		must = append(must, config)
+		if data, err := os.ReadFile(config); err == nil { //nolint:gosec // the operator names this file
+			named = fmt.Sprintf("%x", sha256.Sum256(data))
 		}
 	}
-	for _, path := range paths {
+	switch {
+	case err != nil:
+		unsure = append(unsure, "its run.json cannot be read")
+	case s.ConfigPath == "":
+		unsure = append(unsure, "it recorded no config")
+	default:
+		used := append(slices.Clone(s.EarlierConfigs), run.UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256})
+		for i, u := range used {
+			current, copied := i == len(used)-1, named != "" && named == u.SHA256
+			name := fmt.Sprintf("its earlier config %s (sha256 %.12s)", u.Path, u.SHA256)
+			if current {
+				name = "its current config " + u.Path
+			}
+			done, err := run.KeptUsed(u)
+			switch {
+			case err != nil && copied:
+				continue
+			case err != nil && current:
+				return nil, fmt.Errorf(not+"%w; put it back, or name a copy of it, as it was then, with --config", err)
+			case err != nil:
+				unsure = append(unsure, name+" changed or is gone")
+				continue
+			}
+			defer done()
+			data, err := os.ReadFile(u.Path)
+			switch {
+			case errors.Is(err, fs.ErrNotExist) && copied:
+				continue
+			case errors.Is(err, fs.ErrNotExist) && current && config == "":
+				return nil, fmt.Errorf(not+"the config run %s recorded is gone; name one with --config: %w", id, err)
+			case errors.Is(err, fs.ErrNotExist):
+				unsure = append(unsure, name+" is gone")
+				continue
+			case err == nil && !copied && fmt.Sprintf("%x", sha256.Sum256(data)) != u.SHA256:
+				unsure = append(unsure, name+" changed")
+			}
+			if current {
+				must = append(must, u.Path)
+			} else {
+				may = append(may, u.Path)
+			}
+		}
+	}
+	for _, path := range must {
 		if err := c.learn(path); err != nil {
-			return nil, fmt.Errorf("the report is not written: what to hide is unknown: %w", err)
+			return nil, fmt.Errorf(not+"%w", err)
 		}
 	}
-	if c.holder == nil {
-		return nil, nil
+	earlier := map[*schema.Factory]string{}
+	for _, path := range may {
+		if slices.Contains(must, path) {
+			continue
+		}
+		if err := c.learn(path); err != nil {
+			unsure = append(unsure, "its earlier config "+path+" does not load")
+			continue
+		}
+		earlier[c.learnt[path]] = path
 	}
-	return c.holder.Values(c.ctx)
-}
-
-// holderOfRun is holderFor the config that run id of project records; nil when there is no such run to read.
-func (c *command) holderOfRun(project, id string) (*credentials.Holder, error) {
-	if !run.ValidID(id) {
-		return nil, nil
+	learnt()
+	var values []string
+	if c.holder != nil {
+		values, err = c.holder.ValuesBut(c.ctx, func(f *schema.Factory, err error) bool {
+			path, ok := earlier[f]
+			if ok {
+				unsure = append(unsure, fmt.Sprintf("its earlier config %s: %v", path, err))
+			}
+			return ok
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
-	s, err := run.LoadState(run.Dir(project, id))
-	if err != nil {
-		return nil, nil //nolint:nilerr // run.Open refuses a run that cannot be read, in its own words
+	if len(unsure) > 0 {
+		fmt.Fprintf(c.err, "ygg: warning: values of a config that run %s used may show in the report: %s; --config <copy> adds one, as it was then\n", id, shown(strings.Join(unsure, ", ")))
 	}
-	return c.holderFor(s.ConfigPath)
+	return values, nil
 }
 
 // closeCredentials stops any credential's command that still runs.

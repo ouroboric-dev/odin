@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1528,7 +1529,13 @@ func Open(ctx context.Context, project, id string, mode gungnir.Mode, opts ...Op
 // OpenOption changes how a run is taken up again.
 type OpenOption func(*openOptions)
 
-type openOptions struct{ credentials *credentials.Holder }
+type openOptions struct {
+	credentials *credentials.Holder
+	config      string
+}
+
+// WithConfig has the run go on with the config at path, which it records in place of its own; "" is its own.
+func WithConfig(path string) OpenOption { return func(o *openOptions) { o.config = path } }
 
 // WithCredentials takes the run's credentials from h, which is the caller's to close. Without it the run has a
 // holder of its own, which reads no environment (Options.Credentials).
@@ -1629,7 +1636,7 @@ func prepareResumed(ctx context.Context, project string, s *State, mode gungnir.
 			return nil, err
 		}
 	}
-	return Prepare(ctx, Options{Project: project, Config: s.ConfigPath, Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
+	return Prepare(ctx, Options{Project: project, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
 		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process,
 		Credentials: opened.credentials, noSessions: noSessions})
 }
@@ -1733,8 +1740,11 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	// The switches apply in memory now, and reach the ledger and run.json with the command's first
 	// write (Log or Save). A refused command writes nothing, so it switches nothing.
-	if setup.ConfigSHA256 != s.ConfigSHA256 {
-		s.ConfigSHA256 = setup.ConfigSHA256
+	if setup.ConfigSHA256 != s.ConfigSHA256 || setup.ConfigPath != s.ConfigPath {
+		if u := (UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256}); !slices.Contains(s.EarlierConfigs, u) {
+			s.EarlierConfigs = append(s.EarlierConfigs, u) // a report hides the values of each
+		}
+		s.ConfigSHA256, s.ConfigPath = setup.ConfigSHA256, setup.ConfigPath
 		s.Roles = roles(setup)
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})
 	}
