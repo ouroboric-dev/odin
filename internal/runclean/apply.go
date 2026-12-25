@@ -28,7 +28,7 @@ type Doctor func(project string) error
 // real folders with no symlink in them, and at level clone the clone holds no other run. When one is not, it removes
 // nothing. Then, project by project, it calls doctor for the project; takes the project's runs lock and the lock of
 // each of its runs, never waiting, so a ygg that holds one keeps the whole project; with them held looks at each run
-// again, unpushed work too; then removes each run folder and takes its lines out of the index at once. At level clone
+// again, unpushed work too; then removes each run folder, or the whole copy that a run works in, and takes its lines out of the index at once. At level clone
 // it then looks at the clone again, removes it, and removes the work folder around it when nothing but the files
 // allowed beside a clone is left. It stops at the first failure: the index then still holds the lines of every run
 // folder that is on disk.
@@ -62,6 +62,11 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 	for _, d := range todo {
 		if _, err := check(d, ix, probe, false); err != nil {
 			return nil, err
+		}
+		if d.Level != Forget {
+			if err := checkCopy(d, p.work, probe, true); err != nil {
+				return nil, err
+			}
 		}
 		if sweeps {
 			if reason := twin(d.Project, d.Run, all); reason != "" {
@@ -100,7 +105,7 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 		byProject[d.Project] = append(byProject[d.Project], d)
 	}
 	for _, project := range projects {
-		gone, err := applyProject(project, byProject[project], ix, probe, doctor, p.discard)
+		gone, err := applyProject(project, byProject[project], ix, probe, doctor, p)
 		removed = append(removed, gone...)
 		if err != nil {
 			return removed, err
@@ -110,7 +115,7 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 }
 
 // applyProject removes the runs ds of project, and at level clone the clone, as Apply says.
-func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe, doctor Doctor, discard bool) (gone []string, err error) {
+func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe, doctor Doctor, p *Plan) (gone []string, err error) {
 	marks := map[string]mark{}
 	for _, d := range ds {
 		marks[d.Dir] = markOf(d.Dir)
@@ -131,7 +136,10 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 		if markOf(d.Dir) != marks[d.Dir] {
 			return nil, fmt.Errorf("run %s moved while ygg cleaned it: nothing of %s removed; run again", d.Run, project)
 		}
-		if !discard {
+		if err := checkCopy(d, p.work, probe, false); err != nil {
+			return nil, err
+		}
+		if !p.discard {
 			if reason := unpushed(runindex.Ref{Run: d.Run, Dir: d.Dir, Disposable: l.Disposable}, probe); reason != "" {
 				return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
 			}
@@ -144,8 +152,12 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 		}
 	}
 	for _, d := range ds {
-		if err := removeRun(project, d.Run); err != nil {
-			if _, statErr := os.Lstat(d.Dir); !errors.Is(statErr, fs.ErrNotExist) {
+		what, remove := d.Dir, func() error { return removeRun(project, d.Run) }
+		if d.Copy != "" {
+			what, remove = d.Copy, func() error { return removeCopy(d.Copy, filepath.Base(project)) }
+		}
+		if err := remove(); err != nil {
+			if _, statErr := os.Lstat(what); !errors.Is(statErr, fs.ErrNotExist) {
 				return gone, err
 			}
 		}
@@ -202,7 +214,7 @@ func markOf(dir string) mark {
 	return m
 }
 
-// lockAll takes the lock of each run of ds, then at level clone project's runs lock, in the order a run takes its
+// lockAll takes the lock of each run of ds, then, at level clone and for a copy, project's runs lock, in the order a run takes its
 // own (run.takeLocks), and never waits: a lock another process holds refuses the project. Levels forget and run take
 // no runs lock: a sibling that advances walks the shared leaves, never a stopped run's folder. It returns the
 // function that releases them all.
@@ -211,7 +223,7 @@ func lockAll(project string, ds []Decision) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if ds[0].Level != Clone {
+	if ds[0].Level != Clone && ds[0].Copy == "" {
 		return releaseRuns, nil
 	}
 	releaseProject, err := takeLock(run.RunsLock(project), true)

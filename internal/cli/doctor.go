@@ -24,6 +24,7 @@ import (
 	projects "github.com/ouroboric-dev/odin/internal/project"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -163,7 +164,7 @@ func misplacedConfig(f *flags, rootOnly bool, read configReader) error {
 }
 
 // checkProject is the project section: the config, the tree, the realms, graphs, budget, prices, grader, models
-// config and sandbox, then the runs, the ledger and the unfinished bumps. With rootOnly it checks the tree at
+// config and sandbox, then the runs, those in copies too, the ledger and the unfinished bumps. With rootOnly it checks the tree at
 // --root alone.
 func (c *command) checkProject(f *flags, project string, read configReader, report func(level, what, msg string), rootOnly bool) {
 	var factory *schema.Factory
@@ -186,11 +187,12 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	if rootOnly {
 		// An instance root alone has no runs of its own to read, but the engine's leftovers are named all the same.
 		if factory != nil && factory.Sandbox != nil {
-			c.checkSandbox(root, f.config, factory, report)
+			c.checkSandbox(root, nil, f.config, factory, report)
 		}
 		return
 	}
-	settled := false // no containers of a bump hold a product: git in a product is safe only when this is true
+	all, hidden, _ := runsOf(project) // an error is of the runs in place, which are read below
+	settled := false                  // no containers of a bump hold a product: git in a product is safe only when this is true
 	if factory != nil {
 		checkRealms(factory, report)
 		checkGraphs(factory, report)
@@ -198,7 +200,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 		checkPrices(factory, f.config, report)
 		checkGrader(factory, report)
 		c.checkModels(factory, report)
-		settled = c.checkSandbox(project, f.config, factory, report)
+		settled = c.checkSandbox(project, all, f.config, factory, report)
 	}
 	named := "" // the project of a printed command (run.State.CommandProject), which evidence leaves out
 	if f.set["project"] && !c.noFolders {
@@ -215,42 +217,15 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 			report("WARN", "runs", e.Name()+" is not a run")
 			continue
 		}
-		if exec, ok := run.BeforeGraphs(dir); ok {
-			c.checkRunBeforeGraphs(project, dir, exec, report)
-			continue
+		c.checkRun(project, named, dir, report)
+	}
+	for _, h := range hidden {
+		report("WARN", "copies", "a run may be missing here: "+h.Error())
+	}
+	for _, r := range all {
+		if r.Dir != project {
+			c.checkRun(project, "", r.Records(), report)
 		}
-		s, err := run.LoadStateToRead(dir)
-		if err != nil {
-			report("ERROR", "run "+e.Name(), err.Error())
-			continue
-		}
-		if _, err := ledger.Verify(filepath.Join(dir, "ledger.jsonl"), s.Ledger); err != nil {
-			report("ERROR", "run "+s.ID, "ledger: "+err.Error())
-			continue
-		}
-		if l, ok := findProcess(dir, s.Exec); ok {
-			report("WARN", l.what(), l.advice(project))
-		}
-		if err := s.Newer(dir); err != nil {
-			report("WARN", "run "+s.ID, err.Error())
-			continue
-		}
-		if s.Outputs == nil {
-			report("WARN", "run "+s.ID, "started before typed boundaries ("+string(s.Status)+"), so it can't be resumed; status, report and metrics still read it")
-			continue
-		}
-		if s.Status == run.StatusRunning {
-			held, known := runLocked(dir)
-			if !known {
-				report("WARN", "run "+s.ID, run.CannotTell)
-				continue
-			}
-			if !held {
-				report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; "+run.Command(named, "run resume", s.ID))
-				continue
-			}
-		}
-		report("OK", "run "+s.ID, string(s.Status))
 	}
 	ids, msgs, err := c.unfinishedBumps(project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: ygg doctor --project "+project)
 	if err != nil {
@@ -259,6 +234,47 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	for i := range ids {
 		report("WARN", "bump "+ids[i], msgs[i])
 	}
+}
+
+// checkRun checks the records of the run in dir, in place in project or in a copy of it: the ledger, a process that it left,
+// and whether it can go on. named is the project that a printed command names (run.State.CommandProject).
+func (c *command) checkRun(project, named, dir string, report func(level, what, msg string)) {
+	if exec, ok := run.BeforeGraphs(dir); ok {
+		c.checkRunBeforeGraphs(project, dir, exec, report)
+		return
+	}
+	s, err := run.LoadStateToRead(dir)
+	if err != nil {
+		report("ERROR", "run "+filepath.Base(dir), err.Error())
+		return
+	}
+	if _, err := ledger.Verify(filepath.Join(dir, "ledger.jsonl"), s.Ledger); err != nil {
+		report("ERROR", "run "+s.ID, "ledger: "+err.Error())
+		return
+	}
+	if l, ok := findProcess(dir, s.Exec); ok {
+		report("WARN", l.what(), l.advice(project))
+	}
+	if err := s.Newer(dir); err != nil {
+		report("WARN", "run "+s.ID, err.Error())
+		return
+	}
+	if s.Outputs == nil {
+		report("WARN", "run "+s.ID, "started before typed boundaries ("+string(s.Status)+"), so it can't be resumed; status, report and metrics still read it")
+		return
+	}
+	if s.Status == run.StatusRunning {
+		held, known := runLocked(dir)
+		if !known {
+			report("WARN", "run "+s.ID, run.CannotTell)
+			return
+		}
+		if !held {
+			report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; "+run.Command(named, "run resume", s.ID))
+			return
+		}
+	}
+	report("OK", "run "+s.ID, string(s.Status))
 }
 
 // checkRunBeforeGraphs reports a run that a realm led (ygg.run/v2) as a warning: it can't be resumed, so
@@ -515,7 +531,7 @@ func (c *command) checkEnv(f *schema.Factory, configPath string, report func(lev
 // engine answers and is rootless, the devcontainer CLI is the version the factory was tested with,
 // and no container a killed ygg left is still running. It names what it finds and changes nothing: ygg run clean
 // stops it.
-func (c *command) checkSandbox(project, configPath string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
+func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath string, f *schema.Factory, report func(level, what, msg string)) (settled bool) {
 	c.checkEnv(f, configPath, report)
 	if f.Sandbox == nil {
 		report("WARN", "sandbox", "no sandbox section: leaf commands run on the host, and checkpoints aren't scanned for secrets (only scripted roles can run)")
@@ -533,7 +549,7 @@ func (c *command) checkSandbox(project, configPath string, f *schema.Factory, re
 	} else {
 		report("OK", "devcontainer", "CLI "+v)
 	}
-	left, settled := c.findLeftovers(d, project, f, report)
+	left, settled := c.findLeftovers(d, project, runs, f, report)
 	for _, l := range left {
 		report("WARN", l.what(), l.advice(project))
 	}
@@ -559,7 +575,7 @@ func (c *command) stopLeftovers(project string, f *schema.Factory) error {
 		}
 	}
 	if d, done, ok := c.engine(f, report); ok {
-		left, _ := c.findLeftovers(d, project, f, report)
+		left, _ := c.findLeftovers(d, project, nil, f, report)
 		c.applyLeftovers(project, left, report)
 		done()
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,13 +65,13 @@ func (c *command) metrics(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	ids, err := runIDs(project, pos[0])
+	dirs, err := c.runDirs(project, pos[0])
 	if err != nil {
 		return c.refuse(err)
 	}
 	var runs []*metrics.Run
-	for _, id := range ids {
-		r, err := metrics.Collect(run.Dir(project, id))
+	for _, dir := range dirs {
+		r, err := metrics.Collect(dir)
 		if err != nil {
 			return c.refuse(err)
 		}
@@ -159,18 +158,29 @@ func (c *command) printJSON(v any) int {
 	return ExitDone
 }
 
-// runIDs resolves "ID" to that run, which must exist, and "A..B" to every run of the project whose id is from A
-// to B, in order. Ids start with the time the run began, so their order is the order the runs began in.
-func runIDs(project, spec string) ([]string, error) {
+// oneRun is the folder of run id of project, which must exist.
+func oneRun(project, id string) (string, error) {
+	if from, to, isRange := strings.Cut(id, ".."); isRange && run.ValidID(from) && run.ValidID(to) {
+		return "", errNotOneRun(id)
+	}
+	if !run.ValidID(id) {
+		return "", fmt.Errorf("%q is not a run id", id)
+	}
+	dir := run.Dir(project, id)
+	if _, err := os.Stat(dir); err != nil {
+		return "", fmt.Errorf("project %s has no run %s", project, id)
+	}
+	return dir, nil
+}
+
+// runDirs resolves "ID" to the folder of that run, and "A..B" to those of every run of the project, in place or in a
+// copy, whose id is from A to B, in order. Ids start with the time the run began, so their order is the order the runs
+// began in.
+func (c *command) runDirs(project, spec string) ([]string, error) {
 	from, to, isRange := strings.Cut(spec, "..")
 	if !isRange {
-		if !run.ValidID(spec) {
-			return nil, fmt.Errorf("%q is not a run id", spec)
-		}
-		if _, err := os.Stat(run.Dir(project, spec)); err != nil {
-			return nil, fmt.Errorf("project %s has no run %s", project, spec)
-		}
-		return []string{spec}, nil
+		dir, err := oneRun(project, spec)
+		return []string{dir}, err
 	}
 	if !run.ValidID(from) || !run.ValidID(to) {
 		return nil, fmt.Errorf("%q is not a range of two run ids (A..B)", spec)
@@ -178,21 +188,20 @@ func runIDs(project, spec string) ([]string, error) {
 	if from > to {
 		return nil, fmt.Errorf("the range %s is backwards: %s began after %s", spec, from, to)
 	}
-	entries, err := os.ReadDir(filepath.Join(project, ".factory", "runs"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	runs, err := c.projectRuns(project)
+	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	for _, e := range entries {
-		if e.IsDir() && run.ValidID(e.Name()) && e.Name() >= from && e.Name() <= to {
-			ids = append(ids, e.Name())
+	var dirs []string
+	for _, r := range runs {
+		if r.ID >= from && r.ID <= to {
+			dirs = append(dirs, r.Records())
 		}
 	}
-	if len(ids) == 0 {
+	if len(dirs) == 0 {
 		return nil, fmt.Errorf("project %s has no run from %s to %s", project, from, to)
 	}
-	slices.Sort(ids)
-	return ids, nil
+	return dirs, nil
 }
 
 func errNotOneRun(spec string) error {

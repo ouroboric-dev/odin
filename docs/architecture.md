@@ -87,6 +87,19 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
+- Lists the runs of a project (`runcopy.RunsOf`): those in place in it and those of every copy whose `copy.json` names it, links
+  resolved, in the order of their ids. The range of `view metrics`, `view board`, `run rm` and `run clean` with `--project`,
+  `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be
+  read, or a link in place of a copy, is one warning with its path. An id that is in place and in a copy is there twice; what
+  is found by an id alone, a container above all, is live when either is. `run clean --workspace` and the sweep of `run rm`
+  read one folder's own runs, since the index names each copy's folder.
+- Removes a run in a copy with its whole copy (`internal/runclean/copy.go`), and only one that is certainly the run's:
+  `<work>/runs/<run-id>` of the work folder of `config.yaml`, each folder from `runs/` to the project's copy a real one, and a
+  `copy.json` of that run and name. The plan checks it, and the removal does twice more, the last time with the run's lock and the
+  copy's runs lock held. The removal goes through an `os.Root` of `runs/`, so a link in the copy goes and is never followed,
+  and `copy.json` goes last. Whether the work is anywhere else is not looked at yet, so `--discard-unpushed` is needed always.
+- Surveys the copies for `doctor --host` (`runcopy.Look`): a count and the bytes, what a killed `ygg` left in `runs/` and `push/`
+  that nothing changed for a day, and folders that can hold work and that no command can use. It removes nothing.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
@@ -1210,10 +1223,12 @@ and never judged.
 
 `ygg run report` (package `internal/report`) renders the run report of spec §10.3 as Markdown from the same checked figures,
 the interventions with their notes, and the loops' records in `run.json`. With `--commit` a copy is committed as
-`docs/runs/<run-id>.md`, because a project ignores `.factory/`.
+`docs/runs/<run-id>.md`, because a project ignores `.factory/`; for a run in a copy it is refused before anything is written.
 
-`ygg view board` (package `internal/tracker`) is the local tracker of spec §10.4: it projects `.factory/features.json` and the
-run it names into the `Board` of Gungnir's `Tracker` interface. A task that is doing is in progress while its implementer
+`ygg view board` (package `internal/tracker`) is the local tracker of spec §10.4: it projects the tasks of the project's newest run
+that has any, and of each older one that is not done, into the `Board` of Gungnir's `Tracker` interface. The tasks are those of
+the `features.json` that names the run, else those in its `run.json`. Two runs can hold one task id, so each run's cards pass
+Gungnir's `Validate` and the whole board need not. A task that is doing is in progress while its implementer
 works, verifying once the checks and reviewers judge it or its loop has passed, and in needs you when the run stopped at
 one of its gates, is paused, failed, or ended with the task still doing. The operator's list of projects for `ygg view board --all` is local configuration (`projects.yaml` in the config folder), never part of a tree.
 
@@ -1393,7 +1408,7 @@ pack. Each is read only as a regular file of the pack or the realm, of at most 1
 looks at every part of the path first): a symbolic link at any part, a folder or a pipe is a 422, and nothing behind a
 symbolic link is read. A realm whose implementer is a link or a folder is a 404, since the store does not hold it.
 
-The server also reads the runs of one project, `Options.Project`, through one `runview.Reader` that keeps at most 16
+The server also reads the runs of one project, `Options.Project`, and with `Options.Work` those in copies of it, through one `runview.Reader` that keeps at most 16
 runs (the watch spec of 2026-12-09, §3.8). `api/runs` gives the list of the project's runs, Gungnir's
 `ygg.run-list/v1`. `api/run?id=<run id>` gives the view of one run, `ygg.run-view/v1`. `api/view?run=<run id>` gives
 `graphmap.Build` of the pack the run pinned, with no machine part; `api/view` takes `pack` or `run`, not both. A run id

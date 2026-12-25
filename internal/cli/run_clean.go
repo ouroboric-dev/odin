@@ -12,6 +12,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
@@ -22,7 +23,8 @@ var locksList = "/proc/locks"
 type cleanProject struct {
 	dir, config string
 	factory     *schema.Factory
-	skip        string // why the project is left alone, "" when it is cleaned
+	skip        string        // why the project is left alone, "" when it is cleaned
+	runs        []runcopy.Run // with --project, those in copies too
 	live        []string
 }
 
@@ -156,6 +158,9 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		if err := p.load(); err != nil {
 			return nil, err
 		}
+		if p.runs, err = c.projectRuns(dir); err != nil {
+			return nil, err
+		}
 		return []*cleanProject{p}, nil
 	}
 	idx, err := index()
@@ -185,6 +190,9 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 	var out []*cleanProject
 	for _, d := range dirs {
 		p := &cleanProject{dir: d}
+		if p.runs, _, err = runcopy.RunsOf("", d); err != nil { // the index names each copy as a project of its own
+			return nil, err
+		}
 		if s, err := run.LoadStateToRead(newest[d].Dir); err == nil && s.ConfigPath != "" {
 			p.config = filepath.Clean(s.ConfigPath)
 			done, err := run.EngineConfig(c.ctx, s)
@@ -242,23 +250,20 @@ func (p *cleanProject) load() error {
 // readLiveness reads, without taking any lock, which runs of the project are live. A project whose runs lock is held
 // is skipped whole.
 func (c *command) readLiveness(p *cleanProject) error {
-	entries, err := os.ReadDir(filepath.Join(p.dir, ".factory", "runs"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	for _, e := range entries {
-		if !e.IsDir() || !run.ValidID(e.Name()) {
-			continue
+	probe := runclean.NewProbe()
+	for _, r := range p.runs {
+		held, known := runLocked(r.Records())
+		if known && !held && r.Dir != p.dir { // a ygg that works in the copy holds the copy's own runs lock
+			held, known = probe.Busy(r.Dir)
 		}
-		held, known := runLocked(run.Dir(p.dir, e.Name()))
 		if !known {
-			return cannotTellLive("run " + e.Name() + " of " + shown(p.dir))
+			return cannotTellLive("run " + r.ID + " of " + shown(p.dir))
 		}
-		if held {
-			p.live = append(p.live, e.Name())
+		if held && !slices.Contains(p.live, r.ID) {
+			p.live = append(p.live, r.ID)
 		}
 	}
-	busy, known := runclean.NewProbe().Busy(p.dir)
+	busy, known := probe.Busy(p.dir)
 	if !known {
 		return cannotTellLive("the runs lock of " + shown(p.dir))
 	}
@@ -279,12 +284,11 @@ func cannotTellLive(what string) error {
 
 // cleanFind lists the leftovers of the project's ended runs; failed is true when the engine could not be asked.
 func (c *command) cleanFind(p *cleanProject) (left []leftover, failed bool) {
-	entries, _ := os.ReadDir(filepath.Join(p.dir, ".factory", "runs"))
-	for _, e := range entries {
-		if !e.IsDir() || !run.ValidID(e.Name()) || slices.Contains(p.live, e.Name()) {
+	for _, r := range p.runs {
+		if slices.Contains(p.live, r.ID) {
 			continue
 		}
-		dir := run.Dir(p.dir, e.Name())
+		dir := r.Records()
 		exec, ok := run.BeforeGraphs(dir)
 		if !ok {
 			s, err := run.LoadStateToRead(dir)
@@ -311,6 +315,7 @@ func (c *command) cleanFind(p *cleanProject) (left []leftover, failed bool) {
 		return left, true
 	}
 	defer done()
-	found, _ := c.findLeftovers(d, p.dir, p.factory, report)
+	found, _ := c.findLeftovers(d, p.dir, p.runs, p.factory, report)
+	found = slices.DeleteFunc(found, func(l leftover) bool { return l.kind != leftBump && slices.Contains(p.live, l.id) })
 	return append(left, found...), failed
 }

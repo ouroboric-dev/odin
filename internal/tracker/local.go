@@ -1,5 +1,5 @@
 // Package tracker is the local tracker of spec §10.4: it projects the factory's state one way, into a board.
-// It reads .factory/features.json and the run that file names, and it writes nothing.
+// It reads .factory/features.json, the run that file names and the project's other runs, and it writes nothing.
 package tracker
 
 import (
@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -16,33 +17,89 @@ import (
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
 // Local is the tracker of a project folder.
-type Local struct{ Project string }
+type Local struct {
+	Project string
+	// Runs is the runs of the project, in place and in copies, as runcopy.RunsOf lists them. With none the board shows
+	// the run that the project's features.json names.
+	Runs []runcopy.Run
+}
 
 var _ gungnir.Tracker = Local{}
 
-// Board puts each task of the plan in a column. A project with no plan yet has an empty board, which is not an
-// error. A run.json that cannot be read leaves the board to the statuses of features.json alone.
+// planned is a run with tasks.
+type planned struct {
+	id, dir string
+	tasks   []schema.FeatureRecord
+	state   *run.State // nil when its run.json cannot be read
+}
+
+// Board puts each task of the newest run that has tasks, and of each older one that is not done, in a column, the newest
+// run first. A project with no plan yet has an empty board, which is not an error. A run.json that cannot be read leaves
+// the run to the statuses of features.json alone. Two runs can hold a task of one id, so the board as a whole does not
+// pass gungnir's Board.Validate, which knows one run: the cards of each run do.
 func (l Local) Board(ctx context.Context) (gungnir.Board, error) {
 	b := gungnir.Board{Project: l.Project}
-	f, err := schema.LoadFeatures(filepath.Join(l.Project, ".factory", "features.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return b, nil
-	}
+	open, err := l.open()
 	if err != nil {
 		return b, err
 	}
-	st, err := run.LoadStateToRead(run.Dir(l.Project, f.Run))
-	if err != nil {
-		st = nil
+	for _, r := range open {
+		one := gungnir.Board{Project: l.Project}
+		for _, t := range r.tasks {
+			col, why := place(t, r.state)
+			one.Cards = append(one.Cards, gungnir.Card{Task: t.ID, Title: t.Title, Leaf: t.Layer, Column: col, Why: why, Run: r.id})
+		}
+		b.Cards = append(b.Cards, one.Cards...)
+		if err := one.Validate(); err != nil {
+			return b, err
+		}
 	}
-	for _, t := range f.Tasks {
-		col, why := place(t, st)
-		b.Cards = append(b.Cards, gungnir.Card{Task: t.ID, Title: t.Title, Leaf: t.Layer, Column: col, Why: why, Run: f.Run})
+	return b, nil
+}
+
+// open is the runs that the board shows, the newest first.
+func (l Local) open() ([]planned, error) {
+	f, err := schema.LoadFeatures(filepath.Join(l.Project, ".factory", "features.json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
 	}
-	return b, b.Validate()
+	var all []planned
+	add := func(id, dir string, f *schema.Features) {
+		r := planned{id: id, dir: dir}
+		if st, err := run.LoadStateToRead(run.Dir(dir, id)); err == nil {
+			r.state, r.tasks = st, st.Features
+		}
+		if f != nil && f.Run == id {
+			r.tasks = f.Tasks
+		}
+		if len(r.tasks) > 0 {
+			all = append(all, r)
+		}
+	}
+	listed := false
+	for _, r := range l.Runs {
+		own := f
+		if r.Dir != l.Project {
+			own, _ = schema.LoadFeatures(filepath.Join(r.Dir, ".factory", "features.json")) // run.json has the tasks too
+		}
+		listed = listed || r.Dir == l.Project && f != nil && r.ID == f.Run
+		add(r.ID, r.Dir, own)
+	}
+	if f != nil && !listed {
+		add(f.Run, l.Project, f)
+	}
+	slices.SortStableFunc(all, func(a, b planned) int { return strings.Compare(b.id, a.id) })
+	var out []planned
+	for i, r := range all {
+		if i == 0 || r.state == nil || r.state.Status != run.StatusDone {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // place decides the column of one task. A task that is doing is in progress while its implementer works,
@@ -106,19 +163,13 @@ func WriteBoard(w io.Writer, b gungnir.Board) { WriteBoardNames(w, b, nil) }
 // entry.
 func (l Local) RunNames() map[string]string {
 	names := map[string]string{}
-	b, err := l.Board(context.Background())
+	open, err := l.open()
 	if err != nil {
 		return names
 	}
-	for _, c := range b.Cards {
-		if c.Run == "" {
-			continue
-		}
-		if _, done := names[c.Run]; done {
-			continue
-		}
-		if st, err := run.LoadStateToRead(run.Dir(l.Project, c.Run)); err == nil {
-			names[c.Run] = run.ShownName(st)
+	for _, r := range open {
+		if _, done := names[r.id]; !done && r.state != nil {
+			names[r.id] = run.ShownName(r.state)
 		}
 	}
 	return names

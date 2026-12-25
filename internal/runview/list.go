@@ -167,6 +167,24 @@ func (r *Reader) ListRuns(workspaceDir string, refs []RunRef) *schema.RunList {
 	return out
 }
 
+// With adds to l, a list that List made, the runs of refs as ListRuns reads them and the entries of broken, and ranks the
+// whole as List does.
+func (r *Reader) With(l *schema.RunList, refs []RunRef, broken []schema.RunListEntry) *schema.RunList {
+	out := &schema.RunList{Project: l.Project, Runs: []schema.RunListEntry{}}
+	var runs []schema.RunListEntry
+	for _, e := range append(slices.Clone(l.Runs), r.ListRuns(l.Project, refs).Runs...) {
+		if e.Error != "" {
+			broken = append(broken, e)
+		} else {
+			runs = append(runs, e)
+		}
+	}
+	sortRuns(runs)
+	slices.SortStableFunc(broken, func(a, b schema.RunListEntry) int { return strings.Compare(a.ID, b.ID) })
+	out.Runs = append(append(out.Runs, runs...), broken...)
+	return out
+}
+
 // trimListed brings byDir to at most maxListedRuns entries, dropping first those whose folder is not in named.
 func (r *Reader) trimListed(named map[string]bool) {
 	for pass := 0; pass < 2 && len(r.byDir) > maxListedRuns; pass++ {

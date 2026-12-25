@@ -31,11 +31,10 @@ func (c *command) record(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	ids, err := runIDs(project, pos[0])
+	dir, err := oneRun(project, pos[0])
 	if err != nil {
 		return c.refuse(err)
 	}
-	dir := run.Dir(project, ids[0])
 	unlock, err := run.Lock(dir)
 	if errors.Is(err, run.ErrInUse) {
 		r, err := metrics.Collect(dir)
@@ -47,7 +46,7 @@ func (c *command) record(args []string) int {
 			return c.refuse(err)
 		}
 		fmt.Fprint(c.out, string(b))
-		fmt.Fprintf(c.err, "ygg: run %s is in use; its record.json is written when it stops\n", ids[0])
+		fmt.Fprintf(c.err, "ygg: run %s is in use; its record.json is written when it stops\n", pos[0])
 		return ExitDone
 	}
 	if err != nil {

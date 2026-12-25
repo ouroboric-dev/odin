@@ -281,7 +281,12 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level ru
 	}
 	// The engine checks that the config the run recorded names the engine of the one the process gets; the
 	// dashboard's own check, the same file, is stricter, and when it refuses its reason is the one to give.
-	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard, Engine: engine}, d.cleanProbe)
+	// The process it starts reads the same config.yaml. With none that can be read, a run in a copy is refused.
+	work := ""
+	if d.config != "" {
+		work, _ = workspace.ReadFolder(d.config)
+	}
+	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard, Engine: engine, Work: work}, d.cleanProbe)
 	if err != nil {
 		return runclean.Decision{}, "", err
 	}

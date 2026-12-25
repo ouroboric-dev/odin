@@ -4,9 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
 const redacted = "[REDACTED]"
@@ -100,29 +99,26 @@ func inJSONString(v string) []string {
 	return forms
 }
 
-// newestRun returns the id of the valid run folder whose run.json was modified last.
-func newestRun(project string) (string, error) {
-	entries, err := os.ReadDir(filepath.Join(project, ".factory", "runs"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+// newestRun is the run of project, in place or in a copy, whose run.json was modified last.
+func (c *command) newestRun(project string) (newest runcopy.Run, err error) {
+	runs, err := c.projectRuns(project)
+	if err != nil {
+		return newest, err
 	}
-	best, bestID := int64(0), ""
-	for _, e := range entries {
-		if !e.IsDir() || !run.ValidID(e.Name()) {
-			continue
-		}
-		info, err := os.Stat(filepath.Join(run.Dir(project, e.Name()), "run.json"))
+	best := int64(0)
+	for _, r := range runs { // in the order of their ids: of two equal times the later id wins
+		info, err := os.Stat(filepath.Join(r.Records(), "run.json"))
 		if err != nil {
 			continue
 		}
-		if t := info.ModTime().UnixNano(); bestID == "" || t > best || (t == best && e.Name() > bestID) {
-			best, bestID = t, e.Name()
+		if t := info.ModTime().UnixNano(); newest.ID == "" || t >= best {
+			best, newest = t, r
 		}
 	}
-	if bestID == "" {
-		return "", fmt.Errorf("project %s has no run", project)
+	if newest.ID == "" {
+		return newest, fmt.Errorf("project %s has no run", project)
 	}
-	return bestID, nil
+	return newest, nil
 }
 
 // captured runs one command with its output in a buffer.
@@ -139,11 +135,12 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	}
 	newest := id == ""
 	if newest {
-		var err error
-		if id, err = newestRun(project); err != nil {
+		r, err := c.newestRun(project)
+		if err != nil {
 			return c.refuse(err)
 		}
-	} else if _, err := runIDs(project, id); err != nil {
+		id, project = r.ID, r.Dir
+	} else if _, err := oneRun(project, id); err != nil {
 		return c.refuse(err)
 	}
 	if !run.ValidID(id) {

@@ -52,11 +52,11 @@ func (c *command) score(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	ids, err := runIDs(project, pos[0])
+	id := pos[0]
+	dir, err := oneRun(project, id)
 	if err != nil {
 		return c.refuse(err)
 	}
-	id, dir := ids[0], run.Dir(project, ids[0])
 	now := scoreClock().UTC().Truncate(time.Second)
 	j := schema.Judgement{Run: id, Task: f.task, Score: f.score, Well: f.well, Wrong: f.wrong, Time: now.Format(time.RFC3339)}
 	b, err := json.Marshal(j)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
 // The two routes that write (DD-T04): POST api/approve and POST api/reject, each with ?run=<id>. A route never runs the
@@ -118,7 +119,8 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusUnprocessableEntity, fmt.Errorf("the %s is one line of text", field))
 		return
 	}
-	if !isRunFolder(s.project, id) {
+	project := runindex.ProjectOf(dir) // the server's, or the copy that the run works in
+	if !isRunFolder(project, id) {
 		fail(w, http.StatusNotFound, fmt.Errorf("no run %s in the project", id))
 		return
 	}
@@ -144,7 +146,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	held, known := run.Locked(dir)
 	if !known { // the command takes the run's lock itself, and so finds out
 		s.release(dir)
-		cmd, unsent := fmt.Sprintf("ygg run %s %s %s --project %s", verb, id, run.ShellWord(b.Gate), run.ShellWord(s.project)), ""
+		cmd, unsent := fmt.Sprintf("ygg run %s %s %s --project %s", verb, id, run.ShellWord(b.Gate), run.ShellWord(project)), ""
 		if text != "" {
 			cmd += " --" + field + ` "..."`
 			unsent = " Your " + field + " was not sent: put it in place of the dots."
@@ -167,11 +169,11 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			return
 		}
 	}
-	args := []string{"run", verb, id, b.Gate, "--project", s.project}
+	args := []string{"run", verb, id, b.Gate, "--project", project}
 	if text != "" {
 		args = append(args, "--"+field, text)
 	}
-	out, err := s.openOutput(id, b.Gate, verb)
+	out, err := s.openOutput(project, id, b.Gate, verb)
 	if err != nil {
 		s.release(dir)
 		fail(w, http.StatusInternalServerError, err)
@@ -220,9 +222,9 @@ func sameSite(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // openOutput is the file the process prints to: the sink's, else the null device.
-func (s *Server) openOutput(id, gate, verb string) (*os.File, error) {
+func (s *Server) openOutput(project, id, gate, verb string) (*os.File, error) {
 	if s.output != nil {
-		return s.output(s.project, id, gate, verb)
+		return s.output(project, id, gate, verb)
 	}
 	return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 }

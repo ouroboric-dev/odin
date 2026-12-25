@@ -4,7 +4,6 @@ import (
 	"flag"
 
 	"github.com/ouroboric-dev/odin/internal/metrics"
-	"github.com/ouroboric-dev/odin/internal/run"
 )
 
 // compare runs ygg view metrics --compare <runA> <runB>: what differed between two runs and the deltas (spec §10.2).
@@ -21,14 +20,11 @@ func (c *command) compare(args []string) int {
 		if err != nil {
 			return c.refuse(err)
 		}
-		ids, err := runIDs(place.Dir, id)
-		if err != nil || len(ids) != 1 || id != ids[0] {
-			if err == nil {
-				err = errNotOneRun(id)
-			}
+		dir, err := oneRun(place.Dir, id)
+		if err != nil {
 			return c.refuse(err)
 		}
-		if runs[i], err = metrics.Collect(run.Dir(place.Dir, id)); err != nil {
+		if runs[i], err = metrics.Collect(dir); err != nil {
 			return c.refuse(err)
 		}
 	}

@@ -32,6 +32,7 @@ type Options struct {
 	ConfigPath string
 	Open       string      // the folder of a pack named by path, or empty
 	Project    string      // the project whose runs the run routes read, absolute; empty: no project
+	Work       string      // the operator's work folder, whose runs/ holds the project's runs in copies; empty: none
 	Start      Starter     // starts the process of an answer; empty: this executable (write.go)
 	Output     OutputSink  // opens the file that process prints to; empty: the null device
 	Probe      EngineProbe // reports whether the engine answers; empty: no check (write.go)
@@ -51,6 +52,7 @@ type Server struct {
 	path    string
 	open    string
 	project string
+	work    string
 	runs    *runview.Reader // what the run routes read of each run, kept for the next request
 	key     string
 
@@ -78,7 +80,7 @@ func NewServer(o Options) (*Server, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, runs: runview.NewReader(16),
+	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, work: o.Work, runs: runview.NewReader(16),
 		key: hex.EncodeToString(b), start: o.Start, output: o.Output, probe: o.Probe, credentials: o.Credentials, answers: &answers{running: map[string]bool{}}}
 	if o.Config.Sandbox != nil {
 		srv.engine = o.Config.Sandbox.Engine

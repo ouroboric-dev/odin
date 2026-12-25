@@ -1,8 +1,8 @@
 // Package runclean cleans old runs at three levels (spec run-cleaning §3): forget a run's lines of the index, remove
-// its folder and its containers, or remove the disposable clone that holds it. Make decides, for each run of a
+// its folder and its containers (for a run in a copy, the whole copy), or remove the disposable clone that holds it. Make decides, for each run of a
 // request, whether it may go and what would go; Apply removes it, looking at every run again first. No path comes from
 // a request: a run is named by its id, or by the folder the index holds for it, and every folder Apply removes is one
-// of the index's run folders or, at level clone, the project above it.
+// of the index's run folders or, at level clone, the project above it, or the copy that is certainly the run's (copyOf).
 package runclean
 
 import (
@@ -66,6 +66,9 @@ type Request struct {
 	Engine string
 	// Config is the file that names Engine, or "".
 	Config string
+	// Work is the operator's work folder, whose runs/ holds the copies that runs work in, or "" when it is not known. A
+	// run in a copy goes at levels run and clone with its whole copy, and only one of this work folder does.
+	Work string
 }
 
 // Decision is what the plan says of one run.
@@ -81,6 +84,8 @@ type Decision struct {
 	// Bytes is what would go: the regular files of the run's folder, or at level clone of the project and of the work
 	// folder when it goes. Two runs of one clone count the clone once, on the first of them.
 	Bytes int64
+	// Copy is the folder <work>/runs/<run id> that goes whole, "" for a run in place and at level forget.
+	Copy string
 }
 
 // Plan is the decisions of a request, in the order it named the runs.
@@ -91,6 +96,7 @@ type Plan struct {
 	// keeps to.
 	made, skipRefused, discard, noContainers bool
 	engine                                   string
+	work                                     string // the request's Work
 	config                                   string // the file that names engine, or ""
 }
 
@@ -138,7 +144,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine, config: req.Config}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine, config: req.Config, work: req.Work}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -249,6 +255,10 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 	if req.Level == Forget {
 		return ""
 	}
+	root, reason := copyOf(req.Work, ref)
+	if reason != "" {
+		return reason
+	}
 	if reason := runFolder(d.Project, ref.Dir); reason != "" {
 		return reason
 	}
@@ -260,6 +270,20 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		return symlink(ref.Dir, link)
 	}
 	d.Bytes = bytes
+	level := req.Level
+	if root != "" {
+		if reason := copyHolds(d.Project, ref.Run, probe, true); reason != "" {
+			return reason
+		}
+		if !req.DiscardUnpushed {
+			return onlyCopy(ref.Run, root)
+		}
+		if d.Bytes, _, err = scanAll(root); err != nil {
+			return fmt.Sprintf("cannot read %s: %v", root, err)
+		}
+		// The levels run and clone are one for a copy.
+		d.Copy, d.Level, level = root, Run, Run
+	}
 	if !req.DiscardUnpushed {
 		if reason := unpushed(ref, probe); reason != "" {
 			return reason
@@ -279,7 +303,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		d.ByEngine = reason != ""
 		return reason
 	}
-	if req.Level != Clone {
+	if level != Clone {
 		return engine()
 	}
 	if !ref.Disposable {
@@ -439,14 +463,23 @@ func symlink(dir, link string) string {
 }
 
 // scan is the bytes of the regular files under dir, and the first symlink at or under it, which it never follows.
-func scan(dir string) (bytes int64, link string, err error) {
+func scan(dir string) (bytes int64, link string, err error) { return walk(dir, true) }
+
+// scanAll is scan of a folder that may hold symlinks: it goes on past the first.
+func scanAll(dir string) (bytes int64, link string, err error) { return walk(dir, false) }
+
+func walk(dir string, stop bool) (bytes int64, link string, err error) {
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			link = p
-			return filepath.SkipAll
+			if link == "" {
+				link = p
+			}
+			if stop {
+				return filepath.SkipAll
+			}
 		}
 		if d.Type().IsRegular() {
 			info, err := d.Info()
