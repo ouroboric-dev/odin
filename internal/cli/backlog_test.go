@@ -43,7 +43,7 @@ func item(key, state, title string) string {
 	return `{"ref":"r-` + key + `","key":"` + key + `","title":"` + title + `","body":"the body","state":"` + state + `","url":"https://tracker.example/` + key + `"}`
 }
 
-// fakeAdapter writes an adapter that saves each request as req-<n>.json and its environment as env-<n> in dir, then prints answers[op]; a get shows the state of the last update that set one.
+// fakeAdapter writes an adapter that saves each request as req-<n>.json and its environment as env-<n> in dir, then prints answers[op]; a get shows the state of the last update that set one, and an update with no state is answered by ans-comment when there is one.
 func fakeAdapter(t *testing.T, answers map[string]string) (command, dir string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -60,6 +60,7 @@ cat > "$d/req-$n.json"
 env > "$d/env-$n"
 op=$(sed -n 's/.*"op":"\([a-z]*\)".*/\1/p' "$d/req-$n.json")
 case $op in update) st=$(sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$d/req-$n.json"); [ -n "$st" ] && printf '%s' "$st" > "$d/state" ;; esac
+if [ "$op" = update ] && [ -z "$st" ] && [ -f "$d/ans-comment" ]; then cat "$d/ans-comment"; exit; fi
 if [ "$op" = get ] && [ -f "$d/state" ]; then sed "s/\"state\":\"[^\"]*\"/\"state\":\"$(cat "$d/state")\"/" "$d/ans-get"; else cat "$d/ans-$op" 2>/dev/null; fi
 `
 	command = filepath.Join(dir, "adapter")

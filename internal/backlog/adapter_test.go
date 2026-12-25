@@ -593,12 +593,6 @@ func TestAnErrorAnswerIsTamed(t *testing.T) {
 		}
 		return ans, ae
 	}
-	tame := func(t *testing.T, s string) {
-		t.Helper()
-		if strings.ContainsAny(s, "\x1b\n\u202e\u2066") || len([]rune(s)) > 500 || strings.Contains(s, fakeToken) {
-			t.Errorf("not tame, %d characters: %q", len([]rune(s)), s)
-		}
-	}
 	for name, e := range map[string]string{
 		"message": `{"kind":"invalid","message":"` + hostile + `"}`,
 		"state":   `{"kind":"moved","message":"m","state":"` + hostile + `"}`,
@@ -608,7 +602,10 @@ func TestAnErrorAnswerIsTamed(t *testing.T) {
 			t.Parallel()
 			_, ae := answer(t, `{"version":2,"op":"get","error":`+e+`}`)
 			s := ae.Error()
-			tame(t, s)
+			fixed := len("the tracker answered unknown_state: m; the tracker's states: ")
+			if strings.ContainsAny(s, "\x1b\n\u202e\u2066") || len([]rune(s)) > lineLimit+fixed+len(", z") {
+				t.Errorf("not tame, %d characters: %q", len([]rune(s)), s)
+			}
 			if !strings.Contains(s, "a [2Jb cxx") {
 				t.Errorf("the text is lost: %q", s)
 			}
@@ -639,4 +636,106 @@ func TestAnErrorAnswerIsTamed(t *testing.T) {
 			t.Errorf("stale = %q, %v", ans.Stale, err)
 		}
 	})
+}
+
+func TestALongMessageDoesNotHideTheState(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 1000)
+	for name, e := range map[string]gungnir.TrackerError{
+		"state":  {Kind: gungnir.TrackerErrorMoved, Message: long, State: "Done"},
+		"states": {Kind: gungnir.TrackerErrorUnknownState, Message: long, States: []string{"Todo", "Done"}},
+	} {
+		s := (&AnswerError{Err: e}).Error()
+		if !strings.HasSuffix(s, "Done") || strings.Contains(s, strings.Repeat("x", lineLimit+1)) {
+			t.Errorf("%s: %q", name, s)
+		}
+	}
+	for name, e := range map[string]gungnir.TrackerError{
+		"state":  {Kind: gungnir.TrackerErrorMoved, Message: "m", State: long},
+		"states": {Kind: gungnir.TrackerErrorUnknownState, Message: "m", States: []string{long, long}},
+	} {
+		if s := (&AnswerError{Err: e}).Error(); strings.Contains(s, strings.Repeat("x", lineLimit+1)) {
+			t.Errorf("a long %s is not cut: %d characters", name, len(s))
+		}
+	}
+}
+
+func TestATokenWithAMarkInsideIsNotPrinted(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	get := gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"}
+	for name, mark := range map[string]string{
+		"left to right": "\u200e", "override": "\u202e", "isolate": "\u2066", "arabic": "\u061c",
+		"zero width space": "\u200b", "byte order mark": "\ufeff", "soft hyphen": "\u00ad", "word joiner": "\u2060",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			split := fakeToken[:4] + mark + fakeToken[4:] // as the JSON escape writes it
+			c, _ := opAdapter(t, describeBoth, `{"version":2,"op":"get","error":{"kind":"invalid","message":"bad `+split+`"},"not_sent":"at `+split+`"}`)
+			c.Entry.Settings = map[string]string{"sync": "no"}
+			ans, err := doRetry(c, ctx, get)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			lines := append(News(ans, time.Now()), err.Error())
+			want := []string{"warning: a change is not sent to the tracker: at [REDACTED]", "the tracker answered invalid: bad [REDACTED]"}
+			if !slices.Equal(lines, want) {
+				t.Errorf("printed %q", lines)
+			}
+		})
+	}
+	t.Run("a text with a mark and no token stays as written", func(t *testing.T) {
+		t.Parallel()
+		if got := redact("a\u200bb", fakeToken); got != "a\u200bb" {
+			t.Errorf("redact = %q", got)
+		}
+	})
+}
+
+func TestTheTokenIsNotPrintedFromOtherTexts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	escaped := `\u0066` + fakeToken[1:]
+	split := fakeToken[:4] + `\u200e` + fakeToken[4:]
+	for name, tracker := range map[string]string{"escaped": escaped, "split": split, "hostile": `a\u001b\u202eb`} {
+		t.Run("the tracker's name, "+name, func(t *testing.T) {
+			t.Parallel()
+			c, _ := opAdapter(t, strings.Replace(describeOne, `"github"`, `"`+tracker+`"`, 1), "")
+			_, err := c.Describe(ctx)
+			var ref *Refusal
+			if !errors.As(err, &ref) || strings.Contains(err.Error(), fakeToken) || strings.ContainsAny(err.Error(), "\x1b\u200e\u202e") {
+				t.Errorf("err = %q", err)
+			}
+		})
+	}
+	item := `{"ref":"r","key":"K-1","title":"t ` + escaped + `","body":"b ` + split + `","state":"open"}`
+	for op, answer := range map[gungnir.TrackerOp]string{
+		gungnir.TrackerOpGet:  `{"version":1,"op":"get","item":` + item + `}`,
+		gungnir.TrackerOpList: `{"version":1,"op":"list","items":[` + item + `]}`,
+	} {
+		t.Run("an item of "+string(op), func(t *testing.T) {
+			t.Parallel()
+			c, _ := opAdapter(t, describeOne, answer)
+			ans, err := doRetry(c, ctx, gungnir.TrackerRequest{Op: op, Key: "K-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ans.Item != nil {
+				ans.Items = append(ans.Items, *ans.Item)
+			}
+			if len(ans.Items) != 1 || ans.Items[0].Title != "t [REDACTED]" || ans.Items[0].Body != "b [REDACTED]" {
+				t.Errorf("items = %+v", ans.Items)
+			}
+		})
+	}
+}
+
+func TestDoRefusesAnErrorOfVersion2ToARequestOfVersion1(t *testing.T) {
+	t.Parallel()
+	c, _ := opAdapter(t, describeBoth, `{"version":2,"op":"get","error":{"kind":"invalid","message":"no"}}`)
+	_, err := doRetry(c, context.Background(), gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"})
+	var ae *AnswerError
+	if err == nil || errors.As(err, &ae) || !strings.Contains(err.Error(), "the answer has the version 2") {
+		t.Errorf("err = %v", err)
+	}
 }

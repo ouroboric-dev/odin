@@ -1278,3 +1278,89 @@ func TestRunItemNotSentIsNotKept(t *testing.T) {
 		}
 	})
 }
+
+// Each place of a run that asks the adapter prints the news of the answer: the lines are counted, so that none can be
+// left out unseen.
+func TestRunItemPrintsTheNewsFromEachPlace(t *testing.T) {
+	t.Parallel()
+	const stale, notSent = "the tracker's copy is not up to date: no agent", "a change is not sent to the tracker: the push failed"
+	setup := func(t *testing.T, get, update string) (dir, config, adir string) {
+		t.Helper()
+		dir, config = itemProject(t, map[string]string{"describe": describeBoth, "get": get, "update": update})
+		withSettings(t, config, "{sync: yes}")
+		return dir, config, adirOf(t, config)
+	}
+	start := func(t *testing.T, dir, config string) (int, string) {
+		t.Helper()
+		code, _, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		return code, errOut
+	}
+	staleGet := v2(getAns(), `,"stale":"no agent"`)
+
+	t.Run("readItem", func(t *testing.T) {
+		t.Parallel()
+		dir, config, _ := setup(t, strings.Replace(staleGet, `"state":"todo"`, `"state":"open"`, 1), v2(updateAns, ""))
+		code, errOut := start(t, dir, config)
+		if n := strings.Count(errOut, stale); code != ExitRefused || n != 1 {
+			t.Errorf("exit %d, %d lines: %s", code, n, errOut)
+		}
+	})
+
+	t.Run("warnChanged", func(t *testing.T) {
+		t.Parallel()
+		dir, config, adir := setup(t, v2(getAns(), ""), v2(updateAns, ""))
+		if code, errOut := start(t, dir, config); code != ExitStopped {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if err := os.WriteFile(filepath.Join(adir, "ans-get"), []byte(staleGet), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		id := runID(t, dir)
+		_, _, errOut := runItem(t, "approve", id, pendingGate(t, dir, id), "--project", dir)
+		if n := strings.Count(errOut, stale); n != 1 {
+			t.Errorf("%d lines: %s", n, errOut)
+		}
+	})
+
+	// kept sends an update kept in a started run, and returns what it printed and whether it is still kept.
+	kept := func(t *testing.T, pending, ans, commentAns string) (string, bool) {
+		t.Helper()
+		dir, config, adir := setup(t, v2(getAns(), ""), v2(updateAns, ""))
+		if code, errOut := start(t, dir, config); code != ExitStopped {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		id := runID(t, dir)
+		setUpdate(t, adir, ans)
+		if commentAns != "" {
+			if err := os.WriteFile(filepath.Join(adir, "ans-comment"), []byte(commentAns), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".factory", "runs", id, "tracker-pending.json"), []byte(pending), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		c := &command{ctx: context.Background(), out: &out, err: &out,
+			environ: func() []string { return []string{"PATH=" + os.Getenv("PATH"), "MY_TOKEN=fake-token-123"} }}
+		c.sendPending(dir, id)
+		_, _, still := readPendingFile(t, dir, id)
+		return out.String(), still
+	}
+
+	t.Run("sendKept", func(t *testing.T) {
+		t.Parallel()
+		out, still := kept(t, `{"op":"update","key":"B-7","id":"i","comment":"x"}`, v2(updateAns, `,"not_sent":"the push failed"`), "")
+		if n := strings.Count(out, notSent); n != 1 || still {
+			t.Errorf("%d lines, kept %v: %s", n, still, out)
+		}
+	})
+
+	t.Run("resendComment", func(t *testing.T) {
+		t.Parallel()
+		out, still := kept(t, `{"op":"update","key":"B-7","id":"i","comment":"x","state":"doing","expected":"todo"}`,
+			`{"version":2,"op":"update","error":{"kind":"moved","message":"no","state":"elsewhere"}}`, v2(updateAns, `,"not_sent":"the push failed"`))
+		if n := strings.Count(out, notSent); n != 1 || still || !strings.Contains(out, "skipped") {
+			t.Errorf("%d lines, kept %v: %s", n, still, out)
+		}
+	})
+}

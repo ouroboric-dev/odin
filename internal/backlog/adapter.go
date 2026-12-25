@@ -23,19 +23,20 @@ var Timeout = 60 * time.Second
 // AnswerError is an error the tracker answered with.
 type AnswerError struct{ Err gungnir.TrackerError }
 
-// Error is one line, tamed as the news is, since its text is the adapter's. Err holds the fields as the adapter wrote
+// Error is one line. Each text of the adapter's in it is tamed on its own, as the news is, so that a long message never
+// hides the state. Err holds the fields as the adapter wrote
 // them, for code that compares them.
 func (e *AnswerError) Error() string {
-	s := "the tracker answered " + string(e.Err.Kind) + ": " + e.Err.Message
+	s := "the tracker answered " + string(e.Err.Kind) + ": " + Tame(e.Err.Message)
 	switch e.Err.Kind {
 	case gungnir.TrackerErrorMoved:
-		s += "; the item is now in " + e.Err.State
+		s += "; the item is now in " + Tame(e.Err.State)
 	case gungnir.TrackerErrorUnknownState:
 		if len(e.Err.States) > 0 {
-			s += "; the tracker's states: " + strings.Join(e.Err.States, ", ")
+			s += "; the tracker's states: " + Tame(strings.Join(e.Err.States, ", "))
 		}
 	}
-	return Tame(s)
+	return s
 }
 
 // mappedStates lists every state word of the stage map, each once, in stage flow order and then map order.
@@ -147,10 +148,19 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 	return ans, nil
 }
 
-// redactText takes the token out of the decoded texts of an answer's error and news: in the bytes it may be written
-// with escapes, which the first pass does not see.
+// redactText takes the token out of the decoded texts of an answer's error, news and items: in the bytes it may be
+// written with escapes, which the first pass does not see.
 func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 	ans.NotSent, ans.Stale = redact(ans.NotSent, c.Token), redact(ans.Stale, c.Token)
+	item := func(it *gungnir.TrackerWireItem) {
+		it.Title, it.Body = redact(it.Title, c.Token), redact(it.Body, c.Token)
+	}
+	if ans.Item != nil {
+		item(ans.Item)
+	}
+	for i := range ans.Items {
+		item(&ans.Items[i])
+	}
 	if e := ans.Error; e != nil {
 		e.Message, e.State = redact(e.Message, c.Token), redact(e.State, c.Token)
 		for i := range e.States {
@@ -186,7 +196,7 @@ func Tame(s string) string {
 	out := make([]rune, 0, lineLimit)
 	for _, r := range s {
 		switch {
-		case r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069'):
+		case turnsText(r):
 			continue
 		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
 			r = ' '
@@ -214,11 +224,29 @@ func News(ans gungnir.TrackerAnswer, now time.Time) []string {
 	return lines
 }
 
+// redact puts [REDACTED] for the token in s. It also looks for the token in s without the characters that Tame drops
+// and those of no width, which would else hide it until Tame joins its halves; when it is there, the text comes back
+// without them.
 func redact(s, token string) string {
 	if token == "" {
 		return s
 	}
-	return strings.ReplaceAll(s, token, "[REDACTED]")
+	s = strings.ReplaceAll(s, token, "[REDACTED]")
+	bare := strings.Map(func(r rune) rune {
+		if turnsText(r) || r == '\u200b' || r == '\ufeff' || r == '\u00ad' || r == '\u2060' {
+			return -1
+		}
+		return r
+	}, s)
+	if strings.Contains(bare, token) {
+		return strings.ReplaceAll(bare, token, "[REDACTED]")
+	}
+	return s
+}
+
+// turnsText says that r changes the direction of text.
+func turnsText(r rune) bool {
+	return r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
 }
 
 // Describe asks the adapter what it is and what it can do, and checks it serves the umbrella's tracker type.
@@ -228,7 +256,7 @@ func (c *Config) Describe(ctx context.Context) (gungnir.TrackerAnswer, error) {
 		return ans, err
 	}
 	if ans.Tracker != c.Tracker.Type {
-		return ans, refuse("the adapter %s serves the tracker %s, but umbrella.yaml's tracker block says %s", c.Entry.Command, ans.Tracker, c.Tracker.Type)
+		return ans, refuse("the adapter %s serves the tracker %s, but umbrella.yaml's tracker block says %s", c.Entry.Command, Tame(redact(ans.Tracker, c.Token)), c.Tracker.Type)
 	}
 	return ans, nil
 }
