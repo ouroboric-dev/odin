@@ -23,6 +23,8 @@ var Timeout = 60 * time.Second
 // AnswerError is an error the tracker answered with.
 type AnswerError struct{ Err gungnir.TrackerError }
 
+// Error is one line, tamed as the news is, since its text is the adapter's. Err holds the fields as the adapter wrote
+// them, for code that compares them.
 func (e *AnswerError) Error() string {
 	s := "the tracker answered " + string(e.Err.Kind) + ": " + e.Err.Message
 	switch e.Err.Kind {
@@ -33,7 +35,7 @@ func (e *AnswerError) Error() string {
 			s += "; the tracker's states: " + strings.Join(e.Err.States, ", ")
 		}
 	}
-	return s
+	return Tame(s)
 }
 
 // mappedStates lists every state word of the stage map, each once, in stage flow order and then map order.
@@ -118,6 +120,7 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return gungnir.TrackerAnswer{}, bad("more than one JSON value")
 	}
+	c.redactText(&ans)
 	if ans.Op != req.Op {
 		return gungnir.TrackerAnswer{}, bad(fmt.Sprintf("the answer is for the op %q", ans.Op))
 	}
@@ -142,6 +145,18 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 		c.versions = ans.Versions
 	}
 	return ans, nil
+}
+
+// redactText takes the token out of the decoded texts of an answer's error and news: in the bytes it may be written
+// with escapes, which the first pass does not see.
+func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
+	ans.NotSent, ans.Stale = redact(ans.NotSent, c.Token), redact(ans.Stale, c.Token)
+	if e := ans.Error; e != nil {
+		e.Message, e.State = redact(e.Message, c.Token), redact(e.State, c.Token)
+		for i := range e.States {
+			e.States[i] = redact(e.States[i], c.Token)
+		}
+	}
 }
 
 // faults is the text of a failed check of an answer. The faults at a field come first: the protocol is one schema of

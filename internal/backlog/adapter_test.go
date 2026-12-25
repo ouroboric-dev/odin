@@ -574,3 +574,69 @@ func TestNewsIsCutAndHoldsNoDirectionMark(t *testing.T) {
 		}
 	}
 }
+
+func TestAnErrorAnswerIsTamed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	get := gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"}
+	// hostile is a JSON text: an escape, a mark that turns the text, a line break and a length past the cut.
+	hostile := `a\u001b[2J\u202eb\nc\u2066` + strings.Repeat("x", 1000)
+	escaped := `\u0066` + fakeToken[1:] // the token, written so that its bytes are not in the answer
+	answer := func(t *testing.T, doc string) (gungnir.TrackerAnswer, *AnswerError) {
+		t.Helper()
+		c, _ := opAdapter(t, describeBoth, doc)
+		c.Entry.Settings = map[string]string{"sync": "no"}
+		ans, err := doRetry(c, ctx, get)
+		var ae *AnswerError
+		if !errors.As(err, &ae) {
+			t.Fatalf("err = %v", err)
+		}
+		return ans, ae
+	}
+	tame := func(t *testing.T, s string) {
+		t.Helper()
+		if strings.ContainsAny(s, "\x1b\n\u202e\u2066") || len([]rune(s)) > 500 || strings.Contains(s, fakeToken) {
+			t.Errorf("not tame, %d characters: %q", len([]rune(s)), s)
+		}
+	}
+	for name, e := range map[string]string{
+		"message": `{"kind":"invalid","message":"` + hostile + `"}`,
+		"state":   `{"kind":"moved","message":"m","state":"` + hostile + `"}`,
+		"states":  `{"kind":"unknown_state","message":"m","states":["` + hostile + `","z\u202e"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, ae := answer(t, `{"version":2,"op":"get","error":`+e+`}`)
+			s := ae.Error()
+			tame(t, s)
+			if !strings.Contains(s, "a [2Jb cxx") {
+				t.Errorf("the text is lost: %q", s)
+			}
+		})
+	}
+	t.Run("the fields stay as the adapter wrote them, for code that compares them", func(t *testing.T) {
+		t.Parallel()
+		_, ae := answer(t, `{"version":2,"op":"get","error":{"kind":"moved","message":"m","state":"In\u202eProgress"}}`)
+		if ae.Err.State != "In\u202eProgress" {
+			t.Errorf("state = %q", ae.Err.State)
+		}
+	})
+	t.Run("a token written escaped", func(t *testing.T) {
+		t.Parallel()
+		for _, e := range []string{
+			`{"kind":"moved","message":"bad ` + escaped + `","state":"` + escaped + `"}`,
+			`{"kind":"unknown_state","message":"m","states":["` + escaped + `"]}`,
+		} {
+			ans, ae := answer(t, `{"version":2,"op":"get","error":`+e+`,"not_sent":"`+escaped+`"}`)
+			all := ae.Error() + ae.Err.Message + ae.Err.State + strings.Join(ae.Err.States, " ") + ans.NotSent
+			if strings.Contains(all, fakeToken) || !strings.Contains(ae.Error(), "[REDACTED]") {
+				t.Errorf("the token is left: %q", all)
+			}
+		}
+		c, _ := opAdapter(t, describeBoth, `{"version":2,"op":"get","item":{"ref":"r","key":"K-1","title":"t","body":"","state":"open"},"stale":"`+escaped+`"}`)
+		c.Entry.Settings = map[string]string{"sync": "no"}
+		if ans, err := doRetry(c, ctx, get); err != nil || ans.Stale != "[REDACTED]" {
+			t.Errorf("stale = %q, %v", ans.Stale, err)
+		}
+	})
+}

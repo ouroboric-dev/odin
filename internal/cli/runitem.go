@@ -314,7 +314,7 @@ func refusedMove(err error, req gungnir.TrackerRequest) (string, bool) {
 		if ae.Err.Kind == gungnir.TrackerErrorMoved {
 			seen = ae.Err.State
 		}
-		return "move to " + req.State + " skipped: the item is in " + seen, true
+		return backlog.Tame("move to " + req.State + " skipped: the item is in " + seen), true
 	}
 	return "", false
 }

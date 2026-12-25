@@ -1186,7 +1186,9 @@ Settings and the answer (tracker protocol version 2):
   removed from it. An answer has the version of its request, or version 1 when it is an error.
 - `not_sent`, `stale` and `as_of` print on standard error, beside an error too, one line each, cut at 500 characters,
   with no control character and no character that changes the direction of text (`backlog.News`, `backlog.Tame`).
-  Standard output and the exit code do not change. An update answered with `not_sent` and no error is done: a run saves
+  The text of an `error` answer (`message`, `state`, `states`) is cut and cleaned the same way where it prints; the
+  token is taken out of it and of the news also where the adapter wrote it with escapes. Standard output and the exit
+  code do not change. An update answered with `not_sent` and no error is done: a run saves
   the item's new state and keeps nothing in `tracker-pending.json`.
 
 `ygg run start --item <key>` starts a run from a tracker item. As built:

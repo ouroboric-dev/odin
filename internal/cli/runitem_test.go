@@ -404,6 +404,17 @@ func TestRunItemStarted(t *testing.T) {
 			t.Errorf("item_state = %v", st["item_state"])
 		}
 	})
+	t.Run("the state of a moved item is cleaned where it prints", func(t *testing.T) {
+		t.Parallel()
+		_, adir, errOut, _ := startItem(t, map[string]string{"describe": describeWith(canAll), "get": getAns(),
+			"update": `{"version":1,"op":"update","error":{"kind":"moved","message":"no","state":"In\u001b\u202eProgress"}}`},
+			append(append([]string(nil), moves...), pub...)...)
+		ups, _ := startUpdates(t, adir)
+		const line = "move to doing skipped: the item is in In Progress"
+		if len(ups) != 2 || !strings.Contains(ups[1].Comment, line) || !strings.Contains(errOut, line) || strings.ContainsAny(errOut, "\x1b\u202e") {
+			t.Errorf("updates %+v, standard error %q", ups, errOut)
+		}
+	})
 	for _, kind := range []string{"moved", "unknown_state", "transition_refused"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
