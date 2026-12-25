@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 // Timeout is how long an adapter may run for one request. Only tests change it.
@@ -47,11 +49,28 @@ func (c *Config) mappedStates() []string {
 	return words
 }
 
-// Do runs the adapter once with req and returns its checked answer.
+// Do runs the adapter once with req and returns its checked answer. When the tracker answers an error, the answer
+// comes back beside the *AnswerError, so that its news is not lost.
+//
+// An entry with settings is asked in version 2 of the protocol, with the settings, for every operation but describe.
+// The adapter's describe comes first, once, and an adapter that does not list version 2 is refused.
 func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.TrackerAnswer, error) {
 	req.Version = gungnir.TrackerProtocolVersion
 	req.MappedStates = c.mappedStates()
 	req.Target = &gungnir.TrackerTarget{Scope: c.Entry.Scope, URL: c.Entry.URL}
+	if len(c.Entry.Settings) > 0 && req.Op != gungnir.TrackerOpDescribe {
+		if c.versions == nil {
+			if _, err := c.Do(ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpDescribe}); err != nil {
+				return gungnir.TrackerAnswer{}, err
+			}
+		}
+		if !slices.Contains(c.versions, gungnir.TrackerProtocolVersionSettings) {
+			return gungnir.TrackerAnswer{}, refuse("trackers: project %q: the adapter %s does not speak version %d of the tracker protocol, which settings need",
+				c.Entry.Project, c.Entry.Command, gungnir.TrackerProtocolVersionSettings)
+		}
+		req.Version = gungnir.TrackerProtocolVersionSettings
+		req.Target.Settings = c.Entry.Settings
+	}
 	in, err := json.Marshal(req)
 	if err != nil {
 		return gungnir.TrackerAnswer{}, err
@@ -77,13 +96,18 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 		data = bytes.ReplaceAll(data, []byte(c.Token), []byte("[REDACTED]"))
 	}
 	bad := func(detail string) error {
-		return fmt.Errorf("the answer of the adapter %s to %s is missing or does not parse: %s", c.Entry.Command, req.Op, detail)
+		// The detail may quote the adapter's own text.
+		return fmt.Errorf("the answer of the adapter %s to %s is missing or does not parse: %s", c.Entry.Command, req.Op, Tame(redact(detail, c.Token)))
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		if runErr != nil {
 			return gungnir.TrackerAnswer{}, bad(redact(runErr.Error(), c.Token))
 		}
 		return gungnir.TrackerAnswer{}, bad("the adapter printed nothing")
+	}
+	// Every rule of the protocol on an answer holds here, those on the news and on the version among them.
+	if err := schema.ValidateTrackerAnswer(data); err != nil {
+		return gungnir.TrackerAnswer{}, bad(faults(err))
 	}
 	var ans gungnir.TrackerAnswer
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -97,11 +121,12 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 	if ans.Op != req.Op {
 		return gungnir.TrackerAnswer{}, bad(fmt.Sprintf("the answer is for the op %q", ans.Op))
 	}
-	if ans.Version != gungnir.TrackerProtocolVersion {
+	// An adapter that does not speak the request's version says so in version 1.
+	if ans.Version != req.Version && (ans.Error == nil || ans.Version != gungnir.TrackerProtocolVersion) {
 		return gungnir.TrackerAnswer{}, bad(fmt.Sprintf("the answer has the version %d", ans.Version))
 	}
 	if ans.Error != nil {
-		return gungnir.TrackerAnswer{}, &AnswerError{Err: *ans.Error}
+		return ans, &AnswerError{Err: *ans.Error}
 	}
 	if ans.Item != nil {
 		if err := ans.Item.Check(); err != nil {
@@ -113,7 +138,65 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 			return gungnir.TrackerAnswer{}, bad(fmt.Sprintf("item %q: %v", it.Key, err))
 		}
 	}
+	if req.Op == gungnir.TrackerOpDescribe {
+		c.versions = ans.Versions
+	}
 	return ans, nil
+}
+
+// faults is the text of a failed check of an answer. The faults at a field come first: the protocol is one schema of
+// every operation's answer, so the others are long, and the line is cut.
+func faults(err error) string {
+	var ve *schema.ValidationError
+	if !errors.As(err, &ve) {
+		return err.Error()
+	}
+	var at, rest []string
+	for _, e := range ve.Errors {
+		if strings.HasPrefix(e, "/") && !strings.HasPrefix(e, "/op ") && !strings.HasPrefix(e, "/version ") {
+			at = append(at, e)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	return string(ve.Contract) + ": " + strings.Join(append(at, rest...), "; ")
+}
+
+// lineLimit is the most characters of a line that ygg prints from an adapter's news.
+const lineLimit = 500
+
+// Tame makes s fit to print on a terminal as one line: every line break and control character is a space, a character
+// that changes the direction of text is gone, and no more than 500 characters are left.
+func Tame(s string) string {
+	out := make([]rune, 0, lineLimit)
+	for _, r := range s {
+		switch {
+		case r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069'):
+			continue
+		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+			r = ' '
+		}
+		if out = append(out, r); len(out) == lineLimit {
+			break
+		}
+	}
+	return string(out)
+}
+
+// News returns the lines a person should see about the tracker's copy, or nil. now is the time the age is counted to.
+func News(ans gungnir.TrackerAnswer, now time.Time) []string {
+	var lines []string
+	if ans.NotSent != "" {
+		lines = append(lines, Tame("warning: a change is not sent to the tracker: "+ans.NotSent))
+	}
+	if ans.Stale != "" {
+		lines = append(lines, Tame("warning: the tracker's copy is not up to date: "+ans.Stale))
+	}
+	if at, err := time.Parse(time.RFC3339, ans.AsOf); err == nil {
+		age := max(now.Sub(at), 0).Truncate(time.Second)
+		lines = append(lines, Tame("the answer is from the tracker's copy, last pulled "+age.String()+" ago"))
+	}
+	return lines
 }
 
 func redact(s, token string) string {

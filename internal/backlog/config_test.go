@@ -294,3 +294,69 @@ func TestResolveTakesTheTokenFromACommand(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveHandsTheEngineToAContainerEntry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const engine = "unix:///run/user/1000/podman/podman.sock"
+	environ := []string{"CONTAINER_HOST=unix:///run/podman/other.sock", "PATH=/usr/bin", "SHOP_TOKEN=x"}
+	resolve := func(t *testing.T, settings, sandbox string) (*Config, error, bool) {
+		t.Helper()
+		dir := project(t, umbrellaBody, "")
+		body := entry(dir, "SHOP_TOKEN") + settings + sandbox
+		asked := false
+		c, err := Resolve(ctx, dir, factory(t, body), environ, load, func(ctx context.Context, e schema.FactoryTracker) (string, bool, error) {
+			asked = true
+			return byVariable(environ)(ctx, e)
+		})
+		return c, err, asked
+	}
+	engines := func(c *Config) []string {
+		var out []string
+		for _, kv := range c.Env {
+			if strings.HasPrefix(kv, "CONTAINER_HOST=") {
+				out = append(out, kv)
+			}
+		}
+		return out
+	}
+	const container = "    settings: {run: container}\n"
+	sandbox := "sandbox:\n  engine: " + engine + "\n"
+
+	for name, tc := range map[string]struct {
+		settings, sandbox string
+		want              []string
+	}{
+		"a container entry": {container, sandbox, []string{"CONTAINER_HOST=" + engine}},
+		"empty mounts":      {container, sandbox + "  mounts: []\n", []string{"CONTAINER_HOST=" + engine}},
+		"run host":          {"    settings: {run: host}\n", sandbox, nil},
+		"other settings":    {"    settings: {sync: yes}\n", sandbox, nil},
+		"no settings":       {"", sandbox, nil},
+		"host, no sandbox":  {"    settings: {run: host}\n", "", nil},
+		"host with mounts":  {"", sandbox + "  mounts: [{host: /a, engine: /b}]\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, err, _ := resolve(t, tc.settings, tc.sandbox)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := engines(c); !slices.Equal(got, tc.want) {
+				t.Errorf("CONTAINER_HOST: %v, want %v", got, tc.want)
+			}
+		})
+	}
+	for name, tc := range map[string]struct{ sandbox, want string }{
+		"no sandbox": {"", "runs in a container, and the config names no sandbox.engine"},
+		"mounts":     {sandbox + "  mounts: [{host: /a, engine: /b}]\n", "runs in a container, which does not work with sandbox.mounts yet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err, asked := resolve(t, container, tc.sandbox)
+			wantRefusal(t, err, `trackers: project "`, tc.want)
+			if asked {
+				t.Error("the token was asked for")
+			}
+		})
+	}
+}

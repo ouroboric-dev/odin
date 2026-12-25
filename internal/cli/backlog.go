@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/backlog"
@@ -38,6 +39,20 @@ func (c *command) backlogFail(err error) int {
 		return ExitRefused
 	}
 	return ExitFailed
+}
+
+// printNews prints what the answer says about the adapter's copy of the tracker, each line after prefix, on w.
+func printNews(w io.Writer, prefix string, ans gungnir.TrackerAnswer) {
+	for _, line := range backlog.News(ans, time.Now()) {
+		fmt.Fprintln(w, backlog.Tame(prefix+line))
+	}
+}
+
+// ask is cfg.Do for a command of ygg backlog: it prints the news of the answer, beside an error too.
+func (c *command) ask(cfg *backlog.Config, req gungnir.TrackerRequest) (gungnir.TrackerAnswer, error) {
+	ans, err := cfg.Do(c.ctx, req)
+	printNews(c.err, "ygg backlog: ", ans)
+	return ans, err
 }
 
 // backlogList runs ygg backlog list: the tracker's items in the stages asked for.
@@ -84,7 +99,7 @@ func (c *command) backlogList(args []string) int {
 			states = append(states, cfg.Tracker.Stages[st]...)
 		}
 	}
-	ans, err := cfg.Do(c.ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpList, States: states})
+	ans, err := c.ask(cfg, gungnir.TrackerRequest{Op: gungnir.TrackerOpList, States: states})
 	if err != nil {
 		return c.backlogFail(err)
 	}
@@ -129,7 +144,7 @@ func (c *command) backlogGet(args []string) int {
 	if _, err := cfg.Describe(c.ctx); err != nil {
 		return c.backlogFail(err)
 	}
-	ans, err := cfg.Do(c.ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: pos[0]})
+	ans, err := c.ask(cfg, gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: pos[0]})
 	if err != nil {
 		return c.backlogFail(err)
 	}
@@ -213,7 +228,7 @@ func (c *command) backlogAdd(args []string) int {
 	if err := backlog.Require(desc.Can, "add"); err != nil {
 		return c.backlogFail(err)
 	}
-	ans, err := cfg.Do(c.ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpAdd, Title: title, Body: &body, State: state, ID: newID()})
+	ans, err := c.ask(cfg, gungnir.TrackerRequest{Op: gungnir.TrackerOpAdd, Title: title, Body: &body, State: state, ID: newID()})
 	if err != nil {
 		return c.backlogFail(err)
 	}
@@ -304,7 +319,7 @@ func (c *command) backlogUpdate(args []string) int {
 			return c.backlogFail(err)
 		}
 	}
-	if _, err := cfg.Do(c.ctx, req); err != nil {
+	if _, err := c.ask(cfg, req); err != nil {
 		return c.backlogFail(err)
 	}
 	fmt.Fprintf(c.out, "updated %s\n", pos[0])
@@ -344,7 +359,7 @@ func (c *command) backlogDelete(args []string) int {
 	if err := backlog.Require(desc.Can, "delete"); err != nil {
 		return c.backlogFail(err)
 	}
-	if _, err := cfg.Do(c.ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpDelete, Key: key}); err != nil {
+	if _, err := c.ask(cfg, gungnir.TrackerRequest{Op: gungnir.TrackerOpDelete, Key: key}); err != nil {
 		return c.backlogFail(err)
 	}
 	fmt.Fprintf(c.out, "deleted %s\n", key)

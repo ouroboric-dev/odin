@@ -1170,8 +1170,24 @@ stage map, `moves`), and the operator's entry in the `trackers` list of factory.
 remote or, with no origin, by its absolute folder path, which gives `command`, `scope`, `url` and `token_env` or `token`. `ygg` runs
 the adapter program once for each request, without a shell, in the project folder, with a fixed 60-second limit. Every request carries `mapped_states`: every state word of the stage map, each once, in stage flow order (triage, ready, active, review, done, dropped) and then as the map lists them. It says nothing about stages; `ygg` alone applies the map. With no state word in the map, the field is left out. Its
 environment holds only `PATH`, `HOME`, `TMPDIR`, the locale variables and `YGG_TRACKER_TOKEN`, which is set to the
-entry's token: the answer of `token.command`, or the variable that `token_env` names. It refuses a factory.yaml inside the project, since a run could change it. `ygg backlog`
+entry's token: the answer of `token.command`, or the variable that `token_env` names, and `CONTAINER_HOST` as below. It refuses a factory.yaml inside the project, since a run could change it. `ygg backlog`
 is not `ygg view board`, which shows a run's own tasks. Exit codes: 0 done, 1 the adapter failed, 2 refused.
+
+Settings and the answer (tracker protocol version 2):
+
+- An entry with `settings` sends every request but `describe` in version 2, with the settings in its `target`. The
+  adapter's `describe`, asked in version 1 without them, comes first; an adapter whose `versions` lack 2 is refused
+  (exit 2) and gets no other request. An entry without settings, or with an empty map, sends version 1 as before. `ygg`
+  reads one setting, `run`; it prints none and writes none into a run's folder.
+- With `run: container`, and only then, the adapter's environment holds `CONTAINER_HOST` with the config's
+  `sandbox.engine`, never `ygg`'s own. The entry is refused, before the token is asked for, when the config names no
+  `sandbox.engine` or has `sandbox.mounts`.
+- Every answer is checked with Gungnir's `ValidateTrackerAnswer` before any part of it is used, after the token is
+  removed from it. An answer has the version of its request, or version 1 when it is an error.
+- `not_sent`, `stale` and `as_of` print on standard error, beside an error too, one line each, cut at 500 characters,
+  with no control character and no character that changes the direction of text (`backlog.News`, `backlog.Tame`).
+  Standard output and the exit code do not change. An update answered with `not_sent` and no error is done: a run saves
+  the item's new state and keeps nothing in `tracker-pending.json`.
 
 `ygg run start --item <key>` starts a run from a tracker item. As built:
 
@@ -1192,6 +1208,7 @@ is not `ygg view board`, which shows a run's own tasks. Exit codes: 0 done, 1 th
 - Stops: at a stop, the item's revision is checked against `item_revision` before the run goes on.
 - Pending updates: an update the tracker cannot take is kept in `tracker-pending.json` and sent at the next `ygg run`
   command on the run, or by hand with `ygg backlog update`.
+- News: what the adapter says about its copy prints as for `ygg backlog`, on each request of a run.
 - Credential: the adapter runs with the environment of `ygg backlog`; the credential is written nowhere (not in run.json,
   the ledger, `item.json` or `tracker-pending.json`), and agents never run the adapter.
 - What does not change: a run with no `--item` starts, runs and ends as before, and the gates, checks and reviewers are

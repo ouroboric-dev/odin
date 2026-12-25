@@ -276,8 +276,26 @@ const (
 	updateAns = `{"version":1,"op":"update"}`
 )
 
+// describeWith is describeGithub with the fields of extra in place of its own; an ability that extra's can does not
+// name is false.
 func describeWith(extra string) string {
-	return `{"version":1,"op":"describe","tracker":"github","versions":[1]` + extra + `}`
+	var d map[string]any
+	for _, doc := range []string{describeGithub, `{"version":1` + extra + `}`} {
+		if err := json.Unmarshal([]byte(doc), &d); err != nil {
+			panic(err)
+		}
+	}
+	can := d["can"].(map[string]any)
+	for _, a := range []string{"comment", "edit", "state", "add", "delete"} {
+		if _, ok := can[a]; !ok {
+			can[a] = false
+		}
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }
 
 // startItem starts a run of B-7 and returns the project, the adapter's folder, standard error and run.json.
@@ -1168,5 +1186,84 @@ func TestRunItemMappedStates(t *testing.T) {
 		}
 		check(t, adir)
 		noToken(t, dir, id, out, errOut)
+	})
+}
+
+func TestRunItemNotSentIsNotKept(t *testing.T) {
+	t.Parallel()
+	get := v2(getAns(), `,"stale":"no agent"`)
+	setup := func(t *testing.T, describe string) (dir, config, adir string) {
+		t.Helper()
+		dir, config = itemProject(t, map[string]string{"describe": describe, "get": get, "update": v2(updateAns, `,"not_sent":"the push failed"`)})
+		itemEdit(t, dir, "tracker:\n", "tracker:\n  moves: true\n")
+		withSettings(t, config, "{sync: yes}")
+		return dir, config, adirOf(t, config)
+	}
+	start := func(t *testing.T, dir, config string) (int, string) {
+		t.Helper()
+		code, _, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		return code, errOut
+	}
+
+	t.Run("goes on, saves the state, warns, keeps nothing", func(t *testing.T) {
+		t.Parallel()
+		dir, config, adir := setup(t, describeBoth)
+		code, errOut := start(t, dir, config)
+		if code != ExitStopped {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		id := runID(t, dir)
+		for _, want := range []string{
+			"ygg: item B-7: warning: a change is not sent to the tracker: the push failed",
+			"ygg: item B-7: warning: the tracker's copy is not up to date: no agent",
+		} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("standard error lacks %q: %s", want, errOut)
+			}
+		}
+		if _, raw, ok := readPendingFile(t, dir, id); ok {
+			t.Errorf("tracker-pending.json: %s", raw)
+		}
+		if got := runFiles2(t, filepath.Join(dir, ".factory", "runs", id))["item_state"]; got != "doing" {
+			t.Errorf("item_state %q, want doing", got)
+		}
+		if ups, _ := updates(t, adir); len(ups) == 0 || ups[0].Version != 2 {
+			t.Errorf("updates %+v", ups)
+		}
+
+		// unreachable is kept as before; with an adapter that lost version 2 the kept update stays kept.
+		setUpdate(t, adir, `{"version":2,"op":"update","error":{"kind":"unreachable","message":"down"},"not_sent":"still"}`)
+		_, _, errOut = runItem(t, "approve", id, pendingGate(t, dir, id), "--project", dir)
+		if _, _, ok := readPendingFile(t, dir, id); !ok || !strings.Contains(errOut, "unreachable; the update is kept in") || !strings.Contains(errOut, "still") {
+			t.Fatalf("unreachable: kept %v: %s", ok, errOut)
+		}
+		if err := os.WriteFile(filepath.Join(adir, "ans-describe"), []byte(describeCan), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := len(requests(t, adir))
+		_, _, errOut = runItem(t, "resume", id, "--project", dir)
+		if _, _, ok := readPendingFile(t, dir, id); !ok || !strings.Contains(errOut, "does not speak version 2") {
+			t.Errorf("version 1 adapter: kept %v: %s", ok, errOut)
+		}
+		for _, r := range requests(t, adir)[before:] {
+			if r.Op != gungnir.TrackerOpDescribe {
+				t.Errorf("an adapter of version 1 was asked %+v", r)
+			}
+		}
+	})
+
+	t.Run("run start with an adapter of version 1", func(t *testing.T) {
+		t.Parallel()
+		dir, config, adir := setup(t, describeCan)
+		code, errOut := start(t, dir, config)
+		if code != ExitRefused || !strings.Contains(errOut, "does not speak version 2 of the tracker protocol, which settings need") {
+			t.Errorf("exit %d: %s", code, errOut)
+		}
+		if reqs := requests(t, adir); len(reqs) != 1 || reqs[0].Op != gungnir.TrackerOpDescribe {
+			t.Errorf("requests %+v", reqs)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(dir, ".factory", "runs")); len(entries) != 0 {
+			t.Errorf("a run was left: %v", entries)
+		}
 	})
 }
