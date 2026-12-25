@@ -13,6 +13,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 ## Responsibilities
 
 - Loads the graph pack and `factory.yaml`.
+- Finds the project and the config of a new run (`internal/project`, `internal/cli/run_config.go`). `project.Find` is the
+  nearest folder at or above the current one that holds `umbrella.yaml`; `ygg doctor`, `ygg project sync` and
+  `ygg project guardrails` use it too. `project.At` takes the folder that `--project` names as it is, and refuses one
+  with no `umbrella.yaml`. With no `--config`, `ygg run` reads `factory.yaml` in the current folder, else the one in the
+  work folder, and prints `config: <path>` once it has loaded. Only a file that is not there is passed over, so a
+  broken one in the current folder is refused and never hidden by the other.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

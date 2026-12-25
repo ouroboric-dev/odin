@@ -1,0 +1,71 @@
+package project
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ouroboric-dev/gungnir/schema"
+)
+
+// tree makes a company's folder with a product in it, each with a project file, and folders of no project beside them.
+func tree(t *testing.T) (company, product, outside string) {
+	t.Helper()
+	base := t.TempDir()
+	company = filepath.Join(base, "company")
+	product = filepath.Join(company, "products", "shop")
+	outside = filepath.Join(base, "elsewhere", "deep")
+	for _, d := range []string{filepath.Join(product, "engine", "odin", "internal"), outside} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{company, product} {
+		if err := os.WriteFile(filepath.Join(d, schema.UmbrellaFile), []byte("root: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return company, product, outside
+}
+
+func TestFind(t *testing.T) {
+	t.Parallel()
+	company, product, outside := tree(t)
+	inside := filepath.Join(product, "engine", "odin", "internal")
+	for name, c := range map[string]struct {
+		find      func(string) (string, error)
+		dir, want string // want is "" for a refusal
+	}{
+		"the project itself":                            {Find, product, product},
+		"a folder deep in it":                           {Find, inside, product},
+		"a folder of the company, outside its products": {Find, filepath.Dir(product), company},
+		"a folder in no project":                        {Find, outside, ""},
+		"a named project":                               {At, product, product},
+		"a named company":                               {At, company, company},
+		"a named folder in a project":                   {At, inside, ""},
+		"a named folder in no project":                  {At, outside, ""},
+		"a named folder that is not there":              {At, filepath.Join(product, "none"), ""},
+		"a named file":                                  {At, filepath.Join(product, schema.UmbrellaFile), ""},
+	} {
+		got, err := c.find(c.dir)
+		if got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%s: got %q, %v; want %q", name, got, err, c.want)
+		}
+		if c.want == "" && err != nil && (!strings.Contains(err.Error(), c.dir) || !strings.Contains(err.Error(), schema.UmbrellaFile)) {
+			t.Errorf("%s: the refusal %q does not name %s and %s", name, err, c.dir, schema.UmbrellaFile)
+		}
+	}
+}
+
+// serial: t.Chdir changes the process's folder. A relative folder gives an absolute project.
+func TestFindTakesARelativeFolder(t *testing.T) {
+	_, product, _ := tree(t)
+	t.Chdir(filepath.Join(product, "engine"))
+	if got, err := Find("."); err != nil || got != product {
+		t.Errorf("Find(.) = %q, %v; want %q", got, err, product)
+	}
+	if got, err := At(".."); err != nil || got != product {
+		t.Errorf("At(..) = %q, %v; want %q", got, err, product)
+	}
+}

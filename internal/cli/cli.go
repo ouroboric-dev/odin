@@ -209,7 +209,9 @@ func (c *command) refuse(err error) int {
 // runStart runs ygg run start: it starts a run.
 func (c *command) runStart(args []string) int {
 	f, _, ok := c.parse("run", args, 0, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
+		project := fs.Lookup("project")
+		project.Usage, project.DefValue = "the project's own `folder`, which holds umbrella.yaml (default the nearest one at or above the current folder)", ""
+		fs.StringVar(&f.config, "config", "", "the factory config, the one `file` that is tried (default factory.yaml in the current folder, else the one in the work folder of ygg init)")
 		fs.StringVar(&f.graph, "graph", "", "the graph: <library>/<graph> of a library in factory.yaml's libraries, else a graph pack: a name found in factory.yaml's graphs.dir, or the directory that holds pack.yaml (./ forces a path)")
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
@@ -251,6 +253,13 @@ func (c *command) runStart(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	var err error
+	if f.project, err = runProject(f); err != nil {
+		return c.refuse(err)
+	}
+	if f.config, err = runConfig(f); err != nil {
+		return c.refuse(err)
+	}
 	ws, err := c.runWorkspace(f) // before Start, which makes the run's folder
 	if err != nil {
 		return c.refuse(err)
@@ -258,6 +267,13 @@ func (c *command) runStart(args []string) int {
 	holder, err := c.holderFor(f.config)
 	if err != nil {
 		return c.refuse(err)
+	}
+	if c.learnt[f.config] { // it loaded; run.Start refuses one that did not, in its own words
+		read := f.config
+		if abs, err := filepath.Abs(read); err == nil {
+			read = abs
+		}
+		fmt.Fprintf(c.out, "config: %s\n", read)
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		Set: f.sets, Libraries: f.libraries, Credentials: holder}

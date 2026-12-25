@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	projects "github.com/ouroboric-dev/odin/internal/project"
 )
 
 // leafRef is one leaf of a project: a submodule of the project or of another leaf.
@@ -100,9 +101,9 @@ func (c *command) projectSync(args []string) int {
 	}
 	dir := f.project
 	if !f.set["project"] {
-		var found bool
-		if dir, found = projectAbove("."); !found {
-			return c.refuse(errors.New("the current folder is in no project (no umbrella.yaml above it); give --project"))
+		var err error
+		if dir, err = projects.Find("."); err != nil {
+			return c.refuse(fmt.Errorf("%w; give --project", err))
 		}
 	}
 	dir, err := filepath.Abs(dir)

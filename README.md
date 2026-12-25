@@ -351,6 +351,14 @@ your user id, and records that in the first line of the bump's ledger. With a sa
 
 ygg project guardrails lists the guarded paths of each repository of the project, the root first and then each checked-out leaf, in the tree `--project` names (default the project the current folder is in), and in nothing outside it.
 
+`ygg run` takes the nearest folder, at or above the current one, that holds a project file, `umbrella.yaml`: from a
+product in a company's tree it takes the product, not the company. `--project` names the project's own folder, and one
+that holds no project file is refused. With no `--config` it reads `factory.yaml` in the current folder, else the one in
+the work folder that `config.yaml` names, and it prints which file it read, `config: <path>`. A `factory.yaml` in the
+current folder that cannot be read or is not valid is refused, and the other is not tried; with neither file, the
+refusal names both paths. A `--config` that is given is the only file tried. The other commands still take the
+current folder for `--project`, unless they say otherwise, and `factory.yaml` in it for `--config`.
+
 `--project` names a project umbrella. A project is usually its own tree, its `umbrella.yaml` setting
 `root: true`; inside a company umbrella, every umbrella above it lists the one below, up to the one
 that sets `root: true`. A run works on its
