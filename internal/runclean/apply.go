@@ -272,10 +272,10 @@ var errNoLock = errors.New("no lock to take")
 const lockMode fs.FileMode = 0o644
 
 // takeLock takes the flock of the lock file at path, as lock.Take does, so it excludes a ygg that takes the same
-// lock, and never waits: a held lock is lock.ErrHeld. Unlike lock.Take it makes no folder, so it never brings back a
-// run folder another clean removed (a missing folder is fs.ErrNotExist and errNoLock), and it never follows a
-// symlink: a lock file is made, when create is set, only in a real folder and only when it is not there. Every other
-// lock it cannot take is errNoLock.
+// lock, and never waits: a held lock is lock.ErrHeld. It writes into the file which process holds it, as lock.Take
+// does. Unlike lock.Take it makes no folder, so it never brings back a run folder another clean removed (a missing
+// folder is fs.ErrNotExist and errNoLock), and it never follows a symlink: a lock file is made, when create is set,
+// only in a real folder and only when it is not there. Every other lock it cannot take is errNoLock.
 func takeLock(path string, create bool) (func(), error) {
 	path = filepath.Clean(path)
 	if reason := realDir(filepath.Dir(path)); reason != "" {
@@ -313,6 +313,7 @@ func takeLock(path string, create bool) (func(), error) {
 		}
 		return nil, errors.Join(err, f.Close())
 	}
+	_ = lock.WriteHolder(f) // as lock.Take: the lock is held with or without its entry
 	// Unlock before closing, as lock.Take's release does; a lock that cannot be released is dropped by the close, and
 	// at the latest by the kernel when the process ends.
 	return func() { _ = errors.Join(syscall.Flock(int(f.Fd()), syscall.LOCK_UN), f.Close()) }, nil

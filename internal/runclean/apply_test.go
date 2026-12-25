@@ -384,11 +384,11 @@ func TestDoctorRunsBeforeAnythingGoes(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(r.Dir, "run.json")); err != nil {
 					t.Errorf("%v: when the doctor runs, %s: %v", lvl, r.Dir, err)
 				}
-				if lock.Held(filepath.Join(r.Dir, "lock")) {
+				if held, known := lock.HeldOrUnknown(filepath.Join(r.Dir, "lock")); held || !known {
 					t.Errorf("%v: the lock of %s is held when the doctor runs", lvl, r.Run)
 				}
 			}
-			if lock.Held(run.RunsLock(project)) {
+			if held, known := lock.HeldOrUnknown(run.RunsLock(project)); held || !known {
 				t.Errorf("%v: the project's runs lock is held when the doctor runs", lvl)
 			}
 			return nil
@@ -758,6 +758,39 @@ func TestTakeLock(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Dir(missing)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("takeLock made the folder: %v", err)
+	}
+}
+
+// While ygg run clean holds a lock, the lock file names its process, as lock.Take's does; a lock that takeLock does not
+// get keeps the file as it was.
+func TestTakeLockNamesItsHolder(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "lock")
+	const longer = "4194304 18446744073709551615\nan earlier holder's\n"
+	write(t, path, longer)
+	held, err := lock.Take(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, longer)
+	if _, err := takeLock(path, true); !errors.Is(err, lock.ErrHeld) {
+		t.Fatalf("takeLock of a held lock: %v, want ErrHeld", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != longer {
+		t.Errorf("takeLock of a held lock left %q, %v; want it unchanged", b, err)
+	}
+	held()
+	want := myEntry(t)
+	for _, create := range []bool{true, false} {
+		release, err := takeLock(path, create)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Errorf("while takeLock holds the lock the file holds %q, %v; want %q", b, err, want)
+		}
+		release()
+		write(t, path, longer)
 	}
 }
 

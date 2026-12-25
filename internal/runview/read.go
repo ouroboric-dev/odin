@@ -39,8 +39,8 @@ type file interface {
 // package opens.
 var openIn = openFile
 
-// lockHeld says whether a process holds the lock at path; it stats the file and never opens it. A test replaces it
-// to record it.
+// lockHeld says whether a process holds the lock at path; it takes no lock, and reads only the
+// file's entry. A test replaces it to record it.
 var lockHeld = lock.HeldOrUnknown
 
 // openFile opens the file rel of the folder dir for reading. rel is a local path (filepath.IsLocal). Each of its

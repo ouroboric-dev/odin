@@ -16,7 +16,11 @@ import (
 )
 
 // bumpRunning reports whether a ygg holds the project's runs lock, as a bump does from its first line to its last.
-func bumpRunning(project string) bool { return lock.Held(run.RunsLock(project)) }
+// When it cannot tell it says true, so that nobody takes a live bump for one that stopped.
+func bumpRunning(project string) bool {
+	held, known := lock.HeldOrUnknown(run.RunsLock(project))
+	return held || !known
+}
 
 // isBump reports whether id is a bump of the project: a bump names its sandbox by its own id.
 func isBump(project, id string) bool {

@@ -91,6 +91,22 @@ func TestLockAllowsOneProcess(t *testing.T) {
 	}
 }
 
+// A lock that cannot be looked at (here a link to itself) is no lock that is free: the run may be live.
+func TestLockedTakesCannotTellForHeld(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if Locked(dir) {
+		t.Error("Locked() = true for a run with no lock file")
+	}
+	path := filepath.Join(dir, "lock")
+	if err := os.Symlink(path, path); err != nil {
+		t.Fatal(err)
+	}
+	if !Locked(dir) {
+		t.Error("Locked() = false when it cannot tell")
+	}
+}
+
 // newerRunJSON is the run.json of a saved state, with fields this build does not know, as a newer ygg would write
 // them: one in a loop's state and one at the top.
 func newerRunJSON(t *testing.T, dir string) {
