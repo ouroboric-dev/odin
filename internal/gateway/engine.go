@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
@@ -24,7 +26,10 @@ func EngineOf(d *sandbox.Driver, work string) gleipnir.Engine {
 func runner(e gleipnir.Engine) func(context.Context, ...string) (string, error) {
 	return func(ctx context.Context, args ...string) (string, error) {
 		// Never nil: a nil environment is the whole environment of this process.
-		out, err := engineenv.Command(ctx, append([]string{}, e.Env...), e.Podman, args...).Output()
+		cmd := engineenv.Command(ctx, append([]string{}, e.Env...), e.Podman, args...)
+		// A group of its own: a signal to the terminal's group, such as an interrupt, does not end the removal.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		out, err := cmd.Output()
 		if err != nil {
 			var exit *exec.ExitError
 			if errors.As(err, &exit) && len(exit.Stderr) > 0 {
@@ -36,29 +41,71 @@ func runner(e gleipnir.Engine) func(context.Context, ...string) (string, error) 
 	}
 }
 
-// removeLeft removes what a killed ygg left of the run: the containers with the gateway's label, in every state, then
-// the networks with it. The run's lock is held by the one ygg that works on it, so nothing of it is live.
-func removeLeft(ctx context.Context, podman func(context.Context, ...string) (string, error), run string) error {
-	label := "label=" + gleipnir.Label + "=" + run
-	containers, err := podman(ctx, "ps", "-a", "--filter", label, "--format", "{{.Names}}")
-	if err != nil {
-		return err
+// removeLeft removes what a killed ygg left of the run: the containers with the gateway's label, then the networks with
+// it. The run's lock does not say that nothing of them is live: a copy of a project has a lock of its own and the same
+// run ids. A gateway whose ygg is dead ends by itself after eight seconds, so one that runs is waited for, and one that
+// goes on running has a ygg that feeds it. Nothing is removed by force.
+func removeLeft(ctx context.Context, o Options) error {
+	label := "label=" + gleipnir.Label + "=" + o.Run
+	var ended []string
+	for deadline := time.Now().Add(o.leftWait); ; {
+		containers, err := o.podman(ctx, "ps", "-a", "--filter", label, "--format", "{{.Names}} {{.State}}")
+		if err != nil {
+			return err
+		}
+		ended = ended[:0]
+		running := false
+		for _, line := range strings.Split(containers, "\n") {
+			name, state, _ := strings.Cut(strings.TrimSpace(line), " ")
+			switch {
+			case name == "":
+			case state == "exited" || state == "created" || state == "configured" || state == "stopped":
+				ended = append(ended, name)
+			default:
+				running = true
+			}
+		}
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			return errors.New("another ygg works on this run: its gateway is running")
+		}
+		select {
+		case <-time.After(o.leftPoll):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	for _, name := range strings.Fields(containers) {
-		if _, err := podman(ctx, "rm", "-f", "-i", "-t", "0", name); err != nil {
+	for _, name := range ended {
+		if _, err := o.podman(ctx, "rm", "-i", name); err != nil {
 			return err
 		}
 	}
-	networks, err := podman(ctx, "network", "ls", "--filter", label, "--format", "{{.Name}}")
+	networks, err := o.podman(ctx, "network", "ls", "--filter", label, "--format", "{{.Name}}")
 	if err != nil {
 		return err
 	}
 	for _, name := range strings.Fields(networks) {
-		if _, err := podman(ctx, "network", "rm", name); err != nil {
+		if err := removeNetwork(ctx, o.podman, name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// removeNetwork removes a network of a gateway, never by force. When a container is still on it, the error names it and
+// the commands that see to it.
+func removeNetwork(ctx context.Context, podman func(context.Context, ...string) (string, error), network string) error {
+	_, err := podman(ctx, "network", "rm", network)
+	if err == nil {
+		return nil
+	}
+	if on, lerr := podman(ctx, "ps", "-a", "--filter", "network="+network, "--format", "{{.Names}}"); lerr == nil && on != "" {
+		return fmt.Errorf("the gateway's network %s still holds %s: ygg doctor names what is left and ygg run clean removes it: %w",
+			network, strings.Join(strings.Fields(on), ", "), err)
+	}
+	return err
 }
 
 // lookAt asks the engine about the run's network: it is internal, has no IPv6, and holds the containers want alone.

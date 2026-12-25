@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,10 @@ const closing = 30 * time.Second
 // ErrNoReport is wrapped by End when the gateway's report of a session did not come in time.
 var ErrNoReport = errors.New("the gateway did not report the session's end in time")
 
+// runID is the form of a run's id, the run package's rule. An empty one would make the filter of what is left match the
+// gateway and the network of every run.
+var runID = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$`)
+
 var errClosed = errors.New("the gateway is closed")
 
 // Options say which gateway a run needs.
@@ -55,6 +60,7 @@ type Options struct {
 
 	// What tests set.
 	beat, refresh, startWait, endWait, rejectWait time.Duration
+	writeWait, beginWait, leftWait, leftPoll      time.Duration
 	lookup                                        func(context.Context, string) ([]netip.Addr, error)
 	podman                                        func(context.Context, ...string) (string, error)
 	start                                         func(context.Context, gleipnir.Engine, gleipnir.Spec) (*process, error)
@@ -65,7 +71,8 @@ func (o Options) withDefaults() Options {
 		to *time.Duration
 		is time.Duration
 	}{{&o.beat, time.Second}, {&o.refresh, 5 * time.Minute}, {&o.startWait, time.Minute}, {&o.endWait, 10 * time.Second},
-		{&o.rejectWait, 20 * time.Second}} {
+		{&o.rejectWait, 20 * time.Second}, {&o.writeWait, 10 * time.Second}, {&o.beginWait, 30 * time.Second},
+		{&o.leftWait, 10 * time.Second}, {&o.leftPoll, 500 * time.Millisecond}} {
 		if *d.to == 0 {
 			*d.to = d.is
 		}
@@ -128,13 +135,18 @@ type Gateway struct {
 
 // Open starts the gateway of a run and returns once it listens and its network was looked at. It returns nil when the
 // run needs none. First it sets the core limit of this process to 0, which what starts afterwards inherits, and removes
-// what a killed ygg left of the run. The token and the addresses of the provider are asked for before anything is
-// made. The caller closes the gateway, also when a panic ends it, and opens it before the first sandbox that joins it.
+// what a killed ygg left of the run; a gateway of the run that goes on running is another ygg's, and Open refuses. The
+// token and the addresses of the provider are asked for before anything is made. The caller closes the gateway, also
+// when a panic ends it. It opens it after the sandboxes that the run recorded were stopped, since one of them holds the
+// old network, and before the first sandbox that joins the new one.
 func Open(ctx context.Context, o Options) (*Gateway, error) {
 	if !o.Needed {
 		return nil, nil //nolint:nilnil // a run with no such role has no gateway, and every method takes nil
 	}
 	o = o.withDefaults()
+	if !runID.MatchString(o.Run) {
+		return nil, fmt.Errorf("%q is not a run id", o.Run)
+	}
 	if !slices.ContainsFunc(o.Engine.Env, func(v string) bool {
 		host, ok := strings.CutPrefix(v, "CONTAINER_HOST=")
 		return ok && host != ""
@@ -144,7 +156,7 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
 		return nil, fmt.Errorf("the core limit cannot be set to 0, so the token is not asked for: %w", err)
 	}
-	if err := removeLeft(ctx, o.podman, o.Run); err != nil {
+	if err := removeLeft(ctx, o); err != nil {
 		return nil, fmt.Errorf("removing what is left of the run's gateway: %w", err)
 	}
 	token, err := o.Token(ctx)
@@ -163,6 +175,12 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	g := &Gateway{o: o, network: "ygg-gw-" + o.Run, ready: make(chan struct{}), dead: make(chan struct{}),
 		stop: make(chan struct{}), sessions: map[string]*Session{}}
 	if _, err := o.podman(ctx, "network", "create", "--internal", "--label", gleipnir.Label+"="+o.Run, g.network); err != nil {
+		if ctx.Err() != nil {
+			// The engine may have made the network although the call was cancelled.
+			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), closing)
+			defer cancel()
+			err = errors.Join(err, removeLeft(after, o))
+		}
 		return nil, err
 	}
 	if err := g.run(ctx, token, addresses); err != nil {
@@ -221,7 +239,8 @@ func resolve(ctx context.Context, lookup func(context.Context, string) ([]netip.
 	return out, nil
 }
 
-// write writes one line. A write that fails means a gateway that ends, which read finds.
+// write writes one line. A write that fails means a gateway that ends, which read finds. A gateway that takes no input
+// would block it for ever, whatever a context says, so its input is closed after a time, which ends both.
 func (g *Gateway) write(c command) {
 	b, err := json.Marshal(c)
 	if err != nil {
@@ -229,6 +248,8 @@ func (g *Gateway) write(c command) {
 	}
 	g.in.Lock()
 	defer g.in.Unlock()
+	stuck := time.AfterFunc(g.o.writeWait, func() { _ = g.proc.stdin.Close() })
+	defer stuck.Stop()
 	_, _ = g.proc.stdin.Write(append(b, '\n'))
 }
 
@@ -316,6 +337,11 @@ func (g *Gateway) read() {
 			})
 		}
 	}
+	if err := lines.Err(); err != nil {
+		g.mu.Lock()
+		g.broken = fmt.Errorf("reading the gateway's lines: %w", err)
+		g.mu.Unlock()
+	}
 	// A line that ygg does not know, or one too long: the gateway ends with its input, and the rest is not read.
 	_ = g.proc.stdin.Close()
 	_, _ = io.Copy(io.Discard, g.proc.stdout)
@@ -362,6 +388,10 @@ func (g *Gateway) Begin(ctx context.Context, models []string) (*Session, error) 
 	if g == nil {
 		return nil, errors.New("this run has no gateway")
 	}
+	// The program ends the gateway, for every session, at a begin that names no model.
+	if len(models) == 0 || slices.Contains(models, "") {
+		return nil, errors.New("a session of the gateway needs its models, each with a name")
+	}
 	var random [16]byte
 	_, _ = rand.Read(random[:])
 	select {
@@ -378,6 +408,14 @@ func (g *Gateway) Begin(ctx context.Context, models []string) (*Session, error) 
 	g.sessions[s.name] = s
 	g.mu.Unlock()
 	g.write(command{Begin: &beginLine{Placeholder: s.placeholder, Name: s.name, Models: models}})
+	limit := time.NewTimer(g.o.beginWait)
+	defer limit.Stop()
+	// given ends a session that was not waited for to its begun.
+	given := func(why error) (*Session, error) {
+		g.write(command{End: &Begun{Name: s.name}})
+		g.forget(s)
+		return nil, fmt.Errorf("the gateway did not begin the session%w", why)
+	}
 	select {
 	case <-s.begun:
 		return s, nil
@@ -388,9 +426,9 @@ func (g *Gateway) Begin(ctx context.Context, models []string) (*Session, error) 
 		g.forget(s)
 		return nil, errClosed
 	case <-ctx.Done():
-		g.write(command{End: &Begun{Name: s.name}})
-		g.forget(s)
-		return nil, fmt.Errorf("the gateway did not begin the session: %w", ctx.Err())
+		return given(fmt.Errorf(": %w", ctx.Err()))
+	case <-limit.C:
+		return given(fmt.Errorf(" within %s", g.o.beginWait))
 	}
 }
 
@@ -406,7 +444,8 @@ func (s *Session) Gateway() *gungnir.SessionGateway {
 }
 
 // End takes the session's placeholder and returns the gateway's report. It waits 10 seconds for it, and 20 for a
-// session that had a 401, since the gateway then asks the provider about the token first (R9, R12).
+// session that had a 401, since the gateway then asks the provider about the token first (R9, R12). The report says
+// nothing of a connection that broke: a "cut" is seen through Observe alone.
 func (s *Session) End(ctx context.Context) (*Ended, error) {
 	if !s.over.CompareAndSwap(false, true) {
 		return nil, errors.New("the session was ended before")
@@ -414,6 +453,15 @@ func (s *Session) End(ctx context.Context) (*Ended, error) {
 	g := s.g
 	defer g.forget(s)
 	g.write(command{End: &Begun{Name: s.name}})
+	// came returns the report when it is there, and else err: it may have come at the same moment as what ends the wait.
+	came := func(err error) (*Ended, error) {
+		select {
+		case e := <-s.ended:
+			return e, nil
+		default:
+			return nil, err
+		}
+	}
 	from := time.Now()
 	wait := time.NewTimer(g.o.endWait)
 	defer wait.Stop()
@@ -422,21 +470,15 @@ func (s *Session) End(ctx context.Context) (*Ended, error) {
 		case e := <-s.ended:
 			return e, nil
 		case <-g.dead:
-			// The report may have come just before the end.
-			select {
-			case e := <-s.ended:
-				return e, nil
-			default:
-				return nil, g.why
-			}
+			return came(g.why)
 		case <-wait.C:
 			if rest := g.o.rejectWait - time.Since(from); s.unauthorized.Load() && rest > 0 {
 				wait.Reset(rest)
 				continue
 			}
-			return nil, ErrNoReport
+			return came(ErrNoReport)
 		case <-ctx.Done():
-			return nil, fmt.Errorf("waiting for the gateway's report: %w", ctx.Err())
+			return came(fmt.Errorf("waiting for the gateway's report: %w", ctx.Err()))
 		}
 	}
 }
@@ -467,7 +509,7 @@ func (g *Gateway) Close() error {
 				errs = append(errs, errors.New("the gateway's client did not end"))
 			}
 		}
-		_, err := g.o.podman(ctx, "network", "rm", g.network)
+		err := removeNetwork(ctx, g.o.podman, g.network)
 		g.closeErr = errors.Join(append(errs, err)...)
 	})
 	return g.closeErr

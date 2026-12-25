@@ -41,6 +41,13 @@ type world struct {
 	networks       map[string]bool
 	running        map[string]bool
 
+	dies      int           // the listings after which the containers of left are gone; 0 means they stay
+	says      string        // what the engine says of the network, in place of the two fields
+	onCreate  func() error  // run at "network create", once the network is there
+	stuck     error         // the error of "network rm"
+	unremoved error         // the error of the gateway's remove
+	stall     chan struct{} // while it is open, the gateway reads no input
+
 	addresses []netip.Addr
 	lookupErr error
 
@@ -109,7 +116,10 @@ func (w *world) keys() []string {
 	return out
 }
 
-func (w *world) podman(_ context.Context, args ...string) (string, error) {
+func (w *world) podman(ctx context.Context, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	line := strings.Join(args, " ")
 	w.note(line)
 	w.mu.Lock()
@@ -117,12 +127,31 @@ func (w *world) podman(_ context.Context, args ...string) (string, error) {
 	last := args[len(args)-1]
 	switch {
 	case strings.HasPrefix(line, "ps -a --filter label="):
-		return strings.Join(w.left, "\n"), nil
+		var out []string
+		for _, c := range w.left {
+			if !strings.Contains(c, " ") {
+				c += " exited"
+			}
+			out = append(out, c)
+		}
+		if w.dies > 0 {
+			if w.dies--; w.dies == 0 {
+				w.left = nil
+			}
+		}
+		return strings.Join(out, "\n"), nil
 	case strings.HasPrefix(line, "network ls"):
 		return strings.Join(w.leftNetworks, "\n"), nil
 	case strings.HasPrefix(line, "network create"):
 		w.networks[last] = true
+		if w.onCreate != nil {
+			w.leftNetworks = []string{last}
+			return "", w.onCreate()
+		}
 	case strings.HasPrefix(line, "network inspect"):
+		if w.says != "" {
+			return w.says, nil
+		}
 		b, _ := json.Marshal([]map[string]any{{"internal": w.internal, "ipv6_enabled": w.ipv6}})
 		return string(b), nil
 	case strings.HasPrefix(line, "ps -a --filter network="):
@@ -132,6 +161,9 @@ func (w *world) podman(_ context.Context, args ...string) (string, error) {
 		}
 		return strings.Join(names, "\n"), nil
 	case strings.HasPrefix(line, "network rm"):
+		if w.stuck != nil {
+			return "", w.stuck
+		}
 		delete(w.networks, last)
 	case strings.HasPrefix(line, "rm "):
 		delete(w.running, last)
@@ -173,7 +205,16 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 	w.say, w.die = say, die
 	w.mu.Unlock()
 	go func() {
-		for s := bufio.NewScanner(inR); s.Scan(); {
+		for s := bufio.NewScanner(inR); ; {
+			w.mu.Lock()
+			stall := w.stall
+			w.mu.Unlock()
+			if stall != nil {
+				<-stall
+			}
+			if !s.Scan() {
+				break
+			}
 			var m map[string]any
 			_ = json.Unmarshal(s.Bytes(), &m)
 			w.mu.Lock()
@@ -193,8 +234,8 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 			w.note("remove " + name)
 			w.mu.Lock()
 			delete(w.running, name)
-			w.mu.Unlock()
-			return nil
+			defer w.mu.Unlock()
+			return w.unremoved
 		},
 	}, nil
 }
@@ -533,9 +574,9 @@ func TestWhatIsLeftIsRemoved(t *testing.T) {
 	g := open(t, w.options())
 	calls := w.calls()
 	want := []string{
-		"ps -a --filter label=dev.ouroboric.ygg.gateway=" + run + " --format {{.Names}}",
-		"rm -f -i -t 0 left-one",
-		"rm -f -i -t 0 left-two",
+		"ps -a --filter label=dev.ouroboric.ygg.gateway=" + run + " --format {{.Names}} {{.State}}",
+		"rm -i left-one",
+		"rm -i left-two",
 		"network ls --filter label=dev.ouroboric.ygg.gateway=" + run + " --format {{.Name}}",
 		"network rm ygg-gw-" + run,
 	}
