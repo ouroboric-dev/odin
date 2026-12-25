@@ -23,6 +23,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
 // Exit codes.
@@ -127,6 +128,8 @@ type command struct {
 	unset    func(string) error         // takes a variable out of the process's environment; nil leaves it
 	holder   *credentials.Holder        // the credentials of this process, made at their first use
 	learnt   map[string]*schema.Factory // the configs the holder has taken, by path
+
+	noFolders bool // ygg view status leaves the project and the folder out: a person pastes the text
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -150,6 +153,7 @@ type flags struct {
 	yes                                    bool              // backlog delete: --yes
 	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run
 	item                                   string            // run: --item, the tracker item key
+	place                                  runcopy.Place     // a command with a run id: where the run is (findRun)
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -368,6 +372,9 @@ func (c *command) resume(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
+	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
 	if err != nil {
 		return c.refuse(err)
@@ -414,6 +421,9 @@ func (c *command) decide(name string, args []string) int {
 	})
 	if !ok {
 		return ExitRefused
+	}
+	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
 	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
 	if err != nil {
@@ -507,10 +517,11 @@ func (c *command) retry(args []string) int {
 	if !singleLine(f.reason) {
 		return c.refuse(errors.New("--reason is one line of text, and this one has a control character or a line or paragraph separator"))
 	}
-	project, err := filepath.Abs(f.project)
-	if err != nil {
+	given := f.project
+	if err := c.findRun(f, id); err != nil {
 		return c.refuse(err)
 	}
+	project := f.project
 	dir := run.Dir(project, id)
 	s, err := run.LoadState(dir)
 	if err != nil {
@@ -519,8 +530,8 @@ func (c *command) retry(args []string) int {
 	held, known := runLocked(dir)
 	if !known && s.Status != run.StatusDone { // a run that is done goes on: OpenForRetry takes its lock before it changes a thing
 		resume := id
-		if f.set["project"] {
-			resume += " --project " + run.ShellWord(f.project)
+		if f.set["project"] && !f.place.InCopy() {
+			resume += " --project " + run.ShellWord(given)
 		}
 		return c.refuse(fmt.Errorf("%s (%s), and ygg run retry takes up a task of a run that nothing works on. ygg run resume %s takes the run's lock itself: it continues the run when the lock is free, which can start paid sessions", run.CannotTell, id, resume))
 	}
@@ -654,17 +665,16 @@ func (c *command) status(args []string) int {
 	if watch && (every < 50*time.Millisecond || every > time.Hour) {
 		return c.refuse(fmt.Errorf("--interval %s is not between 50ms and 1h", every))
 	}
-	project, err := filepath.Abs(f.project)
-	if err != nil {
+	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
 	}
 	if !watch {
-		_, code := c.printStatus(project, pos[0])
+		_, code := c.printStatus(f.place, pos[0])
 		return code
 	}
 	for {
-		s, code := c.printStatus(project, pos[0])
-		if s == nil || code != ExitDone || s.Status != run.StatusRunning || !runMayBeLive(run.Dir(project, pos[0])) {
+		s, code := c.printStatus(f.place, pos[0])
+		if s == nil || code != ExitDone || s.Status != run.StatusRunning || !runMayBeLive(run.Dir(f.project, pos[0])) {
 			return code
 		}
 		fmt.Fprintln(c.out)
@@ -677,8 +687,8 @@ func (c *command) status(args []string) int {
 }
 
 // printStatus prints the status of one run, and returns its state so a watch can tell whether it still runs.
-func (c *command) printStatus(project, id string) (*run.State, int) {
-	dir := run.Dir(project, id)
+func (c *command) printStatus(place runcopy.Place, id string) (*run.State, int) {
+	project, dir := place.Dir, run.Dir(place.Dir, id)
 	s, err := run.LoadStateToRead(dir)
 	if err != nil {
 		return nil, c.refuse(err)
@@ -693,6 +703,9 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 	}
 	fmt.Fprintf(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
 		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)
+	if !c.noFolders {
+		fmt.Fprintf(c.out, "project:  %s\nfolder:   %s\n", shown(place.Project), shown(dir))
+	}
 	if now, err := metrics.Current(dir); err == nil && now.Node != "" && s.Status == run.StatusRunning {
 		if now.Between {
 			fmt.Fprintf(c.out, "now:      between nodes, after %s (attempt %d)\n", now.Node, now.Attempt)

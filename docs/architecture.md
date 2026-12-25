@@ -43,7 +43,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
   stop shows it and the approval is tied to it as at a land (`guard_shown`). What a publication or init is about to write
   to the project is judged and shown as the tree it would make, built in an index of its own, before anything is written.
-- Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; no command uses it yet). `runcopy.Start`
+- Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; no command makes one yet). `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
   before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits that
@@ -70,6 +70,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   error or an interrupt after that removes the copy. A project that lists a child of the kind `umbrella` is
   refused, since that child's own leaves would be missing: the run starts in the child's folder. The project's copy is
   the root of its tree because `copy.json` names it (`internal/tree`), whatever `root` says and whatever lies above.
+- Finds a run by its id (`runcopy.FindRun`; `findRun` in `internal/cli`, which every command with a run id but `ygg run rm`
+  asks before it reads the run). A `Place` is the folder that holds the run's `.factory/`, the operator's project and, for a run in a copy, its
+  `copy.json`. With no `--project` the copy in `<work>/runs/<run-id>/` comes first, then a run in place in the nearest project; with
+  `--project` a run in place there comes first, then a copy whose project it is, links resolved, and a copy of another project
+  is refused. `--project` may also be the project's copy itself, as the dashboard gives it. With no `config.yaml`, or one that cannot be
+  read, no copy is looked for, and a refusal says why. A folder with no `copy.json` is a copy that was never finished and is passed
+  over; a `copy.json` that does not parse, has another version, or names another run or a name that is not plain, is
+  refused. A whole copy anywhere else than in its place in the work folder, such as a thawed one, is a run in place.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
@@ -1254,7 +1262,8 @@ Settings and the answer (tracker protocol version 2):
   the same. Odin opens no pull request; a person moves the item to `done` with `ygg backlog update <key> --stage done`.
 
 `ygg view status --watch` is the live view of spec §10.3: it prints the status block again until the run stops running, with the
-node that runs now (`metrics.Current`, the end of the ledger, read while another process writes it).
+node that runs now (`metrics.Current`, the end of the ledger, read while another process writes it). The lines `project:` and
+`folder:` are the operator's project and the folder of the run's records, so a script needs no rule of its own to find them.
 
 `ygg bridge` (packages `internal/bridge` and `internal/cli`) is Yggdrasil's side of the Harbor bridge: the start line,
 then `spend`, `upload_dir`, `selfcheck` and `done` requests, one at a time, each answered with its id. A reply for another
@@ -1388,7 +1397,8 @@ the key and the method.
 
 `ygg graph` (`internal/cli/graph.go`) starts the server. The server writes only by starting a process: `POST api/approve?run=ID` (body `{gate, note?}`) and `POST api/reject?run=ID` (body `{gate, reason}`) start `ygg run approve` or `ygg run reject` for the pending gate, detached, and answer `202 {run, gate, started}`; the process's arguments are `run approve|reject RUN GATE --project DIR [--note TEXT | --reason TEXT]`. The dashboard's delete starts `ygg run rm ID --level L --apply [--discard-unpushed] --project P [--config C]`. They refuse another origin or a body that is not `application/json` (403), an unknown run (404), a rejection with no reason (422), and a gate that is not the pending one, a run with no gate waiting, a run another process holds the lock of, a run whose lock cannot tell (the answer names `ygg run approve` or `ygg run reject`, which takes the lock itself) or one this server is already answering (409). The process is started through an injectable `Starter`, and prints to a file of an injectable `OutputSink` (`internal/graphserve/write.go`). `ygg graph` plugs in `AnswerLog` (DD-T05, `internal/graphserve/answerlog.go`): what the process prints goes, after a line `--- <verb> <time>`, to `answer-<gate>.log` in the run's folder (mode 0600, the gate cut to a safe name, a link refused, at most 32 KiB kept of each answer, the file begun again once over 64 KiB). The run view reads those files like the ledger (`internal/runview/answers.go`) and gives `answers` in `ygg.run-view/v1`: the last answer of each gate, its verb, `running` or `ended` (the newest is `ended` only when the run's lock is known to be free), and the last 8 lines it printed, cleaned, with the project path stripped and at most 2000 bytes. The command itself writes nothing. `--project` names the project, `.` by
 default, and the command makes it absolute. `--run <run id>` names a run of the project. The command refuses a value
-that is not a run id in the words of `ygg view status`, `"ID" is not a run id`. It refuses a run that is not there, or
+that is not a run id in the words of `ygg view status`, `"ID" is not a run id`. It finds the run as every command does
+(`runcopy.FindRun`) and serves the folder that the run is in. It refuses a run that is not there, or
 that is neither a folder nor a symbolic link, with `no run ID in DIR`; the server refuses the link. The address it
 prints then ends with `#run=<id>`. With no argument and no `graphs` section, the command needs `.factory/runs` in the
 project, a folder or a symbolic link.

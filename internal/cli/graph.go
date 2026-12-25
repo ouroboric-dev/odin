@@ -45,19 +45,23 @@ func (c *command) graph(args []string) int {
 	if port < 0 || port > 65535 {
 		return c.refuse(fmt.Errorf("--port %d is no port", port))
 	}
-	project, err := filepath.Abs(project)
-	if err != nil {
-		return c.refuse(err)
-	}
-	// --run names a run as ygg view status does: a run id, of a run folder of the project. The id is checked before it is
-	// joined to a path.
+	// --run names a run as ygg view status does, and the page then lists the runs of the folder that it is in. The id is
+	// checked before it is joined to a path.
 	if runID != "" {
 		if !run.ValidID(runID) {
 			return c.refuse(fmt.Errorf("%q is not a run id", runID))
 		}
-		if !folderOrLink(run.Dir(project, runID)) {
-			return c.refuse(fmt.Errorf("no run %s in %s", runID, project))
+		named := false
+		fs.Visit(func(fl *flag.Flag) { named = named || fl.Name == "project" })
+		place, err := runPlace(project, named, runID)
+		if err != nil {
+			return c.refuse(err)
 		}
+		project = place.Dir
+	}
+	project, err := filepath.Abs(project)
+	if err != nil {
+		return c.refuse(err)
 	}
 	cfg, _, err := credentials.Load(config, adapters.All)
 	if err != nil {

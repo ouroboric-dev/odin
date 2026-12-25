@@ -37,6 +37,11 @@ func (c *command) report(args []string) int {
 		fmt.Fprintf(c.err, "ygg run report: want one run id, got %d\n%s", len(pos), usage)
 		return ExitRefused
 	}
+	if len(pos) == 1 {
+		if err := c.findRun(f, pos[0]); err != nil {
+			return c.refuse(err)
+		}
+	}
 	if !redactIt { // reportRedact learns every config of the run before a kept update asks for a token
 		c.sendPending(f.project, pos[0])
 	}

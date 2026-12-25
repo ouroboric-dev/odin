@@ -59,6 +59,9 @@ func (c *command) metrics(args []string) int {
 	if f.repairPath && (strings.Contains(pos[0], "..") || f.json) {
 		return c.refuse(errors.New("--repair-path reads one run id: it can't go with a range or --json"))
 	}
+	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
+	}
 	project, err := filepath.Abs(f.project)
 	if err != nil {
 		return c.refuse(err)

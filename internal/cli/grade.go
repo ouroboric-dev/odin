@@ -23,6 +23,9 @@ func (c *command) grade(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
+	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
+	}
 	done, err := c.continued(f, pos[0])
 	if err != nil {
 		return c.refuse(err)

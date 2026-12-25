@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 	"github.com/ouroboric-dev/odin/internal/runname"
 	"github.com/ouroboric-dev/odin/internal/runview"
@@ -51,8 +52,9 @@ func (c *command) runs(args []string) int {
 }
 
 // runsRename runs ygg runs rename <run-id> [<name>]: it sets the run's name in run.json and in a new line of the
-// index; no name, or an empty one, clears it. The run is looked up in the index, and --project picks the one in that
-// project when the id is in more than one. A name runname.Valid refuses, and a run that holds its lock, change nothing.
+// index; no name, or an empty one, clears it. A run in a copy is found there, whether the index holds it or not. Any other
+// is looked up in the index, and --project picks the one in that project when the id is in more than one. A name
+// runname.Valid refuses, and a run that holds its lock, change nothing.
 func (c *command) runsRename(args []string) int {
 	f, pos, ok := c.parse("runs rename", args, -1, nil)
 	if !ok {
@@ -90,7 +92,14 @@ func (c *command) runsRename(args []string) int {
 			dirs = append(dirs, r.Dir)
 		}
 	}
+	place, lost := runPlace(f.project, f.set["project"], id)
 	switch {
+	case lost != nil && !errors.Is(lost, runcopy.ErrNoRun):
+		return c.refuse(lost)
+	case place.InCopy():
+		dirs = []string{run.Dir(place.Dir, id)}
+	case len(dirs) == 0 && lost != nil:
+		return c.refuse(fmt.Errorf("the run index holds no run %s: %w", shown(id), lost))
 	case len(dirs) == 0:
 		return c.refuse(fmt.Errorf("the run index holds no run %s", shown(id)))
 	case len(dirs) > 1:
@@ -112,12 +121,13 @@ func (c *command) runsRename(args []string) int {
 	if err := s.Save(dir); err != nil {
 		return c.refuse(fmt.Errorf("run %s: %w", shown(id), err))
 	}
-	l, _ := idx.Last(dir)
-	if l.Event == "" {
-		l.Event = runindex.EventEnd
+	if l, ok := idx.Last(dir); ok { // else reindex takes the name from run.json, with the rest of the line
+		if l.Event == "" {
+			l.Event = runindex.EventEnd
+		}
+		l.Run, l.Dir, l.Time, l.Name = id, dir, time.Now().UTC(), name
+		c.indexAppend(l)
 	}
-	l.Run, l.Dir, l.Time, l.Name = id, dir, time.Now().UTC(), name
-	c.indexAppend(l)
 	verb := "renamed"
 	if name == "" {
 		verb = "cleared"
