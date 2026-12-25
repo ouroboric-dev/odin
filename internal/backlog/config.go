@@ -30,6 +30,8 @@ type Config struct {
 	Entry   schema.FactoryTracker
 	Env     []string // the adapter's environment
 	Token   string   // the credential, or "" when the entry names none
+	// versions is what the adapter's describe listed; nil until it was asked.
+	versions []int
 }
 
 // Resolve checks the setup and builds the config. Each refusal comes before an adapter could run. token gives the
@@ -92,6 +94,16 @@ func Resolve(ctx context.Context, projectDir, configPath string, environ []strin
 				c.Env = append(c.Env, kv)
 			}
 		}
+	}
+	// An adapter that starts containers gets the engine of this config, and never another from ygg's environment.
+	if entry.Settings[gungnir.TrackerSettingRun] == gungnir.TrackerRunContainer {
+		switch {
+		case f.Sandbox == nil || f.Sandbox.Engine == "":
+			return nil, refuse("trackers: project %q runs in a container, and the config names no sandbox.engine", entry.Project)
+		case len(f.Sandbox.Mounts) > 0:
+			return nil, refuse("trackers: project %q runs in a container, which does not work with sandbox.mounts yet", entry.Project)
+		}
+		c.Env = append(c.Env, "CONTAINER_HOST="+f.Sandbox.Engine)
 	}
 	value, named, err := token(ctx, *entry)
 	if errors.Is(err, credentials.ErrNotSet) && entry.TokenEnv != "" {

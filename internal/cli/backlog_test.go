@@ -36,13 +36,14 @@ budget:
   per_day: { tokens: 200000, turns: 200 }
 `
 
-const describeGithub = `{"version":1,"op":"describe","tracker":"github","versions":[1]}`
+// describeGithub is a whole describe answer of an adapter that says it can change nothing.
+const describeGithub = `{"version":1,"op":"describe","tracker":"github","versions":[1],"fields":[],"can":{"comment":false,"edit":false,"state":false,"add":false,"delete":false},"public":"unknown"}`
 
 func item(key, state, title string) string {
 	return `{"ref":"r-` + key + `","key":"` + key + `","title":"` + title + `","body":"the body","state":"` + state + `","url":"https://tracker.example/` + key + `"}`
 }
 
-// fakeAdapter writes an adapter that saves each request as req-<n>.json and its environment as env-<n> in dir, then prints answers[op]; a get shows the state of the last update that set one.
+// fakeAdapter writes an adapter that saves each request as req-<n>.json and its environment as env-<n> in dir, then prints answers[op]; a get shows the state of the last update that set one, and an update with no state is answered by ans-comment when there is one.
 func fakeAdapter(t *testing.T, answers map[string]string) (command, dir string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -59,6 +60,7 @@ cat > "$d/req-$n.json"
 env > "$d/env-$n"
 op=$(sed -n 's/.*"op":"\([a-z]*\)".*/\1/p' "$d/req-$n.json")
 case $op in update) st=$(sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$d/req-$n.json"); [ -n "$st" ] && printf '%s' "$st" > "$d/state" ;; esac
+if [ "$op" = update ] && [ -z "$st" ] && [ -f "$d/ans-comment" ]; then cat "$d/ans-comment"; exit; fi
 if [ "$op" = get ] && [ -f "$d/state" ]; then sed "s/\"state\":\"[^\"]*\"/\"state\":\"$(cat "$d/state")\"/" "$d/ans-get"; else cat "$d/ans-$op" 2>/dev/null; fi
 `
 	command = filepath.Join(dir, "adapter")
@@ -249,7 +251,7 @@ func TestBacklogList(t *testing.T) {
 
 	t.Run("another tracker type", func(t *testing.T) {
 		t.Parallel()
-		project, config, adir := backlogSetup(t, map[string]string{"describe": `{"version":1,"op":"describe","tracker":"jira","versions":[1]}`})
+		project, config, adir := backlogSetup(t, map[string]string{"describe": strings.Replace(describeGithub, `"github"`, `"jira"`, 1)})
 		code, out, errOut := runBacklog(t, "list", "--project", project, "--config", config)
 		if code != 2 || out != "" || !strings.Contains(errOut, "jira") {
 			t.Errorf("exit %d out %q err %q", code, out, errOut)
@@ -356,7 +358,7 @@ func TestBacklogGet(t *testing.T) {
 
 	t.Run("another tracker type", func(t *testing.T) {
 		t.Parallel()
-		project, config, adir := backlogSetup(t, map[string]string{"describe": `{"version":1,"op":"describe","tracker":"jira","versions":[1]}`})
+		project, config, adir := backlogSetup(t, map[string]string{"describe": strings.Replace(describeGithub, `"github"`, `"jira"`, 1)})
 		code, _, _ := runBacklog(t, "get", "A-1", "--project", project, "--config", config)
 		if reqs := requests(t, adir); code != 2 || len(reqs) != 1 {
 			t.Errorf("exit %d requests %+v", code, reqs)
@@ -391,7 +393,7 @@ func TestBacklogGet(t *testing.T) {
 	})
 }
 
-const describeCan = `{"version":1,"op":"describe","tracker":"github","versions":[1],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true}}`
+const describeCan = `{"version":1,"op":"describe","tracker":"github","versions":[1],"fields":[],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true},"public":"unknown"}`
 
 func addAnswers() map[string]string {
 	return map[string]string{"describe": describeCan, "add": `{"version":1,"op":"add","item":` + item("A-9", "open", "new") + `}`,
@@ -507,7 +509,7 @@ func TestBacklogAdd(t *testing.T) {
 		t.Parallel()
 		for _, can := range []string{``, `,"can":{"add":false}`} {
 			a := addAnswers()
-			a["describe"] = `{"version":1,"op":"describe","tracker":"github","versions":[1]` + can + `}`
+			a["describe"] = describeWith(can)
 			project, config, adir := backlogSetup(t, a)
 			code, _, errOut := runBacklog(t, "add", "--title", "x", "--project", project, "--config", config)
 			reqs := requests(t, adir)
@@ -629,7 +631,7 @@ func TestBacklogUpdate(t *testing.T) {
 			for _, a := range extra {
 				for _, can := range []string{``, `,"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true}`} {
 					an := addAnswers()
-					an["describe"] = `{"version":1,"op":"describe","tracker":"github","versions":[1]` + can + `}`
+					an["describe"] = describeWith(can)
 					if can != "" {
 						// only the asked ability is off
 						an["describe"] = strings.Replace(an["describe"], `"`+ability+`":true`, `"`+ability+`":false`, 1)
@@ -857,5 +859,109 @@ func TestBacklogListTakesTheTokenFromACommand(t *testing.T) {
 	}
 	if strings.Contains(out+errOut, "made-up-token-from-command") {
 		t.Error("the token is in an output stream")
+	}
+}
+
+const describeBoth = `{"version":1,"op":"describe","tracker":"github","versions":[1,2],"fields":[],"can":{"comment":true,"edit":true,"state":true,"add":true,"delete":true},"public":"no"}`
+
+// withSettings gives the tracker entry of config settings.
+func withSettings(t *testing.T, config, settings string) {
+	t.Helper()
+	b, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Replace(string(b), "    scope: acme/shop\n", "    scope: acme/shop\n    settings: "+settings+"\n", 1)
+	if err := os.WriteFile(config, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// v2 is answer in version 2, with the fields of news.
+func v2(answer, news string) string {
+	return strings.TrimSuffix(strings.Replace(answer, `"version":1`, `"version":2`, 1), "}") + news + "}"
+}
+
+func TestBacklogPrintsTheNewsOfTheCopy(t *testing.T) {
+	t.Parallel()
+	const notSent = `,"not_sent":"the push failed"`
+	const read = notSent + `,"stale":"no agent","as_of":"2026-01-01T00:00:00Z"`
+	it := item("A-1", "open", "first")
+	answers := map[string]string{
+		"list":   listing(it),
+		"get":    `{"version":1,"op":"get","item":` + it + `}`,
+		"add":    `{"version":1,"op":"add","item":` + it + `}`,
+		"update": `{"version":1,"op":"update"}`,
+		"delete": `{"version":1,"op":"delete"}`,
+	}
+	commands := map[string][]string{
+		"list":   {"list"},
+		"list j": {"list", "--json"},
+		"get":    {"get", "A-1"},
+		"get j":  {"get", "A-1", "--json"},
+		"add":    {"add", "--title", "t"},
+		"update": {"update", "A-1", "--title", "t"},
+		"delete": {"delete", "A-1", "--yes"},
+	}
+	run := func(t *testing.T, args []string, news, describe string) (int, string, string, []gungnir.TrackerRequest) {
+		t.Helper()
+		op := args[0]
+		project, config, adir := backlogSetup(t, map[string]string{"describe": describe, op: v2(answers[op], news)})
+		withSettings(t, config, "{sync: yes}")
+		code, out, errOut := runBacklog(t, append(slices.Clone(args), "--project", project, "--config", config)...)
+		return code, out, errOut, requests(t, adir)
+	}
+	for name, args := range commands {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			isRead := args[0] == "list" || args[0] == "get"
+			news := notSent
+			if isRead {
+				news = read
+			}
+			quietCode, quietOut, quietErr, _ := run(t, args, "", describeBoth)
+			code, out, errOut, reqs := run(t, args, news, describeBoth)
+			if quietCode != 0 || quietErr != "" {
+				t.Fatalf("without news: exit %d: %s", quietCode, quietErr)
+			}
+			if code != quietCode || out != quietOut {
+				t.Errorf("exit %d, out %q; without news %d, %q", code, out, quietCode, quietOut)
+			}
+			want := []string{"ygg backlog: warning: a change is not sent to the tracker: the push failed"}
+			if isRead {
+				want = append(want, "ygg backlog: warning: the tracker's copy is not up to date: no agent",
+					"ygg backlog: the answer is from the tracker's copy, last pulled ")
+			}
+			lines := strings.Split(strings.TrimSpace(errOut), "\n")
+			if len(lines) != len(want) {
+				t.Fatalf("standard error: %q", errOut)
+			}
+			for i, w := range want {
+				if !strings.HasPrefix(lines[i], w) {
+					t.Errorf("line %q, want %q", lines[i], w)
+				}
+			}
+			if last := reqs[len(reqs)-1]; last.Version != 2 || last.Target.Settings["sync"] != "yes" {
+				t.Errorf("request %+v", last)
+			}
+
+			// An error answer says it too, and keeps its exit code.
+			project, config, _ := backlogSetup(t, map[string]string{"describe": describeBoth,
+				args[0]: `{"version":2,"op":"` + args[0] + `","error":{"kind":"unreachable","message":"down"}` + notSent + `}`})
+			withSettings(t, config, "{sync: yes}")
+			code, _, errOut = runBacklog(t, append(slices.Clone(args), "--project", project, "--config", config)...)
+			if code != ExitFailed || !strings.Contains(errOut, "the push failed") || !strings.Contains(errOut, "unreachable") {
+				t.Errorf("error with news: exit %d: %s", code, errOut)
+			}
+
+			// An adapter of version 1 is refused and was asked to describe itself alone.
+			code, _, errOut, reqs = run(t, args, "", describeCan)
+			if code != ExitRefused || !strings.Contains(errOut, "does not speak version 2 of the tracker protocol, which settings need") {
+				t.Errorf("version 1 adapter: exit %d: %s", code, errOut)
+			}
+			if len(reqs) != 1 || reqs[0].Op != gungnir.TrackerOpDescribe {
+				t.Errorf("version 1 adapter was asked %+v", reqs)
+			}
+		})
 	}
 }

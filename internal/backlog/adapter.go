@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 )
 
 // Timeout is how long an adapter may run for one request. Only tests change it.
@@ -21,14 +23,17 @@ var Timeout = 60 * time.Second
 // AnswerError is an error the tracker answered with.
 type AnswerError struct{ Err gungnir.TrackerError }
 
+// Error is one line. Each text of the adapter's in it is tamed on its own, as the news is, so that a long message never
+// hides the state. Err holds the fields as the adapter wrote
+// them, for code that compares them.
 func (e *AnswerError) Error() string {
-	s := "the tracker answered " + string(e.Err.Kind) + ": " + e.Err.Message
+	s := "the tracker answered " + string(e.Err.Kind) + ": " + Tame(e.Err.Message)
 	switch e.Err.Kind {
 	case gungnir.TrackerErrorMoved:
-		s += "; the item is now in " + e.Err.State
+		s += "; the item is now in " + Tame(e.Err.State)
 	case gungnir.TrackerErrorUnknownState:
 		if len(e.Err.States) > 0 {
-			s += "; the tracker's states: " + strings.Join(e.Err.States, ", ")
+			s += "; the tracker's states: " + Tame(strings.Join(e.Err.States, ", "))
 		}
 	}
 	return s
@@ -47,11 +52,28 @@ func (c *Config) mappedStates() []string {
 	return words
 }
 
-// Do runs the adapter once with req and returns its checked answer.
+// Do runs the adapter once with req and returns its checked answer. When the tracker answers an error, the answer
+// comes back beside the *AnswerError, so that its news is not lost.
+//
+// An entry with settings is asked in version 2 of the protocol, with the settings, for every operation but describe.
+// The adapter's describe comes first, once, and an adapter that does not list version 2 is refused.
 func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.TrackerAnswer, error) {
 	req.Version = gungnir.TrackerProtocolVersion
 	req.MappedStates = c.mappedStates()
 	req.Target = &gungnir.TrackerTarget{Scope: c.Entry.Scope, URL: c.Entry.URL}
+	if len(c.Entry.Settings) > 0 && req.Op != gungnir.TrackerOpDescribe {
+		if c.versions == nil {
+			if _, err := c.Do(ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpDescribe}); err != nil {
+				return gungnir.TrackerAnswer{}, err
+			}
+		}
+		if !slices.Contains(c.versions, gungnir.TrackerProtocolVersionSettings) {
+			return gungnir.TrackerAnswer{}, refuse("trackers: project %q: the adapter %s does not speak version %d of the tracker protocol, which settings need",
+				c.Entry.Project, c.Entry.Command, gungnir.TrackerProtocolVersionSettings)
+		}
+		req.Version = gungnir.TrackerProtocolVersionSettings
+		req.Target.Settings = c.Entry.Settings
+	}
 	in, err := json.Marshal(req)
 	if err != nil {
 		return gungnir.TrackerAnswer{}, err
@@ -77,13 +99,18 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 		data = bytes.ReplaceAll(data, []byte(c.Token), []byte("[REDACTED]"))
 	}
 	bad := func(detail string) error {
-		return fmt.Errorf("the answer of the adapter %s to %s is missing or does not parse: %s", c.Entry.Command, req.Op, detail)
+		// The detail may quote the adapter's own text.
+		return fmt.Errorf("the answer of the adapter %s to %s is missing or does not parse: %s", c.Entry.Command, req.Op, Tame(redact(detail, c.Token)))
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		if runErr != nil {
 			return gungnir.TrackerAnswer{}, bad(redact(runErr.Error(), c.Token))
 		}
 		return gungnir.TrackerAnswer{}, bad("the adapter printed nothing")
+	}
+	// Every rule of the protocol on an answer holds here, those on the news and on the version among them.
+	if err := schema.ValidateTrackerAnswer(data); err != nil {
+		return gungnir.TrackerAnswer{}, bad(faults(err))
 	}
 	var ans gungnir.TrackerAnswer
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -94,14 +121,16 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return gungnir.TrackerAnswer{}, bad("more than one JSON value")
 	}
+	c.redactText(&ans)
 	if ans.Op != req.Op {
 		return gungnir.TrackerAnswer{}, bad(fmt.Sprintf("the answer is for the op %q", ans.Op))
 	}
-	if ans.Version != gungnir.TrackerProtocolVersion {
+	// An adapter that does not speak the request's version says so in version 1.
+	if ans.Version != req.Version && (ans.Error == nil || ans.Version != gungnir.TrackerProtocolVersion) {
 		return gungnir.TrackerAnswer{}, bad(fmt.Sprintf("the answer has the version %d", ans.Version))
 	}
 	if ans.Error != nil {
-		return gungnir.TrackerAnswer{}, &AnswerError{Err: *ans.Error}
+		return ans, &AnswerError{Err: *ans.Error}
 	}
 	if ans.Item != nil {
 		if err := ans.Item.Check(); err != nil {
@@ -113,14 +142,111 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 			return gungnir.TrackerAnswer{}, bad(fmt.Sprintf("item %q: %v", it.Key, err))
 		}
 	}
+	if req.Op == gungnir.TrackerOpDescribe {
+		c.versions = ans.Versions
+	}
 	return ans, nil
 }
 
+// redactText takes the token out of the decoded texts of an answer's error, news and items: in the bytes it may be
+// written with escapes, which the first pass does not see.
+func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
+	ans.NotSent, ans.Stale = redact(ans.NotSent, c.Token), redact(ans.Stale, c.Token)
+	item := func(it *gungnir.TrackerWireItem) {
+		it.Title, it.Body = redact(it.Title, c.Token), redact(it.Body, c.Token)
+	}
+	if ans.Item != nil {
+		item(ans.Item)
+	}
+	for i := range ans.Items {
+		item(&ans.Items[i])
+	}
+	if e := ans.Error; e != nil {
+		e.Message, e.State = redact(e.Message, c.Token), redact(e.State, c.Token)
+		for i := range e.States {
+			e.States[i] = redact(e.States[i], c.Token)
+		}
+	}
+}
+
+// faults is the text of a failed check of an answer. The faults at a field come first: the protocol is one schema of
+// every operation's answer, so the others are long, and the line is cut.
+func faults(err error) string {
+	var ve *schema.ValidationError
+	if !errors.As(err, &ve) {
+		return err.Error()
+	}
+	var at, rest []string
+	for _, e := range ve.Errors {
+		if strings.HasPrefix(e, "/") && !strings.HasPrefix(e, "/op ") && !strings.HasPrefix(e, "/version ") {
+			at = append(at, e)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	return string(ve.Contract) + ": " + strings.Join(append(at, rest...), "; ")
+}
+
+// lineLimit is the most characters of a line that ygg prints from an adapter's news.
+const lineLimit = 500
+
+// Tame makes s fit to print on a terminal as one line: every line break and control character is a space, a character
+// that changes the direction of text is gone, and no more than 500 characters are left.
+func Tame(s string) string {
+	out := make([]rune, 0, lineLimit)
+	for _, r := range s {
+		switch {
+		case turnsText(r):
+			continue
+		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+			r = ' '
+		}
+		if out = append(out, r); len(out) == lineLimit {
+			break
+		}
+	}
+	return string(out)
+}
+
+// News returns the lines a person should see about the tracker's copy, or nil. now is the time the age is counted to.
+func News(ans gungnir.TrackerAnswer, now time.Time) []string {
+	var lines []string
+	if ans.NotSent != "" {
+		lines = append(lines, Tame("warning: a change is not sent to the tracker: "+ans.NotSent))
+	}
+	if ans.Stale != "" {
+		lines = append(lines, Tame("warning: the tracker's copy is not up to date: "+ans.Stale))
+	}
+	if at, err := time.Parse(time.RFC3339, ans.AsOf); err == nil {
+		age := max(now.Sub(at), 0).Truncate(time.Second)
+		lines = append(lines, Tame("the answer is from the tracker's copy, last pulled "+age.String()+" ago"))
+	}
+	return lines
+}
+
+// redact puts [REDACTED] for the token in s. It also looks for the token in s without the characters that Tame drops
+// and those of no width, which would else hide it until Tame joins its halves; when it is there, the text comes back
+// without them.
 func redact(s, token string) string {
 	if token == "" {
 		return s
 	}
-	return strings.ReplaceAll(s, token, "[REDACTED]")
+	s = strings.ReplaceAll(s, token, "[REDACTED]")
+	bare := strings.Map(func(r rune) rune {
+		if turnsText(r) || r == '\u200b' || r == '\ufeff' || r == '\u00ad' || r == '\u2060' {
+			return -1
+		}
+		return r
+	}, s)
+	if strings.Contains(bare, token) {
+		return strings.ReplaceAll(bare, token, "[REDACTED]")
+	}
+	return s
+}
+
+// turnsText says that r changes the direction of text.
+func turnsText(r rune) bool {
+	return r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
 }
 
 // Describe asks the adapter what it is and what it can do, and checks it serves the umbrella's tracker type.
@@ -130,7 +256,7 @@ func (c *Config) Describe(ctx context.Context) (gungnir.TrackerAnswer, error) {
 		return ans, err
 	}
 	if ans.Tracker != c.Tracker.Type {
-		return ans, refuse("the adapter %s serves the tracker %s, but umbrella.yaml's tracker block says %s", c.Entry.Command, ans.Tracker, c.Tracker.Type)
+		return ans, refuse("the adapter %s serves the tracker %s, but umbrella.yaml's tracker block says %s", c.Entry.Command, Tame(redact(ans.Tracker, c.Token)), c.Tracker.Type)
 	}
 	return ans, nil
 }

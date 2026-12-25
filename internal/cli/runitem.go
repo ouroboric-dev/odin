@@ -36,6 +36,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 		return refuse("item %s: %v", key, err)
 	}
 	ans, err := cfg.Do(c.ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: key})
+	printNews(c.err, "ygg: item "+spaced(key)+": ", ans)
 	if err != nil {
 		return refuse("item %s: %v", key, err)
 	}
@@ -130,7 +131,8 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 		}
 		req.State, req.Expected = to, s.ItemState
 	}
-	_, err := t.cfg.Do(ctx, req)
+	ans, err := t.cfg.Do(ctx, req)
+	printNews(w, "ygg: item "+spaced(s.Item)+": ", ans)
 	if err == nil {
 		if canMove && !t.gone {
 			s.ItemState = to
@@ -211,6 +213,7 @@ func (t *itemTracker) once(ctx context.Context, w io.Writer, moment string, stag
 func (t *itemTracker) warnChanged(ctx context.Context, w io.Writer) {
 	key := t.state.Item
 	ans, err := t.cfg.Do(ctx, gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: key})
+	printNews(w, "ygg: item "+spaced(key)+": ", ans)
 	if err == nil && ans.Item == nil {
 		err = errors.New("the adapter's answer to get holds no item")
 	}
@@ -311,7 +314,7 @@ func refusedMove(err error, req gungnir.TrackerRequest) (string, bool) {
 		if ae.Err.Kind == gungnir.TrackerErrorMoved {
 			seen = ae.Err.State
 		}
-		return "move to " + req.State + " skipped: the item is in " + seen, true
+		return backlog.Tame("move to " + req.State + " skipped: the item is in " + seen), true
 	}
 	return "", false
 }
@@ -324,7 +327,8 @@ func resendComment(ctx context.Context, cfg *backlog.Config, w io.Writer, req gu
 	if comment == "" {
 		return req, nil
 	}
-	_, err := cfg.Do(ctx, req)
+	ans, err := cfg.Do(ctx, req)
+	printNews(w, "ygg: item "+spaced(req.Key)+": ", ans)
 	return req, err
 }
 
@@ -469,7 +473,8 @@ func (c *command) sendKept(project, id string) (item string, err error) {
 	if err != nil {
 		return kept(err)
 	}
-	_, err = cfg.Do(c.ctx, req)
+	ans, err := cfg.Do(c.ctx, req)
+	printNews(c.err, "ygg: item "+spaced(s.Item)+": ", ans)
 	if skipped, ok := refusedMove(err, req); ok {
 		req, err = resendComment(c.ctx, cfg, c.err, req, skipped, req.Comment)
 	}
