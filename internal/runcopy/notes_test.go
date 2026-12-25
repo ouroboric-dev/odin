@@ -55,6 +55,17 @@ func TestNotes(t *testing.T) {
 			},
 			want: []string{"the project: 1 file " + missing},
 		},
+		"files in a leaf that is not checked out": {
+			change: func(t *testing.T, _, dir, leaf string) {
+				if err := os.Remove(filepath.Join(leaf, ".git")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.RemoveAll(filepath.Join(dir, "engine", "b")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: []string{"engine/a: the folder holds files and is not checked out: the run does not have them"},
+		},
 		"what an ignore file names": {
 			change: func(t *testing.T, home, dir, leaf string) {
 				put(t, filepath.Join(home, ".gitconfig"), "[core]\n\texcludesFile = ~/mine\n[status]\n\tshowUntrackedFiles = no\n")

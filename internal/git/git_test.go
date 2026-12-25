@@ -148,9 +148,11 @@ func TestCheckURL(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"ext::sh -c touch% /tmp/pwned", "fd::17", "-u./payload", "--upload-pack=touch /tmp/x",
-		"http://example.com/r.git", "", "git://example.com/r.git"} {
+		"http://user:word@example.com/r.git", "", "git://example.com/r.git"} {
 		if err := CheckURL(bad); err == nil {
 			t.Errorf("CheckURL(%q) = nil, want a refusal", bad)
+		} else if bad != "" && strings.Contains(err.Error(), bad) {
+			t.Errorf("CheckURL(%q) = %q, which repeats the address", bad, err)
 		}
 	}
 }
@@ -180,5 +182,17 @@ func TestObjectsAreReadAsTheyAreStored(t *testing.T) {
 	}
 	if got, err := Run(context.Background(), dir, "show", "HEAD:f"); err != nil || got != "two" {
 		t.Errorf("HEAD:f = %q, %v; want the file of the commit itself", got, err)
+	}
+}
+
+// A program that git started, such as the shared connection of an ssh, may stay and hold git's output open.
+func TestRunAloneTakesTheEndOfGit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if out, err := RunAlone(ctx, dir, "-c", "alias.x=!sleep 15 & echo done", "x"); err != nil || out != "done" {
+		t.Errorf("RunAlone = %q, %v; want what git wrote", out, err)
+	}
+	if out, err := RunAlone(ctx, dir, "-c", "alias.x=!sleep 15 & exit 3", "x"); err == nil {
+		t.Errorf("RunAlone = %q; want the failure of git", out)
 	}
 }

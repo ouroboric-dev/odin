@@ -2,7 +2,7 @@
 // umbrella.yaml, and leaves. It walks any depth, and checks out only the submodules on the path to
 // the node it is asked for (spec §3.3 rule 6). Submodules an umbrella doesn't list as children
 // are not nodes, and are never touched. A tree's root is the umbrella with root: true: a project,
-// or a company umbrella holding projects.
+// or a company umbrella holding projects. A run's copy of a project is a root too (isCopy).
 package tree
 
 import (
@@ -32,13 +32,13 @@ type Node struct {
 }
 
 // FindRoot walks up from dir, a node of the tree, to the root: every umbrella on the way must list
-// the node below it, and the top one sets root: true. It returns the root and dir's path from it.
+// the node below it, and the top one sets root: true or is a run's copy. It returns the root and dir's path from it.
 func FindRoot(ctx context.Context, dir string) (root, rel string, err error) {
 	child, err := filepath.Abs(dir)
 	if err != nil {
 		return "", "", err
 	}
-	if u, err := schema.LoadUmbrella(child); err == nil && u.Root {
+	if u, err := schema.LoadUmbrella(child); err == nil && isRoot(u, child) {
 		return child, "", nil
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", "", err
@@ -64,7 +64,7 @@ func FindRoot(ctx context.Context, dir string) (root, rel string, err error) {
 			return "", "", fmt.Errorf("the umbrella %s lists no child %s", parent, p)
 		}
 		rel = filepath.Join(p, rel)
-		if u.Root {
+		if isRoot(u, parent) {
 			return parent, rel, nil
 		}
 		child = parent
@@ -161,7 +161,7 @@ func rootNode(ctx context.Context, root string) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
-	if !u.Root {
+	if !isRoot(u, root) {
 		return Node{}, fmt.Errorf("%s is not an instance root: its umbrella.yaml doesn't set root: true", root)
 	}
 	gitDir, err := git.Run(ctx, root, "rev-parse", "--absolute-git-dir")

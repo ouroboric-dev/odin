@@ -19,19 +19,35 @@ import (
 type source struct {
 	*project
 	branch, commit string
+	origin         string // the address of the project's origin, "" for none; it can hold a password
 	leaves         []leaf // in the order of their paths
 }
 
 // leaf is a child of the project at the start commit.
 type leaf struct {
-	path, name string // from the project; the submodule's name
-	pin        string // the commit that the start commit has for it
-	gitDir     string // the operator's; "" when it is not checked out
-	objects    string // the git folder to read the pin from: gitDir, or the copy's once it is made
+	path      string // from the project
+	submodule        // as .gitmodules of the start commit has it
+	pin       string // the commit that the start commit has for it
+	gitDir    string // the operator's; "" when it is not checked out
+	objects   string // the git folder to read the pin from: gitDir, or the copy's once it is made
+	copied    string // its git folder in the copy, once it is made
+}
+
+// submodule is an entry of .gitmodules.
+type submodule struct {
+	name    string
+	address string // its url, which can hold a password
+	update  string // how git updates it; a command here is refused
+}
+
+// relative reports whether m's address is resolved against the project's origin.
+func (m submodule) relative() bool {
+	return strings.HasPrefix(m.address, "./") || strings.HasPrefix(m.address, "../")
 }
 
 // openSource reads the project at its start commit and refuses, before anything is made, what no copy can be made of: a
-// name or a path that is not plain, a partial clone, a branch ygg, and a pin that its repository lacks.
+// name or a path that is not plain, a partial clone, a branch ygg, a pin that its repository lacks, and an address with a
+// password or a token that a leaf would have to be cloned from.
 func openSource(ctx context.Context, dir, from string) (*source, error) {
 	p, err := openProject(ctx, dir)
 	if err != nil {
@@ -44,6 +60,9 @@ func openSource(ctx context.Context, dir, from string) (*source, error) {
 	if s.branch, s.commit, err = p.start(ctx, from); err != nil {
 		return nil, err
 	}
+	if s.origin, err = originOf(ctx, p.own); err != nil {
+		return nil, err
+	}
 	data, err := at(p.own).Output(ctx, "cat-file", "blob", s.commit+":"+schema.UmbrellaFile)
 	if err != nil {
 		return nil, err
@@ -52,12 +71,12 @@ func openSource(ctx context.Context, dir, from string) (*source, error) {
 	if err != nil {
 		return nil, err
 	}
-	names, err := submodules(ctx, p.own, s.commit)
+	modules, err := submodules(ctx, p.own, s.commit)
 	if err != nil {
 		return nil, err
 	}
 	for _, path := range umbrella.Paths() {
-		l := leaf{path: path, name: names[path]}
+		l := leaf{path: path, submodule: modules[path]}
 		if err := s.find(ctx, &l); err != nil {
 			return nil, fmt.Errorf("the leaf %s: %w", path, err)
 		}
@@ -74,6 +93,14 @@ func (s *source) find(ctx context.Context, l *leaf) error {
 	if l.name == "" {
 		return errors.New("the start commit has no submodule there in .gitmodules")
 	}
+	switch {
+	case l.address == "":
+		return errors.New("it has no address in .gitmodules of the start commit")
+	case strings.HasPrefix(l.address, "-"):
+		return errors.New("its address in .gitmodules starts with -, so git would read it as an option")
+	case strings.HasPrefix(l.update, "!"):
+		return errors.New("its update setting in .gitmodules is a command, which git refuses there")
+	}
 	var err error
 	if l.pin, err = pinOf(ctx, s.own, s.commit, l.path); err != nil {
 		return err
@@ -81,10 +108,17 @@ func (s *source) find(ctx context.Context, l *leaf) error {
 	if l.pin == "" {
 		return errors.New("the start commit has no submodule there")
 	}
-	if l.gitDir, err = s.gitDirOf(l); err != nil || l.gitDir == "" {
+	if l.gitDir, err = s.gitDirOf(l); err != nil {
 		return err
+	} else if l.gitDir == "" {
+		return s.checkAddress(l)
 	}
 	l.objects = l.gitDir
+	if _, err := os.Lstat(filepath.Join(l.gitDir, "commondir")); err == nil {
+		return fmt.Errorf("its repository, %s, is refused: a file commondir there leads git to another repository", l.gitDir)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if err := checkRepository(ctx, "its repository", l.gitDir); err != nil {
 		return err
 	}
@@ -95,6 +129,30 @@ func (s *source) find(ctx context.Context, l *leaf) error {
 			l.pin, filepath.Join(s.dir, l.path))
 	}
 	return nil
+}
+
+// checkAddress refuses the address that l, which is not checked out, would be cloned from when git may not fetch it, or
+// when it holds a password or a token: that would stand on a command line and in the copy. No message repeats it.
+func (s *source) checkAddress(l *leaf) error {
+	what, address := "its address in .gitmodules", l.address
+	if l.relative() && s.origin != "" {
+		what, address = "the project's origin, which its address in .gitmodules is relative to,", s.origin
+	}
+	if err := git.CheckURL(address); err != nil {
+		return fmt.Errorf("it is not checked out, and %s is refused: %w", what, err)
+	}
+	kept := Address(address)
+	if kept == address {
+		return nil
+	} else if kept == "" && (strings.Contains(address, "://-") || strings.Contains(address, "@-")) {
+		return fmt.Errorf("it is not checked out, and %s is refused: a user or host there starts with -, so ssh would read it as an option", what)
+	}
+	return fmt.Errorf("it is not checked out, and %s holds a password or a token, which a run must not keep: %s", what, s.checkOut(l))
+}
+
+// checkOut says how a person checks l out, for the end of a refusal.
+func (s *source) checkOut(l *leaf) string {
+	return fmt.Sprintf("run git submodule update --init -- %s in %s, then start again", l.path, s.dir)
 }
 
 // gitDirOf is the git folder of l's repository in the operator's project, "" when l is not checked out: the one that the
@@ -162,9 +220,9 @@ func pinOf(ctx context.Context, gitDir, commit, path string) (string, error) {
 	return "", nil
 }
 
-// submodules is the name of each submodule in the .gitmodules of commit, by its path. Every name and path there must be
+// submodules is each submodule in the .gitmodules of commit, by its path. Every name and path there must be
 // plain, also of a submodule that the project does not list; no name lies inside another, and each path has one name.
-func submodules(ctx context.Context, gitDir, commit string) (map[string]string, error) {
+func submodules(ctx context.Context, gitDir, commit string) (map[string]submodule, error) {
 	if ok, err := has(ctx, gitDir, commit+":.gitmodules"); err != nil || !ok {
 		return nil, err
 	}
@@ -172,7 +230,7 @@ func submodules(ctx context.Context, gitDir, commit string) (map[string]string, 
 	if err != nil {
 		return nil, err
 	}
-	paths := map[string]string{} // by name; the last one counts, as for git
+	paths, entries := map[string]string{}, map[string]submodule{} // by name; the last value counts, as for git
 	for rec := range strings.SplitSeq(string(out), "\x00") {
 		key, value, _ := strings.Cut(rec, "\n")
 		sub, ok := strings.CutPrefix(key, "submodule.")
@@ -184,26 +242,32 @@ func submodules(ctx context.Context, gitDir, commit string) (map[string]string, 
 		if err := checkPlain(name); err != nil {
 			return nil, fmt.Errorf(".gitmodules of the start commit: %w", err)
 		}
-		if sub[dot+1:] == "path" {
+		m := entries[name]
+		m.name = name
+		switch sub[dot+1:] {
+		case "path":
 			if err := checkPlain(value); err != nil {
 				return nil, fmt.Errorf(".gitmodules of the start commit, submodule %q: %w", name, err)
 			}
 			paths[name] = value
-		} else if _, ok := paths[name]; !ok {
-			paths[name] = ""
+		case "url":
+			m.address = value
+		case "update":
+			m.update = value
 		}
+		entries[name] = m
 	}
-	names := slices.Sorted(maps.Keys(paths))
+	names := slices.Sorted(maps.Keys(entries))
 	if err := checkApart(names); err != nil {
 		return nil, fmt.Errorf(".gitmodules of the start commit: %w", err)
 	}
-	byPath := map[string]string{}
+	byPath := map[string]submodule{}
 	for _, name := range names {
 		path := paths[name]
 		if other, ok := byPath[path]; ok && path != "" {
-			return nil, fmt.Errorf(".gitmodules of the start commit: the submodules %q and %q have one path, %s", other, name, path)
+			return nil, fmt.Errorf(".gitmodules of the start commit: the submodules %q and %q have one path, %s", other.name, name, path)
 		}
-		byPath[path] = name
+		byPath[path] = entries[name]
 	}
 	delete(byPath, "")
 	return byPath, nil
