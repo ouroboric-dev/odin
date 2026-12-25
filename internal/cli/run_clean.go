@@ -187,7 +187,7 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		p := &cleanProject{dir: d}
 		if s, err := run.LoadStateToRead(newest[d].Dir); err == nil && s.ConfigPath != "" {
 			p.config = filepath.Clean(s.ConfigPath)
-			done, err := run.KeptConfig(s)
+			done, err := run.EngineConfig(c.ctx, s)
 			if err != nil { // the file names the engine to ask
 				p.skip = shown(err.Error()) + "; put it back, or name it: " + p.named()
 				out = append(out, p)
@@ -198,9 +198,9 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		if _, err := os.Stat(p.config); p.config == "" || err != nil {
 			p.config = filepath.Join(d, "factory.yaml")
 			if !missing(p.config) { // found, and not named: as ygg run takes it
-				done, err := committedConfig(c.ctx, p.config)
+				done, err := run.CommittedConfig(c.ctx, p.config)
 				if err != nil {
-					p.skip = shown(err.Error()) + ": " + p.named()
+					p.skip = shown(err.Error()) + "; " + asItIs + ": " + p.named()
 					out = append(out, p)
 					continue
 				}

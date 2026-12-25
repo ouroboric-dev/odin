@@ -314,6 +314,97 @@ func TestAReportOfAChangedConfigOfAProjectIsNotWritten(t *testing.T) {
 	}
 }
 
+// usesConfigs is a run that went on with a second config; each holds a credential of its own, and the first lies at first.
+func usesConfigs(t *testing.T, first func(dir string) string) (dir, id, one, two, output string) {
+	t.Helper()
+	dir, config := project(t, "script.yaml", "")
+	good := read(t, config)
+	one, two = first(dir), filepath.Join(t.TempDir(), "two.yaml")
+	early, _ := printer(t, fromTracker, "")
+	late, _ := printer(t, fromClaude, "")
+	put(t, one, "credentials:\n  claude:\n    command: "+early+"\n"+good)
+	put(t, two, "credentials:\n  claude:\n    command: "+late+"\n"+good)
+	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", one, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	id = runID(t, dir)
+	if code, out, errOut := ygg(t, "run", "approve", id, pendingGate(t, dir, id), "--project", dir, "--config", two); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	return dir, id, one, two, plant(t, dir, id, fromTracker+" "+fromClaude)
+}
+
+// A report hides what each config of the run names, also one that the run used before --config named another.
+func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
+	t.Parallel()
+	outside := func(string) string { return filepath.Join(t.TempDir(), "one.yaml") }
+	// No repository: a config that names a credential's command is not taken from one.
+	inPlain := func(string) string {
+		dir := t.TempDir()
+		put(t, filepath.Join(dir, "umbrella.yaml"), "root: true\nowner: acme\nvisibility: private\nchildren: {}\n")
+		return inTheProject(dir)
+	}
+	const warning = "values of an earlier config"
+	report := func(t *testing.T, dir, id, output string, more ...string) (int, string, string) {
+		t.Helper()
+		return redactedReport(t, append([]string{id, "--project", dir, "--output", output}, more...)...)
+	}
+	for name, at := range map[string]func(string) string{"in a project": inPlain, "outside every project": outside} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, id, one, _, output := usesConfigs(t, at)
+			code, out, errOut := report(t, dir, id, output)
+			wantHidden(t, code, out, errOut, fromTracker, fromClaude)
+			if errOut != "" {
+				t.Errorf("a warning with every config there: %s", errOut)
+			}
+			was := read(t, one)
+			copied := filepath.Join(t.TempDir(), "copy.yaml")
+			put(t, copied, was)
+			for what, do := range map[string]func() error{
+				"changed": func() error { return os.WriteFile(one, []byte(was+"# changed\n"), 0o600) },
+				"gone":    func() error { return os.Remove(one) },
+			} {
+				if err := do(); err != nil {
+					t.Fatal(err)
+				}
+				code, out, errOut = report(t, dir, id, output)
+				if name == "in a project" {
+					if code != ExitRefused || out != "" || !strings.Contains(errOut, one) || !strings.Contains(errOut, "copy") {
+						t.Errorf("%s: exit %d, want %d naming a copy:\n%s%s", what, code, ExitRefused, out, errOut)
+					}
+				} else if code != ExitDone || strings.Contains(out, fromClaude) || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) {
+					t.Errorf("%s: exit %d, want %d, one warning and the later value hidden:\n%s%s", what, code, ExitDone, out, errOut)
+				}
+				code, out, errOut = report(t, dir, id, output, "--config", copied)
+				wantHidden(t, code, out, errOut, fromTracker, fromClaude)
+				if strings.Contains(errOut, warning) {
+					t.Errorf("%s: a warning although a copy is named: %s", what, errOut)
+				}
+			}
+		})
+	}
+	t.Run("a run with no recorded config", func(t *testing.T) {
+		t.Parallel()
+		dir, id, _, _, output := usesConfigs(t, outside)
+		file := filepath.Join(run.Dir(dir, id), "run.json")
+		s, err := run.LoadState(run.Dir(dir, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.ConfigPath, s.ConfigSHA256, s.EarlierConfigs = "", "", nil
+		if err := s.Save(run.Dir(dir, id)); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(read(t, file), "earlier_configs") {
+			t.Error("run.json holds an empty list")
+		}
+		if code, out, errOut := report(t, dir, id, output); code != ExitDone || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, "may show") {
+			t.Errorf("exit %d, want %d and one warning:\n%s%s", code, ExitDone, out, errOut)
+		}
+	})
+}
+
 func TestTheBridgeExportsNothingWithAChangedConfigOfAProject(t *testing.T) {
 	t.Parallel()
 	dir, file, _, raised := waiting(t, inTheProject)
@@ -357,6 +448,64 @@ func TestAChangedConfigOfAProjectNamesNoEngine(t *testing.T) {
 	if b, _ := os.ReadFile(log); len(b) != 0 {
 		t.Errorf("the engine was asked:\n%s", b)
 	}
+}
+
+// serial: sets YGG_HOME and PATH. What asks the engine takes the bytes the run recorded, or those a person committed
+// since; each way out that a refusal names works.
+func TestTheEngineOfARunWhoseConfigAPersonEdited(t *testing.T) {
+	log := stubEngine(t)
+	w := newRmWorld(t)
+	home := treetest.Project(t)
+	file := inTheProject(home)
+	good := read(t, sandboxConfig(t, cleanEngine))
+	raised := good + "# raised\n"
+	commit := func() {
+		t.Helper()
+		gitIn(t, home, "add", "factory.yaml")
+		gitIn(t, home, "commit", "-q", "-m", "a config")
+	}
+	dir := rmProject(t, "slotbook")
+	runJSON := filepath.Join(w.add(t, dir, rmRun{id: rmA, ws: "es", config: file}), "run.json")
+	put(t, runJSON, strings.Replace(read(t, runJSON), `"config_path"`, fmt.Sprintf(`"config_sha256":"%x","config_path"`, sha256.Sum256([]byte(good))), 1))
+	copied := filepath.Join(t.TempDir(), "the run's.yaml")
+	put(t, copied, good)
+	stubSays(t, log, "left", leftoverJSON(rmA, "repos/app", "ygg-p1"))
+	rm := func(want int, config string) string {
+		t.Helper()
+		code, out, errOut := ygg(t, "run", "rm", rmA, "--dry-run", "--config", config)
+		if code != want {
+			t.Errorf("rm --config %s: exit %d, want %d:\n%s%s", config, code, want, out, errOut)
+		}
+		return out
+	}
+	const plan = "would stop the sandbox of repos/app of run " + rmA
+	clean := func() string {
+		t.Helper()
+		_, out, _ := ygg(t, "run", "clean", "--workspace", "es")
+		return out
+	}
+
+	put(t, file, raised)
+	wants(t, "a changed file", rm(ExitRefused, file), "changed since the run", "not committed", "put it back", "commit it", "an unchanged copy", "--no-containers")
+	wants(t, "a changed file", clean(), "skipped: ", "changed since the run")
+	rm(ExitDone, copied) // the copy
+	commit()
+	rm(ExitDone, file) // the commit
+	wants(t, "a committed change", clean(), plan)
+	put(t, file, raised+"# more\n")
+	rm(ExitRefused, file)
+	put(t, file, good) // back as the run recorded it, and not as committed
+	rm(ExitDone, file)
+	wants(t, "the recorded bytes", clean(), plan)
+	put(t, copied, raised)
+	put(t, file, raised+"# more\n")
+	rm(ExitRefused, copied) // no copy of what the run recorded
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	put(t, copied, good)
+	rm(ExitDone, copied)
+	put(t, file, raised) // committed
 }
 
 // serial: sets YGG_HOME and PATH. With no config of its run to read, clean takes the project's own as ygg run does.
@@ -403,7 +552,7 @@ func TestAConfigThatChangesAfterItsCheckIsNotTaken(t *testing.T) {
 	gitIn(t, dir, "commit", "-q", "-m", "a config")
 	s := &run.State{ConfigPath: file, ConfigSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(good)))}
 	for name, check := range map[string]func() (func(), error){
-		"a new run":       func() (func(), error) { return committedConfig(t.Context(), file) },
+		"a new run":       func() (func(), error) { return run.CommittedConfig(t.Context(), file) },
 		"a continued run": func() (func(), error) { return run.KeptConfig(s) },
 	} {
 		put(t, file, good)

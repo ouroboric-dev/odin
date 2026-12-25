@@ -137,7 +137,8 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	if st, err := os.Stat(project); err != nil || !st.IsDir() {
 		return c.refuse(fmt.Errorf("project %s is not a folder", project))
 	}
-	if id == "" {
+	newest := id == ""
+	if newest {
 		var err error
 		if id, err = newestRun(project); err != nil {
 			return c.refuse(err)
@@ -154,7 +155,11 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	}
 	defer ledger.Close()
 	// Learnt before anything is read for the report: one that could not learn what to hide is not written.
-	hidden, err := c.hiddenValues(project, id, config)
+	hidden, err := c.hiddenValues(project, id, config, func() {
+		if !newest {
+			c.sendPending(project, id)
+		}
+	})
 	if err != nil {
 		return c.refuse(err)
 	}

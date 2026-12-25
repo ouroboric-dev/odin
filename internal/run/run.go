@@ -1741,6 +1741,9 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	// The switches apply in memory now, and reach the ledger and run.json with the command's first
 	// write (Log or Save). A refused command writes nothing, so it switches nothing.
 	if setup.ConfigSHA256 != s.ConfigSHA256 || setup.ConfigPath != s.ConfigPath {
+		if u := (UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256}); !slices.Contains(s.EarlierConfigs, u) {
+			s.EarlierConfigs = append(s.EarlierConfigs, u) // a report hides the values of each
+		}
 		s.ConfigSHA256, s.ConfigPath = setup.ConfigSHA256, setup.ConfigPath
 		s.Roles = roles(setup)
 		r.changes = append(r.changes, gungnir.Event{Name: gungnir.EventConfigChanged, ConfigHash: setup.ConfigSHA256})

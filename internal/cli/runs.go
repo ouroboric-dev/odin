@@ -231,6 +231,7 @@ func (c *command) runsRm(args []string) int {
 		}
 		fmt.Fprintln(c.out, note)
 		if factory != nil {
+			req.Config = f.config
 			req.Engine = factory.Sandbox.Engine // each run's recorded config must name it (runclean)
 		}
 	}

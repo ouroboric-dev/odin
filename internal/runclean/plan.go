@@ -64,6 +64,8 @@ type Request struct {
 	// Engine is the sandbox engine of the config whose doctor stops the runs' containers. At levels run and clone,
 	// unless NoContainers, the config each run recorded must name the same engine; the paths may differ.
 	Engine string
+	// Config is the file that names Engine, or "".
+	Config string
 }
 
 // Decision is what the plan says of one run.
@@ -89,6 +91,7 @@ type Plan struct {
 	// keeps to.
 	made, skipRefused, discard, noContainers bool
 	engine                                   string
+	config                                   string // the file that names engine, or ""
 }
 
 // Blocked reports whether a decision is refused and the request did not say to skip the refused.
@@ -122,7 +125,8 @@ type Probe interface {
 	// Engine is the config the run of runDir ran with (run.json's config_path) and the sandbox engine it names. err is
 	// set when run.json cannot be read or records no config (config is "" then), or when the config does not load or
 	// has no sandbox section.
-	Engine(runDir string) (config, engine string, err error)
+	// named is the file that the operator names for it, or "": one with the bytes that the run recorded stands for it.
+	Engine(runDir, named string) (config, engine string, err error)
 }
 
 // Make decides each run of req. all is the index's runs. It fails only on a request that names no run or no level; a
@@ -134,7 +138,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine, config: req.Config}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -271,7 +275,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		if req.NoContainers {
 			return ""
 		}
-		reason := sameEngine(ref.Dir, req.Engine, probe)
+		reason := sameEngine(ref.Dir, req.Engine, req.Config, probe)
 		d.ByEngine = reason != ""
 		return reason
 	}
@@ -375,8 +379,8 @@ func quote(s string) string {
 // sameEngine is why the doctor that stops the containers of the run of dir, on engine, may not be the one the run's
 // containers are on, or "": the config the run recorded must name the same sandbox engine. It compares the engines,
 // not the paths, so a copy of the config elsewhere will do.
-func sameEngine(dir, engine string, probe Probe) string {
-	config, recorded, err := probe.Engine(dir)
+func sameEngine(dir, engine, named string, probe Probe) string {
+	config, recorded, err := probe.Engine(dir, named)
 	way := "--config <the run's factory.yaml> names it, or --no-containers removes the folder and leaves its containers"
 	shown := quote(config)
 	if config != "" {
@@ -385,6 +389,9 @@ func sameEngine(dir, engine string, probe Probe) string {
 	switch {
 	case err != nil && config == "":
 		return fmt.Sprintf("the config the run ran with is not known (%s), so the engine that holds its containers is not known: %s", quote(err.Error()), way)
+	case errors.Is(err, run.ErrConfigChanged):
+		return fmt.Sprintf("the engine that holds the run's containers is not known (%s): put it back or commit it, and --config %s names it; "+
+			"or --config names an unchanged copy of the file; or --no-containers removes the folder and leaves its containers", quote(err.Error()), run.ShellWord(config))
 	case err != nil:
 		return fmt.Sprintf("the config the run ran with, %s, does not load with a sandbox engine (%s): once it does, %s", shown, quote(err.Error()), way)
 	case recorded != engine:

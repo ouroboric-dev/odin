@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -88,45 +89,79 @@ func (c *command) trackerToken(path string) func(context.Context, schema.Factory
 	}
 }
 
-// hiddenValues is every credential that a report of run id must hide: those of the config the run recorded, and of
-// config when it names another. A config that cannot be read is an error, since what it names is then unknown; only a
-// recorded config that is gone is passed over, for the one the operator gives in its place, and one inside a project
-// only for an unchanged copy.
-func (c *command) hiddenValues(project, id, config string) ([]string, error) {
-	var paths []string
+// hiddenValues is every credential that a report of run id must hide: those of each config that the run used, and of
+// config when it names another. A file with the bytes of one that the run used stands for it. What a config of a project
+// named is unknown once it changed or is gone, and a recorded config that does not load names what is unknown too: an
+// error. One outside every project that changed or is gone gives what it still names, and a warning; the last one that
+// the run used is an error when it is gone and the operator gives none in its place. learnt is called once every config
+// is taken, before any credential is asked for.
+func (c *command) hiddenValues(project, id, config string, learnt func()) ([]string, error) {
+	const not = "the report is not written: what to hide is unknown: "
+	s, err := run.LoadState(run.Dir(project, id))
+	if err != nil && config == "" {
+		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
+	}
+	var paths, unsure, lost []string
+	named := ""
 	if config != "" {
 		paths = append(paths, config)
+		if data, err := os.ReadFile(config); err == nil { //nolint:gosec // the operator names this file
+			named = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
 	}
-	s, err := run.LoadState(run.Dir(project, id))
 	switch {
-	case err != nil && config == "":
-		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
-	case err == nil && s.ConfigPath != "" && s.ConfigPath != config:
-		switch _, serr := os.Stat(s.ConfigPath); {
-		case !errors.Is(serr, fs.ErrNotExist):
-			paths = append(paths, s.ConfigPath)
-		case config == "":
-			return nil, fmt.Errorf("the report is not written: what to hide is unknown: the config run %s recorded is gone; "+
-				"name one with --config: %w", id, serr)
+	case err != nil:
+		unsure = append(unsure, "its run.json cannot be read")
+	case s.ConfigPath == "":
+		unsure = append(unsure, "it recorded no config")
+	default:
+		used := append(slices.Clone(s.EarlierConfigs), run.UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256})
+		for i, u := range used {
+			copied := named != "" && named == u.SHA256
+			done, err := run.KeptUsed(u)
+			if err != nil && copied {
+				continue
+			} else if err != nil {
+				lost = append(lost, fmt.Sprintf("%s (sha256 %.12s)", u.Path, u.SHA256))
+				continue
+			}
+			defer done()
+			data, err := os.ReadFile(u.Path)
+			last := i == len(used)-1
+			switch {
+			case errors.Is(err, fs.ErrNotExist) && copied:
+			case errors.Is(err, fs.ErrNotExist) && last && config == "":
+				return nil, fmt.Errorf(not+"the config run %s recorded is gone; name one with --config: %w", id, err)
+			case errors.Is(err, fs.ErrNotExist):
+				unsure = append(unsure, u.Path+" is gone")
+			case err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) != u.SHA256:
+				if !copied {
+					unsure = append(unsure, u.Path+" changed")
+				}
+				if last || c.learn(u.Path) == nil {
+					paths = append(paths, u.Path)
+				}
+			default:
+				paths = append(paths, u.Path)
+			}
 		}
 	}
-	if err == nil {
-		done, kerr := run.KeptConfig(s)
-		if kerr != nil {
-			// A copy of the file as the run recorded it names all that the run's own config would hide; no other file does.
-			if data, rerr := os.ReadFile(config); rerr != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != s.ConfigSHA256 { //nolint:gosec // the operator names this file
-				return nil, fmt.Errorf("the report is not written: what to hide is unknown: %w; put it back, or name an unchanged copy with --config", kerr)
-			}
-			paths = []string{config}
-		} else {
-			defer done()
-		}
+	switch len(lost) {
+	case 0:
+	case 1:
+		return nil, fmt.Errorf(not+"%s %w; name a copy of it, as it was then, with --config", lost[0], run.ErrConfigChanged)
+	default:
+		return nil, fmt.Errorf(not+"%s: each %w, and --config names a copy of one only", strings.Join(lost, ", "), run.ErrConfigChanged)
 	}
 	for _, path := range paths {
 		if err := c.learn(path); err != nil {
-			return nil, fmt.Errorf("the report is not written: what to hide is unknown: %w", err)
+			return nil, fmt.Errorf(not+"%w", err)
 		}
 	}
+	if len(unsure) > 0 {
+		fmt.Fprintf(c.err, "ygg: warning: values of an earlier config of run %s may show in the report: %s\n", id, shown(strings.Join(unsure, ", ")))
+	}
+	learnt()
 	if c.holder == nil {
 		return nil, nil
 	}

@@ -60,6 +60,12 @@ type RoleRecord struct {
 	Model string `json:"model"`
 }
 
+// UsedConfig is a config that a run used, as its bytes were then.
+type UsedConfig struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
 // State is run.json. Odin is its only writer.
 type State struct {
 	Schema          string                   `json:"schema"`
@@ -75,6 +81,7 @@ type State struct {
 	Factory         string                   `json:"factory,omitempty"` // the build of ygg that started the run (version.Factory)
 	ConfigPath      string                   `json:"config_path"`
 	ConfigSHA256    string                   `json:"config_sha256"`
+	EarlierConfigs  []UsedConfig             `json:"earlier_configs,omitempty"` // each other config the run used before that one
 	Brief           string                   `json:"brief,omitempty"`
 	BriefSHA256     string                   `json:"brief_sha256,omitempty"`
 	Reference       string                   `json:"reference,omitempty"`         // the brief's reference (a ticket id), from the factory config's run_name pattern

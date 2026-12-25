@@ -67,7 +67,7 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 			if reason := twin(d.Project, d.Run, all); reason != "" {
 				return nil, fmt.Errorf("%s: nothing removed", reason)
 			}
-			if reason := sameEngine(d.Dir, p.engine, probe); reason != "" {
+			if reason := sameEngine(d.Dir, p.engine, p.config, probe); reason != "" {
 				return nil, fmt.Errorf("%s: nothing removed", reason)
 			}
 		}

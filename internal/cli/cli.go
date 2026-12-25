@@ -261,9 +261,9 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(err)
 	}
 	if !f.set["config"] {
-		done, err := committedConfig(c.ctx, f.config)
+		done, err := run.CommittedConfig(c.ctx, f.config)
 		if err != nil {
-			return c.refuse(err)
+			return c.refuse(fmt.Errorf("%w; %s", err, asItIs))
 		}
 		defer done()
 	}
@@ -755,7 +755,7 @@ func (c *command) printStatus(project, id string) (*run.State, int) {
 	if line := capsLine(s); line != "" {
 		fmt.Fprintf(c.out, "caps:     %s\n", line)
 	}
-	if done, err := run.KeptConfig(s); err == nil { // it asks the engine that the config names
+	if done, err := run.EngineConfig(c.ctx, s); err == nil { // it asks the engine that the config names
 		c.bumpLines(project, s.ConfigPath)
 		done()
 	} else {

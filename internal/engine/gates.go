@@ -790,7 +790,7 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 		fmt.Fprintf(&b, "Nothing is lost: the work so far is committed and the run can go on. Approving does not lift a cap that is still reached. "+
 			"Raise the cap in factory.yaml (budget: per_run or per_day), or wait until the day's spend starts over, and then approve: the run goes on with %s.\n", n.ID)
 		if run.ConfigInProject(r.State.ConfigPath) {
-			fmt.Fprintf(&b, "The config lies in a project, so name it when you approve after a change: --config %s\n", r.State.ConfigPath)
+			fmt.Fprintf(&b, "The config lies in a project, so name it when you approve after a change: --config %s\n", run.ShellWord(r.State.ConfigPath))
 		}
 	case h.gate == gungnir.GateGuardrailChange:
 		what, yet := "land", "Nothing has landed yet."

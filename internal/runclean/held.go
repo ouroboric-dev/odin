@@ -3,6 +3,7 @@ package runclean
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -154,8 +155,9 @@ func (p probe) Held(workFolder string, l Landed) (bool, error) {
 }
 
 // Engine reads the config_path of the run's run.json, as the dashboard reads it, and the sandbox engine of that
-// config as it loads now; a changed config inside a project is refused (run.KeptConfig).
-func (p probe) Engine(runDir string) (string, string, error) {
+// config as it loads now; a changed config inside a project is refused unless it is committed (run.EngineConfig). A
+// named file with the recorded bytes stands for it.
+func (p probe) Engine(runDir, named string) (string, string, error) {
 	s, err := run.LoadStateToRead(runDir)
 	if err != nil {
 		return "", "", fmt.Errorf("its run.json cannot be read: %w", err)
@@ -164,12 +166,19 @@ func (p probe) Engine(runDir string) (string, string, error) {
 		return "", "", errors.New("its run.json records no config")
 	}
 	config := filepath.Clean(s.ConfigPath)
-	done, err := run.KeptConfig(s)
-	if err != nil {
-		return config, "", err
+	from := config
+	var done func()
+	if data, rerr := os.ReadFile(named); rerr == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == s.ConfigSHA256 { //nolint:gosec // the operator names this file
+		from, done = named, credentials.Expect(named, data)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), gitWait)
+		defer cancel()
+		if done, err = run.EngineConfig(ctx, s); err != nil {
+			return config, "", err
+		}
 	}
 	defer done()
-	f, _, err := credentials.Load(config, adapters.All)
+	f, _, err := credentials.Load(from, adapters.All)
 	switch {
 	case err != nil:
 		return config, "", err

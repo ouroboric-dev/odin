@@ -20,7 +20,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a run never starts in the company in place of its product. With no `--config`, `ygg run` reads `factory.yaml` in the current folder, else the one in the
   work folder, and prints `project: <path>` and `config: <path>` once it has loaded. Only a file that is not there is passed over, so a
   broken one in the current folder is refused and never hidden by the other.
-  `committedConfig`, which `ygg run clean --workspace` uses too, refuses one that was found so inside a project, the run's or another, unless its bytes are the blob at `HEAD` of the
+  `run.CommittedConfig`, which `ygg run clean --workspace` uses too, refuses one that was found so inside a project, the run's or another, unless its bytes are the blob at `HEAD` of the
   repository that holds it and `HEAD` is on no branch `ygg/<run-id>`: a run works in the project, so another may be a
   session's. The repository comes from the tree, never from a leaf's `.git` file, and `credentials.Expect` holds every
   part of the command to the bytes that were checked. The check rests on the sandbox, which mounts a leaf's git folder read-only: a run with no
@@ -30,9 +30,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   fetches nothing: it checks no leaf out, and `GIT_NO_LAZY_FETCH` keeps a partial clone from a fetch (git 2.45, and 2.39.4 and 2.44.1 of
   the older lines; an older git ignores it). This lasts until no run works in the operator's project.
 - Holds a run to its config (`continued`, `run.KeptConfig`): a command that goes on with a run, and one that starts the run's
-  tracker adapter, asks its engine or hides its credentials in a report, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
+  tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
   `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
-  A config outside every project may change between commands, and is logged.
+  A config outside every project may change between commands, and is logged. What asks only the engine that the config
+  names (`run rm`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
+  a `--config` file with the recorded bytes. `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
+  and `run report --redact` hides the values of all of them: it is refused when one inside a project changed or is gone, unless
+  `--config` names a copy of it, and it warns when one outside every project did, or when the run recorded none.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
   that file sets the roles, the caps and the sandbox of the runs started beside it. A land, a pointer move, a
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
@@ -1016,10 +1020,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - The tracker config takes its token from the holder, whether the entry names `token.command` or `token_env`.
 - `ygg run report --redact` hides every credential the config names: each command's answer, which it asks for, and
   each credential variable that is set. It hides each as written, without the white space around it, line by line
-  (lines of eight characters or more) and as a JSON string writes it. It reads the config the run
-  recorded, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
-  written: a command that fails, or a config that does not load, refuses it. Only a recorded config that is gone is
-  passed over, when `--config` gives one.
+  (lines of eight characters or more) and as a JSON string writes it. It reads each config the run
+  used, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
+  written: a command that fails, or a recorded config that does not load, refuses it. A config outside every project that
+  is gone is passed over with a warning; for the last one the run used, only when `--config` gives one.
 - A command that deals with several configs (`report --redact --config`, `ygg run rm` over runs) has one holder take
   them all before it asks for a credential of any, so no credential's command is given a variable that another of
   them names for a token.

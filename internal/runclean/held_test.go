@@ -142,27 +142,27 @@ func TestRealProbeEngine(t *testing.T) {
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"
 	state(config)
 	write(t, config, base+"sandbox:\n  engine: unix:///run/es.sock\n")
-	if c, e, err := NewProbe().Engine(dir); c != config || e != "unix:///run/es.sock" || err != nil {
+	if c, e, err := NewProbe().Engine(dir, ""); c != config || e != "unix:///run/es.sock" || err != nil {
 		t.Errorf("Engine = %q, %q, %v; want %s on unix:///run/es.sock", c, e, err, config)
 	}
 	write(t, config, base)
-	if c, _, err := NewProbe().Engine(dir); c != config || err == nil || !strings.Contains(err.Error(), "no sandbox section") {
+	if c, _, err := NewProbe().Engine(dir, ""); c != config || err == nil || !strings.Contains(err.Error(), "no sandbox section") {
 		t.Errorf("a config with no sandbox: %q, %v", c, err)
 	}
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
 	}
-	if c, _, err := NewProbe().Engine(dir); c != config || err == nil {
+	if c, _, err := NewProbe().Engine(dir, ""); c != config || err == nil {
 		t.Errorf("a config that is gone: %q, %v", c, err)
 	}
 	state("")
-	if c, _, err := NewProbe().Engine(dir); c != "" || err == nil || !strings.Contains(err.Error(), "records no config") {
+	if c, _, err := NewProbe().Engine(dir, ""); c != "" || err == nil || !strings.Contains(err.Error(), "records no config") {
 		t.Errorf("no config recorded: %q, %v", c, err)
 	}
 	if err := os.Remove(filepath.Join(dir, "run.json")); err != nil {
 		t.Fatal(err)
 	}
-	if c, _, err := NewProbe().Engine(dir); c != "" || err == nil {
+	if c, _, err := NewProbe().Engine(dir, ""); c != "" || err == nil {
 		t.Errorf("no run.json: %q, %v", c, err)
 	}
 }
@@ -179,7 +179,7 @@ func TestRealProbeEngineRefusesACredentialCommandInsideARepository(t *testing.T)
 		"budget:\n  per_run: { tokens: 100000, turns: 100 }\n  per_day: { tokens: 200000, turns: 200 }\n"+
 		"sandbox:\n  engine: unix:///run/es.sock\n")
 	write(t, filepath.Join(dir, "run.json"), `{"schema":"ygg.run/v3","id":"`+idA+`","status":"done","config_path":"`+config+`"}`)
-	_, engine, err := NewProbe().Engine(dir)
+	_, engine, err := NewProbe().Engine(dir, "")
 	if engine != "" || err == nil || !strings.Contains(err.Error(), "a credential's command may only be named") {
 		t.Errorf("Engine = %q, %v; want the refusal", engine, err)
 	}

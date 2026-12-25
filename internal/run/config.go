@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,14 +17,39 @@ import (
 // Until done is called, the process parses the bytes that were checked. Whatever starts a program, asks an engine or
 // decides what to hide from the recorded config takes it through this.
 func KeptConfig(s *State) (done func(), err error) {
-	if !ConfigInProject(s.ConfigPath) {
+	return KeptUsed(UsedConfig{Path: s.ConfigPath, SHA256: s.ConfigSHA256})
+}
+
+// ErrConfigChanged is wrapped by the refusals of KeptConfig, KeptUsed and EngineConfig.
+var ErrConfigChanged = errors.New("changed since the run began or last took it")
+
+// KeptUsed is KeptConfig for any config that a run used.
+func KeptUsed(u UsedConfig) (done func(), err error) {
+	if !ConfigInProject(u.Path) {
 		return func() {}, nil
 	}
-	data, err := os.ReadFile(s.ConfigPath)
-	if err != nil || sum(data) != s.ConfigSHA256 {
-		return nil, fmt.Errorf("%s changed since the run began or last took it", s.ConfigPath)
+	data, err := os.ReadFile(u.Path)
+	if err != nil || sum(data) != u.SHA256 {
+		return nil, fmt.Errorf("%s %w", u.Path, ErrConfigChanged)
 	}
-	return credentials.Expect(s.ConfigPath, data), nil
+	return credentials.Expect(u.Path, data), nil
+}
+
+// EngineConfig is KeptConfig for a command that asks only the sandbox engine that the config names: it takes a changed
+// file of a project too when it is committed and unchanged (CommittedConfig), since a person landed it.
+func EngineConfig(ctx context.Context, s *State) (done func(), err error) {
+	done, kept := KeptConfig(s)
+	if kept == nil {
+		return done, nil
+	}
+	done, checked, err := committed(ctx, s.ConfigPath)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%w, and %w", kept, err)
+	case !checked: // a link from outside: its file was not checked
+		return nil, fmt.Errorf("%w, and it is a symbolic link", kept)
+	}
+	return done, nil
 }
 
 // ConfigInProject reports whether file, as it is named or with its links followed, lies in a project. A folder that

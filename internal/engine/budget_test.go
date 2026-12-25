@@ -125,7 +125,10 @@ func TestTheCapStopNamesTheConfigOfAProject(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := strings.ReplaceAll(string(data), "script: script.yaml", "script: "+filepath.Join(filepath.Dir(o.Config), "script.yaml"))
-			o.Config = filepath.Join(o.Project, "factory.yaml")
+			o.Config = filepath.Join(o.Project, "my conf", "factory.yaml")
+			if err := os.Mkdir(filepath.Dir(o.Config), 0o750); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(o.Config, []byte(text), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +142,7 @@ func TestTheCapStopNamesTheConfigOfAProject(t *testing.T) {
 			t.Fatalf("%s: Advance() = %+v, %v; want a stop at budget-cap", name, out, err)
 		}
 		gate, _ := os.ReadFile(filepath.Join(r.Dir, "gates", "b-0.md"))
-		if got := strings.Contains(string(gate), "--config "+o.Config); got != inside || !strings.Contains(string(gate), "Raise the cap in factory.yaml") {
+		if got := strings.Contains(string(gate), "--config '"+o.Config+"'"); got != inside || !strings.Contains(string(gate), "Raise the cap in factory.yaml") {
 			t.Errorf("%s: the stop names --config: %v, want %v:\n%s", name, got, inside, gate)
 		}
 	}
