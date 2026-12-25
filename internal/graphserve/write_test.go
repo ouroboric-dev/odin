@@ -177,6 +177,62 @@ func TestWriteRefusedWhileLocked(t *testing.T) {
 	}
 }
 
+// When the server cannot tell whether a ygg works on the run, it starts no answer, says so, and names the command that
+// takes the lock itself. The run is free for another answer after it.
+func TestNoAnswerWhenItCannotTell(t *testing.T) {
+	s, f, project, id := writeServer(t)
+	path := filepath.Join(run.Dir(project, id), "lock")
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path); err != nil { // a link to itself cannot be looked at
+		t.Fatal(err)
+	}
+	s.project = filepath.Join(filepath.Dir(project), "slot book") // a folder with a space
+	if err := os.Rename(project, s.project); err != nil {
+		t.Fatal(err)
+	}
+	project = s.project
+	path = filepath.Join(run.Dir(project, id), "lock")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path); err != nil {
+		t.Fatal(err)
+	}
+	for body, c := range map[string]struct{ verb, tail, unsent string }{
+		`{"gate":"design-gate"}`:                {"approve", "", ""},
+		`{"gate":"design-gate","note":"Yes."}`:  {"approve", ` --note "..."`, "Your note was not sent"},
+		`{"gate":"design-gate","reason":"No."}`: {"reject", ` --reason "..."`, "Your reason was not sent"},
+	} {
+		verb := c.verb
+		w := post(s, verb, id, body, nil)
+		var got struct{ Error string }
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusConflict {
+			t.Fatalf("%s = %d: %s", verb, w.Code, w.Body)
+		}
+		for _, want := range []string{"cannot tell whether a ygg works on this run", "ygg run " + verb + " " + id + " design-gate --project '" + project + "'" + c.tail, c.unsent} {
+			if !strings.Contains(got.Error, want) {
+				t.Errorf("%s: %q lacks %q", verb, got.Error, want)
+			}
+		}
+		for _, not := range []string{"is running", "wait for", "ygg run resume"} {
+			if strings.Contains(got.Error, not) {
+				t.Errorf("%s: %q holds %q", verb, got.Error, not)
+			}
+		}
+	}
+	if f.count() != 0 {
+		t.Errorf("started %d", f.count())
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		t.Errorf("once it can tell = %d: %s", w.Code, w.Body)
+	}
+}
+
 func TestStarterFailureFreesTheRun(t *testing.T) {
 	s, f, _, id := writeServer(t)
 	f.err = os.ErrPermission

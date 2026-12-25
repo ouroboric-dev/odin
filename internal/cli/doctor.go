@@ -253,9 +253,16 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 			report("WARN", "run "+s.ID, "started before typed boundaries ("+string(s.Status)+"), so it can't be resumed; status, report and metrics still read it")
 			continue
 		}
-		if s.Status == run.StatusRunning && !run.Locked(dir) {
-			report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; ygg run resume "+s.ID)
-			continue
+		if s.Status == run.StatusRunning {
+			held, known := runLocked(dir)
+			if !known {
+				report("WARN", "run "+s.ID, run.CannotTell)
+				continue
+			}
+			if !held {
+				report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; ygg run resume "+s.ID)
+				continue
+			}
 		}
 		report("OK", "run "+s.ID, string(s.Status))
 	}
@@ -283,7 +290,12 @@ func (c *command) checkRunBeforeGraphs(project, dir string, exec *run.ExecProces
 	if l, ok := findProcess(dir, exec); ok {
 		report("WARN", what, l.advice(project))
 	}
-	if run.Locked(dir) {
+	held, known := runLocked(dir)
+	if !known {
+		report("WARN", what, run.CannotTell+"; it is from before graphs (schema ygg.run/v2), so this ygg can't resume it")
+		return
+	}
+	if held {
 		report("WARN", what, "an older ygg is still running this run (schema ygg.run/v2); this ygg can't resume it")
 		return
 	}

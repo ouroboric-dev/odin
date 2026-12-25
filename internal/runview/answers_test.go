@@ -51,6 +51,21 @@ func TestTheWordsOfAnAnswerThatFailedBeforeTheLedgerAreInTheView(t *testing.T) {
 	}
 }
 
+// When it cannot be told whether a process holds the run, the newest answer is not called ended.
+func TestTheNewestAnswerIsNotEndedWhenTheLockCannotTell(t *testing.T) {
+	dir, _ := answerRun(t, "answer-design-gate.log", "--- approve "+answerStamp+"\nwords\n")
+	path := filepath.Join(dir, "lock")
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path); err != nil { // a link to itself cannot be looked at
+		t.Fatal(err)
+	}
+	if a := viewOf(t, NewReader(1), dir).Answers; len(a) != 1 || a[0].State != "running" {
+		t.Errorf("answers = %+v; want one, running", a)
+	}
+}
+
 func TestOnlyTheLastAnswerOfAGateShowsAndItsTextIsCleaned(t *testing.T) {
 	var lines []string
 	for i := 0; i < 20; i++ {

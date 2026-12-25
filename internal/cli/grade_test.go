@@ -235,6 +235,24 @@ func TestDoctorLeavesTheGraderContainerOfARunAliveYggHoldsAlone(t *testing.T) {
 }
 
 // serial: uses a helper that changes the process environment or a package variable.
+func TestDoctorLeavesTheGraderContainerOfARunItCannotTellAlone(t *testing.T) {
+	dir, config, id, _ := gradedRun(t, true)
+	log := engineStub(t, tasktest.Results(nil), `[{"Id":"abc123def456abc","State":"running","Labels":{"ygg.grader":"`+id+`"}}]`)
+	hideLock(t, filepath.Join(run.Dir(dir, id), "lock"))
+	code, out, errOut := ygg(t, "doctor", "--project", dir, "--config", config)
+	if code != ExitDone {
+		t.Fatalf("doctor: exit %d\n%s%s", code, out, errOut)
+	}
+	wants(t, "doctor", out, "WARN  graders: cannot tell whether a ygg works on run "+id+", so its grader container abc123def456 is left alone")
+	if strings.Contains(out, "removed it") || strings.Contains(out, "left the grader container") {
+		t.Errorf("doctor removed the container of a run that may be live:\n%s", out)
+	}
+	if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "podman rm") {
+		t.Errorf("the engine was asked to remove it:\n%s", calls)
+	}
+}
+
+// serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorFindsAndRemovesALeftoverGraderContainer(t *testing.T) {
 	dir, config, id, tk := gradedRun(t, true)
 	other := "20200101-000000-aaaaaa"

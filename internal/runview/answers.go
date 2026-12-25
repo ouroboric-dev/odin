@@ -31,8 +31,9 @@ var (
 )
 
 // answers reads the answer logs of the run: nil when there is none. A file that is a link, not a regular file, too
-// large or of no answer is left out; a reason that names a path is never given.
-func answers(at runAt, held bool) []schema.RunViewAnswer {
+// large or of no answer is left out; a reason that names a path is never given. live says that a process holds the run's
+// lock, or that it cannot be told: the newest answer, whose process that is, is then not called ended.
+func answers(at runAt, live bool) []schema.RunViewAnswer {
 	d, err := openIn(at.project, at.rel(""), folder)
 	if err != nil {
 		return nil
@@ -67,7 +68,7 @@ func answers(at runAt, held bool) []schema.RunViewAnswer {
 		}
 		return strings.Compare(a.Gate, b.Gate)
 	})
-	if held { // the process holds the run's lock: it is the newest answer's
+	if live {
 		out[len(out)-1].State = "running"
 	}
 	return out

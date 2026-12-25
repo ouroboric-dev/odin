@@ -15,10 +15,22 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
-// bumpRunning reports whether a ygg holds the project's runs lock, as a bump does from its first line to its last.
-// When it cannot tell it says true, so that nobody takes a live bump for one that stopped.
-func bumpRunning(project string) bool {
-	held, known := lock.HeldOrUnknown(run.RunsLock(project))
+// runLocked reads a run's lock without taking it. A test replaces it, for a lock that is free or held but cannot be read.
+var runLocked = run.Locked
+
+// runMayBeLive reports whether a ygg works on the run in dir, or may: a run whose lock cannot tell is left alone.
+func runMayBeLive(dir string) bool {
+	held, known := runLocked(dir)
+	return held || !known
+}
+
+// bumpLocked reports whether a ygg holds the project's runs lock, as a bump does from its first line to its last. known
+// is false when it cannot tell.
+func bumpLocked(project string) (held, known bool) { return lock.HeldOrUnknown(run.RunsLock(project)) }
+
+// bumpMayBeLive is runMayBeLive for the project's bumps.
+func bumpMayBeLive(project string) bool {
+	held, known := bumpLocked(project)
 	return held || !known
 }
 
@@ -28,16 +40,22 @@ func isBump(project, id string) bool {
 	return err == nil && st.IsDir()
 }
 
-// unfinishedBumps lists the bumps that stopped before they ended, one finding each, unless a ygg is running one.
+// unfinishedBumps lists the bumps that stopped before they ended, one finding each, unless a ygg is running one. When
+// that cannot be told, the finding says so, and offers nothing: the bump may be live.
 // With git true it runs the leaf guard and offers git; otherwise it only reads files and says instead, which
 // is next. Status never offers git: a container of the bump may still hold the product.
 func (c *command) unfinishedBumps(project string, git bool, instead string) (ids []string, msgs []string, err error) {
-	if bumpRunning(project) {
+	held, known := bumpLocked(project)
+	if held {
 		return nil, nil, nil
 	}
 	list, err := deps.FindUnfinished(project)
 	for _, u := range list {
 		ids = append(ids, u.ID)
+		if !known {
+			msgs = append(msgs, fmt.Sprintf("cannot tell whether a ygg works on this bump of %s in %s", u.Package, orUnknown(u.Product)))
+			continue
+		}
 		next := instead
 		if git {
 			next = c.nextForProduct(project, u.Product, u.ID)
@@ -92,7 +110,7 @@ func (c *command) guardProduct(project, product string) error {
 // bumpContainers lists the containers of the project's bumps that the engine still holds. status only lists:
 // ygg doctor stops them. It is empty when the config has no sandbox or the engine does not answer.
 func (c *command) bumpContainers(project string, cfg *schema.Factory) []sandbox.Leftover {
-	if cfg == nil || cfg.Sandbox == nil || bumpRunning(project) {
+	if cfg == nil || cfg.Sandbox == nil || bumpMayBeLive(project) {
 		return nil
 	}
 	work, err := os.MkdirTemp("", "ygg-status-")

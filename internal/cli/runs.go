@@ -97,7 +97,11 @@ func (c *command) runsRename(args []string) int {
 		return c.refuse(fmt.Errorf("run %s is in more than one project (%s): --project <dir> names the one to rename", shown(id), shown(strings.Join(dirs, ", "))))
 	}
 	dir := dirs[0]
-	if run.Locked(dir) {
+	held, known := runLocked(dir)
+	if !known {
+		return c.refuse(fmt.Errorf("%s, so run %s is not renamed: try again later", run.CannotTell, shown(id)))
+	}
+	if held {
 		return c.refuse(fmt.Errorf("run %s holds its lock: it is running, so it is not renamed", shown(id)))
 	}
 	s, err := run.LoadState(dir)
