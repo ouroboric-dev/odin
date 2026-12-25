@@ -1093,6 +1093,31 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   environment (CLAUDE_CODE_OAUTH_TOKEN), the weakest source`, with a warning when that variable is not set. A tracker's
   line is `credentials.trackers.<project>`. It prints the program alone, never an argument or a value.
 
+## Gateway
+
+The package `internal/gateway` runs the gateway of a run (change credential-gateway-claude-code): the container of
+Gleipnir's `gateway` that holds Claude Code's token outside the sandboxes. No run starts one yet, since no adapter
+names a need for it.
+
+- **One for each `ygg` that works on the run, and only when a role needs it.** Without such a role nothing is looked up
+  and the engine is not asked.
+- **Before the token**, `ygg` sets its own core limit to 0, which what it starts afterwards inherits, and removes what a
+  killed `ygg` left of the run: the containers with the label `dev.ouroboric.ygg.gateway` and the run's id, in every
+  state, then the networks with it. A token with fewer than 20 characters, or with a space or a character that is not
+  printable ASCII, stops the run with a message that names `credentials.claude`.
+- **The addresses.** `ygg` looks up `api.anthropic.com` on the host and takes the IPv4 addresses alone, and again every
+  five minutes. A first look-up that gives none stops the run. A later one keeps those of before.
+- **The network** `ygg-gw-<run>` is internal and has no IPv6. `ygg` asks the engine about it before the gateway starts,
+  and again once the gateway is ready, before a sandbox joins it: it then holds the gateway alone, among containers in
+  every state. Anything else stops the run.
+- **Feeding.** The token goes on the gateway's standard input, then the addresses, then a beat every second. Each try of
+  a session has a name and a placeholder of 128 random bits of its own. It starts after the gateway said `begun` for it,
+  and `ygg` sends `end` when it is over. The report `ended` is waited for 10 seconds, and 20 seconds for a session that
+  had a 401. A line that `ygg` does not know ends the gateway.
+- **The end.** The container and the network are removed when the run ends, is interrupted or panics. A gateway that
+  ends by itself is not started again yet.
+- **The token** is in no file, argument, variable, message or log of `ygg`, and neither is a placeholder.
+
 ## Metrics
 
 `ygg view metrics` (package `internal/metrics`) reads a run's folder and writes nothing. It verifies the ledger's hash chain
@@ -1358,7 +1383,7 @@ project, a folder or a symbolic link.
 
 ## Depends on
 
-- Gungnir's interfaces, Gleipnir (adapters, the sandbox, the check runner) and Jormungandr (the loop).
+- Gungnir's interfaces, Gleipnir (adapters, the sandbox, the check runner, the gateway) and Jormungandr (the loop).
 
 ## Source
 
