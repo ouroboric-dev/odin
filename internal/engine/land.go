@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -39,6 +40,17 @@ func (g leafGit) Output(ctx context.Context, args ...string) ([]byte, error) {
 	return g.l.Output(ctx, args...)
 }
 
+// guardedChange identifies what base..head does to the paths of hits: the paths, and the mode and content of each on
+// both sides, as one hash.
+func guardedChange(ctx context.Context, l *leaf.Leaf, base, head string, hits []guardrail.Hit) (string, error) {
+	var paths []string
+	for _, h := range hits {
+		paths = append(paths, h.Path)
+	}
+	raw, err := l.Output(ctx, append([]string{"--literal-pathspecs", "diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, head, "--"}, paths...)...)
+	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(strings.Join(paths, "\x00")+"\x00\x00"), raw...))), err
+}
+
 func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	attempt, err := startAttempt(r, n)
 	if err != nil {
@@ -65,20 +77,38 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 			return ok
 		}
 	}
-	if !r.State.GuardWaived[n.ID] {
-		spec.Guard = func(ctx context.Context, base, head string) error {
-			return guardrail.Check(ctx, leafGit{l}, base, head, nil)
+	// Main may have moved while a stop waited, so an approved land is checked too: it passes when the guarded change is
+	// the one that the stop showed.
+	approved, shown := r.State.GuardWaived[n.ID], ""
+	spec.Guard = func(ctx context.Context, base, head string) error {
+		guardErr := guardrail.Check(ctx, leafGit{l}, base, head, nil)
+		var ge *guardrail.Error
+		if !errors.As(guardErr, &ge) {
+			return guardErr
 		}
+		var err error
+		if shown, err = guardedChange(ctx, l, base, head, ge.Hits); err != nil {
+			return err
+		}
+		if approved && shown == r.State.GuardShown[n.ID] {
+			return nil
+		}
+		return guardErr
 	}
 	res, landErr := merge.Land(ctx, spec)
 	// A waiver is for the next land only: whatever came of it, a later land is not waived.
 	delete(r.State.GuardWaived, n.ID)
+	delete(r.State.GuardShown, n.ID)
 	var hs *hardStop
 	if errors.As(landErr, &hs) { // the sandbox broke a hardening rule
 		return hs
 	}
 	var ge *guardrail.Error
 	if errors.As(landErr, &ge) { // the branch changes a path the leaf's guardrails.yaml guards
+		// The branch, with the base merged in, is what the stop shows and what waits for the person: a resume holds the
+		// leaf to it, so the approval is for this commit (restoreLeaves).
+		rec.Checkpoint = res.Checked
+		r.State.Leaves[n.Repo], r.State.GuardShown[n.ID] = rec, shown
 		return &hardStop{gate: gungnir.GateGuardrailChange, err: landErr}
 	}
 	if leaf.IsPolicy(landErr) { // a check rewrote the leaf's .git or planted a repository

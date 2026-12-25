@@ -793,6 +793,9 @@ func stopHard(r *run.Run, n schema.Node, h *hardStop) (Outcome, error) {
 		fmt.Fprintf(&b, "The paths above are guarded by a guardrails.yaml, and the change would %s them. Nothing has %s yet. "+
 			"Approving lets this %s go through, as the work stands, for this one only: a later %s of this node is checked again. "+
 			"Read the paths and what each guards before you approve.\n", what, map[string]string{"land": "landed", "move": "moved"}[what], what, what)
+		if n.Kind == schema.KindMerge {
+			b.WriteString("Main may move while you read: when that changes what would land in a guarded path, the run stops here again and shows it.\n")
+		}
 	default:
 		b.WriteString("Approving lands this move with the generated files as they are.\n")
 	}
