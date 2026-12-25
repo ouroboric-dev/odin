@@ -24,12 +24,12 @@ ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>].
 ygg project    guardrails [--project <dir>]
 ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
 ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
-ygg run        resume  <run-id> [--project <dir>] [--mode <mode>]
-ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--mode <mode>]
-ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--mode <mode>]
-ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--mode <mode>]
+ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
 ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
-ygg run        grade   <run-id> [--task <id>] [--project <dir>]
+ygg run        grade   <run-id> [--task <id>] [--project <dir>] [--config <factory.yaml>]
 ygg run        score   <run-id> --score <0-10> --well <text> --wrong <text> [--task <id>] [--project <dir>]
 ygg run        record  <run-id> [--project <dir>]
 ygg run        report  <run-id> [--commit] [--project <dir>]
@@ -363,7 +363,9 @@ with no `--config` and lies in a project, in its own repository or in a leaf's, 
 unchanged: its bytes are those at `HEAD`, whatever the index says, and `HEAD` is not on a run's branch, `ygg/<run-id>`,
 where a stopped run leaves a leaf. A symbolic link is not used either. The refusal gives the path and the reason, and for
 a run's branch its name: switch back, or name the file with `--config`. A file that `--config` names and the work folder's
-are used as they are. The other commands still take the
+are used as they are. A command that goes on with a run (`resume`, `approve`, `reject`, `retry`, `grade`) reads the config
+that the run recorded. When that file lies in a project and has changed since, the command is refused before it does
+anything: put the file back, or name it with `--config`, and the run records the file you name. The other commands still take the
 current folder for `--project`, unless they say otherwise, and `factory.yaml` in it for `--config`.
 
 `--project` names a project umbrella. A project is usually its own tree, its `umbrella.yaml` setting

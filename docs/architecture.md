@@ -25,6 +25,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   session's. The repository comes from the tree, never from a leaf's `.git` file, and `credentials.Expect` holds every
   part of the command to the bytes that were checked. The check rests on the sandbox, which mounts a leaf's git folder read-only: a run with no
   `sandbox` section has no such protection. This lasts until no run works in the operator's project.
+- Holds a run to its config (`continued`, `keptConfig`): a command that goes on with a run, and one that starts the run's
+  tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
+  `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
+  A config outside every project may change between commands, and is logged.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
   that file sets the roles, the caps and the sandbox of the runs started beside it. A land, a pointer move, a
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the

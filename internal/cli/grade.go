@@ -17,11 +17,17 @@ import (
 // score to the operator, and to nobody else. A refusal exits 2 and builds nothing.
 func (c *command) grade(args []string) int {
 	f, pos, ok := c.parse("run grade", args, 1, func(fs *flag.FlagSet, f *flags) {
+		continuedConfigFlag(fs, f)
 		fs.StringVar(&f.task, "task", "", "the task to grade against: a folder of grader.tasks_dir; the default is the task whose instruction.md was the run's brief")
 	})
 	if !ok {
 		return ExitRefused
 	}
+	done, err := c.continued(f, pos[0])
+	if err != nil {
+		return c.refuse(err)
+	}
+	defer done()
 	c.sendPending(f.project, pos[0])
 	r, code := c.open(f, pos[0])
 	if r == nil {

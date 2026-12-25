@@ -317,12 +317,17 @@ func TestLoadTakesOnlyTheBytesThatWereChecked(t *testing.T) {
 	}
 	write("mode: unattended\n")
 	done := credentials.Expect(file, []byte("mode: key-points\n"))
-	if _, data, err := credentials.Load(file, adapters.All); err == nil || !strings.Contains(err.Error(), "changed while ygg started") || data != nil {
+	if _, data, err := credentials.Load(file, adapters.All); err == nil || !strings.Contains(err.Error(), "changed after ygg checked it") || data != nil {
 		t.Errorf("Load() of other bytes = %q, %v; want a refusal", data, err)
 	}
 	write("mode: key-points\n")
 	if _, data, _ := credentials.Load(file, adapters.All); string(data) != "mode: key-points\n" {
 		t.Errorf("Load() of the bytes that were checked = %q", data)
+	}
+	credentials.Expect(file, []byte("mode: key-points\n"))() // a check within the command ends, and the first one holds
+	write("mode: unattended\n")
+	if _, _, err := credentials.Load(file, adapters.All); err == nil || !strings.Contains(err.Error(), "changed after ygg checked it") {
+		t.Error("the end of a second check let other bytes in")
 	}
 	done()
 	write("mode: unattended\n")

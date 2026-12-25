@@ -119,18 +119,6 @@ func (c *command) hiddenValues(project, id, config string) ([]string, error) {
 	return c.holder.Values(c.ctx)
 }
 
-// holderOfRun is holderFor the config that run id of project records; nil when there is no such run to read.
-func (c *command) holderOfRun(project, id string) (*credentials.Holder, error) {
-	if !run.ValidID(id) {
-		return nil, nil
-	}
-	s, err := run.LoadState(run.Dir(project, id))
-	if err != nil {
-		return nil, nil //nolint:nilerr // run.Open refuses a run that cannot be read, in its own words
-	}
-	return c.holderFor(s.ConfigPath)
-}
-
 // closeCredentials stops any credential's command that still runs.
 func (c *command) closeCredentials() {
 	if c.holder != nil {

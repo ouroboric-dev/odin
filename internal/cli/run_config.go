@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -192,4 +193,52 @@ func nodeOf(ctx context.Context, project, file string) (tree.Node, error) {
 func inside(dir, path string) (string, bool) {
 	rel, err := filepath.Rel(dir, path)
 	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+// continued settles the config that a command goes on with in run id, before it decides or sends anything: the one that
+// --config names, which the run then records, else the run's own (keptConfig). Until done is called, the command parses
+// the bytes that were checked.
+func (c *command) continued(f *flags, id string) (done func(), err error) {
+	if f.set["config"] {
+		f.config, err = filepath.Abs(f.config)
+		return func() {}, err
+	}
+	if !run.ValidID(id) {
+		return func() {}, nil
+	}
+	s, err := run.LoadState(run.Dir(f.project, id))
+	if err != nil {
+		return func() {}, nil //nolint:nilerr // run.Open refuses a run that cannot be read, in its own words
+	}
+	f.config = s.ConfigPath
+	return keptConfig(s)
+}
+
+// keptConfig refuses the config that run s recorded when it lies inside a project and holds other bytes than the run
+// recorded: a session can reach it there. A config outside every project is the operator's to change between commands.
+func keptConfig(s *run.State) (done func(), err error) {
+	if !inAProject(s.ConfigPath) {
+		return func() {}, nil
+	}
+	data, err := os.ReadFile(s.ConfigPath) //nolint:gosec // the config the run recorded
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != s.ConfigSHA256 {
+		return nil, fmt.Errorf("%s changed since the run began or last took it; put it back, or name it with --config <path> to go on with the change", s.ConfigPath)
+	}
+	return credentials.Expect(s.ConfigPath, data), nil
+}
+
+// inAProject reports whether file, as it is named or with its links followed, lies in a project. A folder that cannot
+// be looked into counts as one.
+func inAProject(file string) bool {
+	dirs := []string{filepath.Dir(file)}
+	if folder, err := filepath.EvalSymlinks(dirs[0]); err == nil {
+		dirs = append(dirs, folder)
+	}
+	if target, err := filepath.EvalSymlinks(file); err == nil {
+		dirs = append(dirs, filepath.Dir(target))
+	}
+	return slices.ContainsFunc(dirs, func(dir string) bool {
+		_, err := projects.Find(dir)
+		return !errors.Is(err, projects.ErrNone)
+	})
 }

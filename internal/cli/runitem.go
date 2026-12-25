@@ -273,6 +273,11 @@ func (c *command) itemMoment(r *run.Run, code int, out engine.Outcome) {
 
 // trackerOf rebuilds what a run started with --item needs to tell the tracker about it, from the run's own record.
 func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
+	done, err := keptConfig(r.State)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, c.env(), loadFactory, c.trackerToken(r.State.ConfigPath))
 	if err != nil {
 		return nil, err
@@ -401,25 +406,27 @@ func writePending(dir, path string, data []byte) error {
 }
 
 // checkThenSendPending is sendPending for a command that takes the run up again, goesOn for a retry: such a command
-// refuses a credential with no source before anything is sent or written, so the check of the open is made first. With
-// no update kept there is nothing to come before the open.
-func (c *command) checkThenSendPending(project, id string, goesOn bool) error {
-	if !run.ValidID(id) {
-		return nil
+// refuses a changed config (continued) and a credential with no source before anything is sent or written, so the check
+// of the open is made first. With no update kept there is nothing more to come before the open. done ends the hold on
+// the config's bytes.
+func (c *command) checkThenSendPending(f *flags, id string, goesOn bool) (done func(), err error) {
+	done, err = c.continued(f, id)
+	if err != nil || !run.ValidID(id) {
+		return done, err
 	}
-	dir := run.Dir(project, id)
-	if _, err := os.Stat(filepath.Join(dir, pendingFile)); err != nil {
-		return nil //nolint:nilerr // nothing is kept
+	if _, err := os.Stat(filepath.Join(run.Dir(f.project, id), pendingFile)); err != nil {
+		return done, nil //nolint:nilerr // nothing is kept
 	}
-	holder, err := c.holderOfRun(project, id)
+	holder, err := c.holderFor(f.config)
+	if err == nil {
+		err = run.CheckCredentials(c.ctx, f.project, id, goesOn, run.WithCredentials(holder), run.WithConfig(f.config))
+	}
 	if err != nil {
-		return err
+		done()
+		return nil, err
 	}
-	if err := run.CheckCredentials(c.ctx, project, id, goesOn, run.WithCredentials(holder)); err != nil {
-		return err
-	}
-	c.sendPending(project, id)
-	return nil
+	c.sendPending(f.project, id)
+	return done, nil
 }
 
 // sendPending sends the update that run id of project kept in tracker-pending.json, once, before the command does its
@@ -450,6 +457,12 @@ func (c *command) sendPending(project, id string) {
 		return
 	}
 	req.Op, req.Key = gungnir.TrackerOpUpdate, s.Item
+	done, err := keptConfig(s)
+	if err != nil {
+		warn("the config of the run changed")
+		return
+	}
+	defer done()
 	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, c.env(), loadFactory, c.trackerToken(s.ConfigPath))
 	if err != nil {
 		warn(errKind(err))
