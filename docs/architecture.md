@@ -20,6 +20,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a run never starts in the company in place of its product. With no `--config`, `ygg run` reads `factory.yaml` in the current folder, else the one in the
   work folder, and prints `project: <path>` and `config: <path>` once it has loaded. Only a file that is not there is passed over, so a
   broken one in the current folder is refused and never hidden by the other.
+  `committedConfig` refuses one that was found so inside the project unless its bytes are the blob at `HEAD` of the
+  repository that holds it and `HEAD` is on no branch `ygg/<run-id>`: a run works in the project, so another may be a
+  session's. The repository comes from the tree, never from a leaf's `.git` file, and `credentials.Expect` holds every
+  part of the command to the bytes that were checked. This lasts until no run works in the operator's project.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
   that file sets the roles, the caps and the sandbox of the runs started beside it. A land, a pointer move, a
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the

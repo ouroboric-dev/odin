@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -219,5 +222,214 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 			t.Errorf("exit %d, want %d naming %s and umbrella.yaml:\n%s", code, ExitRefused, here, errOut)
 		}
 		noRun(t, here)
+	})
+}
+
+// gitIn runs git in dir as a person does.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := git.Run(t.Context(), dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
+	work, toy := workFolder(t), toyRealm(t)
+	const refusal = "--config"
+	commit := func(t *testing.T, repo string) {
+		t.Helper()
+		gitIn(t, repo, "add", "-f", "factory.yaml")
+		gitIn(t, repo, "commit", "-q", "-m", "a config")
+	}
+	change := func(t *testing.T, repo string) {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(repo, "factory.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString("# changed\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		do   func(t *testing.T, repo string) // factory.yaml is in repo, untracked
+		why  string                          // what the refusal says; "" when the file is used
+	}{
+		{"committed", commit, ""},
+		{"untracked", func(*testing.T, string) {}, "not committed"},
+		{"ignored", func(t *testing.T, repo string) {
+			put(t, filepath.Join(repo, ".gitignore"), "factory.yaml\n")
+			gitIn(t, repo, "add", ".gitignore")
+			gitIn(t, repo, "commit", "-q", "-m", "ignore")
+		}, "not committed"},
+		{"only staged", func(t *testing.T, repo string) { gitIn(t, repo, "add", "factory.yaml") }, "not committed"},
+		{"changed", func(t *testing.T, repo string) { commit(t, repo); change(t, repo) }, "differs"},
+		{"changed and staged", func(t *testing.T, repo string) {
+			commit(t, repo)
+			change(t, repo)
+			gitIn(t, repo, "add", "factory.yaml")
+		}, "differs"},
+		{"changed under assume-unchanged", func(t *testing.T, repo string) {
+			commit(t, repo)
+			gitIn(t, repo, "update-index", "--assume-unchanged", "factory.yaml")
+			change(t, repo)
+		}, "differs"},
+		{"changed under skip-worktree", func(t *testing.T, repo string) {
+			commit(t, repo)
+			gitIn(t, repo, "update-index", "--skip-worktree", "factory.yaml")
+			change(t, repo)
+		}, "differs"},
+		{"a committed link", func(t *testing.T, repo string) {
+			file := filepath.Join(repo, "factory.yaml")
+			if err := os.Rename(file, filepath.Join(repo, "real.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("real.yaml", file); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, repo, "add", "real.yaml")
+			commit(t, repo)
+		}, "symbolic link"},
+		{"a branch of a run", func(t *testing.T, repo string) {
+			commit(t, repo)
+			gitIn(t, repo, "switch", "-q", "-c", "ygg/20260101-000000-abcdef")
+		}, "ygg/20260101-000000-abcdef"},
+		{"no commit at HEAD", func(t *testing.T, repo string) {
+			commit(t, repo)
+			gitIn(t, repo, "symbolic-ref", "HEAD", "refs/heads/none")
+		}, "git"},
+	} {
+		for _, in := range []string{"the project", "a leaf"} {
+			t.Run(c.name+" in "+in, func(t *testing.T) {
+				_, config := project(t, "script.yaml", "")
+				good, err := os.ReadFile(config) //nolint:gosec // the test's own file
+				if err != nil {
+					t.Fatal(err)
+				}
+				var dir, repo string
+				if in == "a leaf" {
+					dir = treetest.Project(t, "repos/app")
+					gitIn(t, dir, "submodule", "update", "--init", "-q")
+					repo = filepath.Join(dir, "repos", "app")
+				} else {
+					dir = treetest.Project(t)
+					repo = dir
+				}
+				put(t, filepath.Join(work, "factory.yaml"), "roles: [\n") // never read
+				put(t, filepath.Join(repo, "factory.yaml"), string(good))
+				c.do(t, repo)
+				t.Chdir(repo)
+				code, out, errOut := ygg(t, "run", "--graph", toy)
+				if c.why == "" {
+					if code != ExitStopped || !strings.Contains(out, "config: "+filepath.Join(repo, "factory.yaml")+"\n") {
+						t.Fatalf("exit %d, want %d with the file:\n%s%s", code, ExitStopped, out, errOut)
+					}
+					return
+				}
+				line := strings.TrimSpace(errOut)
+				if code != ExitRefused || strings.Contains(line, "\n") || !strings.Contains(line, filepath.Join(repo, "factory.yaml")) ||
+					!strings.Contains(line, c.why) || !strings.Contains(line, refusal) || out != "" {
+					t.Errorf("exit %d, want %d and one line with the path, %q and --config:\n%s%s", code, ExitRefused, c.why, out, errOut)
+				}
+				noRun(t, dir)
+				if _, _, errOut := ygg(t, "run", "--config", "factory.yaml", "--graph", toy); strings.Contains(errOut, refusal) {
+					t.Errorf("a file that --config names is checked:\n%s", errOut)
+				}
+			})
+		}
+	}
+	t.Run("the .git file of the leaf points elsewhere", func(t *testing.T) {
+		_, config := project(t, "script.yaml", "")
+		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
+		dir, other := treetest.Project(t, "repos/app"), t.TempDir()
+		gitIn(t, dir, "submodule", "update", "--init", "-q")
+		leaf := filepath.Join(dir, "repos", "app")
+		put(t, filepath.Join(leaf, "factory.yaml"), string(good))
+		gitIn(t, other, "init", "-q")
+		put(t, filepath.Join(other, "factory.yaml"), string(good))
+		commit(t, other)
+		put(t, filepath.Join(leaf, ".git"), "gitdir: "+filepath.Join(other, ".git")+"\n")
+		if gitIn(t, leaf, "ls-files") != "factory.yaml" {
+			t.Fatal("a plain git in the leaf does not read the other repository")
+		}
+		t.Chdir(leaf)
+		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+		}
+	})
+	t.Run("the folder is reached through a link", func(t *testing.T) {
+		dir, config := project(t, "script.yaml", "")
+		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
+		put(t, filepath.Join(dir, "factory.yaml"), string(good))
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(dir, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(link)
+		if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+		}
+	})
+	t.Run("a link in the project leads out of it", func(t *testing.T) {
+		dir, config := project(t, "script.yaml", "")
+		link := filepath.Join(dir, "conf")
+		if err := os.Symlink(filepath.Dir(config), link); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(link)
+		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "symbolic link") {
+			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+		}
+	})
+	t.Run("the work folder is the current one", func(t *testing.T) {
+		dir, config := project(t, "script.yaml", "")
+		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
+		put(t, filepath.Join(work, "factory.yaml"), string(good))
+		t.Chdir(work)
+		if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitStopped {
+			t.Errorf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
+		}
+	})
+	// The real shape: a session adds the file, and the run stops with the leaf on its branch, where the file is committed.
+	t.Run("a stopped run left the leaf on its branch", func(t *testing.T) {
+		dir, config := project(t, "script.yaml", "")
+		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
+		script, err := os.ReadFile(filepath.Join(toy, "script.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const built = `{ write: { path: build.txt, content: "done\n" } }`
+		if !strings.Contains(string(script), built) {
+			t.Fatal("the toy script writes no build.txt")
+		}
+		mine := filepath.Join(t.TempDir(), "script.yaml")
+		put(t, mine, strings.Replace(string(script), built, built+fmt.Sprintf(", { write: { path: factory.yaml, content: %q } }", good), 1))
+		put(t, config, strings.ReplaceAll(string(good), filepath.Join(toy, "script.yaml"), mine))
+		code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toy, "--mode", "unattended")
+		s, err := run.LoadState(run.Dir(dir, runID(t, dir)))
+		for i := 0; i < 5 && err == nil && code == ExitStopped && s.PendingGate != gungnir.GateGuardrailChange; i++ { // design, spec, plan
+			code, out, errOut = ygg(t, "run", "approve", s.ID, s.Pending, "--project", dir, "--note", "go on")
+			s, err = run.LoadState(run.Dir(dir, s.ID))
+		}
+		if err != nil || code != ExitStopped || s.PendingGate != gungnir.GateGuardrailChange {
+			t.Fatalf("exit %d, %v, waiting at %v; want the run stopped at guardrail-change:\n%s%s", code, err, s.PendingGate, out, errOut)
+		}
+		leaf := filepath.Join(dir, "repos", "app")
+		t.Chdir(leaf)
+		code, out, errOut = ygg(t, "run", "--graph", toy)
+		if code != ExitRefused || out != "" {
+			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+		}
+		for _, want := range []string{filepath.Join(leaf, "factory.yaml"), run.Branch(s.ID), "switch back", refusal} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("the refusal does not hold %q: %s", want, errOut)
+			}
+		}
+		runID(t, dir) // no second run
 	})
 }

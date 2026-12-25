@@ -1,15 +1,22 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/git"
 	projects "github.com/ouroboric-dev/odin/internal/project"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
 // runProject is the project of a new run: the folder --project names, else the nearest one at or above the current
@@ -64,4 +71,87 @@ func runConfig(f *flags) (string, error) {
 func missing(path string) bool {
 	_, err := os.Lstat(path)
 	return errors.Is(err, fs.ErrNotExist)
+}
+
+// committedConfig refuses a factory.yaml that was found with no --config inside the project, unless its bytes are those
+// at HEAD of the repository that holds it, and HEAD is on no run's branch: a run works in the project, so any other may
+// be a session's. The rest of the command then parses these bytes alone, until done is called.
+// T022 takes this out, when no run works in the operator's project any more.
+func committedConfig(ctx context.Context, project, file string) (done func(), err error) {
+	refuse := func(format string, a ...any) (func(), error) {
+		return nil, fmt.Errorf("%s is not used: %s; name it with --config <path> to use it as it is", file, fmt.Sprintf(format, a...))
+	}
+	folder, err1 := filepath.EvalSymlinks(filepath.Dir(file))
+	top, err2 := filepath.EvalSymlinks(project)
+	if err := errors.Join(err1, err2); err != nil {
+		return refuse("its folder cannot be read: %v", err)
+	}
+	rel, in := inside(top, filepath.Join(folder, filepath.Base(file)))
+	if !in {
+		if _, named := inside(project, file); named {
+			return refuse("a symbolic link in the project leads to it")
+		}
+		return func() {}, nil
+	}
+	if st, err := os.Lstat(file); err != nil || !st.Mode().IsRegular() {
+		return refuse("it is a symbolic link, or no regular file")
+	}
+	repo, rel, err := repoOf(ctx, top, rel)
+	if err != nil {
+		return refuse("the git repository that holds it cannot be found: %s", oneLine(err.Error()))
+	}
+	head, err := repo.Run(ctx, "rev-parse", "--symbolic-full-name", "HEAD")
+	if err == nil {
+		_, err = repo.Run(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	}
+	if err != nil {
+		return refuse("git cannot say what is committed: %s", oneLine(err.Error()))
+	}
+	if branch := strings.TrimPrefix(head, "refs/heads/"); strings.HasPrefix(branch, run.Branch("")) {
+		return refuse("its repository is on %s, the branch of a run; switch back to your own branch first", branch)
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // the config of the operator's folder
+	if err != nil {
+		return refuse("it cannot be read: %v", err)
+	}
+	if committed, err := repo.Output(ctx, "cat-file", "blob", "HEAD:"+filepath.ToSlash(rel)); err != nil {
+		return refuse("it is not committed at HEAD of its repository")
+	} else if !bytes.Equal(committed, data) {
+		return refuse("it differs from the one committed at HEAD of its repository")
+	}
+	return credentials.Expect(file, data), nil
+}
+
+// inside is path from dir, and whether it lies in dir.
+func inside(dir, path string) (string, bool) {
+	rel, err := filepath.Rel(dir, path)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+// repoOf is the repository of the project's tree that holds the file at rel from the project, and the file's path in it.
+// Its git folder is the one that the umbrella above holds, never what a leaf's own .git file says.
+func repoOf(ctx context.Context, project, rel string) (git.Repo, string, error) {
+	root, at, err := tree.FindRoot(ctx, project)
+	if err != nil {
+		return git.Repo{}, "", err
+	}
+	file := filepath.Join(project, rel)
+descend:
+	for {
+		nodes, err := tree.Resolve(ctx, root, at)
+		if err != nil {
+			return git.Repo{}, "", err
+		}
+		n := nodes[len(nodes)-1]
+		if n.Umbrella != nil {
+			for _, p := range n.Umbrella.Paths() {
+				if _, in := inside(filepath.Join(n.Dir, p), file); in {
+					at = filepath.Join(at, p)
+					continue descend
+				}
+			}
+		}
+		rel, _ = inside(n.Dir, file)
+		return git.Repo{GitDir: n.GitDir, WorkTree: n.Dir}, rel, nil
+	}
 }

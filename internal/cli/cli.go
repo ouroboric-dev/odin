@@ -260,6 +260,13 @@ func (c *command) runStart(args []string) int {
 	if f.config, err = runConfig(f); err != nil {
 		return c.refuse(err)
 	}
+	if !f.set["config"] {
+		done, err := committedConfig(c.ctx, f.project, f.config)
+		if err != nil {
+			return c.refuse(err)
+		}
+		defer done()
+	}
 	ws, err := c.runWorkspace(f) // before Start, which makes the run's folder
 	if err != nil {
 		return c.refuse(err)

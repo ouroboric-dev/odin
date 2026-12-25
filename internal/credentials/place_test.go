@@ -305,3 +305,28 @@ func TestLoadFromAPipe(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadTakesOnlyTheBytesThatWereChecked(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "factory.yaml")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("mode: unattended\n")
+	done := credentials.Expect(file, []byte("mode: key-points\n"))
+	if _, data, err := credentials.Load(file, adapters.All); err == nil || !strings.Contains(err.Error(), "changed while ygg started") || data != nil {
+		t.Errorf("Load() of other bytes = %q, %v; want a refusal", data, err)
+	}
+	write("mode: key-points\n")
+	if _, data, _ := credentials.Load(file, adapters.All); string(data) != "mode: key-points\n" {
+		t.Errorf("Load() of the bytes that were checked = %q", data)
+	}
+	done()
+	write("mode: unattended\n")
+	if _, data, _ := credentials.Load(file, adapters.All); string(data) != "mode: unattended\n" {
+		t.Errorf("Load() after done = %q", data)
+	}
+}
