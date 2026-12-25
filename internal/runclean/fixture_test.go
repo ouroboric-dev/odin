@@ -154,6 +154,8 @@ func dirsOf(t *testing.T, ix *runindex.Index) []string {
 }
 
 // snapshot is every path under root with its mode and size, and the bytes of each file; a symlink is its target.
+// A lock file that is empty and one that names this process as its holder read the same: a clean writes its entry when it
+// takes the lock, and that is no change of the run.
 func snapshot(t *testing.T, root string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -181,6 +183,10 @@ func snapshot(t *testing.T, root string) map[string]string {
 			b, err := os.ReadFile(p)
 			if err != nil {
 				return err
+			}
+			if name := d.Name(); (name == "lock" || name == "runs.lock") && (len(b) == 0 || string(b) == myEntry(t)) {
+				v = fmt.Sprintf("%v a lock file", info.Mode())
+				break
 			}
 			v += " " + string(b)
 		}
@@ -255,3 +261,17 @@ func ok(t *testing.T, d Decision) {
 }
 
 var levels = []Level{Forget, Run, Clone}
+
+// myEntry is the line that names this process in a lock file it takes: its id, and field 22 of its stat file.
+func myEntry(t *testing.T) string {
+	t.Helper()
+	stat, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(string(stat), ") ") // fields from field 3 on
+	if !ok {
+		t.Fatalf("no command name in %q", stat)
+	}
+	return fmt.Sprintf("%d %s\n", os.Getpid(), strings.Fields(after)[19])
+}

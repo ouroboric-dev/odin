@@ -711,31 +711,6 @@ func (p *ExecProcess) Check() error {
 	return nil
 }
 
-// procStart returns when process pid started, in clock ticks since boot (field 22 of
-// /proc/<pid>/stat), or 0 if the process doesn't exist.
-func procStart(pid int) uint64 {
-	fields := procStat(pid)
-	if len(fields) < 20 {
-		return 0
-	}
-	n, _ := strconv.ParseUint(fields[19], 10, 64)
-	return n
-}
-
-// procStat returns the fields of /proc/<pid>/stat from field 3 (the state) on, or nil.
-func procStat(pid int) []string {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return nil
-	}
-	// The command name (field 2) is in parentheses and may hold spaces; fields from 3 follow it.
-	i := bytes.LastIndexByte(b, ')')
-	if i < 0 {
-		return nil
-	}
-	return strings.Fields(string(b[i+1:]))
-}
-
 // groupAlive reports whether any process of group pgid is still running. A zombie isn't: it has
 // exited and only waits for its parent to reap it, which a container's PID 1 may never do.
 func groupAlive(pgid int) bool {
@@ -750,7 +725,7 @@ func groupAlive(pgid int) bool {
 			continue
 		}
 		// From field 3: [0] is the state, [2] the process group.
-		if f := procStat(pid); len(f) > 2 && f[0] != "Z" && f[2] == want {
+		if f := lock.ProcStat(pid); len(f) > 2 && f[0] != "Z" && f[2] == want {
 			return true
 		}
 	}
@@ -758,7 +733,7 @@ func groupAlive(pgid int) bool {
 }
 
 // ProcStart returns when process pid started, for ExecProcess.Start.
-func ProcStart(pid int) uint64 { return procStart(pid) }
+func ProcStart(pid int) uint64 { return lock.ProcStart(pid) }
 
 // ErrInUse means another ygg process holds the run's lock.
 var ErrInUse = errors.New("another ygg process is using this run")
@@ -774,8 +749,12 @@ func Lock(dir string) (unlock func(), err error) {
 }
 
 // Locked reports whether a process holds dir/lock. It never takes the lock, so a status check
-// can't make another process's resume fail.
-func Locked(dir string) bool { return lock.Held(filepath.Join(dir, "lock")) }
+// can't make another process's resume fail. When it cannot tell it says true, so that nobody takes a live run for one
+// that ended.
+func Locked(dir string) bool {
+	held, known := lock.HeldOrUnknown(filepath.Join(dir, "lock"))
+	return held || !known
+}
 
 // checkRealms refuses a resume when a realm changed under the run, or the project now names a realm the run
 // did not load: its graph positions and prompts would no longer mean what they meant.

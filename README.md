@@ -311,7 +311,7 @@ run folder of the index holds too, in any project (an experiment's cells keep th
 containers stopped by a clean of the other: until the sandbox's labels name the project, levels `run` and `clone`
 refuse a project that holds a run of such an id (stopping the other run lifts nothing: use `--no-containers`, or
 forget the other folder first with `ygg run rm <id> --project <its project> --level forget`), and a run whose lock
-cannot be read (no `/proc/locks`: the sweep cannot tell a live run from a stopped one). On a filesystem whose device numbers in `/proc/locks` differ from those stat gives, such as a btrfs subvolume, ygg finds the lock's holder through the process that has the lock file open. The config each run recorded (`config_path` of its `run.json`) must name
+cannot be read (no `/proc/locks`: the sweep cannot tell a live run from a stopped one). On a filesystem whose device numbers in `/proc/locks` differ from those stat gives, such as a btrfs subvolume, ygg finds the lock's holder by the lock file, which names the process that took the lock last and when that process started, or else through the process that has the lock file open. The config each run recorded (`config_path` of its `run.json`) must name
 the same sandbox engine as `--config`, by another path too; a run whose recorded config is not known, does not load or
 names another engine is refused, naming `--config <the recorded config>`. A config that is not there, does not load or
 has no `sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or

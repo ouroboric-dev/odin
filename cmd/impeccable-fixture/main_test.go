@@ -141,7 +141,7 @@ func TestHold(t *testing.T) {
 	if code := hold(ctx, []string{dir}, &stdout, &stderr); code != 0 || stdout.String() != "holding "+dir+"\n" {
 		t.Errorf("hold = %d, %q: %s", code, stdout.String(), stderr.String())
 	}
-	if lock.Held(filepath.Join(dir, "lock")) {
+	if held, known := lock.HeldOrUnknown(filepath.Join(dir, "lock")); held || !known {
 		t.Error("the lock is still held after hold ended")
 	}
 }

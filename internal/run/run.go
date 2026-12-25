@@ -1871,7 +1871,7 @@ func stopLeftover(p *ExecProcess) error {
 		return err
 	}
 	switch {
-	case p.Start != 0 && procStart(p.PGID) == p.Start:
+	case p.Start != 0 && ProcStart(p.PGID) == p.Start:
 		if err := syscall.Kill(-p.PGID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return fmt.Errorf("stopping node %s's leftover processes (group %d): %w", p.Node, p.PGID, err)
 		}

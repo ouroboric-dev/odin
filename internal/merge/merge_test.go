@@ -151,7 +151,7 @@ func TestMergeGateLandsTheCheckedCommit(t *testing.T) {
 	if main, _ := l.Rev(ctx, "main"); main != res.Merged || res.Merged != checkedOn || res.Checked != checkedOn {
 		t.Errorf("main = %s, result %+v, checked on %s; want main at the checked commit", main, res, checkedOn)
 	}
-	if lock.Held(spec.Lock) {
+	if held, known := lock.HeldOrUnknown(spec.Lock); held || !known {
 		t.Error("the gate kept its lock")
 	}
 }

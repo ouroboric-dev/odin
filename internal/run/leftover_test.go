@@ -40,7 +40,7 @@ func leftover(t *testing.T, project, id, script string) (pgid, child int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Status, s.Exec = StatusRunning, &ExecProcess{Node: "dor", PGID: pgid, Start: procStart(pgid)}
+	s.Status, s.Exec = StatusRunning, &ExecProcess{Node: "dor", PGID: pgid, Start: ProcStart(pgid)}
 	if err := s.Save(dir); err != nil {
 		t.Fatal(err)
 	}

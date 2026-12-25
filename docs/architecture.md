@@ -879,6 +879,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`Open`, `OpenWith`: resume, approve, reject) call `Ready` on the model server before any sandbox starts, so no
   session's time limit pays for the load; a done run and the bridge's export (`OpenForExport`) run no session and never
   call it. The leaf and scratch sandboxes join the model network; the snapshot, grader and deps sandboxes never do.
+- Knows a live run, or a live bump, by its lock file (`internal/lock`). Who takes a lock writes one line into the file,
+  `<pid> <start>` and a line feed: its process id, and field 22 of that process's `/proc/<pid>/stat`. `lock.Take` and
+  the clean's own `takeLock` do it through `lock.WriteHolder`. The entry stays after the release, so a reader
+  (`lock.HeldOrUnknown`) compares it with the `FLOCK` lines of `/proc/locks`. The lock is held when a line has the
+  file's device and inode, or when a line has its inode and the entry's process id, and that process started when the
+  entry says (on btrfs the device numbers differ). With no such match, such as an entry that an earlier holder left or a
+  lock that an older `ygg` took, `/proc/<pid>/fd` of each line with the inode tells. When that cannot be read, or the
+  list cannot, the answer is "cannot tell". `run.Locked` and the check for a running bump take that for held.
+  The kernel gives a long `/proc/locks` in pieces, and one reading can lack a held lock while others come and go. Only
+  a list of at most 2048 bytes is sure. When a longer one shows no holder and the entry's process lives, that process's
+  open files are looked at. The list is then read up to 20 times until it shows the lock. So for a long list "not held"
+  still rests on odds for a lock that an older `ygg` took, with no entry of its own, and in the moment between the lock
+  and the entry. A reader in another process id namespace does not see the lock of a process outside it, since the
+  kernel leaves that line out: do not use `ygg run clean` in a container on a project whose runs are on the host.
+  `lock.Take` refuses a lock file that is a link, or whose folder is one, since it writes into it.
 - Finds, in `ygg doctor`, the empty pods that compose leaves behind when a sandbox goes (named
   `pod_ygg<run id>...`, no label), reports their number and removes the ones no live run or bump holds. A
   pod is tied to its run by its name starting with the run's prefix, so a pod that matches no run of the
