@@ -369,12 +369,9 @@ func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
 					t.Fatal(err)
 				}
 				code, out, errOut = report(t, dir, id, output)
-				if name == "in a project" {
-					if code != ExitRefused || out != "" || !strings.Contains(errOut, one) || !strings.Contains(errOut, "copy") {
-						t.Errorf("%s: exit %d, want %d naming a copy:\n%s%s", what, code, ExitRefused, out, errOut)
-					}
-				} else if code != ExitDone || strings.Contains(out, fromClaude) || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) {
-					t.Errorf("%s: exit %d, want %d, one warning and the later value hidden:\n%s%s", what, code, ExitDone, out, errOut)
+				if code != ExitDone || strings.Contains(out, fromClaude) || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) ||
+					!strings.Contains(errOut, one) || !strings.Contains(errOut, "--config <copy>") {
+					t.Errorf("%s: exit %d, want %d, one warning that names the file and a copy, and the later value hidden:\n%s%s", what, code, ExitDone, out, errOut)
 				}
 				code, out, errOut = report(t, dir, id, output, "--config", copied)
 				wantHidden(t, code, out, errOut, fromTracker, fromClaude)
@@ -384,6 +381,28 @@ func TestAReportHidesTheValuesOfAnEarlierConfig(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a cap raised twice in the project's file", func(t *testing.T) {
+		t.Parallel()
+		dir, file, id, raised := waiting(t, inTheProject)
+		for _, text := range []string{raised, strings.Replace(raised, "tokens: 199999", "tokens: 199998", 1)} {
+			put(t, file, text)
+			if code, out, errOut := ygg(t, "run", "approve", id, pendingGate(t, dir, id), "--project", dir, "--config", file); code != ExitStopped {
+				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+			}
+		}
+		if s, err := run.LoadState(run.Dir(dir, id)); err != nil || len(s.EarlierConfigs) != 2 {
+			t.Fatalf("the run keeps %d earlier configs (%v), want 2", len(s.EarlierConfigs), err)
+		}
+		output := plant(t, dir, id, "a note")
+		code, out, errOut := report(t, dir, id, output)
+		if code != ExitDone || !strings.Contains(out, "## ledger") || strings.Count(errOut, "ygg: ") != 1 || !strings.Contains(errOut, warning) || !strings.Contains(errOut, file) {
+			t.Errorf("exit %d, want %d and one warning that names the file:\n%s%s", code, ExitDone, out, errOut)
+		}
+		put(t, file, raised) // the bytes of an earlier one are not those of the current one
+		if code, out, errOut := report(t, dir, id, output); code != ExitRefused || out != "" || !strings.Contains(errOut, "changed since the run") {
+			t.Errorf("the current config changed: exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
+		}
+	})
 	t.Run("a run with no recorded config", func(t *testing.T) {
 		t.Parallel()
 		dir, id, _, _, output := usesConfigs(t, outside)

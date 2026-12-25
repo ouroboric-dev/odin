@@ -28,15 +28,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   whose commit it is. The bytes are compared as they are: a file that `core.autocrlf` rewrote at the checkout is refused, and
   `--config` names it. A file below `.factory/` of a project is refused before git is asked. The check starts no program but git and
   fetches nothing: it checks no leaf out, and `GIT_NO_LAZY_FETCH` keeps a partial clone from a fetch (git 2.45, and 2.39.4 and 2.44.1 of
-  the older lines; an older git ignores it). This lasts until no run works in the operator's project.
+  the older lines; an older git ignores it). At the start of a run this lasts until no run works in the operator's
+  project; for the commands below that ask a run's engine, and for `ygg run clean --workspace`, it stays.
 - Holds a run to its config (`continued`, `run.KeptConfig`): a command that goes on with a run, and one that starts the run's
   tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
   `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
   A config outside every project may change between commands, and is logged. What asks only the engine that the config
   names (`run rm`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
   a `--config` file with the recorded bytes. `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
-  and `run report --redact` hides the values of all of them: it is refused when one inside a project changed or is gone, unless
-  `--config` names a copy of it, and it warns when one outside every project did, or when the run recorded none.
+  and `run report --redact` hides the values of all of them: it is refused when the current one lies inside a project and changed or is
+  gone, unless `--config` names a copy of it, and it warns when any other changed or is gone, or when the run recorded none.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
   that file sets the roles, the caps and the sandbox of the runs started beside it. A land, a pointer move, a
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
@@ -1022,8 +1023,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   each credential variable that is set. It hides each as written, without the white space around it, line by line
   (lines of eight characters or more) and as a JSON string writes it. It reads each config the run
   used, and the one `--config` gives when that is another. A report that cannot learn what to hide is not
-  written: a command that fails, or a recorded config that does not load, refuses it. A config outside every project that
-  is gone is passed over with a warning; for the last one the run used, only when `--config` gives one.
+  written: a command that fails, or a recorded config that does not load, refuses it. An earlier config that is gone, or
+  that changed inside a project, is passed over with a warning; the current one outside every project, when it is gone, only
+  when `--config` gives one.
 - A command that deals with several configs (`report --redact --config`, `ygg run rm` over runs) has one holder take
   them all before it asks for a credential of any, so no credential's command is given a variable that another of
   them names for a token.

@@ -18,9 +18,12 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
-// CommittedConfig refuses a factory.yaml that was found, and not named with --config, inside a project unless its bytes are those at HEAD of the repository that holds it, and HEAD is on no run's branch: a run works in the
-// project, so any other may be a session's. The rest of the command then parses these bytes alone, until done is called.
-// T022 takes this out, when no run works in the operator's project any more.
+// CommittedConfig refuses a factory.yaml that was found, and not named with --config, inside a project unless its bytes
+// are those at HEAD of the repository that holds it, and HEAD is on no run's branch: a run works in the project, so any
+// other may be a session's. The rest of the command then parses these bytes alone, until done
+// is called.
+// T022 takes it out of the start of a run, when no run works in the operator's project any more. It stays for the commands
+// that ask the engine of a run's config (EngineConfig), and for the project's own file that ygg run clean --workspace finds.
 func CommittedConfig(ctx context.Context, file string) (done func(), err error) {
 	done, _, err = committed(ctx, file)
 	if err != nil {

@@ -90,10 +90,10 @@ func (c *command) trackerToken(path string) func(context.Context, schema.Factory
 }
 
 // hiddenValues is every credential that a report of run id must hide: those of each config that the run used, and of
-// config when it names another. A file with the bytes of one that the run used stands for it. What a config of a project
-// named is unknown once it changed or is gone, and a recorded config that does not load names what is unknown too: an
-// error. One outside every project that changed or is gone gives what it still names, and a warning; the last one that
-// the run used is an error when it is gone and the operator gives none in its place. learnt is called once every config
+// config when it names another. A file with the bytes of one that the run used stands for it. The
+// current one is an error when what it named is unknown: it does not load, it lies in a project and changed or is gone, or
+// it is gone and the operator gives none in its place. An earlier one that changed or is gone is a warning. One outside
+// every project still gives what it names now; one in a project does not, since a session may have written it. learnt is called once every config
 // is taken, before any credential is asked for.
 func (c *command) hiddenValues(project, id, config string, learnt func()) ([]string, error) {
 	const not = "the report is not written: what to hide is unknown: "
@@ -101,7 +101,7 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 	if err != nil && config == "" {
 		return nil, fmt.Errorf("the config of run %s is unknown, so what to hide is too; give it with --config: %w", id, err)
 	}
-	var paths, unsure, lost []string
+	var paths, unsure []string
 	named := ""
 	if config != "" {
 		paths = append(paths, config)
@@ -121,13 +121,16 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 			done, err := run.KeptUsed(u)
 			if err != nil && copied {
 				continue
+			}
+			last := i == len(used)-1
+			if err != nil && last {
+				return nil, fmt.Errorf(not+"%w; put it back, or name a copy of it, as it was then, with --config", err)
 			} else if err != nil {
-				lost = append(lost, fmt.Sprintf("%s (sha256 %.12s)", u.Path, u.SHA256))
+				unsure = append(unsure, fmt.Sprintf("%s (sha256 %.12s) changed or is gone", u.Path, u.SHA256))
 				continue
 			}
 			defer done()
 			data, err := os.ReadFile(u.Path)
-			last := i == len(used)-1
 			switch {
 			case errors.Is(err, fs.ErrNotExist) && copied:
 			case errors.Is(err, fs.ErrNotExist) && last && config == "":
@@ -146,20 +149,13 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 			}
 		}
 	}
-	switch len(lost) {
-	case 0:
-	case 1:
-		return nil, fmt.Errorf(not+"%s %w; name a copy of it, as it was then, with --config", lost[0], run.ErrConfigChanged)
-	default:
-		return nil, fmt.Errorf(not+"%s: each %w, and --config names a copy of one only", strings.Join(lost, ", "), run.ErrConfigChanged)
-	}
 	for _, path := range paths {
 		if err := c.learn(path); err != nil {
 			return nil, fmt.Errorf(not+"%w", err)
 		}
 	}
 	if len(unsure) > 0 {
-		fmt.Fprintf(c.err, "ygg: warning: values of an earlier config of run %s may show in the report: %s\n", id, shown(strings.Join(unsure, ", ")))
+		fmt.Fprintf(c.err, "ygg: warning: values of an earlier config of run %s may show in the report: %s; --config <copy> adds one, as it was then\n", id, shown(strings.Join(unsure, ", ")))
 	}
 	learnt()
 	if c.holder == nil {
