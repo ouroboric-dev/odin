@@ -133,6 +133,8 @@ type Probe interface {
 	// has no sandbox section.
 	// named is the file that the operator names for it, or "": one with the bytes that the run recorded stands for it.
 	Engine(runDir, named string) (config, engine string, err error)
+	// Mounts is the mount points that this process sees, as absolute paths with no link in them.
+	Mounts() ([]string, error)
 }
 
 // Make decides each run of req. all is the index's runs. It fails only on a request that names no run or no level; a
@@ -260,6 +262,9 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		return reason
 	}
 	if reason := runFolder(d.Project, ref.Dir); reason != "" {
+		return reason
+	}
+	if reason := mounted(ref.Dir, probe); reason != "" {
 		return reason
 	}
 	bytes, link, err := scan(ref.Dir)
@@ -562,10 +567,13 @@ func cloneShape(project string) string {
 }
 
 // cloneHolds is why the clone project cannot go with the runs that going says go, or "": it is not of the shape
-// <work>/project, it holds a run that is not going or that is running, a bump, or, when busy is set, a ygg advances
+// <work>/project, something is mounted in it, it holds a run that is not going or that is running, a bump, or, when busy is set, a ygg advances
 // a run of it or its runs lock cannot be read. Apply, which holds that lock itself, does not ask.
 func cloneHolds(project string, going func(dir string) bool, probe Probe, busy bool) string {
 	if reason := cloneShape(project); reason != "" {
+		return reason
+	}
+	if reason := mounted(project, probe); reason != "" {
 		return reason
 	}
 	runs := filepath.Join(project, ".factory", "runs")

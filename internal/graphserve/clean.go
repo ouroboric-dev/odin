@@ -154,7 +154,11 @@ func (d *Dashboard) serveCleanPlan(w http.ResponseWriter, r *http.Request, ws wo
 	if dec.Refused {
 		decision = "refused"
 	}
-	answer(w, http.StatusOK, map[string]any{"decision": decision, "reason": dec.Reason, "bytes": dec.Bytes, "level": level.String()})
+	said := map[string]any{"decision": decision, "reason": dec.Reason, "bytes": dec.Bytes, "level": level.String()}
+	if dec.Copy != "" {
+		said["copy"] = dec.Copy // the folder that goes whole
+	}
+	answer(w, http.StatusOK, said)
 }
 
 // serveClean answers POST api/clean with a body of exactly {id, level, discard_unpushed}. The order of the refusals is

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
@@ -104,8 +105,7 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 		case seen[l.Project]:
 		default:
 			seen[l.Project] = true
-			held, known := anyLocked(dirs)
-			if mayBeLive("sandboxes", "run "+l.Run, "sandbox of "+l.Leaf, held, known, report) {
+			if idMayBeLive("sandboxes", l.Run, "sandbox of "+l.Leaf, dirs, report) {
 				continue
 			}
 			left = append(left, leftover{kind: leftSandbox, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
@@ -147,6 +147,50 @@ func anyLocked(dirs []string) (held, known bool) {
 	return held, known || held
 }
 
+// lockedElsewhere is anyLocked of the places of run id that dirs, its run folders, lack: its copy in the work folder,
+// whichever project it is of, and for a copy the operator's project. A ygg that works in the copy holds the copy's runs
+// lock too. The engine's labels name the id alone, so what is live there may own what looks left here. known is false for a
+// copy that cannot be read, and why says so.
+func lockedElsewhere(id string, dirs []string) (held, known bool, why error) {
+	work, err := copiesFolder()
+	if err != nil { // then no command finds a run in a copy, and each says so
+		return false, true, nil
+	}
+	at, found, err := runcopy.CopyOf(work, id)
+	if err != nil {
+		return false, false, err
+	}
+	if !found {
+		return false, true, nil
+	}
+	var others []string
+	for _, dir := range []string{run.Dir(at.Dir, id), run.Dir(at.Project, id)} {
+		if !slices.Contains(dirs, dir) {
+			others = append(others, dir)
+		}
+	}
+	held, known = anyLocked(others)
+	if slices.Contains(others, run.Dir(at.Dir, id)) && !held {
+		busy, sure := lock.HeldOrUnknown(run.RunsLock(at.Dir))
+		held, known = busy, busy || known && sure
+	}
+	return held, known, nil
+}
+
+// idMayBeLive is mayBeLive of the run id, whose run folders in the project that is looked at are dirs. A run that is live
+// in another place of that id is said, since the project itself shows no live run.
+func idMayBeLive(what, id, thing string, dirs []string, report func(level, what, msg string)) bool {
+	held, known := anyLocked(dirs)
+	if mayBeLive(what, "run "+id, thing, held, known, report) {
+		return true
+	}
+	held, known, _ = lockedElsewhere(id, dirs)
+	if held {
+		report("WARN", what, fmt.Sprintf("run %s is live in another place of that id, so its %s is left alone", id, thing))
+	}
+	return mayBeLive(what, "run "+id, thing, held, known, report)
+}
+
 // mayBeLive reports whether a ygg works on owner, a run or a bump whose lock says held and known, or may. What the
 // engine holds of it is then left alone; when it cannot tell, a warning says so.
 func mayBeLive(what, owner, thing string, held, known bool, report func(level, what, msg string)) bool {
@@ -180,13 +224,12 @@ func (c *command) findPods(d *sandbox.Driver, project string, runs []runcopy.Run
 			continue
 		}
 		id := ids[i]
-		owner := "run " + id
-		held, known := anyLocked(dirsOf(project, runs, id))
 		if isBump(project, id) {
-			owner = "bump " + id
-			held, known = bumpLocked(project)
-		}
-		if mayBeLive("pods", owner, "empty pod "+l.Pod, held, known, report) {
+			held, known := bumpLocked(project)
+			if mayBeLive("pods", "bump "+id, "empty pod "+l.Pod, held, known, report) {
+				continue
+			}
+		} else if idMayBeLive("pods", id, "empty pod "+l.Pod, dirsOf(project, runs, id), report) {
 			continue
 		}
 		left = append(left, leftover{kind: leftPod, id: id, thing: l.Pod, state: l.State, verb: "remove",
@@ -210,8 +253,7 @@ func (c *command) findGraders(d *sandbox.Driver, project string, runs []runcopy.
 		case len(dirs) == 0:
 			report("WARN", "graders", fmt.Sprintf("container %s of run %s belongs to another project; ygg run clean in that project removes it", short, l.Run))
 		default:
-			held, known := anyLocked(dirs)
-			if mayBeLive("graders", "run "+l.Run, "grader container "+short, held, known, report) {
+			if idMayBeLive("graders", l.Run, "grader container "+short, dirs, report) {
 				continue // it may be grading
 			}
 			left = append(left, leftover{kind: leftGrader, id: l.Run, thing: l.Container, state: l.State, verb: "remove",

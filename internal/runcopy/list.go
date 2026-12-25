@@ -100,9 +100,10 @@ type Survey struct {
 	Copies  int   // the copies whose run began
 	Bytes   int64 // of their files, together
 	AtLeast bool  // a part of them could not be read
-	// Left is the folders that a killed ygg left behind, which nothing changed for a day: one in runs/ with no copy.json
-	// and no records, one whose copy.json names a run that never began, and one in push/.
-	Left []string
+	// Left is the folders in runs/ that a killed ygg left behind, which nothing changed for a day: one with no copy.json
+	// and no records, and one whose copy.json names a run that never began. Pushes is those in push/: nothing says yet
+	// which names ygg gives there, so one may be anybody's.
+	Left, Pushes []string
 	// Damaged is the folders in runs/ that can hold work and that no command can use: with records and no copy.json of
 	// theirs, or with a copy.json that cannot be read.
 	Damaged []string
@@ -111,7 +112,8 @@ type Survey struct {
 // leftAfter is how long nothing changed in a folder before it is called left behind: a copy or a push that goes on now is not.
 const leftAfter = 24 * time.Hour
 
-// Look surveys the work folder at the time now. It follows no link, and changes nothing.
+// Look surveys the work folder at the time now. It follows no link, and changes nothing. A folder in runs/ whose name is
+// no run id is none of ygg's.
 func Look(ctx context.Context, work string, now time.Time) (Survey, error) {
 	var s Survey
 	entries, err := folders(filepath.Dir(Root(work, "-")))
@@ -120,6 +122,9 @@ func Look(ctx context.Context, work string, now time.Time) (Survey, error) {
 	}
 	for _, root := range entries {
 		id := filepath.Base(root)
+		if !runs.ValidID(id) {
+			continue
+		}
 		c, err := readCopy(root, id)
 		noted := err == nil
 		switch began, anyRecords, readErr := recordsIn(root, c); {
@@ -140,7 +145,7 @@ func Look(ctx context.Context, work string, now time.Time) (Survey, error) {
 	}
 	for _, dir := range pushes {
 		if still(ctx, dir, now) {
-			s.Left = append(s.Left, dir)
+			s.Pushes = append(s.Pushes, dir)
 		}
 	}
 	return s, ctx.Err()

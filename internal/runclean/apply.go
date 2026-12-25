@@ -25,7 +25,7 @@ type Doctor func(project string) error
 // plan Make did not make, and a blocked one.
 //
 // It looks again before it removes anything: every run is still the index's, of its shape, not running, its folders
-// real folders with no symlink in them, and at level clone the clone holds no other run. When one is not, it removes
+// real folders with no symlink and no mount in them, and at level clone the clone holds no other run. When one is not, it removes
 // nothing. Then, project by project, it calls doctor for the project; takes the project's runs lock and the lock of
 // each of its runs, never waiting, so a ygg that holds one keeps the whole project; with them held looks at each run
 // again, unpushed work too; then removes each run folder, or the whole copy that a run works in, and takes its lines out of the index at once. At level clone
@@ -154,7 +154,7 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 	for _, d := range ds {
 		what, remove := d.Dir, func() error { return removeRun(project, d.Run) }
 		if d.Copy != "" {
-			what, remove = d.Copy, func() error { return removeCopy(d.Copy, filepath.Base(project)) }
+			what, remove = d.Copy, func() error { return removeCopy(d.Copy, filepath.Base(project), d.Run) }
 		}
 		if err := remove(); err != nil {
 			if _, statErr := os.Lstat(what); !errors.Is(statErr, fs.ErrNotExist) {
@@ -333,7 +333,7 @@ func takeLock(path string, create bool) (func(), error) {
 
 // check is why d's run cannot go now, or nil, and the index's last line of it: the index no longer holds it as it
 // did, it is not of its shape, it runs (asked of probe unless locked: the caller holds its lock), or at level run and
-// clone its folders are not real folders or hold a symlink.
+// clone its folders are not real folders or hold a symlink, or something is mounted in what goes.
 func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.Line, error) {
 	l, ok := ix.Last(d.Dir)
 	if !ok || l.Run != d.Run {
@@ -356,6 +356,13 @@ func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.L
 	}
 	if reason := runFolder(d.Project, d.Dir); reason != "" {
 		return l, errors.New(reason)
+	}
+	goes := d.Dir
+	if d.Level == Clone { // its runs go before it does
+		goes = d.Project
+	}
+	if reason := mounted(goes, probe); reason != "" {
+		return l, fmt.Errorf("%s: nothing removed", reason)
 	}
 	return l, noLink(d.Dir)
 }

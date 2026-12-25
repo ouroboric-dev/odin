@@ -3,7 +3,9 @@ package tree_test // runcopy finds runs, and internal/run imports this package
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -50,6 +52,28 @@ func TestACopyIsTheRootOfItsTree(t *testing.T) {
 		}
 		if _, _, err := tree.FindRoot(t.Context(), copied); err == nil {
 			t.Errorf("a copy.json that is %s makes a root", name)
+		}
+	}
+	if err := os.Remove(note); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(note, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := tree.FindRoot(t.Context(), copied)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a named pipe beside a folder makes it a root")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a named pipe for copy.json is waited for")
+		if f, err := os.OpenFile(note, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil { // it ends
+			_ = f.Close()
 		}
 	}
 	if err := os.Remove(note); err != nil {

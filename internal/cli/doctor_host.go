@@ -258,6 +258,10 @@ func (c *command) checkHostCopies(work string, fail func(level, what, msg, fix s
 		fail("WARN", what, shown(dir)+" was left behind by a ygg that was killed: it holds no run, and nothing changed in it for a day",
 			"rm -r "+run.ShellWord(dir))
 	}
+	for _, dir := range s.Pushes {
+		fail("WARN", what, shown(dir)+" may have been left behind by a ygg that was killed: nothing changed in it for a day",
+			"look into it first: ygg cannot tell whether it made it")
+	}
 	for _, dir := range s.Damaged {
 		fail("WARN", what, fmt.Sprintf("%s is damaged: its %s is missing, cannot be read or is not that of its records, so no command finds a run in it",
 			shown(dir), runcopy.File), "look into it first: it can hold work that is nowhere else")

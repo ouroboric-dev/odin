@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
 // File is the name of Odin's own note of a copy. It lies beside the project's copy, outside every folder that a sandbox
@@ -367,7 +368,8 @@ func tipsOf(ctx context.Context, gitDir string) ([]string, error) {
 	return slices.Compact(slices.Sorted(slices.Values(strings.Fields(out)))), err
 }
 
-// encode is the bytes of c's copy.json. A path that JSON cannot hold as it is, one that is not UTF-8, is refused.
+// encode is the bytes of c's copy.json. A path that JSON cannot hold as it is, one that is not UTF-8,
+// and a note that no reader would take are refused.
 func (c *Copy) encode() ([]byte, error) {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
@@ -378,6 +380,9 @@ func (c *Copy) encode() ([]byte, error) {
 		return nil, err
 	} else if !reflect.DeepEqual(*c, back) {
 		return nil, errors.New("a path or a branch of the project is not UTF-8, so " + File + " cannot hold it")
+	}
+	if len(data) >= tree.MaxNote {
+		return nil, fmt.Errorf("the project has too many refs: %s would be larger than %d MB", File, tree.MaxNote>>20)
 	}
 	return append(data, '\n'), nil
 }

@@ -124,6 +124,7 @@ func TestSurveyOfAWorkFolder(t *testing.T) {
 		unread   = "20261225-140000-eeeeee" // records, a copy.json that does not parse
 		unknown  = "20261225-150000-ffffff" // no records, a copy.json that does not parse
 		elsewhat = "20261225-160000-000000" // a copy.json, and the records of another run alone
+		bare     = "20261225-170000-111111" // a run's folder with no run.json, and no copy.json
 	)
 	now := time.Now()
 	work := t.TempDir()
@@ -140,6 +141,12 @@ func TestSurveyOfAWorkFolder(t *testing.T) {
 	put(t, filepath.Join(Root(work, unread), File), "{")
 	put(t, filepath.Join(Root(work, unknown), File), "{")
 	inPlace(t, noted(t, work, "/p", elsewhat), whole)
+	if err := os.MkdirAll(filepath.Join(Root(work, bare), "studio", ".factory", "runs", bare), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// ygg made no folder in runs/ whose name is no run id.
+	put(t, filepath.Join(Root(work, "my-notes"), "file"), "")
+	inPlace(t, filepath.Join(Root(work, "my-runs"), "studio"), whole)
 	push := filepath.Join(work, "push", "x1")
 	put(t, filepath.Join(push, "HEAD"), "")
 
@@ -152,19 +159,19 @@ func TestSurveyOfAWorkFolder(t *testing.T) {
 		return s
 	}
 	var dirs []string
-	for _, id := range []string{damaged, unread, unknown, elsewhat} {
+	for _, id := range []string{damaged, unread, unknown, elsewhat, bare} {
 		dirs = append(dirs, Root(work, id))
 	}
 	for _, c := range []struct {
-		name string
-		age  time.Duration
-		left []string
+		name         string
+		age          time.Duration
+		left, pushes []string
 	}{
-		{"two days ago", 48 * time.Hour, []string{Root(work, half), Root(work, unbegun), push}},
-		{"a minute ago", time.Minute, nil},
+		{"two days ago", 48 * time.Hour, []string{Root(work, half), Root(work, unbegun)}, []string{push}},
+		{"a minute ago", time.Minute, nil, nil},
 	} {
 		aged(t, filepath.Join(work, "push"), now.Add(-c.age))
-		for _, id := range []string{half, unbegun, damaged, unread, unknown, elsewhat} {
+		for _, id := range []string{half, unbegun, damaged, unread, unknown, elsewhat, bare, "my-notes", "my-runs"} {
 			aged(t, Root(work, id), now.Add(-c.age))
 		}
 		s := see()
@@ -173,6 +180,9 @@ func TestSurveyOfAWorkFolder(t *testing.T) {
 		}
 		if !slices.Equal(s.Left, c.left) {
 			t.Errorf("%s: left behind are %q, want %q", c.name, s.Left, c.left)
+		}
+		if !slices.Equal(s.Pushes, c.pushes) {
+			t.Errorf("%s: left behind in push/ are %q, want %q", c.name, s.Pushes, c.pushes)
 		}
 		if !slices.Equal(s.Damaged, dirs) {
 			t.Errorf("%s: damaged are %q, want %q", c.name, s.Damaged, dirs)

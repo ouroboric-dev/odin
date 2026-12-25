@@ -42,7 +42,7 @@ func (c *command) board(args []string) int {
 			return c.refuse(err)
 		}
 		var boards []gungnir.Board
-		names := map[string]map[string]string{}
+		names, folders := map[string]map[string]string{}, map[string][]string{}
 		for _, p := range projects {
 			local, err := c.local(p)
 			if err != nil {
@@ -53,9 +53,9 @@ func (c *command) board(args []string) int {
 				return c.refuse(fmt.Errorf("%q: %s", p, metrics.Clean(err.Error())))
 			}
 			boards = append(boards, b)
-			names[p] = local.RunNames()
+			names[p], folders[p] = local.RunNames(), local.Folders()
 		}
-		tracker.WriteAllNames(c.out, boards, names)
+		tracker.WriteAllNames(c.out, boards, names, folders)
 		return ExitDone
 	}
 	project, err := filepath.Abs(f.project)
@@ -70,7 +70,7 @@ func (c *command) board(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	tracker.WriteBoardNames(c.out, b, local.RunNames())
+	tracker.WriteBoardNames(c.out, b, local.RunNames(), local.Folders()...)
 	return ExitDone
 }
 

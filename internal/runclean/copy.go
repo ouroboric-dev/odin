@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -15,7 +17,8 @@ import (
 // copyOf is the folder <work>/runs/<run id> that holds the copy that the run of ref works in, "" for a run in place; or
 // why ref may be a run in a copy and is not certainly one of the work folder work. Every folder from runs/ down to the
 // project's copy is a real one, and copy.json is the run's own. A copy that lies anywhere but in <folder>/runs/<run id>,
-// as an experiment thaws one, holds a run in place (runcopy.FindRun).
+// as an experiment thaws one, holds a run in place (runcopy.FindRun). That shape is never taken for a run in place: when
+// the work folder is not known, or is another one, it may be a copy whose work would lose its records.
 func copyOf(work string, ref runindex.Ref) (root, reason string) {
 	project := runindex.ProjectOf(ref.Dir)
 	root = filepath.Dir(project)
@@ -25,17 +28,20 @@ func copyOf(work string, ref runindex.Ref) (root, reason string) {
 	}
 	note := filepath.Join(root, runcopy.File)
 	info, err := os.Lstat(note)
-	here := work != "" && sameDir(filepath.Dir(copies), work)
-	if !here && errors.Is(err, fs.ErrNotExist) {
-		return "", ""
-	}
 	const forget = "; --level forget removes its lines alone"
-	if !here {
-		return "", fmt.Sprintf("%s is a copy that a run works in, and not one of the work folder that config.yaml names: "+
-			"ygg removes a copy of its own work folder alone%s", quote(root), forget)
+	switch {
+	case work == "":
+		return "", fmt.Sprintf("%s has the place of a copy that a run works in, and no config.yaml names the work folder, "+
+			"so ygg cannot tell whether it is one: name the folder there%s", quote(root), forget)
+	case !sameDir(filepath.Dir(copies), work):
+		return "", fmt.Sprintf("%s has the place of a copy that a run works in, in another work folder than %s, which config.yaml names: "+
+			"ygg removes a copy of its own work folder alone%s", quote(root), quote(work), forget)
 	}
 	for _, dir := range []string{copies, root, project} {
 		if reason := realDir(dir); reason != "" {
+			if strings.HasSuffix(reason, "is gone") {
+				reason += forget + ", and ygg doctor --host names a folder that is left"
+			}
 			return "", reason
 		}
 	}
@@ -65,9 +71,23 @@ func sameDir(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
-// copyHolds is why the copy project cannot go whole with the run id, or "": it holds another run or a bump, or, when
+// copyHolds is why the copy project cannot go whole with the run id, or "": something is mounted in it, something that ygg
+// did not put there lies beside the project's copy, it holds another run or a bump, or, when
 // busy is set, a ygg works in it or its runs lock cannot be read. Apply, which holds that lock itself, does not ask.
 func copyHolds(project, id string, probe Probe, busy bool) string {
+	root := filepath.Dir(project)
+	if reason := mounted(root, probe); reason != "" {
+		return reason
+	}
+	beside, err := os.ReadDir(root)
+	if err != nil {
+		return fmt.Sprintf("cannot read %s: %s", quote(root), quote(err.Error()))
+	}
+	for _, e := range beside {
+		if e.Name() != filepath.Base(project) && e.Name() != runcopy.File {
+			return fmt.Sprintf("%s holds %s beside the project's copy and %s, and it would go too: move or remove it first", quote(root), quote(e.Name()), runcopy.File)
+		}
+	}
 	runs := filepath.Dir(run.Dir(project, id))
 	entries, err := os.ReadDir(runs)
 	if err != nil {
@@ -119,9 +139,11 @@ func checkCopy(d Decision, work string, probe Probe, busy bool) error {
 }
 
 // removeCopy removes the copy at root, <work>/runs/<id>, with everything in it, through an os.Root of runs/ and one of
-// root, each a real folder: a link in it goes and is never followed. The project's copy, name, goes first and copy.json
-// last, so that what a failure leaves still says what it is.
-func removeCopy(root, name string) error {
+// each folder that it goes into, each a real folder: a link in it goes and is never followed. It goes in an order that
+// lets the same command end a removal that stopped halfway: from the project's copy, name, first everything but
+// .factory, then .factory but for the run's run.json, by which the run is found and its engine known, then run.json, and
+// copy.json last.
+func removeCopy(root, name, id string) error {
 	copies, err := openRoot(filepath.Dir(root))
 	if err != nil {
 		return err
@@ -132,8 +154,8 @@ func removeCopy(root, name string) error {
 		return err
 	}
 	defer sub.Close()
-	if err := isRealDir(sub, filepath.Join(root, name), name); err != nil {
-		return err
+	if err := emptyBut(sub, root, name, ".factory", "runs", id, "run.json"); err != nil {
+		return fmt.Errorf("%w; then run the same command again", err)
 	}
 	if err := sub.RemoveAll(name); err != nil {
 		return removeError(filepath.Join(root, name), err)
@@ -142,4 +164,35 @@ func removeCopy(root, name string) error {
 		return removeError(root, err)
 	}
 	return nil
+}
+
+// emptyBut removes everything in the folder name of parent, whose path is at, but what way leads to: a name in that
+// folder, then one in that, and so on. What the way leads through goes last, and must be real folders.
+func emptyBut(parent *os.Root, at, name string, way ...string) error {
+	r, err := openSub(parent, at, name)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	at = filepath.Join(at, name)
+	f, err := r.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := f.Readdirnames(-1)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	for _, n := range names {
+		if n == way[0] {
+			continue
+		}
+		if err := r.RemoveAll(n); err != nil {
+			return removeError(filepath.Join(at, n), err)
+		}
+	}
+	if len(way) == 1 || !slices.Contains(names, way[0]) {
+		return nil
+	}
+	return emptyBut(r, at, way[0], way[1:]...)
 }

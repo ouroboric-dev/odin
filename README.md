@@ -103,7 +103,7 @@ its top, the decision it waits on, a map and a table of stages and tasks. It nee
 or a project with runs. The page no longer shows a graph pack on its own: the graph editor it replaced is retired, so a
 name or a folder that you give is checked (a pack with no graph is refused) and opens nothing. `--config` names the `factory.yaml` to read, `factory.yaml` in the current folder by default. `--project` names the
 project whose runs the page lists, the current folder by default: the runs are the folders of `.factory/runs`, and those of its
-copies in the work folder.
+copies in the work folder. When an id is in place and in a copy, the page shows the run in place, and `ygg graph` says so.
 `--run <run-id>` names one of them, and the page opens on that run, on the map of the pack it pinned. A value that is
 not a run id is refused in the words of `ygg view status`, `"ID" is not a run id`; a run that is not there is
 refused with `no run ID in DIR`, and with the work folder that holds no copy of it either. For a run in a copy the page lists that copy's run alone. The server gives the list of the runs at `api/runs`, the view of one run at
@@ -228,9 +228,9 @@ the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/s
 does not move it, on purpose: a run with another `YGG_HOME` still counts against the same daily caps. To move to another
 machine, copy that folder with the config folder, or the day's spend starts at zero there.
 
-`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none; `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget, prices and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them.
+`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none (in `runs/` it names only folders whose name is a run id, and for one in `push/` it gives no command); `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget, prices and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them.
 
-ygg run clean removes those leftovers: the processes, containers and empty pods that a killed `ygg` left, and the runs' sandboxes. `--project <dir>` or `--workspace <name>` chooses what it looks at (the project the current folder is in by default; a workspace's projects from the run index, each with the config of its newest run, else with the project's `factory.yaml`, taken as `ygg run` takes one that it finds: a project whose config is not taken is skipped, with the reason and the command that names the file). It prints the plan, one line per leftover, and changes nothing unless `--apply` is given. A run that is live is skipped and said so. When it cannot tell whether a run is live, it names the run and removes nothing (exit code 2). Exit codes: 0 done or nothing to do, 1 a removal failed, 2 refused or bad usage, 3 needs `--apply`.
+ygg run clean removes those leftovers: the processes, containers and empty pods that a killed `ygg` left, and the runs' sandboxes. `--project <dir>` or `--workspace <name>` chooses what it looks at (the project the current folder is in by default; a workspace's projects from the run index, each with the config of its newest run, else with the project's `factory.yaml`, taken as `ygg run` takes one that it finds: a project whose config is not taken is skipped, with the reason and the command that names the file). It prints the plan, one line per leftover, and changes nothing unless `--apply` is given. A run that is live is skipped and said so, and so is one whose id a live run has in another place, in a copy or in place, since a container names the id alone. When it cannot tell whether a run is live, it names the run and removes nothing (exit code 2). Exit codes: 0 done or nothing to do, 1 a removal failed, 2 refused or bad usage, 3 needs `--apply`.
 
 The sandbox engine of the factory is Odin's own, whatever the operator's shell holds: `ygg` sets `CONTAINER_HOST` from `sandbox.engine` of `factory.yaml`, unsets `CONTAINER_CONNECTION` and `DOCKER_HOST`, points `DOCKER_CONFIG` and `REGISTRY_AUTH_FILE` at empty files in the work folder (`empty-docker/config.json` and `empty-auth.json`, so no login of the operator's reaches a pull), and puts the devcontainer CLI that `ygg init` installed first on `PATH`.
 
@@ -242,7 +242,7 @@ ygg project sync fast-forwards the leaves of a project to `origin/main`. It acts
 
 `ygg view board` shows the project's tasks by column, as a terminal board: Ready, In progress, Verifying, Blocked, Needs you
 and Done, in the plan's order, each with its leaf and, for a blocked task or one that needs you, the reason. It shows
-the tasks of the newest run that has any, and those of each older run that is not done, in place or in a copy, each with its run. It reads
+the tasks of the newest run that has any, and those of each older run that is not done, in place or in a copy, each with its run (and its folder, when an id is in place and in a copy). It reads
 `.factory/features.json` and the runs' `run.json`, and writes nothing. `ygg view board --all` shows the board of every project
 in the operator's local list, `projects.yaml` in the config folder (`$YGG_HOME`, else `~/.ygg`), or the file
 `--projects` names: `projects:` and a list of absolute paths. A path that is not a project umbrella, or one project whose board cannot be read, refuses the whole list.
@@ -304,7 +304,8 @@ at levels `run` and `clone` with its whole copy, `<work>/runs/<id>`, and everyth
 look for work that is in the copy alone, so such a run is refused without `--discard-unpushed`: push or copy what you want to
 keep first. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
 of `config.yaml`, when a link stands in place of it, `runs/`, the project's copy or `copy.json`, or when the copy holds
-another run or a bump, or a `ygg` works in it. A run those flags cannot judge, whose `run.json` cannot be read or has no last
+another run or a bump, or a `ygg` works in it, or when anything but the project's copy and `copy.json` lies in `<work>/runs/<id>`. A removal of a copy that stops halfway
+says what to do, and the same command then ends it. No folder that something is mounted in is removed at any level: unmount it first. A run those flags cannot judge, whose `run.json` cannot be read or has no last
 update, is listed as skipped and not selected. The command prints the plan first, one line a run with its decision
 and the bytes that would go, and changes nothing unless `--apply` is given: without it, it exits 3; `--dry-run` changes
 nothing, with `--apply` too, and exits 0 when the plan can go, 2 when a run is refused. `--yes` is not a flag of `ygg run rm`: `ygg run rm <run-id> --yes` is refused as an unknown flag, removes nothing and exits 2.
@@ -332,7 +333,7 @@ and the removal (a lock taken, a run that moved; nothing of its project is remov
 owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--apply`.
 
 The dashboard asks the same engine: `<workspace>/runs/api/clean-plan?id=<run>&level=<level>[&discard_unpushed=true]`
-answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`), asked with every run of the
+answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`, and for a run in a copy `copy`, the folder that goes whole), asked with every run of the
 index so that a run of another workspace with the same id refuses it, and changes nothing, and a POST
 of exactly `{id, level, discard_unpushed}` to `<workspace>/runs/api/clean` starts `ygg run rm <run> --level <level>
 --apply [--discard-unpushed] --project <its project> [--config <file>]` in a process of its own and answers 202; one
@@ -385,7 +386,7 @@ taken: the refusal names both, and gives the command with `--project` for each. 
 The commands that take a project's runs together (`ygg view metrics <first>..<last>`,
 `ygg view board`, `ygg run clean` and `ygg run rm` with `--project`, `ygg run report --redact` with no id, `ygg graph` and `ygg doctor`)
 read those in place and those of every copy of the project, in the order of their ids; a `copy.json` that cannot be read is
-a warning with its path, and hides no other run. With `--project`, a run in place in that folder comes first, then a copy
+a warning with its path, and hides no other run. When an id is in place and in a copy, the range and the board show the folder of each. With `--project`, a run in place in that folder comes first, then a copy
 whose project it is; a copy of another project is refused, with the project it is of. A run in neither place is refused
 with both. With no `config.yaml` only the run in place is looked for. The rename finds a run that is in neither place through the run index, and says when the index does not hold the run it renamed.
 When `--project` named a run in place, the commands that `ygg` prints for it, also in its gate files, have `--project` too.

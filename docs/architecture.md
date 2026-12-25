@@ -77,7 +77,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `--project` a run in place there comes first, then a copy whose project it is, links resolved, and a copy of another project
   is refused. `--project` may also be the project's copy itself, as the dashboard gives it. With no `config.yaml`, or one that cannot be
   read, no copy is looked for, and a refusal says why. A folder with no `copy.json` is a copy that was never finished and is passed
-  over; a `copy.json` that does not parse, has another version, or names another run or a name that is not plain, is
+  over; a `copy.json` that is not a regular file of at most 16 MB (`tree.ReadNote`, which never waits), does not parse, has
+  another version, or names another run or a name that is not plain, is
   refused. A whole copy anywhere else than in its place in the work folder, such as a thawed one, is a run in place.
 - Takes no run for a person when it may be a planted one: a session can write an `umbrella.yaml` and a `.factory/runs/<id>` into its
   leaf. With no `--project`, two projects that hold the id, or one below a folder that cannot be looked into, are refused
@@ -90,16 +91,25 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Lists the runs of a project (`runcopy.RunsOf`): those in place in it and those of every copy whose `copy.json` names it, links
   resolved, in the order of their ids. The range of `view metrics`, `view board`, `run rm` and `run clean` with `--project`,
   `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be
-  read, or a link in place of a copy, is one warning with its path. An id that is in place and in a copy is there twice; what
-  is found by an id alone, a container above all, is live when either is. `run clean --workspace` and the sweep of `run rm`
-  read one folder's own runs, since the index names each copy's folder.
+  read, or a link in place of a copy, is one warning with its path. An id that is in place and in a copy is there twice:
+  the range and the board then show the folder of each, and `graph` says that its page shows the one in place. `run clean --workspace`
+  and the sweep of `run rm` read one folder's own runs, since the index names each copy's folder.
+- Leaves what the engine holds of an id alone when any run of that id is live: a container's labels name the id and no
+  project. Besides the runs of the project it asks the locks of the copy `<work>/runs/<run-id>`, whichever project that is of, and
+  of the project of that copy (`lockedElsewhere` in `internal/cli`). A copy that cannot be read counts as one that may be live.
 - Removes a run in a copy with its whole copy (`internal/runclean/copy.go`), and only one that is certainly the run's:
   `<work>/runs/<run-id>` of the work folder of `config.yaml`, each folder from `runs/` to the project's copy a real one, and a
   `copy.json` of that run and name. The plan checks it, and the removal does twice more, the last time with the run's lock and the
-  copy's runs lock held. The removal goes through an `os.Root` of `runs/`, so a link in the copy goes and is never followed,
-  and `copy.json` goes last. Whether the work is anywhere else is not looked at yet, so `--discard-unpushed` is needed always.
+  copy's runs lock held. Anything else beside the project's copy and `copy.json` refuses it. A project folder in `runs/<run-id>/` of
+  another work folder, or with no work folder known, is refused too, with or without a `copy.json`. The removal goes through an `os.Root` of `runs/`, so a link in the copy goes and is never followed,
+  and in an order that lets the same command end a removal that stopped halfway: the project's files, `.factory` but for the
+  run's `run.json`, that, and `copy.json`. Whether the work is anywhere else is not looked at yet, so `--discard-unpushed` is needed always.
+- Removes no folder with a mount in it (`internal/runclean/mounts.go`), of a run in place, a copy or a clone: the files behind a
+  bind mount lie elsewhere and would go too. The kernel's list of mounts tells, in the plan and again with the locks held; one
+  that cannot be read refuses the removal.
 - Surveys the copies for `doctor --host` (`runcopy.Look`): a count and the bytes, what a killed `ygg` left in `runs/` and `push/`
-  that nothing changed for a day, and folders that can hold work and that no command can use. It removes nothing.
+  that nothing changed for a day, and folders that can hold work and that no command can use. In `runs/` it looks only at folders
+  whose name is a run id, and only for those does `doctor` print an `rm -r`. It removes nothing.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

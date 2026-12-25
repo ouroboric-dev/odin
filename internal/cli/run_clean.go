@@ -256,6 +256,12 @@ func (c *command) readLiveness(p *cleanProject) error {
 		if known && !held && r.Dir != p.dir { // a ygg that works in the copy holds the copy's own runs lock
 			held, known = probe.Busy(r.Dir)
 		}
+		if known && !held { // its containers are those of the id, wherever a run has it
+			var why error
+			if held, known, why = lockedElsewhere(r.ID, []string{r.Records()}); why != nil {
+				return fmt.Errorf("run %s of %s: %s", r.ID, shown(p.dir), shown(why.Error()))
+			}
+		}
 		if !known {
 			return cannotTellLive("run " + r.ID + " of " + shown(p.dir))
 		}

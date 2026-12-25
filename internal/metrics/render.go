@@ -158,13 +158,14 @@ func usageLine(u Usage) string {
 }
 
 // WriteRange writes one row for each run and a total line. It adds no figure the rows do not show, such as a
-// mean reward: a mean over runs of different briefs or suites would look like a measure.
-func WriteRange(w io.Writer, runs []*Run) {
+// mean reward: a mean over runs of different briefs or suites would look like a measure. folders, when given, has one
+// entry for each run: the folder that its row ends with, "" for none.
+func WriteRange(w io.Writer, runs []*Run, folders ...string) {
 	fmt.Fprintf(w, "%-24s %-8s %-12s %9s %10s %12s %5s %7s  %s\n", "run", "status", "mode", "active", "cost", "first pass", "ints", "blocked", "reward")
 	var active time.Duration
 	var cost float64
 	var ints, blocked int
-	for _, r := range runs {
+	for i, r := range runs {
 		reward := "not graded"
 		if r.Grade != nil && r.Grade.Suite != "" {
 			reward = fmt.Sprintf("%.4f", r.Grade.Reward)
@@ -173,7 +174,11 @@ func WriteRange(w io.Writer, runs []*Run) {
 		if v, ok := r.Loops.FirstPass.Value(); ok {
 			first = fmt.Sprintf("%d/%d %.0f%%", r.Loops.FirstPass.N, r.Loops.FirstPass.D, v*100)
 		}
-		fmt.Fprintf(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), fmt.Sprintf("$%.4f", r.Usage.CostUSD), first, r.Interventions.Total(), len(r.BlockedTasks), reward)
+		in := ""
+		if i < len(folders) && folders[i] != "" {
+			in = "  (in " + Clean(folders[i]) + ")"
+		}
+		fmt.Fprintf(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s%s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), fmt.Sprintf("$%.4f", r.Usage.CostUSD), first, r.Interventions.Total(), len(r.BlockedTasks), reward, in)
 		active += time.Duration(r.Time.Active)
 		cost += r.Usage.CostUSD
 		ints += r.Interventions.Total()

@@ -175,21 +175,46 @@ func (l Local) RunNames() map[string]string {
 	return names
 }
 
+// Folders is, for each card of the board, the folder that its run is in when the project has another run of the same id,
+// one in place and one in a copy, else "".
+func (l Local) Folders() []string {
+	times := map[string]int{}
+	for _, r := range l.Runs {
+		times[r.ID]++
+	}
+	open, err := l.open()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, r := range open {
+		dir := ""
+		if times[r.id] > 1 {
+			dir = r.dir
+		}
+		out = append(out, slices.Repeat([]string{dir}, len(r.tasks))...)
+	}
+	return out
+}
+
 // WriteBoardNames is WriteBoard with the shown name of each run (by run id) beside the run id of a card. A run with
-// no name in the map shows its id alone.
-func WriteBoardNames(w io.Writer, b gungnir.Board, names map[string]string) {
+// no name in the map shows its id alone. folders, when given, is Local.Folders: a card with a folder shows that in place
+// of the name, since the id does not tell whose name it is.
+func WriteBoardNames(w io.Writer, b gungnir.Board, names map[string]string, folders ...string) {
 	fmt.Fprintf(w, "%s (%s)\n", metrics.Clean(b.Project), b.Summary())
 	for _, col := range gungnir.Columns() {
 		n := b.Counts()[col]
 		fmt.Fprintf(w, "\n%s (%d)\n", col.Title(), n)
-		for _, c := range b.Cards {
+		for i, c := range b.Cards {
 			if c.Column != col {
 				continue
 			}
 			line := fmt.Sprintf("  %-16s %-12s %s", metrics.Clean(c.Task), metrics.Clean(c.Leaf), metrics.Clean(c.Title))
 			if c.Run != "" {
 				line += "  " + metrics.Clean(c.Run)
-				if n := metrics.Clean(names[c.Run]); n != "" {
+				if i < len(folders) && folders[i] != "" {
+					line += " (in " + metrics.Clean(folders[i]) + ")"
+				} else if n := metrics.Clean(names[c.Run]); n != "" {
 					line += " " + clip(n, maxName)
 				}
 			}

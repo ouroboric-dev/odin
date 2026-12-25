@@ -39,6 +39,7 @@ type fakeProbe struct {
 	configs   map[string]string
 	engines   map[string]string
 	engineErr map[string]error
+	mounts    func() ([]string, error) // nil for none
 }
 
 func newProbe() *fakeProbe {
@@ -49,6 +50,13 @@ func newProbe() *fakeProbe {
 
 func (p *fakeProbe) Engine(dir, _ string) (string, string, error) {
 	return p.configs[dir], p.engines[dir], p.engineErr[dir]
+}
+
+func (p *fakeProbe) Mounts() ([]string, error) {
+	if p.mounts == nil {
+		return nil, nil
+	}
+	return p.mounts()
 }
 
 func (p *fakeProbe) Running(dir string) (bool, bool) {

@@ -7,10 +7,11 @@
 //   YggClean.why(reason)                   the refusal in words of the page: the run runs, unpushed work, the config, the
 //                                          clone not marked disposable, another run of the clone, a run folder of the
 //                                          same id, a lock that cannot be read, the documents of the umbrella's pull
-//                                          request; else a plain refusal
+//                                          request, a run in a copy, a mount in the folder; else a plain refusal
 //   YggClean.unpushed(reason)              whether a refusal is for work no pull request holds: the one the person may
 //                                          let go, with a tick of their own
 //   YggClean.plan(fetch, id, level, discard) -> { kind, level, bytes, reason, discard, unpushed }: GET api/clean-plan.
+//                                          With copy too, the folder that goes whole, for a run in a copy.
 //                                          kind is ok, refused, error, or absent when the server has no such route (the
 //                                          graph editor's: a 404 that is not the dashboard's JSON)
 //   YggClean.words(phase, plan, id)        -> { lead, detail, tone }: what the dialog says
@@ -53,6 +54,8 @@ var YggClean = (function () {
   // under these words, with the command that does it in a shell when it has one.
   var WHY = [
     [/umbrella's pull request/, "The clone holds the run's documents for the umbrella's pull request, which is not open yet."],
+    [/works in a copy/, 'The run works in a copy of the project, and all of the copy goes: whether its work is anywhere else was not checked.'],
+    [/is a mount in/, 'Something is mounted in the folder, and a delete would take the files behind it.'],
     [/--discard-unpushed/, 'The run landed work that no pull request holds.'],
     [/cleaning or answering/, 'The dashboard is already cleaning or answering this run.'],
     [/is running|which is running|says running|advancing a run/, 'The run is running, or a run of its clone is: it can go once it has stopped.'],
@@ -87,10 +90,13 @@ var YggClean = (function () {
     }
     var reason = typeof json.reason === 'string' ? json.reason : '';
     var refused = json.decision === 'refused';
-    return { kind: json.decision, level: level, bytes: refused ? 0 : Number(json.bytes) || 0, reason: reason, discard: ask, unpushed: refused && unpushed(reason) };
+    var p = { kind: json.decision, level: level, bytes: refused ? 0 : Number(json.bytes) || 0, reason: reason, discard: ask, unpushed: refused && unpushed(reason) };
+    if (typeof json.copy === 'string' && json.copy !== '') p.copy = json.copy;
+    return p;
   }
 
   function okWords(p) {
+    if (p.copy) return "Deletes the run's whole copy, with all work in it, " + size(p.bytes) + ", and stops the run's containers.";
     if (p.level === 'forget') return 'Forgets the run: it leaves the list, and its files stay.';
     if (p.level === 'clone') return 'Deletes the whole clone made for this run, ' + size(p.bytes) + ", and stops the run's containers.";
     return "Deletes the run's folder, " + size(p.bytes) + ', and stops its containers.';
@@ -107,6 +113,9 @@ var YggClean = (function () {
       case 'absent': return { lead: 'This server cannot delete runs.', detail: 'ygg dashboard serve can, and so can ygg run rm in a shell.', tone: 'refused' };
     }
     if (!p) return { lead: 'Choose what to delete.', detail: '', tone: '' };
+    if (p.kind === 'ok' && p.copy) {
+      return { lead: okWords(p), detail: p.copy + ' goes for good. Whether its work is anywhere else was not checked.', tone: '' };
+    }
     if (p.kind === 'ok') {
       return { lead: okWords(p), detail: p.discard ? 'The work no pull request holds goes with it, for good.' : '', tone: '' };
     }

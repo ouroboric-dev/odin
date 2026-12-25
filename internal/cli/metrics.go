@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
 // metrics runs ygg view metrics: the figures of spec §10.2 for one run, or for the runs between two ids (A..B). It
@@ -101,7 +102,7 @@ func (c *command) metrics(args []string) int {
 			}
 		}
 	default:
-		metrics.WriteRange(c.out, runs)
+		metrics.WriteRange(c.out, runs, sharedIDs(dirs)...)
 	}
 	return ExitDone
 }
@@ -171,6 +172,22 @@ func oneRun(project, id string) (string, error) {
 		return "", fmt.Errorf("project %s has no run %s", project, id)
 	}
 	return dir, nil
+}
+
+// sharedIDs is, for each of the run folders dirs, the project folder that it is in when another of them has the same id, as
+// a run in place and one in a copy can, else "".
+func sharedIDs(dirs []string) []string {
+	times := map[string]int{}
+	for _, dir := range dirs {
+		times[filepath.Base(dir)]++
+	}
+	out := make([]string, len(dirs))
+	for i, dir := range dirs {
+		if times[filepath.Base(dir)] > 1 {
+			out[i] = runindex.ProjectOf(dir)
+		}
+	}
+	return out
 }
 
 // runDirs resolves "ID" to the folder of that run, and "A..B" to those of every run of the project, in place or in a

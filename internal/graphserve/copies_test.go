@@ -84,13 +84,17 @@ func TestTheDashboardsPlanOfARunInACopy(t *testing.T) {
 	plan := func() string {
 		t.Helper()
 		p := getPlan(t, x, "example-studio", id, "run", "&discard_unpushed=true")
-		return p.Decision + " " + p.Reason
+		return p.Decision + " " + p.Reason + " copy=" + p.Copy
 	}
 	if got := plan(); !strings.HasPrefix(got, "refused ") || !strings.Contains(got, "work folder") {
 		t.Errorf("with no work folder known: %s", got)
 	}
 	writeTo(t, filepath.Join(x.cfg, "config.yaml"), "folder: "+work+"\n")
-	if got := plan(); !strings.HasPrefix(got, "ok ") {
+	if got := plan(); got != "ok  copy="+runcopy.Root(work, id) {
 		t.Errorf("with the work folder: %s", got)
+	}
+	// The answer for a run in place does not name one.
+	if p := getPlan(t, x, "example-studio", x.done, "forget"); p.Copy != "" {
+		t.Errorf("a run in place has the copy %s", p.Copy)
 	}
 }
