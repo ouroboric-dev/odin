@@ -230,6 +230,40 @@ func TestAChangedConfigOfAProjectStartsNoAdapter(t *testing.T) {
 	})
 }
 
+// A retry of a done run goes on when the lock cannot be told, and the config is still checked before anything is written.
+func TestRetryWithAChangedConfigWhenTheLockCannotBeTold(t *testing.T) {
+	t.Parallel()
+	dir, adir, id, file, back := heldItem(t)
+	runDir := run.Dir(dir, id)
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Status = run.StatusDone
+	if err := s.Save(runDir); err != nil {
+		t.Fatal(err)
+	}
+	hideLock(t, filepath.Join(runDir, "lock"))
+	files, sent := stateAndLedger(t, runDir), len(requests(t, adir))
+	_, kept, _ := readPendingFile(t, dir, id)
+	retry := func(says string) {
+		t.Helper()
+		code, out, errOut := runItem(t, "retry", id, "gallery-T001", "--project", dir)
+		if code != ExitRefused || !strings.Contains(errOut, says) {
+			t.Errorf("exit %d, want %d and %q:\n%s%s", code, ExitRefused, says, out, errOut)
+		}
+		if _, now, _ := readPendingFile(t, dir, id); now != kept || stateAndLedger(t, runDir) != files {
+			t.Error("run.json, the ledger or the kept update changed")
+		}
+		if n := len(requests(t, adir)); n != sent {
+			t.Errorf("the tracker was asked %d time(s)", n-sent)
+		}
+	}
+	retry(file + " changed since the run")
+	back()
+	retry("gallery-T001") // the config is taken, and the run has no such task
+}
+
 // A run folder that rm removes takes a kept update with it, and nothing says that it is kept.
 func TestRmSaysOnceWhatBecomesOfAKeptUpdate(t *testing.T) {
 	t.Parallel()
@@ -310,7 +344,7 @@ func TestAChangedConfigOfAProjectNamesNoEngine(t *testing.T) {
 	w.add(t, dir, rmRun{id: rmA, ws: "es", config: inside}) // its run.json holds no hash, as after a change
 	stubSays(t, log, "left", leftoverJSON(rmA, "repos/app", "ygg-p1"))
 	code, out, errOut := ygg(t, "run", "clean", "--workspace", "es", "--apply")
-	if !strings.Contains(out, "skipped: "+dir+": ") || !strings.Contains(out, "changed since the run") {
+	if !strings.Contains(out, "skipped: "+dir+": ") || !strings.Contains(out, "changed since the run") || !strings.Contains(out, "ygg run clean --project "+dir+" --config "+inside) {
 		t.Errorf("clean: exit %d, want the project skipped:\n%s%s", code, out, errOut)
 	}
 	code, out, errOut = ygg(t, "run", "rm", rmA, "--dry-run", "--config", inside)
@@ -323,6 +357,38 @@ func TestAChangedConfigOfAProjectNamesNoEngine(t *testing.T) {
 	if b, _ := os.ReadFile(log); len(b) != 0 {
 		t.Errorf("the engine was asked:\n%s", b)
 	}
+}
+
+// serial: sets YGG_HOME and PATH. With no config of its run to read, clean takes the project's own as ygg run does.
+func TestCleanOfAWorkspaceTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
+	log := stubEngine(t)
+	w := newRmWorld(t)
+	dir := treetest.Project(t)
+	file := inTheProject(dir)
+	good := read(t, sandboxConfig(t, cleanEngine))
+	put(t, file, good)
+	w.add(t, dir, rmRun{id: rmA, ws: "es"})
+	stubSays(t, log, "left", leftoverJSON(rmA, "repos/app", "ygg-p1"))
+	clean := func(args ...string) string {
+		t.Helper()
+		code, out, errOut := ygg(t, append([]string{"run", "clean"}, args...)...)
+		if errOut != "" {
+			t.Errorf("clean: exit %d:\n%s%s", code, out, errOut)
+		}
+		return out
+	}
+	way := "ygg run clean --project " + dir + " --config " + file
+	wants(t, "an untracked file", clean("--workspace", "es", "--apply"), "skipped: "+dir+": ", "not committed", way)
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Errorf("the engine was asked:\n%s", b)
+	}
+	const plan = "would stop the sandbox of repos/app of run " + rmA
+	wants(t, "the way it names", clean("--project", dir, "--config", file), plan)
+	gitIn(t, dir, "add", "factory.yaml")
+	gitIn(t, dir, "commit", "-q", "-m", "a config")
+	wants(t, "a committed file", clean("--workspace", "es"), plan)
+	put(t, file, good+"# changed\n")
+	wants(t, "a changed file", clean("--workspace", "es"), "skipped: "+dir+": ", "differs", way)
 }
 
 // The bytes that were checked are the bytes that are parsed: a file that changes after the check is not taken.

@@ -20,7 +20,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a run never starts in the company in place of its product. With no `--config`, `ygg run` reads `factory.yaml` in the current folder, else the one in the
   work folder, and prints `project: <path>` and `config: <path>` once it has loaded. Only a file that is not there is passed over, so a
   broken one in the current folder is refused and never hidden by the other.
-  `committedConfig` refuses one that was found so inside a project, the run's or another, unless its bytes are the blob at `HEAD` of the
+  `committedConfig`, which `ygg run clean --workspace` uses too, refuses one that was found so inside a project, the run's or another, unless its bytes are the blob at `HEAD` of the
   repository that holds it and `HEAD` is on no branch `ygg/<run-id>`: a run works in the project, so another may be a
   session's. The repository comes from the tree, never from a leaf's `.git` file, and `credentials.Expect` holds every
   part of the command to the bytes that were checked. The check rests on the sandbox, which mounts a leaf's git folder read-only: a run with no

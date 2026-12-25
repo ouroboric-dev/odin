@@ -74,7 +74,7 @@ func missing(path string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// committedConfig refuses a factory.yaml that was found with no --config inside a project, the run's or another, unless
+// committedConfig refuses a factory.yaml that ygg run, or ygg run clean --workspace, found with no --config inside a project, the run's or another, unless
 // its bytes are those at HEAD of the repository that holds it, and HEAD is on no run's branch: a run works in the
 // project, so any other may be a session's. The rest of the command then parses these bytes alone, until done is called.
 // T022 takes this out, when no run works in the operator's project any more.

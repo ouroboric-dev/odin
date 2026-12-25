@@ -189,7 +189,7 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 			p.config = filepath.Clean(s.ConfigPath)
 			done, err := run.KeptConfig(s)
 			if err != nil { // the file names the engine to ask
-				p.skip = shown(err.Error())
+				p.skip = shown(err.Error()) + "; put it back, or name it: " + p.named()
 				out = append(out, p)
 				continue
 			}
@@ -197,6 +197,15 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		}
 		if _, err := os.Stat(p.config); p.config == "" || err != nil {
 			p.config = filepath.Join(d, "factory.yaml")
+			if !missing(p.config) { // found, and not named: as ygg run takes it
+				done, err := committedConfig(c.ctx, p.config)
+				if err != nil {
+					p.skip = shown(err.Error()) + ": " + p.named()
+					out = append(out, p)
+					continue
+				}
+				defer done()
+			}
 		}
 		switch _, err := os.Stat(p.config); {
 		case errors.Is(err, fs.ErrNotExist):
@@ -209,6 +218,11 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// named is the command that cleans the project with its config as it is: --workspace takes no --config.
+func (p *cleanProject) named() string {
+	return "ygg run clean --project " + run.ShellWord(p.dir) + " --config " + run.ShellWord(p.config)
 }
 
 // load reads the config of the project.
