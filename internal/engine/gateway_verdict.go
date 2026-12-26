@@ -185,11 +185,11 @@ func gatewayWarnings(r *run.Run, rep gateway.Report, succeeded bool) {
 	}
 	for _, a := range rep.Refused {
 		if succeeded || a.Path == countPath {
-			add("the gateway refused " + refusalText(a) + ", and the session still succeeded or went on. If sessions need it, update ygg or file this line.")
+			add("the gateway refused " + refusalText(a) + ", and the session still succeeded or went on. If sessions need it, update ygg or file this line")
 		}
 	}
 	for _, a := range rep.CountFailed {
-		add(fmt.Sprintf("a request to %s was answered %d%s. It decides nothing, and there is nothing to do unless it repeats.", a.Path, a.Status, inBrackets(a.Type)))
+		add(fmt.Sprintf("a request to %s was answered %d%s. It decides nothing, and there is nothing to do unless it repeats", a.Path, a.Status, inBrackets(a.Type)))
 	}
 	r.State.GatewayWarningsLeft += rep.CountFailedLeft
 	if succeeded {

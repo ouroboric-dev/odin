@@ -48,7 +48,7 @@ func Advance(ctx context.Context, r *run.Run) (out Outcome, err error) {
 		if out.Status == run.StatusDone {
 			out.Warn = append(out.Warn, r.State.GatewayWarnings...)
 			if n := r.State.GatewayWarningsLeft; n > 0 {
-				out.Warn = append(out.Warn, fmt.Sprintf("%d more warnings of the gateway were left out.", n))
+				out.Warn = append(out.Warn, fmt.Sprintf("%d more refusals or failed requests of the gateway were not listed", n))
 			}
 		}
 		if derr := r.DownSandboxes(context.WithoutCancel(ctx)); derr != nil {

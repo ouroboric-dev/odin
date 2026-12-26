@@ -355,12 +355,14 @@ func (w wrapped) Run(ctx context.Context, t gungnir.Task) (gungnir.Result, error
 	return w.do(ctx, t, w.Agent)
 }
 
-// untilEnded waits for the session's context to end, or says that it never did.
-func untilEnded(ctx context.Context) (gungnir.Result, error) {
+// untilEnded waits for the session's context to end, and fails the test when it never does: the error alone would
+// not, since the report of the gateway takes its place.
+func untilEnded(t *testing.T, ctx context.Context) (gungnir.Result, error) {
 	select {
 	case <-ctx.Done():
 		return gungnir.Result{}, &gungnir.SessionError{Kind: gungnir.FailureAgent, Err: ctx.Err()}
 	case <-time.After(30 * time.Second):
+		t.Error("the session was not ended")
 		return gungnir.Result{}, errors.New("the session was not ended")
 	}
 }
@@ -392,7 +394,7 @@ func TestARejectedTokenEndsEverySession(t *testing.T) {
 			if task.Node == "build-spec" {
 				f.reject()
 			}
-			return untilEnded(ctx)
+			return untilEnded(t, ctx)
 		})
 		check(t, out)
 	})
@@ -412,7 +414,7 @@ func TestARejectedTokenEndsEverySession(t *testing.T) {
 			if task.Node == "ui-screen-home" {
 				f.reject()
 			}
-			return untilEnded(ctx)
+			return untilEnded(t, ctx)
 		}}
 		out, err := Advance(context.Background(), r)
 		if err != nil {
@@ -739,7 +741,7 @@ func TestARejectedTokenEndsASessionWithNoneOfItsOwn(t *testing.T) {
 	for role, a := range r.Setup.Agents {
 		r.Setup.Agents[role] = wrapped{a, func(ctx context.Context, _ gungnir.Task, _ gungnir.Agent) (gungnir.Result, error) {
 			f.reject()
-			return untilEnded(ctx)
+			return untilEnded(t, ctx)
 		}}
 	}
 	out, err := Advance(context.Background(), r)
@@ -773,7 +775,50 @@ func TestTheWarningsAreBounded(t *testing.T) {
 	if out.Status != run.StatusDone || len(r.State.GatewayWarnings) != 50 || len(out.Warn) < 51 {
 		t.Fatalf("Advance() = %v; %d warnings kept, %d printed", out.Status, len(r.State.GatewayWarnings), len(out.Warn))
 	}
-	if strings.Contains(strings.Join(out.Warn, "\n"), "\x1b") || !strings.Contains(out.Warn[len(out.Warn)-1], "157 more") {
+	if strings.Contains(strings.Join(out.Warn, "\n"), "\x1b") || !strings.Contains(out.Warn[len(out.Warn)-1], "157 more refusals or failed requests of the gateway were not listed") {
 		t.Errorf("the last warning: %q", out.Warn[len(out.Warn)-1])
+	}
+	for _, w := range out.Warn {
+		if strings.HasSuffix(w, ".") { // ygg ends each warning with its own full stop
+			t.Errorf("a warning with a full stop of its own: %q", w)
+		}
+	}
+}
+
+// A begin that fails started nothing, so its message says nothing of uncommitted work.
+func TestAFailedBeginSaysNothingOfTheWork(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	f := newFake()
+	f.beginErr["a"] = []error{errors.New("made up")}
+	r.Gateway = f
+	out, err := Advance(context.Background(), r)
+	msg := fmt.Sprint(out.Err)
+	if err != nil || out.Status != run.StatusFailed || !strings.Contains(msg, "no attempt was spent") || strings.Contains(msg, "uncommitted") {
+		t.Errorf("Advance() = %+v, %v", out, err)
+	}
+}
+
+// A session that failed makes no warning of what it was refused, and counts none as left out.
+func TestAFailedSessionMakesNoWarning(t *testing.T) {
+	t.Parallel()
+	refused := refusedReport("a method, path or query", "GET /v1/quota", 403)
+	refused.Last = &gateway.Answer{Path: "/v1/messages", Status: 200}
+	refused.RefusedLeft = 5
+	r, _, out, _ := judged(t, failStep("agent", "tests fail"), refused)
+	if out.Status != run.StatusDone || len(r.State.GatewayWarnings) != 0 || r.State.GatewayWarningsLeft != 0 || len(out.Warn) != 0 {
+		t.Errorf("Advance() = %+v; kept %q and %d more", out, r.State.GatewayWarnings, r.State.GatewayWarningsLeft)
+	}
+}
+
+// The warnings of the gateway are printed by the run that is done, and not at each stop on the way.
+func TestAStopPrintsNoWarningOfTheGateway(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n    - { error: stopped }\n"})
+	r.State.GatewayWarnings, r.State.GatewayWarningsLeft = []string{"a made-up warning"}, 3
+	r.Gateway = newFake()
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusFailed || len(out.Warn) != 0 {
+		t.Errorf("Advance() = %+v, %v; want no warning", out, err)
 	}
 }
