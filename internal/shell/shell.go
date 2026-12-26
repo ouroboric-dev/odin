@@ -21,8 +21,8 @@ func Copyable(s string) bool {
 }
 
 // Line is the command of words, for a person to copy. With a word that is not Copyable there is no command: Line then says
-// what to do by hand, as a phrase that stands where the command would and that no shell runs: its brackets are a mistake in
-// each, and its words are quoted.
+// what to do by hand, as a phrase that stands where the command would. No shell runs the phrase alone: its brackets are a mistake
+// in each. fish looks for programs named by and a when text stands before it; the words are quoted, so nothing in them runs.
 func Line(words ...string) string {
 	return LineOr("(by hand (a command cannot hold a character that does not show): "+byHand(words)+")", words...)
 }
