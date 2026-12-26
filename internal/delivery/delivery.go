@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -115,6 +116,10 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 func lookedAt(id string) string { return "refs/ygg/" + id + "/delivered" }
 
 // Undelivered says whether a done run in a copy still has something to deliver, and why. It starts no program.
+//
+// An entry that is delivered was delivered once: the person may have removed the branch since, and the commit with it. One that is
+// kept was never in the operator's repositories. So a run with nothing left to deliver is no permission to remove its copy: ygg run
+// rm looks for the commits themselves (R24).
 func Undelivered(p runcopy.Place, s *run.State, runDir string) (bool, []string) {
 	if !p.InCopy() || s.Status != run.StatusDone {
 		return false, nil
@@ -231,7 +236,7 @@ func (d *delivery) collect(ctx context.Context, before *schema.Delivery) error {
 	for _, e := range d.entries {
 		// Nothing landed there since it was delivered: a branch that the person removed or built on stays as it is.
 		if was := earlier[e.Path]; e.refused == "" && e.State == statePending && was.State == stateDelivered && was.Landed == e.Landed {
-			e.State, e.Previous, e.Reason = stateDelivered, was.Previous, e.note
+			e.State, e.Previous, e.Reason = stateDelivered, was.Previous, was.Reason
 		}
 	}
 	return err
@@ -390,6 +395,12 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 		}
 		if ours, err := d.isOurs(ctx, e); err != nil {
 			return err
+		} else if at, err := resolve(ctx, e.GitDir, d.branch); err != nil {
+			return err
+		} else if !ours && at == "" && e.Previous != "" {
+			return fmt.Errorf("%s has neither the branch %s nor the commit %s that this run left there, so ygg cannot tell that it is the run's repository: it is left as it is. "+
+				"The commit to deliver, %s, is in the run's copy, %s. Fetch it from there and put the branch %s at it",
+				e.GitDir, e.Branch, e.Previous, e.Landed, e.source, e.Branch)
 		} else if !ours {
 			return fmt.Errorf("%s is there already and is not of this run, or its branch %s was moved: it is left as it is", e.GitDir, e.Branch)
 		}
@@ -416,9 +427,9 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 	} else if to != "" {
 		return fmt.Errorf("the branch %s in %s is a symbolic ref to %s, and this run made none: it is left as it is", e.Branch, e.GitDir, to)
 	}
-	if out, err := d.checkedOut(ctx, to); err != nil {
+	if trees, err := d.checkedOut(ctx, e.GitDir); err != nil {
 		return err
-	} else if out {
+	} else if len(trees) > 0 {
 		return fmt.Errorf("the branch %s is checked out in a working tree of %s, so it is not moved: switch to another branch there", e.Branch, e.GitDir)
 	}
 	if busy, err := d.inUse(e.GitDir); err != nil {
@@ -434,21 +445,56 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 		return err
 	}
 	step("branch of " + e.Path)
-	// A person can check the branch out between the look and the move. Git has no lock for that.
-	if out, err := d.checkedOut(ctx, to); err != nil {
-		return err
-	} else if out && at != "" {
-		e.note = strings.TrimPrefix(e.note+". ", ". ") + fmt.Sprintf("The branch %s was checked out in a working tree of %s while it moved, so git status there can "+
-			"show what the run added as taken back. Nothing is lost: `git read-tree -m -u %s HEAD` there brings the files up to date and keeps other changes",
-			e.Branch, e.GitDir, at)
+	if at == "" {
+		return nil // nobody had it checked out before there was one
+	}
+	// A person can check the branch out between the look and the move. Git has no lock for that. The branch did move, so what this
+	// look finds, or that it fails, is for the person to know and no error.
+	const look = "Do not commit there before you have looked: the run's work is whole in the commit "
+	if trees, err := d.checkedOut(ctx, e.GitDir); err != nil {
+		e.tell(fmt.Sprintf("The branch %s moved from the commit %s, and then ygg could not look whether a working tree had it checked out meanwhile (%v). "+
+			"In such a tree the files may still be those of the old commit. %s%s", e.Branch, at, err, look, e.Landed))
+	} else if len(trees) > 0 {
+		e.tell(fmt.Sprintf("The branch %s was checked out in the working tree %s while it moved. The files there may still be those of the commit %s, "+
+			"and git status then shows the run's work as taken back. %s%s", e.Branch, strings.Join(trees, " and "), at, look, e.Landed))
 	}
 	return nil
 }
 
-// checkedOut reports whether a working tree of the repository r has the run's branch checked out.
-func (d *delivery) checkedOut(ctx context.Context, r git.Repo) (bool, error) {
-	trees, err := r.Run(ctx, "worktree", "list", "--porcelain")
-	return slices.Contains(strings.Split(trees, "\n"), "branch "+d.branch), err
+// tell adds a sentence to what the person is told of e once it is delivered.
+func (e *entry) tell(what string) {
+	if e.note != "" {
+		e.note += ". "
+	}
+	e.note += strings.ToValidUTF8(what, "\uFFFD")
+}
+
+// checkedOut is the working trees of the repository of gitDir that have the run's branch checked out.
+func (d *delivery) checkedOut(ctx context.Context, gitDir string) ([]string, error) {
+	out, err := repo(gitDir).Run(ctx, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var all []string
+	for tree := range strings.SplitSeq(out, "\x00\x00") {
+		lines := strings.Split(tree, "\x00")
+		if !slices.Contains(lines, "branch "+d.branch) {
+			continue
+		}
+		path := strings.TrimPrefix(lines[0], "worktree ")
+		if is, _ := runcopy.IsGitDir(path); is { // git names the git folder of a submodule in place of its working tree
+			if set, err := ask(ctx, gitDir, "config", "--get", "core.worktree"); err != nil {
+				return nil, err
+			} else if set != "" {
+				path = set
+				if !filepath.IsAbs(set) {
+					path = filepath.Join(gitDir, set)
+				}
+			}
+		}
+		all = append(all, path)
+	}
+	return all, nil
 }
 
 // inUse is the file by which git knows that a rebase or a bisect works on the run's branch in the repository of gitDir or in a
@@ -487,7 +533,8 @@ func bring(ctx context.Context, e *entry, to string) error {
 	if err := runcopy.Fetch(ctx, e.source, e.Landed, to); err != nil {
 		return err
 	}
-	// What the refs there name is whole, as git itself takes it.
+	// What the refs there name is whole, as git itself takes it. No case is known in which the fetch succeeds and a file of a commit
+	// is missing, so no test needs --objects: the server refuses to send a commit whose files it lacks. It is one more look.
 	if _, err := repo(to).Run(ctx, "rev-list", "--objects", "--quiet", e.Landed, "--not", "--all"); err != nil {
 		return fmt.Errorf("the history of %s did not arrive whole from the run's copy: %w", e.Landed, err)
 	}
@@ -593,29 +640,42 @@ func read(runDir, id string) (*schema.Delivery, error) {
 	return d, err
 }
 
-// readRef is the commit of ref in the repository of gitDir, read from its files so that no program starts. The repository is
-// the project's copy, which ygg made.
+// commitID is a full commit id, of SHA-1 or SHA-256, as git writes one in a file.
+var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// readRef is the commit of ref in the repository of gitDir, read from its files so that no program starts. Anything else than a
+// full commit id is an error. The repository is the project's copy, which ygg made.
 func readRef(gitDir, ref string) (string, error) {
 	dir, err := os.OpenRoot(gitDir)
 	if err != nil {
 		return "", err
 	}
 	defer dir.Close()
+	commit, found := "", true
 	data, err := dir.ReadFile(ref)
-	if err == nil {
-		return strings.TrimSpace(string(data)), nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	if data, err = dir.ReadFile("packed-refs"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	for line := range strings.Lines(string(data)) {
-		if commit, name, _ := strings.Cut(strings.TrimSpace(line), " "); name == ref {
-			return commit, nil
+	if errors.Is(err, fs.ErrNotExist) {
+		found = false
+		if data, err = dir.ReadFile("packed-refs"); errors.Is(err, fs.ErrNotExist) {
+			err = nil
 		}
+		for line := range strings.Lines(string(data)) {
+			if id, name, _ := strings.Cut(strings.TrimSpace(line), " "); name == ref {
+				commit, found = id, true
+				break
+			}
+		}
+	} else {
+		commit = strings.TrimSpace(string(data))
 	}
-	return "", fmt.Errorf("%s has no %s: %w", gitDir, ref, fs.ErrNotExist)
+	switch {
+	case err != nil:
+		return "", err
+	case !found:
+		return "", fmt.Errorf("%s has no %s: %w", gitDir, ref, fs.ErrNotExist)
+	case !commitID.MatchString(commit):
+		return "", fmt.Errorf("%s in %s holds no commit id", ref, gitDir)
+	}
+	return commit, nil
 }
 
 // text is err as a reason of delivery.json, which holds only UTF-8.

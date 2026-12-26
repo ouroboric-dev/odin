@@ -387,6 +387,25 @@ func TestCreated(t *testing.T) {
 		wantStates(t, r.deliver(t), "repos/new delivered, . delivered")
 		same(t, "its refs", refs(t, gitDir), mainRef+" "+first+"\n"+branch+" "+landed)
 	})
+	t.Run("its commit is gone too", func(t *testing.T) {
+		r := begin(t, "engine/a")
+		r.create(t, "repos/new")
+		r.land(t, "repos/new", "one.txt")
+		r.deliver(t)
+		gitDir := r.modules("repos/new")
+		own := func(args ...string) string {
+			return gitIn(t, gitDir, append([]string{"--git-dir=" + gitDir}, args...)...)
+		}
+		own("update-ref", "-d", branch)
+		own("prune", "--expire=now")
+		landed := r.land(t, "repos/new", "two.txt")
+		d := r.deliver(t)
+		wantStates(t, d, "repos/new pending, . pending")
+		source := filepath.Join(r.place.Dir, ".git", "modules", "repos/new")
+		holds(t, "the reason", of(t, d, "repos/new").Reason, gitDir, landed, "in the run's copy, "+source, "Fetch it from there and put the branch ygg/"+runID+" at it")
+		own("fetch", "-q", source, landed+":"+branch) // what the reason says
+		wantStates(t, r.deliver(t), "repos/new delivered, . delivered")
+	})
 	t.Run("another repository took its place", func(t *testing.T) {
 		r := begin(t, "engine/a")
 		r.create(t, "repos/new")
@@ -644,30 +663,76 @@ func TestAgain(t *testing.T) {
 		}
 	})
 	t.Run("a person checks the branch out at the last moment", func(t *testing.T) {
+		for _, name := range []string{"in a linked working tree", "in the leaf", "in the project"} {
+			t.Run(name, func(t *testing.T) {
+				r, first, landed := twice(t)
+				path, dir, tree := "engine/a", filepath.Join(r.project, "engine/a"), filepath.Join(r.project, "engine/a")
+				if name == "in the project" {
+					path, dir, tree = ".", r.project, r.project
+				}
+				stepped = func(s string) {
+					switch {
+					case s != "fetched "+path:
+					case name == "in a linked working tree":
+						tree = filepath.Join(r.base, "theirs")
+						gitIn(t, dir, "worktree", "add", "-q", tree, "ygg/"+runID)
+					default:
+						gitIn(t, dir, "checkout", "-q", "ygg/"+runID)
+					}
+				}
+				t.Cleanup(func() { stepped = nil })
+				d := r.deliver(t)
+				stepped = nil
+				wantStates(t, d, "engine/a delivered, . delivered")
+				if path == "." {
+					landed = of(t, d, ".").Landed
+				}
+				reason := of(t, d, path).Reason
+				holds(t, "the reason", reason, "ygg/"+runID+" was checked out in the working tree "+tree+" while it moved", "the commit "+of(t, first, path).Landed,
+					"Do not commit there before you have looked", "whole in the commit "+landed)
+				if strings.ContainsAny(reason, "`") {
+					t.Errorf("the reason names a command: %q", reason)
+				}
+				// An entry that has nothing new keeps what it says.
+				same(t, "the reason after another delivery", of(t, r.deliver(t), path).Reason, reason)
+			})
+		}
+	})
+	t.Run("a person checks the branch out once it was made", func(t *testing.T) {
 		r := begin(t, "engine/a")
 		r.land(t, "engine/a", "one.txt")
-		r.deliver(t)
-		r.land(t, "engine/a", "two.txt")
-		linked := filepath.Join(t.TempDir(), "theirs")
 		stepped = func(s string) {
-			if s == "fetched engine/a" {
-				gitIn(t, filepath.Join(r.project, "engine/a"), "worktree", "add", "-q", linked, strings.TrimPrefix(branch, "refs/heads/"))
-				put(t, filepath.Join(linked, "mine.txt"), "mine\n")
+			if s == "branch of engine/a" {
+				gitIn(t, filepath.Join(r.project, "engine/a"), "checkout", "-q", "ygg/"+runID)
 			}
 		}
 		t.Cleanup(func() { stepped = nil })
 		d := r.deliver(t)
 		wantStates(t, d, "engine/a delivered")
-		reason := of(t, d, "engine/a").Reason
-		holds(t, "the reason", reason, "checked out", "git status", "Nothing is lost")
-		same(t, "git status", gitIn(t, linked, "status", "--porcelain"), "D  two.txt\n?? mine.txt")
-		_, command, _ := strings.Cut(reason, "`")
-		command, _, _ = strings.Cut(command, "`")
-		if command == "" {
-			t.Fatal("the reason names no command")
+		same(t, "the reason", of(t, d, "engine/a").Reason, "")
+	})
+	t.Run("the look after the move fails", func(t *testing.T) {
+		r, _, landed := twice(t)
+		config := filepath.Join(r.modules("engine/a"), "config")
+		was, err := os.ReadFile(config)
+		if err != nil {
+			t.Fatal(err)
 		}
-		gitIn(t, linked, strings.Fields(command)[1:]...)
-		same(t, "git status after the command of the reason", gitIn(t, linked, "status", "--porcelain"), "?? mine.txt")
+		stepped = func(s string) {
+			if s == "branch of engine/a" {
+				put(t, config, "[broken\n")
+			}
+		}
+		t.Cleanup(func() { stepped = nil })
+		d, err := Deliver(t.Context(), r.place, r.state, r.runDir)
+		stepped = nil
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(t, config, string(was))
+		wantStates(t, d, "engine/a delivered, . delivered")
+		same(t, "the branch", at(t, r.modules("engine/a")), landed)
+		holds(t, "the reason", of(t, d, "engine/a").Reason, "ygg/"+runID, "ygg could not look", "Do not commit there before you have looked", landed)
 	})
 	t.Run("a kill after the branch moved, and then more landed", func(t *testing.T) {
 		r, _, second := twice(t)
@@ -1246,6 +1311,25 @@ func TestUndeliveredUmbrella(t *testing.T) {
 		}
 	}
 	wantStates(t, r.deliver(t), ". delivered")
+	// What is no commit id is read as nothing, even when both files hold it.
+	mainFile, deliveredFile := filepath.Join(r.place.Dir, ".git", mainRef), filepath.Join(r.place.Dir, ".git", "refs", "ygg", runID, "delivered")
+	was := gitIn(t, r.place.Dir, "rev-parse", mainRef)
+	for _, bad := range []string{"", "ref: refs/heads/other", was[:39], was + "0", strings.Repeat("g", 40), strings.ToUpper(was[:39]) + "F", was + "\n" + was} {
+		put(t, mainFile, bad+"\n")
+		put(t, deliveredFile, bad+"\n")
+		if open, _ := Undelivered(r.place, r.state, r.runDir); !open {
+			t.Errorf("with %q in the ref files, nothing is left", bad)
+		}
+	}
+	for _, full := range []string{was, strings.Repeat("a1", 32)} { // SHA-1 and SHA-256
+		put(t, mainFile, full+"\n")
+		put(t, deliveredFile, full+"\n")
+		if open, why := Undelivered(r.place, r.state, r.runDir); open {
+			t.Errorf("with %s in the ref files: %q", full, why)
+		}
+	}
+	put(t, mainFile, was+"\n")
+	put(t, deliveredFile, was+"\n")
 	if err := os.Remove(filepath.Join(r.place.Dir, ".git", "refs", "heads", "main")); err != nil {
 		t.Fatal(err)
 	}
