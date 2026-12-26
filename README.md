@@ -406,7 +406,7 @@ A command that takes one run id works from any folder: `ygg run resume`, `approv
 `score`, `record` and `report`, `ygg view status` and `metrics`, `ygg graph --run`, and the rename. It looks for a copy of
 the run in `runs/<run-id>/` of the work folder first, then for a run in place in a project at or above the
 current folder. A run can write a project and a run of its own into its leaf, so when two projects there hold the id, none is
-taken: the refusal names both, and gives the command with `--project` for each. No command makes such a copy yet.
+taken: the refusal names both, and gives the command with `--project` for each. No command makes such a copy yet; a work folder with a `%` in its path is refused for one, since Docker Compose refuses it.
 The commands that take a project's runs together (`ygg view metrics <first>..<last>`,
 `ygg view board`, `ygg run clean` and `ygg run rm` with `--project`, `ygg run report --redact` with no id, `ygg graph` and `ygg doctor`)
 read those in place and those of every copy of the project, in the order of their ids; a `copy.json` that cannot be read is

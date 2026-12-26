@@ -667,3 +667,29 @@ func TestALibraryFolderIsTheTopOfAGitWorkTree(t *testing.T) {
 		}
 	}
 }
+
+func TestALibraryRunTakesAnID(t *testing.T) {
+	t.Parallel()
+	const id = "20261226-090000-a1b2c3"
+	flow, parts := libraryPair(t)
+	project := libraryProject(t)
+	o := Options{Project: project, Config: libraryConfig(t, flow, parts), Graph: "flow/toy", ID: id}
+	r, err := Start(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	if r.State.ID != id || r.Dir != Dir(r.Project, id) {
+		t.Errorf("the run is %s in %s", r.State.ID, r.Dir)
+	}
+	before := mustRead(t, filepath.Join(r.Dir, "run.json"))
+	if r, err := Start(t.Context(), o); err == nil {
+		r.Close()
+		t.Fatal("a second run of one id started")
+	} else if !strings.Contains(err.Error(), "is there already") {
+		t.Errorf("Start() = %v", err)
+	}
+	if string(mustRead(t, filepath.Join(r.Dir, "run.json"))) != string(before) {
+		t.Error("the records that were there are changed")
+	}
+}

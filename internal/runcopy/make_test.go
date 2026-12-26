@@ -201,7 +201,7 @@ func TestMakeSharesNothing(t *testing.T) {
 		},
 		"a folder with a space and an escape": func(t *testing.T) string { return moved(t, grown(t, "engine/a"), "a%20b c") },
 		"a folder that a shell would read":    func(t *testing.T) string { return moved(t, grown(t, "engine/a"), "it's $(false) `false`; \"x\"") },
-		"a folder with a % and a space":       func(t *testing.T) string { return moved(t, grown(t, "engine/a"), "Example Studio 100% real") },
+		"a folder with a percent and a space": func(t *testing.T) string { return moved(t, grown(t, "engine/a"), "Example Studio 100% real") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := source(t)

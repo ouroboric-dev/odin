@@ -53,7 +53,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Creates a repository in a run only at an `init` node, and there only the leaves that the spec names, or for a node of a graph whose
   own `pack.yaml` holds a recipe for it. It is made on this machine, inside the project, with no remote: Odin creates
   none on GitHub or any other host. A graph with no `init` node and no such recipe creates none.
-- Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; no command makes one yet). `runcopy.Start`
+- Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; `command.beginCopy` of the CLI calls it before `run.Start`, and no command does yet). `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
   before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits that
@@ -64,7 +64,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   In a repository with `core.splitIndex` git still gives the shared index file a new time; its bytes stay.
   Of the operator's git settings only their ignore file counts.
   `runcopy.Make` copies the project and each child that it lists into `<work>/runs/<run-id>/`. The project's copy has the name
-  of its repository, with `_` for each `%`, since Docker Compose refuses such a folder; `copy.json` stands beside it, is
+  of its repository, with `_` for each `%`, since Docker Compose refuses such a folder, and a work folder with one in its path is refused; `copy.json` stands beside it, is
   written last, and holds what no sandbox may see: the operator's paths and git folders, the start commits, and the
   commits that the refs of the copy named. Each repository is cloned through git's transport, so it shares no file and
   borrows no object, and a commit that no branch holds is fetched by its id. A leaf comes from the git folder that the

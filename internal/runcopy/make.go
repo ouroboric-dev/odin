@@ -68,6 +68,9 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkPercent(work); err != nil {
+		return nil, nil, err
+	}
 	src, err := openSource(ctx, s.Project, s.From)
 	if err != nil {
 		return nil, nil, err
@@ -138,6 +141,24 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 		return nil, nil, err
 	}
 	return c, notes, nil
+}
+
+// checkPercent refuses a work folder with a % in its path, as it is given or with its links resolved. The name of the project's copy
+// has none (copyName).
+func checkPercent(work string) error {
+	at, err := resolved(work)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(work+at, "%") {
+		return nil
+	}
+	leads := ""
+	if at != work {
+		leads = " (it leads to " + at + ")"
+	}
+	return fmt.Errorf("the work folder %s%s has a %% in its path, and Docker Compose, which starts the sandboxes of a run, "+
+		"takes that for an escape and refuses the folder: name another work folder in config.yaml", work, leads)
 }
 
 // checkOutside refuses a folder of a run that lies in the project or one of its git folders, or in another working tree

@@ -361,14 +361,11 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	if err != nil {
 		return nil, "", err
 	}
-	id, err := NewIDNow()
+	id, err := newDir(where.Project.Dir, o.ID)
 	if err != nil {
 		return nil, "", err
 	}
 	dir := Dir(where.Project.Dir, id)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, "", err
-	}
 	o.configData = cfgData
 	setup, err := prepareProcess(ctx, o, dir, rv)
 	if err != nil {
