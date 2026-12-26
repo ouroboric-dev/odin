@@ -383,6 +383,46 @@ func TestSandboxBuildPullsAndBuilds(t *testing.T) {
 }
 
 // serial: uses a helper that changes the process environment or a package variable.
+func TestSandboxBuildGivesTheEngineNothingOfTheRealmBesideItsBuildFolder(t *testing.T) {
+	built := map[string]string{}
+	for _, own := range []string{"x\n", "COPY .. /\n"} {
+		t.Run(strings.TrimSpace(own), func(t *testing.T) {
+			log := stubEngine(t)
+			_, plain := project(t, "script.yaml", "")
+			realm := filepath.Join(t.TempDir(), "own")
+			for f, text := range map[string]string{"pack.yaml": "name: own\nversion: 0.1.0\nsandbox: { build: image }\n", "image/Containerfile": "FROM scratch\n",
+				"README.md": own, "Containerfile": own, ".dockerignore": own, "docs/a.md": own, ".github/workflows/ci.yml": own} {
+				file := filepath.Join(realm, f)
+				if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code, out, errOut := ygg(t, "sandbox", "build", "--config", withSandbox(t, plain), "--realm", realm); code != ExitDone {
+				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+			}
+			b, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, realm) {
+					built[own] += strings.ReplaceAll(line, realm, "REALM") + "\n"
+				}
+			}
+			if got := built[own]; !strings.Contains(got, "podman build ") || strings.Count(got, "REALM") != strings.Count(got, "REALM/image") {
+				t.Errorf("the engine gets %q of the realm; want its folder image alone", got)
+			}
+		})
+	}
+	if built["x\n"] != built["COPY .. /\n"] {
+		t.Errorf("the realm's own files changed the build:\n%s\n%s", built["x\n"], built["COPY .. /\n"])
+	}
+}
+
+// serial: uses a helper that changes the process environment or a package variable.
 func TestSandboxBuildAlsoBuildsTheFactoryLayer(t *testing.T) {
 	log := stubEngine(t)
 	_, plain := project(t, "script.yaml", "")

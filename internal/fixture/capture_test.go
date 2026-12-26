@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -811,6 +812,22 @@ func mustState(t *testing.T, out string) *run.State {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestCaptureLeavesOutWhatTheRunKept(t *testing.T) {
+	out := generated(t)
+	dir := run.Dir(filepath.Join(out, "proj"), tinyRun)
+	for _, name := range []string{"kept/skills.json", "kept/realms/x/pack.yaml", "kept.part/half"} {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte("a skill of the private folder\n"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range fixtureFiles(t, capture(t, out, filepath.Join(out, "store"), tinyOptions(t))) {
+		if strings.Contains(name, "/kept") || strings.Contains(body, "a skill of the private folder") {
+			t.Errorf("the fixture has %s", name)
+		}
+	}
 }
 
 // TestCaptureExclude leaves a run's transcripts out: a transcript that names a home folder is refused without the

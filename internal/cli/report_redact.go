@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -201,7 +202,9 @@ func endsAName(after string) bool {
 	return !nameRune(next)
 }
 
-// foldersOf are the folders of this machine that an error of the run in dir can name: that of the run, the project's and the person's own.
+// foldersOf are the folders of this machine that an error of the run in dir can name: that of the run, the project's and the person's own, and
+// those that the run and its config have of the config itself, the realms, the graphs, the libraries and the private skills. Of each that a
+// command can put back also the folder it is in: the command names a folder beside it.
 func (c *command) foldersOf(dir string) []string {
 	folders := []string{runindex.ProjectOf(dir)}
 	if place, err := placeOf(dir); err == nil {
@@ -210,6 +213,33 @@ func (c *command) foldersOf(dir string) []string {
 	for _, kv := range c.env() {
 		if home, ok := strings.CutPrefix(kv, "HOME="); ok {
 			folders = append(folders, home)
+		}
+	}
+	s, err := run.LoadStateToRead(dir)
+	if err != nil {
+		return folders
+	}
+	named := append(slices.Collect(maps.Values(s.LocalLibraries)), s.ConfigPath, s.GraphDir)
+	for _, r := range s.Realms {
+		named = append(named, r.Dir)
+	}
+	if cfg, err := loadFactory(s.ConfigPath); err == nil {
+		for _, l := range cfg.Libraries {
+			named = append(named, l.Dir)
+		}
+		if dir := cfg.Skills.PrivateDir; dir != "" {
+			folders = append(folders, dir)
+		}
+		if cfg.Realms != nil {
+			folders = append(folders, cfg.Realms.Dir)
+		}
+		if cfg.Graphs != nil {
+			folders = append(folders, cfg.Graphs.Dir)
+		}
+	}
+	for _, folder := range named {
+		if folder != "" {
+			folders = append(folders, folder, filepath.Dir(folder))
 		}
 	}
 	return folders

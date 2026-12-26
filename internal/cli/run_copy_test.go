@@ -359,7 +359,7 @@ func TestNoSandboxMountsTheRecords(t *testing.T) {
 
 		// The toy graphs draw nothing, so the sandbox that draws is asked for as the engine asks for it.
 		n := len(box.Ups)
-		r, err := run.OpenForRetryWith(t.Context(), place.Dir, id, "", fakeSandbox(box), run.WithOperator(dir))
+		r, err := run.OpenForRetryWith(t.Context(), place.Dir, id, "", fakeSandbox(box), run.WithOperator(operatorOf(place)))
 		if err != nil {
 			t.Fatal(err)
 		}

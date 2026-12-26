@@ -157,6 +157,9 @@ func olderGraph(t *testing.T, r *run.Run) {
 		rec.SHA256 = pack.Hash
 		r.State.Realms[pack.Name] = rec
 	}
+	if err := os.RemoveAll(filepath.Join(r.Dir, "kept")); err != nil { // which that ygg did not make
+		t.Fatal(err)
+	}
 	if err := r.Save(); err != nil {
 		t.Fatal(err)
 	}

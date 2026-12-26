@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/shell"
 )
@@ -561,4 +562,99 @@ func TestTheFirstPartOfARealRunStarts(t *testing.T) {
 	if err != nil || out.Status != run.StatusFailed || !strings.Contains(fmt.Sprint(out.Err), "--disposable-clone") || !NoResumeHint(out.Err) || r.State.Attempts["plan"] != 1 {
 		t.Errorf("Advance() = %+v, %v", out, err)
 	}
+}
+
+// What a run of parts lands is merged while it goes on: the copy has it, copy.json still names the first commit, and the operator's project
+// has moved on. None of that stops the run or is worth a line, at whichever part. A pin that a person moved meanwhile does stop it.
+func TestARunGoesOnAfterItsOwnMerges(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(web, needs(api)), partOf(report, needs(api, "built.txt")), partOf(lib, needs(report, "built.txt")))
+	var o realmsSetup
+	r := runInParts(t, "unattended", p, buildSteps(p), func(s *realmsSetup) { o = *s })
+	operator, project, id := r.Operator, r.Project, r.State.ID
+	copied, found, err := runcopy.CopyOf(o.work, id)
+	if err != nil || !found {
+		t.Fatalf("the copy: %v, %v", found, err)
+	}
+	from := run.Operator{Project: operator, Start: copied.Copy.Start, Branch: copied.Copy.Branch}
+	if from.Branch == "" || from.Start != gitOut(t, operator, "rev-parse", "HEAD") {
+		t.Fatalf("the copy was made from %+v", from)
+	}
+	opened := func(refusal string) {
+		t.Helper()
+		if err := r.Save(); err != nil {
+			t.Fatal(err)
+		}
+		r.Close()
+		s, err := run.LoadStateToRead(r.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, moved := run.MovedToRead(bg, r.Dir, from, s)
+		again, err := run.Open(bg, project, id, "", run.WithOperator(from))
+		if refusal != "" {
+			if err == nil {
+				again.Close()
+			}
+			for _, err := range []error{moved, err} {
+				if err == nil || !strings.Contains(err.Error(), refusal) {
+					t.Errorf("%v, want %q", err, refusal)
+				}
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { again.Close() })
+		if moved != nil || len(lines) != 0 || len(again.Moved) != 0 {
+			t.Errorf("the status says %q, %v, and the run %q", lines, moved, again.Moved)
+		}
+		r = again
+	}
+	// merged is the part in the operator's project, as a person has it after the merge: the pointer moves, and so does umbrella.yaml.
+	merged := func(repository string) {
+		t.Helper()
+		commit := squashed(t, r, repository)
+		gitOut(t, filepath.Join(operator, repository), "checkout", "-q", "--detach", commit)
+		file := filepath.Join(operator, schema.UmbrellaFile)
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, append(raw, "# "+repository+" is merged\n"...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitOut(t, operator, "add", "--", schema.UmbrellaFile, repository)
+		gitOut(t, operator, "commit", "-q", "-m", "the part of "+repository)
+	}
+	opened("")
+	standsAt(t, r, report, api)
+	opened("")
+	merged(api)
+	opened("")
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	opened("")
+	standsAt(t, r, lib, report)
+	merged(report)
+	opened("")
+	if head := gitOut(t, project, "rev-parse", "HEAD:"+api); head != r.State.Leaves[api].Landed || head == gitOut(t, operator, "rev-parse", from.Start+":"+api) {
+		t.Fatalf("the copy has api at %s, and no merged work", head)
+	}
+
+	file := filepath.Join(operator, schema.UmbrellaFile)
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, bytes.Replace(raw, []byte("visibility: private"), []byte("visibility: public"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, operator, "commit", "-q", "-am", "a person's own")
+	opened("what the project pins changed since the run started, in what guards: ")
+	gitOut(t, operator, "revert", "--no-edit", "HEAD")
+	opened("")
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	ends(t, r)
+	opened("")
 }

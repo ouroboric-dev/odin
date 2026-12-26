@@ -206,7 +206,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `ygg.run-view/v1` (`parts`) both take it, and it asks no repository. The lines of the gate stand in `run.json` (`waits` of the part that waits), as last looked at, and
   go when the wait ends. A `ygg run resume` at the stop looks for the merge as an approval does, also before the first one, and saves the lines that are new; one that finds nothing new changes nothing. `delivery.WaitsOf` names the gate file for a run of an older ygg, which has none on record.
   When `delivery.json` cannot be read the view has no `parts`, and the status says why. The status prints the shortest form of each first, what to merge and the command, and then the lines whole; the text of
-  `run report --redact` has the states alone, since the lines name folders, and the folders of the project, of the run's copy and of the home are `[REDACTED]` in all of it (`foldersOf`). A part that was built on the landed commit of another (`on`, written with its start) names
+  `run report --redact` has the states alone, since the lines name folders, and the folders of the project, of the run's copy, of the home, and of the config, the realms, the graphs, the libraries and the private skills are `[REDACTED]` in all of it (`foldersOf`). That a run is stuck
+  comes before its parts, whose lines name the command that is refused, and the evidence says it with no reason. A part that was built on the landed commit of another (`on`, written with its start) names
   that one as the first to merge, until it is merged. The check of the view refuses a part that waits with no line.
   The run page shows the parts, and at the stop each line with its command alone (`YggRun.step` in `runpage/run.js` takes it from the end of the line, after the first `run:`
   outside quote marks; `TestTheRunPageHasTheCommandOfEachLine` holds it to the lines that `ygg` writes).
@@ -214,6 +215,34 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   came after it. They are in `.ygg-inputs/merged_files/<repository>/<path>`, each once, with the repository and the commit in the prompt, and go after the
   session as `api_contract` does. A part that needs none gets that word. Before the part starts each must be a regular file at that commit, and all of them at most 4 MiB together,
   else the run waits at `part-done` with the path. A later commit that mends it is given with `--merged`.
+- Keeps what a run started with (`internal/run/kept.go`; change changes-across-repositories, T022): each realm, the skills that the graph names, as a
+  session gets them, and a graph given as a folder, in `<run>/kept/`. A library graph is in `<run>/process/`. The run reads the copies from its
+  first session on, and every open checks them by the hashes in `run.json`: a changed file, a link and an extra file are refused. A copy is made
+  in `<run>/kept.part` and renamed, so a kill leaves a whole one or none. What is recorded and not kept is read from its source if that still has the recorded hash, and is then kept:
+  a run of an older `ygg`, or a realm that joined just now. `run.json` names the sources. `approve`, `retry`, `resume` and `ygg view status` say what moved on.
+- Keeps no guard old (`internal/run/keptguards.go`, `internal/run/newrun.go`): what a run kept is compared with what a new run would take now, at each open and for the status of a
+  run that waits. What may differ is a closed list (`mayDiffer`, `mayBeGone`, `mayBeNew`, `mayBeFewer`, `fileMayDiffer`), and one function has it for a realm, a plain graph and a library graph
+  (`taken.guardsThatDiffer`), and for the project's pins (`differences`). Everything else stops the run, a field that gungnir adds and a file that nobody thought of too. These may differ:
+  versions; the prompts, a reviewer's too, and the skills that a stage names; the limits of turns, tokens and time; fewer hosts; a
+  stage or an approval point that a new run would not have; and a repository that the project has since, until the run has it too. The run says what it goes on with. Every file of a template counts, its prose too: a check can look
+  for it. The realm's `templates/starter/` and the folder of `product.start` are templates, and `settings` and `services.*.local` (`asTemplate`) count as one, since only the starter reads them, for the project's `compose.yaml`.
+  None of that is compared once the run is sure to write none: it is past its first stage, its graph has no `init` stage, which writes them each time that it runs, and every leaf is there (`makesNoRepository`).
+- Says nothing when only a realm's own files differ (`internal/run/unread.go`): those at its top, in `docs/` and in `.github/`, which no run reads (`TestARunTakesNothingFromARealmsOwnFiles` in `internal/engine`). `pack.yaml` is none
+  of them, nor is a file or a folder that `pack.yaml` or the graph names, one in a folder with something that a run reads (an image, a template, a prompt, a graph), or one that a file of such a folder leads to with a `..` in a
+  path; nor is `.gitattributes`, by which git writes the files that an image is made from. So a pack with its graph, its image or its start at the top has none. Any word counts as a name, that of a check too: where a check is called `docs`, `docs/` stops a run, which errs on the safe side. A folder that nobody listed counts, and a link is refused as everywhere in a realm. These files stay in the realm's hash: a run with no copy stops at any
+  changed byte, and the metrics count such a run and a new one as two setups.
+- Looks for a new run's sources where the config names them now (`newRun.source`): a realm, and a graph that was named. When the config names none of that name any more, it compares the folder that the run took
+  it from, and says so. It says so too for a graph of a run of an older `ygg`, which did not record whether it was named. A graph that was given as a folder is that folder. A realm with changes that are not committed is compared as it
+  is on disk (`realm.LoadOnDisk`), and the run says that a new run refuses it. A source that can't be read stops the run.
+- Reads the project's pins once (`newRun.pins`), for a run in a copy: `umbrella.yaml` in the last commit of the branch that the run started from, or in the commit of `--from` when that named no branch (`branch` and `start` of
+  `copy.json`). All of the file counts but the versions and one more repository, and for a library graph the libraries. It is compared with that of the start, so a run that nobody updated never stops, and a pin that the run's own copy has too is none that differs. When the branch is gone, `HEAD` is read, and the refusal says so. A run in place reads its own pins at each open and refuses there.
+- Makes a library graph again to compare it (`newRun.libraryGraph`), with the config, the `--set` values and the `--library` folders of the run (`set`, `local_libraries` in `run.json`) and those pins. A library that the config
+  does not name, or that lacks the commit of the run, and a graph that can't be made, stop the run.
+- Ends each refusal with the way back: `git checkout --detach` at the commit that `run.json` has, for a realm that is the top of its repository; `git restore --source <commit> -- .` for one that is a folder in
+  it, so the rest stays; for a folder without git a copy from `kept/`, with the newer folder set aside; `ygg library pin` for a library that the project pins. Where there are changes that are not committed it gives no command.
+- Compares nothing for a run that is done, or that is opened only to be read (`newRun.over`): no stage uses it any more. A run that waits is compared as above. So is a run that is done when it gave up a task: `ygg view status` says when `ygg run retry` is refused (`RetryRefused`). Guardrails and the hierarchy are read from the repositories'
+  commits, and the gates, the caps and the sandbox's settings from the config, at each open.
+- Gives nothing of `kept/` out: it can have skills of a private folder. No sandbox mounts it, and no export, report, page, delivery or fixture has it.
 - Takes a person's answer at `part-done` (`engine.ApprovePart`; change changes-across-repositories, R9). It takes a note, and refuses
   decisions and answers, which no stage would read. It reads the plan through the check of its hash and
   refuses when `run.json` has other parts. It tries a failed delivery again, and looks for each merge that the waiting part needs with

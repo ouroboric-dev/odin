@@ -28,7 +28,7 @@ import (
 
 // A run of a library graph (spec §3.9) resolves the graph from its libraries into a process pack in <run>/process/,
 // and runs that pack as it runs a graph pack: Prepare reads it as a plain folder (realm.LoadPlain), and a resume
-// reads it again, never the libraries.
+// reads it again, never the libraries: those it only compares (newrun.go).
 
 // processDir is the process pack's folder in a run's folder.
 const processDir = "process"
@@ -452,6 +452,12 @@ func prepareProcess(ctx context.Context, o Options, dir string, rv *resolved) (*
 	}
 	if err := setup.writeProcessRecord(rv.res.Record); err != nil {
 		return nil, err
+	}
+	setup.set, setup.localDirs = o.Set, map[string]string{}
+	for name, dir := range o.Libraries {
+		if setup.localDirs[name], err = filepath.Abs(dir); err != nil {
+			return nil, err
+		}
 	}
 	setup.pinLibs, setup.notes = rv.pin, slices.Concat(rv.notes, setup.notes)
 	return setup, nil

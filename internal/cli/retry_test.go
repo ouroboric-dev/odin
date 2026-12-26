@@ -167,13 +167,13 @@ func TestRetryRefusesARunThatCannotBeResumed(t *testing.T) {
 		t.Parallel()
 		dir, id, runDir, store, _ := givenUpGallery(t)
 		before := runFiles(t, runDir)
-		// The fix of a realm's rule: the run's prompts and checks are no longer the ones it began with (Q5).
-		rules := filepath.Join(store, "helheim-toy", "prompts", "implementer.md")
+		// The fix of a realm's check. What guards is never kept old, so the run can't go on.
+		rules := filepath.Join(store, "helheim-toy", "pack.yaml")
 		old, err := os.ReadFile(rules)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(rules, append(old, []byte("\nA rule added after the run started.\n")...), 0o644); err != nil {
+		if err := os.WriteFile(rules, []byte(strings.Replace(string(old), "test, -f, api.txt", "test, -s, api.txt", 1)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		code, out, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--project", dir)

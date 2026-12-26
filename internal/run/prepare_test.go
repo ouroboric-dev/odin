@@ -167,7 +167,13 @@ func TestRunJSONRecordsTheSkillSetAndAResumeNeedsTheSameSkills(t *testing.T) {
 	if err != nil || len(hash) != 64 || s.Skills.Hash != hash || strings.Join(s.Skills.Skills, ",") != "plain-language" {
 		t.Errorf("run.json skills = %+v, %v", s.Skills, err)
 	}
-	// A resume with a library that lacks the skill (a different Havamal version) is refused.
+	// A library that lacks the skill (a different Havamal version) stops no run that kept it, only one with no copy.
+	r, err = Open(ctx, project, id, "")
+	if err != nil {
+		t.Fatalf("Open() with the skill gone = %v", err)
+	}
+	r.Close()
+	keepsNothing(t, Dir(project, id))
 	if _, err := Open(ctx, project, id, ""); err == nil || !strings.Contains(err.Error(), "skill") {
 		t.Errorf("Open() with the skill gone = %v, want a refusal", err)
 	}

@@ -75,6 +75,7 @@ type Options struct {
 	process     bool   // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
 	graphRef    string // with process: the library graph that the pack was made from, <library>/<graph>
 	localLibs   bool   // with process: a library was read from its folder as it is
+	kept        string // a resume: the run's folder, whose copies are read in place of their sources (kept.go)
 	configData  []byte // a new library run: factory.yaml's bytes, as the resolver read them; nil reads Config
 }
 
@@ -111,8 +112,7 @@ type Setup struct {
 	BriefSHA256  string
 	Mode         gungnir.Mode
 	Agents       map[string]gungnir.Agent // role: adapter, for every role the graph uses
-	Libs         skills.Libraries         // where the graph's skills come from
-	privateDir   string                   // the folder Libs.Private was opened from, which a session's skills are read from again
+	skills       []keptSkill              // each skill the graph names, as a session gets it
 	Skills       skills.Record            // every skill the graph names, with the set's hash
 	Sandbox      *SandboxSetup            // nil: no sandbox section, so leaf commands run on the host
 	newSandbox   NewSandbox
@@ -127,9 +127,14 @@ type Setup struct {
 	PinGraph     bool                                             // the graph pack was named, and the project doesn't pin a graph yet: Start pins it
 	store        *realm.Store                                     // where a realm is found by name; nil without factory.yaml's realms section
 	recorded     map[string]string                                // a resume: the folder of each realm the run recorded
+	kept         string                                           // a resume: the run's folder, for its copies of them
 	process      bool                                             // the graph pack is a library run's process pack
 	graphRef     string                                           // a library run: its graph, <library>/<graph>
+	graphNamed   bool                                             // a new run: the graph pack was named, and found in the config's store
+	set          []string                                         // a new library run: --set
+	localDirs    map[string]string                                // a new library run: --library, the folder of each
 	localLibs    bool                                             // a library run: one of its libraries was read from its folder as it is
+	over         bool                                             // a run that is opened to run no stage: it is done, or it is only read
 	older        bool                                             // the run is taken up again, and an older ygg may have started it (maybeOlder)
 	procSHA256   string                                           // a new library run: the hash of its process.json
 	fingerprint  string                                           // a new library run: the fingerprint of its process
@@ -150,7 +155,8 @@ type Setup struct {
 // the paths to the project and its repos. Incomplete caps give a *schema.CapsError (change
 // require-budget-caps).
 func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
-	s := &Setup{Agents: map[string]gungnir.Agent{}, Repos: map[string]tree.Node{}, graphRef: o.graphRef, localLibs: o.localLibs,
+	s := &Setup{Agents: map[string]gungnir.Agent{}, Repos: map[string]tree.Node{}, graphRef: o.graphRef, localLibs: o.localLibs, kept: o.kept,
+		over:  o.Resume != nil && o.noSessions,
 		older: o.Resume != nil && maybeOlder(o.Resume.Factory, version.Factory())}
 	if s.ConfigPath, err = filepath.Abs(o.Config); err != nil {
 		return nil, err
@@ -187,7 +193,15 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		graphs = &realm.Store{Dir: s.Config.Graphs.Dir, Kind: "graph"}
 	}
 	var byName bool
-	if o.process {
+	keptPack, err := keptPath(o.kept, keptGraph)
+	if err != nil {
+		return nil, err
+	}
+	if keptPack != "" {
+		if s.GraphPack, err = realm.LoadPlain(keptPack); err != nil {
+			return nil, err
+		}
+	} else if o.process {
 		// A library run's process pack is inside the project's .factory/, which git ignores: it is read as it is.
 		if s.GraphPack, err = realm.LoadPlain(o.Graph); err != nil {
 			return nil, err
@@ -201,6 +215,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		if s.GraphPack, err = realm.Load(graphDir); err != nil {
 			return nil, err
 		}
+		s.graphNamed = byName
 	}
 	if s.GraphPack.Pack.Graph == "" {
 		return nil, noGraph(s.GraphPack)
@@ -308,7 +323,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if err := s.prepareSandbox(s.initAhead(o.Resume)); err != nil {
 		return nil, err
 	}
-	if err := s.prepareSkills(o.Hooks.Libs); err != nil {
+	if err := s.prepareSkills(o.Hooks.Libs, o.Resume, o.kept); err != nil {
 		return nil, err
 	}
 	if o.Brief != "" {
@@ -744,7 +759,7 @@ func (s *Setup) loadRealm(name string) (*realm.Realm, error) {
 		}
 	}
 	if dir, ok := s.recorded[name]; ok {
-		return realm.Load(dir)
+		return s.loadRecorded(name, dir)
 	}
 	if s.store == nil {
 		return nil, errors.New("factory.yaml has no realms section to find it in")
@@ -752,6 +767,16 @@ func (s *Setup) loadRealm(name string) (*realm.Realm, error) {
 	dir, err := s.store.Find(name)
 	if err != nil {
 		return nil, err
+	}
+	return realm.Load(dir)
+}
+
+// loadRecorded loads a realm that the run recorded: its own copy, or the folder dir when it has none yet.
+func (s *Setup) loadRecorded(name, dir string) (*realm.Realm, error) {
+	if path, err := keptPath(s.kept, filepath.Join(keptRealms, name)); err != nil {
+		return nil, err
+	} else if path != "" {
+		return realm.LoadPlain(path)
 	}
 	return realm.Load(dir)
 }
@@ -766,7 +791,11 @@ func (s *Setup) collectRealms(extra []schema.Pin) (*realm.Set, *realm.Realm, err
 	if s.GraphPack.Pack.HoldsRecipe() {
 		have = append(have, s.GraphPack)
 	}
-	pins := append(s.projectPins(), extra...)
+	pins, err := s.keptPins()
+	if err != nil {
+		return nil, nil, err
+	}
+	pins = append(pins, extra...)
 	set, err := realm.Collect(have, pins, s.loadRealm)
 	if err != nil {
 		return nil, nil, err
@@ -775,7 +804,7 @@ func (s *Setup) collectRealms(extra []schema.Pin) (*realm.Set, *realm.Realm, err
 	// realm, and may stop before it has created the leaf that pins it.
 	for name, dir := range s.recorded {
 		if set.Realms[name] == nil {
-			x, err := realm.Load(dir)
+			x, err := s.loadRecorded(name, dir)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -794,6 +823,36 @@ func (s *Setup) collectRealms(extra []schema.Pin) (*realm.Set, *realm.Realm, err
 			runtime.Name, runtime.Version)
 	}
 	return set, runtime, nil
+}
+
+// keptPins are the pins of the project, for a run that keeps its realms. It refuses a run whose project pins another version of a realm by
+// now, and says how it goes on. A run that runs no stage any more keeps its own.
+func (s *Setup) keptPins() ([]schema.Pin, error) {
+	pins := s.projectPins()
+	for i, p := range pins {
+		dir, ok := s.recorded[p.Realm]
+		if !ok {
+			continue
+		}
+		path, err := keptPath(s.kept, filepath.Join(keptRealms, p.Realm))
+		if err != nil {
+			return nil, err
+		}
+		if path == "" {
+			continue // the run reads dir, and Collect compares that
+		}
+		x, err := schema.LoadPack(path)
+		if err != nil {
+			return nil, err
+		}
+		if s.over {
+			pins[i].Version = x.Version
+		} else if x.Version != p.Version {
+			return nil, fmt.Errorf("this run keeps %s %s, which it took from %s, and the project now pins %s for %s (%s). %s", p.Realm, x.Version, dir, p.Version, p.Where,
+				filepath.Join(s.Project.Dir, schema.UmbrellaFile), newRun{}.wayOut("Pin "+x.Version+" there again", ""))
+		}
+	}
+	return pins, nil
 }
 
 // PlanRealms loads and checks the realms that extra pins would add to the run, as AddRealms does, and
@@ -826,6 +885,12 @@ func (r *Run) AddRealms(extra []schema.Pin) error {
 		}
 	}
 	r.Setup.Realms, r.Setup.Runtime = set, runtime
+	if err := r.Save(); err != nil {
+		return err
+	}
+	if err := r.keep(); err != nil {
+		return err
+	}
 	return r.Save()
 }
 
@@ -1020,6 +1085,7 @@ type Run struct {
 	Releaser Releaser        // builds the releases of the export; nil adds none
 	nodes    []schema.Node   // the nodes of the run, with foreach nodes expanded; see Nodes
 	Starts   []string        // what this process says of each part that it started, which Advance hands on
+	Moved    []string        // what Open says of each realm, skill and graph that the run goes on with although its source is another now
 	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder, what the run cannot do with a website's design
 }
 
@@ -1400,6 +1466,11 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 	r.State.CommandProject = o.CommandProject
 	r.Operator = o.Operator
 	r.Notes = setup.notes
+	if err := errors.Join(r.keep(), r.Save()); err != nil {
+		r.Close()
+		os.RemoveAll(dir)
+		return nil, err
+	}
 	if err := r.pinGraph(ctx); err != nil {
 		r.Close()
 		os.RemoveAll(dir)
@@ -1555,7 +1626,7 @@ func record(project, dir, id string, setup *Setup) (*Run, error) {
 	r := &Run{Project: project, Dir: dir, Setup: setup, Ledger: l, unlock: unlock, State: &State{
 		ID: id, Status: StatusRunning, Mode: setup.Mode,
 		Graph: setup.GraphPack.Name, GraphVersion: setup.GraphPack.Version, GraphDir: setup.GraphPack.Dir, GraphPackSHA256: setup.GraphPack.Hash,
-		Realms: realmRecords(setup), GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
+		Realms: realmRecords(setup), GraphNamed: &setup.graphNamed, LocalLibraries: setup.localDirs, Set: setup.set, GraphSHA256: setup.GraphSHA256, ProcessSHA256: setup.procSHA256, Fingerprint: setup.fingerprint,
 		Factory:    version.Factory(),
 		ConfigPath: setup.ConfigPath, ConfigSHA256: setup.ConfigSHA256,
 		Brief: setup.Brief, BriefSHA256: setup.BriefSHA256, Roles: roles(setup), Skills: setup.Skills, PromptSHA256: prompts, SkillSHA256: skillHashes,
@@ -1684,7 +1755,7 @@ type openOptions struct {
 	credentials *credentials.Holder
 	config      string
 	project     string
-	operator    string
+	operator    Operator
 }
 
 // WithCommandProject has every command that is printed for the run name the folder project (State.CommandProject).
@@ -1692,8 +1763,15 @@ func WithCommandProject(project string) OpenOption {
 	return func(o *openOptions) { o.project = project }
 }
 
-// WithOperator says that the run works in a copy of the operator's project, whose absolute folder it is; "" is a run in place.
-func WithOperator(project string) OpenOption { return func(o *openOptions) { o.operator = project } }
+// Operator is what a run that works in a copy was made from: copy.json has it. Its zero value is a run in place.
+type Operator struct {
+	Project string // the operator's project, an absolute folder
+	Start   string // the commit of it that the run began from
+	Branch  string // that Start was the head of, "" when a commit was named (--from)
+}
+
+// WithOperator says that the run works in a copy, and of what.
+func WithOperator(from Operator) OpenOption { return func(o *openOptions) { o.operator = from } }
 
 // WithConfig has the run go on with the config at path, which it records in place of its own; "" is its own.
 func WithConfig(path string) OpenOption { return func(o *openOptions) { o.config = path } }
@@ -1773,7 +1851,7 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts
 	if err != nil || s.Outputs == nil || s.Status == StatusDone && !goesOn {
 		return nil //nolint:nilerr // Open refuses a run that cannot be read, and a done one asks for nothing
 	}
-	setup, err := prepareResumed(ctx, project, s, s.Mode, Hooks{}, opened, false)
+	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
 	var refusal credentialRefusal
 	switch {
 	case errors.As(err, &refusal):
@@ -1785,7 +1863,10 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts
 }
 
 // prepareResumed is the Prepare of the run whose state is s. It writes nothing.
-func prepareResumed(ctx context.Context, project string, s *State, mode gungnir.Mode, h Hooks, opened openOptions, noSessions bool) (*Setup, error) {
+func prepareResumed(ctx context.Context, project, dir string, s *State, mode gungnir.Mode, h Hooks, opened openOptions, noSessions bool) (*Setup, error) {
+	if err := s.checkKept(dir); err != nil {
+		return nil, err
+	}
 	dirs := map[string]string{}
 	for name, r := range s.Realms {
 		dirs[name] = r.Dir
@@ -1799,8 +1880,8 @@ func prepareResumed(ctx context.Context, project string, s *State, mode gungnir.
 			return nil, err
 		}
 	}
-	return Prepare(ctx, Options{Project: project, Operator: opened.operator, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
-		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process, graphRef: record.Graph, localLibs: record.Local,
+	return Prepare(ctx, Options{Project: project, Operator: opened.operator.Project, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
+		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process, graphRef: record.Graph, localLibs: record.Local, kept: dir,
 		Credentials: opened.credentials, noSessions: noSessions})
 }
 
@@ -1819,12 +1900,14 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	if mode == "" {
 		mode = s.Mode
 	}
-	setup, err := prepareResumed(ctx, project, s, mode, h, opened, ended || !ready)
+	setup, err := prepareResumed(ctx, project, dir, s, mode, h, opened, ended || !ready)
 	if err != nil {
 		return nil, err
 	}
+	back := newRun{over: ended || !ready}
 	if g := setup.GraphPack; g.Version != s.GraphVersion || g.Hash != s.GraphPackSHA256 {
-		return nil, fmt.Errorf("the graph %s changed since the run started (%s), so its prompts and positions are not the ones the run began with; start a new run", s.Graph, s.GraphDir)
+		return nil, fmt.Errorf("the graph %s changed since the run started (%s), and the run has no copy of it, so its prompts and positions are not the ones the run began with. %s", s.Graph, s.GraphDir,
+			back.wayOut("Put it back as it was", ""))
 	}
 	if setup.GraphSHA256 != s.GraphSHA256 {
 		return nil, errors.New("the graph changed since the run started, so its positions no longer hold; start a new run")
@@ -1839,9 +1922,15 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 		return nil, fmt.Errorf("the resource files changed since the run started (%s); start a new run", filepath.Join(setup.Project.Dir, resourcesDir))
 	}
 	if setup.Skills.Hash != s.Skills.Hash {
-		return nil, errors.New("the skills the graph names changed since the run started, so results would not compare; start a new run")
+		return nil, fmt.Errorf("the skills the graph names changed since the run started, and the run has no copy of them, so results would not compare: %s. %s", setup.changedSkills(s),
+			back.wayOut("Put them back as they were", ""))
 	}
-	if err := s.checkRealms(setup); err != nil {
+	if err := s.checkRealms(setup, back); err != nil {
+		return nil, err
+	}
+	was, err := moved(ctx, dir, s, newRun{cfg: setup.Config, config: setup.ConfigPath, operator: opened.operator, over: ended || !ready, retried: ready && goesOn && s.Status == StatusDone,
+		libs: func() (skills.Libraries, error) { return setup.libraries(h.Libs) }})
+	if err != nil {
 		return nil, err
 	}
 	if setup.Root != s.Root || setup.ProjectPath != s.ProjectPath {
@@ -1869,7 +1958,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 		s.Exec = nil
 	}
 	s.CommandProject = opened.project
-	r := &Run{Project: setup.Project.Dir, Operator: opened.operator, Dir: dir, State: s, Setup: setup, Ledger: l, unlock: func() {}}
+	r := &Run{Project: setup.Project.Dir, Operator: opened.operator.Project, Dir: dir, State: s, Setup: setup, Ledger: l, unlock: func() {}, Moved: was}
 	if r.nodes, err = setup.NodesFor(s); err != nil { // State.check made it once, so this holds
 		l.Close()
 		return nil, err
@@ -1898,6 +1987,16 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	if !ended {
 		if err := r.restoreLeaves(ctx); err != nil {
+			l.Close()
+			return nil, err
+		}
+	}
+	if ready && !ended { // the first time that a run of an older ygg goes on: everything matched, so it keeps its copies from now on
+		if err := r.keep(); err != nil {
+			l.Close()
+			return nil, err
+		}
+		if err := s.Save(dir); err != nil {
 			l.Close()
 			return nil, err
 		}
