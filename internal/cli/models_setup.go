@@ -16,6 +16,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 //go:embed models.example.yaml
@@ -307,11 +308,12 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 		spec = "/etc/cdi/nvidia.yaml"
 	}
 	ctk := c.host.nvidiaCtkName()
+	generate := []string{ctk, "cdi", "generate", "--output=" + spec}
 	manual := func(head string) int {
-		fmt.Fprintf(c.err, "ygg models: %s\n  %s cdi generate --output=%s\n", head, ctk, spec)
+		fmt.Fprintf(c.err, "ygg models: %s\n  %s\n", head, shell.Line(generate...))
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "ygg models: the GPU's CDI spec is missing (%s); this runs, as root:\n  sudo %s cdi generate --output=%s\n", res.Problem, ctk, spec)
+	fmt.Fprintf(c.out, "ygg models: the GPU's CDI spec is missing (%s); this runs, as root:\n  %s\n", res.Problem, shell.Line(append([]string{"sudo"}, generate...)...))
 	if !yes {
 		if !isTerminal(c.in) {
 			return manual("nothing was run; run this as root, then run ygg models setup again:")
@@ -326,7 +328,7 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 	if err != nil {
 		return manual("could not generate the spec; run this as root, then run ygg models setup again:")
 	}
-	cmd := exec.CommandContext(c.ctx, sudo, ctk, "cdi", "generate", "--output="+spec) //nolint:gosec // the command was printed and confirmed
+	cmd := exec.CommandContext(c.ctx, sudo, generate...) //nolint:gosec // the command was printed and confirmed
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, c.err, c.err
 	if os.Stdin == c.in {
 		cmd.Stdin = os.Stdin // sudo may ask for a password

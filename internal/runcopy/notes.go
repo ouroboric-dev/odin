@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
-	runs "github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // Notes is one line for each thing that a run of the project, started at from, leaves out or brings along: uncommitted
@@ -55,7 +55,7 @@ func (s *source) notes(ctx context.Context) ([]string, error) {
 		if b, _, err := named(ctx, s.own, from); where != "" && (err != nil || b != where) { // a tag has that name too
 			from = localRefs + where
 		}
-		lines = append(lines, away("the project", where, n, "start with --from "+runs.ShellWord(from)))
+		lines = append(lines, away("the project", where, n, "start with "+shell.Line("--from", from)))
 	}
 	if err := s.remoteNotes(ctx, add); err != nil {
 		return nil, err

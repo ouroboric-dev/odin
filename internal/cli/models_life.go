@@ -20,6 +20,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 	"go.yaml.in/yaml/v3"
 )
@@ -311,7 +312,7 @@ func (c *command) modelsNetwork(m *modelsCtx) int {
 			return c.engineDown(err)
 		}
 		if strings.TrimSpace(string(out)) != "true" {
-			fmt.Fprintf(c.err, "ygg models: the network %s exists but is not internal; remove it (podman network rm %s) or name another in %s\n", net, net, m.listPath)
+			fmt.Fprintf(c.err, "ygg models: the network %s exists but is not internal; remove it (%s) or name another in %s\n", net, shell.Line("podman", "network", "rm", net), m.listPath)
 			return ExitFailed
 		}
 	case exitCode(err) == 1:
@@ -341,7 +342,7 @@ func (c *command) modelsWaitReady(m *modelsCtx, timeout int) int {
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	for {
 		if _, code, err := c.serverModels(m.url); err == nil && code == http.StatusOK {
-			fmt.Fprintf(c.out, "ready on %s (container %s; log: podman logs %s)\n", m.url, m.name, m.name)
+			fmt.Fprintf(c.out, "ready on %s (container %s; log: %s)\n", m.url, m.name, shell.Line("podman", "logs", m.name))
 			return ExitDone
 		}
 		state, err := c.containerState(m.env, m.name)

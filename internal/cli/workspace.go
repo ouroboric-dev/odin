@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
@@ -54,7 +55,8 @@ func (c *command) workspace(args []string) int {
 		if err := runindex.Open(cfg).Forget(rest[0]); err != nil {
 			fmt.Fprintf(c.err, "ygg: warning: workspace %s is removed from the list, but its lines stay in the run index (%v). "+
 				"No page shows them while the list holds no workspace %s; if you add it again they come back with it, "+
-				"and ygg dashboard workspace reindex %s adds the runs they miss.\n", rest[0], err, rest[0], rest[0])
+				"and %s adds the runs they miss.\n", rest[0], err, rest[0],
+				shell.Line("ygg", "dashboard", "workspace", "reindex", rest[0]))
 		}
 		return ExitDone
 	case "reindex":

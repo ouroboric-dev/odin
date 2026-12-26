@@ -1,6 +1,7 @@
 package runclean
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // stuckNamed is the most folders that one refusal names.
@@ -82,8 +84,8 @@ func (a advice) folders(d Decision, root, then string) string {
 	}
 	var commands, byHand, look, dark []string
 	for _, p := range found {
-		if run.Copyable(p) {
-			commands = append(commands, run.ShellQuote(p))
+		if shell.Copyable(p) {
+			commands = append(commands, p)
 		} else {
 			byHand = append(byHand, p)
 		}
@@ -91,8 +93,8 @@ func (a advice) folders(d Decision, root, then string) string {
 			continue
 		}
 		for _, u := range unlisted(p) {
-			if run.Copyable(u) {
-				look = append(look, run.ShellQuote(u))
+			if shell.Copyable(u) {
+				look = append(look, u)
 			} else {
 				dark = append(dark, u)
 			}
@@ -105,14 +107,14 @@ func (a advice) folders(d Decision, root, then string) string {
 		text += fmt.Sprintf(". ygg could not look into %s%s, %s: look there before you remove anything", quoted(dark), moreDark, hidden)
 	}
 	if len(look) > 0 {
-		text += fmt.Sprintf(". ygg could not look into every folder, %s. Look there before you remove anything: podman unshare ls -la %s lists them%s",
-			hidden, strings.Join(look, " "), moreLook)
+		text += fmt.Sprintf(". ygg could not look into every folder, %s. Look there before you remove anything: %s lists them%s",
+			hidden, shell.Line(append([]string{"podman", "unshare", "ls", "-la"}, look...)...), moreLook)
 	}
 	if len(byHand) > 0 {
 		text += fmt.Sprintf(". A command cannot show the name of %s: remove it by hand", quoted(byHand))
 	}
 	if len(commands) > 0 {
-		text += ". This removes them: podman unshare rm -rf " + strings.Join(commands, " ")
+		text += ". This removes them: " + shell.Line(append([]string{"podman", "unshare", "rm", "-rf"}, commands...)...)
 	}
 	return text + then
 }
@@ -138,18 +140,15 @@ func (a advice) containers(d Decision) string {
 			what = "Containers of the run are still there: " + quoted(names)
 		}
 	}
-	project, config := d.Project, "<factory.yaml>"
+	project, config := d.Project, cmp.Or(a.config, "<factory.yaml>")
 	if d.Copy != "" {
 		if place, err := runcopy.At(a.work, d.Dir); err == nil {
 			project = place.Project
 		}
 	}
-	if a.config != "" {
-		config = run.ShellWord(a.config)
-	}
 	first, level := "stop them first with ygg run clean", []string(nil)
-	if run.Copyable(project) && run.Copyable(a.config) {
-		first = fmt.Sprintf("stop them first: ygg run clean --project %s --config %s --apply", run.ShellWord(project), config)
+	if shell.Copyable(project) && shell.Copyable(config) {
+		first = "stop them first: " + shell.Line("ygg", "run", "clean", "--project", project, "--config", config, "--apply")
 	}
 	if d.Level == Clone {
 		level = []string{"--level", "clone"}

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -40,19 +41,19 @@ func CheckRecords(ctx context.Context, gitDir, commit string) error {
 		for _, entry := range entries {
 			meta, path, _ := strings.Cut(entry, "\t")
 			mode, _, _ := strings.Cut(meta, " ")
-			what, way := "", "git rm "
+			what, way := "", []string{"git", "rm"}
 			switch {
 			case mode == "120000":
 				what = "a link"
 			case mode == "160000":
-				what, way = "a repository of its own", "git rm --cached "
+				what, way = "a repository of its own", []string{"git", "rm", "--cached"}
 			case slices.Contains([]string{".factory", ".factory/runs", ".factory/locks"}, strings.ToLower(path)):
 				what = "a file"
 			default:
 				continue
 			}
-			return fmt.Errorf("the project's commit %s holds %s as %s, and the records of a run go into .factory: take it out of git (%s%s) and commit that",
-				commit, path, what, way, ShellWord(path))
+			return fmt.Errorf("the project's commit %s holds %s as %s, and the records of a run go into .factory: take it out of git (%s) and commit that",
+				commit, path, what, shell.Line(append(way, path)...))
 		}
 	}
 	return nil

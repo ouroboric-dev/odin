@@ -184,7 +184,7 @@ func TestAPrintedCommandActsOnTheSameRun(t *testing.T) {
 	}
 }
 
-// Every command with a run id that Odin writes is made by run.Command, or names its project itself: a format of one
+// Every command with a run id that Odin writes is made by run.Command, or is a shell.Line that names its project: one
 // that stands anywhere else would leave the project out.
 func TestPrintedCommandsAreMadeInOnePlace(t *testing.T) {
 	t.Parallel()
@@ -207,6 +207,21 @@ func TestPrintedCommandsAreMadeInOnePlace(t *testing.T) {
 			return err
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				var words []string
+				for _, a := range call.Args {
+					if lit, ok := a.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						words = append(words, strings.Trim(lit.Value, `"`))
+					}
+				}
+				if fun, ok := call.Fun.(*ast.SelectorExpr); ok && fun.Sel.Name == "Line" && len(words) > 1 && words[0] == "ygg" && slices.Contains([]string{"run", "runs", "view"}, words[1]) {
+					seen++
+					if !slices.Contains(words, "--project") {
+						t.Errorf("%s makes the command %q with no project", files.Position(call.Pos()), words)
+					}
+				}
+				return true
+			}
 			lit, ok := n.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
 				return true
@@ -220,10 +235,7 @@ func TestPrintedCommandsAreMadeInOnePlace(t *testing.T) {
 					delete(unseen, text)
 					continue
 				}
-				seen++
-				if !strings.Contains(cmd, "--project %s") {
-					t.Errorf("%s writes %q itself", files.Position(lit.Pos()), cmd)
-				}
+				t.Errorf("%s writes %q itself", files.Position(lit.Pos()), cmd)
 			}
 			return true
 		})
@@ -427,7 +439,7 @@ func TestRenameSaysThatTheIndexLacksTheRun(t *testing.T) {
 	work := workFolder(t)
 	dir, id := runAtAGate(t)
 	copied := intoItsCopy(t, work, dir, id)
-	const lacks = "The run index does not hold it: ygg dashboard workspace reindex <name> --root "
+	const lacks = "The run index does not hold it: ygg dashboard workspace reindex '<name>' --root "
 	code, out, errOut := ygg(t, "runs", "rename", id, "one")
 	if code != ExitDone || strings.Count(out, "\n") != 2 || !strings.Contains(out, lacks+work+" adds it.\n") {
 		t.Errorf("exit %d:\n%s%s", code, out, errOut)

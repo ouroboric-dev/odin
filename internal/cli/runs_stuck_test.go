@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/lock"
-	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // removing is the command that a refusal gives a person, as it stands in what ygg printed.
@@ -299,7 +299,7 @@ func TestRunsRmTakesAConfigOfAProjectAsItWasRecorded(t *testing.T) {
 		}
 		t.Chdir(c.from)
 		_, out, errOut := ygg(t, "run", "rm", c.id, "--dry-run", "--discard-unpushed")
-		if asked := strings.Contains(out, "on the engine "+run.ShellWord(f.Sandbox.Engine)+" of "+config); asked != c.ok {
+		if asked := strings.Contains(out, "on the engine "+shell.Line(f.Sandbox.Engine)+" of "+config); asked != c.ok {
 			t.Errorf("%s: the engine of the config is named: %v, want %v:\n%s%s", name, asked, c.ok, out, errOut)
 		}
 		if !c.ok {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
@@ -181,7 +182,7 @@ func (c *command) initFactory(folder, sock string, _ io.Writer, already bool) in
 	if err := f.Close(); err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "wrote %s\nNext: add roles and budget caps to it, then run: ygg doctor --config %s\n", path, path)
+	fmt.Fprintf(c.out, "wrote %s\nNext: add roles and budget caps to it, then run: %s\n", shown(path), shell.Line("ygg", "doctor", "--config", path))
 	return ExitDone
 }
 
@@ -230,7 +231,7 @@ func (c *command) initTools(folder string, code int) int {
 		return ExitDone
 	}
 	args := []string{"install", "--prefix", prefix, "@devcontainers/cli@" + devcontainerCLIVersion}
-	byHand := "npm " + strings.Join(args, " ")
+	byHand := shell.Line(append([]string{"npm"}, args...)...)
 	npm, err := exec.LookPath("npm")
 	if err != nil {
 		fmt.Fprintf(c.err, "ygg: npm is not installed, so the devcontainer CLI was not installed. Install Node and npm, then run `ygg init` again, or run: %s\n", byHand)

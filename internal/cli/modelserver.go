@@ -13,6 +13,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -142,7 +143,7 @@ func (c *command) checkModelServer(configPath string, read configReader, report 
 	entries, code, err := c.serverModels(url)
 	if err != nil || code != http.StatusOK {
 		report("ERROR", "models", "running on "+url+", but the server does not answer yet")
-		report("fix", "", "wait for it to load, then run ygg doctor --models (its log: podman logs "+list.Server.Name+")")
+		report("fix", "", "wait for it to load, then run ygg doctor --models (its log: "+shell.Line("podman", "logs", list.Server.Name)+")")
 		return ""
 	}
 	loaded := loadedModel(entries)
@@ -167,7 +168,7 @@ func (c *command) checkModelServer(configPath string, read configReader, report 
 			pick = names[0]
 		}
 		report("ERROR", "models", "running on "+url+", loaded: none")
-		report("fix", "", "ygg models load "+pick)
+		report("fix", "", shell.Line("ygg", "models", "load", pick))
 		return ""
 	}
 	report("OK", "models", "running on "+url+", loaded: "+loaded)

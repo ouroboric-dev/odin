@@ -380,7 +380,7 @@ func TestALinkToACopyIsNoProject(t *testing.T) {
 	place := func(project string, named bool) (runcopy.Place, string, error) {
 		var errOut bytes.Buffer
 		c := &command{ctx: context.Background(), out: &bytes.Buffer{}, err: &errOut}
-		at, err := c.runPlace("ygg view status "+id, project, named, id)
+		at, err := c.runPlace([]string{"ygg", "view", "status", id}, project, named, id)
 		return at, errOut.String(), err
 	}
 	for way, stand := range ways {

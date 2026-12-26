@@ -14,6 +14,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // locksList is the kernel's list of locks. A test points it at another file.
@@ -216,8 +217,8 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 			if err != nil { // the file names the engine to ask
 				p.skip = shown(err.Error()) + "; put it back, or name it: " + p.named()
 				if missing(p.config) {
-					p.skip = shown(p.config) + " is gone; put it back, or name a config with the same sandbox engine: ygg run clean --project " +
-						run.ShellWord(p.dir) + " --config <factory.yaml>"
+					p.skip = shown(p.config) + " is gone; put it back, or name a config with the same sandbox engine: " +
+						shell.Line("ygg", "run", "clean", "--project", p.dir, "--config", "<factory.yaml>")
 				}
 				out = append(out, p)
 				continue
@@ -274,7 +275,7 @@ func projectOfRef(r runindex.Ref) (string, error) {
 
 // named is the command that cleans the project with its config as it is: --workspace takes no --config.
 func (p *cleanProject) named() string {
-	return "ygg run clean --project " + run.ShellWord(p.dir) + " --config " + run.ShellWord(p.config)
+	return shell.Line("ygg", "run", "clean", "--project", p.dir, "--config", p.config)
 }
 
 // load reads the config of the project.

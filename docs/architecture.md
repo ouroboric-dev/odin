@@ -119,6 +119,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`runcopy.UnsureError`) with both folders and the command with `--project`. Only the projects above the current folder are seen, so
   a planted run whose id no project above holds is not told apart. When the work folder gives no answer (`config.yaml` is missing or
   wrong, or the copy there has no `copy.json`), a run in place that is taken with no `--project` is said in one line on standard error.
+- Makes every command that it prints for a person with `shell.Line` (`internal/shell`), and nothing else quotes a word: sh, bash, zsh and fish read it as the words that it
+  was made of, a placeholder such as `'<factory.yaml>'` too. With a word that holds a character that does not show there is no command, and the text says what to do by hand
+  (`shell.LineOr`). `shell.Shown` escapes such a character where it stands in a text and leaves the commands in it as they are.
+  `TestEveryPrintedCommandIsALine` reads the texts of the source for one that puts a value into a command itself.
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
@@ -219,7 +223,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Looks for what this user may not remove before it removes anything (`internal/runclean/stuck.go`): in the plan, before the containers are swept, and
   last with the locks held. The kernel's answer for each folder with something in it tells (`access(2)`, and the owners where the sticky bit is set), not the owner alone; one that cannot be
   listed counts. The refusal names the topmost of them, and gives `podman unshare rm -rf` for them only when `Request.Left` lists no container of the run
-  (`command.containersOf` asks the run's engine by the labels alone, whoever holds the run; at level `clone` a container of a run whose folder is nowhere that ygg knows counts too; the dashboard does not ask). A path in it is quoted as sh, zsh and fish all read it (`run.ShellQuote`). There is no command for a path with a character that does not show (`run.Copyable`), and none for a folder that holds a run's records,
+  (`command.containersOf` asks the run's engine by the labels alone, whoever holds the run; at level `clone` a container of a run whose folder is nowhere that ygg knows counts too; the dashboard does not ask). There is no command for a path with a character that does not show (`shell.Copyable`), and none for a folder that holds a run's records,
   without which the next try would not find the run. A folder outside `.factory/` that cannot be listed can hold work, so the command that lists it comes first. A folder that changes after the last look still stops a removal halfway; the error names the folders by the same rules.
 - Takes a run's lock only in the run's own folder, each folder above it a real one, and only a lock file with one name, since it writes into it. Level `forget` goes on without the lock of any other run, once the run is seen not to run.
 - Follows no symlink when it removes a run in place, a copy or a clone: each folder on the way is opened as an `os.Root` once it is seen

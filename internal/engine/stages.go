@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // FeaturesFile is where Odin writes the plan's tasks and where each stands, in the project (spec §3.3 rule 2).
@@ -360,7 +361,7 @@ func blockTask(ctx context.Context, r *run.Run, nodes []schema.Node, n schema.No
 		return err
 	}
 	if ref != "" {
-		why += fmt.Sprintf(" What the task did is kept on %s (git -C %s log %s).", ref, r.RepoDir(n.Repo), ref)
+		why += fmt.Sprintf(" What the task did is kept on %s (%s).", ref, shell.Line("git", "-C", r.RepoDir(n.Repo), "log", ref))
 	}
 	if err := markBlocked(r, n.Task, why); err != nil {
 		return err

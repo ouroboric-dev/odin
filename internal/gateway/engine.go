@@ -14,6 +14,7 @@ import (
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // EngineOf is the engine of a run's gateway: the one of its sandbox driver, with the driver's environment. work is where
@@ -84,7 +85,7 @@ func removeLeft(ctx context.Context, o Options) error {
 		for _, c := range waited {
 			if c[1] == "running" || c[1] == "paused" {
 				return fmt.Errorf("another ygg may be working on this run, for example in a copy of the project: its gateway %s is %s. "+
-					"If none is, remove it: podman rm -f %s", c[0], c[1], c[0])
+					"If none is, remove it: %s", c[0], c[1], shell.Line("podman", "rm", "-f", c[0]))
 			}
 		}
 		for _, c := range waited {

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // loadWait is how long ygg models load waits for the model, in seconds, unless YGG_MODELS_TIMEOUT says.
@@ -161,7 +163,7 @@ func (c *command) modelsTemplate(m *modelsCtx, name string) int {
 		return ExitFailed
 	}
 	if e.Value != "loaded" {
-		fmt.Fprintf(c.err, "ygg models: model %s is not loaded (status %s); load it first: ygg models load %s\n", name, e.Value, name)
+		fmt.Fprintf(c.err, "ygg models: model %s is not loaded (status %s); load it first: %s\n", name, e.Value, shell.Line("ygg", "models", "load", name))
 		return ExitFailed
 	}
 	tpl, err := c.serverTemplate(m, name)

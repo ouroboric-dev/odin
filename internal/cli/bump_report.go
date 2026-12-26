@@ -12,6 +12,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -78,15 +79,15 @@ func orUnknown(product string) string {
 // stopped the bump's containers, or the config has no sandbox: nothing else writes in the product. The
 // sentences end in the command, with no full stop, so that it can be copied.
 func (c *command) nextForProduct(project, product, id string) string {
-	clear := "remove " + filepath.Join(project, ".factory", "deps", id)
+	clear := "remove " + shown(filepath.Join(project, ".factory", "deps", id))
 	if product == "" {
 		return "Look at the products the bump named. Once they are as you want them, " + clear
 	}
 	dir := filepath.Join(project, product)
 	if err := c.guardProduct(project, product); err != nil {
-		return fmt.Sprintf("The .git of the product is not as it was (%v). Do not run git in %s. Once the product is as you want it, %s", err, dir, clear)
+		return fmt.Sprintf("The .git of the product is not as it was (%v). Do not run git in %s. Once the product is as you want it, %s", err, shown(dir), clear)
 	}
-	return "Run: git -C " + dir + " diff\nThen, once the product is as you want it, " + clear
+	return "Run: " + shell.Line("git", "-C", dir, "diff") + "\nThen, once the product is as you want it, " + clear
 }
 
 // guardProduct runs the leaf guard on the product, as the bump does before it starts: the .git file is the

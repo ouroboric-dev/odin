@@ -542,7 +542,7 @@ func TestTheEngineOfARunWhoseConfigAPersonEdited(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone := clean()
-	wants(t, "a file that is gone", gone, "skipped: ", file+" is gone", "ygg run clean --project "+dir+" --config <factory.yaml>")
+	wants(t, "a file that is gone", gone, "skipped: ", file+" is gone", "ygg run clean --project "+dir+" --config '<factory.yaml>'")
 	lacks(t, "a file that is gone", gone, "--config "+file)
 	if _, out, errOut := ygg(t, "run", "clean", "--project", dir, "--config", copied); !strings.Contains(out, plan) {
 		t.Errorf("the way it names does not work:\n%s%s", out, errOut)

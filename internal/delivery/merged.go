@@ -16,6 +16,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // Merge is what FindMerge found. Its commits are ids, the oldest first but for Altered.
@@ -469,24 +470,21 @@ func (f *finder) diff(commits []commit) string {
 	}
 	slices.Sort(files)
 	files = slices.Compact(files)
-	command := fmt.Sprintf("git --git-dir=%s diff %s %s", quote(f.gitDir), f.landed, commits[len(commits)-1].id)
+	command := []string{"git", "--git-dir=" + f.gitDir, "diff", f.landed, commits[len(commits)-1].id}
 	if len(files) > maxDiffFiles || slices.ContainsFunc(files, func(file string) bool { return !printable(file) }) {
-		return command
+		return shell.Line(command...)
 	}
-	command += " --"
+	command = append(command, "--")
 	for _, file := range files {
-		command += " " + quote(":(top,literal)"+file)
+		command = append(command, ":(top,literal)"+file)
 	}
-	return command
+	return shell.Line(command...)
 }
 
 // printable reports whether a terminal shows s as it is, and does nothing else with it.
 func printable(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsGraphic(r) })
 }
-
-// quote is s as one word of a shell.
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // log is the commits that args choose, the oldest first.
 func (f *finder) log(ctx context.Context, args ...string) ([]commit, error) {

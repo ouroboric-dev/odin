@@ -25,6 +25,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // Exit codes.
@@ -161,7 +162,7 @@ type flags struct {
 	from                                   string            // run: --from, the commit that the run starts from
 	item                                   string            // run: --item, the tracker item key
 	place                                  runcopy.Place     // a command with a run id: where the run is (findRun)
-	command                                string            // the command with its positional arguments (commandLine)
+	command                                []string          // the command with its positional arguments (commandLine)
 }
 
 // operator is the operator's project of a run that works in a copy, "" for one in place.
@@ -921,7 +922,7 @@ func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 
 // bumpLines says what a killed bump left in the project: an unfinished ledger, and its containers.
 func (c *command) bumpLines(project, configPath string) {
-	ids, msgs, err := c.unfinishedBumps(project, false, "A container of its sandbox may still hold the product, so git is not safe there yet. Run: ygg doctor --project "+project)
+	ids, msgs, err := c.unfinishedBumps(project, false, "A container of its sandbox may still hold the product, so git is not safe there yet. Run: "+shell.Line("ygg", "doctor", "--project", project))
 	for i := range ids {
 		fmt.Fprintf(c.out, "bump:     %s: %s\n", ids[i], msgs[i])
 	}
@@ -930,6 +931,6 @@ func (c *command) bumpLines(project, configPath string) {
 	}
 	cfg, _ := loadFactory(configPath)
 	for _, l := range c.bumpContainers(project, cfg) {
-		fmt.Fprintf(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: ygg doctor --project %s\n", l.Run, l.Leaf, l.State, project)
+		fmt.Fprintf(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: %s\n", l.Run, l.Leaf, l.State, shell.Line("ygg", "doctor", "--project", project))
 	}
 }

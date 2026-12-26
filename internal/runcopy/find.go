@@ -14,6 +14,7 @@ import (
 
 	projects "github.com/ouroboric-dev/odin/internal/project"
 	runs "github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -42,7 +43,7 @@ type UnsureError struct {
 func (e *UnsureError) Error() string {
 	var dirs []string
 	for _, d := range e.Dirs {
-		dirs = append(dirs, runs.ShellWord(d)) // a session may have named the folder
+		dirs = append(dirs, shell.Shown(d)) // a session may have named the folder
 	}
 	if len(dirs) > 1 {
 		return fmt.Sprintf("run %s is in more than one project at or above the current folder: %s. One of them may have been written by a run, "+
@@ -115,7 +116,7 @@ func findFrom(work, dir, id string) (Place, error) {
 	at, found, err := CopyOf(work, id)
 	switch {
 	case err != nil && len(holders) == 1 && unsure == nil:
-		return Place{}, fmt.Errorf("%w; the run is in %s too, which may have been written by a run: look at it, and --project %s takes it there", err, holders[0], runs.ShellWord(holders[0]))
+		return Place{}, fmt.Errorf("%w; the run is in %s too, which may have been written by a run: look at it, and %s takes it there", err, shell.Shown(holders[0]), shell.Line("--project", holders[0]))
 	case err != nil:
 		return Place{}, err
 	case found:

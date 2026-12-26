@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // DesignEnv names to a command in a leaf's sandbox the sha256 of the run's design input or, without one, of the leaf's
@@ -72,7 +73,7 @@ func personsDesign(ctx context.Context, r *run.Run, n schema.Node, main, not str
 	back := "take the change back on main and resume it."
 	if n.Kind == schema.KindPointer {
 		// The move takes main as it is, and the leaf stands at the landed commit: a revert on main is one commit too many.
-		back = "keep that commit on a branch of its own, put main of the website back to the landed commit, and resume it: git branch -f main " + r.State.Leaves[n.Repo].LeftMain()
+		back = "keep that commit on a branch of its own, put main of the website back to the landed commit, and resume it: " + shell.Line("git", "branch", "-f", "main", r.State.Leaves[n.Repo].LeftMain())
 	}
 	return &designMoved{fmt.Sprintf("a person changed design/ on main of %s during the run (commit %.12s): %s, and main keeps that design. %s To go on with this run, %s",
 		n.Repo, commit, not, keep, back)}

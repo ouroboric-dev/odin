@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // noneLeft says that no container of a run is there.
@@ -46,7 +46,7 @@ func TestAFolderThatMayNotBeEmptied(t *testing.T) {
 				before := g.plan(t, probe)
 				mode(t, first, m)
 				mode(t, two, m)
-				command := "podman unshare rm -rf '" + strings.ReplaceAll(first, "'", `'\''`) + "' '" + two + "'"
+				command := shell.Line("podman", "unshare", "rm", "-rf", first, two)
 				req := Request{Dirs: []string{g.ref.Dir}, Level: g.level, Work: g.work, DiscardUnpushed: true, Left: noneLeft}
 
 				d := one(t, []runindex.Ref{g.ref}, req, probe)
@@ -129,10 +129,10 @@ func TestAStuckFolderIsNamedWithTheOnlyWork(t *testing.T) {
 	req := w.request(false)
 	req.Left = noneLeft
 	d := one(t, []runindex.Ref{w.ref}, req, NewProbe())
-	refused(t, d, "podman unshare rm -rf '"+dir+"'")
+	refused(t, d, shell.Line("podman", "unshare", "rm", "-rf", dir))
 	lacks(t, d.Reason, "nowhere else")
 	commit(t, w.leaf("engine/a"), "late.txt")
-	refused(t, one(t, []runindex.Ref{w.ref}, req, NewProbe()), "engine/a: 1 commit(s)", "nowhere else", "podman unshare rm -rf '"+dir+"'")
+	refused(t, one(t, []runindex.Ref{w.ref}, req, NewProbe()), "engine/a: 1 commit(s)", "nowhere else", shell.Line("podman", "unshare", "rm", "-rf", dir))
 }
 
 func TestManyStuckFolders(t *testing.T) {
@@ -147,8 +147,8 @@ func TestManyStuckFolders(t *testing.T) {
 		mode(t, dir, 0o555)
 	}
 	d := one(t, []runindex.Ref{g.ref}, Request{Dirs: []string{g.ref.Dir}, Level: Run, Left: noneLeft}, newProbe())
-	refused(t, d, "/a'", "/t'", "5 more")
-	lacks(t, d.Reason, "/u'")
+	refused(t, d, "/a ", "/t; then", "5 more")
+	lacks(t, d.Reason, "/u ")
 }
 
 // The command that removes a folder is given only when no container of the run is there.
@@ -180,7 +180,7 @@ func TestTheContainersGoBeforeAFolderDoes(t *testing.T) {
 				if g.work != "" {
 					project = "/srv/studio" // the operator's
 				}
-				refused(t, d, dir, "ygg run clean --project "+run.ShellWord(project)+" --config '/srv/my factory.yaml' --apply", "ygg run rm "+idA)
+				refused(t, d, dir, "ygg run clean --project "+shell.Line(project)+" --config '/srv/my factory.yaml' --apply", "ygg run rm "+idA)
 				lacks(t, d.Reason, "podman unshare")
 			})
 		}
@@ -212,7 +212,7 @@ func TestAFolderThatNobodyLookedInto(t *testing.T) {
 			lacks(t, ask(), "nowhere else", "ls -la")
 			mode(t, deep, 0)
 			reason := ask()
-			look, remove := strings.Index(reason, "podman unshare ls -la '"+deep+"'"), strings.Index(reason, "podman unshare rm -rf '"+top+"'")
+			look, remove := strings.Index(reason, shell.Line("podman", "unshare", "ls", "-la", deep)), strings.Index(reason, shell.Line("podman", "unshare", "rm", "-rf", top))
 			if !strings.Contains(reason, "nowhere else") || look < 0 || remove < look {
 				t.Errorf("the refusal does not say to look first: %s", reason)
 			}
@@ -235,7 +235,7 @@ func TestNoCommandForAPathThatDoesNotShow(t *testing.T) {
 		d := one(t, []runindex.Ref{g.ref}, Request{Dirs: []string{g.ref.Dir}, Level: Run, Work: g.work, DiscardUnpushed: true, Left: noneLeft}, newProbe())
 		refused(t, d, strconv.Quote(filepath.Join(g.ref.Dir, "snapshot", name)), "by hand", "nowhere else")
 		lacks(t, d.Reason, "podman unshare")
-		if !run.Copyable(d.Reason) {
+		if !shell.Copyable(d.Reason) {
 			t.Errorf("the reason does not show as it is: %q", d.Reason)
 		}
 	}

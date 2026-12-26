@@ -23,6 +23,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -531,8 +532,8 @@ func (c *capturer) readPacks() (map[string]bool, error) {
 			if c.mapped(dir) {
 				continue
 			}
-			return nil, fmt.Errorf("the realm %s's folder %s is outside the store; --map %s=<a place in the fixture> writes its path there",
-				pinned[dir], dir, dir)
+			return nil, fmt.Errorf("the realm %s's folder %s is outside the store; %s writes its path there",
+				pinned[dir], dir, shell.Line("--map", dir+"=<a place in the fixture>"))
 		}
 		// The viewer reads the graph pack, and never a realm: only the graph pack's hash is worth a warning. A realm
 		// in the store that is not there, as a generated fixture's realms are, is written as its place, as a mapped

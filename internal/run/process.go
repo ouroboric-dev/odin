@@ -21,6 +21,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/library"
 	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
 	"go.yaml.in/yaml/v3"
 )
@@ -461,8 +462,8 @@ func refuseGraphPin(u *schema.Umbrella, project, graph string) error {
 	if u == nil || u.Graph == "" {
 		return nil
 	}
-	return fmt.Errorf("the project pins the graph %s %s (%s): it is built with that graph pack, so the library graph %s is refused; run --graph %s",
-		u.Graph, u.GraphVersion, filepath.Join(project, schema.UmbrellaFile), graph, u.Graph)
+	return fmt.Errorf("the project pins the graph %s %s (%s): it is built with that graph pack, so the library graph %s is refused; run %s",
+		u.Graph, u.GraphVersion, filepath.Join(project, schema.UmbrellaFile), graph, shell.Line("--graph", u.Graph))
 }
 
 // pinList names library pins as a commit message and a refusal do: "NAME COMMIT12, …", sorted by name.
@@ -547,8 +548,8 @@ func PinLibrary(ctx context.Context, project, config, name, commit string) (*Pin
 		return nil, fmt.Errorf("%s has no %s to pin the library %s in; --project names a project umbrella", project, schema.UmbrellaFile, name)
 	}
 	if u := p.Umbrella; u.Graph != "" {
-		return nil, fmt.Errorf("the project pins the graph %s %s (%s): it is built with that graph pack, so it pins no library; run --graph %s",
-			u.Graph, u.GraphVersion, filepath.Join(p.Dir, schema.UmbrellaFile), u.Graph)
+		return nil, fmt.Errorf("the project pins the graph %s %s (%s): it is built with that graph pack, so it pins no library; run %s",
+			u.Graph, u.GraphVersion, filepath.Join(p.Dir, schema.UmbrellaFile), shell.Line("--graph", u.Graph))
 	}
 	res := &PinResult{Old: p.Umbrella.Libraries[name], New: commit}
 	if res.Old == commit {

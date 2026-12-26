@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/routing"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // A plan that changes several repositories has a part for each (change changes-across-repositories). This file checks the
@@ -126,13 +127,13 @@ func pinOfPart(ctx context.Context, r *run.Run, repository string) (runcopy.Pin,
 	case err != nil:
 		return pin, fmt.Errorf("the repository %q: %w", repository, err)
 	case pin.GitDir == "":
-		return pin, fmt.Errorf("the repository %q is not checked out, so its part cannot start. Run: git -C %s submodule update --init -- %s",
-			repository, run.ShellWord(operator), run.ShellWord(repository))
+		return pin, fmt.Errorf("the repository %q is not checked out, so its part cannot start. Run: %s",
+			repository, shell.Line("git", "-C", operator, "submodule", "update", "--init", "--", repository))
 	case pin.Fetch != "":
-		return pin, fmt.Errorf("the repository %q %s, so its part cannot start. Run: git -C %s %s. If the commit is still not there, it was never merged: merge it first",
-			repository, pin.Lacks, run.ShellWord(filepath.Join(operator, repository)), pin.Fetch)
+		return pin, fmt.Errorf("the repository %q %s, so its part cannot start. Run: %s. If the commit is still not there, it was never merged: merge it first",
+			repository, pin.Lacks, shell.Line(slices.Concat([]string{"git", "-C", filepath.Join(operator, repository)}, strings.Fields(pin.Fetch))...))
 	case pin.Lacks != "":
-		return pin, fmt.Errorf("the repository %q %s, so its part cannot start: mend that in %s", repository, pin.Lacks, run.ShellWord(filepath.Join(operator, repository)))
+		return pin, fmt.Errorf("the repository %q %s, so its part cannot start: mend that in %s", repository, pin.Lacks, shell.Shown(filepath.Join(operator, repository)))
 	}
 	return pin, nil
 }
