@@ -61,6 +61,9 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	if err := checkPlain(s.Run); err != nil || strings.Contains(s.Run, "/") {
 		return nil, nil, fmt.Errorf("%q is no run id", s.Run)
 	}
+	if err := git.CheckMergeTree(ctx); err != nil { // the delivery at the end needs such a git too, and the run is paid for by then
+		return nil, nil, fmt.Errorf("a run cannot work in a copy with this git: %w", err)
+	}
 	work, err := filepath.Abs(s.Work)
 	if err != nil {
 		return nil, nil, err

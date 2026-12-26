@@ -899,6 +899,27 @@ func TestMakeRefusesAPartialClone(t *testing.T) {
 	}
 }
 
+// What a run in a copy needs of git at its end is asked at its start, before anything is spent.
+func TestMakeRefusesAnOldGit(t *testing.T) {
+	project := treetest.Project(t, "engine/a")
+	path := os.Getenv("PATH")
+	for version, old := range map[string]bool{"2.37.7": true, "2.38.0": false} {
+		t.Run(version, func(t *testing.T) {
+			bin := t.TempDir()
+			script := "#!/bin/sh\nfor a; do [ \"$a\" = version ] && { echo 'git version " + version + "'; exit 0; }; done\nPATH=${PATH#*:}\nexec git \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
+			if old {
+				notMade(t, project, "cannot work in a copy", version, "2.38 or later")
+			} else {
+				made(t, project, "")
+			}
+		})
+	}
+}
+
 // Of a project in the project, only its own repository would be in the copy, and not its leaves.
 func TestMakeRefusesAProjectInTheProject(t *testing.T) {
 	home(t)
