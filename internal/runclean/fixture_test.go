@@ -44,6 +44,7 @@ type fakeProbe struct {
 	engines   map[string]string
 	engineErr map[string]error
 	only      map[string][]string      // by run id: what its copy alone holds
+	looks     []*Look                  // what Only was given
 	mounts    func() ([]string, error) // nil for none
 }
 
@@ -64,7 +65,10 @@ func (p *fakeProbe) Mounts() ([]string, error) {
 	return p.mounts()
 }
 
-func (p *fakeProbe) Only(_ runcopy.Place, id string) (found, notes []string) { return p.only[id], nil }
+func (p *fakeProbe) Only(_ runcopy.Place, id string, look *Look) (found, notes []string) {
+	p.looks = append(p.looks, look)
+	return p.only[id], nil
+}
 
 func (p *fakeProbe) Running(dir string) (bool, bool) {
 	if p.onRunning != nil {

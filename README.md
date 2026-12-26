@@ -312,12 +312,31 @@ repository: work that was not delivered (`ygg run resume <run-id>` delivers it),
 of your repositories and no recorded push holds (with the refs of the copy that lead to them), documents and pins of the project, files that
 are changed or not in git, files in the folder of a submodule that `ygg` did not check out, and linked working trees. Files that git
 ignores and the run's own records do not count. A commit that only a detached `HEAD`, a stash, a bisect or a reflog of yours holds
-counts as nowhere else. One whose branch you deleted after a squash merge is held when a merge of it into your default branch, the local one
-or what you last fetched from `origin`, has no conflict and changes nothing. The newer of the two is asked, and both when they have diverged: merge
-`origin/main` into `main`, or rebase `main` on it, and try again. The plan then says that the commits themselves go. It is
-not held when the change was reverted there, when only a part of it was merged, when the same lines changed since, when a commit of
-the run added a file that a later one took away and its content is in no file any more, or when `ygg` cannot tell; the message then says that
-the branch is gone and what to do, or names that file. A repository that the run created has no default branch that `ygg` knows of once it has an address, until a push is recorded or
+counts as nowhere else.
+
+A commit whose branch you deleted after a **squash merge** is held when your default branch has all its changes, now or at an
+earlier commit of that branch, also when the branch was changed since. The plan names that earlier commit, and says that the
+run's own commits go. `ygg` asks the local branch or the one that you last fetched from `origin`, whichever is newer. When the two have diverged
+it asks both: merge `origin/main` into `main`, or rebase `main` on it, and try again. It does not ask `origin` itself, so it does not
+see a revert there that you have not fetched.
+
+The copy stays, with the reason in the message, when after the merge:
+
+- a file of the change got back a content or a mode that it had before, as after a revert, also in a side branch, and also when it was changed again later;
+- such a file was deleted or renamed, or you had renamed it before the merge and changed it since;
+- you merged a side branch and solved the conflict with that branch's file.
+
+It stays too when only a part of the change was merged, when more than 1000 later commits changed the same files, when the
+looks through the history of your branches took more than 10 seconds in all, when your own repository lacks a file of the change,
+when a commit of the run added a file that a later one took away and its content is in no file any more, and when `ygg` cannot tell.
+
+**The copy goes all the same,** and what was taken back is then only in the history of your branch, when:
+
+- a part of the change inside a file was taken back;
+- one commit took a file back and edited it too;
+- you squash-merged or rebased an older side branch and solved the conflict with that branch's file. Git keeps no trace of the merge then, so it looks like an edit.
+
+A repository that the run created has no default branch that `ygg` knows of once it has an address, until a push is recorded or
 `git remote set-head origin --auto` asks for it. A rebase or a merge in the copy that has not ended keeps the copy.
 `ygg` does not name a commit that only a reflog of the copy holds, a repository inside the copy that git ignores, a file of your own under
 `.factory/`, or a changed file mode where `core.fileMode` is off: take out what you want of these first. An earlier version of a file, which

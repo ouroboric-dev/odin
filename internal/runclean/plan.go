@@ -145,8 +145,8 @@ type Probe interface {
 	// named is the file that the operator names for it, or "": one with the bytes that the run recorded stands for it.
 	Engine(runDir, named string) (config, engine string, err error)
 	// Only is what the copy at p holds of run id that is nowhere else, or that cannot be told, one line for each; and notes, a line
-	// for each repository with commits that are nowhere else and whose changes were squash-merged.
-	Only(p runcopy.Place, id string) (found, notes []string)
+	// for each repository with commits that are nowhere else and whose changes were squash-merged. look is one for all the runs of a plan.
+	Only(p runcopy.Place, id string, look *Look) (found, notes []string)
 	// Mounts is the mount points that this process sees, as absolute paths with no link in them.
 	Mounts() ([]string, error)
 }
@@ -194,13 +194,14 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 			requested[ref.Dir] = true
 		}
 	}
+	look := newLook(len(refs))
 	counted := map[string]bool{} // the clones whose bytes a decision carries
 	for i, ref := range refs {
 		d := &p.Decisions[i]
 		if ref == nil || d.Refused {
 			continue
 		}
-		if reason := decide(d, *ref, all, req, probe, requested, counted); reason != "" {
+		if reason := decide(d, *ref, all, req, probe, look, requested, counted); reason != "" {
 			d.Refused, d.Reason, d.Bytes = true, reason, 0
 		}
 	}
@@ -262,7 +263,7 @@ func shaped(ref runindex.Ref) bool {
 
 // decide fills d from ref and returns why the run cannot go at req's level, or "". all is the index's runs; requested
 // the run folders of the request; counted the clones whose bytes an earlier decision carries.
-func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, probe Probe, requested, counted map[string]bool) string {
+func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, probe Probe, look *Look, requested, counted map[string]bool) string {
 	d.Run, d.Dir = ref.Run, ref.Dir
 	if !shaped(ref) {
 		return fmt.Sprintf("the index names the folder %s for run %s, which is not <project>/.factory/runs/%s: it is refused as unknown",
@@ -309,7 +310,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 			return reason
 		}
 		if !req.DiscardUnpushed {
-			reason, notes := onlyCopy(req.Work, ref, probe)
+			reason, notes := onlyCopy(req.Work, ref, probe, look)
 			if reason != "" {
 				if way := advise().stuck(Decision{Run: ref.Run, Dir: ref.Dir, Project: d.Project, Level: Run, Copy: root}); way != "" {
 					reason = quote(reason) + ". Also, " + way

@@ -589,7 +589,7 @@ func TestACopyThatHoldsTheOnlyWorkStays(t *testing.T) {
 			w.deliver(t)
 			gitIn(t, w.theirs("engine/a"), "update-ref", "-d", branch)
 			return []string{"engine/a: 1 commit(s), at refs/heads/main (" + at[:12] + "), delivered as ygg/" + idA + ", and that branch is gone. " +
-				"ygg did not find all its changes in your main (as last fetched). They may have been changed or taken back since, or not fetched: run git fetch and try again"}
+				"ygg did not find all its changes in your main (as last fetched). They may have been merged in part, changed when they were merged, or taken back since, or not fetched: run git fetch and try again"}
 		}, lacks: []string{"not delivered", "the project"}},
 		"the umbrella's branch was deleted": {make: func(t *testing.T, w world) []string {
 			commit(t, w.place.Dir, "docs/one.md")
@@ -869,7 +869,7 @@ func TestTheLookWritesNothingInTheCopy(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	}
-	lines, _ := NewProbe().Only(w.place, idA)
+	lines, _ := NewProbe().Only(w.place, idA, newLook(1))
 	found := strings.Join(lines, "\n")
 	for _, dir := range []string{filepath.Dir(objects), objects} {
 		if err := os.Chmod(dir, 0o755); err != nil {
