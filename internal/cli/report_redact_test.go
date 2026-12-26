@@ -471,6 +471,7 @@ func TestFoldersAreCutWhole(t *testing.T) {
 		"after a colour in JSON":        {"/home/ada", `"\u001b[31m/home/ada/x \x1b[m/home/ada"`, `"\u001b[31m[REDACTED]/x \x1b[m[REDACTED]"`},
 		"after a flag of one letter":    {"/home/ada", "cc -I/home/ada/inc '-L/home/ada' -I/home/adam", "cc -I[REDACTED]/inc '-L[REDACTED]' -I/home/adam"},
 		"after what is no flag":         {"/a", "x-y/a --ab/a a/-I/a", "x-y/a --ab/a a/-I/a"},
+		"a host of the same name":       {"/home/ada", "https://home/ada/x and file:///home/ada", "https://home/ada/x and file://[REDACTED]"},
 		"after two slashes":             {"/home/ada", "in //home/ada/x and a//home/ada", "in /[REDACTED]/x and a//home/ada"},
 		"that is not clean":             {"/home/./ada/", "in /home/ada/x", "in [REDACTED]/x"},
 		"the root":                      {"/", "a / b /x", "a / b /x"},

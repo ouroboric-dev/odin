@@ -179,10 +179,10 @@ func beginsAPath(before string) bool {
 	if before == "" || strings.HasSuffix(before, "://") || pathStart.MatchString(before[max(0, len(before)-64):]) {
 		return true
 	}
-	if last == '/' {
+	if last == '/' && !strings.HasSuffix(before, ":/") { // of https://home/ada, home is a host
 		return beginsAPath(before[:len(before)-size])
 	}
-	return !nameRune(last) && last != '.' && last != '~'
+	return !nameRune(last) && last != '.' && last != '/' && last != '~'
 }
 
 // pathStart is what ends in a letter or a digit and is no name: a character as a JSON string escapes it, the code of a colour, raw or in
