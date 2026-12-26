@@ -281,14 +281,13 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 	if reason := mounted(ref.Dir, probe); reason != "" {
 		return reason
 	}
-	bytes, link, err := scan(ref.Dir)
-	if err != nil {
+	if reason := linkedRecord(ref.Dir); reason != "" {
+		return reason
+	}
+	var err error
+	if d.Bytes, err = bytesIn(ref.Dir); err != nil {
 		return fmt.Sprintf("cannot read %s: %v", ref.Dir, err)
 	}
-	if link != "" {
-		return symlink(ref.Dir, link)
-	}
-	d.Bytes = bytes
 	level := req.Level
 	if root != "" {
 		if reason := copyHolds(d.Project, ref.Run, probe, true); reason != "" {
@@ -301,7 +300,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 			}
 			d.Notes = notes
 		}
-		if d.Bytes, _, err = scanAll(root); err != nil {
+		if d.Bytes, err = bytesIn(root); err != nil {
 			return fmt.Sprintf("cannot read %s: %v", root, err)
 		}
 		// The levels run and clone are one for a copy.
@@ -344,12 +343,9 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 	if reason := engine(); reason != "" {
 		return reason
 	}
-	cloneBytes, link, err := scan(d.Project)
+	cloneBytes, err := bytesIn(d.Project)
 	if err != nil {
 		return fmt.Sprintf("cannot read %s: %v", d.Project, err)
-	}
-	if link != "" {
-		return symlink(d.Project, link)
 	}
 	if counted[d.Project] {
 		d.Bytes = 0
@@ -492,35 +488,37 @@ func symlink(dir, link string) string {
 	return fmt.Sprintf("%s holds a symlink, %s, which ygg never follows or removes through: remove it by hand, or use --level forget", dir, link)
 }
 
-// scan is the bytes of the regular files under dir, and the first symlink at or under it, which it never follows.
-func scan(dir string) (bytes int64, link string, err error) { return walk(dir, true) }
+// linkedRecord is why the run folder dir cannot go for a link among the names in it, or "". ygg makes each of them, a file
+// or a folder, and writes some of them while it cleans the run (run.json, the ledger): through a link it would write
+// elsewhere. A link further down is one of a session or a tool, such as those of node_modules/.bin in a snapshot: it goes
+// as a link, and what it leads to stays.
+func linkedRecord(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Sprintf("cannot read %s: %v", dir, err)
+	}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink != 0 {
+			return symlink(dir, filepath.Join(dir, e.Name()))
+		}
+	}
+	return ""
+}
 
-// scanAll is scan of a folder that may hold symlinks: it goes on past the first.
-func scanAll(dir string) (bytes int64, link string, err error) { return walk(dir, false) }
-
-func walk(dir string, stop bool) (bytes int64, link string, err error) {
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+// bytesIn is the bytes of the regular files under dir. It follows no link.
+func bytesIn(dir string) (bytes int64, err error) {
+	err = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			if link == "" {
-				link = p
-			}
-			if stop {
-				return filepath.SkipAll
-			}
-		}
-		if d.Type().IsRegular() {
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			bytes += info.Size()
-		}
+		bytes += info.Size()
 		return nil
 	})
-	return bytes, link, err
+	return bytes, err
 }
 
 // unpushed is why the commits ref's run landed are not all held by a pull request, or "". prs.txt is read only in

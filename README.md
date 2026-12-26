@@ -346,8 +346,9 @@ the same sandbox engine as `--config`, by another path too; a run whose recorded
 names another engine is refused, naming `--config <the recorded config>`. A recorded config inside a project counts only with the bytes that the run recorded or when it is committed, and a `--config` file with the recorded bytes stands for it. A config that is not there, does not load or
 has no `sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or
 `--no-containers`, which removes the folders and leaves their containers (the plan says so), and lifts the check of a
-twin id and of the engine, not that of a lock that cannot be read; `--level forget` needs neither. Every id and path it prints with a control character in it is quoted. It never follows or removes through a
-symlink, and nothing makes it run on its own. Exit codes: 0 done, 1 a removal failed, or a run changed between the plan
+twin id and of the engine, not that of a lock that cannot be read; `--level forget` needs neither. Every id and path it prints with a control character in it is quoted. It never follows a
+symlink: one in what goes, such as those that a package manager puts in `node_modules/.bin`, goes as a link, and what it leads to stays. One in the place of a
+folder on the way to the run, or of a file or folder directly in the run's folder, refuses the run at levels `run` and `clone`. Nothing makes it run on its own. Exit codes: 0 done, 1 a removal failed, or a run changed between the plan
 and the removal (a lock taken, a run that moved; nothing of its project is removed), and a folder a container's user
 owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--apply`.
 

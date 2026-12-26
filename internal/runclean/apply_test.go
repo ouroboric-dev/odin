@@ -190,7 +190,8 @@ func TestApplyReadsTheIndexAgain(t *testing.T) {
 	sameSnap(t, "gone from the index", snapshot(t, project), before)
 }
 
-// A symlink in what would go, or on the way to it, is refused and never followed: its target stays.
+// A symlink on the way to what would go, or in the place of a record of the run, is refused; one further down goes as a
+// link (TestLinksGoAsLinks). None is followed: its target stays.
 func TestSymlinkIsNeverFollowed(t *testing.T) {
 	t.Parallel()
 	outside := t.TempDir()
@@ -205,7 +206,7 @@ func TestSymlinkIsNeverFollowed(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, lvl := range []Level{Run, Clone} {
-			refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, newProbe()), "symlink", filepath.Join(a.Dir, "outputs", "link"))
+			ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, newProbe()))
 		}
 		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Forget}, newProbe()))
 	})
@@ -216,7 +217,7 @@ func TestSymlinkIsNeverFollowed(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(project, "node_modules")); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()), "symlink")
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()))
 		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe()))
 	})
 	t.Run("a symlinked project", func(t *testing.T) {

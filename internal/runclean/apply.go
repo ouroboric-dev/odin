@@ -26,7 +26,7 @@ type Doctor func(project string) error
 // plan Make did not make, and a blocked one.
 //
 // It looks again before it removes anything: every run is still the index's, of its shape, not running, its folders
-// real folders with no symlink and no mount in them, and at level clone the clone holds no other run. When one is not, it removes
+// real folders with no mount in them, its records no symlinks, and at level clone the clone holds no other run. When one is not, it removes
 // nothing. Then, project by project, it calls doctor for the project; takes the project's runs lock and the lock of
 // each of its runs, never waiting, so a ygg that holds one keeps the whole project; with them held looks at each run
 // again, unpushed work too; then removes each run folder, or the whole copy that a run works in, and takes its lines out of the index at once. At level clone
@@ -80,9 +80,6 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 		if d.Level == Clone {
 			if reason := cloneHolds(d.Project, func(dir string) bool { return going[dir] }, probe, true); reason != "" {
 				return nil, errors.New(reason)
-			}
-			if err := noLink(d.Project); err != nil {
-				return nil, err
 			}
 			if !p.discard {
 				if reason := umbrellaWaits(d.Project); reason != "" {
@@ -344,7 +341,7 @@ func takeLock(path string, create bool) (func(), error) {
 
 // check is why d's run cannot go now, or nil, and the index's last line of it: the index no longer holds it as it
 // did, it is not of its shape, it runs (asked of probe unless locked: the caller holds its lock), or at level run and
-// clone its folders are not real folders or hold a symlink, or something is mounted in what goes.
+// clone its folders are not real folders or one of its records is a symlink, or something is mounted in what goes.
 func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.Line, error) {
 	l, ok := ix.Last(d.Dir)
 	if !ok || l.Run != d.Run {
@@ -375,19 +372,10 @@ func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.L
 	if reason := mounted(goes, probe); reason != "" {
 		return l, fmt.Errorf("%s: nothing removed", reason)
 	}
-	return l, noLink(d.Dir)
-}
-
-// noLink is an error when dir holds a symlink, or cannot be read.
-func noLink(dir string) error {
-	_, link, err := scan(dir)
-	if err != nil {
-		return err
+	if reason := linkedRecord(d.Dir); reason != "" {
+		return l, errors.New(reason)
 	}
-	if link != "" {
-		return errors.New(symlink(dir, link))
-	}
-	return nil
+	return l, nil
 }
 
 // removeRun removes project/.factory/runs/id through an os.Root of each folder on the way, each opened only after
@@ -496,15 +484,12 @@ func same(r *os.Root, before fs.FileInfo, path string) error {
 	return nil
 }
 
-// removeClone removes the clone project, then its work folder when nothing is left in it but the files allowed
-// beside a clone.
+// removeClone removes the clone project through an os.Root of its work folder, so that a link in it goes and is never
+// followed, then the work folder when nothing is left in it but the files allowed beside a clone.
 func removeClone(project string) error {
 	work := filepath.Dir(project)
 	if reason := cloneShape(project); reason != "" {
 		return errors.New(reason)
-	}
-	if err := noLink(project); err != nil {
-		return err
 	}
 	r, err := openRoot(work)
 	if err != nil {
