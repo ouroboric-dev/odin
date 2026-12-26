@@ -121,6 +121,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Surveys the copies for `doctor --host` (`runcopy.Look`): a count and the bytes, what a killed `ygg` left in `runs/` and `push/`
   that nothing changed for a day, and folders that can hold work and that no command can use. In `runs/` it looks only at folders
   whose name is a run id, and only for those does `doctor` print an `rm -r`. It removes nothing.
+- Finds the merge of a delivered change in what the operator last fetched (`internal/delivery`, `delivery.FindMerge`; no
+  command uses it yet). It reads the default branch of `origin` as the remote-tracking ref has it, never the local
+  branch of that name, or `main` in a repository with no remote (`runcopy.Fetched`), and looks at the newest 1,000
+  commits of its first-parent line. A merge commit or a squash has the files that `git merge-tree --write-tree` gives for
+  the landed commit and the commit's first parent; a rebase has them commit by commit; a fast-forward is the landed
+  commit. A squash, a merge commit and a rebase of one commit must also change as many lines of each file as the
+  change does: otherwise the last commit of an altered rebase would pass. So a merge with a further commit, or one with
+  a conflict solved by hand, is not found, and the answer lists the commits that may be it, with a `git diff` command
+  that shows the difference. After a rebase or a fast-forward, later commits on the same files, and what the branch of
+  the run has of its own, are to be asked about; after a squash or a merge commit, later commits on the same files are
+  only a warning. The commands run in an empty bare repository in a temporary folder, with the operator's objects as its
+  alternates, so no config, attribute, merge driver or hook of the operator counts and nothing is written in their
+  repository, but for the time of an object that git would have written and finds there. They may not use the
+  network. `git merge-tree --write-tree` came with git 2.38: `ygg doctor --host` is an ERROR with an older one
+  (`git.CheckMergeTree`).
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

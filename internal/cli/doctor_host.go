@@ -12,6 +12,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"go.yaml.in/yaml/v3"
@@ -52,7 +53,7 @@ func orDefault(v, def string) string {
 }
 
 // checkHost checks what the host must give the factory before a project does: a rootless engine, the devcontainer
-// CLI ygg init installed, subordinate ids, delegated cgroup controllers and, when the config names models, a CDI
+// CLI ygg init installed, a git that is new enough, subordinate ids, delegated cgroup controllers and, when the config names models, a CDI
 // spec for the GPU; then the copies in the work folder. It needs no project, never starts or stops the engine, and writes nothing but what
 // engineenv.Env makes. After each ERROR or WARN line it reports a line of level "fix" that says what to do.
 func (c *command) checkHost(configFlag string, configGiven bool, read configReader, report func(level, what, msg string)) {
@@ -93,6 +94,7 @@ func (c *command) checkHost(configFlag string, configGiven bool, read configRead
 		c.checkHostDevcontainer(work, env, fail, report)
 		c.checkHostCopies(work, fail, report)
 	}
+	c.checkHostGit(fail, report)
 	c.checkHostSubuid(fail, report)
 	c.checkHostCgroups(fail, report)
 	if hasModels {
@@ -195,6 +197,16 @@ func hasLineFor(text, name string) bool {
 		}
 	}
 	return false
+}
+
+// checkHostGit checks that the host's git can say what a merge gives, which the search for a merged part needs.
+func (c *command) checkHostGit(fail func(level, what, msg, fix string), report func(level, what, msg string)) {
+	const what = "host git"
+	if err := git.CheckMergeTree(c.ctx); err != nil {
+		fail("ERROR", what, err.Error(), "install git 2.38 or later")
+		return
+	}
+	report("OK", what, "2.38 or later")
 }
 
 func (c *command) checkHostCgroups(fail func(level, what, msg, fix string), report func(level, what, msg string)) {

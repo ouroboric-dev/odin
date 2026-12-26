@@ -1,0 +1,369 @@
+// Package delivery is what becomes of a run's change in the operator's own repositories.
+package delivery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
+)
+
+// Merge is what FindMerge found. Its commits are ids, the oldest first.
+type Merge struct {
+	Commit  string   // "" when it was not found
+	Altered []string // not found: the commits that may be the merge
+	Ask     []string // found, and one of these may be the reviewer's
+	Warn    []string // found, and one of these may be a revert
+	// Diff is a command that shows how the last of Altered, or of Ask, differs from the delivered change, in the files of
+	// both; "" when there are none. It runs in any folder.
+	Diff string
+}
+
+const (
+	maxLine      = 1000 // the commits of the default branch that FindMerge looks at, the newest ones
+	maxDiffFiles = 20   // the files that Merge.Diff names; with more it shows every file
+)
+
+// FindMerge looks for the delivered change, the commits base..landed, in the default branch of the operator's
+// repository of gitDir, as it was last fetched (runcopy.Fetched). branch is the one that the change was delivered on.
+//
+// It takes each commit C of the first-parent line after base, the oldest first. C is the merge when
+//   - it is landed: a fast-forward;
+//   - it ends as many commits as the change has, and each has the files that git gets by merging that commit of the change
+//     into what was there before the first: a rebase;
+//   - it has the files that git gets by merging landed into its first parent: a squash or a merge commit.
+//
+// The last rule, and a rebase of one commit, also want C to change as many lines of each file as the change does: without
+// that, the last commit of a rebase whose first one was altered has the right files too.
+//
+// Any program can write a commit here, so nothing of it is trusted but what git computes from the objects. The commands
+// run in an empty repository of their own that borrows the operator's objects: what git writes stays there, and no
+// setting, attribute or program of the operator's repository counts. Only the time of an object that git would have
+// written, and that the operator has, is set to now. Nothing is fetched. It needs git 2.38 (git.CheckMergeTree).
+func FindMerge(ctx context.Context, gitDir, base, landed, branch string) (Merge, error) {
+	head, tip, err := runcopy.Fetched(ctx, gitDir, branch)
+	if err != nil {
+		return Merge{}, err
+	}
+	dir, err := os.MkdirTemp("", "ygg-merge-")
+	if err != nil {
+		return Merge{}, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	repo, err := borrow(ctx, gitDir, dir)
+	if err != nil {
+		return Merge{}, err
+	}
+	f := &finder{repo: repo, gitDir: gitDir, base: base, landed: landed, head: head, tip: tip}
+	return f.find(ctx)
+}
+
+// offline keeps a git command from the network, whatever the repository's config says, and from fetching an object that a
+// partial clone lacks.
+var offline = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL="}
+
+// borrow makes an empty bare repository in dir that reads the objects of gitDir's.
+func borrow(ctx context.Context, gitDir, dir string) (git.Repo, error) {
+	operator := git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: offline}
+	out, err := operator.Run(ctx, "rev-parse", "--path-format=absolute", "--show-object-format", "--git-path", "objects", "--git-path", "shallow")
+	if err != nil {
+		return git.Repo{}, err
+	}
+	said := strings.Split(out, "\n")
+	if len(said) != 3 {
+		return git.Repo{}, fmt.Errorf("the git folder %q is not understood", gitDir)
+	}
+	if _, err := git.Run(ctx, dir, "init", "-q", "--bare", "--template=", "--object-format="+said[0], dir); err != nil {
+		return git.Repo{}, err
+	}
+	info := filepath.Join(dir, "objects", "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		return git.Repo{}, err
+	}
+	if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(said[1]+"\n"), 0o600); err != nil {
+		return git.Repo{}, err
+	}
+	// The commits whose parents a shallow clone lacks.
+	if shallow, err := os.ReadFile(said[2]); err == nil {
+		if err := os.WriteFile(filepath.Join(dir, "shallow"), shallow, 0o600); err != nil {
+			return git.Repo{}, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return git.Repo{}, err
+	}
+	return git.Repo{GitDir: dir, WorkTree: dir, Env: offline}, nil
+}
+
+type finder struct {
+	repo         git.Repo
+	gitDir       string // the operator's, for the command that a person runs
+	base, landed string
+	head, tip    string // the default branch, and the branch of the delivery or ""
+
+	part  []commit // the commits of the change
+	files []string // the files that it changes
+	stat  string   // the lines that it changes in each
+	line  []commit // the first-parent line of the default branch after base
+}
+
+// commit is one of a line, with the files that it changes against its first parent.
+type commit struct {
+	id, tree string
+	parents  []string
+	files    []string
+}
+
+func (f *finder) find(ctx context.Context) (Merge, error) {
+	var err error
+	if f.part, err = f.log(ctx, f.base+".."+f.landed); err != nil {
+		return Merge{}, err
+	}
+	if len(f.part) == 0 {
+		return Merge{}, fmt.Errorf("the delivered commit %s adds nothing to its base %s", f.landed, f.base)
+	}
+	if f.line, err = f.log(ctx, "--first-parent", fmt.Sprintf("--max-count=%d", maxLine), f.base+".."+f.head); err != nil {
+		return Merge{}, err
+	}
+	out, err := f.repo.Output(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", f.base, f.landed)
+	if err != nil {
+		return Merge{}, err
+	}
+	f.files = strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 })
+	if f.stat, err = f.stats(ctx, f.base, f.landed); err != nil {
+		return Merge{}, err
+	}
+	for i := range f.line {
+		found, linear, err := f.isMerge(ctx, i)
+		if err != nil {
+			return Merge{}, err
+		}
+		if found {
+			return f.after(ctx, i, linear)
+		}
+	}
+	return f.altered(ctx)
+}
+
+// isMerge reports whether the change is in the default branch with line[i], and whether it is there commit by commit, by
+// a rebase or a fast-forward.
+func (f *finder) isMerge(ctx context.Context, i int) (found, linear bool, err error) {
+	c := f.line[i]
+	if c.id == f.landed {
+		return true, true, nil
+	}
+	if ok, err := f.isRebase(ctx, i); ok || err != nil {
+		return ok, true, err
+	}
+	if len(c.parents) == 0 {
+		return false, false, nil
+	}
+	ok, err := f.sameLines(ctx, c)
+	if ok && err == nil {
+		ok, err = f.merges(ctx, c.parents[0], f.landed, c.tree)
+	}
+	return ok, false, err
+}
+
+// isRebase reports whether the commits that end with line[i] are those of the change, one for one.
+func (f *finder) isRebase(ctx context.Context, i int) (bool, error) {
+	first := i - len(f.part) + 1
+	if first < 0 {
+		return false, nil
+	}
+	window := f.line[first : i+1]
+	for k := range window {
+		if len(window[k].parents) != 1 || len(f.part[k].parents) != 1 {
+			return false, nil
+		}
+	}
+	if len(window) == 1 {
+		if ok, err := f.sameLines(ctx, window[0]); !ok || err != nil {
+			return false, err
+		}
+	}
+	for k := range window {
+		if ok, err := f.merges(ctx, window[0].parents[0], f.part[k].id, window[k].tree); !ok || err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// merges reports whether git's merge of the commit theirs into ours has no conflict, and tree is what it gives.
+func (f *finder) merges(ctx context.Context, ours, theirs, tree string) (bool, error) {
+	out, err := f.repo.Run(ctx, "merge-tree", "--write-tree", "--no-messages", "--allow-unrelated-histories", ours, theirs)
+	if exitCode(err) == 1 { // a conflict
+		return false, nil
+	}
+	return err == nil && out == tree, err
+}
+
+// exitCode is the exit code of the git that gave err, or 0.
+func exitCode(err error) int {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return 0
+}
+
+// sameLines reports whether c changes as many lines of the same files as the change does, and the same modes.
+func (f *finder) sameLines(ctx context.Context, c commit) (bool, error) {
+	if !slices.Equal(c.files, f.files) {
+		return false, nil
+	}
+	stat, err := f.stats(ctx, c.parents[0], c.id)
+	return stat == f.stat, err
+}
+
+func (f *finder) stats(ctx context.Context, from, to string) (string, error) {
+	return f.repo.Run(ctx, "diff-tree", "-r", "--numstat", "--summary", "--no-renames", from, to)
+}
+
+// after is the merge line[i], with the commits that came after it and need a person's eye.
+func (f *finder) after(ctx context.Context, i int, linear bool) (Merge, error) {
+	m := Merge{Commit: f.line[i].id}
+	var same, other []commit // on the files of the change, and elsewhere
+	for _, c := range f.line[i+1:] {
+		if f.touches(c) {
+			same = append(same, c)
+		} else {
+			other = append(other, c)
+		}
+	}
+	if !linear {
+		m.Warn = ids(same) // the change itself is whole, so what came later is other work, or a revert
+		return m, nil
+	}
+	// What a reviewer added to the branch went into the default branch as commits like any later work.
+	var own []commit
+	if f.tip != "" {
+		args := []string{f.landed + ".." + f.tip}
+		if m.Commit != f.landed { // a rebase makes new commits, so Update branch and what it brought are not in question
+			args = append(args, "--no-merges", "^"+f.head)
+		}
+		var err error
+		if own, err = f.log(ctx, args...); err != nil {
+			return Merge{}, err
+		}
+	} else {
+		m.Warn = ids(other)
+	}
+	ask := own
+	for _, c := range same {
+		if !slices.ContainsFunc(own, func(o commit) bool { return o.id == c.id }) {
+			ask = append(ask, c)
+		}
+	}
+	m.Ask, m.Diff = ids(ask), f.diff(ask)
+	return m, nil
+}
+
+// altered is the answer when no commit is the merge.
+func (f *finder) altered(ctx context.Context) (Merge, error) {
+	holds := len(f.line) // the first commit that has landed in its history: all after it have it too
+	var err error
+	if n := sort.Search(len(f.line), func(i int) bool {
+		if err != nil {
+			return true
+		}
+		_, no := f.repo.Run(ctx, "merge-base", "--is-ancestor", f.landed, f.line[i].id)
+		if exitCode(no) != 1 {
+			err = no
+		}
+		return no == nil
+	}); err == nil {
+		holds = n
+	} else {
+		return Merge{}, err
+	}
+	var may []commit
+	for i, c := range f.line {
+		if i == holds || f.touches(c) {
+			may = append(may, c)
+		}
+	}
+	return Merge{Altered: ids(may), Diff: f.diff(may)}, nil
+}
+
+func (f *finder) touches(c commit) bool {
+	return slices.ContainsFunc(c.files, func(file string) bool {
+		_, ok := slices.BinarySearch(f.files, file)
+		return ok
+	})
+}
+
+func ids(commits []commit) []string {
+	var out []string
+	for _, c := range commits {
+		out = append(out, c.id)
+	}
+	return out
+}
+
+// diff is the command of Merge.Diff for commits.
+func (f *finder) diff(commits []commit) string {
+	if len(commits) == 0 {
+		return ""
+	}
+	files := slices.Clone(f.files)
+	for _, c := range commits {
+		files = append(files, c.files...)
+	}
+	slices.Sort(files)
+	files = slices.Compact(files)
+	command := fmt.Sprintf("git --git-dir=%s diff %s %s", quote(f.gitDir), f.landed, commits[len(commits)-1].id)
+	if len(files) > maxDiffFiles {
+		return command
+	}
+	command += " --"
+	for _, file := range files {
+		command += " " + quote(":(top,literal)"+file)
+	}
+	return command
+}
+
+// quote is s as one word of a shell.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// log is the commits that args choose, the oldest first.
+func (f *finder) log(ctx context.Context, args ...string) ([]commit, error) {
+	// The name of the temporary folder is random, so no file that somebody committed has a name that reads as a commit.
+	mark := "commit " + filepath.Base(f.repo.GitDir) + " "
+	out, err := f.repo.Output(ctx, slices.Concat([]string{"log", "--reverse", "--topo-order", "-m", "--diff-merges=first-parent",
+		"--name-only", "--no-renames", "-z", "--format=" + mark + "%H %T %P"}, args, []string{"--"})...)
+	if err != nil {
+		return nil, err
+	}
+	var commits []commit
+	for word := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if head, ok := strings.CutPrefix(word, mark); ok {
+			ids := strings.Fields(head)
+			if len(ids) < 2 {
+				return nil, fmt.Errorf("git log says %q, which is not understood", word)
+			}
+			commits = append(commits, commit{id: ids[0], tree: ids[1], parents: ids[2:]})
+			continue
+		}
+		if word == "" {
+			continue
+		}
+		if len(commits) == 0 {
+			return nil, fmt.Errorf("git log says %q, which is not understood", word)
+		}
+		c := &commits[len(commits)-1]
+		if len(c.files) == 0 {
+			word = strings.TrimPrefix(word, "\n") // it stands before the first file
+		}
+		c.files = append(c.files, word)
+	}
+	return commits, nil
+}
