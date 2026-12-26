@@ -186,18 +186,22 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   refuses when `run.json` has other parts. It tries a failed delivery again, and looks for each merge that the waiting part needs with
   `delivery.FindMerge`, in what the person fetched. `--merged <repository>=<commit>` names the last commit of
   the change when `ygg` cannot tell it, and says that the plan still holds. `delivery.NamedMerge` takes only an id on the first-parent
-  line of the default branch after the base. A merge, found or named, counts while the default branch has the work as last fetched
+  line of the default branch after the base. What git says goes before the word: a name is refused when the default branch does not have
+  the work now, or when the merge was found and is later. Where nobody can tell, a warning says that the named commit has no change in
+  the files of the part. Another name replaces the recorded merge until the waiting part begins, and what was live goes. A merge, found or named, counts while the default branch has the work as last fetched
   (`runclean.HasWork`, the rule by which `ygg run rm` tells that work was merged). That is asked again each time until the waiting part begins, so a
   later revert makes the run wait, and what was live goes with the merge. When the `go.mod` of the waiting repository requires the merged module, its
-  version, in the default branch as last fetched, must name a commit that has the work; a `replace` of that module is not judged.
+  version, in the default branch as last fetched, must name a commit that has the work; a `replace` of that module is not judged, and a line says so.
   `--live <repository>` is the person's word that what the plan asks of that part is live. It is refused before the merge, and for a
-  repository of which the waiting part asks nothing. The word is kept with the waiting part for each text that was asked, so it answers
+  repository of which the waiting part asks nothing. The command that the gate prints has `--part` with the waiting part, so that the
+  same command given again does not answer the next stop. The word is kept with the waiting part for each text that was asked, so it answers
   no need of a later part, and another text is asked again.
-  A refused answer records nothing. With something still missing, what was found is saved, the ledger gets `part_merged` and
+  A refused answer records nothing of itself, and the gate file is written again when a delivery changed. Each word that is taken is said
+  back in the output. With something still missing, what was found is saved, the ledger gets `part_merged` and
   `part_live`, but no `gate_approved`, the exit code is 3, and the person's note is kept with the time in the `tries` of the
   waiting part and in the gate file. From then on the lines of the gate say what the look for the merge found: the
   commits that may be it, the command that shows the difference, the parts built on the landed commit, and `--merged`. When later
-  commits can be a change of the merge, the output starts with a warning and the run goes on. The login name is in the ledger alone, on
+  commits changed files of the part (`delivery.Since`), the output has a warning at each approval until the waiting part begins, and the run goes on. The login name is in the ledger alone, on
   `gate_approved`, `part_live` and a `part_merged` that a person named.
 - Finishes a delivery with `ygg run resume` (`internal/cli/deliver.go`). The command looks at `run.json` and `delivery.Undelivered` before
   it reads a config, sends a tracker update that waits or opens the run, so nothing but the copy and the operator's repositories

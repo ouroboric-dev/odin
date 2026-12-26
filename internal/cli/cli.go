@@ -49,7 +49,7 @@ const usage = `usage:
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
@@ -518,6 +518,7 @@ func (c *command) decide(name string, args []string) int {
 				f.part.Live = append(f.part.Live, v)
 				return nil
 			})
+			fs.StringVar(&f.part.Part, "part", "", "only at part-done: the `repository` of the part that waits, for which the answer is; it is refused at the stop of another part")
 			fs.Func("merged", "only at part-done: `repository=commit`, the last commit of the part as it was merged, when ygg can't tell; it says too that the plan still holds; repeat it for more", func(v string) error {
 				i := strings.LastIndex(v, "=")
 				if i < 1 || i == len(v)-1 {
@@ -550,8 +551,8 @@ func (c *command) decide(name string, args []string) int {
 		}
 	}
 	atPart := pos[1] == string(gungnir.GatePartDone)
-	if (f.set["live"] || f.set["merged"]) && !atPart {
-		return c.refuse(fmt.Errorf("--live and --merged answer the approval point %s, and no other", gungnir.GatePartDone))
+	if (f.set["live"] || f.set["merged"] || f.set["part"]) && !atPart {
+		return c.refuse(fmt.Errorf("--live, --merged and --part answer the approval point %s, and no other", gungnir.GatePartDone))
 	}
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
@@ -610,11 +611,11 @@ func (c *command) decide(name string, args []string) int {
 	case name == "approve" && !f.set["decisions"]:
 		d = engine.Note(r, pos[1], f.note) // its id is the next one free in the run (ruling R47)
 	}
-	var warnings []string
+	var taken, warnings []string
 	switch {
 	case name == "approve" && atPart:
 		f.part.Login = run.CurrentUser()
-		warnings, err = engine.ApprovePart(c.ctx, r, d, f.part)
+		taken, warnings, err = engine.ApprovePart(c.ctx, r, d, f.part)
 	case name == "approve":
 		err = engine.Approve(c.ctx, r, pos[1], d)
 	default:
@@ -623,7 +624,10 @@ func (c *command) decide(name string, args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	for _, w := range warnings { // before the run goes on, which can take hours
+	for _, w := range taken { // before the run goes on, which can take hours
+		fmt.Fprintln(c.out, w)
+	}
+	for _, w := range warnings {
 		fmt.Fprintf(c.out, "Warning: %s.\n", w)
 	}
 	if name == "approve" && atPart && r.State.PendingGate == gungnir.GatePartDone && len(d.Decisions) > 0 {

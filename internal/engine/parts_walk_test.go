@@ -337,7 +337,7 @@ func TestTheLinesOfTheGate(t *testing.T) {
 	ofLib := `"repos/lib": push the branch ` + branch + ` from ` + folder(lib) + `, open a pull request there and merge it. The go.mod of "tools/report" requires this module: after that merge, move the pin there by a pull request of its own, and merge that too. ` +
 		`"tools/report" gets these files from it: "go.mod". Then run: ` + fetch(lib) + fetch(report) + "ygg run approve " + id + " part-done"
 	ofAPI := `"repos/api": push the branch ` + branch + ` from ` + folder(api) + `, open a pull request there and merge it. "tools/report" gets these files from it: "b.txt", "docs/a \"b\".md". ` +
-		`Wait until this is live: "The new endpoint answers." Then run: ` + fetch(api) + "ygg run approve " + id + " part-done --live repos/api"
+		`Wait until this is live: "The new endpoint answers." Then run: ` + fetch(api) + "ygg run approve " + id + " part-done --live repos/api --part tools/report"
 	lines("a merge that has to be live, and a pin", ofAPI, ofLib)
 	if !strings.Contains(file, `"docs/a \"b\".md"`) || strings.Count(file, "\n- \"") != 2 {
 		t.Errorf("the names of the files are not quoted in the gate file:\n%s", file)
@@ -363,7 +363,7 @@ func TestTheLinesOfTheGate(t *testing.T) {
 	i := slices.IndexFunc(r.State.Parts, func(p run.PartRecord) bool { return p.Repository == api })
 	r.State.Parts[i].Merged = r.State.Leaves[api].Landed
 	gitOut(t, theirs, "update-ref", "refs/remotes/origin/main", landed)
-	lines("merged, and not live", `"repos/api": nothing of it is left to merge. Wait until this is live: "The new endpoint answers." Then run: ygg run approve `+id+" part-done --live repos/api", ofLib)
+	lines("merged, and not live", `"repos/api": it is merged. Wait until this is live: "The new endpoint answers." Then run: ygg run approve `+id+" part-done --live repos/api --part tools/report", ofLib)
 	at := slices.IndexFunc(r.State.Parts, func(p run.PartRecord) bool { return p.Repository == report })
 	was := r.State.Parts[at].Needs
 	r.State.Parts[at].Needs = slices.Clone(was)

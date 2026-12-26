@@ -231,7 +231,7 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 	answer := []string{string(gungnir.GatePartDone)}
 	var untilLive []string // one sentence, or none
 	if len(st.unsaid) > 0 {
-		answer = append(answer, "--live", repository)
+		answer = append(answer, "--live", repository, "--part", part.Repository)
 		untilLive = []string{"Wait until this is live: " + spoken(st.unsaid...)}
 	}
 	approve := s.Command("run approve", answer...)
@@ -240,7 +240,7 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 	if err != nil {
 		return nil, err
 	}
-	module, version, err := requiresModuleOf(ctx, next, theirs)
+	module, version, replaced, err := requiresModuleOf(ctx, next, theirs)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,11 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 		if len(st.unsaid) == 0 {
 			return nil, nil
 		}
-		return []Wait{line(append(append([]string{"nothing of it is left to merge."}, untilLive...), "Then run:", approve)...)}, nil
+		merged := "it is merged."
+		if st.commit == "" {
+			merged = "nothing of it is left to merge."
+		}
+		return []Wait{line(append(append([]string{merged}, untilLive...), "Then run:", approve)...)}, nil
 	}
 
 	first, err := checkOutFirst(r, repository)
@@ -288,14 +292,15 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 		}
 		first = append(first, more...)
 	}
+	if replaced {
+		also = append(also, fmt.Sprintf("The go.mod of %q replaces this module: ygg does not check which version it uses.", part.Repository))
+	}
 	if len(st.files) > 0 {
 		also = append(also, fmt.Sprintf("%q gets these files from it: %s.", part.Repository, metrics.Clean(quoted(st.files))))
 	}
 	also = slices.Clip(append(also, untilLive...)) // each line below adds its own end
 	then := slices.Clip(append(also, "Then run:", inOrder(append(fetch, approve))))
 	name := s.Command("run approve", append(answer, "--merged", repository+"=<commit>")...)
-	const holds = "With that you also say that the plan still holds."
-
 	var m delivery.Merge
 	back := st.commit != "" && st.unread == nil
 	looked := st.commit != "" || part.HasLooked(repository)
@@ -308,18 +313,18 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 		}
 		if err != nil {
 			return append(first, line(append([]string{"its merge can't be looked for:", spoken(err.Error()), "Put that right."}, then...)...),
-				line("if you know the merge, name the last commit of the change.", holds, "Run:", name)), nil
+				line("if you know the merge, name the last commit of the change.", planHolds, "Run:", name)), nil
 		}
 	}
 	switch found := cmp.Or(m.Commit, st.commit); {
 	case back:
-		return append(first, line(append([]string{fmt.Sprintf("its work is not in the default branch any more, as last fetched: the merge %.12s was taken back, and counts as none. Merge the work again there.", found)}, then...)...),
-			line(append(append([]string{"if it was merged again with changes, name the last commit of the change.", holds}, untilLive...), "Then run:", name)...)), nil
+		return append(first, line(append([]string{removedLater(found) + ". If it was taken back, merge it again."}, then...)...),
+			line(append(append([]string{"if the work is still there in another form, name the newest commit that has it.", planHolds}, untilLive...), "Then run:", name)...)), nil
 	case found != "" && len(m.Ask) == 0:
 		return append(first, line(append([]string{fmt.Sprintf("its merge is there, as %.12s.", found)}, append(also, "Then run:", approve)...)...)), nil
 	case found != "":
 		return append(first, line(fmt.Sprintf("its merge is there, as %.12s, and after it came commits that can be a reviewer's change of it: %s.", found, someOf(m.Ask)), showing(m.Diff)),
-			line(append([]string{fmt.Sprintf("name the last commit of the change: %.12s when none of those belongs to it.", found), holds}, append(also, "Then run:", name)...)...)), nil
+			line(append([]string{fmt.Sprintf("name the last commit of the change: %.12s when none of those belongs to it.", found), planHolds}, append(also, "Then run:", name)...)...)), nil
 	}
 
 	entries, err := delivery.Recorded(r.Dir, s.ID)
@@ -339,7 +344,7 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 		return append(first, line(append([]string{merge}, then...)...)), nil
 	}
 	waits := append(first, line(append([]string{"no merge of it was found in the default branch there, as last fetched. If it is not merged yet, " + merge}, then...)...))
-	other := []string{"if it was merged, ygg can't tell its merge, which can have been changed on the way."}
+	other := []string{"if you did merge it, ygg can't tell which commit it was."}
 	if len(m.Altered) > 0 {
 		other = append(other, fmt.Sprintf("These commits change its files: %s.", someOf(m.Altered)))
 		for _, p := range builtOn(r, repository) {
@@ -349,8 +354,16 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 			waits = append(waits, line("to see what was changed,", "run:", m.Diff))
 		}
 	}
-	other = append(other, "Name the last commit of the change.", holds)
+	other = append(other, "Give the last commit of that merge on the default branch.", planHolds)
 	return append(waits, line(append(append(other, untilLive...), "Then run:", name)...)), nil
+}
+
+// planHolds follows each request to name a merge.
+const planHolds = "With that you also say that the plan still holds."
+
+// removedLater says of a merge that is known what the default branch says of it now.
+func removedLater(merge string) string {
+	return fmt.Sprintf("the merge %.12s is there, but a later commit removed or renamed some of its work", merge)
 }
 
 // pinLacks is why the version of a module in a go.mod does not have the work of leaf, which was merged as merge, to follow the name of
@@ -473,24 +486,26 @@ func operatorsPin(ctx context.Context, r *run.Run, repository string) (runcopy.P
 
 // requiresModuleOf is the module of the other repository and the version at which the go.mod of the one requires it directly, "" for
 // none. It reads the default branches as last fetched, since the pins of the project are older than any merge. A module that a replace
-// puts elsewhere is none: its version says nothing.
-func requiresModuleOf(ctx context.Context, one, other runcopy.Pin) (module, version string, err error) {
+// puts elsewhere is none, and replaced: its version says nothing.
+func requiresModuleOf(ctx context.Context, one, other runcopy.Pin) (module, version string, replaced bool, err error) {
 	if one.GitDir == "" || other.GitDir == "" {
-		return "", "", nil
+		return "", "", false, nil
 	}
 	theirs, err := other.FetchedFile(ctx, "go.mod")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	ours, err := one.FetchedFile(ctx, "go.mod")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	module, _ = routing.GoRequires(theirs)
 	if module == "" {
-		return "", "", nil
+		return "", "", false, nil
 	}
-	return module, routing.GoVersionOf(ours, module), nil
+	_, requires := routing.GoRequires(ours)
+	version = routing.GoVersionOf(ours, module)
+	return module, version, version == "" && slices.Contains(requires, module), nil
 }
 
 // fetchOf is the command that fetches what was merged into repository, none when it has no origin.

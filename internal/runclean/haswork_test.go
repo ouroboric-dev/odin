@@ -1,6 +1,7 @@
 package runclean
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,5 +59,69 @@ func TestHasWork(t *testing.T) {
 				t.Error("a merge that is not there is no error")
 			}
 		})
+	}
+}
+
+// history is a repository with a part of one file on the branch work, and main at the base.
+func history(t *testing.T) (in func(...string) string, has func(merge, at string) bool) {
+	t.Helper()
+	dir := t.TempDir()
+	in = func(args ...string) string { t.Helper(); return gitIn(t, dir, args...) }
+	in("init", "-q", "-b", "main")
+	in("config", "user.name", "Test")
+	in("config", "user.email", "test@example.com")
+	in("config", "maintenance.auto", "false")
+	change(t, dir, "docs/a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	base := in("rev-parse", "HEAD")
+	in("checkout", "-q", "-b", "work")
+	change(t, dir, "docs/new.txt", "one\ntwo\nthree\nfour\nfive\nsix\n")
+	landed := change(t, dir, "docs/a.txt", "1\nrun\n3\n4\n5\n6\n7\n8\n9\n")
+	in("checkout", "-q", "main")
+	return in, func(merge, at string) bool {
+		t.Helper()
+		got, err := HasWork(t.Context(), filepath.Join(dir, ".git"), base, landed, merge, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+}
+
+// The commit in need not have the merge in its history: a version of a module can name another commit with the work.
+func TestHasWorkOnAnotherLine(t *testing.T) {
+	t.Parallel()
+	in, has := history(t)
+	dir := in("rev-parse", "--show-toplevel")
+	in("merge", "-q", "--no-ff", "--no-commit", "work")
+	change(t, dir, "docs/a.txt", "1\nreviewed\n3\n4\n5\n6\n7\n8\n9\n")
+	merge := in("rev-parse", "HEAD")
+	if !has(merge, in("rev-parse", "work")) {
+		t.Error("the branch of the run, whose merge was changed, does not have the work")
+	}
+	in("checkout", "-q", "--detach", "work~2")
+	in("merge", "-q", "--squash", "work")
+	in("commit", "-q", "-m", "picked")
+	if at := change(t, dir, "docs/a.txt", "1\nrun\n3\n4\n5\n6\n7\n8\nother\n"); !has(merge, at) {
+		t.Error("another line with the whole work and more does not have it")
+	}
+}
+
+// A merge that a person named can have nothing of the work. It counts only while the work can be there in another form.
+func TestHasWorkOfACommitWithoutIt(t *testing.T) {
+	t.Parallel()
+	in, has := history(t)
+	dir := in("rev-parse", "--show-toplevel")
+	other := change(t, dir, "other.txt", "x\n")
+	if has(other, other) {
+		t.Error("nothing was merged, and the work is there")
+	}
+	in("checkout", "work", "--", "docs/new.txt")
+	if err := os.Mkdir(filepath.Join(dir, "papers"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	in("mv", "docs/new.txt", "papers/new.txt")
+	change(t, dir, "papers/new.txt", "one\ntwo\nthree\nfour\nfive\nchanged\n")
+	if !has(other, in("rev-parse", "HEAD")) {
+		t.Error("a new file of the part under another name, and changed, does not count")
 	}
 }

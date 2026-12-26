@@ -99,10 +99,12 @@ func TestApprovePartDone(t *testing.T) {
 	if strings.Contains(runFiles(t, runDir), `"gate_approved","ygg.gate.name":"part-done"`) {
 		t.Error("the ledger has gate_approved while something was missing")
 	}
-	approve(ExitDone, "", "--live", "repos/web")
+	if out := approve(ExitDone, "", "--live", "repos/web"); !strings.HasPrefix(out, "Taken as your word, for the part \"repos/api\": this is live: \"The page is up.\"\n") {
+		t.Errorf("the output does not start with the word that was taken:\n%s", out)
+	}
 
 	for _, gate := range []string{"tasks", "design"} {
-		for _, option := range [][]string{{"--live", "repos/web"}, {"--merged", "repos/web=1234567"}} {
+		for _, option := range [][]string{{"--live", "repos/web"}, {"--merged", "repos/web=1234567"}, {"--part", "repos/web"}} {
 			code, _, errOut := ygg(t, append([]string{"run", "approve", id, gate, "--project", dir}, option...)...)
 			if code != ExitRefused || !strings.Contains(errOut, "answer the approval point part-done, and no other") {
 				t.Errorf("%q at %s: exit %d, %s", option, gate, code, errOut)

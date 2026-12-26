@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
 )
@@ -14,8 +15,9 @@ import (
 // HasWork reports whether the commit in, such as the head of the default branch as it was last fetched, has the work of a run now.
 // The work is base..landed, and merge is the commit with which it went into the default branch of the repository of gitDir, changed on
 // the way or not. The rule is the one by which ygg run rm tells that work was merged (holds and tookBack), a squash merge
-// included. Work that was taken back is not there, and work that was changed since is. Unlike ygg run rm it is an error when git cannot
-// say. It fetches nothing and changes nothing there.
+// included. Work that was taken back is not there, and work that was changed since is. A merge can have nothing of the work, when a person
+// named it. Then the work counts as there while the commit in changed one of its files since base, or has one under another name: nobody
+// can tell more. Unlike ygg run rm it is an error when git cannot say. It fetches nothing and changes nothing there.
 func HasWork(ctx context.Context, gitDir, base, landed, merge, in string) (bool, error) {
 	dir, err := os.MkdirTemp("", "ygg-work-*")
 	if err != nil {
@@ -75,10 +77,34 @@ func HasWork(ctx context.Context, gitDir, base, landed, merge, in string) (bool,
 			continue
 		}
 		if len(work) == 0 {
-			return true, nil
+			return m.inAnotherForm(ctx, theirs, base, landed, in)
 		}
 		back, err := m.tookBack(ctx, work, base, at, in)
 		return err == nil && !back, err
+	}
+	return false, nil
+}
+
+// inAnotherForm reports whether the commit in changed a file of theirs, the changes from base to landed, or has one of them under another
+// name, as git tells a rename.
+func (m *merger) inAnotherForm(ctx context.Context, theirs map[string]changed, base, landed, in string) (bool, error) {
+	now, err := m.between(ctx, base, in)
+	if err != nil {
+		return false, err
+	}
+	for path := range theirs {
+		if _, changes := now[path]; changes {
+			return true, nil
+		}
+	}
+	out, err := m.run(ctx, "diff-tree", "-r", "-z", "-M", "-l0", "--diff-filter=R", "--name-status", landed, in)
+	if err != nil {
+		return false, err
+	}
+	for fields := strings.Split(out, "\x00"); len(fields) > 2; fields = fields[3:] { // R<similarity>, the old name, the new one
+		if _, ours := theirs[fields[1]]; ours {
+			return true, nil
+		}
 	}
 	return false, nil
 }
