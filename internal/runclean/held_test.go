@@ -16,7 +16,8 @@ import (
 
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := git.Run(context.Background(), dir, args...)
+	// git's maintenance goes on in the background after a commit, and its files come and go while a test looks at the folder.
+	out, err := git.Run(context.Background(), dir, append([]string{"-c", "maintenance.auto=false"}, args...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
