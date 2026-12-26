@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,6 +102,49 @@ func TestThePlannersWordsAreNoLineOfOdins(t *testing.T) {
 	plan.Parts = nil
 	if text, err := partsSection(bg, r, plan); err == nil {
 		t.Errorf("a plan of several repositories with no parts gives %q, want an error", text)
+	}
+}
+
+// A session that writes a public repository and reads files of a private one can put them where everybody reads them, so the person who
+// approves the plan is told, also of files that the landed commit would give.
+func TestTheGateSaysThatPrivateFilesReachAPublicRepository(t *testing.T) {
+	t.Parallel()
+	plan := planInParts(partOf(api), partOf(web, needs(api, "openapi.yaml")), partOf(report, needs(api, "openapi.yaml"), needsLive(web)))
+	r := fourRepositories(t, "unattended", readyParts, nil, plan)
+	said := func(reader string) string {
+		return `"repos/api" is private and "` + reader + `" is public: the session that writes "` + reader + `" reads these files of "repos/api"`
+	}
+	for name, c := range map[string]struct {
+		public []string
+		want   []string
+	}{
+		"all are private":         {nil, nil},
+		"all are public":          {[]string{api, web, report}, nil},
+		"the reader is public":    {[]string{report}, []string{report}},
+		"both readers are":        {[]string{web, report}, []string{web, report}},
+		"only the one read is":    {[]string{api}, nil},
+		"the one that is live is": {[]string{web}, []string{web}},
+	} {
+		children := r.Setup.Project.Umbrella.Children
+		for p, child := range children {
+			child.Visibility = gungnir.VisibilityPrivate
+			if slices.Contains(c.public, p) {
+				child.Visibility = gungnir.VisibilityPublic
+			}
+			children[p] = child
+		}
+		text, err := partsSection(bg, r, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, reader := range []string{web, report} {
+			if got, want := strings.Contains(text, said(reader)), slices.Contains(c.want, reader); got != want {
+				t.Errorf("%s: the gate says it of %s: %v, want %v\n%s", name, reader, got, want, text)
+			}
+		}
+		if got := strings.Count(text, "is private and"); got != len(c.want) {
+			t.Errorf("%s: the gate says it %d times, want %d\n%s", name, got, len(c.want), text)
+		}
 	}
 }
 

@@ -215,6 +215,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   came after it. They are in `.ygg-inputs/merged_files/<repository>/<path>`, each once, with the repository and the commit in the prompt, and go after the
   session as `api_contract` does. A part that needs none gets that word. Before the part starts each must be a regular file at that commit, and all of them at most 4 MiB together,
   else the run waits at `part-done` with the path. A later commit that mends it is given with `--merged`.
+  A session that writes a public repository can read files of a private one this way, so the plan gate says it for each such need, with the
+  files (`partsSection`, `Setup.VisibilityOf`).
 - Keeps what a run started with (`internal/run/kept.go`; change changes-across-repositories, T022): each realm, the skills that the graph names, as a
   session gets them, and a graph given as a folder, in `<run>/kept/`. A library graph is in `<run>/process/`. The run reads the copies from its
   first session on, and every open checks them by the hashes in `run.json`: a changed file, a link and an extra file are refused. A copy is made
