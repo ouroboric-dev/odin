@@ -119,7 +119,7 @@ func (c *command) backlogList(args []string) int {
 		c.printJSON(items)
 	} else {
 		for _, it := range items {
-			fmt.Fprintf(c.out, "%s\t%s\t%s\t%s\n", it.Key, it.Stage, it.State, it.Title)
+			fmt.Fprintf(c.out, "%s\t%s\t%s\t%s\n", backlog.Tame(it.Key), it.Stage, backlog.Tame(it.State), backlog.Tame(it.Title))
 		}
 	}
 	if left > 0 {
@@ -153,17 +153,17 @@ func (c *command) backlogGet(args []string) int {
 	}
 	it, err := cfg.Tracker.Stages.Apply(*ans.Item)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg backlog: the item %s is in the state %s, which the stage map does not name\n", ans.Item.Key, ans.Item.State)
+		fmt.Fprintf(c.err, "ygg backlog: the item %s is in the state %s, which the stage map does not name\n", backlog.Tame(ans.Item.Key), backlog.Tame(ans.Item.State))
 		return ExitFailed
 	}
 	if f.json {
 		return c.printJSON(it)
 	}
-	fmt.Fprintf(c.out, "key: %s\ntitle: %s\nstage: %s\nstate: %s\n", it.Key, it.Title, it.Stage, it.State)
+	fmt.Fprintf(c.out, "key: %s\ntitle: %s\nstage: %s\nstate: %s\n", backlog.Tame(it.Key), backlog.Tame(it.Title), it.Stage, backlog.Tame(it.State))
 	if it.URL != "" {
-		fmt.Fprintf(c.out, "url: %s\n", it.URL)
+		fmt.Fprintf(c.out, "url: %s\n", backlog.Tame(it.URL))
 	}
-	fmt.Fprintf(c.out, "\n%s\n", it.Body)
+	fmt.Fprintf(c.out, "\n%s\n", backlog.TameLines(it.Body))
 	return ExitDone
 }
 
@@ -235,7 +235,7 @@ func (c *command) backlogAdd(args []string) int {
 	if ans.Item == nil {
 		return c.backlogFail(fmt.Errorf("the adapter's answer to add holds no item"))
 	}
-	fmt.Fprintln(c.out, ans.Item.Key)
+	fmt.Fprintln(c.out, backlog.Tame(ans.Item.Key))
 	return ExitDone
 }
 

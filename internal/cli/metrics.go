@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -155,7 +156,7 @@ func (c *command) printJSON(v any) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "%s\n", b)
+	fmt.Fprintf(c.out, "%s\n", backlog.EscapeJSON(b))
 	return ExitDone
 }
 

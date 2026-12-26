@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -110,7 +112,7 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 	}
 	// Every rule of the protocol on an answer holds here, those on the news and on the version among them.
 	if err := schema.ValidateTrackerAnswer(data); err != nil {
-		return gungnir.TrackerAnswer{}, bad(faults(err))
+		return gungnir.TrackerAnswer{}, bad(shownFaults(data, c.Token, err))
 	}
 	var ans gungnir.TrackerAnswer
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -153,7 +155,19 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 	ans.NotSent, ans.Stale = redact(ans.NotSent, c.Token), redact(ans.Stale, c.Token)
 	item := func(it *gungnir.TrackerWireItem) {
-		it.Title, it.Body = redact(it.Title, c.Token), redact(it.Body, c.Token)
+		texts := []*string{&it.Ref, &it.Key, &it.Title, &it.Body, &it.State, &it.URL, &it.Parent, &it.Priority, &it.Type}
+		for i := range it.DependsOn {
+			texts = append(texts, &it.DependsOn[i])
+		}
+		for i := range it.Labels {
+			texts = append(texts, &it.Labels[i])
+		}
+		if it.Approved != nil {
+			texts = append(texts, &it.Approved.By, &it.Approved.At)
+		}
+		for _, t := range texts {
+			*t = redact(*t, c.Token)
+		}
 	}
 	if ans.Item != nil {
 		item(ans.Item)
@@ -167,6 +181,80 @@ func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 			e.States[i] = redact(e.States[i], c.Token)
 		}
 	}
+}
+
+// shownFaults is faults for an answer the schema refused. A fault quotes names and values of the answer, in a form in
+// which redact may not know the token again, so the faults are those of the answer with its texts redacted first.
+func shownFaults(data []byte, token string, err error) string {
+	if token == "" {
+		return faults(err)
+	}
+	var doc any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if derr := dec.Decode(&doc); derr != nil {
+		return derr.Error() // it quotes one character at most
+	}
+	// The copy below loses these two faults, and the fault itself would quote a name, so each has a line of its own.
+	if _, terr := dec.Token(); !errors.Is(terr, io.EOF) {
+		return "there is text after the JSON value"
+	}
+	if namedTwice(json.NewDecoder(bytes.NewReader(data))) {
+		return "a name appears twice in one object"
+	}
+	redacted, merr := json.Marshal(redactAll(doc, token))
+	if merr != nil {
+		return merr.Error()
+	}
+	if rerr := schema.ValidateTrackerAnswer(redacted); rerr != nil {
+		return faults(rerr)
+	}
+	return "it breaks the tracker protocol"
+}
+
+// namedTwice says that an object in the next value of dec, which is valid JSON, holds a name twice.
+func namedTwice(dec *json.Decoder) bool {
+	dec.UseNumber()
+	tok, err := dec.Token()
+	open, ok := tok.(json.Delim)
+	if err != nil || !ok {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			t, err := dec.Token()
+			name, _ := t.(string)
+			if err != nil || seen[name] {
+				return err == nil
+			}
+			seen[name] = true
+		}
+		if namedTwice(dec) {
+			return true
+		}
+	}
+	_, _ = dec.Token() // the closing bracket
+	return false
+}
+
+// redactAll is v, a decoded JSON value, with every name and text in it redacted.
+func redactAll(v any, token string) any {
+	switch v := v.(type) {
+	case string:
+		return redact(v, token)
+	case []any:
+		for i := range v {
+			v[i] = redactAll(v[i], token)
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for name, x := range v {
+			out[redact(name, token)] = redactAll(x, token)
+		}
+		return out
+	}
+	return v
 }
 
 // faults is the text of a failed check of an answer. The faults at a field come first: the protocol is one schema of
@@ -190,15 +278,16 @@ func faults(err error) string {
 // lineLimit is the most characters of a line that ygg prints from an adapter's news.
 const lineLimit = 500
 
-// Tame makes s fit to print on a terminal as one line: every line break and control character is a space, a character
-// that changes the direction of text is gone, and no more than 500 characters are left.
+// Tame makes a text of a tracker or of an adapter one line a person can be shown: a line break or another control
+// character or a Braille blank is a space, a character that is not seen is dropped (see unseen), and it is cut at
+// lineLimit characters.
 func Tame(s string) string {
 	out := make([]rune, 0, lineLimit)
 	for _, r := range s {
-		switch {
-		case turnsText(r):
+		if unseen(r) {
 			continue
-		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+		}
+		if spacedOut(r) {
 			r = ' '
 		}
 		if out = append(out, r); len(out) == lineLimit {
@@ -206,6 +295,40 @@ func Tame(s string) string {
 		}
 	}
 	return string(out)
+}
+
+// TameLines is Tame for a text of several lines, such as a body: it keeps the line breaks and the tabs, and is not cut.
+func TameLines(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unseen(r):
+			return -1
+		case r == '\n' || r == '\t' || !spacedOut(r):
+			return r
+		}
+		return ' '
+	}, strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
+// spacedOut says that r is shown as a space: a line break or another control character, and the Braille blank, which
+// stands between words.
+func spacedOut(r rune) bool {
+	return r == brailleBlank || unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+}
+
+// blank says that r is shown as nothing, or as room only, though it is no format character or mark by its category: a
+// blank letter, the blank of Braille, or a code point that Unicode says is not drawn.
+func blank(r rune) bool {
+	return r == brailleBlank || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+}
+
+const brailleBlank = '\u2800'
+
+// unseen says that r has no use in a title or a line: it is blank but no Braille blank, or a format character that changes the direction of
+// text or takes no room. The two joiners, which words and emoji need, and the signs that are written before a number are
+// kept, and so is a variation selector, which belongs to the sign before it.
+func unseen(r rune) bool {
+	return blank(r) && r != brailleBlank || unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && !unicode.Is(unicode.Prepended_Concatenation_Mark, r)
 }
 
 // News returns the lines a person should see about the tracker's copy, or nil. now is the time the age is counted to.
@@ -224,29 +347,49 @@ func News(ans gungnir.TrackerAnswer, now time.Time) []string {
 	return lines
 }
 
-// redact puts [REDACTED] for the token in s. It also looks for the token in s without the characters that Tame drops
-// and those of no width, which would else hide it until Tame joins its halves; when it is there, the text comes back
-// without them.
+// redact puts [REDACTED] for the token in s. It also looks for it in a bare copy of s, without the format characters, the
+// nonspacing marks (unicode.Cf and unicode.Mn) and the blank characters, which would else hide it. Only the stretch of s that holds it is
+// replaced: the rest stays as written, since in many languages such a mark is part of a letter.
 func redact(s, token string) string {
 	if token == "" {
 		return s
 	}
 	s = strings.ReplaceAll(s, token, "[REDACTED]")
-	bare := strings.Map(func(r rune) rune {
-		if turnsText(r) || r == '\u200b' || r == '\ufeff' || r == '\u00ad' || r == '\u2060' {
-			return -1
-		}
-		return r
-	}, s)
-	if strings.Contains(bare, token) {
-		return strings.ReplaceAll(bare, token, "[REDACTED]")
+	want, _ := bare(token)
+	if want == "" {
+		return s
 	}
-	return s
+	copied, at := bare(s)
+	var out strings.Builder
+	done := 0 // how much of s is written
+	for from := 0; ; {
+		i := strings.Index(copied[from:], want)
+		if i < 0 {
+			break
+		}
+		first, last := from+i, from+i+len(want)-1
+		out.WriteString(s[done:at[first]])
+		out.WriteString("[REDACTED]")
+		done, from = at[last]+1, last+1
+	}
+	out.WriteString(s[done:])
+	return out.String()
 }
 
-// turnsText says that r changes the direction of text.
-func turnsText(r rune) bool {
-	return r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
+// bare is s without its format characters, nonspacing marks and blank characters, and for each of its bytes the place in s. Bytes that are
+// no UTF-8 are kept.
+func bare(s string) (string, []int) {
+	out, at := make([]byte, 0, len(s)), make([]int, 0, len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.Mn, r) && !blank(r) {
+			for k := range size {
+				out, at = append(out, s[i+k]), append(at, i+k)
+			}
+		}
+		i += size
+	}
+	return string(out), at
 }
 
 // Describe asks the adapter what it is and what it can do, and checks it serves the umbrella's tracker type.
@@ -282,4 +425,35 @@ func Require(can *gungnir.TrackerCan, ability string) error {
 		return nil
 	}
 	return refuse("the adapter cannot %s (describe says can.%s is false)", ability, ability)
+}
+
+// Title is Tame for the title a run takes: without the blanks around it, and "" when nothing in it is seen.
+func Title(s string) string {
+	t := strings.TrimSpace(Tame(s))
+	for _, r := range t {
+		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.M, r) {
+			return t
+		}
+	}
+	return ""
+}
+
+// EscapeJSON writes each control and format character that a JSON text holds as it is as \uXXXX, so that a terminal
+// does not act on it. A program reads the same text: such a character can only stand inside a string.
+func EscapeJSON(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); {
+		r, size := utf8.DecodeRune(b[i:])
+		switch {
+		case r < 0x7f || !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r):
+			out = append(out, b[i:i+size]...)
+		case r > 0xffff:
+			high, low := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, high, low)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, r)
+		}
+		i += size
+	}
+	return out
 }

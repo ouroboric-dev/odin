@@ -1413,6 +1413,9 @@ Settings and the answer (tracker protocol version 2):
   `sandbox.engine` or has `sandbox.mounts`.
 - Every answer is checked with Gungnir's `ValidateTrackerAnswer` before any part of it is used, after the token is
   removed from it. An answer has the version of its request, or version 1 when it is an error.
+- An item's text that a person is shown, and the title a run takes from it, are plain text: a control character is a
+  space and a character that is not seen is dropped, while `--json`, `item.json` and the body in a brief keep the exact
+  text, `--json` and `item.json` with control and format characters written as `\uXXXX`.
 - `not_sent`, `stale` and `as_of` print on standard error, beside an error too, one line each, cut at 500 characters,
   with no control character and no character that changes the direction of text (`backlog.News`, `backlog.Tame`).
   The text of an `error` answer (`message`, `state`, `states`) is cut and cleaned the same way where it prints; the
