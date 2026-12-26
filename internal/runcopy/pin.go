@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
@@ -111,21 +112,66 @@ func (p Pin) CommitOf(ctx context.Context, version string) (string, error) {
 var pseudo = regexp.MustCompile(`^v[0-9].*[.-][0-9]{14}-([0-9a-f]{12})(?:\+incompatible)?$`)
 
 func (p Pin) fileAt(ctx context.Context, commit, path string) ([]byte, error) {
-	out, err := read(ctx, p.GitDir, "--literal-pathspecs", "ls-tree", "-z", commit, "--", filepath.ToSlash(path))
+	blob, err := p.blobAt(ctx, commit, path)
+	if err != nil || blob == "" {
+		return nil, err
+	}
+	return p.readBlob(ctx, blob)
+}
+
+// ErrNoFile and ErrFileTooLarge are why FileWithin gives no file.
+var (
+	ErrNoFile       = errors.New("there is no regular file")
+	ErrFileTooLarge = errors.New("the file is too large")
+)
+
+// FileWithin is the regular file at path in commit, ErrNoFile when it has none there, and ErrFileTooLarge when it has more than limit
+// bytes. It reads no contents of one that is too large.
+func (p Pin) FileWithin(ctx context.Context, commit, path string, limit int64) ([]byte, error) {
+	blob, err := p.blobAt(ctx, commit, path)
 	if err != nil {
 		return nil, err
+	} else if blob == "" {
+		return nil, ErrNoFile
+	}
+	size, err := read(ctx, p.GitDir, "cat-file", "-s", blob)
+	if err != nil {
+		return nil, p.lacking(ctx, err)
+	}
+	if n, err := strconv.ParseInt(size, 10, 64); err != nil {
+		return nil, err
+	} else if n > limit {
+		return nil, ErrFileTooLarge
+	}
+	return p.readBlob(ctx, blob)
+}
+
+// blobAt is the blob of the regular file at path in commit, "" when it has none there.
+func (p Pin) blobAt(ctx context.Context, commit, path string) (string, error) {
+	out, err := read(ctx, p.GitDir, "--literal-pathspecs", "ls-tree", "-z", commit, "--", filepath.ToSlash(path))
+	if err != nil {
+		return "", err
 	}
 	meta, _, _ := strings.Cut(out, "\t")
 	if f := strings.Fields(meta); len(f) == 3 && f[1] == "blob" && strings.HasPrefix(f[0], "100") {
-		data, err := at(p.GitDir).Output(ctx, "cat-file", "blob", f[2])
-		var partial *git.PartialCloneError
-		if err != nil && ctx.Err() == nil {
-			if _, why := git.OpenForeign(ctx, p.GitDir, p.GitDir); errors.As(why, &partial) {
-				return nil, fmt.Errorf("the repository %q is a partial clone (its config sets %s), which lacks the file: run git fetch --refetch --no-filter origin in it: %w",
-					p.GitDir, partial.Key, err)
-			}
-		}
-		return data, err
+		return f[2], nil
 	}
-	return nil, nil
+	return "", nil
+}
+
+func (p Pin) readBlob(ctx context.Context, blob string) ([]byte, error) {
+	data, err := at(p.GitDir).Output(ctx, "cat-file", "blob", blob)
+	return data, p.lacking(ctx, err)
+}
+
+// lacking is err, with what to run when the repository is a partial clone.
+func (p Pin) lacking(ctx context.Context, err error) error {
+	var partial *git.PartialCloneError
+	if err != nil && ctx.Err() == nil {
+		if _, why := git.OpenForeign(ctx, p.GitDir, p.GitDir); errors.As(why, &partial) {
+			return fmt.Errorf("the repository %q is a partial clone (its config sets %s), which lacks the file: run git fetch --refetch --no-filter origin in it: %w",
+				p.GitDir, partial.Key, err)
+		}
+	}
+	return err
 }

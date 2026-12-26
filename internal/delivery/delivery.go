@@ -104,7 +104,7 @@ func open(ctx context.Context, p runcopy.Place, s *run.State, runDir string) (*d
 	if err != nil {
 		return nil, nil, err
 	}
-	d := &delivery{id: s.ID, copy: p.Copy, own: filepath.Join(p.Dir, ".git"), branch: "refs/heads/" + run.Branch(s.ID)}
+	d := &delivery{id: s.ID, copy: p.Copy, own: filepath.Join(p.Dir, ".git"), branch: "refs/heads/" + run.Branch(s.ID), parts: s.Parts}
 	if info, err := os.Lstat(d.own); err != nil {
 		return nil, nil, err
 	} else if !info.IsDir() {
@@ -195,6 +195,7 @@ type delivery struct {
 	head    string // the commit of its main
 	branch  string // the full name of the run's branch
 	entries []*entry
+	parts   []run.PartRecord // of a run of several
 	// scratch is a folder that gets the objects and the index in place of the copy's git folder, which is then only read. It
 	// is "" for a delivery.
 	scratch string
@@ -331,9 +332,16 @@ func deliveredAt(was schema.DeliveredRepo) string {
 	return ""
 }
 
-// leaf is the entry of a leaf of the start commit, nil when nothing landed in it.
+// leaf is the entry of a leaf of the start commit, nil when nothing landed in it. What came to the leaf with the start of its part is
+// the work of others: a part delivers what landed after its start, and one that has not started delivers nothing.
 func (d *delivery) leaf(ctx context.Context, path string, was schema.DeliveredRepo) (*entry, error) {
 	l := d.copy.Leaves[path]
+	if i := slices.IndexFunc(d.parts, func(p run.PartRecord) bool { return p.Repository == path }); i >= 0 {
+		if d.parts[i].Start == "" {
+			return nil, nil
+		}
+		l.Start = d.parts[i].Start
+	}
 	source, err := runcopy.GitDirOf(d.own, l.Name)
 	landed := ""
 	if err == nil {

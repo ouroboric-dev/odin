@@ -330,7 +330,11 @@ func TestARevertedMergeIsNone(t *testing.T) {
 		ends(t, r)
 		// Once the part has begun, what becomes of the merge changes nothing for it.
 		fetched(t, r, api, revert)
-		if waits, err := waitFor(bg, r, *partRecord(r, report), api); err != nil || len(waits) != 0 {
+		own, err := operatorsPin(bg, r, report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waits, err := waitFor(bg, r, *partRecord(r, report), own, api); err != nil || len(waits) != 0 {
 			t.Errorf("a part that has begun waits for %v, %v", waits, err)
 		}
 	})
@@ -381,7 +385,7 @@ func TestThePinOfAMergedModule(t *testing.T) {
 	}
 	p := planInParts(partOf(lib), partOf(report, needs(lib, "a.txt")))
 	r := runInParts(t, "unattended", p, buildSteps(p), func(o *realmsSetup) {
-		o.leafFiles = map[string]map[string]string{lib: {"go.mod": "module " + module + "\n\ngo 1.26\n"}, report: {"go.mod": mod("v1.2.3")}}
+		o.leafFiles[lib]["go.mod"], o.leafFiles[report] = "module "+module+"\n\ngo 1.26\n", map[string]string{"go.mod": mod("v1.2.3")}
 	})
 	standsAt(t, r, report, lib)
 	fetched(t, r, report, func(in func(...string) string, put func(string, string)) {

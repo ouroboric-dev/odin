@@ -174,6 +174,9 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 	if err := withAPIContract(ctx, r, n, nil, extra); err != nil {
 		return schema.Implement{}, err
 	}
+	if err := withMergedFiles(ctx, r, n, nil, extra); err != nil {
+		return schema.Implement{}, err
+	}
 	text, err := promptFor(r, n, nil, extra)
 	if err != nil {
 		return schema.Implement{}, err
@@ -583,6 +586,9 @@ func (l *loopSteps) Review(ctx context.Context, attempt int, reviewer string, op
 		}
 	}
 	if err := withAPIContract(ctx, r, n, &rv, extra); err != nil {
+		return schema.Review{}, err
+	}
+	if err := withMergedFiles(ctx, r, n, &rv, extra); err != nil {
 		return schema.Review{}, err
 	}
 	// The prompt is built, and its input files written, before the snapshot: they are Odin's, not the reviewer's.

@@ -61,11 +61,11 @@ func TestRunPageOffersRejectWhereTheEngineTakesOne(t *testing.T) {
 		project := t.TempDir()
 		s := runsServer(t, project)
 		for i, n := range r.Nodes() {
-			for j, kind := range []gungnir.Gate{gungnir.GateDesign, gungnir.GateEscalation, gungnir.GateGuardrailChange} {
+			for j, kind := range []gungnir.Gate{gungnir.GateDesign, gungnir.GateEscalation, gungnir.GateGuardrailChange, gungnir.GatePartDone} {
 				at := func(st *run.State) {
 					st.Status, st.Position, st.Pending, st.PendingGate = run.StatusStopped, i, n.ID, kind
 				}
-				id := filepath.Base(copyRun(t, f, project, runID(3*i+j), at))
+				id := filepath.Base(copyRun(t, f, project, runID(4*i+j), at))
 				at(r.State)
 				c := stop{Want: engine.Rejectable(r), What: n.ID + " " + string(kind)}
 				// Built, and not asked of the server: that refuses the view of a run that never was at this step.

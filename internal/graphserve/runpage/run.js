@@ -378,8 +378,9 @@ var YggRun = (function () {
   function sameStop(a, b) { return !!a && !!b && a.node === b.node && a.gate === b.gate && a.since === b.since; }
 
   // rejectable is whether the stop of doc takes a rejection, as the engine says (engine.Rejectable): the step is a gate, or a loop
-  // that gave up. Without the graph it is not known here, and the engine refuses what it must.
+  // that gave up. A stop between two parts takes none. Without the graph the rest is not known here, and the engine refuses what it must.
   function rejectable(doc, view) {
+    if (doc.waiting && doc.waiting.gate === 'part-done') return false;
     const at = doc.run.current;
     if (!view) return true;
     if (!doc.waiting || !at) return false;

@@ -76,6 +76,24 @@ func TestDeliverAPart(t *testing.T) {
 		wantStates(t, r.deliver(t), "repos/api delivered, repos/web delivered, . delivered")
 		same(t, "the branch that was removed, at the end", at(t, r.modules("repos/api")), "")
 	})
+	t.Run("on top of the start of the part", func(t *testing.T) {
+		r := begin(t, "repos/api")
+		start := r.land(t, "repos/api", "theirs.txt") // main moved there, as at the start of a part
+		r.state.Parts = []run.PartRecord{{Part: schema.Part{Repository: "repos/api"}}}
+		if d, told := r.part(t, "repos/api"); len(d.Repositories) != 0 || len(told) != 0 {
+			t.Errorf("a part that has not started was delivered: %+v", d.Repositories)
+		}
+		r.state.Parts[0].Start = start
+		if d, told := r.part(t, "repos/api"); len(d.Repositories) != 0 || len(told) != 0 {
+			t.Errorf("a part in which nothing landed was delivered: %+v", d.Repositories)
+		}
+		landed := r.land(t, "repos/api", "one.txt")
+		d, _ := r.part(t, "repos/api")
+		wantStates(t, d, "repos/api delivered")
+		if e := d.Repositories[0]; e.Base != start || e.Landed != landed {
+			t.Errorf("the part was delivered from %s to %s, want %s to %s", e.Base, e.Landed, start, landed)
+		}
+	})
 	t.Run("a repository in which nothing landed", func(t *testing.T) {
 		r := begin(t, "repos/api")
 		d, told := r.part(t, "repos/api")

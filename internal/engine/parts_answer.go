@@ -170,7 +170,11 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		if !st.merged {
 			tried := *part
 			tried.Tries = []run.PartTry{{Looked: []string{repository}}}
-			waits, err := waitFor(ctx, r, tried, repository)
+			own, err := operatorsPin(ctx, r, part.Repository)
+			if err != nil {
+				return nil, nil, err
+			}
+			waits, err := waitFor(ctx, r, tried, own, repository)
 			if err != nil {
 				return nil, nil, err
 			}

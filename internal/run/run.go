@@ -945,7 +945,7 @@ func (r *Run) startLeaf(ctx context.Context, l *leaf.Leaf, repo string) (LeafRec
 	if err != nil {
 		return LeafRecord{}, err
 	}
-	rec, err := r.leafRecord(ctx, repo, base)
+	rec, err := r.LeafRecordAt(ctx, repo, base)
 	if err != nil {
 		return LeafRecord{}, err
 	}
@@ -973,9 +973,9 @@ func takeBranch(ctx context.Context, l *leaf.Leaf, branch string) error {
 	return err
 }
 
-// leafRecord is the record of a leaf that joins the run at head: its branch, the realm that provides it and, in a run
+// LeafRecordAt is the record of a leaf that joins the run at head: its branch, the realm that provides it and, in a run
 // with no design input, the hash of its own design.
-func (r *Run) leafRecord(ctx context.Context, repo, head string) (LeafRecord, error) {
+func (r *Run) LeafRecordAt(ctx context.Context, repo, head string) (LeafRecord, error) {
 	rl, err := r.Setup.RealmOf(repo)
 	if err != nil {
 		return LeafRecord{}, err
@@ -1019,6 +1019,7 @@ type Run struct {
 	Grader   Grader          // runs the hidden suite; nil unless the config has a grader and a sandbox section
 	Releaser Releaser        // builds the releases of the export; nil adds none
 	nodes    []schema.Node   // the nodes of the run, with foreach nodes expanded; see Nodes
+	Starts   []string        // what this process says of each part that it started, which Advance hands on
 	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder, what the run cannot do with a website's design
 }
 
@@ -1931,6 +1932,19 @@ func Quarantines(g gungnir.Gate) bool {
 	return g == gungnir.GatePolicyViolation || g == gungnir.GateRealSecrets
 }
 
+// startStopped reports whether the start of the part of leaf p was stopped before its branch moved: the record is ahead of a leaf in
+// which no session has worked, so a reset discards nothing.
+func (r *Run) startStopped(ctx context.Context, l *leaf.Leaf, p string, rec LeafRecord) (bool, error) {
+	if !slices.ContainsFunc(r.State.Parts, func(part PartRecord) bool { return part.Repository == p && part.Start == "" }) {
+		return false, nil
+	}
+	if changed, err := l.Git(ctx, "status", "--porcelain"); err != nil || changed != "" {
+		return false, err
+	}
+	since, err := l.Git(ctx, "rev-list", "--max-count=1", "HEAD", "^"+rec.Checkpoint)
+	return err == nil && since == "", err
+}
+
 // DiscardWork puts leaf p back to its run's last checkpoint, as a resume does for a node that restarts
 // (spec §4.3): what the work since then changed is saved to refs/ygg/<run>/discarded/<n> first, so
 // Odin never discards work it didn't make. In a run with a sandbox that work was never scanned for
@@ -1942,6 +1956,14 @@ func (r *Run) DiscardWork(ctx context.Context, p string) error {
 	l, err := r.Leaf(p)
 	if err != nil {
 		return err
+	}
+	if starting, err := r.startStopped(ctx, l, p, rec); err != nil {
+		return err
+	} else if starting {
+		if err := l.Reset(ctx, rec.Branch, rec.Checkpoint); err != nil {
+			return fmt.Errorf("resetting %s to its checkpoint: %w", p, err)
+		}
+		return nil
 	}
 	saved, _ := l.Git(ctx, "for-each-ref", "--format=%(refname)", "refs/ygg/"+s.ID+"/discarded/")
 	ref := fmt.Sprintf("refs/ygg/%s/discarded/%d", s.ID, strings.Count(saved, "\n")+min(len(saved), 1)+1)

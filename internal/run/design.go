@@ -71,7 +71,7 @@ func isWebsite(rl *realm.Realm) bool { return rl.Pack.Leaf != nil && rl.Pack.Lea
 // designNotes is what the start of a run says about the design/ of the project's websites, on one line each: which it
 // cannot read, with the reason, and with no design input also that it cannot change one, and which are not sound or not
 // checked out. A task may never touch such a website, so none of it stops the start: a website that cannot be read stops
-// the run when it joins (leafRecord), or with a design input at its first check (DesignProblem). It checks out nothing.
+// the run when it joins (LeafRecordAt), or with a design input at its first check (DesignProblem). It checks out nothing.
 func (s *Setup) designNotes(ctx context.Context) []string {
 	var notes, away, none []string
 	sites := 0

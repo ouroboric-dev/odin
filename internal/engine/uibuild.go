@@ -39,6 +39,8 @@ func sessionInput(r *run.Run, n schema.Node, who, name string, extra map[string]
 		return screensBody(r, n, who, extra, files)
 	case schema.SourceAPIContract:
 		return apiContractBody(who, extra, files)
+	case schema.SourceMergedFiles:
+		return mergedFilesBody(who, extra, files)
 	case schema.SourceScenarios:
 		return scenariosInput(r, n, who, files)
 	}
