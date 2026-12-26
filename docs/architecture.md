@@ -68,7 +68,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   With `--disposable-clone`, and for `ygg bridge`, which makes a project of its own, the run works in place. `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
-  before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits that
+  before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits of what is checked out that the start or the pin lacks, commits that
   `origin` lacks, a branch behind `origin`, a pin behind the leaf's default branch, and files in Git LFS. Both only read, and fetch
   nothing. A name or path from a repository is joined to a folder only when it is plain (`runcopy.GitDirOf`), and no
   part of the way is a symbolic link. A status names the git folder that Odin chose, takes no lock, leaves submodules
@@ -104,8 +104,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   began, whose folder may be deleted; one that a ygg may be starting now, when something changed there in the last hour; and a
   damaged one. It is damaged when it can hold work: a line of a ledger, a ref of the run, a commit that `copy.json` does not know, a
   file that git does not have as it is, a linked working tree, anything beside the copy, or a repository that is gone or cannot be read. A
-  run's first branch comes after its `run.json`. `ygg doctor --host` gives no `rm -r` for a damaged one either. Not seen: a commit of a person in
-  a copy that lost its `copy.json`, when git kept no log of its refs there.
+  run's first branch comes after its `run.json`. `ygg doctor --host` gives no `rm -r` for a damaged one either. With no `copy.json` the
+  copy may be one that a killed ygg did not finish: a clone or a checkout that was cut off is then no work, but for a file whose content git does
+  not have and an object that is in no pack, since `runcopy.Make` leaves all that it fetches in packs. A file that the kill cut off within its bytes counts
+  as work. Not seen: a commit of a person in a copy that lost its `copy.json`, when git packed it and kept no log of its refs there.
   A link to a copy is that copy (`runcopy.Beside`). A folder with no `copy.json` is a copy that was never finished and is passed
   over; a `copy.json` that is not a regular file of at most 16 MB (`tree.ReadNote`, which never waits), does not parse, has
   another version, or names another run or a name that is not plain, is

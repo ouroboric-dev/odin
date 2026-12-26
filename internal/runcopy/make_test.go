@@ -138,6 +138,9 @@ func whole(t *testing.T, c *Copy, dir string) {
 			t.Errorf("%q is not clean: %s", path, st)
 		}
 		run(t, repo, "fsck", "--connectivity-only")
+		if alone, err := standsAlone(t.Context(), run(t, repo, "rev-parse", "--absolute-git-dir")); err != nil || alone {
+			t.Errorf("%q has an object that is in no pack: %v", path, err)
+		}
 	}
 	if st := run(t, dir, "submodule", "status"); strings.ContainsAny(st, "+U") {
 		t.Errorf("git submodule status: %s", st)
@@ -418,7 +421,7 @@ func TestMakeLeaves(t *testing.T) {
 			if c.Leaves["engine/a"].GitDir == "" {
 				t.Error("the leaf was cloned from its address")
 			}
-			if notes, err := Notes(t.Context(), project, ""); err != nil || len(notes) > 0 {
+			if notes, err := Notes(t.Context(), project, ""); err != nil || slices.ContainsFunc(notes, func(n string) bool { return !strings.HasPrefix(n, "the project: you are on old") }) {
 				t.Errorf("Notes() = %q, %v; want none of leaves that are not in this working tree", notes, err)
 			}
 		}

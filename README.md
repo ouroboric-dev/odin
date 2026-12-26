@@ -390,7 +390,7 @@ Upper and lower case do not count in these names.
 product in a company's tree it takes the product, not the company. `--project` names the project's own folder, and one
 that holds no project file is refused. A project file that is there and cannot be read is refused by its name, and no
 folder above it is tried. Before anything else happens it prints which project it took, `project: <path>`, the branch and the
-commit that the run starts from, `branch: <name>` and `start: <commit>`, and the config. With no `--config` it reads `factory.yaml` in the current folder, else the one in
+commit that the run starts from, `branch: <name>` and `start: <commit>`, the config, and the id of the run, `run: <run-id>`. With no `--config` it reads `factory.yaml` in the current folder, else the one in
 the work folder that `config.yaml` names, and it prints which file it read, `config: <path>`. A `factory.yaml` in the
 current folder that cannot be read or is not valid is refused, and the other is not tried; with neither file, the
 refusal names both paths. A `--config` that is given is the only file tried. A `factory.yaml` that is found
@@ -407,8 +407,8 @@ current folder for `--project`, unless they say otherwise, and `factory.yaml` in
 `ygg run` works in a copy of its own, `runs/<run-id>/` in the work folder that `config.yaml` names. Your checkout stays as it is: no
 branch of it is switched, no file of it changes, and no container is given it. The run starts from the head of the project's default
 branch, or from the commit, branch or tag that `--from` names, with each leaf at its pin there. What that leaves out, such as files
-that you have not committed, is said in a warning before the first session. A graph that is not there or a role that the config lacks is
-refused before the copy is made, and a start that is refused or interrupted later removes the copy again. When the run is done, its work is on the branch
+that you have not committed, or the commits of another branch that you are on, is said in a warning before the first session, with what brings them in. A graph that is not there or a role that the config lacks is
+refused before the copy is made, and a start that is refused or interrupted later removes the copy again. After a `ygg` that was killed while it copied, `ygg view status <run-id>` says whether the folder may be deleted. When the run is done, its work is on the branch
 `ygg/<run-id>` in each of your repositories that it changed. When one of them cannot take it, `ygg` exits with 1, the work stays in the copy, and
 `ygg run resume <run-id>` delivers it. A run that stopped, paused or failed delivers nothing, and `ygg` says where its copy is.
 
@@ -416,8 +416,8 @@ After `ygg` was killed, what the session wrote is in the copy until `ygg run res
 discards the files that were not committed and does not save them, since no scan has seen them, and keeps the commits under
 `refs/ygg/<run-id>/discarded/` in the copy. In a run with no sandbox the files are kept there too. The text after a failure says which holds.
 
-Two runs of one project can go on at once, each in its own copy. They share the caps of a day: near a cap, the sessions that already
-run can pass it together, by at most what one session of each may still cost.
+Two runs of one project can go on at once, each in its own copy. They share the caps of a day. A cap can be passed by
+what the sessions that already run may still cost, and one run can have several open.
 
 A command that takes one run id works from any folder: `ygg run resume`, `approve`, `reject`, `retry`, `review`, `grade`,
 `score`, `record` and `report`, `ygg view status` and `metrics`, `ygg graph --run`, and the rename. It looks for a copy of

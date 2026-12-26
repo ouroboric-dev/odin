@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -466,6 +467,23 @@ func TestAResumeNamesTheCommandThatSendsAKeptUpdate(t *testing.T) {
 	}
 	if _, err := os.Lstat(kept); err != nil {
 		t.Errorf("the resume sent it: %v", err)
+	}
+}
+
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestADeliveryThatAPersonStops(t *testing.T) {
+	work := workFolder(t)
+	_, copied, id := doneToy(t, work)
+	t.Chdir(t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var out, said bytes.Buffer
+	c := &command{ctx: ctx, out: &out, err: &said, beforeDelivery: cancel}
+	code := c.runGroup([]string{"resume", id})
+	want := "Run " + id + " is done, but the delivery of its work was stopped by you.\nNothing is lost: the work is in the run's copy, " + copied +
+		".\nTo go on with it, run:\nygg run resume " + id + "\n"
+	if code != ExitFailed || out.String() != want {
+		t.Errorf("exit %d:\n%s%s\nwant\n%s", code, out.String(), said.String(), want)
 	}
 }
 

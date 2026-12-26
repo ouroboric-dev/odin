@@ -110,7 +110,11 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 		}
 	}
 	var l deliveryLines
+	again := "Once that is put right"
 	switch {
+	case failed != nil && c.ctx.Err() != nil: // git's own message says that it was killed
+		say(false, "the delivery of its work was stopped by you.\n")
+		again = "To go on with it"
 	case failed != nil:
 		say(false, "the delivery of its work did not end: %s\n", sentence(failed.Error()))
 	case d == nil:
@@ -150,7 +154,7 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 	if place.InCopy() && delivery.CheckCopy(ctx, place) == nil {
 		fmt.Fprintf(c.out, "Nothing is lost: the work is in the run's copy, %s.\n", shown(place.Dir))
 	}
-	fmt.Fprintf(c.out, "Once that is put right, run:\n%s\n", run.Command("", "run resume", s.ID))
+	fmt.Fprintf(c.out, "%s, run:\n%s\n", again, run.Command("", "run resume", s.ID))
 	return ExitFailed
 }
 

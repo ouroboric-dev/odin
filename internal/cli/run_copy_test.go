@@ -145,6 +145,9 @@ func TestARunFromASubmoduleOfACompany(t *testing.T) {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	place, id := onlyRun(t, work)
+	if lines := strings.Split(out, "\n"); len(lines) < 5 || lines[0] != "project: "+dir || lines[4] != "run: "+id {
+		t.Errorf("the first lines do not name the run and the project:\n%s", out)
+	}
 	if !delivered(t, leaf, id) {
 		t.Errorf("the leaf has the branches %s", branches(t, leaf))
 	}

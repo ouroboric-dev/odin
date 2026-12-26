@@ -258,8 +258,9 @@ func copyName(origin, project string) (string, error) {
 	return name, nil
 }
 
-// quiet keeps the address of the source out of the logs of a copy, and git from tidying up in the background.
-var quiet = []string{"-c", "core.logAllRefUpdates=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
+// quiet keeps the address of the source out of the logs of a copy, and git from tidying up in the background. What git fetches stays in
+// packs, so an object that stands alone in a copy is not of Make (standsAlone).
+var quiet = []string{"-c", "core.logAllRefUpdates=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.unpackLimit=1"}
 
 func quietly(ctx context.Context, r git.Repo, args ...string) error {
 	_, err := r.Run(ctx, slices.Concat(quiet, args)...)
