@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -224,3 +225,54 @@ func TestRetryRefusesBadUsageAndAReasonOfMoreThanOneLine(t *testing.T) {
 		t.Errorf("the usage lacks ygg run retry:\n%s", errOut)
 	}
 }
+
+// A run that waits before a part of the plan says what to do. A resume and an approval that finds nothing new end with exit code 3, a
+// rejection is refused, and the retry takes the run up again. No plan of several parts starts yet, so the test makes the wait.
+func TestARunThatWaitsBeforeAPart(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, _, _ := givenUpGallery(t)
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const waits, on = "repos/api", "repos/web"
+	for i, f := range s.Features {
+		if f.ID == "gallery-T004" { // the task that depends on the given-up one, moved to the other repository
+			s.Features[i].Status, s.Features[i].Why, s.Features[i].Layer = schema.TaskTodo, "", waits
+		}
+	}
+	s.Parts = []run.PartRecord{{Part: schema.Part{Repository: on, Alone: "x", Needs: []schema.Need{}}},
+		{Part: schema.Part{Repository: waits, Alone: "x", Needs: []schema.Need{{Repository: on, Reason: "x"}}}}}
+	s.Status = run.StatusFailed
+	if err := s.Save(runDir); err != nil {
+		t.Fatal(err)
+	}
+	want := "Run " + id + " waits before the part \"" + waits + "\", at the approval point part-done. Nothing runs meanwhile. What to do:\n" +
+		"- \"" + on + "\": the task gallery-T002 was given up, and \"" + waits + "\" needs all of this part. To take it up again and go on, run: ygg run retry " + id + " gallery-T002 --project " + dir + "\n"
+	for i, args := range [][]string{{"run", "resume", id}, {"run", "resume", id}, {"run", "approve", id, "part-done"}} {
+		before := runFiles(t, runDir)
+		if code, out, errOut := ygg(t, append(args, "--project", dir)...); code != ExitStopped || out != want {
+			t.Fatalf("%q: exit %d, want %d:\n%s%s\nwant\n%s", args, code, ExitStopped, out, errOut, want)
+		}
+		if after := runFiles(t, runDir); i > 0 && linesOfLedger(after) != linesOfLedger(before) {
+			t.Errorf("%q wrote to the ledger", args)
+		}
+	}
+	if code, out, errOut := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "\nwaiting:  part-done, before ") {
+		t.Errorf("status: exit %d, without the name that approve takes:\n%s%s", code, out, errOut)
+	}
+	if code, _, errOut := ygg(t, "run", "reject", id, "part-done", "--reason", "No.", "--project", dir); code != ExitRefused {
+		t.Errorf("reject: exit %d, %s", code, errOut)
+	}
+	// The retry builds the task and goes on. This run is in place, so nothing can be delivered, and the part waits for that now.
+	code, out, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--project", dir)
+	if code != ExitStopped || !strings.Contains(out, "\n- \""+on+"\": its work is not on the branch "+run.Branch(id)+" of your repository: \"it was not delivered\" Once that is put right, run: ygg run approve "+id+" part-done") {
+		t.Errorf("retry: exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
+	}
+	if s, err = run.LoadState(runDir); err != nil || s.Features[1].ID != "gallery-T002" || s.Features[1].Status != schema.TaskDone {
+		t.Errorf("after the retry the tasks are %+v, %v", s.Features, err)
+	}
+}
+
+// linesOfLedger is how many lines the ledger has in what runFiles returned.
+func linesOfLedger(files string) int { return strings.Count(files, `"ygg.run.id"`) }

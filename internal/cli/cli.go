@@ -614,16 +614,16 @@ func parseExpectedStop(text string) (*expectedStop, error) {
 	return &expectedStop{gate: gungnir.Gate(kind), since: since}, nil
 }
 
-// check refuses an answer to another stop than the one that r waits at, at the node. With no expected stop it takes any.
+// check refuses an answer to another stop than the one that r waits at, under the name that the command gives it. With no expected stop it takes any.
 func (e *expectedStop) check(r *run.Run, node string) error {
 	if e == nil {
 		return nil
 	}
-	since, err := runview.NewReader(1).PendingSince(r.Dir, node)
+	since, err := runview.NewReader(1).PendingSince(r.Dir, r.State.Pending) // the ledger names the node, also between two parts
 	if err != nil {
 		return err
 	}
-	if r.State.Pending != node || r.State.PendingGate != e.gate || !since.Equal(e.since) {
+	if r.State.WaitsAt() != node || r.State.PendingGate != e.gate || !since.Equal(e.since) {
 		return fmt.Errorf("the answer is not to the stop that run %s waits at now, so it was not given. Load the page again", r.State.ID)
 	}
 	return nil
@@ -755,6 +755,10 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		}
 		return c.reportDone(r.State, place, d, err)
 	case run.StatusStopped:
+		if r.State.PendingGate == gungnir.GatePartDone {
+			c.reportWait(r, out)
+			return ExitStopped
+		}
 		approve, reject := engine.Approvable(r), engine.Rejectable(r)
 		gates := filepath.Join(r.Dir, "gates")
 		if r.State.PendingGate == gungnir.GateUI {
@@ -787,6 +791,17 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		}
 		fmt.Fprintf(c.err, "Run %s failed: %s\n%s%s", id, metrics.Clean(fmt.Sprint(out.Err)), inItsCopy(place), hint)
 		return ExitFailed
+	}
+}
+
+// reportWait prints what a person does before the next part, one line for each part that it waits for.
+func (c *command) reportWait(r *run.Run, out engine.Outcome) {
+	fmt.Fprintf(c.out, "Run %s waits before the part %q, at the approval point %s. Nothing runs meanwhile. What to do:\n", r.State.ID, out.Part, out.Gate)
+	for _, w := range out.Waits {
+		fmt.Fprintf(c.out, "- %s\n", w.Line())
+	}
+	if len(out.Waits) == 0 {
+		fmt.Fprintf(c.out, "- run: %s\n", r.State.Command("run approve", out.Gate))
 	}
 }
 
@@ -865,7 +880,11 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		}
 	}
 	if s.Pending != "" {
-		fmt.Fprintf(c.out, "waiting:  %s (%s)\n", s.Pending, s.PendingGate)
+		if at := s.WaitsAt(); at != s.Pending { // no node of the graph has that name
+			fmt.Fprintf(c.out, "waiting:  %s, before %s\n", at, s.Pending)
+		} else {
+			fmt.Fprintf(c.out, "waiting:  %s (%s)\n", at, s.PendingGate)
+		}
 	}
 	for _, why := range owed {
 		fmt.Fprintf(c.out, "delivery: %s\n", why)

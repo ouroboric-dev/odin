@@ -34,7 +34,11 @@ func idle(events []gungnir.Event, end time.Time) (approval, stopped []span) {
 	for i, e := range events {
 		switch e.Name {
 		case gungnir.EventGatePending:
-			if j := next(events, i, gungnir.EventGateApproved, gungnir.EventGateRejected); j >= 0 {
+			ends := []gungnir.EventName{gungnir.EventGateApproved, gungnir.EventGateRejected}
+			if e.Gate == string(gungnir.GatePartDone) { // ygg run retry ends that wait too, and logs a resume
+				ends = append(ends, gungnir.EventRunResumed)
+			}
+			if j := next(events, i, ends...); j >= 0 {
 				approval = append(approval, span{e.Time, events[j].Time})
 			}
 		case gungnir.EventRunPaused, gungnir.EventRunFailed:
