@@ -157,7 +157,8 @@ func cutFolders(text string, folders []string) string {
 			}
 			before, after := text[:len(text)-len(rest)+at], rest[at+len(name):]
 			out.WriteString(rest[:at])
-			if beginsAPath(before) && endsAName(after) {
+			// After a folder that is cut comes a path below it, and that is no other folder.
+			if beginsAPath(before) && !strings.HasSuffix(before, redacted) && endsAName(after) {
 				out.WriteString(redacted)
 			} else {
 				out.WriteString(name)

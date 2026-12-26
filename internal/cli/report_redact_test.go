@@ -481,6 +481,11 @@ func TestFoldersAreCutWhole(t *testing.T) {
 			t.Errorf("%s: cutFolders(%q) = %q, want %q", name, c.text, got, c.want)
 		}
 	}
+	// What follows a folder that is cut is a path below it, not another folder.
+	text, want := "/work/ada/p/repos/api/a.go /repos/go/pack.yaml /repos/x", "[REDACTED]/repos/api/a.go [REDACTED]/pack.yaml [REDACTED]/x"
+	if got := cutFolders(text, []string{"/repos/go", "/repos", "/work/ada/p"}); got != want {
+		t.Errorf("below another folder: %q, want %q", got, want)
+	}
 	dir := filepath.Join(t.TempDir(), "real")
 	link := filepath.Join(t.TempDir(), "link")
 	if err := errors.Join(os.Mkdir(dir, 0o755), os.Symlink(dir, link)); err != nil {
