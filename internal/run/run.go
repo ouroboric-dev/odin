@@ -1425,6 +1425,24 @@ type Item struct {
 	JSON                        []byte
 }
 
+// Warned is a Start or an Open that was refused after it did something that the operator has to hear of, such as
+// stopping a sandbox that left a volume: the run that would hand Warn on is not there. It reads as the refusal.
+type Warned struct {
+	Warn []string
+	err  error
+}
+
+func (e *Warned) Error() string { return e.err.Error() }
+func (e *Warned) Unwrap() error { return e.err }
+
+// warned is err with what r has to say, if it has something and there is an err.
+func (r *Run) warned(err error) error {
+	if err == nil || len(r.Warn) == 0 {
+		return err
+	}
+	return &Warned{r.Warn, err}
+}
+
 // Start prepares a new run, then creates its directory, run.json and first ledger line, creates
 // the leaves the project lacks, and starts the run's branch in every leaf. If Prepare refuses, the
 // model server can't ready the run's local model, or the run can't be recorded, nothing is left behind.
@@ -1533,7 +1551,7 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 			r.Close()
 			os.RemoveAll(dir)
 			os.RemoveAll(ResourcesDir(project))
-			return nil, err
+			return nil, r.warned(err)
 		}
 	}
 	if err := r.begin(ctx); err != nil {
@@ -1541,9 +1559,9 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		r.Log(gungnir.Event{Name: gungnir.EventRunFailed, Result: r.State.Error})
 		r.Save()
 		r.Close()
-		return nil, &Failed{ID: id, Err: err}
+		return nil, r.warned(&Failed{ID: id, Err: err})
 	}
-	return r, r.Save()
+	return r, r.warned(r.Save())
 }
 
 // newDir makes the folder of a new run of project, and returns the run's id: id, or a new one for "". A folder that is there is
@@ -1909,7 +1927,7 @@ func prepareResumed(ctx context.Context, project, dir string, s *State, mode gun
 }
 
 // open loads and checks the run in dir. goesOn opens a run that is done as one that goes on (OpenForRetry).
-func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, opened openOptions, ready, goesOn bool) (*Run, error) {
+func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, opened openOptions, ready, goesOn bool) (_ *Run, err error) {
 	s, err := LoadState(dir)
 	if err != nil {
 		return nil, err
@@ -1982,6 +2000,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 	}
 	s.CommandProject = opened.project
 	r := &Run{Project: setup.Project.Dir, Operator: opened.operator.Project, Dir: dir, State: s, Setup: setup, Ledger: l, unlock: func() {}, Moved: was}
+	defer func() { err = r.warned(err) }()
 	if r.nodes, err = setup.NodesFor(s); err != nil { // State.check made it once, so this holds
 		l.Close()
 		return nil, err

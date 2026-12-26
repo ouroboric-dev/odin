@@ -261,6 +261,7 @@ func (c *command) mode(f *flags) (gungnir.Mode, bool) {
 }
 
 func (c *command) refuse(err error) int {
+	c.sayLost(err)
 	shell.Tell(c.err, "ygg: %v\n", err)
 	return ExitRefused
 }
@@ -390,6 +391,7 @@ func (c *command) runStart(args []string) int {
 		return ExitRefused
 	}
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
+		c.sayLost(err)
 		c.indexFailedStart(ws, f, failed.ID)
 		if tracker != nil {
 			if st, lerr := run.LoadState(run.Dir(f.project, failed.ID)); lerr == nil {
@@ -801,10 +803,22 @@ func (c *command) retry(args []string) int {
 // tellWarnings prints what the run could not do since the last time, such as a volume of a sandbox that stays. The engine's
 // Advance hands on what comes while it runs.
 func (c *command) tellWarnings(r *run.Run) {
-	for _, w := range r.Warn { // each warning ends with its own next step
+	c.sayWarnings(r.Warn)
+	r.Warn = nil
+}
+
+// sayLost says, before err itself, the warnings of a run that err left nobody to hand on.
+func (c *command) sayLost(err error) {
+	var w *run.Warned
+	if errors.As(err, &w) {
+		c.sayWarnings(w.Warn)
+	}
+}
+
+func (c *command) sayWarnings(warnings []string) {
+	for _, w := range warnings { // each warning ends with its own next step
 		shell.Tell(c.err, "ygg: warning: %s.\n", w)
 	}
-	r.Warn = nil
 }
 
 // advance walks the run and reports where it stopped. A run that is done, failed or paused gets its end line in the
@@ -812,6 +826,7 @@ func (c *command) tellWarnings(r *run.Run) {
 func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
+		c.sayWarnings(out.Warn)
 		place, _ := placeOfRun(r)
 		shell.Tell(c.err, "ygg: run %s: %v\n%s", r.State.ID, err, shell.Own(inItsCopy(place)))
 		return ExitFailed
@@ -824,9 +839,7 @@ func (c *command) advance(r *run.Run) int {
 // reportAdvance prints where the run stopped and returns the exit code for it.
 func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	id := r.State.ID
-	for _, w := range out.Warn { // each warning ends with its own next step
-		shell.Tell(c.err, "ygg: warning: %s.\n", w)
-	}
+	c.sayWarnings(out.Warn)
 	for _, s := range out.Starts {
 		shell.Tell(c.out, "In run %s %s.\n", id, s)
 	}

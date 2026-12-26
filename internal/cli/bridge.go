@@ -231,6 +231,7 @@ func (c *command) exportProduct(project, dst string) error {
 	defer done()
 	r, err := run.OpenForExport(c.ctx, project, s.ID, run.Hooks{})
 	if err != nil {
+		c.sayLost(err)
 		return err
 	}
 	defer r.Close()
