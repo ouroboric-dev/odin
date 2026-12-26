@@ -139,6 +139,13 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		} else if moved {
 			continue
 		}
+		if err := deliverParts(ctx, r); err != nil {
+			var nf *nodeFailure
+			if errors.As(err, &nf) {
+				return fail(r, nodes[min(s.Position, len(nodes)-1)], nf.err)
+			}
+			return Outcome{}, err
+		}
 		if err := startTask(ctx, r, nodes); err != nil {
 			var nf *nodeFailure
 			if errors.As(err, &nf) {

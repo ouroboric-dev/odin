@@ -150,6 +150,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   So `delivered` says that the branch was put there once, not that the commits are still there. `Undelivered` says what is left to deliver and starts no
   program: it reads `delivery.json`, the checkpoints of `run.json`, and, for the project itself, whether the copy's `main` is still
   the commit that `refs/ygg/<run-id>/delivered` names, which `Deliver` sets at its end.
+- Delivers a part of a run while the run goes on (`deliverParts` in `internal/engine`, `delivery.DeliverPart`; change changes-across-repositories). In a plan of several
+  repositories a part is the tasks of one of them. Between two tasks the engine delivers each part whose tasks are all done or given up,
+  except the last one: that and the project's own branch are delivered at the end. A part with a task that was given up stays in the
+  copy while another part needs it, and is delivered with what landed when none does. `delivery.json` then has the entries of the
+  parts alone, and the end adds the rest. An entry that stays `pending` gives its reason, stops nothing and is tried again after the next task.
+  The ledger gets `part_delivered` once the branch is there and before the entry says `delivered`, so after a kill the line can be there twice
+  and is never missing. `spec.md` beside `delivery.json` is the published delta, or the proposal of a graph that has no delta.
 - Finishes a delivery with `ygg run resume` (`internal/cli/deliver.go`). The command looks at `run.json` and `delivery.Undelivered` before
   it reads a config, sends a tracker update that waits or opens the run, so nothing but the copy and the operator's repositories
   can stop it. It takes the run's lock, looks again, calls `Deliver` alone, and gives the run an end line in the index when its last
