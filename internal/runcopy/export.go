@@ -1,0 +1,49 @@
+package runcopy
+
+import (
+	"context"
+	"path/filepath"
+
+	"github.com/ouroboric-dev/odin/internal/git"
+)
+
+// Fetch brings commit from the repository of the git folder source into the one of the git folder to, and changes no ref
+// and no FETCH_HEAD there. The working tree that source belongs to need not be there.
+func Fetch(ctx context.Context, source, commit, to string) error {
+	_, err := git.RunAlone(ctx, to, "--git-dir="+to, "--work-tree="+to, "fetch", "-q", uploadPack, "--no-tags",
+		"--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--", source, commit)
+	return err
+}
+
+// SubmoduleNames is the name of each submodule in the .gitmodules of commit, by its path. Every name and path there is
+// plain, or it is an error.
+func SubmoduleNames(ctx context.Context, gitDir, commit string) (map[string]string, error) {
+	all, err := submodules(ctx, gitDir, commit)
+	names := map[string]string{}
+	for path, m := range all {
+		names[path] = m.name
+	}
+	return names, err
+}
+
+// OriginAddress is the address of the origin of the repository of gitDir, as Address has it: "" for none.
+func OriginAddress(ctx context.Context, gitDir string) (string, error) {
+	raw, err := originOf(ctx, gitDir)
+	if err != nil || raw == "" {
+		return "", err
+	}
+	return Address(raw), nil
+}
+
+// SubmoduleAddress is the address of the submodule name that the project's copy got when it was made: that of .gitmodules at
+// the start commit, a relative one resolved, as Address has it. gitDir is the copy's.
+func SubmoduleAddress(ctx context.Context, gitDir, name string) (string, error) {
+	raw, err := ask(ctx, gitDir, "config", "--get", "submodule."+name+".url")
+	if err != nil || raw == "" {
+		return "", err
+	}
+	return Address(raw), nil
+}
+
+// IsGitDir reports whether dir is there and holds a HEAD, as a git folder does.
+func IsGitDir(dir string) (bool, error) { return isGitDir(filepath.Clean(dir)) }

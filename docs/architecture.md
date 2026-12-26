@@ -89,6 +89,18 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
+- Delivers a finished run of a copy (`internal/delivery`; no command calls it yet): `Deliver` puts what landed into the
+  operator's repositories as the branch `ygg/<run-id>`, and changes no other ref, index, working tree or `FETCH_HEAD` there. A
+  leaf's branch is at the leaf's `main` in the copy. The project's is one commit on the start commit (`refs/ygg/<run-id>/umbrella`
+  in the copy holds it), with the run's documents and pins: the pointers of the submodules that were there stay at the start
+  commit, and `umbrella.yaml` keeps its text but for the top-level entries that changed. A run that only moved pointers gives the
+  project no branch. A repository that the run created is made whole in `<git folder>/ygg-<run-id>` and moved to
+  `<git folder>/modules/<name>` in one step; one that is there and is not this run's is left alone. The commits are fetched by
+  id from the copy's git folders that Odin names, so nothing that a session wrote in the copy is run.
+  `delivery.json` in the run's folder says `pending` for every repository before the first branch moves, then `delivered`, or
+  the reason; `kept` is a leaf that is not checked out. A branch moves only from where this run left it, and never while a working
+  tree has it checked out. So `Deliver` can be called again after a stop at any point; it looks at every repository again
+  each time, and makes a branch that was removed since. `Undelivered` says what is left to deliver and starts no program.
 - Lists the runs of a project (`runcopy.RunsOf`): those in place in it and those of every copy whose `copy.json` names it, links
   resolved, in the order of their ids. The range of `view metrics`, `view board`, `run rm` and `run clean` with `--project`,
   `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be
