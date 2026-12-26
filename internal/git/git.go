@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -28,7 +29,7 @@ const (
 
 // safe are the settings every host git call gets. -c settings reach the git processes git starts
 // itself, such as a submodule clone.
-var safe = []string{
+var safe = append([]string{
 	"-c", "core.hooksPath=/dev/null",
 	"-c", "core.fsmonitor=false",
 	"-c", "core.excludesFile=/dev/null", // git reads $XDG_CONFIG_HOME/git/ignore even without a global config
@@ -43,6 +44,47 @@ var safe = []string{
 	"-c", "init.defaultBranch=main",
 	"-c", "user.name=" + Name,
 	"-c", "user.email=" + Email,
+}, hooksOff()...)
+
+// hookEvents is every hook of git (githooks(5)).
+var hookEvents = strings.Fields(`applypatch-msg commit-msg fsmonitor-watchman p4-changelist p4-post-changelist p4-pre-submit
+	p4-prepare-changelist post-applypatch post-checkout post-commit post-index-change post-merge post-receive post-rewrite
+	post-update pre-applypatch pre-auto-gc pre-commit pre-merge-commit pre-push pre-rebase pre-receive prepare-commit-msg
+	proc-receive push-to-checkout reference-transaction sendemail-validate update`)
+
+// hooksOff is the settings that switch every event of hookEvents off. core.hooksPath stops only the hooks that are files:
+// since git 2.54 a config names hooks too.
+func hooksOff() []string {
+	var args []string
+	for _, e := range hookEvents {
+		args = append(args, "-c", "hook."+e+".enabled=false")
+	}
+	return args
+}
+
+// usable holds what checkGit found, by the path of the git.
+var usable sync.Map
+
+// checkGit refuses git 2.54, which runs the hooks that a config names and has no setting that switches an event off: that
+// came with 2.55. An older git knows no such hooks. It asks each git once.
+func checkGit(ctx context.Context, path string) error {
+	if known, ok := usable.Load(path); ok {
+		err, _ := known.(error)
+		return err
+	}
+	cmd := exec.CommandContext(ctx, path, "version")
+	cmd.Env = env()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil //nolint:nilerr // the command itself then says what is wrong with this git
+	}
+	version, _ := strings.CutPrefix(strings.TrimSpace(string(out)), "git version ")
+	var refused error
+	if strings.HasPrefix(version, "2.54.") {
+		refused = fmt.Errorf("ygg does not run git %s, in which the hooks of a config cannot be switched off: install git 2.55 or later (%s)", version, path)
+	}
+	usable.Store(path, refused)
+	return refused
 }
 
 // env is the operator's environment without any GIT_* variable, plus Odin's own.
@@ -104,7 +146,18 @@ func command(ctx context.Context, dir string, pre, extra, args []string) *exec.C
 	cmd := exec.CommandContext(ctx, "git", slices.Concat(safe, pre, args)...)
 	cmd.Dir = dir
 	cmd.Env = append(env(), extra...)
+	if cmd.Err == nil {
+		cmd.Err = checkGit(ctx, cmd.Path)
+	}
 	return cmd
+}
+
+// failed is the error of git with args in dir, with git's own message when it has one.
+func failed(args []string, dir string, err error, said string) error {
+	if said = strings.TrimSpace(said); said != "" {
+		return fmt.Errorf("git %s (in %s): %w: %s", strings.Join(args, " "), dir, err, said)
+	}
+	return fmt.Errorf("git %s (in %s): %w", strings.Join(args, " "), dir, err)
 }
 
 func finish(cmd *exec.Cmd, args []string) ([]byte, error) {
@@ -112,7 +165,7 @@ func finish(cmd *exec.Cmd, args []string) ([]byte, error) {
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	// ErrWaitDelay is a git that ended well, while a program that it started holds its output open (RunAlone).
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return nil, fmt.Errorf("git %s (in %s): %w: %s", strings.Join(args, " "), cmd.Dir, err, strings.TrimSpace(errOut.String()))
+		return nil, failed(args, cmd.Dir, err, errOut.String())
 	}
 	return out.Bytes(), nil
 }
@@ -188,10 +241,7 @@ func (r Repo) PipeIn(ctx context.Context, stdin io.Reader, read func(io.Reader) 
 func (r Repo) pipe(ctx context.Context, pre []string, stdin io.Reader, read func(io.Reader) error, args ...string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	full := slices.Concat(safe, pre, []string{"--git-dir=" + r.GitDir, "--work-tree=" + r.WorkTree}, args)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Dir = r.WorkTree
-	cmd.Env = append(env(), r.Env...)
+	cmd := command(ctx, r.WorkTree, pre, r.Env, append([]string{"--git-dir=" + r.GitDir, "--work-tree=" + r.WorkTree}, args...))
 	cmd.Stdin = stdin
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
@@ -200,7 +250,7 @@ func (r Repo) pipe(ctx context.Context, pre []string, stdin io.Reader, read func
 		return err
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		return failed(args, r.WorkTree, err, "")
 	}
 	readErr := read(out)
 	if readErr != nil {
@@ -211,7 +261,7 @@ func (r Repo) pipe(ctx context.Context, pre []string, stdin io.Reader, read func
 	case readErr != nil:
 		return readErr
 	case waitErr != nil:
-		return fmt.Errorf("git %s (in %s): %w: %s", strings.Join(args, " "), r.WorkTree, waitErr, strings.TrimSpace(errOut.String()))
+		return failed(args, r.WorkTree, waitErr, errOut.String())
 	}
 	return nil
 }
