@@ -1027,10 +1027,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   once for each of them at every move, in the order of their paths, whichever leaf moves (`run.AcceptanceRuns`, change
   changes-across-repositories): with the command of the leaf's shape, the leaf's path in `YGG_WEB_DIR` and that of the
   one API it consumes in `YGG_API_DIR`. With several websites, each has a snapshot at `snapshot/<node>/sites/<leaf>`, a
-  log and a `check_result` line that name it, and its sandbox stops before the next one starts; a failure names the
-  website and says how many were not checked yet. A realm whose check has no command of its own for a website that
-  consumes nothing is refused at the start of a run when the project has an API that the check could take for it. So is
-  a website whose `consumes` names no API, or several, unless one is at `repos/api`, where the check looks by default.
+  log and a `check_result` line that name it, and its sandbox stops before the next website's starts. A snapshot is removed
+  once its website passed and its sandbox stopped, and stays after a failure, which names the website and says how many
+  were not checked yet. A website that consumes nothing, of a realm whose check has no command of its own for one, is
+  refused at the start of a run when the project has a leaf at `repos/api`, where such a check looks for an API. So is a
+  website whose `consumes` names several APIs, or none, unless it names `repos/api`. With none, a realm without that
+  command goes on as before. When `init` makes the leaves, the same is asked of them before any is made.
   `acceptance: [..., scenarios]` names the scenarios check, which a realm defines with its `scenarios` block,
   not with its `checks` (`run.DefinesAcceptance`, CS-T16). It runs the realm's scenarios check, untyped, with the
   ids due at the move in `YGG_SCENARIO_TAGS` and the published folder in `YGG_SCENARIOS`, within the time limit of

@@ -37,6 +37,8 @@ type Sandbox struct {
 	// BeforeUp, if set, is called at the start of every Up, before the fake's lock is taken, so a test sees starts
 	// that overlap, as a real engine's do. An error it returns is what Up returns.
 	BeforeUp func(gungnir.SandboxSpec) error
+	// DownErr, if set, says what each Down returns.
+	DownErr func(gungnir.Env) error
 	// NeedLeaf, if set, makes Up refuse a spec whose leaf folder is not there, as an engine that makes no missing
 	// mount source does (one behind a path map, for one). The default starts on any path.
 	NeedLeaf bool
@@ -228,6 +230,9 @@ func (s *Sandbox) Down(_ context.Context, env gungnir.Env) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Downs = append(s.Downs, env)
+	if s.DownErr != nil {
+		return s.DownErr(env)
+	}
 	return nil
 }
 

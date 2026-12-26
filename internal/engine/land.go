@@ -568,7 +568,8 @@ const (
 //
 // In such a sandbox the check of a realm of websites runs once for each of them, at every move (run.AcceptanceRuns), with
 // the command of its shape and its folders in WebDirEnv and APIDirEnv. When the project has several, each has a snapshot of
-// its own, whose sandbox is stopped before the next starts, and a failure names the website and says how many were left.
+// its own, whose sandbox is stopped before the next website's starts, and which is removed when the website passed. A failure
+// names the website and says how many were left.
 func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, parentRepo, parentDir, leafRepo, to string) error {
 	for _, c := range n.Acceptance {
 		runs, err := r.Setup.AcceptanceRuns(c)
@@ -638,9 +639,11 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 				}
 			}
 			err := runChecksWith(ctx, r, n, attempt, []string{c}, rl, about, exec)
-			if about.website != "" { // each has the services of the whole product, so one is up at a time
-				if down := r.DownSandbox(context.WithoutCancel(ctx), run.SnapshotKey(n.ID, rl, about.website)); down != nil {
-					err = errors.Join(err, down)
+			if about.website != "" { // each has the services of the whole product, so no two websites' sandboxes are up at a time
+				key := run.SnapshotKey(n.ID, rl, about.website)
+				err = errors.Join(err, r.DownSandbox(context.WithoutCancel(ctx), key))
+				if err == nil { // a website that failed keeps its snapshot, for a person to look at
+					err = r.RemoveSnapshot(key)
 				}
 			}
 			if err != nil {

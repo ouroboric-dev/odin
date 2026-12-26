@@ -382,6 +382,15 @@ func (r *Run) DownSandbox(ctx context.Context, key string) error {
 	return errors.Join(r.downSandbox(ctx, key), r.Save())
 }
 
+// RemoveSnapshot removes the folder of the snapshot sandbox key (SnapshotKey), which must be stopped. The next one of that
+// key is made anew. A folder that can't be removed is an error, since the next snapshot would not fit in it either.
+func (r *Run) RemoveSnapshot(key string) error {
+	if err := os.RemoveAll(filepath.Join(r.Dir, filepath.FromSlash(key))); err != nil {
+		return fmt.Errorf("removing %s, whose check passed: %w", key, err)
+	}
+	return nil
+}
+
 // downSandbox stops the sandbox recorded under key and logs it; one that won't stop stays recorded, for doctor.
 func (r *Run) downSandbox(ctx context.Context, key string) error {
 	if err := r.Sandbox.Down(ctx, r.State.Sandboxes[key]); err != nil {
