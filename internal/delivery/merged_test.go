@@ -607,6 +607,26 @@ func TestAPartWhoseCommitsUndoEachOther(t *testing.T) {
 		f.fetched()
 		f.want(f.find(), Merge{Altered: []string{other, c}})
 	})
+	// Its merge commit has the right files and lines, and holds the line and the file that came before it.
+	t.Run("a step that went in with a merge commit of its own, after an altered one", func(t *testing.T) {
+		t.Parallel()
+		f := undoneLine(1)(t)
+		steps := strings.Fields(f.git("rev-list", "--reverse", f.base+".."+f.landed))
+		f.git("cherry-pick", "--no-commit", steps[0])
+		f.extra()
+		first := f.commitAll("the first step and more")
+		f.git("checkout", "-q", "-b", "side")
+		f.git("cherry-pick", steps[1])
+		f.git("checkout", "-q", "trunk")
+		f.git("merge", "-q", "--no-ff", "-m", "merge the second step", "side")
+		second := f.git("rev-parse", "HEAD")
+		f.git("cherry-pick", steps[2])
+		third := f.git("rev-parse", "HEAD")
+		f.fetched()
+		m := f.find()
+		f.want(m, Merge{Altered: []string{first, second, third}})
+		f.shows(m.Diff, "// extra")
+	})
 	t.Run("a merge commit after other work on such a file", func(t *testing.T) {
 		t.Parallel()
 		f := undoneLine(1)(t)
@@ -1107,6 +1127,9 @@ func TestEveryGitIsKeptFromTheNetwork(t *testing.T) {
 		t.Errorf("%d calls of git are logged:\n%s", len(lines), out)
 	}
 	for _, line := range lines {
+		if strings.HasSuffix(line, " version") && len(strings.Fields(line)) == 2 {
+			continue // Odin asks which git this is, before its first command: that opens no repository
+		}
 		if !strings.HasPrefix(line, "1,"+git.NoTransport+" ") {
 			t.Errorf("a git that may use the network: %s", line)
 		}

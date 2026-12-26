@@ -12,7 +12,7 @@ import (
 func CheckMergeTree(ctx context.Context) error {
 	said, err := Run(ctx, "/", "version") // in a folder that is always there
 	if err != nil {
-		return fmt.Errorf("the version of git is not known, and Odin needs 2.38 or later: %w", err)
+		return err // it says what is wrong: there is no git, or one that Odin does not run (checkGit)
 	}
 	return mergesTrees(said)
 }

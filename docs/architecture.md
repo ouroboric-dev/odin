@@ -130,8 +130,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   change does: otherwise the last commit of an altered rebase would pass. That does not tell a squash from a step
   of an altered rebase when commits of the change undo each other. So a squash that comes after a commit on a file that
   several commits of the change have changed is not taken for the merge, and is listed, also when it is a clean one; so
-  is any squash of a change with an empty commit. A merge commit is not in question. Each commit of a rebase must change
-  as many lines, and the same modes, as its own commit of the change. So a merge with a further commit, or one with
+  is any squash of a change with an empty commit. A merge commit is taken there only when the landed commit is in its
+  history. Each commit of a rebase must change as many lines, and the same modes, as its own commit of the change. The
+  history cannot tell an alteration from the work of others when a reviewer commits something more by itself before the
+  squash, or renames the file of a step that is undone. And there is a wrong yes when the default branch renamed a
+  folder in which an undone step adds a file, and the change was rebased by hand and altered. So a merge with a further commit, or one with
   a conflict solved by hand, is not found, and the answer lists the commits that may be it, those on
   the files of the change first and then those on files that only its steps changed, with a `git diff` command
   that shows the difference; a squash into a file that was renamed meanwhile is listed too, and not found. It is an error,
@@ -267,7 +270,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   applies the Definition of Ready and writes `features.json` with every field of each task. A task that is not ready,
   such as one whose text or contract is over its bound or whose contract is not OpenAPI, goes back to the planner as
   its `refusal`, and so does a plan with `parts` in a graph whose `tasks` node has no `parts: true`. In a graph that has
-  it, such a plan fails the node: no run builds in parts yet. A blocked plan stops the run at `external-input` for a person, as at a publish, and what they give
+  it, such a plan fails the node: no run builds in parts yet. A blocked plan stops the run at `external-input` for a
+  person, as at a publish, and what they give
   at approval goes to the planner as its `rejection` (a second line, for a graph that reads the plan before publishing
   it; R44). The `task` input of every session of a task holds its title, layer, criteria, named
   test and dependencies, then its text under "What the plan says" and its contract under "The contract", in a

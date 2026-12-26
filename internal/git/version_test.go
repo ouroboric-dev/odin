@@ -1,6 +1,7 @@
 package git
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,5 +30,23 @@ func TestCheckMergeTreeNeedsNoTemporaryFolder(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "gone"))
 	if err := CheckMergeTree(t.Context()); err != nil {
 		t.Errorf("the git of this machine: %v", err)
+	}
+}
+
+// A git that Odin does not run at all is refused in the words of that rule.
+func TestCheckMergeTreeHandsOnTheRefusalOfAGit(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho 'git version 2.54.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err := CheckMergeTree(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "ygg does not run git 2.54") {
+		t.Fatalf("CheckMergeTree() = %v; want the refusal of git 2.54", err)
+	}
+	for _, not := range []string{"2.38", "not known"} {
+		if strings.Contains(err.Error(), not) {
+			t.Errorf("the refusal of git 2.54 says %q too: %v", not, err)
+		}
 	}
 }

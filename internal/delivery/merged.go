@@ -49,6 +49,14 @@ const (
 // that, the last commit of a rebase whose first one was altered has the right files too. When commits of the change undo
 // each other, that does not tell a squash from a step of such a rebase. So a squash is not looked for after a commit of
 // the line on a file that several commits of the change have changed: it is in Altered then, also when it is a clean one.
+// Nor is a merge commit then, unless landed is in its history: one step can go in with a merge commit of its own.
+//
+// Two things it does not tell:
+//   - The history cannot tell an alteration from the work of others when a reviewer commits something more by itself before
+//     the squash, or gives another name to the file of a step that is undone. The answer then says nothing of it.
+//   - It can give a wrong yes, with nothing in Ask, when all of this comes together: the default branch renamed a folder
+//     meanwhile, a step that is undone adds a file in it, and somebody rebased the change by hand and altered it. The file
+//     has another name there, so it does not count as one that several commits of the change have changed.
 //
 // Any program can write a commit here, so nothing of it is trusted but what git computes from the objects. The commands
 // run in an empty repository of their own that borrows the operator's objects: what git writes stays there, and no
@@ -230,6 +238,12 @@ func (f *finder) isMerge(ctx context.Context, i int) (found, linear bool, err er
 	if len(c.parents) == 0 || len(c.parents) == 1 && i > f.mixed {
 		return false, false, nil
 	}
+	if i > f.mixed {
+		// One step can go in with a merge commit too. That of the whole change has landed in its history.
+		if ok, err := f.hasLanded(ctx, c); !ok || err != nil {
+			return false, false, err
+		}
+	}
 	ok, err := f.sameLines(ctx, c)
 	if ok && err == nil {
 		ok, err = f.merges(ctx, c.parents[0], f.landed, c.tree)
@@ -386,11 +400,9 @@ func (f *finder) altered(ctx context.Context) (Merge, error) {
 		if err != nil {
 			return true
 		}
-		_, no := f.repo.Run(ctx, "merge-base", "--is-ancestor", f.landed, f.line[i].id)
-		if exitCode(no) != 1 {
-			err = no
-		}
-		return no == nil
+		var has bool
+		has, err = f.hasLanded(ctx, f.line[i])
+		return has || err != nil
 	}); err == nil {
 		holds = n
 	} else {
@@ -420,6 +432,15 @@ func (f *finder) altered(ctx context.Context) (Merge, error) {
 		return Merge{}, nil
 	}
 	return Merge{Altered: ids(append(own, steps...)), Diff: f.diff(may)}, nil
+}
+
+// hasLanded reports whether landed is in the history of c.
+func (f *finder) hasLanded(ctx context.Context, c commit) (bool, error) {
+	_, err := f.repo.Run(ctx, "merge-base", "--is-ancestor", f.landed, c.id)
+	if exitCode(err) == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (f *finder) touches(c commit) bool {
