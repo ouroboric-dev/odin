@@ -44,7 +44,9 @@ const (
 //   - it has the files that git gets by merging landed into its first parent: a squash or a merge commit.
 //
 // The last rule, and a rebase of one commit, also want C to change as many lines of each file as the change does: without
-// that, the last commit of a rebase whose first one was altered has the right files too.
+// that, the last commit of a rebase whose first one was altered has the right files too. A commit that also changes as
+// many as one of several commits of the change is no squash: when the others undo each other, it can be that one, with the
+// rebase not yet at its end. So a real squash of such a change is in Altered.
 //
 // Any program can write a commit here, so nothing of it is trusted but what git computes from the objects. The commands
 // run in an empty repository of their own that borrows the operator's objects: what git writes stays there, and no
@@ -202,10 +204,32 @@ func (f *finder) isMerge(ctx context.Context, i int) (found, linear bool, err er
 		return false, false, nil
 	}
 	ok, err := f.sameLines(ctx, c)
+	if ok && err == nil && len(c.parents) == 1 {
+		var step bool
+		step, err = f.isStep(ctx, c)
+		ok = !step
+	}
 	if ok && err == nil {
 		ok, err = f.merges(ctx, c.parents[0], f.landed, c.tree)
 	}
 	return ok, false, err
+}
+
+// isStep reports whether one of the several commits of the change changes the lines that c does, which are those of the
+// whole change. The others then undo each other, and c may be that one in a rebase whose last commit is still to come.
+func (f *finder) isStep(ctx context.Context, c commit) (bool, error) {
+	if len(f.part) == 1 {
+		return false, nil
+	}
+	for _, p := range f.part {
+		if len(p.parents) == 0 || !slices.Equal(p.files, c.files) {
+			continue
+		}
+		if stat, err := f.stats(ctx, p.parents[0], p.id); stat == f.stat || err != nil {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // isRebase reports whether the commits that end with line[i] are those of the change, one for one.
@@ -219,6 +243,10 @@ func (f *finder) isRebase(ctx context.Context, i int) (bool, error) {
 		if len(window[k].parents) != 1 || len(f.part[k].parents) != 1 {
 			return false, nil
 		}
+	}
+	// Commits that change no file leave what was there, so they have the right files after an altered squash.
+	if !slices.ContainsFunc(window, func(c commit) bool { return len(c.files) > 0 }) {
+		return false, nil
 	}
 	// Without a rename, the commits of a rebase change the files of the change. This saves the merges for all other work.
 	if first <= f.moved && !slices.ContainsFunc(window, f.touches) {
@@ -336,9 +364,16 @@ func (f *finder) altered(ctx context.Context) (Merge, error) {
 	} else {
 		return Merge{}, err
 	}
+	// A file that one commit of the change adds and another removes is none of the change's, but a rebase has both.
+	steps := map[string]bool{}
+	for _, p := range f.part {
+		for _, file := range p.files {
+			steps[file] = true
+		}
+	}
 	var may []commit
 	for i, c := range f.line {
-		ok := i == holds || f.touches(c)
+		ok := i == holds || f.touches(c) || slices.ContainsFunc(c.files, func(file string) bool { return steps[file] })
 		if !ok && i > f.moved && len(c.files) > 0 && len(c.parents) > 0 {
 			// A squash into a file that has another name now: its files are not those of the change.
 			if ok, err = f.merges(ctx, c.parents[0], f.landed, c.tree); err != nil {

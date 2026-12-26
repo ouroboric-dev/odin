@@ -127,7 +127,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   commits of its first-parent line. A merge commit or a squash has the files that `git merge-tree --write-tree` gives for
   the landed commit and the commit's first parent; a rebase has them commit by commit; a fast-forward is the landed
   commit. A squash, a merge commit and a rebase of one commit must also change as many lines of each file as the
-  change does: otherwise the last commit of an altered rebase would pass. So a merge with a further commit, or one with
+  change does: otherwise the last commit of an altered rebase would pass. In a change of several commits of which some
+  undo each other, one commit can do what the whole change does, so a commit that looks like that one is not taken for a
+  squash: the search goes on to the end of the rebase, and a real squash of such a change is asked about. Commits that
+  change no file are no rebase. So a merge with a further commit, or one with
   a conflict solved by hand, is not found, and the answer lists the commits that may be it, with a `git diff` command
   that shows the difference; a squash into a file that was renamed meanwhile is listed too, and not found. It is an error,
   and never a "no", when git cannot make a merge, when there are more than 1,000 commits and the merge is in none of

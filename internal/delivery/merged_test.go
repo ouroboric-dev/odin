@@ -492,6 +492,114 @@ func TestAMergeAfterARename(t *testing.T) {
 	})
 }
 
+// undone is a part of three commits whose first and last undo each other, so its middle one changes what the part does.
+// The first adds a file, or a line beside the part's own.
+func undone(t *testing.T) *forge {
+	return delivered(t, func(f *forge) {
+		f.commit("tmp", "notes\n")
+		f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))
+		f.git("rm", "-q", "tmp")
+		f.commitAll("remove tmp")
+	})
+}
+
+func undoneLine(t *testing.T) *forge {
+	return delivered(t, func(f *forge) {
+		f.commit(shop, goFile(map[string]string{"Open": "\tdebug()\n"}))
+		f.commit(shop, goFile(map[string]string{"Open": "\tdebug()\n", "Sell": "\tpay()\n"}))
+		f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))
+	})
+}
+
+// The middle commit of such a part is no squash of it: the search goes on to the last one, and what a reviewer changed on
+// the way is asked about. A real squash looks the same, so it is asked about too.
+func TestAPartWhoseCommitsUndoEachOther(t *testing.T) {
+	t.Parallel()
+	extra := "package shop // extra\n"
+	for name, part := range map[string]func(*testing.T) *forge{"a file": undone, "a line": undoneLine} {
+		t.Run(name+", a rebase", func(t *testing.T) {
+			t.Parallel()
+			f := part(t)
+			f.elsewhere()
+			want := f.rebase()
+			f.fetched()
+			f.want(f.find(), Merge{Commit: want})
+		})
+		t.Run(name+", a rebase with a file added to its first commit", func(t *testing.T) {
+			t.Parallel()
+			f := part(t)
+			f.elsewhere()
+			head := f.rebase(func() { f.put("extra.go", extra) })
+			f.fetched()
+			m := f.find()
+			f.want(m, Merge{Altered: []string{f.git("rev-parse", head+"~2"), f.git("rev-parse", head+"~1"), head}})
+			f.shows(m.Diff, "// extra")
+		})
+		t.Run(name+", a rebase with a further commit", func(t *testing.T) {
+			t.Parallel()
+			f := part(t)
+			f.elsewhere()
+			added := f.onReview("extra.go", extra)
+			head := f.rebase()
+			f.fetched()
+			m := f.find()
+			f.want(m, Merge{Commit: f.git("rev-parse", head+"~1"), Ask: []string{added}})
+			f.shows(m.Diff, "// extra")
+		})
+		t.Run(name+", a merge commit", func(t *testing.T) {
+			t.Parallel()
+			f := part(t)
+			f.elsewhere()
+			want := f.merge()
+			f.fetched()
+			f.want(f.find(), Merge{Commit: want})
+		})
+		t.Run(name+", a squash is asked about", func(t *testing.T) {
+			t.Parallel()
+			f := part(t)
+			f.elsewhere()
+			c := f.squash()
+			f.fetched()
+			f.want(f.find(), Merge{Altered: []string{c}})
+		})
+	}
+}
+
+// Empty commits after a squash that holds more than the part are no rebase of it, though they leave the right files.
+func TestEmptyCommitsAreNoRebase(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		part func(f *forge)
+		n    int
+	}{
+		"two, and the part deletes a file": {func(f *forge) {
+			f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))
+			f.git("rm", "-q", till)
+			f.commitAll("remove the till")
+		}, 2},
+		"three, and the part renames a file": {func(f *forge) {
+			f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))
+			f.git("mv", till, "desk.go")
+			f.commitAll("rename the till")
+			f.commit("price.go", "package shop\n")
+		}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := delivered(t, c.part)
+			f.elsewhere()
+			altered := f.squash(func() { f.put("extra.go", "package shop // extra\n") })
+			for range c.n {
+				f.commitAll("empty")
+			}
+			f.fetched()
+			m := f.find()
+			f.want(m, Merge{Altered: []string{altered}})
+			f.shows(m.Diff, "// extra")
+		})
+	}
+}
+
 // others puts n empty commits on trunk.
 func (f *forge) others(n int) {
 	f.Helper()
