@@ -211,7 +211,7 @@ func TestRefusedBeforeACopy(t *testing.T) {
 		work := madeDir(t, filepath.Join(t.TempDir(), "100% real"))
 		useWork(t, work)
 		dir, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
-		if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitDone {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitDone {
 			t.Errorf("exit %d:\n%s%s", code, out, errOut)
 		}
 		if _, err := os.Lstat(runcopy.Copies(work)); err == nil {

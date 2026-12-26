@@ -341,7 +341,7 @@ func TestRetryKeepsTheKeptUpdateUntilTheLockIsFree(t *testing.T) {
 			dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
 			itemEdit(t, dir, "tracker:\n", "tracker:\n  moves: true\n")
 			adir := adirOf(t, config)
-			if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+			if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
 				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 			}
 			id := runID(t, dir)

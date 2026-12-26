@@ -16,7 +16,7 @@ import (
 func TestStatusShowsEachLeafsRealmAndTheTasksStartingWithTheOnesGivenUp(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
 	}
 	id := runID(t, dir)
@@ -94,7 +94,7 @@ func TestDoctorSaysWhenThereAreNoRealms(t *testing.T) {
 func TestStatusListsAnOverruledFindingWithBothSides(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
 	}
 	id := runID(t, dir)
@@ -127,7 +127,7 @@ func TestStatusListsAnOverruledFindingWithBothSides(t *testing.T) {
 func TestStatusCleansAgentTextOnOneLine(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
 	}
 	id := runID(t, dir)

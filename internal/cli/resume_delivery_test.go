@@ -28,7 +28,7 @@ func undeliveredRun(t *testing.T, work, dir string, want int, args ...string) (c
 	if out, err := exec.Command("cp", "-a", dir, before).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if code, out, errOut := ygg(t, append([]string{"run", "--project", dir}, args...)...); code != want {
+	if code, out, errOut := ygg(t, append([]string{"run", "--disposable-clone", "--project", dir}, args...)...); code != want {
 		t.Fatalf("the run: exit %d, want %d:\n%s%s", code, want, out, errOut)
 	}
 	id = runID(t, dir)
@@ -278,7 +278,7 @@ func TestExitCodesOfADelivery(t *testing.T) {
 	t.Run("a done run in place", func(t *testing.T) {
 		workFolder(t)
 		dir, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
-		if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended"); code != ExitDone {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended"); code != ExitDone {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}
 		id := runID(t, dir)

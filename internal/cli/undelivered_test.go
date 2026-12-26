@@ -119,7 +119,7 @@ func TestStatusShowsAnUndeliveredRun(t *testing.T) {
 func TestADoneRunInPlaceIsNotUndelivered(t *testing.T) {
 	workFolder(t)
 	dir, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
-	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended"); code != ExitDone {
+	if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended"); code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	id := runID(t, dir)

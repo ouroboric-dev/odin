@@ -74,7 +74,7 @@ func TestACredentialCommandInsideARepositoryIsRefused(t *testing.T) {
 		config, line, marker := refusedConfig(t, read(t, plain))
 		// --set reads the config before the run does: that reading refuses it too.
 		for _, extra := range [][]string{nil, {"--set", "a=b"}} {
-			code, out, errOut := ygg(t, append([]string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t)}, extra...)...)
+			code, out, errOut := ygg(t, append([]string{"run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)}, extra...)...)
 			wantRefusal(t, code, out+errOut, line, marker)
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".factory", "runs")); err == nil {
@@ -249,7 +249,7 @@ func credentialCommand(t *testing.T, args ...string) (int, string) {
 func TestARunCommandAsksTheHolderOfItsConfig(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", sandboxToy(t))
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t))
 	if code != ExitStopped {
 		t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
 	}
@@ -274,7 +274,7 @@ func TestARunCommandAsksTheHolderOfItsConfig(t *testing.T) {
 		"resume":  {"resume", id, "--project", dir},
 		"approve": {"approve", id, "design-gate", "--project", dir},
 		"reject":  {"reject", id, "design-gate", "--reason", "made-up", "--project", dir},
-		"start":   {"start", "--project", dir, "--config", config, "--graph", sandboxToy(t)},
+		"start":   {"start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t)},
 	} {
 		code, out := credentialCommand(t, args...)
 		// The command's standard error is ygg's: the holder is the one this command made.
@@ -304,7 +304,7 @@ func TestNoCredentialCommandOutlivesYgg(t *testing.T) {
 	done := make(chan int, 1)
 	var out bytes.Buffer
 	go func() {
-		done <- MainWithInput(ctx, []string{"run", "--project", dir, "--config", config, "--graph", sandboxToy(t)}, strings.NewReader(""), &out, &out)
+		done <- MainWithInput(ctx, []string{"run", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t)}, strings.NewReader(""), &out, &out)
 	}()
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		if _, err := os.Stat(started); err == nil {
@@ -463,7 +463,7 @@ func TestRunRefusesAtTheStartWithNoSource(t *testing.T) {
 		t.Parallel()
 		dir, config := project(t, "script.yaml", "")
 		claudeRole(t, config, "implementer") // the planner's sessions come first, and none of them starts
-		code, out := commandStartedWith(t, nil, "start", "--project", dir, "--config", config, "--graph", sandboxToy(t))
+		code, out := commandStartedWith(t, nil, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t))
 		if code != ExitRefused || !strings.Contains(out, noClaude) || strings.Contains(out, "started in") {
 			t.Errorf("run: exit %d, %q; want %d and %q", code, out, ExitRefused, noClaude)
 		}
@@ -476,7 +476,7 @@ func TestRunRefusesAtTheStartWithNoSource(t *testing.T) {
 	t.Run("a run with no item and the tracker's variable not set", func(t *testing.T) {
 		t.Parallel()
 		dir, config := itemProject(t, map[string]string{"describe": describeGithub})
-		code, out := commandStartedWith(t, nil, "start", "--project", dir, "--config", config, "--graph", sandboxToy(t))
+		code, out := commandStartedWith(t, nil, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t))
 		if code != ExitStopped {
 			t.Errorf("run: exit %d, %q; want %d", code, out, ExitStopped)
 		}
@@ -493,7 +493,7 @@ func itemRunAtAGate(t *testing.T) (dir, config, adir, id string) {
 	t.Helper()
 	dir, config = itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
 	adir = adirOf(t, config)
-	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", sandboxToy(t), "--item", "B-7"); code != ExitStopped {
+	if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t), "--item", "B-7"); code != ExitStopped {
 		t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
 	}
 	id = runID(t, dir)
@@ -614,7 +614,7 @@ func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
 	stopped := func(t *testing.T) (dir, config, id string) {
 		t.Helper()
 		dir, config = project(t, "script.yaml", "")
-		if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", sandboxToy(t)); code != ExitStopped {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t)); code != ExitStopped {
 			t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
 		}
 		claudeRole(t, config, "planner")
@@ -671,7 +671,7 @@ func TestApproveRefusedForNoSourceIsNotRecorded(t *testing.T) {
 		if err := os.WriteFile(graph, []byte(strings.Replace(read(t, graph), "acceptance: [accept], ", "", 1)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", brief); code != ExitBlocked {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", brief); code != ExitBlocked {
 			t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
 		}
 		id := runID(t, dir)
@@ -700,7 +700,7 @@ func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
 		return runs
 	}
 	start := func(t *testing.T, dir, config string) []string {
-		return []string{"start", "--project", dir, "--config", config, "--graph", sandboxToy(t), "--item", "B-7"}
+		return []string{"start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t), "--item", "B-7"}
 	}
 	// refused wants the run refused with want, the tracker not asked and no run folder.
 	refused := func(t *testing.T, dir, config, want string, environ ...string) {

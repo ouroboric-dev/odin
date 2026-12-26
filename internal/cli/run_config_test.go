@@ -87,7 +87,7 @@ func TestRunReadsTheConfigOfTheWorkFolder(t *testing.T) {
 					put(t, paths[which], body)
 				}
 			}
-			args := []string{"run", "--project", dir, "--graph", toy}
+			args := []string{"run", "--disposable-clone", "--project", dir, "--graph", toy}
 			if c.flag != "" {
 				args = append(args, "--config", c.flag)
 			}
@@ -127,7 +127,7 @@ func TestRunReadsTheConfigOfTheWorkFolder(t *testing.T) {
 		dir := treetest.Project(t)
 		_ = os.Remove(inWork)
 		t.Chdir(work)
-		code, _, errOut := ygg(t, "run", "--project", dir, "--graph", toy)
+		code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--graph", toy)
 		if code != ExitRefused || strings.Count(errOut, inWork) != 1 {
 			t.Errorf("exit %d, want %d naming %s once:\n%s", code, ExitRefused, inWork, errOut)
 		}
@@ -137,7 +137,7 @@ func TestRunReadsTheConfigOfTheWorkFolder(t *testing.T) {
 		here, home := t.TempDir(), filepath.Join(t.TempDir(), "ygg")
 		t.Setenv("YGG_HOME", home)
 		t.Chdir(here)
-		code, _, errOut := ygg(t, "run", "--project", dir, "--graph", toy)
+		code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--graph", toy)
 		if code != ExitRefused || !strings.Contains(errOut, filepath.Join(here, "factory.yaml")) ||
 			!strings.Contains(errOut, filepath.Join(home, "config.yaml")) || !strings.Contains(errOut, "ygg init") {
 			t.Errorf("exit %d, want %d naming both files and ygg init:\n%s", code, ExitRefused, errOut)
@@ -160,7 +160,7 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 	t.Run("from a folder deep in the project", func(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
 		t.Chdir(inside(t, dir))
-		code, out, errOut := ygg(t, "run", "--config", config, "--graph", toy)
+		code, out, errOut := ygg(t, "run", "--disposable-clone", "--config", config, "--graph", toy)
 		if code != ExitStopped || !strings.HasPrefix(out, "project: "+dir+"\n") {
 			t.Fatalf("exit %d, want %d and first the line project: %s:\n%s%s", code, ExitStopped, dir, out, errOut)
 		}
@@ -170,7 +170,7 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 		_, config := project(t, "script.yaml", "")
 		company, product := treetest.SubProject(t)
 		t.Chdir(inside(t, product))
-		code, out, errOut := ygg(t, "run", "--config", config, "--graph", toy)
+		code, out, errOut := ygg(t, "run", "--disposable-clone", "--config", config, "--graph", toy)
 		if code != ExitStopped {
 			t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 		}
@@ -182,7 +182,7 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 		inside(t, dir)
 		t.Chdir(dir)
 		named := filepath.Join("engine", "odin")
-		code, _, errOut := ygg(t, "run", "--project", named, "--config", config, "--graph", toy)
+		code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", named, "--config", config, "--graph", toy)
 		if code != ExitRefused || !strings.Contains(errOut, filepath.Join(dir, named)) || !strings.Contains(errOut, "umbrella.yaml") {
 			t.Errorf("exit %d, want %d naming the folder and umbrella.yaml:\n%s", code, ExitRefused, errOut)
 		}
@@ -205,7 +205,7 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Chdir(product)
-			code, out, errOut := ygg(t, "run", "--config", config, "--graph", toy)
+			code, out, errOut := ygg(t, "run", "--disposable-clone", "--config", config, "--graph", toy)
 			if code != ExitRefused || !strings.Contains(errOut, file) {
 				t.Errorf("exit %d, want %d naming %s:\n%s%s", code, ExitRefused, file, out, errOut)
 			}
@@ -217,7 +217,7 @@ func TestRunFindsTheNearestProject(t *testing.T) {
 		_, config := project(t, "script.yaml", "")
 		here := t.TempDir()
 		t.Chdir(here)
-		code, _, errOut := ygg(t, "run", "--config", config, "--graph", toy)
+		code, _, errOut := ygg(t, "run", "--disposable-clone", "--config", config, "--graph", toy)
 		if code != ExitRefused || !strings.Contains(errOut, here) || !strings.Contains(errOut, "umbrella.yaml") {
 			t.Errorf("exit %d, want %d naming %s and umbrella.yaml:\n%s", code, ExitRefused, here, errOut)
 		}
@@ -324,7 +324,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 				put(t, filepath.Join(repo, "factory.yaml"), string(good))
 				c.do(t, repo)
 				t.Chdir(repo)
-				code, out, errOut := ygg(t, "run", "--graph", toy)
+				code, out, errOut := ygg(t, "run", "--disposable-clone", "--graph", toy)
 				if c.why == "" {
 					if code != ExitStopped || !strings.Contains(out, "config: "+filepath.Join(repo, "factory.yaml")+"\n") {
 						t.Fatalf("exit %d, want %d with the file:\n%s%s", code, ExitStopped, out, errOut)
@@ -337,7 +337,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 					t.Errorf("exit %d, want %d and one line with the path, %q and --config:\n%s%s", code, ExitRefused, c.why, out, errOut)
 				}
 				noRun(t, dir)
-				if _, _, errOut := ygg(t, "run", "--config", "factory.yaml", "--graph", toy); strings.Contains(errOut, refusal) {
+				if _, _, errOut := ygg(t, "run", "--disposable-clone", "--config", "factory.yaml", "--graph", toy); strings.Contains(errOut, refusal) {
 					t.Errorf("a file that --config names is checked:\n%s", errOut)
 				}
 			})
@@ -358,7 +358,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 			t.Fatal("a plain git in the leaf does not read the other repository")
 		}
 		t.Chdir(leaf)
-		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
 			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
 		}
 	})
@@ -371,7 +371,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(link)
-		if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
 			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
 		}
 	})
@@ -382,7 +382,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(link)
-		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "symbolic link") {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "symbolic link") {
 			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
 		}
 	})
@@ -394,7 +394,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		for _, repo := range []string{other, filepath.Join(other, "repos", "app")} {
 			put(t, filepath.Join(repo, "factory.yaml"), string(good))
 			t.Chdir(repo)
-			if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+			if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
 				t.Errorf("in %s: exit %d, want %d:\n%s%s", repo, code, ExitRefused, out, errOut)
 			}
 			noRun(t, dir)
@@ -402,7 +402,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		gitIn(t, other, "add", "factory.yaml")
 		gitIn(t, other, "commit", "-q", "-m", "a config", "--", "factory.yaml")
 		t.Chdir(other)
-		if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitStopped {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--graph", toy); code != ExitStopped {
 			t.Errorf("a committed one: exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 		}
 	})
@@ -428,7 +428,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		commit(t, planted)
 		put(t, filepath.Join(leaf, ".git"), "gitdir: planted/.git\n")
 		t.Chdir(leaf)
-		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, "not committed") {
 			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
 		}
 		noRun(t, leaf)
@@ -450,7 +450,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 	refused := func(t *testing.T, at, why string) {
 		t.Helper()
 		t.Chdir(at)
-		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, why) || !strings.Contains(errOut, refusal) {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--graph", toy); code != ExitRefused || !strings.Contains(errOut, why) || !strings.Contains(errOut, refusal) {
 			t.Errorf("in %s: exit %d, want %d, %q and --config:\n%s%s", at, code, ExitRefused, why, out, errOut)
 		}
 	}
@@ -492,7 +492,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		at := filepath.Join(dir, ".worktrees", "x")
 		gitIn(t, dir, "worktree", "add", "-q", "-b", "mine", at)
 		t.Chdir(at)
-		if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitStopped {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--graph", toy); code != ExitStopped {
 			t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 		}
 		put(t, filepath.Join(at, "factory.yaml"), good+"# changed\n")
@@ -517,7 +517,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 					return
 				}
 				t.Chdir(at)
-				if code, out, errOut := ygg(t, "run", "--graph", toy); code != ExitStopped {
+				if code, out, errOut := ygg(t, "run", "--disposable-clone", "--graph", toy); code != ExitStopped {
 					t.Errorf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 				}
 			})
@@ -557,7 +557,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		good, _ := os.ReadFile(config) //nolint:gosec // the test's own file
 		put(t, filepath.Join(work, "factory.yaml"), string(good))
 		t.Chdir(work)
-		if code, out, errOut := ygg(t, "run", "--project", dir, "--graph", toy); code != ExitStopped {
+		if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--graph", toy); code != ExitStopped {
 			t.Errorf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 		}
 	})
@@ -576,7 +576,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		mine := filepath.Join(t.TempDir(), "script.yaml")
 		put(t, mine, strings.Replace(string(script), built, built+fmt.Sprintf(", { write: { path: factory.yaml, content: %q } }", good), 1))
 		put(t, config, strings.ReplaceAll(string(good), filepath.Join(toy, "script.yaml"), mine))
-		code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toy, "--mode", "unattended")
+		code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toy, "--mode", "unattended")
 		s, err := run.LoadState(run.Dir(dir, runID(t, dir)))
 		for i := 0; i < 5 && err == nil && code == ExitStopped && s.PendingGate != gungnir.GateGuardrailChange; i++ { // design, spec, plan
 			code, out, errOut = ygg(t, "run", "approve", s.ID, s.Pending, "--project", dir, "--note", "go on")
@@ -587,7 +587,7 @@ func TestRunTakesOnlyACommittedConfigOfTheProject(t *testing.T) {
 		}
 		leaf := filepath.Join(dir, "repos", "app")
 		t.Chdir(leaf)
-		code, out, errOut = ygg(t, "run", "--graph", toy)
+		code, out, errOut = ygg(t, "run", "--disposable-clone", "--graph", toy)
 		if code != ExitRefused || out != "" {
 			t.Errorf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
 		}

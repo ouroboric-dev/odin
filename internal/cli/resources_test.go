@@ -24,7 +24,7 @@ func TestRunRefusesABadResourcesFolder(t *testing.T) {
 		}
 	}
 	dir, config := project(t, "script.yaml", "")
-	code, _, errOut := ygg(t, "run", "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--resources", res)
+	code, _, errOut := ygg(t, "run", "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--resources", res)
 	if code != ExitRefused || !strings.Contains(errOut, "resources: briefs/old.md is not listed in resources.yaml") {
 		t.Errorf("exit %d: %s", code, errOut)
 	}

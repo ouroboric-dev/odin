@@ -92,8 +92,8 @@ func TestUsageErrorsRefuseAndCreateNothing(t *testing.T) {
 	cases := map[string][]string{
 		"no command":            {},
 		"an unknown command":    {"deploy"},
-		"run without --graph":   {"run", "--project", dir, "--config", config},
-		"run with a bad mode":   {"run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "fast"},
+		"run without --graph":   {"run", "--disposable-clone", "--project", dir, "--config", config},
+		"run with a bad mode":   {"run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "fast"},
 		"approve without gate":  {"run", "approve", "20261015-090000-a1b2c3", "--project", dir},
 		"a path as the run id":  {"run", "approve", "../../../tmp", "design-gate", "--project", dir},
 		"status of a path":      {"view", "status", "../..", "--project", dir},
@@ -112,7 +112,7 @@ func TestUsageErrorsRefuseAndCreateNothing(t *testing.T) {
 func TestRunStopsAndApproveContinues(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	code, out, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
+	code, out, _ := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d, %q; want 3 at design-gate", code, out)
 	}
@@ -142,7 +142,7 @@ func TestRunStopsAndApproveContinues(t *testing.T) {
 func TestARefusedCommandChangesNothing(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
+	ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
 	runDir := filepath.Join(dir, ".factory", "runs", id)
 	read := func(name string) string {
@@ -194,7 +194,7 @@ func TestAFailedStartExitsOne(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "repos", "app", "README.md"), []byte("a person's edit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
+	code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	id := runID(t, dir)
 	if code != ExitFailed || !strings.Contains(errOut, "ygg run resume "+id) || !strings.Contains(errOut, "refs/ygg/"+id+"/discarded/") {
 		t.Errorf("run with a dirty leaf: exit %d, want %d with the resume hint:\n%s", code, ExitFailed, errOut)
@@ -214,7 +214,7 @@ func TestARunOnAProjectThatPinsARealmAtTheTopStopsBeforeAnythingStarts(t *testin
 	if err := os.WriteFile(f, append([]byte("realm: toy\nrealm_version: 0.3.0\n"), b...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
+	code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	if code != ExitRefused || !strings.Contains(errOut, "graph and graph_version") {
 		t.Errorf("exit %d, stderr %q; want %d and the way to pin a graph", code, errOut, ExitRefused)
 	}
@@ -231,7 +231,7 @@ func TestRunWithRealmStopsAndSaysUseGraph(t *testing.T) {
 		"realm alone":     {"--realm", "toy"},
 		"graph and realm": {"--graph", toyRealm(t), "--realm", "toy"},
 	} {
-		code, _, errOut := ygg(t, append([]string{"run", "--project", dir, "--config", config}, args...)...)
+		code, _, errOut := ygg(t, append([]string{"run", "--disposable-clone", "--project", dir, "--config", config}, args...)...)
 		if code != ExitRefused || !strings.Contains(errOut, "ygg: use --graph; a leaf's realm is pinned in the project") {
 			t.Errorf("%s: exit %d, stderr %q; want %d and the way to name a graph", name, code, errOut, ExitRefused)
 		}
@@ -239,7 +239,7 @@ func TestRunWithRealmStopsAndSaysUseGraph(t *testing.T) {
 			t.Errorf("%s: a refused run left .factory/runs", name)
 		}
 	}
-	code, _, errOut := ygg(t, "run", "--project", dir, "--config", config)
+	code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config)
 	if code != ExitRefused || !strings.Contains(errOut, "run needs --graph") {
 		t.Errorf("no flag: exit %d, stderr %q; want %d and run needs --graph", code, errOut, ExitRefused)
 	}
@@ -249,7 +249,7 @@ func TestRunWithRealmStopsAndSaysUseGraph(t *testing.T) {
 func TestAResumeOfARunLedByARealmExitsTwoWithTheWayOn(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
 	}
 	id := runID(t, dir)
@@ -329,7 +329,7 @@ func TestARunFromBeforeTypedBoundariesStaysReadable(t *testing.T) {
 func preTyped(t *testing.T) (dir, config, id, runDir string) {
 	t.Helper()
 	dir, config = project(t, "script.yaml", "")
-	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
+	if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
 	id = runID(t, dir)
@@ -419,7 +419,7 @@ func writeFile(t *testing.T, name, body string) string {
 func stoppedToy(t *testing.T) (dir, id, runDir string) {
 	t.Helper()
 	dir, config := project(t, "script.yaml", "")
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step")
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step")
 	if code != ExitStopped {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}

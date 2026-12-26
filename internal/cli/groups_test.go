@@ -77,7 +77,7 @@ func TestGroupUnknownSubcommandIsRefused(t *testing.T) {
 func TestBareRunStillDispatches(t *testing.T) {
 	t.Parallel()
 	proj := t.TempDir()
-	if code, _, errs := runYgg("run", "--graph", "x", "--project", proj); code != 2 || strings.Contains(errs, "unknown subcommand") {
+	if code, _, errs := runYgg("run", "--disposable-clone", "--graph", "x", "--project", proj); code != 2 || strings.Contains(errs, "unknown subcommand") {
 		t.Errorf("bare run: exit %d, %q", code, errs)
 	}
 }

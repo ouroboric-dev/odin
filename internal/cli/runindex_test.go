@@ -52,7 +52,7 @@ func TestRunWritesIndex(t *testing.T) {
 	t.Run("a done run leaves start and end", func(t *testing.T) {
 		dir, config := project(t, "script.yaml", "mode: unattended\ngates: { design: auto }\n")
 		brief := writeFile(t, "brief.md", "  Build the slot book  \nand more\n")
-		code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended", "--brief", brief)
+		code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended", "--brief", brief)
 		if code != ExitDone {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}
@@ -72,7 +72,7 @@ func TestRunWritesIndex(t *testing.T) {
 
 	t.Run("a stop at a gate leaves only start, and the approval that ends it the end", func(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
-		code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--workspace", "es")
+		code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--workspace", "es")
 		if code != ExitStopped {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}
@@ -98,7 +98,7 @@ func TestRunWritesIndex(t *testing.T) {
 
 	t.Run("a paused run leaves an end line", func(t *testing.T) {
 		dir, config := project(t, "script-quota.yaml", "")
-		if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitPaused {
+		if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitPaused {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}
 		if ls := indexLines(t, cfg, runID(t, dir)); indexEvents(ls) != "start,end" {
@@ -115,7 +115,7 @@ func TestRunWritesIndex(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "repos", "app", "README.md"), []byte("a person's edit\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if code, _, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitFailed {
+		if code, _, _ := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitFailed {
 			t.Fatalf("exit %d, want %d", code, ExitFailed)
 		}
 		id := runID(t, dir)
@@ -127,7 +127,7 @@ func TestRunWritesIndex(t *testing.T) {
 	t.Run("a refused run leaves no line", func(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
 		before, _ := os.ReadFile(filepath.Join(cfg, "ygg", "index.jsonl"))
-		if code, _, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", filepath.Join(t.TempDir(), "nothing")); code != ExitRefused {
+		if code, _, _ := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", filepath.Join(t.TempDir(), "nothing")); code != ExitRefused {
 			t.Fatalf("exit %d, want %d", code, ExitRefused)
 		}
 		if after, _ := os.ReadFile(filepath.Join(cfg, "ygg", "index.jsonl")); string(after) != string(before) {
@@ -138,7 +138,7 @@ func TestRunWritesIndex(t *testing.T) {
 	t.Run("an unknown workspace is refused before the run starts", func(t *testing.T) {
 		for _, c := range []struct{ extra, flag string }{{"", "nope"}, {"workspace: nope\n", ""}} {
 			dir, config := project(t, "script.yaml", c.extra)
-			args := []string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t)}
+			args := []string{"run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)}
 			if c.flag != "" {
 				args = append(args, "--workspace", c.flag)
 			}
@@ -155,7 +155,7 @@ func TestRunWritesIndex(t *testing.T) {
 	t.Run("unassigned is reserved, as a flag and in the config", func(t *testing.T) {
 		for _, c := range []struct{ extra, flag string }{{"", "unassigned"}, {"workspace: unassigned\n", ""}} {
 			dir, config := project(t, "script.yaml", c.extra)
-			args := []string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t)}
+			args := []string{"run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)}
 			if c.flag != "" {
 				args = append(args, "--workspace", c.flag)
 			}
@@ -176,7 +176,7 @@ func TestRunWritesIndex(t *testing.T) {
 	t.Run("the config's workspace, and --workspace over it", func(t *testing.T) {
 		for _, c := range []struct{ flag, want string }{{"", "es"}, {"other", "other"}} {
 			dir, config := project(t, "script.yaml", "workspace: es\n")
-			args := []string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t)}
+			args := []string{"run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)}
 			if c.flag != "" {
 				args = append(args, "--workspace", c.flag)
 			}
@@ -198,7 +198,7 @@ func TestAnUnwritableIndexWarnsAndKeepsTheExitCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, config := project(t, "script.yaml", "mode: unattended\ngates: { design: auto }\n")
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended")
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended")
 	if code != ExitDone {
 		t.Fatalf("exit %d, want %d:\n%s%s", code, ExitDone, out, errOut)
 	}

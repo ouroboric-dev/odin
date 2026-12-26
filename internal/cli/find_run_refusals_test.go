@@ -121,7 +121,7 @@ func TestEveryPrintedCommandNamesTheProject(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
 		graph := toyRealm(t)
 		t.Chdir(filepath.Dir(dir))
-		code, out, errOut := ygg(t, "run", "--project", filepath.Base(dir), "--config", config, "--graph", graph, "--mode", "step-by-step")
+		code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", filepath.Base(dir), "--config", config, "--graph", graph, "--mode", "step-by-step")
 		if code != ExitStopped {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}

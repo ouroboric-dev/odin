@@ -41,7 +41,7 @@ const heldLoop = `steps:
 func TestRejectOverruleIsRefusedWithNothingChangedUnlessItNamesAReviewersOpenFinding(t *testing.T) {
 	t.Parallel()
 	dir, config, realm := loopProject(t, heldLoop, "")
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", realm, "--mode", "key-points", "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", realm, "--mode", "key-points", "--brief", writeFile(t, "brief.md", "Write build.txt.\n"))
 	id := runID(t, dir)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point build") {
 		t.Fatalf("run: exit %d:\n%s%s\nwant a stop at the loop that gave up", code, out, errOut)

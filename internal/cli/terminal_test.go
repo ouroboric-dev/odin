@@ -70,7 +70,7 @@ func TestADetachedRunIsToldToUnlockTheSecretTool(t *testing.T) {
 	c := &command{ctx: context.Background(), in: devNull(t), out: &out, err: &out,
 		environ: func() []string { return []string{"PATH=/usr/bin:/bin"} }}
 	defer c.closeCredentials()
-	code := c.runGroup([]string{"start", "--project", dir, "--config", config, "--graph", sandboxToy(t)})
+	code := c.runGroup([]string{"start", "--disposable-clone", "--project", dir, "--config", config, "--graph", sandboxToy(t)})
 	want := "credentials.claude: the command sh failed: exit status 1; with no terminal, unlock the secret tool first"
 	if code != ExitRefused || !strings.Contains(out.String(), want) {
 		t.Errorf("exit %d, %q; want %d and %q", code, out.String(), ExitRefused, want)

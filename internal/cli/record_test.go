@@ -131,7 +131,7 @@ func runGraph(t *testing.T, dir, config, graph string) string {
 	for _, e := range entries {
 		known[e.Name()] = true
 	}
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", graph)
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", graph)
 	entries, _ = os.ReadDir(filepath.Join(dir, ".factory", "runs"))
 	var id string
 	for _, e := range entries {

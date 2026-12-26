@@ -73,7 +73,7 @@ func TestRunStartItemReady(t *testing.T) {
 	t.Parallel()
 	dir, config := itemProject(t, map[string]string{"describe": describeGithub,
 		"get": `{"version":1,"op":"get","item":` + item("B-7", "todo", "Add login") + `}`})
-	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 	if code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -163,7 +163,7 @@ func TestRunStartItemRefused(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", tc.item)
+			code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", tc.item)
 			if code != ExitRefused {
 				t.Fatalf("exit %d, want %d:\n%s%s", code, ExitRefused, out, errOut)
 			}
@@ -194,7 +194,7 @@ func TestRunStartItemBrief(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir, config := itemProject(t, map[string]string{"describe": describeGithub, "get": get})
-			args := []string{"start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"}
+			args := []string{"start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"}
 			notes := "Use the *new* API.\n\n## Not a heading of mine\n"
 			if withNotes {
 				np := filepath.Join(t.TempDir(), "notes.md")
@@ -323,7 +323,7 @@ func startItem(t *testing.T, answers map[string]string, edit ...string) (dir, ad
 	if len(edit) > 0 {
 		itemEdit(t, dir, edit...)
 	}
-	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 	if code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -470,7 +470,7 @@ func TestRunItemStartedWhenTheStartFails(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "repos", "app", "README.md"), []byte("a person's edit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 	if code != ExitFailed {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -676,7 +676,7 @@ func TestRunItemChanged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 	if code != ExitStopped || strings.Contains(errOut, "changed since") {
 		t.Fatalf("start: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -748,7 +748,7 @@ func TestRunItemGivenUp(t *testing.T) {
 			if !private {
 				itemEdit(t, dir, "visibility: private\n", "visibility: public\n")
 			}
-			code, out, errOut := runItem(t, "start", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--item", "B-7")
+			code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--item", "B-7")
 			if code != ExitBlocked {
 				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 			}
@@ -770,7 +770,7 @@ func TestRunItemPaused(t *testing.T) {
 	_, config := project(t, "script-quota.yaml", "")
 	dir := treetest.Project(t, "repos/app")
 	itemSetup(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}, dir, config)
-	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--item", "B-7")
+	code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--item", "B-7")
 	if code != ExitPaused {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -833,7 +833,7 @@ func TestRunItemPending(t *testing.T) {
 	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
 	itemEdit(t, dir, "tracker:\n", "tracker:\n  moves: true\n")
 	adir := adirOf(t, config)
-	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 	if code != ExitStopped {
 		t.Fatalf("a failed update changes the exit code: %d:\n%s%s", code, out, errOut)
 	}
@@ -920,7 +920,7 @@ func TestRunItemPendingCommands(t *testing.T) {
 			dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateDown})
 			itemEdit(t, dir, "tracker:\n", "tracker:\n  moves: true\n")
 			adir := adirOf(t, config)
-			if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+			if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
 				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 			}
 			id := runID(t, dir)
@@ -953,7 +953,7 @@ func TestRunWithoutItemNoAdapter(t *testing.T) {
 	t.Parallel()
 	dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns})
 	adir := adirOf(t, config)
-	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
+	if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	id := runID(t, dir)
@@ -1175,7 +1175,7 @@ func TestRunItemMappedStates(t *testing.T) {
 		dir, config := itemProject(t, map[string]string{"describe": describeWith(canAll), "get": get, "update": updateDown})
 		itemEdit(t, dir, r2...)
 		adir := adirOf(t, config)
-		code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 		if code != ExitStopped {
 			t.Fatalf("start: exit %d:\n%s%s", code, out, errOut)
 		}
@@ -1212,7 +1212,7 @@ func TestRunItemNotSentIsNotKept(t *testing.T) {
 	}
 	start := func(t *testing.T, dir, config string) (int, string) {
 		t.Helper()
-		code, _, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		code, _, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 		return code, errOut
 	}
 
@@ -1292,7 +1292,7 @@ func TestRunItemPrintsTheNewsFromEachPlace(t *testing.T) {
 	}
 	start := func(t *testing.T, dir, config string) (int, string) {
 		t.Helper()
-		code, _, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+		code, _, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 		return code, errOut
 	}
 	staleGet := v2(getAns(), `,"stale":"no agent"`)

@@ -14,7 +14,7 @@ import (
 func TestANewerYggsRunIsReadButNotWritten(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	if code, out, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, out, _ := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d, %q; want a stop at design-gate", code, out)
 	}
 	id := runID(t, dir)

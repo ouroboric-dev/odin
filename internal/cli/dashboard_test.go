@@ -107,7 +107,7 @@ func TestDashboardServes(t *testing.T) {
 		}
 	}
 	dir, config := project(t, "script.yaml", "")
-	if code, _, e := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--workspace", "es"); code != ExitStopped {
+	if code, _, e := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--workspace", "es"); code != ExitStopped {
 		t.Fatalf("run: exit %d, %s", code, e)
 	}
 	address, stop := graphServing(t, "dashboard", "serve", "--port", "0")

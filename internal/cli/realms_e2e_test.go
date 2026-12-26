@@ -50,7 +50,7 @@ func TestARunOfTheToyRealmsBuildsAProductFromTwoRealms(t *testing.T) {
 	t.Parallel()
 	dir := treetest.Project(t)
 	cfg := galleryConfig(t, "key-points", "", "../../testdata/realms-scripts/gallery.yaml")
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}
@@ -154,7 +154,7 @@ func TestAnUnattendedRunOfTheToyRealmsGivesUpATaskAndExitsFive(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := galleryConfig(t, "unattended", "gates:\n  design: auto\n", path)
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
 	if code != ExitBlocked {
 		t.Fatalf("exit %d, want %d:\n%s%s", code, ExitBlocked, out, errOut)
 	}
@@ -199,7 +199,7 @@ func TestAnUnattendedRunWhoseConfigSaysEscalationStopStopsAtTheLoopAndExitsThree
 		t.Fatal(err)
 	}
 	cfg := galleryConfig(t, "unattended", "gates:\n  design: auto\n  escalation: stop\n", path)
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
 	if code != ExitStopped {
 		t.Fatalf("exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 	}
@@ -225,7 +225,7 @@ func TestARunWhoseRealmPinsDisagreeIsRefusedAndCreatesNothing(t *testing.T) {
 		"repos/api": {Owner: "ouroboric-dev", Visibility: "private", Leaf: true, Pin: treetest.Pin{Realm: "helheim-toy", Version: "0.9.0"}}}}
 	dir := treetest.Build(t, root)
 	cfg := galleryConfig(t, "key-points", "", "../../testdata/realms-scripts/gallery.yaml")
-	code, _, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy")
+	code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "midgard-toy")
 	if code != ExitRefused || !strings.Contains(errOut, "the realm store holds helheim-toy 0.1.0, but repos/api pins 0.9.0") {
 		t.Errorf("exit %d:\n%s", code, errOut)
 	}
@@ -237,7 +237,7 @@ func TestARunWhoseRealmPinsDisagreeIsRefusedAndCreatesNothing(t *testing.T) {
 	b, _ := os.ReadFile(plain)
 	noStore := filepath.Join(t.TempDir(), "factory.yaml")
 	os.WriteFile(noStore, []byte(strings.Split(string(b), "realms:")[0]), 0o644)
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", noStore, "--graph", "midgard-toy"); code != ExitRefused || !strings.Contains(errOut, "graphs") {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", noStore, "--graph", "midgard-toy"); code != ExitRefused || !strings.Contains(errOut, "graphs") {
 		t.Errorf("a name with no store: exit %d:\n%s", code, errOut)
 	}
 }
@@ -260,7 +260,7 @@ func TestARunWhoseRealmImplementerPromptNamesAnUndeclaredInputIsRefused(t *testi
 	if err := os.WriteFile(cfg2, []byte(strings.ReplaceAll(string(b), "dir: "+realmsDir(t)+"\n", "dir: "+store+"\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := ygg(t, "run", "--project", dir, "--config", cfg2, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
+	code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg2, "--graph", "midgard-toy", "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
 	if code == ExitDone || !strings.Contains(errOut, "implementer prompt prompts/implementer.md") || !strings.Contains(errOut, "names the input brief") {
 		t.Errorf("exit %d:\n%s", code, errOut)
 	}

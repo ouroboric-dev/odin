@@ -71,7 +71,7 @@ func TestTheSmokeRealmsRunWithScriptedAgentsThatWriteWhatThePromptsAsk(t *testin
 		t.Fatal(err)
 	}
 	dir := treetest.Project(t)
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "smoke-lead")
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "smoke-lead")
 	if code != ExitDone {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
