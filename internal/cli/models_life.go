@@ -265,7 +265,7 @@ func (c *command) modelsStart(m *modelsCtx) int {
 		return ExitDone
 	case "stopped":
 		if out, err := m.podman(c, "rm", "-f", m.name).CombinedOutput(); err != nil {
-			fmt.Fprintf(c.err, "ygg models: removing the stopped container %s failed: %v: %s\n", m.name, err, strings.TrimSpace(string(out)))
+			fmt.Fprintf(c.err, "ygg models: removing the stopped container %s failed: %v: %s\n", m.name, err, shown(strings.TrimSpace(string(out))))
 			return ExitFailed
 		}
 	}
@@ -292,7 +292,7 @@ func (c *command) modelsStart(m *modelsCtx) int {
 		"-p", "127.0.0.1:"+strconv.Itoa(s.HostPort)+":8080", "-e", "YGG_MODELGATE_PORT="+strconv.Itoa(s.Port), tag).CombinedOutput()
 	if err != nil {
 		text := strings.TrimSpace(string(out))
-		fmt.Fprintf(c.err, "ygg models: starting the container failed: %v: %s\n", err, text)
+		fmt.Fprintf(c.err, "ygg models: starting the container failed: %v: %s\n", err, shown(text))
 		if strings.Contains(text, "unresolvable CDI devices") {
 			fmt.Fprintln(c.err, "ygg models: the GPU is not ready for the engine; run ygg models setup")
 		}
@@ -317,7 +317,7 @@ func (c *command) modelsNetwork(m *modelsCtx) int {
 		}
 	case exitCode(err) == 1:
 		if out, err := m.podman(c, "network", "create", "--internal", net).CombinedOutput(); err != nil {
-			fmt.Fprintf(c.err, "ygg models: creating the network %s failed: %v: %s\n", net, err, strings.TrimSpace(string(out)))
+			fmt.Fprintf(c.err, "ygg models: creating the network %s failed: %v: %s\n", net, err, shown(strings.TrimSpace(string(out))))
 			return ExitFailed
 		}
 	default:
@@ -388,12 +388,12 @@ func (c *command) modelsStop(m *modelsCtx) int {
 	}
 	if state == "running" {
 		if out, err := m.podman(c, "stop", "-t", "30", m.name).CombinedOutput(); err != nil {
-			fmt.Fprintf(c.err, "ygg models: stopping %s failed: %v: %s\n", m.name, err, strings.TrimSpace(string(out)))
+			fmt.Fprintf(c.err, "ygg models: stopping %s failed: %v: %s\n", m.name, err, shown(strings.TrimSpace(string(out))))
 			return ExitFailed
 		}
 	}
 	if out, err := m.podman(c, "rm", "-f", m.name).CombinedOutput(); err != nil {
-		fmt.Fprintf(c.err, "ygg models: removing %s failed: %v: %s\n", m.name, err, strings.TrimSpace(string(out)))
+		fmt.Fprintf(c.err, "ygg models: removing %s failed: %v: %s\n", m.name, err, shown(strings.TrimSpace(string(out))))
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "stopped %s\n", m.name)
@@ -417,7 +417,7 @@ func (c *command) modelsStatus(m *modelsCtx) int {
 		fmt.Fprintf(c.out, "running on %s, loaded: unknown (the server does not answer yet)\n", m.url)
 		return ExitDone
 	}
-	fmt.Fprintf(c.out, "running on %s, loaded: %s\n", m.url, loadedModel(entries))
+	fmt.Fprintf(c.out, "running on %s, loaded: %s\n", m.url, shown(loadedModel(entries)))
 	return ExitDone
 }
 
@@ -467,7 +467,7 @@ func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
 		}
 	}
 	if len(others) > 0 {
-		fmt.Fprintf(c.err, "ygg models: other containers are on the network %s, so nothing was removed: %s - let their runs end, then run this again (ygg run clean removes the leftover containers of runs that have ended)\n", s.Network, strings.Join(others, " "))
+		fmt.Fprintf(c.err, "ygg models: other containers are on the network %s, so nothing was removed: %s - let their runs end, then run this again (ygg run clean removes the leftover containers of runs that have ended)\n", s.Network, shown(strings.Join(others, " ")))
 		return ExitFailed
 	}
 	if withWeights {
@@ -493,12 +493,12 @@ func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
 	} else {
 		if state == "running" {
 			if o, err := m.podman(c, "stop", "-t", "30", m.name).CombinedOutput(); err != nil {
-				fmt.Fprintf(c.err, "ygg models: stopping %s failed: %v: %s\n", m.name, err, strings.TrimSpace(string(o)))
+				fmt.Fprintf(c.err, "ygg models: stopping %s failed: %v: %s\n", m.name, err, shown(strings.TrimSpace(string(o))))
 				return ExitFailed
 			}
 		}
 		if o, err := m.podman(c, "rm", "-f", m.name).CombinedOutput(); err != nil {
-			fmt.Fprintf(c.err, "ygg models: removing %s failed: %v: %s\n", m.name, err, strings.TrimSpace(string(o)))
+			fmt.Fprintf(c.err, "ygg models: removing %s failed: %v: %s\n", m.name, err, shown(strings.TrimSpace(string(o))))
 			return ExitFailed
 		}
 		fmt.Fprintf(c.out, "container %s: removed\n", m.name)
@@ -513,7 +513,7 @@ func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
 			return c.engineDown(err)
 		}
 		if o, err := m.podman(c, r.kind, "rm", r.name).CombinedOutput(); err != nil {
-			fmt.Fprintf(c.err, "ygg models: removing the %s %s failed: %v: %s\n", r.kind, r.name, err, strings.TrimSpace(string(o)))
+			fmt.Fprintf(c.err, "ygg models: removing the %s %s failed: %v: %s\n", r.kind, r.name, err, shown(strings.TrimSpace(string(o))))
 			return ExitFailed
 		}
 		fmt.Fprintf(c.out, "%s %s: removed\n", r.kind, r.name)

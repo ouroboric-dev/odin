@@ -97,3 +97,69 @@ func TestModelsSetupPrintsWhatItRuns(t *testing.T) {
 		}
 	}
 }
+
+// foreign is a text of a repository or the engine that would look like a line of ygg's own.
+const foreign = "a\nOK    said\x1b[2J"
+
+// onOneLine checks that out holds foreign, on the line where it stands.
+func onOneLine(t *testing.T, what, out string) {
+	t.Helper()
+	if !strings.Contains(out, `a\nOK    said\x1b[2J`) || strings.Contains(out, "\nOK    said") || strings.Contains(out, "\x1b") {
+		t.Errorf("%s:\n%s", what, out)
+	}
+}
+
+// serial: uses a helper that changes the process environment or a package variable.
+func TestDoctorShowsATextFromElsewhereOnItsLine(t *testing.T) {
+	stubEngine(t)
+	dir, plain := project(t, "script.yaml", "")
+	config := withSandbox(t, plain)
+	if err := os.MkdirAll(filepath.Join(dir, ".factory", "runs", foreign), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
+	onOneLine(t, "a folder", out)
+}
+
+// serial: uses a helper that changes the process environment or a package variable.
+func TestStatusShowsWhatABumpLeftOnItsLine(t *testing.T) {
+	log := stubEngine(t)
+	dir, plain := project(t, "script.yaml", "")
+	config := withSandbox(t, plain)
+	if err := os.MkdirAll(filepath.Join(dir, ".factory", "deps", rmA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubSays(t, log, "left", leftoverJSON(rmA, strings.NewReplacer("\n", `\n`, "\x1b", `\u001b`).Replace(foreign), "ygg-p1"))
+	var out strings.Builder
+	(&command{ctx: context.Background(), out: &out, err: &out}).bumpLines(dir, config)
+	onOneLine(t, "a container", out.String())
+}
+
+func TestProjectCommandsShowATextOfARepositoryOnItsLine(t *testing.T) {
+	t.Parallel()
+	st := newSyncTree(t)
+	writeGuardFile(t, filepath.Join(st.project, "guardrails.yaml"), "version: 1\nguarded:\n  - path: \"x*\"\n    why: \"a\\nOK    said\\e[2J\"\n")
+	_, out, errs := runGuardrails(t, "--project", st.project)
+	onOneLine(t, "guardrails", out+errs)
+
+	sg(t, st.project, "config", "-f", ".gitmodules", "submodule.x.path", foreign)
+	var b strings.Builder
+	(&command{ctx: t.Context(), out: &b, err: &b}).project([]string{"sync", "--project", st.project})
+	onOneLine(t, "sync", b.String())
+}
+
+// serial: sets a package variable.
+func TestModelsShowsWhatTheEngineSaysOnItsLine(t *testing.T) {
+	l := newLifeFixture(t)
+	l.runContainer(t)
+	b, err := os.ReadFile(l.podman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := strings.Replace(string(b), `"stop -t") `, `"stop -t") printf 'a\nOK    said\033[2J'; exit 1; `, 1)
+	if err := os.WriteFile(l.podman, []byte(says), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, out := l.run("stop")
+	onOneLine(t, "stop", out)
+}

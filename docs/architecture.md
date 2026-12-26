@@ -120,8 +120,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   a planted run whose id no project above holds is not told apart. When the work folder gives no answer (`config.yaml` is missing or
   wrong, or the copy there has no `copy.json`), a run in place that is taken with no `--project` is said in one line on standard error.
 - Makes every command that it prints for a person with `shell.Line` (`internal/shell`), and nothing else quotes a word: sh, bash, zsh and fish read it as the words that it
-  was made of, a placeholder such as `'<factory.yaml>'` too. With a word that holds a character that does not show there is no command, and the text says what to do by hand
+  was made of, a placeholder such as `'<factory.yaml>'` too. With a word that holds a character that does not show there is no command, and a phrase that no shell runs says what to do by hand
   (`shell.LineOr`). `shell.Shown` escapes such a character where it stands in a text and leaves the commands in it as they are.
+  `ygg doctor`, the status, `ygg project` and `ygg models` print a text of a session, a repository or the engine through it, so that it stays on the line where it stands.
   `TestEveryPrintedCommandIsALine` reads the texts of the source for one that puts a value into a command itself.
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person

@@ -48,6 +48,7 @@ func (c *command) doctor(args []string) int {
 	}
 	bad, cannot := false, false
 	report := func(level, what, msg string) {
+		what, msg = shown(what), shown(msg) // both can hold a text of a repository, a run or the engine
 		if level == "fix" {
 			fmt.Fprintf(c.out, "fix: %s\n", msg)
 			return

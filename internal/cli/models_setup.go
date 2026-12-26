@@ -436,7 +436,7 @@ func (c *command) setupDownloads(m *modelsCtx, missing []string, tool string) in
 		}
 		cmd := exec.CommandContext(c.ctx, args[0], args[1:]...) //nolint:gosec // the arguments were checked by the list's schema
 		if out, err := cmd.CombinedOutput(); err != nil {
-			fmt.Fprintf(c.err, "ygg models: download of %s failed: %v: %s\n", f, err, strings.TrimSpace(string(out)))
+			fmt.Fprintf(c.err, "ygg models: download of %s failed: %v: %s\n", f, err, shown(strings.TrimSpace(string(out))))
 			return ExitFailed
 		}
 		if !isFile(filepath.Join(weights, filepath.FromSlash(f))) {

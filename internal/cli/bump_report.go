@@ -87,7 +87,7 @@ func (c *command) nextForProduct(project, product, id string) string {
 	if err := c.guardProduct(project, product); err != nil {
 		return fmt.Sprintf("The .git of the product is not as it was (%v). Do not run git in %s. Once the product is as you want it, %s", err, shown(dir), clear)
 	}
-	return "Run: " + shell.Line("git", "-C", dir, "diff") + "\nThen, once the product is as you want it, " + clear
+	return "Once the product is as you want it, " + clear + ". This shows what changed in it: " + shell.Line("git", "-C", dir, "diff")
 }
 
 // guardProduct runs the leaf guard on the product, as the bump does before it starts: the .git file is the
