@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -387,14 +388,17 @@ func TestALookForASquashMergeEnds(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	}
+	look := func() (found, notes []string) { // the count is what ends it, on a slow machine too: lookTime is for a person who waits
+		return probe{}.Only(w.place, idA, &Look{left: time.Hour, runs: 1})
+	}
 	edits(0, maxLooks-1)
-	if d := lookAt(t, w); len(d.Notes) != 1 {
-		t.Errorf("behind %d edits: %+v", maxLooks-1, d)
+	if found, notes := look(); len(found) != 0 || len(notes) != 1 {
+		t.Errorf("behind %d edits: %q, %q", maxLooks-1, found, notes)
 	}
 	merged := gitIn(t, dir, "rev-parse", fmt.Sprintf("main~%d", maxLooks-1))
 	edits(maxLooks, 1)
-	if d := lookAt(t, w); len(d.Notes) != 0 || !strings.Contains(d.Reason, "ygg did not find all its changes in your main") {
-		t.Errorf("behind %d edits: %+v", maxLooks, d)
+	if found, notes := look(); len(notes) != 0 || len(found) != 1 || !strings.Contains(found[0], "ygg did not find all its changes in your main") {
+		t.Errorf("behind %d edits: %q, %q", maxLooks, found, notes)
 	}
 	edits(maxLooks+1, 1) // all of them came with one merge
 	gitIn(t, dir, "update-ref", "refs/heads/main", gitIn(t, dir, "commit-tree", "main^{tree}", "-p", merged, "-p", "main", "-m", "a side branch"))
