@@ -96,6 +96,54 @@ func TestNoLineForAWordThatDoesNotShow(t *testing.T) {
 	}
 }
 
+// The phrase that stands where a command would is no command: a person who gives it to a shell starts nothing.
+func TestNoShellRunsThePhrase(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	for _, name := range []string{"by", "hand", "hand:", "a", "command", "since", "ygg", "ygg,", "podman", "podman,", "with", "started"} {
+		if err := os.WriteFile(bin+"/"+name, []byte("#!/bin/sh\n: >\"$STARTED\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const tail = "; started; $(started) `started` & started | started > file ' ; started ' \\' ; started #"
+	for _, w := range append([]string{"a\n" + tail, "a\nstarted\n", "a\x1b) ; started ; (a", "a\x1b'" + tail}, unseen...) {
+		for _, line := range []string{Line("podman", "rm", "-f", w), Line("ygg", "run", "clean", "--project", w, "--config", "a b; started"), Line(w)} {
+			if strings.Contains(line, "\n") || !Copyable(line) || !strings.Contains(line, "by hand") {
+				t.Errorf("%q does not show, or does not say what to do", line)
+			}
+			for name, args := range map[string][]string{
+				"sh": nil, "dash": nil, "bash": {"--norc", "--noprofile"}, "zsh": {"-f"}, "fish": {"--no-config"},
+			} {
+				shell, err := exec.LookPath(name)
+				if err != nil {
+					continue // TestEveryShellReadsTheSameWords says which are not installed
+				}
+				for how, cmd := range map[string]*exec.Cmd{
+					"an argument": exec.Command(shell, append(slices.Clone(args), "-c", line)...),
+					"its input":   exec.Command(shell, args...),
+				} {
+					dir := t.TempDir()
+					cmd.Dir = dir
+					cmd.Env = []string{"STARTED=" + dir + "/started", "HOME=" + dir + "/home", "PATH=" + bin + ":" + os.Getenv("PATH"), "LANG=C.UTF-8"}
+					if how == "its input" {
+						cmd.Stdin = strings.NewReader(line + "\n")
+					}
+					out, _ := cmd.CombinedOutput() // it is an error, or nothing
+					left, err := os.ReadDir(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, f := range left {
+						if f.Name() != "home" {
+							t.Errorf("%s, as %s, made %s of %q:\n%s", name, how, f.Name(), line, out)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 // Shown changes no command in a text, whatever else stands there.
 func TestShownKeepsACommand(t *testing.T) {
 	t.Parallel()

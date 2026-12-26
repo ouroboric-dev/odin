@@ -21,9 +21,10 @@ func Copyable(s string) bool {
 }
 
 // Line is the command of words, for a person to copy. With a word that is not Copyable there is no command: Line then says
-// what to do by hand, as a phrase that stands where the command would.
+// what to do by hand, as a phrase that stands where the command would and that no shell runs: its brackets are a mistake in
+// each, and its words are quoted.
 func Line(words ...string) string {
-	return LineOr("(by hand, since a command cannot hold a character that does not show: "+byHand(words)+")", words...)
+	return LineOr("(by hand (a command cannot hold a character that does not show): "+byHand(words)+")", words...)
 }
 
 // LineOr is Line, with instead for what to do by hand.
@@ -42,10 +43,7 @@ func LineOr(instead string, words ...string) string {
 func byHand(words []string) string {
 	named := make([]string, 0, len(words))
 	for _, w := range words {
-		if !Copyable(w) {
-			w = strconv.Quote(w)
-		}
-		named = append(named, w)
+		named = append(named, word(Shown(w)))
 	}
 	if len(named) == 1 {
 		return named[0]

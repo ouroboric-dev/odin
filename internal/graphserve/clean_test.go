@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -642,7 +641,7 @@ func TestCleanUsesTheConfigTheRunRan(t *testing.T) {
 	recordConfig(t, run.Dir(x.b, x.done), other)
 	p := getPlan(t, x, "example-studio", x.done, "run", discard)
 	if p.Decision != "refused" || strings.Contains(p.Reason, "ygg run rm") || !strings.Contains(p.Reason, "by hand") ||
-		!strings.Contains(p.Reason, strconv.Quote(other)) || strings.Contains(p.Reason, "\n") {
+		!strings.Contains(p.Reason, "the config "+shell.Shown(other)+",") || strings.Contains(p.Reason, "\n") {
 		t.Errorf("another config: %+v", p)
 	}
 	other = filepath.Join(t.TempDir(), `it's a \ file`, "factory.yaml")
