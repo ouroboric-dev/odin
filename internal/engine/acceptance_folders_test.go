@@ -255,3 +255,59 @@ func TestTheScenariosCheckRunsOnceForTheRealmOfWebsites(t *testing.T) {
 		t.Errorf("AcceptanceRuns(scenarios) = %+v, %v; want one, for no website", runs, err)
 	}
 }
+
+// A leaf that consumes a leaf has the shape of a website with an API, so its check starts one. When what it consumes names
+// no one API, a run is refused at its start with what to change; at the move, the check would only miss the folder.
+func TestAWebsiteWhoseConsumesNamesNoOneAPI(t *testing.T) {
+	t.Parallel()
+	leaves := map[string]string{"apps/site": "web-toy", "tools/a": "tool-toy", "services/one": "api-toy", "services/two": "api-toy"}
+	for name, c := range map[string]struct {
+		consumes []string
+		want     []string
+	}{
+		"no API":   {[]string{"tools/a"}, []string{"apps/site consumes tools/a", "leaf.contract", "realm_version", "take consumes out", "umbrella.yaml"}},
+		"two APIs": {[]string{"services/one", "services/two"}, []string{"apps/site consumes 2 APIs (services/one, services/two)", "umbrella.yaml"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &sandboxfake.Sandbox{}
+			_, err := startWebsites(t, webShaped, "apps/site", leaves, map[string][]string{"apps/site": c.consumes}, fake)
+			if err == nil || len(fake.Ups) != 0 {
+				t.Fatalf("Start() = %v with %d sandboxes, want a refusal before any", err, len(fake.Ups))
+			}
+			for _, w := range c.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("the refusal does not say %q: %v", w, err)
+				}
+			}
+		})
+	}
+
+	// What goes on as before: a tool beside the one API, an API at the default place whose realm names no contract, and a
+	// realm from before the standalone command, which looks at the project.
+	for name, c := range map[string]struct {
+		commands string
+		leaves   map[string]string
+		consumes []string
+		api      string
+	}{
+		"a tool and an API": {webShaped, leaves, []string{"tools/a", "services/one"}, "services/one"},
+		"the default place": {webShaped, map[string]string{"apps/site": "web-toy", "repos/api": "tool-toy"}, []string{"repos/api"}, ""},
+		"an older realm":    {"", map[string]string{"apps/site": "web-toy", "tools/a": "tool-toy"}, []string{"tools/a"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, err := startWebsites(t, c.commands, "apps/site", c.leaves, map[string][]string{"apps/site": c.consumes}, &sandboxfake.Sandbox{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs, err := r.Setup.AcceptanceRuns("accept")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i := slices.IndexFunc(runs, func(a run.AcceptanceRun) bool { return a.Leaf == "apps/site" }); i < 0 || runs[i].API != c.api {
+				t.Errorf("runs = %+v, want apps/site with the API %q", runs, c.api)
+			}
+		})
+	}
+}

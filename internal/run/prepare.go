@@ -336,6 +336,8 @@ func (s *Setup) websites(realmName, check string) ([]AcceptanceRun, error) {
 		one := AcceptanceRun{Realm: rl, Leaf: leaf}
 		if len(owners) == 1 {
 			one.API = owners[0]
+		} else if err := s.checkConsumesAnAPI(rl, leaf, check, owners); err != nil {
+			return nil, err
 		}
 		runs = append(runs, one)
 	}
@@ -345,11 +347,7 @@ func (s *Setup) websites(realmName, check string) ([]AcceptanceRun, error) {
 // checkStandaloneCommand refuses the check on the standalone leaf when its realm rl runs the same command as for a leaf
 // with an API, and the project has an API: a realm from before the command looks at the project to tell them apart.
 func (s *Setup) checkStandaloneCommand(rl *realm.Realm, leaf, check string) error {
-	pinned := s.Realms.Realms[rl.Name]
-	if pinned == nil {
-		pinned = s.GraphPack
-	}
-	if !slices.Equal(pinned.Pack.Checks[check], rl.Pack.Checks[check]) {
+	if s.standaloneCommand(rl.Name, check) {
 		return nil
 	}
 	for _, other := range s.projectLeaves() {
@@ -363,6 +361,39 @@ func (s *Setup) checkStandaloneCommand(rl *realm.Realm, leaf, check string) erro
 		}
 	}
 	return nil
+}
+
+// standaloneCommand says whether the realm runs the check with a command of its own on a leaf that consumes nothing.
+func (s *Setup) standaloneCommand(realmName, check string) bool {
+	pinned := s.Realms.Realms[realmName]
+	if pinned == nil {
+		pinned = s.GraphPack
+	}
+	return !slices.Equal(pinned.Pack.Checks[check], pinned.ForLeaf(nil).Pack.Checks[check])
+}
+
+// defaultAPI is where the check of a website that consumes a leaf looks for the API when it is given no folder.
+const defaultAPI = "repos/api"
+
+// checkConsumesAnAPI refuses the check on the website leaf, of realm rl, when it consumes leaves and not one API that
+// the check can start: owners are those that own a contract. A realm from before the standalone command looks at the
+// project instead, and an API at the default place is found there, as before.
+func (s *Setup) checkConsumesAnAPI(rl *realm.Realm, leaf, check string, owners []string) error {
+	u := s.Project.Umbrella
+	if u == nil || !s.standaloneCommand(rl.Name, check) {
+		return nil
+	}
+	consumes := u.Children[leaf].Consumes
+	if len(consumes) == 0 || slices.Contains(consumes, defaultAPI) {
+		return nil
+	}
+	if len(owners) > 1 {
+		return fmt.Errorf("the website %s consumes %d APIs (%s), and its acceptance check %s starts one: leave one of them in its consumes in %s",
+			leaf, len(owners), strings.Join(owners, ", "), check, schema.UmbrellaFile)
+	}
+	return fmt.Errorf("the website %s consumes %s, and no realm of those names the contract of an API (leaf.contract in its pack.yaml), so its acceptance check %s has no API to start. "+
+		"If one of them is its API, pin a newer version of that leaf's realm (realm_version in %s). If none is, take consumes out of %s there: a website that calls no API of the project consumes nothing",
+		leaf, strings.Join(consumes, ", "), check, schema.UmbrellaFile, leaf)
 }
 
 // ContractOwners are the leaves that the leaf at repo consumes and whose realm owns an API's contract.
