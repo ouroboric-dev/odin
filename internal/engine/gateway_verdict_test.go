@@ -183,7 +183,7 @@ func TestHowAFailedSessionIsJudged(t *testing.T) {
 		"7 a cut":                     {"agent", []gateway.Report{cutReport()}, run.StatusDone, false, nil, false},
 		"7 the gateway ended":         {"agent", []gateway.Report{died}, run.StatusDone, false, nil, false},
 		"7 it was started again":      {"agent", []gateway.Report{{Ended: &gateway.Ended{}, Asked: true, Died: errors.New("made up")}}, run.StatusDone, false, nil, false},
-		"8 it cannot be started":      {"agent", []gateway.Report{given}, run.StatusFailed, false, []string{"the gateway ended 4 times in 10 minutes", "Then: ygg run resume r1"}, true},
+		"8 it cannot be started":      {"agent", []gateway.Report{given}, run.StatusFailed, false, []string{"the gateway ended 4 times in 10 minutes", "Then: ygg run resume r1 --project /made/up"}, true},
 		"no report":                   {"agent", []gateway.Report{late}, run.StatusDone, false, nil, false},
 		"9 nothing of these":          {"agent", []gateway.Report{answered(200, "")}, run.StatusDone, true, nil, false},
 		"9 no request":                {"agent", []gateway.Report{nothing}, run.StatusDone, true, nil, false},
@@ -848,7 +848,7 @@ func TestTheRejectedTokensCommandFindsTheRun(t *testing.T) {
 type lostGateway struct{}
 
 func (lostGateway) Error() string {
-	return "the gateway ended 4 times in 10 minutes (last: made up). This is a fault of the factory, and no attempt was spent. Run: ygg doctor. Then: ygg run resume r1"
+	return "the gateway ended 4 times in 10 minutes (last: made up). This is a fault of the factory, and no attempt was spent. Until the resume, a leaf holds the uncommitted work of its session. Run: ygg doctor. Then: ygg run resume r1 --project /made/up"
 }
 func (lostGateway) Is(target error) bool { return target == gateway.ErrGivenUp }
 
@@ -859,6 +859,7 @@ func TestAGiveUpHasOneHint(t *testing.T) {
 		t.Helper()
 		msg := fmt.Sprint(out.Err)
 		if out.Status != run.StatusFailed || !NoResumeHint(out.Err) || strings.Count(msg, "ygg run resume") != 1 ||
+			!strings.HasSuffix(msg, "--project /made/up") || !strings.Contains(msg, "uncommitted work") ||
 			strings.Count(msg, "fault of the factory") != 1 {
 			t.Errorf("Advance() = %+v: %s", out, msg)
 		}
@@ -884,7 +885,7 @@ func TestAGiveUpHasOneHint(t *testing.T) {
 		for role, a := range r.Setup.Agents {
 			r.Setup.Agents[role] = wrapped{a, func(ctx context.Context, _ gungnir.Task, _ gungnir.Agent) (gungnir.Result, error) {
 				close(f.givenUp)
-				return untilEnded(ctx) // the live session is ended
+				return untilEnded(t, ctx) // the live session is ended
 			}}
 		}
 		out, err := Advance(context.Background(), r)

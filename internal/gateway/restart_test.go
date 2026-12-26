@@ -182,7 +182,8 @@ func TestWhileItIsDown(t *testing.T) {
 	}
 }
 
-const tail = ". This is a fault of the factory, and no attempt was spent. Run: ygg doctor. Then: ygg run resume 20261225-100000-abc123"
+const tail = ". This is a fault of the factory, and no attempt was spent. Until the resume, a leaf holds the uncommitted " +
+	"work of its session. Run: ygg doctor. Then: ygg run resume 20261225-100000-abc123"
 
 func TestItGivesUp(t *testing.T) {
 	t.Parallel()
@@ -248,6 +249,17 @@ func TestItGivesUp(t *testing.T) {
 		}
 		if w.started() != 3 || len(w.networks) != 0 || len(w.running) != 0 {
 			t.Errorf("%d starts; left %v %v", w.started(), w.networks, w.running)
+		}
+	})
+
+	t.Run("the run's own command ends the message", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld()
+		w.starter = func(int) error { return errors.New("made-up engine failure") }
+		o := w.options()
+		o.Resume = "ygg run resume 20261225-100000-abc123 --project /made/up"
+		if _, err := Open(t.Context(), o); err == nil || !strings.HasSuffix(err.Error(), "Then: "+o.Resume) {
+			t.Errorf("Open() = %v", err)
 		}
 	})
 

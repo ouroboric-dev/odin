@@ -1193,7 +1193,8 @@ names a need for it.
 - **When `ygg` gives up:** at the fourth end within ten minutes, at the tenth end of the gateway's life, and after three
   first starts that fail. A start that is not ready within a minute is ended and counts. The live sessions end, and the
   run stops with `the gateway ended N times in M minutes (last: <reason>). This is a fault of the factory, and no attempt
-  was spent. Run: ygg doctor. Then: ygg run resume <run-id>`, with no other hint under it.
+  was spent. Until the resume, a leaf holds the uncommitted work of its session. Run: ygg doctor. Then: <command>`, where
+  the command is the run's own `ygg run resume`, with no other hint under it and nothing after it.
 - **The end.** The container and the network are removed when the run ends, is interrupted or panics.
 - **The log** `gateway.jsonl`, in the run's folder, holds one JSON object a line: a session's counts by path, model and
   status, its refusals, the value of `anthropic-ratelimit-unified-status` of a 429, and each restart. A session has at

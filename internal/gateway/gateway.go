@@ -64,6 +64,9 @@ type Options struct {
 	Say func(string)
 	// Log is the file that the gateway's log is added to, gateway.jsonl in the run's folder; "" writes none.
 	Log string
+	// Resume is the command that goes on with the run, which the message of a gateway that gave up ends with: the
+	// run state's own, which can name a project. "" is ygg run resume with Run.
+	Resume string
 
 	// What tests set.
 	now                                           func() time.Time

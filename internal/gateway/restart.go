@@ -187,8 +187,14 @@ func (g *Gateway) giveUp(times int, span time.Duration, last string) error {
 	if minutes <= 1 {
 		minutes, unit = 1, "minute"
 	}
+	resume := g.o.Resume
+	if resume == "" {
+		resume = "ygg run resume " + g.o.Run
+	}
+	// The command ends the message, with nothing after it: it can end in a path.
 	g.lost = &givenUpError{fmt.Sprintf("the gateway ended %d times in %d %s (last: %s). This is a fault of the factory, "+
-		"and no attempt was spent. Run: ygg doctor. Then: ygg run resume %s", times, minutes, unit, last, g.o.Run)}
+		"and no attempt was spent. Until the resume, a leaf holds the uncommitted work of its session. Run: ygg doctor. "+
+		"Then: %s", times, minutes, unit, last, resume)}
 	close(g.givenUp)
 	return g.lost
 }
