@@ -275,7 +275,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   A leaf whose `design/` git cannot read stops the run where the leaf joins it, before its branch is made, so a resume
   goes on once it can be read. The start of a run without `--design` says that the run cannot change the `design/` of a
   website, and names each website of the project whose `design/` is not sound, cannot be read or is not checked out
-  (`Setup.designNotes`); it stops for none of them.
+  (`Setup.designNotes`); it stops for none of them. With `--design` it names those that cannot be read, which stop the run
+  at their first check.
 - Takes a run's resource files: `ygg run --resources DIR` names a folder of reference files with a `resources.yaml`
   that has one key, `files`, a list of entries with a `path` (relative, sub-folders allowed) and a one-line `about`.
   `resources.yaml` is never given to a session. The checks name every problem and exit 2: every file is listed and

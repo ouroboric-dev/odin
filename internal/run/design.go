@@ -64,10 +64,10 @@ func (s *State) DesignHash(repo string) string {
 // isWebsite says whether the leaves of the realm rl have a user interface, and so a design/.
 func isWebsite(rl *realm.Realm) bool { return rl.Pack.Leaf != nil && rl.Pack.Leaf.UI }
 
-// designNotes is what the start of a run with no design input says, on one line each: that it cannot change the design/ of
-// a website of the project, and which of these it cannot check, with the reason. A task may never touch such a website, so
-// none of it stops the start: a website that cannot be read stops the run when it joins (leafRecord). It checks out
-// nothing.
+// designNotes is what the start of a run says about the design/ of the project's websites, on one line each: which it
+// cannot read, with the reason, and with no design input also that it cannot change one, and which are not sound or not
+// checked out. A task may never touch such a website, so none of it stops the start: a website that cannot be read stops
+// the run when it joins (leafRecord), or with a design input at its first check (DesignProblem). It checks out nothing.
 func (s *Setup) designNotes(ctx context.Context) []string {
 	var notes []string
 	sites := 0
@@ -82,6 +82,9 @@ func (s *Setup) designNotes(ctx context.Context) []string {
 		sites++
 		n, err := tree.Locate(ctx, s.Root, filepath.Join(s.ProjectPath, p))
 		if err == nil && !n.Present {
+			if s.Design != nil {
+				continue
+			}
 			notes = append(notes, fmt.Sprintf("The website %s is not checked out, so nobody has looked at its design/ yet: the run does when a task works there.", p))
 			continue
 		}
@@ -92,12 +95,12 @@ func (s *Setup) designNotes(ctx context.Context) []string {
 		switch {
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("The design/ of the website %s cannot be read, and the run stops if a task works there: %s", p, oneLine(err)))
-		case hash == "":
+		case hash == "" && s.Design == nil:
 			notes = append(notes, fmt.Sprintf("The website %s has no sound design/ on main, so each task there fails its design check: %s. Commit a whole design input at design/ to main, then start a new run.", p, why))
 		}
 	}
-	if sites == 0 {
-		return nil
+	if sites == 0 || s.Design != nil {
+		return notes
 	}
 	return append([]string{"This run has no design input, so it cannot change design/ of a website: each is checked against the design/ of the commit that its branch starts from. To change one, change it on main yourself first, then start a new run."}, notes...)
 }

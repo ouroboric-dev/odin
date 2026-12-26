@@ -201,8 +201,14 @@ func TestAStartSaysWhatItCannotDoWithTheDesigns(t *testing.T) {
 	toTheEnd(t, r)
 
 	dir, _ := designFixture(t)
-	if r, _ := websites(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), dir, leaves); len(r.Notes) != 0 {
-		t.Errorf("a run with a design input says %q", r.Notes)
+	o = websitesSetup(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), dir, leaves)
+	o.built = func(p string) {
+		withLeaves(t, p, "repos/dotgit", "repos/half", "repos/none")
+		unreadable(t, p, "repos/shut")
+	}
+	r = startRealms(t, o)
+	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "repos/shut") || !strings.Contains(r.Notes[0], "cannot be read") || !strings.Contains(r.Notes[0], "partial clone") {
+		t.Errorf("a run with a design input says %q, want one line on the website that cannot be read", r.Notes)
 	}
 }
 

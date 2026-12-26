@@ -270,7 +270,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 			return nil, err
 		}
 	}
-	if o.Resume == nil && s.Design == nil {
+	if o.Resume == nil {
 		s.notes = s.designNotes(ctx)
 	}
 	// Acceptance and the needs are decided here only when no init node is still ahead: otherwise init counts
