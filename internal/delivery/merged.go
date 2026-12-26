@@ -18,13 +18,15 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
-// Merge is what FindMerge found. Its commits are ids, the oldest first.
+// Merge is what FindMerge found. Its commits are ids, the oldest first but for Altered.
 type Merge struct {
-	Commit  string   // "" when it was not found
-	Altered []string // not found: the commits that may be the merge
+	Commit string // "" when it was not found
+	// Altered is, when it was not found, the commits that may be the merge: those on the files of the change, and after them
+	// those on files that only its steps change, each the oldest first.
+	Altered []string
 	Ask     []string // found, and one of these may be the reviewer's
 	Warn    []string // found, and one of these may be a revert
-	// Diff is a command that shows how the last of Altered, or of Ask, differs from the delivered change, in the files of
+	// Diff is a command that shows how the newest of Altered, or of Ask, differs from the delivered change, in the files of
 	// both; "" when there are none, or when the path of the repository cannot be printed. It runs in any folder.
 	Diff string
 }
@@ -40,13 +42,13 @@ const (
 // It takes each commit C of the first-parent line after base, the oldest first. C is the merge when
 //   - it is landed: a fast-forward;
 //   - it ends as many commits as the change has, and each has the files that git gets by merging that commit of the change
-//     into what was there before the first: a rebase;
+//     into what was there before the first, and changes as many lines as that commit does: a rebase;
 //   - it has the files that git gets by merging landed into its first parent: a squash or a merge commit.
 //
 // The last rule, and a rebase of one commit, also want C to change as many lines of each file as the change does: without
-// that, the last commit of a rebase whose first one was altered has the right files too. A commit that also changes as
-// many as one of several commits of the change is no squash: when the others undo each other, it can be that one, with the
-// rebase not yet at its end. So a real squash of such a change is in Altered.
+// that, the last commit of a rebase whose first one was altered has the right files too. When commits of the change undo
+// each other, that does not tell a squash from a step of such a rebase. So a squash is not looked for after a commit of
+// the line on a file that several commits of the change have changed: it is in Altered then, also when it is a clean one.
 //
 // Any program can write a commit here, so nothing of it is trusted but what git computes from the objects. The commands
 // run in an empty repository of their own that borrows the operator's objects: what git writes stays there, and no
@@ -129,7 +131,11 @@ type finder struct {
 	files []string // the files that it changes
 	stat  string   // the lines that it changes in each
 	line  []commit // the first-parent line of the default branch after base
-	moved int      // the first of line that deletes a file of the change, as a rename does, or len(line); -1 is before it
+	// steps is how many commits of the change change each file, some of which files it leaves as they were.
+	steps  map[string]int
+	shapes []string // the shape of each commit of the change
+	mixed  int      // the first of line after which no squash is looked for (isMerge), or len(line); -1 is before it
+	moved  int      // the first of line that deletes a file of the change, as a rename does, or len(line); -1 is before it
 }
 
 // commit is one of a line, with the files that it changes against its first parent.
@@ -146,6 +152,12 @@ func (f *finder) find(ctx context.Context) (Merge, error) {
 	}
 	if len(f.part) == 0 {
 		return Merge{}, fmt.Errorf("the delivered commit %s adds nothing to its base %s", f.landed, f.base)
+	}
+	f.steps, f.shapes = map[string]int{}, make([]string, len(f.part))
+	for _, c := range f.part {
+		for _, file := range c.files {
+			f.steps[file]++
+		}
 	}
 	newest := []string{"--first-parent", fmt.Sprintf("--max-count=%d", maxLine+1), f.base + ".." + f.head}
 	if f.line, err = f.log(ctx, newest...); err != nil {
@@ -175,6 +187,14 @@ func (f *finder) find(ctx context.Context) (Merge, error) {
 		// -1 is the one commit more, which came before the line.
 		f.moved = slices.IndexFunc(f.line, func(c commit) bool { return c.id == deletes[k].id })
 	}
+	f.mixed = len(f.line)
+	if k := slices.IndexFunc(f.line, f.onSharedFile); k >= 0 {
+		f.mixed = k
+	}
+	// The commit before the line could be on such a file. An empty commit of the change can have taken anything in.
+	if more && slices.ContainsFunc(f.part, f.onSharedFile) || slices.ContainsFunc(f.part, commit.empty) {
+		f.mixed = -1
+	}
 	for i := range f.line {
 		found, linear, err := f.isMerge(ctx, i)
 		if err != nil {
@@ -190,6 +210,13 @@ func (f *finder) find(ctx context.Context) (Merge, error) {
 	return f.altered(ctx)
 }
 
+func (c commit) empty() bool { return len(c.files) == 0 }
+
+// onSharedFile reports whether c changes a file that several commits of the change have changed.
+func (f *finder) onSharedFile(c commit) bool {
+	return slices.ContainsFunc(c.files, func(file string) bool { return f.steps[file] > 1 })
+}
+
 // isMerge reports whether the change is in the default branch with line[i], and whether it is there commit by commit, by
 // a rebase or a fast-forward.
 func (f *finder) isMerge(ctx context.Context, i int) (found, linear bool, err error) {
@@ -200,36 +227,14 @@ func (f *finder) isMerge(ctx context.Context, i int) (found, linear bool, err er
 	if ok, err := f.isRebase(ctx, i); ok || err != nil {
 		return ok, true, err
 	}
-	if len(c.parents) == 0 {
+	if len(c.parents) == 0 || len(c.parents) == 1 && i > f.mixed {
 		return false, false, nil
 	}
 	ok, err := f.sameLines(ctx, c)
-	if ok && err == nil && len(c.parents) == 1 {
-		var step bool
-		step, err = f.isStep(ctx, c)
-		ok = !step
-	}
 	if ok && err == nil {
 		ok, err = f.merges(ctx, c.parents[0], f.landed, c.tree)
 	}
 	return ok, false, err
-}
-
-// isStep reports whether one of the several commits of the change changes the lines that c does, which are those of the
-// whole change. The others then undo each other, and c may be that one in a rebase whose last commit is still to come.
-func (f *finder) isStep(ctx context.Context, c commit) (bool, error) {
-	if len(f.part) == 1 {
-		return false, nil
-	}
-	for _, p := range f.part {
-		if len(p.parents) == 0 || !slices.Equal(p.files, c.files) {
-			continue
-		}
-		if stat, err := f.stats(ctx, p.parents[0], p.id); stat == f.stat || err != nil {
-			return err == nil, err
-		}
-	}
-	return false, nil
 }
 
 // isRebase reports whether the commits that end with line[i] are those of the change, one for one.
@@ -243,10 +248,6 @@ func (f *finder) isRebase(ctx context.Context, i int) (bool, error) {
 		if len(window[k].parents) != 1 || len(f.part[k].parents) != 1 {
 			return false, nil
 		}
-	}
-	// Commits that change no file leave what was there, so they have the right files after an altered squash.
-	if !slices.ContainsFunc(window, func(c commit) bool { return len(c.files) > 0 }) {
-		return false, nil
 	}
 	// Without a rename, the commits of a rebase change the files of the change. This saves the merges for all other work.
 	if first <= f.moved && !slices.ContainsFunc(window, f.touches) {
@@ -262,7 +263,38 @@ func (f *finder) isRebase(ctx context.Context, i int) (bool, error) {
 			return false, err
 		}
 	}
+	// A commit that does less than its own one has the right files too. The rest of it came before, with anything else.
+	for k := range window {
+		if ok, err := f.sameShape(ctx, k, window[k]); !ok || err != nil {
+			return false, err
+		}
+	}
 	return true, nil
+}
+
+// sameShape reports whether c changes as much as commit k of the change does, whatever the names of the files.
+func (f *finder) sameShape(ctx context.Context, k int, c commit) (bool, error) {
+	if f.shapes[k] == "" {
+		stat, err := f.stats(ctx, f.part[k].parents[0], f.part[k].id)
+		if err != nil {
+			return false, err
+		}
+		f.shapes[k] = shape(stat)
+	}
+	stat, err := f.stats(ctx, c.parents[0], c.id)
+	return shape(stat) == f.shapes[k], err
+}
+
+// shape is what stats says without the names of the files, since a file can have another name in the default branch: the
+// lines added and deleted in each, and that a file is new or gone or has another mode.
+func shape(stat string) string {
+	var out []string
+	for line := range strings.SplitSeq(stat, "\n") {
+		words := strings.Fields(line)
+		out = append(out, strings.Join(words[:min(2, len(words))], " "))
+	}
+	slices.Sort(out)
+	return strings.Join(out, "\n") + "\n"
 }
 
 // merges reports whether git's merge of the commit theirs into ours has no conflict, and tree is what it gives.
@@ -364,27 +396,30 @@ func (f *finder) altered(ctx context.Context) (Merge, error) {
 	} else {
 		return Merge{}, err
 	}
-	// A file that one commit of the change adds and another removes is none of the change's, but a rebase has both.
-	steps := map[string]bool{}
-	for _, p := range f.part {
-		for _, file := range p.files {
-			steps[file] = true
-		}
-	}
-	var may []commit
+	var may, own, steps []commit
 	for i, c := range f.line {
-		ok := i == holds || f.touches(c) || slices.ContainsFunc(c.files, func(file string) bool { return steps[file] })
+		ok := i == holds || f.touches(c)
 		if !ok && i > f.moved && len(c.files) > 0 && len(c.parents) > 0 {
 			// A squash into a file that has another name now: its files are not those of the change.
 			if ok, err = f.merges(ctx, c.parents[0], f.landed, c.tree); err != nil {
 				return Merge{}, err
 			}
 		}
+		// A file that one commit of the change adds and another removes is none of the change's, but a rebase has both.
+		step := slices.ContainsFunc(c.files, func(file string) bool { return f.steps[file] > 0 })
 		if ok {
+			own = append(own, c)
+		} else if step {
+			steps = append(steps, c)
+		}
+		if ok || step {
 			may = append(may, c)
 		}
 	}
-	return Merge{Altered: ids(may), Diff: f.diff(may)}, nil
+	if len(own) == 0 { // the commits on the files of the steps are other work then
+		return Merge{}, nil
+	}
+	return Merge{Altered: ids(append(own, steps...)), Diff: f.diff(may)}, nil
 }
 
 func (f *finder) touches(c commit) bool {

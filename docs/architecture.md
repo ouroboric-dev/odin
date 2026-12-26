@@ -127,11 +127,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   commits of its first-parent line. A merge commit or a squash has the files that `git merge-tree --write-tree` gives for
   the landed commit and the commit's first parent; a rebase has them commit by commit; a fast-forward is the landed
   commit. A squash, a merge commit and a rebase of one commit must also change as many lines of each file as the
-  change does: otherwise the last commit of an altered rebase would pass. In a change of several commits of which some
-  undo each other, one commit can do what the whole change does, so a commit that looks like that one is not taken for a
-  squash: the search goes on to the end of the rebase, and a real squash of such a change is asked about. Commits that
-  change no file are no rebase. So a merge with a further commit, or one with
-  a conflict solved by hand, is not found, and the answer lists the commits that may be it, with a `git diff` command
+  change does: otherwise the last commit of an altered rebase would pass. That does not tell a squash from a step
+  of an altered rebase when commits of the change undo each other. So a squash that comes after a commit on a file that
+  several commits of the change have changed is not taken for the merge, and is listed, also when it is a clean one; so
+  is any squash of a change with an empty commit. A merge commit is not in question. Each commit of a rebase must change
+  as many lines, and the same modes, as its own commit of the change. So a merge with a further commit, or one with
+  a conflict solved by hand, is not found, and the answer lists the commits that may be it, those on
+  the files of the change first and then those on files that only its steps changed, with a `git diff` command
   that shows the difference; a squash into a file that was renamed meanwhile is listed too, and not found. It is an error,
   and never a "no", when git cannot make a merge, when there are more than 1,000 commits and the merge is in none of
   them, when the part changes no file, and when a partial clone lacks an object. The command names no file, or is left
