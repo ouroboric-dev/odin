@@ -481,16 +481,19 @@ func TestALandThatWasStoppedAfterMainMoved(t *testing.T) {
 				}
 				*steps += strings.Repeat(idleStep, 6)
 			})
-			// The first run of the checks is the loop's, the second the land's, the third the repeated land's.
-			text := "echo x >>" + dir + "/runs\ncase $(wc -l <" + dir + "/runs) in\n2) chmod a-w " + r.Dir + " ;;\n3) " + c.again + " || exit 1 ;;\nesac\n[ ! -d repos/web ] || cd repos/web\ntest -f web.txt\n"
+			// The first run of the checks is the loop's, the second the land's, the third the repeated land's. The run records
+			// the process of a check just after it started it, so the second waits for that before it closes the folder.
+			recorded := "read -r _ _ _ _ group _ </proc/$$/stat\ni=0\nuntil grep -q \"\\\"pgid\\\": $group,\" " + r.Dir + "/run.json; do\n" +
+				"i=$((i + 1))\n[ $i -lt 3000 ] || exit 1\nsleep 0.01\ndone\n"
+			text := "echo x >>" + dir + "/runs\ncase $(wc -l <" + dir + "/runs) in\n2) " + recorded + "chmod a-w " + r.Dir + " ;;\n3) " + c.again + " || exit 1 ;;\nesac\n[ ! -d repos/web ] || cd repos/web\ntest -f web.txt\n"
 			if err := os.WriteFile(script, []byte(text), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := Advance(bg, r)
+			_, stopped := Advance(bg, r)
 			if cerr := os.Chmod(r.Dir, 0o700); cerr != nil { //nolint:gosec // a folder
 				t.Fatal(cerr)
 			}
-			if err == nil {
+			if stopped == nil {
 				t.Fatal("the run went on")
 			}
 			web, _ := r.Leaf("repos/web")
@@ -498,7 +501,8 @@ func TestALandThatWasStoppedAfterMainMoved(t *testing.T) {
 			first, _ := web.Rev(bg, "main")
 			r = reopen(t, r)
 			if first == base || r.State.Leaves["repos/web"].Landed != "" {
-				t.Fatalf("main is at %s, the record says %q; want main moved, and not recorded", first, r.State.Leaves["repos/web"].Landed)
+				t.Fatalf("main is at %s, the record says %q; want main moved, and not recorded; the run stopped with: %v",
+					first, r.State.Leaves["repos/web"].Landed, stopped)
 			}
 			out, err := Advance(bg, r)
 			if err != nil || out.Status != run.StatusDone {
