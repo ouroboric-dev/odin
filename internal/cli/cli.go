@@ -606,9 +606,9 @@ type expectedStop struct {
 }
 
 func parseExpectedStop(text string) (*expectedStop, error) {
-	kind, at, _ := strings.Cut(text, "@")
+	kind, at, _ := strings.Cut(text, "@") // the kind is empty when run.json records none
 	since, err := time.Parse(time.RFC3339Nano, at)
-	if kind == "" || err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("--expect-stop takes a stop as KIND@TIME, and %q is none", text)
 	}
 	return &expectedStop{gate: gungnir.Gate(kind), since: since}, nil

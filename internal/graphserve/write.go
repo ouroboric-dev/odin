@@ -170,7 +170,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			cmd += " --" + field + ` "..."`
 			unsent = " Your " + field + " was not sent: put it in place of the dots."
 		}
-		fail(w, http.StatusConflict, fmt.Errorf("%s, so the answer was not started.%s To answer it, run: %s", run.CannotTell, unsent, cmd))
+		fail(w, http.StatusConflict, fmt.Errorf("%s, so the answer was not started.%s Look at the stop first: %s. To answer it, run: %s", run.CannotTell, unsent, run.Command(project, "view status", id), cmd))
 		return
 	}
 	if held { // another ygg process, not started by this server, holds the run

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,20 @@ func TestAnAnswerActsOnTheStopThatItExpects(t *testing.T) {
 			}
 		}
 	}
+	// A run that records no kind of its stop is answered with none.
+	state := filepath.Join(run.Dir(dir, id), "run.json")
+	was := read(t, state)
+	put(t, state, strings.Replace(was, `"pending_gate": "spec"`, `"pending_gate": ""`, 1))
+	if s := stop(); s != "@"+since {
+		t.Fatalf("the run waits at %q", s)
+	}
+	if code, _, errOut := ygg(t, "run", "approve", id, "spec-gate", "--project", dir, "--expect-stop", second); code != ExitRefused || !strings.Contains(errOut, "waits at now") {
+		t.Errorf("a kind that the run does not record: exit %d: %s", code, errOut)
+	}
+	if code, _, errOut := ygg(t, "run", "reject", id, "spec-gate", "--project", dir, "--expect-stop", "@"+since, "--reason", " "); code != ExitRefused || strings.Contains(errOut, "stop") {
+		t.Errorf("no kind: exit %d: %s", code, errOut)
+	}
+	put(t, state, was)
 	if code, out, errOut := ygg(t, "run", "approve", id, "spec-gate", "--project", dir, "--expect-stop", second); code != ExitStopped {
 		t.Errorf("exit %d:\n%s%s", code, out, errOut)
 	}

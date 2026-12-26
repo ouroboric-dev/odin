@@ -791,11 +791,12 @@ Quiet and outlined. A button looks like a control because of its edge, not becau
   turn over, with `bg` on a `text` fill.
 - **Focus:** a 2 px solid `text` outline, 2 px out. Inside the side panels it is 2 px in, except on the panel's text
   buttons.
-- The page has no disabled state. A control that does not apply is hidden. (As built, the page has three: the Motion
+- The page has no disabled state. A control that does not apply is hidden. (As built, the page has four: the Motion
   switch while the system asks for reduced motion, which says why, the menu's placeholder "Packs", and the delete's
   Delete whenever a plan of the level was refused for unpushed work and no plan read with the box ticked, and still
   ticked, has come back ok: after that refusal before any tick, while the plan of a tick is read, and after an untick
-  (The delete). It is drawn `muted` on `bg` with a `border` edge.)
+  (The delete), and Approve for one second after another stop came into an open box (The decide box), which keeps its
+  place and its focus by `aria-disabled`. The last two are drawn `muted` on `bg` with a `border` edge.)
 - On the page Approve, Reject, Cancel and the other commands are this button (32 px, `0 8px`, an icon beside the
   label); Approve is filled with `accent` and Reject turned over (The decide box).
 
@@ -900,16 +901,24 @@ serpent's place. There is no "no new event" line, outcome line, "Since you last 
 ### The decide box
 
 Shown only while the run waits at a gate, under the top, and nowhere else. It is the one orange box of the panel: a 2 px
-`accent` edge on `bg`, 4 px corners, 8 px by 16 px of padding. It says "`<node>` waits for you · 12m ago" in UI, then
-three controls, each 32 px high: **Approve** (`check`, `accent` fill with `on-accent` words), **Reject** (`close`, the
-colours turned over: `bg` on a `text` fill, never orange) and a tool button "Read the gate's file" (`file-text`).
+`accent` edge on `bg`, 4 px corners, 8 px by 16 px of padding. It says "`<node>` waits for you: a change to guarded files · 12m ago" in
+UI, with what the stop is for in the words of `run.js` (`STOPS`), then three controls, each 32 px high: **Approve** (`check`, `accent` fill with `on-accent` words), **Reject** (`close`, the
+colours turned over: `bg` on a `text` fill, never orange) and a tool button "Read the gate's file" (`file-text`). Reject is
+there only at a stop that takes a rejection: a gate, or a loop that gave up (`engine.Rejectable`).
+
+A focused control of the box keeps the focus when the page reads the run again. When another stop comes into the open box,
+the box says "The run stopped again: this is a new stop." as a status, that line takes the focus if a control of the box had
+it, and Approve takes no press for one second.
 
 **Reject** opens a modal dialog (Components, Dialogs): the title "Reject `<node>`", a help line "A reason is required, in
 one line.", a one-line field (placeholder "What should change?", Mono, `bg`, a 1 px `muted` edge, 4 px corners; Enter
 confirms), and the buttons Cancel and "Reject with this reason", which stays hidden until the reason has a letter in it.
 The reason is one line because the server, like `ygg run reject --reason`, refuses a line break.
 When the run leaves the stop for which the dialog was opened, the dialog stays open and keeps the reason, and a second help
-line above the field says that an answer to that stop does not count. A refusal then shows in that line.
+line above the field says that an answer to that stop does not count. A refusal then shows in that line. When another run is
+picked, the line says for which run the answer is, and what the server said of it stands in the top of the panel with that
+run's id. A sent reason leaves the field only when it is still what the field holds, and it is there again when the dialog is
+opened at the same stop: the command can refuse what the server took.
 **Read the gate's file** opens a wide dialog (880 px at most) with the file's text, as it is, in Mono on `surface`, or the
 words that say why there is none.
 

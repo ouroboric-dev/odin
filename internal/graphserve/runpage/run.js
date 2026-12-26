@@ -348,6 +348,45 @@ var YggRun = (function () {
 
   // ---- The decision
 
+  // What a stop is for, by its approval point.
+  const STOPS = {
+    'design': 'the design',
+    'spec': 'the spec',
+    'ui': 'the screens',
+    'scenarios': 'the scenarios',
+    'plan': 'the plan',
+    'feature': 'a finished feature',
+    'merge': 'a merge',
+    'pointer': 'a pointer to a new commit',
+    'pointer-contract': 'a pointer to a changed contract',
+    'escalation': 'a loop that gave up',
+    'deploy-prod': 'a deploy to production',
+    'store-submit': 'a submission to a store',
+    'real-secrets-or-user-data': 'real secrets or user data',
+    'budget-cap': 'a budget cap that was reached',
+    'external-input': 'something only a person can give',
+    'policy-violation': 'a rule that was not kept',
+    'shrink-guard': 'a change that removes tests or documents',
+    'guardrail-change': 'a change to guarded files',
+    'part-done': 'the next part of the plan',
+    'repo-admin': 'an action that needs admin rights on a repository',
+  };
+  // stopWords gives the words of an approval point, or its name when it has none.
+  function stopWords(gate) { return Object.hasOwn(STOPS, gate) ? STOPS[gate] : gate; }
+
+  // sameStop is whether a and b, two times what api/run says of the wait, are one stop: the node, the approval point and the time.
+  function sameStop(a, b) { return !!a && !!b && a.node === b.node && a.gate === b.gate && a.since === b.since; }
+
+  // rejectable is whether the stop of doc takes a rejection, as the engine says (engine.Rejectable): the step is a gate, or a loop
+  // that gave up. Without the graph it is not known, and the run takes no answer.
+  function rejectable(doc, view) {
+    const at = doc.run.current;
+    if (!doc.waiting || !at || !view) return false;
+    let node = (view.nodes || []).find((n) => n.id === (at.top || at.id));
+    if (at.body) node = ((node && node.body) || []).find((n) => n.id === at.body);
+    return !!node && (node.kind === 'gate' || (node.kind === 'loop' && doc.waiting.gate === 'escalation'));
+  }
+
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
 
   // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON,
@@ -396,5 +435,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { stopWords: stopWords, sameStop: sameStop, rejectable: rejectable, stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();

@@ -251,6 +251,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .cmd[aria-pressed="true"] { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
 .cmd.go { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
 .cmd.invert { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
+.cmd.go[aria-disabled="true"] { background: var(--color-bg); color: var(--color-muted); border-color: var(--color-border); cursor: default; --on: var(--color-bg); }
+.cmd.go[aria-disabled="true"]:focus-visible { outline-color: var(--focus-color); }
 .cmd.go:focus-visible { outline-color: var(--focus-color-on-accent); }
 
 .rule { border: 0; border-top: 1px solid var(--color-border); }

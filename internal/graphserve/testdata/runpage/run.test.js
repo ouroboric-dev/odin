@@ -219,6 +219,13 @@ assert.strictEqual(R.canReject(""), false);
 assert.strictEqual(R.canReject("  \n\t"), false);
 assert.strictEqual(R.canReject(undefined), false);
 assert.strictEqual(R.canReject("the contract is wrong"), true);
+// The kind of a stop is said in words; one that the page does not know is said by its name.
+assert.strictEqual(R.stopWords("guardrail-change"), "a change to guarded files");
+assert.strictEqual(R.stopWords("escalation"), "a loop that gave up");
+assert.strictEqual(R.stopWords("design"), "the design");
+assert.strictEqual(R.stopWords("made-up"), "made-up");
+assert.strictEqual(R.stopWords("constructor"), "constructor");
+assert.strictEqual(R.stopWords(""), "");
 (async () => {
   const calls = [];
   const fake = (status, json) => async (url, init) => { calls.push([url, init]); return { status, json: async () => { if (json === undefined) throw new Error("no body"); return json; } }; };

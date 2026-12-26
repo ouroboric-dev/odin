@@ -319,7 +319,7 @@ func TestNoAnswerWhenItCannotTell(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusConflict {
 			t.Fatalf("%s = %d: %s", verb, w.Code, w.Body)
 		}
-		for _, want := range []string{"cannot tell whether a ygg works on this run", "ygg run " + verb + " " + id + " design-gate --project '" + project + "'" + c.tail, c.unsent} {
+		for _, want := range []string{"cannot tell whether a ygg works on this run", "Look at the stop first: ygg view status " + id + " --project '" + project + "'", "ygg run " + verb + " " + id + " design-gate --project '" + project + "'" + c.tail, c.unsent} {
 			if !strings.Contains(got.Error, want) {
 				t.Errorf("%s: %q lacks %q", verb, got.Error, want)
 			}
