@@ -83,7 +83,7 @@ func TestInitRecordsTheRuntimePin(t *testing.T) {
 	}
 	// Run again, init adds no commit.
 	head := git1(t, r.Project, "rev-parse", "HEAD")
-	if err := runInit(ctx, r, schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"}); err != nil {
+	if err := runInit(ctx, r, schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}); err != nil {
 		t.Fatalf("init run again = %v", err)
 	}
 	if again := git1(t, r.Project, "rev-parse", "HEAD"); again != head {

@@ -41,7 +41,7 @@ func TestInitWritesProductStart(t *testing.T) {
 	runtime := runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3")
 	realms := append(galleryRealms(), withProduct(runtime, realmStart))
 	leaves := runtimeLine("niflheim-local", "0.1.0") + galleryLeaves
-	node := schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"}
+	node := schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}
 
 	r := initRun(t, leaves, realms...)
 	if out, err := Advance(ctx, r); err != nil || out.Status != run.StatusDone {
@@ -140,7 +140,7 @@ func productRun(t *testing.T) (*run.Run, schema.Node) {
 	t.Helper()
 	realms := append(galleryRealms(), withProduct(runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3"), realmStart))
 	return initRun(t, runtimeLine("niflheim-local", "0.1.0")+galleryLeaves, realms...),
-		schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"}
+		schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}
 }
 
 func TestInitRefusesAStartShWithUncommittedChanges(t *testing.T) {

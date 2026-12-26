@@ -13,7 +13,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
-const initNode = "  - { id: leaves, kind: init, from: docs/leaves.yaml }\n"
+const initNode = "  - { id: leaves, kind: init, from: docs/leaves.yaml, creates: true }\n"
 
 const galleryLeaves = `leaves:
   repos/api:
@@ -287,7 +287,7 @@ func TestTheLeavesFileIsARegularFileWithinTheLimitForInitAndForTheTasksNode(t *t
 	t.Parallel()
 	r := initRun(t, galleryLeaves)
 	file := filepath.Join(r.Project, "docs", "leaves.yaml")
-	initNode := schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"}
+	initNode := schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}
 	tasksNode := schema.Node{ID: "ready", Kind: schema.KindTasks, From: "plan", Leaves: "docs/leaves.yaml"}
 	check := func(name, want string) {
 		t.Helper()
@@ -647,7 +647,7 @@ func TestInitRefusesARealmWhoseImplementerPromptNamesAnInputTheLoopDoesNotDeclar
 	if err := os.WriteFile(filepath.Join(r.Project, "docs", "leaves.yaml"), []byte(galleryLeaves), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := runInit(context.Background(), r, schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"})
+	err := runInit(context.Background(), r, schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"})
 	var nf *nodeFailure
 	if !errors.As(err, &nf) || !strings.Contains(err.Error(), "helheim-go") || !strings.Contains(err.Error(), "names the input brief") {
 		t.Fatalf("runInit() = %v; want a failure of the node naming the realm and the input brief", err)

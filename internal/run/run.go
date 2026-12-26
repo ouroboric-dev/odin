@@ -237,6 +237,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 			return nil, err
 		}
 	}
+	if err := s.checkCreates(graphPath); err != nil {
+		return nil, err
+	}
 	if err := checkEarlierUI(graphPath, s.Graph.All()); err != nil {
 		return nil, err
 	}
@@ -400,6 +403,20 @@ func (s *Setup) findProject(ctx context.Context, project string) error {
 	}
 	s.Repos["."] = s.Project
 	return nil
+}
+
+// CreatesHelp is what a person does about a graph that creates no repository and is asked for one.
+const CreatesHelp = "a graph creates repositories only when its init node has creates: true. " +
+	"Move the graph library to its main, or name a graph that builds new software"
+
+// checkCreates refuses a graph whose init node creates no repository in a project that has none: the run would come to init
+// only after its spec was written, and end there.
+func (s *Setup) checkCreates(graphPath string) error {
+	i := slices.IndexFunc(s.Graph.Nodes, func(n schema.Node) bool { return n.Kind == schema.KindInit })
+	if i < 0 || s.Graph.Nodes[i].Creates || len(s.projectLeaves()) > 0 || len(s.Create) > 0 {
+		return nil
+	}
+	return fmt.Errorf("%s: node %s creates no repository, and the project %s has no repository: %s", graphPath, s.Graph.Nodes[i].ID, s.ProjectPath, CreatesHelp)
 }
 
 // checkNode checks that node n can run in this project: its repo, its role and prompt, its checks.

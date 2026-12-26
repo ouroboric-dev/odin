@@ -54,3 +54,65 @@ func TestARunWithNoInitNodeCreatesNoRepository(t *testing.T) {
 		t.Errorf("the ledger tells of %d new repositories", n)
 	}
 }
+
+// A graph says that it builds new software with creates: true on its init node. One that says nothing creates no repository:
+// the run is refused before anything is created, and the leaves that the project has stay part of it.
+func TestAnInitNodeThatDoesNotCreateRefusesANewRepository(t *testing.T) {
+	t.Parallel()
+	const plainInit = "  - { id: leaves, kind: init, from: docs/leaves.yaml }\n"
+	const web = "leaves:\n  repos/web:\n    realm: midgard-react\n    realm_version: 0.1.0\n    description: The web app.\n"
+	const api = "  repos/api:\n    realm: helheim-go\n    realm_version: 0.2.0\n    description: The API.\n"
+	for name, c := range map[string]struct {
+		node, leaves string
+		refused      bool
+	}{
+		"a new one, and no key":           {plainInit, web + api, true},
+		"a new one, and creates: false":   {strings.Replace(plainInit, " }", ", creates: false }", 1), web + api, true},
+		"a new one, and creates: true":    {strings.Replace(plainInit, " }", ", creates: true }", 1), web + api, false},
+		"the project's alone, and no key": {plainInit, web, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := startRealms(t, realmsSetup{nodes: c.node, script: "steps: {}\n", leaves: map[string]string{"repos/web": "midgard-react"},
+				realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web."), recipeRealm("helheim-go", "0.2.0", "api.txt", "API.")}})
+			writeProject(t, r.Project, map[string]string{"docs/leaves.yaml": c.leaves})
+			head := git1(t, r.Project, "rev-parse", "HEAD")
+			out, err := Advance(bg, r)
+			if !c.refused {
+				if err != nil || out.Status != run.StatusDone {
+					t.Fatalf("Advance() = %+v, %v (%s)", out, err, r.State.Error)
+				}
+				return
+			}
+			if err != nil || out.Status != run.StatusFailed {
+				t.Fatalf("Advance() = %+v, %v; want a refusal", out, err)
+			}
+			for _, want := range []string{"repos/api", "creates: true", "nothing was created"} {
+				if !strings.Contains(r.State.Error, want) {
+					t.Errorf("the refusal says %q; want %q", r.State.Error, want)
+				}
+			}
+			if strings.Contains(r.State.Error, "repos/web") {
+				t.Errorf("the refusal names a leaf that the project has: %q", r.State.Error)
+			}
+			if _, err := os.Lstat(filepath.Join(r.Project, "repos", "api")); err == nil || git1(t, r.Project, "rev-parse", "HEAD") != head || len(eventsNamed(t, r, gungnir.EventRepoCreated)) != 0 {
+				t.Error("the run made something in the project")
+			}
+		})
+	}
+}
+
+// With no repository in the project, a graph whose init node creates none can do nothing: the run does not start.
+func TestARunThatCanHaveNoRepositoryDoesNotStart(t *testing.T) {
+	t.Parallel()
+	o := realmsSetup{nodes: "  - { id: leaves, kind: init, from: docs/leaves.yaml }\n", script: "steps: {}\n", realms: []realmFiles{recipeRealm("midgard-react", "0.1.0", "web.txt", "Web.")}}
+	_, err := tryRealms(t, o)
+	if err == nil {
+		t.Fatal("the run started")
+	}
+	for _, want := range []string{"node leaves", "has no repository", "creates: true", "graph library", "a graph that builds new software"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal says %q; want %q", err, want)
+		}
+	}
+}
