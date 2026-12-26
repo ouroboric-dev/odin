@@ -252,3 +252,112 @@ func TestTheTrackerEntryIsTheOperatorsProject(t *testing.T) {
 		}
 	})
 }
+
+// noWorkFolder is what can be wrong with config.yaml, so that no copy is known. Each makes it so, and returns what mends it.
+var noWorkFolder = map[string]func(t *testing.T) (mend func()){
+	"broken": func(t *testing.T) func() {
+		return configYAML(t, func(p string) error { return os.WriteFile(p, []byte("folder: [\n"), 0o600) })
+	},
+	"missing": func(t *testing.T) func() { return configYAML(t, os.Remove) },
+}
+
+func configYAML(t *testing.T, spoil func(path string) error) (mend func()) {
+	t.Helper()
+	path := filepath.Join(os.Getenv("YGG_HOME"), "config.yaml")
+	good := read(t, path)
+	if err := spoil(path); err != nil {
+		t.Fatal(err)
+	}
+	return func() { put(t, path, good) }
+}
+
+// A copy that is not known for one would be a project of its own: its folder in the journal and as the tracker's entry, and its own
+// word for private. The tracker's entry here is one for the copy's folder, as the advice for a missing entry would have it.
+//
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestACopyIsNoProjectWithoutTheWorkFolder(t *testing.T) {
+	for name, spoil := range noWorkFolder {
+		for _, way := range []string{"named", "from inside"} {
+			t.Run(name+" "+way, func(t *testing.T) {
+				_, dir, copied, config, adir, id := itemInItsCopy(t, updateAns)
+				entry := "  - project: " + dir + "\n"
+				_, rest, _ := strings.Cut(read(t, config), entry)
+				for line := range strings.Lines(rest) {
+					if !strings.HasPrefix(line, "    ") {
+						break
+					}
+					entry += line
+				}
+				put(t, config, strings.Replace(read(t, config), entry, entry+strings.Replace(entry, dir, copied, 1), 1))
+				for at, word := range map[string]string{dir: "private", copied: "public"} {
+					file := filepath.Join(at, "umbrella.yaml")
+					put(t, file, strings.NewReplacer("visibility: private", "visibility: "+word, "visibility: public", "visibility: "+word).Replace(read(t, file)))
+				}
+				args := []string{"approve", id, pendingGate(t, copied, id)}
+				switch way {
+				case "named":
+					args = append(args, "--project", copied)
+				case "from inside":
+					t.Chdir(copied)
+				}
+				before, n, spent := runFiles(t, run.Dir(copied, id)), len(requests(t, adir)), len(spentBy(t, config))
+				mend := spoil(t)
+				code, out, errOut := runItem(t, args...)
+				if code != ExitRefused || !strings.Contains(errOut, "config.yaml") || !strings.Contains(errOut, runcopy.File) || !strings.Contains(errOut, "folder:") {
+					t.Errorf("exit %d, want a refusal that names config.yaml:\n%s%s", code, out, errOut)
+				}
+				if got := spentBy(t, config)[spent:]; len(got) != 0 {
+					t.Errorf("the journal has sessions of %q", got)
+				}
+				for _, r := range requests(t, adir)[n:] {
+					t.Errorf("the tracker was told %q", r.Comment)
+				}
+				if runFiles(t, run.Dir(copied, id)) != before {
+					t.Error("the refused command changed the run")
+				}
+				mend()
+				if code, out, errOut := runItem(t, args...); code != ExitStopped {
+					t.Errorf("with config.yaml mended: exit %d:\n%s%s", code, out, errOut)
+				}
+				ofProject(t, config, spent, dir)
+				for _, r := range requests(t, adir)[n:] {
+					if r.Op == gungnir.TrackerOpUpdate && strings.Contains(strings.TrimSpace(r.Comment), "\n") {
+						t.Errorf("more than the bare line went out for a private project: %q", r.Comment)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Only copies lie in the runs/ of the work folder, and a run works in each.
+//
+// serial: sets HOME and YGG_HOME.
+func TestATrackersConfigLiesOutsideTheCopies(t *testing.T) {
+	realm, here := toyRealm(t), filepath.Dir(filepath.Dir(toyRealm(t)))
+	work, _, copied, config, adir, id := itemInItsCopy(t, updateAns)
+	other := filepath.Join(work, "runs", "20261201-080000-ffffff", "studio")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(other, "factory.yaml")
+	put(t, inside, read(t, config))
+	n := len(requests(t, adir))
+	_, out, errOut := runItem(t, "approve", id, pendingGate(t, copied, id), "--config", inside)
+	if got := told(t, adir, id, n); len(got) != 0 || !strings.Contains(errOut, "a run could change a factory.yaml inside") || !strings.Contains(errOut, filepath.Join(work, "runs")) {
+		t.Errorf("the tracker was told %q:\n%s%s", got, out, errOut)
+	}
+	t.Chdir(filepath.Join(here, "internal", "cli"))
+	dir, config := project(t, "script.yaml", "")
+	itemSetup(t, map[string]string{"describe": describeWith(canAll), "get": getAns(), "update": updateAns}, dir, config)
+	put(t, inside, read(t, config))
+	t.Setenv("MY_TOKEN", "x")
+	for _, args := range [][]string{
+		{"run", "start", "--project", dir, "--config", inside, "--graph", realm, "--mode", "step-by-step", "--item", "B-7"},
+		{"backlog", "get", "B-7", "--project", dir, "--config", inside},
+	} {
+		if code, out, errOut := ygg(t, args...); code != ExitRefused || !strings.Contains(errOut, "a run could change a factory.yaml inside") {
+			t.Errorf("%q: exit %d:\n%s%s", args, code, out, errOut)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runname"
 )
 
@@ -28,7 +29,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 		fmt.Fprintf(c.err, "ygg run: "+format+"\n", a...)
 		return nil, nil, ExitRefused
 	}
-	cfg, err := backlog.Resolve(c.ctx, f.project, f.config, c.env(), loadFactory, c.trackerToken(f.config))
+	cfg, err := c.trackerConfig(f.project, f.project, f.config)
 	if err != nil {
 		return refuse("%v", err)
 	}
@@ -78,11 +79,19 @@ type itemTracker struct {
 func (t *itemTracker) takes(folder string, s *run.State) { t.folder, t.state = folder, s }
 
 // trackerConfig is backlog.Resolve for a run of the operator's project, with the config at path. folder is where the run
-// works, the project or a copy of it: a config in a copy, which the run could change, is refused as one in the project is.
+// works, the project or a copy of it: a config in any copy, which a run could change, is refused as one in the project is.
 func (c *command) trackerConfig(project, folder, path string) (*backlog.Config, error) {
 	if folder != project {
-		if err := backlog.CheckOutside(folder, path); err != nil {
+		if err := backlog.CheckOutside("the project", folder, path); err != nil {
 			return nil, err
+		}
+	}
+	if work, err := copiesFolder(); err == nil && work != "" {
+		copies := runcopy.Copies(work)
+		if _, err := os.Stat(copies); err == nil {
+			if err := backlog.CheckOutside("the folder of the runs' copies", copies, path); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return backlog.Resolve(c.ctx, project, path, c.env(), loadFactory, c.trackerToken(path))

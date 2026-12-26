@@ -142,3 +142,44 @@ func TestReindexNamesTheOperatorsProject(t *testing.T) {
 		t.Errorf("a config.yaml that cannot be read: exit %d: %s", code, errOut)
 	}
 }
+
+// serial: sets HOME and YGG_HOME.
+func TestTheIndexGetsNoLineForACopyThatIsNotKnown(t *testing.T) {
+	for name, spoil := range noWorkFolder {
+		t.Run(name, func(t *testing.T) {
+			work := workFolder(t)
+			dir, id := runAtAGate(t)
+			copied := intoItsCopy(t, work, dir, id)
+			inPlace, other := runAtAGate(t)
+			idx, err := index()
+			if err != nil {
+				t.Fatal(err)
+			}
+			spoil(t)
+			for _, at := range []struct{ dir, id, warns string }{{copied, id, "config.yaml"}, {inPlace, other, ""}} {
+				records := run.Dir(at.dir, at.id)
+				s, err := run.LoadState(records)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for event, write := range map[string]func(c *command){
+					runindex.EventStart: func(c *command) { c.indexStart("", records, "toy", "", nil, false) },
+					runindex.EventEnd:   func(c *command) { c.indexEnd(&run.Run{Project: at.dir, Dir: records, State: s}) },
+				} {
+					if err := idx.RemoveDirs([]string{records}); err != nil {
+						t.Fatal(err)
+					}
+					var errOut bytes.Buffer
+					write(&command{ctx: context.Background(), out: io.Discard, err: &errOut})
+					l, ok := idx.Last(records)
+					if at.warns != "" && (ok || !strings.Contains(errOut.String(), "ygg: warning: ") || !strings.Contains(errOut.String(), at.warns)) {
+						t.Errorf("%s of a copy: the line %+v, %v; said %q", event, l, ok, errOut.String())
+					}
+					if at.warns == "" && (!ok || l.Event != event || l.Project != "" || errOut.Len() != 0) {
+						t.Errorf("%s of a run in place: the line %+v, %v; said %q", event, l, ok, errOut.String())
+					}
+				}
+			}
+		})
+	}
+}

@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -84,15 +83,12 @@ func setProject(l *runindex.Line, place runcopy.Place) {
 	l.Org, l.Umbrella, l.Product = runindex.Chain(place.Project)
 }
 
-// placeOf is the place of the run whose records are in the folder dir (runcopy.At). A config.yaml that cannot be read is an
-// error only where a copy.json stands beside the folder that holds them.
+// placeOf is the place of the run whose records are in the folder dir (runcopy.At), or the refusal of maybeCopy.
 func placeOf(dir string) (runcopy.Place, error) {
-	work, err := copiesFolder()
-	if err != nil {
-		if _, lerr := os.Lstat(filepath.Join(filepath.Dir(runindex.ProjectOf(dir)), runcopy.File)); !errors.Is(lerr, fs.ErrNotExist) {
-			return runcopy.Place{}, err
-		}
+	if err := maybeCopy(runindex.ProjectOf(dir)); err != nil {
+		return runcopy.Place{}, err
 	}
+	work, _ := copiesFolder() // "" when it is not known: the folder is then no copy
 	return runcopy.At(work, dir)
 }
 
