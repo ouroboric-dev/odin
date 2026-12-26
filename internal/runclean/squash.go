@@ -1,6 +1,7 @@
 package runclean
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -70,42 +71,43 @@ func (m *merger) run(ctx context.Context, args ...string) (string, error) {
 }
 
 // holds reports whether the main b has all the changes of commit. It has them when a merge of commit into it has no conflict and
-// changes nothing. What git cannot say is no. nothing says that commit has no changes, whatever b has.
-func (m *merger) holds(ctx context.Context, b main, commit string) (held, nothing bool) {
+// changes nothing. What git cannot say is no. nothing says that commit has no changes, whatever b has, and lost is the file of dropped
+// that alone keeps commit from being held.
+func (m *merger) holds(ctx context.Context, b main, commit string) (held, nothing bool, lost string) {
 	// 1 is a conflict, and more is an error, as when the two have no commit in common.
 	got, err := m.run(ctx, "merge-tree", "--write-tree", "--no-messages", b.commit, commit)
 	if err != nil || got != b.tree {
-		return false, false
+		return false, false, ""
 	}
 	base, err := m.run(ctx, "merge-base", "--all", b.commit, commit)
 	if err != nil || base == "" || strings.Contains(base, "\n") {
-		return false, false
+		return false, false, ""
 	}
-	if lost, err := m.dropped(ctx, base, commit); err != nil || lost {
-		return false, false
+	if lost, err := m.dropped(ctx, base, commit); err != nil || lost != "" {
+		return false, false, lost
 	}
 	was, err := m.run(ctx, "rev-parse", "--verify", base+"^{tree}")
 	if err != nil {
-		return false, false
+		return false, false, ""
 	}
 	is, err := m.run(ctx, "rev-parse", "--verify", commit+"^{tree}")
-	return err == nil, is == was
+	return err == nil, is == was, ""
 }
 
-// dropped reports whether a commit since base added a file that a later one, up to commit, took away, and whose last content is in no
-// file of commit. A merge says nothing of it, and no main has it. An empty file has no content, and what base has is not lost.
-func (m *merger) dropped(ctx context.Context, base, commit string) (bool, error) {
+// dropped is a file that a commit since base added and a later one, up to commit, took away, and whose last content is in no file of
+// commit, "" for none. A merge says nothing of it, and no main has it. An empty file has no content, and what base has is not lost.
+func (m *merger) dropped(ctx context.Context, base, commit string) (string, error) {
 	// A merge is compared with each of its parents: it can take away what one of them has.
 	out, err := m.run(ctx, "log", "--format=", "-m", "--raw", "-z", "--no-abbrev", "--no-renames", base+".."+commit)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	added, last := map[string]bool{}, map[string][]string{} // by path; what it held each time it went
 	fields := strings.Split(out, "\x00")
 	for i := 0; i+1 < len(fields); i += 2 { // :<mode> <mode> <object> <object> <status>, then the path
 		about := strings.Fields(fields[i])
 		if len(about) != 5 {
-			return false, fmt.Errorf("git log says %q", fields[i])
+			return "", fmt.Errorf("git log says %q", fields[i])
 		}
 		switch path := fields[i+1]; about[4] {
 		case "A":
@@ -115,17 +117,17 @@ func (m *merger) dropped(ctx context.Context, base, commit string) (bool, error)
 		}
 	}
 	if len(last) == 0 {
-		return false, nil
+		return "", nil
 	}
 	empty, err := m.run(ctx, "hash-object", "-t", "blob", "--no-filters", "--", os.DevNull)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	paths, contents := map[string]bool{}, map[string]bool{empty: true}
 	for _, at := range []string{base, commit} {
 		out, err := m.run(ctx, "ls-tree", "-r", "-z", at)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		for entry := range strings.SplitSeq(out, "\x00") {
 			about, path, ok := strings.Cut(entry, "\t") // <mode> <type> <object>
@@ -138,12 +140,12 @@ func (m *merger) dropped(ctx context.Context, base, commit string) (bool, error)
 			}
 		}
 	}
-	for path, objects := range last {
-		if added[path] && !paths[path] && slices.ContainsFunc(objects, func(o string) bool { return !contents[o] }) {
-			return true, nil
+	for _, path := range slices.Sorted(maps.Keys(last)) {
+		if added[path] && !paths[path] && slices.ContainsFunc(last[path], func(o string) bool { return !contents[o] }) {
+			return path, nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 // squashed is what a look for squash merges found of the commits of one repository.
@@ -151,7 +153,7 @@ type squashed struct {
 	held  []string // their changes are in the operator's default branch
 	empty []string // they have no changes
 	into  []string // the names of that branch
-	apart string   // why a commit is not held that one of two mains has
+	alone string   // why a commit is not held that one of two mains has, or that lost a file on the way
 	why   string   // what else a person is told of a commit that is not held
 }
 
@@ -180,9 +182,10 @@ func (o *only) merged(ctx context.Context, r repoIn, commits []string) (s squash
 	}
 	for _, c := range commits {
 		var in, out []string
-		nothing := false
+		nothing, lost := false, ""
 		for _, b := range m.mains {
-			held, no := m.holds(ctx, b, c)
+			held, no, file := m.holds(ctx, b, c)
+			lost = cmp.Or(lost, file)
 			if nothing = nothing || no; held {
 				in = append(in, b.name)
 			} else {
@@ -194,8 +197,15 @@ func (o *only) merged(ctx context.Context, r repoIn, commits []string) (s squash
 			s.empty = append(s.empty, c)
 		case len(out) == 0:
 			s.held = append(s.held, c)
+		case lost != "":
+			s.alone = fmt.Sprintf("A commit of it added %s and a later one took it away; its content is nowhere else", lost)
 		case len(in) > 0:
-			s.apart = fmt.Sprintf("Changes of it are in %s and not in %s, and the two have diverged: bring them together (git pull) and try again", in[0], out[0])
+			local, fetched := in[0], out[0]
+			if strings.HasPrefix(local, "origin/") {
+				local, fetched = fetched, local
+			}
+			s.alone = fmt.Sprintf("Changes of it are in %s and not in %s, and the two have diverged: merge %s into %s, or rebase %s on it, and try again",
+				in[0], out[0], fetched, local, local)
 		}
 	}
 	return s

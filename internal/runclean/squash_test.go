@@ -153,7 +153,8 @@ func TestASquashMergeHoldsTheWork(t *testing.T) {
 func TestWhatNoSquashMergeHolds(t *testing.T) {
 	t.Parallel()
 	const gone = "that branch is gone. ygg did not find all its changes in your main"
-	const apart = ", and the two have diverged: bring them together (git pull) and try again"
+	const apart = ", and the two have diverged: merge origin/main into main, or rebase main on it, and try again"
+	const lost = "A commit of it added b.txt and a later one took it away; its content is nowhere else"
 	for name, c := range map[string]struct {
 		make  func(t *testing.T, w world, dir string)
 		words []string
@@ -186,7 +187,17 @@ func TestWhatNoSquashMergeHolds(t *testing.T) {
 			gitIn(t, w.leaf("engine/a"), "commit", "-q", "-m", "without b")
 			w.deliver(t)
 			squash(t, dir)
-		}, []string{"engine/a: 3 commit(s)", gone}, nil},
+		}, []string{"engine/a: 3 commit(s)", "that branch is gone. " + lost}, []string{"git fetch", gone}},
+		"such a file in work that did not land": {func(t *testing.T, w world, dir string) {
+			leaf := w.leaf("engine/a")
+			change(t, leaf, "a.txt", "one\n")
+			change(t, leaf, "b.txt", "two\n")
+			gitIn(t, leaf, "rm", "-q", "b.txt")
+			gitIn(t, leaf, "commit", "-q", "-m", "without b")
+			gitIn(t, dir, "checkout", "-q", "-B", "main")
+			change(t, dir, "a.txt", "one\n")
+			gitIn(t, dir, "commit", "-q", "--amend", "-m", "the same change") // else it can be the very commit of the run
+		}, []string{"engine/a: 3 commit(s)", lost}, []string{"git fetch", gone}},
 		"a commit put aside, beside a squash merge": {func(t *testing.T, w world, dir string) {
 			leaf := w.leaf("engine/a")
 			gitIn(t, leaf, "update-ref", "refs/ygg/"+idA+"/discarded/1", change(t, leaf, "b.txt", "aside\n"))
@@ -235,7 +246,7 @@ func TestWhatNoSquashMergeHolds(t *testing.T) {
 			gitIn(t, leaf, "branch", "-q", "-D", "side")
 			w.deliver(t)
 			squash(t, dir)
-		}, []string{"engine/a: 3 commit(s)", gone}, nil},
+		}, []string{"engine/a: 3 commit(s)", lost}, []string{"git fetch", gone}},
 		"more than one merge base": {func(t *testing.T, w world, dir string) {
 			leaf := w.leaf("engine/a")
 			gitIn(t, dir, "config", "maintenance.auto", "false")

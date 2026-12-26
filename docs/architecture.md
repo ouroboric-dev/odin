@@ -149,9 +149,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   A commit that is in none of these is held all the same when it was squash-merged (`internal/runclean/squash.go`): `git merge-tree
   --write-tree` of the operator's default branch (`runcopy.DefaultRefs`: the local branch and the one last fetched) and the commit
   ends clean and gives the very tree of that branch. When one of the two is an ancestor of the other, the newer alone is asked,
-  since it knows of a revert; when they have diverged, both must hold it, and the message says to bring them together. No file
+  since it knows of a revert; when they have diverged, both must hold it, and the message says to merge or rebase. No file
   may be lost on the way: one that a commit of the run added and a later one took away, with a content that is in no file of the run's
-  last commit or of the merge base, is in no main. A
+  last commit or of the merge base, is in no main; the message names it. An
+  earlier version of a file that is changed or taken back later goes with the commits. A
   conflict, another tree, no commit in common, more than one merge base, an error and a default branch that cannot be told are all no.
   It runs in an empty repository in a temporary folder that borrows the objects of both, so no config, attribute or merge driver of
   either counts. The commits themselves go, and `Decision.Notes` says so in the plan and on the page. Commits that change nothing in the

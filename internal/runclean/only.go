@@ -252,8 +252,8 @@ func (o *only) whyAlone(ctx context.Context, r repoIn, landed bool) string {
 		said = fmt.Sprintf(", delivered as %s, and that branch is gone", run.Branch(o.id))
 	}
 	switch {
-	case o.squash.apart != "":
-		said += ". " + o.squash.apart
+	case o.squash.alone != "":
+		said += ". " + o.squash.alone
 	case said != "" && o.squash.why != "":
 		said += ". " + o.squash.why
 	}
