@@ -770,6 +770,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   attempt reads it as an earlier ruling: the implementer is told to repair every finding that is open now and to do
   what the person asked only where the work does not do it yet, and a reviewer to judge the work as it is now. A
   text with no attempt, from a state written before the fields, reads as it did, in every attempt.
+- Runs git on the host through `internal/git` alone, and no git command of Odin starts a hook, wherever it is set: every event of
+  githooks(5) is switched off by its own setting, `hook.<event>.enabled=false`, beside `core.hooksPath`. A git before 2.54 has no
+  hooks in its config and ignores the setting. Git 2.54 has them without the setting, so Odin refuses to run it and asks for 2.55.
+  A test compares the list with the documentation of the installed git, so an event that a later git adds fails there.
+  One exception: when git pushes to a repository on the same machine, that repository's own hooks run on the receiving side, since
+  git drops these settings there. No command of Odin pushes.
 - Puts the task's diff in every task reviewer's prompt (change review-diff). A read-only reviewer has no shell, so
   it cannot run `git diff`. Odin records the leaf's commit in the loop's record (`LoopRecord.Base`) when the loop
   starts, keeps it across resumes (a state without it records the leaf's commit when the loop next runs), and
