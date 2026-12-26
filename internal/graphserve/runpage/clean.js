@@ -54,9 +54,9 @@ var YggClean = (function () {
   // under these words, with the command that does it in a shell when it has one.
   var WHY = [
     [/umbrella's pull request/, "The clone holds the run's documents for the umbrella's pull request, which is not open yet."],
-    [/works in a copy/, 'The run works in a copy of the project, and all of the copy goes: whether its work is anywhere else was not checked.'],
+    [/works in a copy/, 'The run works in a copy of the project, and the copy may hold work that is nowhere else.'],
     [/is a mount in/, 'Something is mounted in the folder, and a delete would take the files behind it.'],
-    [/--discard-unpushed/, 'The run landed work that no pull request holds.'],
+    [/--discard-unpushed/, 'The run may have landed work that no pull request holds.'],
     [/cleaning or answering/, 'The dashboard is already cleaning or answering this run.'],
     [/is running|which is running|says running|advancing a run/, 'The run is running, or a run of its clone is: it can go once it has stopped.'],
     [/config the run ran with/, 'The dashboard cannot tell the config the run ran with, so it cannot stop its containers.'],
@@ -114,7 +114,7 @@ var YggClean = (function () {
     }
     if (!p) return { lead: 'Choose what to delete.', detail: '', tone: '' };
     if (p.kind === 'ok' && p.copy) {
-      return { lead: okWords(p), detail: p.copy + ' goes for good. Whether its work is anywhere else was not checked.', tone: '' };
+      return { lead: okWords(p), detail: p.copy + (p.discard ? ' goes for good, also what is nowhere else.' : ' goes for good. What the run added is somewhere else too.'), tone: '' };
     }
     if (p.kind === 'ok') {
       return { lead: okWords(p), detail: p.discard ? 'The work no pull request holds goes with it, for good.' : '', tone: '' };

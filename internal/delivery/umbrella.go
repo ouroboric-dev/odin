@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -85,6 +88,30 @@ func (d *delivery) umbrella(ctx context.Context, start, now map[string]string, c
 	return e, nil
 }
 
+// UmbrellaTree is the tree that the umbrella's branch of run id gets from the copy as it is now, whatever the state of the run;
+// or why it gets none. recorded is the entries of its delivery.json. It writes in the folder scratch alone.
+func UmbrellaTree(ctx context.Context, p runcopy.Place, id string, recorded map[string]schema.DeliveredRepo, scratch string) (tree, refused string, err error) {
+	if err := os.MkdirAll(filepath.Join(scratch, "objects"), 0o700); err != nil {
+		return "", "", err
+	}
+	d := &delivery{id: id, copy: p.Copy, own: filepath.Join(p.Dir, ".git"), branch: "refs/heads/" + run.Branch(id), scratch: scratch}
+	if d.head, err = commitOf(ctx, d.own, mainRef); err != nil {
+		return "", "", err
+	}
+	start, now, created, err := d.pointers(ctx, recorded)
+	if err != nil {
+		return "", "", err
+	}
+	for _, e := range created { // an address that the operator gave it since is in their own repository
+		e.Address = recorded[e.Path].Address
+	}
+	if refused, err = d.changedOld(ctx, start, now); err != nil || refused != "" {
+		return "", refused, err
+	}
+	tree, _, err = d.tree(ctx, start, created, recorded[projectPath].Landed)
+	return tree, "", err
+}
+
 // changedOld says which submodule of the start commit is gone from the copy's main or has another entry in .gitmodules,
 // "" when none is. No run does that, so such a tree is not delivered.
 func (d *delivery) changedOld(ctx context.Context, start, now map[string]string) (string, error) {
@@ -138,7 +165,7 @@ func moduleSettings(ctx context.Context, gitDir, rev string) (map[string][]strin
 // umbrella.yaml with the start commit's text where the run changed nothing; whole says that the run's file was taken as it is. The report in the commit last is kept. Git's
 // plumbing makes it with an index of its own, so nothing of the copy's working tree is read.
 func (d *delivery) tree(ctx context.Context, start map[string]string, created []*entry, last string) (made string, whole bool, err error) {
-	aside := filepath.Join(d.own, "ygg-delivery") // a kill can leave it, with the lock of its index
+	aside := filepath.Join(cmp.Or(d.scratch, d.own), "ygg-delivery") // a kill can leave it, with the lock of its index
 	if err := os.RemoveAll(aside); err != nil {
 		return "", false, err
 	}
@@ -146,7 +173,7 @@ func (d *delivery) tree(ctx context.Context, start map[string]string, created []
 		return "", false, err
 	}
 	defer os.RemoveAll(aside)
-	r := repo(d.own)
+	r := d.mine()
 	r.Env = append(r.Env, "GIT_INDEX_FILE="+filepath.Join(aside, "index"))
 	if _, err := r.Run(ctx, "read-tree", mainRef); err != nil {
 		return "", false, err
@@ -246,7 +273,7 @@ func (d *delivery) umbrellaFile(ctx context.Context, aside string, set func(mode
 	if err := os.WriteFile(file, made, 0o600); err != nil {
 		return false, err
 	}
-	blob, err := repo(d.own).Run(ctx, "hash-object", "-w", "--no-filters", "--", file)
+	blob, err := d.mine().Run(ctx, "hash-object", "-w", "--no-filters", "--", file)
 	if err != nil {
 		return false, err
 	}

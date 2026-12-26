@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
@@ -133,6 +134,8 @@ type Probe interface {
 	// has no sandbox section.
 	// named is the file that the operator names for it, or "": one with the bytes that the run recorded stands for it.
 	Engine(runDir, named string) (config, engine string, err error)
+	// Only is what the copy at p holds of run id that is nowhere else, or that cannot be told, one line for each.
+	Only(p runcopy.Place, id string) []string
 	// Mounts is the mount points that this process sees, as absolute paths with no link in them.
 	Mounts() ([]string, error)
 }
@@ -284,7 +287,9 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 			return reason
 		}
 		if !req.DiscardUnpushed {
-			return onlyCopy(ref.Run, root)
+			if reason := onlyCopy(req.Work, ref, probe); reason != "" {
+				return reason
+			}
 		}
 		if d.Bytes, _, err = scanAll(root); err != nil {
 			return fmt.Sprintf("cannot read %s: %v", root, err)
@@ -292,7 +297,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		// The levels run and clone are one for a copy.
 		d.Copy, d.Level, level = root, Run, Run
 	}
-	if !req.DiscardUnpushed {
+	if !req.DiscardUnpushed && root == "" {
 		if reason := unpushed(ref, probe); reason != "" {
 			return reason
 		}

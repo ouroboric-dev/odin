@@ -139,7 +139,12 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 		if err := checkCopy(d, p.work, probe, false); err != nil {
 			return nil, err
 		}
-		if !p.discard {
+		if !p.discard && d.Copy != "" {
+			if reason := onlyCopy(p.work, runindex.Ref{Run: d.Run, Dir: d.Dir}, probe); reason != "" {
+				return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
+			}
+		}
+		if !p.discard && d.Copy == "" {
 			if reason := unpushed(runindex.Ref{Run: d.Run, Dir: d.Dir, Disposable: l.Disposable}, probe); reason != "" {
 				return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
 			}
@@ -154,7 +159,12 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 	for _, d := range ds {
 		what, remove := d.Dir, func() error { return removeRun(project, d.Run) }
 		if d.Copy != "" {
-			what, remove = d.Copy, func() error { return removeCopy(d.Copy, filepath.Base(project), d.Run) }
+			what, remove = d.Copy, func() error {
+				if err := restOf(p.work, d, probe); err != nil {
+					return err
+				}
+				return removeCopy(d.Copy, filepath.Base(project), d.Run)
+			}
 		}
 		if err := remove(); err != nil {
 			if _, statErr := os.Lstat(what); !errors.Is(statErr, fs.ErrNotExist) {

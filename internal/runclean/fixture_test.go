@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
@@ -39,6 +40,7 @@ type fakeProbe struct {
 	configs   map[string]string
 	engines   map[string]string
 	engineErr map[string]error
+	only      map[string][]string      // by run id: what its copy alone holds
 	mounts    func() ([]string, error) // nil for none
 }
 
@@ -58,6 +60,8 @@ func (p *fakeProbe) Mounts() ([]string, error) {
 	}
 	return p.mounts()
 }
+
+func (p *fakeProbe) Only(_ runcopy.Place, id string) []string { return p.only[id] }
 
 func (p *fakeProbe) Running(dir string) (bool, bool) {
 	if p.onRunning != nil {

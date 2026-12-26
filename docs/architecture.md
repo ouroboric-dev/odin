@@ -118,7 +118,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be
   read, or a link in place of a copy, is one warning with its path. An id that is in place and in a copy is there twice:
   the range and the board then show the folder of each, and `graph` says that its page shows the one in place. `run clean --workspace`
-  and the sweep of `run rm` read one folder's own runs, since the index names each copy's folder.
+  reads it for each project of the index, the operator's for a run in a copy, and says which indexed run it leaves alone because
+  its copy is not in the work folder. The sweep of `run rm` reads one folder's own runs, since the index names each copy's folder.
 - Leaves what the engine holds of an id alone when any run of that id is live: a container's labels name the id and no
   project. Besides the runs of the project it asks the locks of the copy `<work>/runs/<run-id>`, whichever project that is of,
   of the project of that copy, and of each folder that the run index holds for the id (`lockedElsewhere` in `internal/cli`). A
@@ -137,8 +138,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `copy.json` of that run and name. The plan checks it, and the removal does twice more, the last time with the run's lock and the
   copy's runs lock held. Anything else beside the project's copy and `copy.json` refuses it. A project folder in `runs/<run-id>/` of
   another work folder, or with no work folder known, is refused too, with or without a `copy.json`. The removal goes through an `os.Root` of `runs/`, so a link in the copy goes and is never followed,
-  and in an order that lets the same command end a removal that stopped halfway: the project's files, `.factory` but for the
-  run's `run.json`, that, and `copy.json`. Whether the work is anywhere else is not looked at yet, so `--discard-unpushed` is needed always.
+  and in an order that lets the same command, with `--discard-unpushed`, end a removal that stopped halfway: the project's files, `.factory` but for the
+  run's `run.json`, that, and `copy.json`. Before it, `ygg-<run-id>` goes from the operator's git folder, the rest of a killed delivery.
+- Keeps a copy that holds what is nowhere else, unless `--discard-unpushed` is given (`internal/runclean/only.go`), looked at in the
+  plan and again with the locks held. In each repository of the copy, those that the run made too, every ref and `HEAD` is counted
+  against the start and tips of `copy.json`, every ref of the operator's repository (its objects borrowed for that one command)
+  and the recorded push. The commits of the project's own `main` mix documents with moves of pointers, so the tree that its
+  branch would get (`delivery.UmbrellaTree`) is compared with that of the start and of the delivered commit. Then come the files that `git status`
+  names, and what `delivery.Undelivered` says. All of it is one refusal, and what cannot be told is a line of it. The look
+  writes in a temporary folder alone, and runs no filter, hook or monitor that the copy's config names.
 - Removes no folder with a mount in it (`internal/runclean/mounts.go`), of a run in place, a copy or a clone: the files behind a
   bind mount lie elsewhere and would go too. The kernel's list of mounts tells, in the plan and again with the locks held; one
   that cannot be read refuses the removal.

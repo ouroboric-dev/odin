@@ -25,7 +25,8 @@ const CONFIG = "the dashboard removes a run's folder only once the sandbox engin
 const MARKER = "the project /w/p is not a disposable clone: the index has no marker for run r1; --level run removes the run alone";
 const SHARED = "the clone /w/p holds the run r2, which is not in the request: name it too, or use --level run";
 const UMBRELLA = "the clone holds the run's documents for the umbrella's pull request: run scripts/ygg-run-prs.sh --after-merge first, or --discard-unpushed";
-const COPY = "run r1 works in a copy, and all of /w/runs/r1 goes with it: commits and files that are nowhere else too, which ygg cannot tell yet. Push or copy what you want to keep, then pass --discard-unpushed; --level forget leaves the folder";
+const COPY = "run r1 works in a copy, /w/runs/r1, which holds what is nowhere else: engine/a: 2 commit(s), at refs/heads/main (abc123). Keep what you want of it, then pass --discard-unpushed, which lets all of it go; --level forget leaves the folder";
+const UNTOLD = "cannot read what run r1 landed: no such file; --discard-unpushed lets it go";
 const MOUNT = "/w/runs/r1/p/data is a mount in /w/runs/r1, and a removal would take the files behind it: unmount it first";
 const HALF = "ygg: remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them\nexit 1\n";
 const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; use --no-containers, or forget the other folder first (ygg run rm r1 --project /w/cell/project --level forget)";
@@ -55,8 +56,9 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
   assert.ok(/lock cannot be read/i.test(C.why(NOLOCK)), C.why(NOLOCK));
   assert.ok(C.why("something new") !== "", "an unknown reason still has words");
   assert.strictEqual(C.unpushed(UNPUSHED), true);
-  // A run in a copy: whether a pull request holds its work was not looked at, so the page does not say that none does.
-  assert.ok(/works in a copy/i.test(C.why(COPY)) && /was not checked/i.test(C.why(COPY)), C.why(COPY));
+  // The engine refuses also when it cannot tell, so the words say no more than that the work may be lost.
+  assert.ok(/may have landed work/i.test(C.why(UNPUSHED)) && C.why(UNTOLD) === C.why(UNPUSHED), C.why(UNTOLD));
+  assert.ok(/works in a copy/i.test(C.why(COPY)) && /may hold work that is nowhere else/i.test(C.why(COPY)), C.why(COPY));
   assert.ok(!/pull request/i.test(C.why(COPY)), C.why(COPY));
   assert.strictEqual(C.unpushed(COPY), true);
   assert.ok(/mounted/i.test(C.why(MOUNT)), C.why(MOUNT));
@@ -77,7 +79,10 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
     assert.strictEqual(p.copy, "/w/runs/r1");
     const said = plain(C.words("", p, "r1"));
     assert.strictEqual(said.lead, "Deletes the run's whole copy, with all work in it, 1.5 KiB, and stops the run's containers.");
-    assert.ok(said.detail.includes("/w/runs/r1") && /was not checked/.test(said.detail), said.detail);
+    assert.strictEqual(said.detail, "/w/runs/r1 goes for good, also what is nowhere else.");
+    // Without the discard the engine has found all of it somewhere else.
+    const kept = await C.plan(fake(200, { decision: "ok", reason: "", bytes: 1536, level, copy: "/w/runs/r1" }), "r1", level, false);
+    assert.strictEqual(plain(C.words("", kept, "r1")).detail, "/w/runs/r1 goes for good. What the run added is somewhere else too.");
   }
   p = await C.plan(fake(200, { decision: "refused", reason: UNPUSHED, bytes: 0, level: "run" }), "r1", "run", false);
   assert.strictEqual(p.kind, "refused");

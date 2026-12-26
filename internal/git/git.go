@@ -185,6 +185,15 @@ func finish(cmd *exec.Cmd, args []string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// BorrowFrom is the environment that lets a git command read the objects in these folders beside its repository's own.
+func BorrowFrom(objects ...string) string {
+	var all []string
+	for _, dir := range objects {
+		all = append(all, `"`+strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(dir)+`"`) // git splits at a colon that is not quoted
+	}
+	return "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + strings.Join(all, ":")
+}
+
 // Repo is a repo whose git dir Odin chose itself.
 type Repo struct {
 	GitDir   string   // the repo's git dir, such as <parent>/.git/modules/<name>
