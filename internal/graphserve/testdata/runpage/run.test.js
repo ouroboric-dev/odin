@@ -375,6 +375,17 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   assert.strictEqual(R.step(line("repos/api", "x. Run: git -C '/work/a (b)' fetch origin")).shell, true, "a bracket in a quoted word");
   deep(R.step("no name here"), { repository: "", text: "No name here", command: "", shell: false });
 
+  // Copy is for a command of ygg or git in a line that names its repository first, and for nothing else.
+  for (const text of ["x. Run: rm y", "x. Run: yggdrasil run", "x. Run: git", "x. Run:  git fetch"]) assert.strictEqual(R.step(line("repos/api", text)).shell, false, text);
+  for (const l of ["x. Run: git fetch origin", 'repos/api: x. Run: git fetch origin', '"": x. Run: git fetch origin']) assert.strictEqual(R.step(l).shell, false, l);
+  assert.strictEqual(R.step(line("repos/api", 'it has no "remotes/origin/ma\\"in", so its part cannot start. Then run: git -C /work/p remote set-head origin --auto')).shell, true);
+
+  // A name that holds a character that does not show is there as Go would write it, wherever it stands.
+  const names = [['"a\\u200bb"', "a\\u200bb"], ['"a\\x07\\U000e0041"', "a\\u0007\\u{e0041}"], ['"a\u3164b"', "a\\u3164b"], ['"a\\"b c"', 'a"b c'], ['"caf\u00e9"', "caf\u00e9"], ['"a\\xff"', "a\\xff"]];
+  for (const [said, shown] of names) assert.strictEqual(R.step(said + ": x").repository, shown);
+  assert.strictEqual(R.waitOf({ waiting: { gate: "part-done" }, parts: [part("a b", "waiting", { lines: ['"a\\u200bb": it is not there. Then run: ' + approve] })] }).ask, "a b cannot start yet", "the view has a space for such a character");
+  deep(R.partsOf({ parts: [part("a\u3164", "delivered", { merge_first: ["b\u3164"] })] }).map((p) => [p.repository, p.words]), [["a\\u3164", "delivered, merge b\\u3164 first"]]);
+
   // Which part waits, for which, what to do, and what the button does here.
   const ask = (lines) => R.waitOf(doc(lines)).ask;
   assert.strictEqual(ask([line("repos/api", "x. Run: " + approve), line("repos/api", "y."), line("tools/a", "z.")]), "repos/web waits for repos/api and tools/a");
@@ -409,6 +420,19 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   assert.strictEqual(given.button, "Look again");
   assert.strictEqual(given.go, false);
   assert.ok(given.notes.length === 1 && /in the terminal/.test(given.notes[0]));
+  // The run goes on with the button only when it can do so for each repository that is waited for.
+  const other = (text) => line("tools/lib", text);
+  const mixed = R.waitOf(doc([line("repos/api", "it is merged. Then run: " + approve + " --live repos/api --part repos/web"), other("merge it. Then run: " + fetched)]));
+  deep([mixed.button, mixed.go], ["Look again", false]);
+  assert.strictEqual(mixed.notes[mixed.notes.length - 1], "The button below only looks again, and it does not fetch.");
+  const both = R.waitOf(doc([line("repos/api", "push it. Run: ygg run push r1"), line("repos/api", "merge it. Then run: " + approve), line("repos/api", "x. Then run: " + approve + " --merged 'repos/api=<commit>'"), other("merge it. Then run: " + fetched)]));
+  deep([both.button, both.go, both.notes.length], ["Look again and go on", true, 1]);
+  for (const rest of [other("the task T1 was given up. To go on, run: ygg run retry r1 T1"), other("start a new run."), "a line with no name"]) {
+    assert.strictEqual(R.waitOf(doc([line("repos/api", "merge it. Then run: " + approve), rest])).go, false, rest);
+  }
+  const fetchLive = R.waitOf(doc([line("repos/api", "merge it. Then run: " + fetched + " --live repos/api --part repos/web")]));
+  assert.strictEqual(fetchLive.notes[fetchLive.notes.length - 1], "The button below only looks again, and it does not fetch.");
+  assert.strictEqual(live.notes[1], "The button below only looks again.");
   // An option is one of the command, and not a word of a folder's name or of the plan.
   const folder = R.waitOf(doc([line("repos/api", "\"needs --live \". Then run: git -C '/work/a --live b' fetch origin && " + approve)]));
   assert.strictEqual(folder.button, "Look again and go on");

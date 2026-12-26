@@ -141,6 +141,35 @@ func TestAStartWhoseDefaultBranchIsGone(t *testing.T) {
 	}
 }
 
+// The name of a branch can hold a quote mark. It is quoted as the other names of the line are, so where it ends can be told.
+func TestALineOfAPartThatCannotStartQuotesTheBranch(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "built.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	dir := filepath.Join(r.Operator, report)
+	pinned := func() string {
+		t.Helper()
+		pin, err := operatorsPin(bg, r, report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waits := cannotStart(r, report, pin)
+		if len(waits) != 1 {
+			t.Fatalf("cannotStart() = %+v", waits)
+		}
+		return waits[0].Do
+	}
+	gitOut(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/ma"in`)
+	if do := pinned(); !strings.HasPrefix(do, `it has no "remotes/origin/ma\"in", so its part cannot start.`) {
+		t.Errorf("the branch is gone: %s", do)
+	}
+	other := gitOut(t, dir, "commit-tree", "-m", "no parent", "HEAD^{tree}")
+	gitOut(t, dir, "update-ref", `refs/remotes/origin/ma"in`, other)
+	if do := pinned(); !strings.Contains(do, `, which the project pins, in "remotes/origin/ma\"in" as last fetched, so its part cannot start.`) {
+		t.Errorf("the branch lacks the pin: %s", do)
+	}
+}
+
 // A run of one part starts from the pin, as any other run.
 func TestOnePartStartsFromThePin(t *testing.T) {
 	t.Parallel()

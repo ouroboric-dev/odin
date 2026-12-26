@@ -290,6 +290,28 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
   assert.strictEqual(between.drawn(between.button("Look again")), "<button.cmd ><#text>Look again");
   assert.deepStrictEqual(between.find("what-to-do")[0].children.map((li) => li.children.map((e) => e.className)), [["says", "does"], ["says", "does", "put"]]);
 
+  // When what to do changes within the stop, and the button with it, the button takes no press for a second and keeps the focus.
+  const merge = '"repos/api": merge it. Then run: ygg run approve r1 part-done', sent = between.posts.length;
+  between.button("Look again").focus();
+  between.parts[1].lines = [merge];
+  await between.detail.refresh();
+  const on = () => between.button("Look again and go on");
+  assert.strictEqual(on().attrs["aria-disabled"], "true");
+  assert.strictEqual(between.active(), on());
+  assert.ok(!between.has("this is a new stop"));
+  between.press("Look again and go on");
+  between.later(900);
+  between.parts[1].lines = [merge + " "]; // the same button: the second is not begun again
+  await between.detail.refresh();
+  between.press("Look again and go on");
+  await settle();
+  assert.strictEqual(between.posts.length, sent);
+  between.later(100);
+  assert.strictEqual(on().attrs["aria-disabled"], undefined);
+  between.press("Look again and go on");
+  await settle();
+  assert.strictEqual(between.posts.length, sent + 1);
+
   // A run that goes on has its parts, and no box.
   between.waiting = null;
   between.parts = [{ repository: "repos/api", state: "merged" }, { repository: "repos/web", state: "building" }];

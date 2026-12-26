@@ -946,14 +946,18 @@ merged an earlier one. The decide box then says other things, in the order in wh
    long command wraps, but not inside an option. Beside it is **Copy** (the quiet button, words alone: the brand has no
    icon for it), which says "Copied" until another command is copied or the run leaves the stop. Where the browser gives no
    clipboard, it selects the command. A click on a command selects it whole, and it stays selected when the panel is drawn anew.
-   A phrase that stands for a command that nobody can type has no Copy. Under a command with `<commit>` in it stands, in Body, "Put
+   Copy is only for a command of `ygg` or `git`, in a line that names its repository first: a phrase that stands for a command that
+   nobody can type has none. A character of a repository's name that does not show stands as its escape, such as `\u200b`. Under a command with `<commit>` in it stands, in Body, "Put
    the commit in the place of `<commit>`.", unless the line says it.
 3. One sentence for each thing that the button does not do here. The page gives no word that something is live, or which commit was
    merged: such an answer is given in the terminal, with the command that is there. The box says so for what is live. It says too when
    the button does not fetch, and when it only looks again.
-4. The button in the place of Approve, that says what it does here. "Look again and go on" has the look of Approve. "Look again",
-   when the run cannot go on without a command in the terminal, is the quiet button, words alone as Copy: the command is the way on.
-   The box then has no filled button, and only its `accent` edge says that the run waits. Each sends the same answer to `api/approve`. There is no Reject.
+4. The button in the place of Approve, that says what it does here. "Look again and go on" has the look of Approve, and
+   is there only when the button can do that for each repository that is waited for. "Look again", when the run cannot go on without
+   a command in the terminal, is the quiet button, words alone as Copy: the command is the way on.
+   The box then has no filled button, and only its `accent` edge says that the run waits. When
+   what to do changes within the stop and the button with it, the new one takes no press for one second, as at a new stop, and keeps
+   the focus. Each sends the same answer to `api/approve`. There is no Reject.
 
 What the answer printed shows without the lines that the box has already.
 

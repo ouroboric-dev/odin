@@ -404,27 +404,45 @@ var YggRun = (function () {
   function partsOf(doc) {
     return (doc.parts || []).map((p) => {
       const of = PART[p.state] || { words: String(p.state), color: 'muted', closed: false };
-      const first = p.merge_first || [];
-      return { repository: p.repository, words: of.words + (first.length === 0 ? '' : p.state === 'building' ? ' on ' + and(first) : ', merge ' + and(first) + ' first'), mark: { color: of.color, closed: of.closed } };
+      const first = (p.merge_first || []).map(shown);
+      return { repository: shown(p.repository), words: of.words + (first.length === 0 ? '' : p.state === 'building' ? ' on ' + and(first) : ', merge ' + and(first) + ' first'), mark: { color: of.color, closed: of.closed } };
     });
   }
 
   const QUOTED = '"(?:[^"\\\\]|\\\\.)*"'; // a text between quote marks, as Go writes it
 
+  // unquoted is what Go wrote between quote marks as the name that it is. A byte that is no text stays as Go wrote it.
+  function unquoted(text) {
+    const one = { a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+    return text.replace(/\\(?:x([0-7][0-9a-f])|u([0-9a-f]{4})|U([0-9a-f]{8})|([abfnrtv"\\]))/g, (all, x, u, U, c) => (c ? one[c] || c : String.fromCodePoint(parseInt(x || u || U, 16))));
+  }
+
+  // shown is a name with the escaped form of each character in it that does not show, or that is a space of another kind.
+  const HIDDEN = /[\p{C}\p{Default_Ignorable_Code_Point}\u2800]|[^\P{Z} ]/gu;
+  function shown(name) {
+    return String(name).replace(HIDDEN, (c) => { const hex = c.codePointAt(0).toString(16); return hex.length > 4 ? '\\u{' + hex + '}' : '\\u' + hex.padStart(4, '0'); });
+  }
+
   // step takes a line of a wait apart: the repository that it is about, what it says, and the command at its end ('' for none). The
   // engine puts what a plan or a program said between quote marks, so the first "run:" outside them comes before the command. shell is
-  // false for a phrase that says what to do by hand where there is no command (shell.Line): it has a bracket outside its quoted words.
+  // whether that is one to copy: a command of ygg or git, in a line that names its repository first. A phrase that says what to do by
+  // hand where there is no command (shell.Line) is none: it has a bracket outside its quoted words.
   function step(line) {
     const head = new RegExp('^(' + QUOTED + '): ').exec(line);
-    let repository = '', rest = line;
-    if (head) {
-      try { repository = JSON.parse(head[1]); } catch (e) { repository = head[1]; }
-      rest = line.slice(head[0].length);
-    }
+    const repository = shown(nameOf(line)), rest = head ? line.slice(head[0].length) : line;
     const at = new RegExp('^(?:' + QUOTED + '|[^"])*?\\b[Rr]un: ').exec(rest);
     const text = at ? at[0].trimEnd() : rest, command = at ? rest.slice(at[0].length) : '';
-    return { repository: repository, text: text.charAt(0).toUpperCase() + text.slice(1), command: command, shell: command !== '' && !bare(command).includes('(') };
+    return { repository: repository, text: text.charAt(0).toUpperCase() + text.slice(1), command: command, shell: repository !== '' && /^(?:ygg|git) /.test(command) && !bare(command).includes('(') };
   }
+
+  // nameOf is the repository that a line names first, '' for none.
+  function nameOf(line) {
+    const head = new RegExp('^(' + QUOTED + '): ').exec(line);
+    return head ? unquoted(head[1].slice(1, -1)) : '';
+  }
+
+  // flat is a name as the view has it: a space for each character that does not show (metrics.Clean).
+  function flat(name) { return name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/gu, ' ').trim(); }
 
   // bare is a command without its quoted words, in which a name can hold anything.
   function bare(command) { return command.replace(/\\.|'[^']*'/g, "''"); }
@@ -442,24 +460,25 @@ var YggRun = (function () {
     if (!doc.waiting || doc.waiting.gate !== 'part-done') return null;
     const part = (doc.parts || []).find((p) => p.state === 'waiting');
     if (!part) return { ask: 'The next part of the plan waits for you', steps: [], button: 'Look again', go: false, notes: ["What to do is in the gate's file."] };
-    const steps = (part.lines || []).map((l) => { const s = step(l); return Object.assign(s, { note: toPut(s) }); });
-    const on = steps.map((s) => s.repository).filter((name, i, all) => name !== '' && name !== part.repository && all.indexOf(name) === i);
-    const ask = part.repository + (on.length > 0 ? ' waits for ' + and(on) : steps.some((s) => s.command !== '') ? ' cannot start yet' : ' waits for you');
-    const commands = steps.map((s) => bare(s.command)).filter((c) => c !== '');
+    const lines = part.lines || [], steps = lines.map((l) => { const s = step(l); return Object.assign(s, { note: toPut(s) }); });
+    const on = steps.map((s) => s.repository).filter((name, i, all) => name !== '' && flat(nameOf(lines[i])) !== part.repository && all.indexOf(name) === i);
+    const ask = shown(part.repository) + (on.length > 0 ? ' waits for ' + and(on) : steps.some((s) => s.command !== '') ? ' cannot start yet' : ' waits for you');
     const has = (c, option) => c.includes(' ' + option + ' ');
-    const answers = commands.filter((c) => has(c, 'approve'));
-    const live = answers.some((c) => has(c, '--live')), merged = answers.some((c) => has(c, '--merged'));
-    const enough = answers.filter((c) => !has(c, '--live') && !has(c, '--merged')); // what the button does, too
+    const answers = steps.map((s) => ({ of: s.repository, does: bare(s.command) })).filter((a) => a.of !== '' && has(a.does, 'approve'));
+    const live = answers.some((a) => has(a.does, '--live'));
+    const enough = answers.filter((a) => !has(a.does, '--live') && !has(a.does, '--merged')); // what the button does, too
+    const go = steps.length > 0 && steps.every((s) => enough.some((a) => a.of === s.repository)); // for each repository that is waited for
+    const fetch = (go ? enough : answers).some((a) => has(a.does, 'fetch'));
     const notes = [];
     if (live) notes.push('Only you can say that something is live. You say it in the terminal, with the command that has --live.');
-    if (enough.length > 0) {
-      if (enough.some((c) => has(c, 'fetch'))) notes.push('The button below does not fetch. Run git fetch first, or run the whole command in the terminal instead.');
-    } else if (live || merged) {
-      notes.push('The button below only looks again.');
-    } else if (commands.length > 0) {
+    if (go) {
+      if (fetch) notes.push('The button below does not fetch. Run git fetch first, or run the whole command in the terminal instead.');
+    } else if (answers.length > 0) {
+      notes.push('The button below only looks again' + (fetch ? ', and it does not fetch.' : '.'));
+    } else if (steps.some((s) => s.command !== '')) {
       notes.push('The run goes on with the command, in the terminal. The button below only looks again.');
     }
-    return { ask: ask, steps: steps, button: enough.length > 0 ? 'Look again and go on' : 'Look again', go: enough.length > 0, notes: notes };
+    return { ask: ask, steps: steps, button: go ? 'Look again and go on' : 'Look again', go: go, notes: notes };
   }
 
   // unsaid is what an answer printed without the lines of the wait, which the box shows.

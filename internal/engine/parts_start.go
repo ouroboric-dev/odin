@@ -131,18 +131,23 @@ func cannotStart(r *run.Run, repository string, own runcopy.Pin) []Wait {
 	line := func(why string, commands ...string) []Wait {
 		return []Wait{{Repository: repository, Do: why + " Then run: " + inOrder(append(commands, approve))}}
 	}
+	branch := "heads/" + own.Default // as own.Lacks names it
+	if own.Origin {
+		branch = "remotes/" + own.Branch()
+	}
+	lacks := metrics.Clean(strings.Replace(own.Lacks, branch, quotedName(branch), 1))
 	switch {
 	case own.GitDir == "":
 		return line("it is not checked out in the project, so its part cannot start. This checks it out.",
 			shell.Line("git", "-C", cmp.Or(r.Operator, r.Project), "submodule", "update", "--init", "--", repository))
 	case own.Fetch != "":
-		return line(fmt.Sprintf("it %s, so its part cannot start. If that commit was never merged there, merge it first.", metrics.Clean(own.Lacks)),
+		return line(fmt.Sprintf("it %s, so its part cannot start. If that commit was never merged there, merge it first.", lacks),
 			shell.Line(slices.Concat([]string{"git", "-C", folderOf(r, repository)}, strings.Fields(own.Fetch))...))
 	case own.HeadGone():
-		return line(fmt.Sprintf("it %s, so its part cannot start. Its default branch may have another name now, which this asks.", metrics.Clean(own.Lacks)),
+		return line(fmt.Sprintf("it %s, so its part cannot start. Its default branch may have another name now, which this asks.", lacks),
 			shell.Line(slices.Concat([]string{"git", "-C", folderOf(r, repository)}, runcopy.SetHead)...))
 	case own.Lacks != "":
-		return line(fmt.Sprintf("it %s, so its part cannot start. Put that right in %s.", metrics.Clean(own.Lacks), quotedName(folderOf(r, repository))))
+		return line(fmt.Sprintf("it %s, so its part cannot start. Put that right in %s.", lacks, quotedName(folderOf(r, repository))))
 	}
 	return nil
 }

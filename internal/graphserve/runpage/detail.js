@@ -23,6 +23,7 @@
   var anew = null;       // the stop that came into an open box in place of another: { waiting, until }, until when Approve takes no click
   var copied = '';       // the command that Copy took last
   var drawnAnew = null;  // anew, at the last draw: the focus stays on a button of the box, but not from one stop to the next
+  var held = null;       // the stop in which what to do changed, and the button with it: { waiting, until }, as anew
   var NEW_STOP = 1000;
   var saidEarlier = false; // said is of an answer that did not count, to a stop that the page had not seen left
   var sending = null;    // the answer on its way: a second press waits
@@ -310,10 +311,11 @@
       part.notes.forEach(function (words) { box.append(make('p', 'answer', words)); });
     }
     var actions = make('div', 'actions');
+    var until = Math.max(fresh ? fresh.until : 0, held && YggRun.sameStop(held.waiting, waiting) ? held.until : 0);
     var way = !part || part.go; // it brings the run forward; else a command does, and the button is a quiet one
-    var approve = command(way ? 'go' : '', way ? 'check' : '', part ? part.button : 'Approve', function () { if (!fresh || Date.now() >= fresh.until) answer('approve', stop); });
-    var wait = fresh ? fresh.until - Date.now() : 0;
-    if (wait > 0) { // a press that was on its way to the stop before must not land on this one
+    var approve = command(way ? 'go' : '', way ? 'check' : '', part ? part.button : 'Approve', function () { if (Date.now() >= until) answer('approve', stop); });
+    var wait = until - Date.now();
+    if (wait > 0) { // a press that was on its way to the stop or the button before must not land on this one
       approve.setAttribute('aria-disabled', 'true');
       setTimeout(function () { approve.removeAttribute('aria-disabled'); }, wait);
     }
@@ -660,13 +662,16 @@
       return false;
     }
     problem = '';
-    var before = doc && doc.waiting;
+    var before = doc && doc.waiting, did = doc && YggRun.waitOf(doc);
     doc = run.json;
     if (!YggRun.sameStop(before, doc.waiting)) {
       anew = before && doc.waiting ? { waiting: doc.waiting, until: Date.now() + NEW_STOP } : null;
       if (before && !saidEarlier) said = ''; // it was said of the stop before
       saidEarlier = false;
       copied = '';
+    } else {
+      var does = YggRun.waitOf(doc);
+      if (did && does && did.button !== does.button) held = { waiting: doc.waiting, until: Date.now() + NEW_STOP };
     }
     if (lastSent && lastSent.run === id && !YggRun.sameStop(lastSent.waiting, doc.waiting)) lastSent = null;
     // The stages come from the graph the run pinned; when it does not come, the table has no stages.
@@ -685,7 +690,7 @@
   window.YggDetail = {
     ring: ring,
     open: function (id) {
-      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; aside = ''; anew = null; folds = {}; said = ''; sending = null; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
+      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; aside = ''; anew = null; held = null; folds = {}; said = ''; sending = null; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
       draw();
       return load();
     },
