@@ -279,14 +279,15 @@ func faults(err error) string {
 const lineLimit = 500
 
 // Tame makes a text of a tracker or of an adapter one line a person can be shown: a line break or another control
-// character is a space, a character that is not seen is dropped (see unseen), and it is cut at lineLimit characters.
+// character or a Braille blank is a space, a character that is not seen is dropped (see unseen), and it is cut at
+// lineLimit characters.
 func Tame(s string) string {
 	out := make([]rune, 0, lineLimit)
 	for _, r := range s {
 		if unseen(r) {
 			continue
 		}
-		if breaksOrActs(r) {
+		if spacedOut(r) {
 			r = ' '
 		}
 		if out = append(out, r); len(out) == lineLimit {
@@ -302,28 +303,32 @@ func TameLines(s string) string {
 		switch {
 		case unseen(r):
 			return -1
-		case r == '\n' || r == '\t' || !breaksOrActs(r):
+		case r == '\n' || r == '\t' || !spacedOut(r):
 			return r
 		}
 		return ' '
 	}, strings.ReplaceAll(s, "\r\n", "\n"))
 }
 
-func breaksOrActs(r rune) bool {
-	return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+// spacedOut says that r is shown as a space: a line break or another control character, and the Braille blank, which
+// stands between words.
+func spacedOut(r rune) bool {
+	return r == brailleBlank || unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 }
 
 // blank says that r is shown as nothing, or as room only, though it is no format character or mark by its category: a
 // blank letter, the blank of Braille, or a code point that Unicode says is not drawn.
 func blank(r rune) bool {
-	return r == '\u2800' || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+	return r == brailleBlank || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
 }
 
-// unseen says that r has no use in a title or a line: it is blank, or a format character that changes the direction of
+const brailleBlank = '\u2800'
+
+// unseen says that r has no use in a title or a line: it is blank but no Braille blank, or a format character that changes the direction of
 // text or takes no room. The two joiners, which words and emoji need, and the signs that are written before a number are
 // kept, and so is a variation selector, which belongs to the sign before it.
 func unseen(r rune) bool {
-	return blank(r) || unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && !unicode.Is(unicode.Prepended_Concatenation_Mark, r)
+	return blank(r) && r != brailleBlank || unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && !unicode.Is(unicode.Prepended_Concatenation_Mark, r)
 }
 
 // News returns the lines a person should see about the tracker's copy, or nil. now is the time the age is counted to.

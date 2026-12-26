@@ -14,9 +14,9 @@ func TestTameDropsWhatIsNotSeenAndKeepsWhatWritingNeeds(t *testing.T) {
 		"a\u200eb\u202ec\u2066d\u061ce":                   "abcde",
 		"a\u200bb\ufeffc\u00add\u2060e\u180ef\U000e0041g": "abcdefg",
 		"👩\u200d💻 می\u200cروم हिन्दी العَرَبِيَّة cafe\u0301": "👩\u200d💻 می\u200cروم हिन्दी العَرَبِيَّة cafe\u0301",
-		"a\u115fb\u1160c\u3164d\uffa0e\u2800f\u034fg":         "abcdefg",
-		"✉\ufe0f":                   "✉\ufe0f",                   // the selector belongs to the sign
-		"\u0600\u0661 \u06dd\u0662": "\u0600\u0661 \u06dd\u0662", // signs that are seen
+		"a\u115fb\u1160c\u3164d\uffa0ef\u034fg":               "abcdefg",
+		"✉\ufe0f":                                             "✉\ufe0f",                   // the selector belongs to the sign
+		"\u0600\u0661 \u06dd\u0662":                           "\u0600\u0661 \u06dd\u0662", // signs that are seen
 	} {
 		if got := Tame(in); got != want {
 			t.Errorf("Tame(%q) = %q, want %q", in, got, want)
@@ -96,5 +96,14 @@ func TestARefusedAnswerSaysWhatTheAdaptersAuthorCanActOn(t *testing.T) {
 				t.Errorf("error %q, want %q in it", s, tc.want)
 			}
 		})
+	}
+}
+
+func TestABrailleBlankInATitleKeepsTheWordsApart(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"\u281e\u2800\u2801": "\u281e \u2801", "\u2800a\u2800": "a", "\u2800\u2800": ""} {
+		if got := Title(in); got != want {
+			t.Errorf("Title(%+q) = %+q, want %+q", in, got, want)
+		}
 	}
 }
