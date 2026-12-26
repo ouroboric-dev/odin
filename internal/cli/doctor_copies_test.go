@@ -30,9 +30,15 @@ func TestDoctorCountsCopies(t *testing.T) {
 		}
 	}
 	half := runcopy.Root(h.work, "20261220-100000-aaaaaa")
-	rmWrite(t, filepath.Join(half, "slotbook", "file"), "")
+	if err := os.MkdirAll(filepath.Join(half, "slotbook"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	unbegun := runcopy.Root(h.work, "20261220-110000-bbbbbb")
-	copied(t, h.work, p, filepath.Base(unbegun))
+	empty := copied(t, h.work, p, filepath.Base(unbegun))
+	if err := os.Remove(filepath.Join(empty, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, empty, "init", "-q")
 	push := filepath.Join(h.work, "push", "it's here")
 	rmWrite(t, filepath.Join(push, "HEAD"), "")
 	own := runcopy.Root(h.work, "my notes") // a person's, whatever holds it

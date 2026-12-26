@@ -99,11 +99,11 @@ type Survey struct {
 	Bytes   int64 // of their files, together
 	AtLeast bool  // a part of them could not be read
 	// Left is the folders in runs/ that a killed ygg left behind, which nothing changed for a day: one with no copy.json
-	// and no records, and one whose copy.json names a run that never began. Pushes is those in push/: nothing says yet
+	// and no records, and one whose copy.json names a run that never began. None holds a commit that ygg did not put there. Pushes is those in push/: nothing says yet
 	// which names ygg gives there, so one may be anybody's.
 	Left, Pushes []string
-	// Damaged is the folders in runs/ that can hold work and that no command can use: with records and no copy.json of
-	// theirs, or with a copy.json that cannot be read.
+	// Damaged is the folders in runs/ that can hold work and that no command can use: with records or work and no copy.json of
+	// theirs, with work and no records, or with a copy.json that cannot be read.
 	Damaged []string
 }
 
@@ -125,7 +125,7 @@ func Look(ctx context.Context, work string, now time.Time) (Survey, error) {
 		}
 		c, err := readCopy(root, id)
 		noted := err == nil
-		switch began, anyRecords, readErr := recordsIn(root, c); {
+		switch began, anyRecords, readErr := recordsIn(ctx, root, c); {
 		case noted && began:
 			s.Copies++
 			n, whole := bytesIn(ctx, root)
@@ -133,7 +133,7 @@ func Look(ctx context.Context, work string, now time.Time) (Survey, error) {
 			s.AtLeast = s.AtLeast || !whole
 		case readErr != nil, anyRecords, !noted && !errors.Is(err, fs.ErrNotExist):
 			s.Damaged = append(s.Damaged, root)
-		case still(ctx, root, now):
+		case still(ctx, root, now, leftAfter):
 			s.Left = append(s.Left, root)
 		}
 	}
@@ -142,7 +142,7 @@ func Look(ctx context.Context, work string, now time.Time) (Survey, error) {
 		return s, err
 	}
 	for _, dir := range pushes {
-		if still(ctx, dir, now) {
+		if still(ctx, dir, now, leftAfter) {
 			s.Pushes = append(s.Pushes, dir)
 		}
 	}
@@ -164,8 +164,9 @@ func folders(dir string) (out []string, err error) {
 }
 
 // recordsIn reports what root, a folder in runs/, holds of records: began when the run of its note c has a run.json;
-// others when a folder in it has the records of a run, which with a note needs a run.json too. c is nil with no note.
-func recordsIn(root string, c *Copy) (began, others bool, err error) {
+// others when a folder in it has the records of a run, which with a note needs a run.json or a ledger with a line too, or when it can
+// hold work of a run whose records are gone (holdsWork). c is nil with no note.
+func recordsIn(ctx context.Context, root string, c *Copy) (began, others bool, err error) {
 	if c != nil {
 		_, err := os.Lstat(filepath.Join(runs.Dir(filepath.Join(root, c.Name), c.Run), "run.json"))
 		if err == nil {
@@ -174,6 +175,12 @@ func recordsIn(root string, c *Copy) (began, others bool, err error) {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return false, false, err
 		}
+	}
+	// A run writes the first line of its ledger just before its run.json.
+	holds := func(dir string) bool {
+		_, err := os.Lstat(filepath.Join(dir, "run.json"))
+		info, ledgerErr := os.Lstat(filepath.Join(dir, "ledger.jsonl"))
+		return !errors.Is(err, fs.ErrNotExist) || !errors.Is(ledgerErr, fs.ErrNotExist) && (ledgerErr != nil || info.Size() > 0)
 	}
 	projects, err := folders(root)
 	if err != nil {
@@ -188,12 +195,13 @@ func recordsIn(root string, c *Copy) (began, others bool, err error) {
 			if c == nil {
 				return false, true, nil
 			}
-			if _, err := os.Lstat(filepath.Join(dir, "run.json")); !errors.Is(err, fs.ErrNotExist) {
+			if holds(dir) {
 				return false, true, nil
 			}
 		}
 	}
-	return false, false, nil
+	others, err = holdsWork(ctx, root, c)
+	return false, others, err
 }
 
 // bytesIn is the bytes of the files under dir, and whether all of it could be read. A file that goes meanwhile is none.
@@ -215,8 +223,8 @@ func bytesIn(ctx context.Context, dir string) (n int64, whole bool) {
 	return n, whole && ctx.Err() == nil
 }
 
-// still reports whether nothing in dir changed for a day before now. What cannot be read may have changed.
-func still(ctx context.Context, dir string, now time.Time) bool {
+// still reports whether nothing in dir changed for the time after before now. What cannot be read may have changed.
+func still(ctx context.Context, dir string, now time.Time, after time.Duration) bool {
 	return nil == filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -225,7 +233,7 @@ func still(ctx context.Context, dir string, now time.Time) bool {
 		if err != nil {
 			return err
 		}
-		if now.Sub(info.ModTime()) < leftAfter {
+		if now.Sub(info.ModTime()) < after {
 			return fmt.Errorf("%s changed", p)
 		}
 		return ctx.Err()

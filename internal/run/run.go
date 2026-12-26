@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/user"
@@ -61,6 +62,7 @@ type Options struct {
 	Resume         *State       // a resume: the run's state, which says whether an init node is still ahead
 	Mode           gungnir.Mode // "" means the config's mode
 	CommandProject string       // the new run's State.CommandProject
+	ID             string       // a new run: its id, which names the folder of a copy that is there already; "" makes one
 	Hooks          Hooks        // tests only
 
 	Set       []string          // a library graph: --set <name>=<value>, as given
@@ -1276,6 +1278,9 @@ type Item struct {
 // A library graph (spec §3.9) is resolved first, and its process pack written in the new run's folder before Prepare
 // reads it; a refusal up to the pins removes that folder too.
 func Start(ctx context.Context, o Options) (*Run, error) {
+	if o.ID != "" && !ValidID(o.ID) {
+		return nil, fmt.Errorf("%q is no run id", o.ID)
+	}
 	cfg, cfgData, lib, err := libraryRun(o)
 	if err != nil {
 		return nil, err
@@ -1297,7 +1302,7 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		return nil, err
 	}
 	if !lib {
-		if id, err = NewIDNow(); err != nil {
+		if id, err = newDir(ctx, setup.Project, o.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -1379,6 +1384,30 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		return nil, &Failed{ID: id, Err: err}
 	}
 	return r, r.Save()
+}
+
+// newDir makes the folder of a new run of project, and returns the run's id: id, or a new one for "". A folder that is there is
+// another run's, and is refused.
+func newDir(ctx context.Context, project tree.Node, id string) (string, error) {
+	if err := checkRecordsHere(ctx, project); err != nil {
+		return "", err
+	}
+	if id == "" {
+		var err error
+		if id, err = NewIDNow(); err != nil {
+			return "", err
+		}
+	}
+	dir := Dir(project.Dir, id)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(dir, 0o755); errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("the folder of the run %s, %s, is there already", id, dir)
+	} else if err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // pinGraph records the graph pack and its version in the project's umbrella.yaml, in a commit of its own,
