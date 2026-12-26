@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // takeCredentials keeps the environment ygg was started with for what reads a credential, and takes the credential
@@ -38,7 +40,7 @@ func (c *command) sub(ctx context.Context, out io.Writer) *command {
 
 // newHolder is the holder of this process, made of f, which is nil for a command that reads no config.
 func (c *command) newHolder(f *schema.Factory) *credentials.Holder {
-	return credentials.New(f, c.env(), c.err, isTerminal(c.in), credentials.Unsetting(c.unset))
+	return credentials.New(f, c.env(), cmp.Or(c.rawErr, c.err), isTerminal(c.in), credentials.Unsetting(c.unset))
 }
 
 // holderFor is the one holder of this process's credentials, which has taken the config at path too. It is made at
@@ -183,7 +185,7 @@ func (c *command) hiddenValues(project, id, config string, learnt func()) ([]str
 		}
 	}
 	if len(unsure) > 0 {
-		fmt.Fprintf(c.err, "ygg: warning: values of a config that run %s used may show in the report: %s; --config <copy> adds one, as it was then\n", id, shown(strings.Join(unsure, ", ")))
+		shell.Tell(c.err, "ygg: warning: values of a config that run %s used may show in the report: %s; --config <copy> adds one, as it was then\n", id, shown(strings.Join(unsure, ", ")))
 	}
 	return values, nil
 }

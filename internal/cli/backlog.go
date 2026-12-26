@@ -15,6 +15,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/backlog"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 func defineBacklog(fs *flag.FlagSet, f *flags) {
@@ -33,7 +34,7 @@ func (c *command) backlogConfig(f *flags) (*backlog.Config, int) {
 
 // backlogFail prints err: a refusal of the setup exits 2, any other error 1.
 func (c *command) backlogFail(err error) int {
-	fmt.Fprintf(c.err, "ygg backlog: %v\n", err)
+	shell.Tell(c.err, "ygg backlog: %v\n", err)
 	var r *backlog.Refusal
 	if errors.As(err, &r) {
 		return ExitRefused
@@ -76,7 +77,7 @@ func (c *command) backlogList(args []string) int {
 			for i, a := range all {
 				names[i] = string(a)
 			}
-			fmt.Fprintf(c.err, "ygg backlog list: --stage %s is not a stage; the stages are %s\n", s, strings.Join(names, ", "))
+			shell.Tell(c.err, "ygg backlog list: --stage %s is not a stage; the stages are %s\n", s, strings.Join(names, ", "))
 			return ExitRefused
 		}
 		shown[st] = true
@@ -123,10 +124,10 @@ func (c *command) backlogList(args []string) int {
 		}
 	}
 	if left > 0 {
-		fmt.Fprintf(c.err, "left out %d items whose state the stage map does not name\n", left)
+		shell.Tell(c.err, "left out %d items whose state the stage map does not name\n", left)
 	}
 	if ans.LeftOut > 0 {
-		fmt.Fprintf(c.err, "the adapter left out %d items\n", ans.LeftOut)
+		shell.Tell(c.err, "the adapter left out %d items\n", ans.LeftOut)
 	}
 	return ExitDone
 }
@@ -153,7 +154,7 @@ func (c *command) backlogGet(args []string) int {
 	}
 	it, err := cfg.Tracker.Stages.Apply(*ans.Item)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg backlog: the item %s is in the state %s, which the stage map does not name\n", backlog.Tame(ans.Item.Key), backlog.Tame(ans.Item.State))
+		shell.Tell(c.err, "ygg backlog: the item %s is in the state %s, which the stage map does not name\n", backlog.Tame(ans.Item.Key), backlog.Tame(ans.Item.State))
 		return ExitFailed
 	}
 	if f.json {
@@ -253,7 +254,7 @@ func (c *command) backlogUpdate(args []string) int {
 		return ExitRefused
 	}
 	refuse := func(msg string) int {
-		fmt.Fprintf(c.err, "ygg backlog update: %s\n", msg)
+		shell.Tell(c.err, "ygg backlog update: %s\n", msg)
 		return ExitRefused
 	}
 	if f.set["state"] && f.set["stage"] {
@@ -338,7 +339,7 @@ func (c *command) backlogDelete(args []string) int {
 	key := pos[0]
 	if !f.yes {
 		if !isTerminal(c.in) {
-			fmt.Fprintf(c.err, "ygg backlog: delete %s: standard input is not a terminal; give --yes to delete without a question\n", key)
+			shell.Tell(c.err, "ygg backlog: delete %s: standard input is not a terminal; give --yes to delete without a question\n", key)
 			return ExitRefused
 		}
 		fmt.Fprintf(c.out, "delete %s from the tracker? type yes to confirm: ", key)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -165,7 +166,7 @@ func (c *command) checkGPU(configPath string, read configReader, report func(lev
 		return ""
 	}
 	report("ERROR", "gpu", "the CUDA container failed: "+res.Line)
-	lines := strings.Split(res.Output, "\n")
+	lines := strings.Split(shell.Log(res.Output), "\n")
 	for _, l := range lines[:len(lines)-1] {
 		fmt.Fprintln(c.out, l)
 	}

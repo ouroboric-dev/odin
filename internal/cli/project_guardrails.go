@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/guardrail"
 	projects "github.com/ouroboric-dev/odin/internal/project"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // projectGuardrails prints the guarded paths of the project's repositories, root first, then each checked-out leaf.
@@ -64,7 +65,7 @@ func (c *command) projectGuardrails(args []string) int {
 func (c *command) repoGuardrails(dir string) bool {
 	g, err := schema.LoadGuardrails(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(c.err, "%s: %s\n", shown(dir), shown(err.Error()))
+		shell.Tell(c.err, "%s: %s\n", shown(dir), shown(err.Error()))
 		return false
 	}
 	if g == nil {
@@ -72,7 +73,7 @@ func (c *command) repoGuardrails(dir string) bool {
 	}
 	out, err := git.Output(c.ctx, dir, "ls-files", "-z")
 	if err != nil {
-		fmt.Fprintf(c.err, "%s: cannot list tracked files: %s\n", shown(dir), shown(err.Error()))
+		shell.Tell(c.err, "%s: cannot list tracked files: %s\n", shown(dir), shown(err.Error()))
 		return false
 	}
 	var tracked []string

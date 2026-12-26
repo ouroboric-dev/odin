@@ -11,6 +11,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/gate/uireview"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // review serves the review page of the UI gate a run waits at (spec §7.1), on 127.0.0.1 only, until it is
@@ -56,7 +57,7 @@ func (c *command) review(args []string) int {
 			rv.Run, rv.Gate, address, rv.Command("review"), rv.Command("approve"), rv.Command("reject"))
 	})
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: %v\n", err)
+		shell.Tell(c.err, "ygg: %v\n", err)
 		return ExitFailed
 	}
 	return ExitDone
@@ -77,7 +78,7 @@ func (c *command) export(rv *engine.UIReview, path string) int {
 		err = cerr
 	}
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: %v\n", err)
+		shell.Tell(c.err, "ygg: %v\n", err)
 		return ExitFailed
 	}
 	if abs, err := filepath.Abs(path); err == nil {
@@ -94,7 +95,7 @@ func (c *command) export(rv *engine.UIReview, path string) int {
 func (c *command) savedChoices(r *run.Run, name, gate string, file, text bool) (d schema.Decisions, used bool, err error) {
 	d, path, ok, err := engine.SavedDecisions(r, gate)
 	left := func() (schema.Decisions, bool, error) {
-		fmt.Fprintf(c.err, "ygg: the choices saved in %s were not used: what you gave stands.\n", path)
+		shell.Tell(c.err, "ygg: the choices saved in %s were not used: what you gave stands.\n", path)
 		return schema.Decisions{}, false, nil
 	}
 	switch {

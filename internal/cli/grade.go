@@ -7,6 +7,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/task"
 )
 
@@ -49,11 +50,11 @@ func (c *command) grade(args []string) int {
 	case errors.As(err, &refusal):
 		return c.refuse(err)
 	case err != nil:
-		fmt.Fprintf(c.err, "ygg: run %s: %v\n", r.State.ID, err)
+		shell.Tell(c.err, "ygg: run %s: %v\n", r.State.ID, err)
 		return ExitFailed
 	}
 	if g.Note != "" {
-		fmt.Fprintf(c.err, "ygg: %s\n", g.Note)
+		shell.Tell(c.err, "ygg: %s\n", g.Note)
 	}
 	s := g.Score
 	fmt.Fprintf(c.out, "Graded run %s: %s %s against suite %s.\nreward:        %.4f\nfail-to-pass:  %d/%d\npass-to-pass:  %d/%d\nscore:         %s\n",

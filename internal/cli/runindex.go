@@ -10,6 +10,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
@@ -175,6 +176,6 @@ func (c *command) indexAppend(l runindex.Line) {
 }
 
 func (c *command) indexWarn(err error) {
-	fmt.Fprintf(c.err, "ygg: warning: the run index was not written (%v). The run goes on as it was; "+
+	shell.Tell(c.err, "ygg: warning: the run index was not written (%v). The run goes on as it was; "+
 		"ygg dashboard workspace reindex <name> adds its runs to the index later.\n", err)
 }

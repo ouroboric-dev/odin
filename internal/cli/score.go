@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // scoreClock is the clock of ygg run score, which a test replaces.
@@ -103,13 +104,13 @@ func (c *command) score(args []string) int {
 	}
 	if err := writeJudgements(dir, old); err != nil {
 		// The ledger holds the judgement already: running score again would log it twice.
-		fmt.Fprintf(c.err, "ygg: the judgement is in the ledger, but judgements.json could not be written: %v\nRunning ygg run score again would log it twice.\n", err)
+		shell.Tell(c.err, "ygg: the judgement is in the ledger, but judgements.json could not be written: %v\nRunning ygg run score again would log it twice.\n", err)
 		return ExitFailed
 	}
 	path, err := metrics.WriteRecord(dir)
 	if err != nil {
 		// The judgement is in the ledger and in judgements.json: running score again would log it twice.
-		fmt.Fprintf(c.err, "ygg: the judgement was recorded (judgements.json and the ledger), but record.json could not be rebuilt: %v\nRun: %s\n", err, run.Command(f.named(), "run record", id))
+		shell.Tell(c.err, "ygg: the judgement was recorded (judgements.json and the ledger), but record.json could not be rebuilt: %v\nRun: %s\n", err, run.Command(f.named(), "run record", id))
 		return ExitFailed
 	}
 	what := "run " + id

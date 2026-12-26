@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // pin runs ygg library pin: it moves the project's pin of a library to a commit of the library's folder (default its HEAD), in
@@ -18,7 +19,7 @@ func (c *command) pin(args []string) int {
 		return ExitRefused
 	}
 	if len(pos) != 1 && len(pos) != 2 {
-		fmt.Fprintf(c.err, "ygg library pin: want a library and, optionally, a commit; got %d argument(s)\n%s", len(pos), usage)
+		shell.Tell(c.err, "ygg library pin: want a library and, optionally, a commit; got %d argument(s)\n%s", len(pos), shell.Own(usage))
 		return ExitRefused
 	}
 	commit := ""

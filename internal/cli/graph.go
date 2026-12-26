@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // graph serves the graph editor (graph editor spec §3.1): a page that shows a graph pack as a map with the verdict
@@ -41,7 +42,7 @@ func (c *command) graph(args []string) int {
 		pos, args = append(pos, args[0]), args[1:]
 	}
 	if len(pos) > 1 {
-		fmt.Fprintf(c.err, "ygg graph: want at most 1 argument, got %d\n%s", len(pos), usage)
+		shell.Tell(c.err, "ygg graph: want at most 1 argument, got %d\n%s", len(pos), shell.Own(usage))
 		return ExitRefused
 	}
 	if port < 0 || port > 65535 {
@@ -118,7 +119,7 @@ func (c *command) graph(args []string) int {
 			"Stop this with Ctrl-C.\n", address)
 	})
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: %v\n", err)
+		shell.Tell(c.err, "ygg: %v\n", err)
 		return ExitFailed
 	}
 	return ExitDone
@@ -129,7 +130,7 @@ func (c *command) graphOptions(cfg *schema.Factory, config, open, project string
 	holder, err := c.holderFor(config)
 	work, hidden := copiesFolder()
 	if hidden != nil {
-		fmt.Fprintf(c.err, "ygg: warning: %s, so the page shows no run in a copy\n", shown(hidden.Error()))
+		shell.Tell(c.err, "ygg: warning: %s, so the page shows no run in a copy\n", shown(hidden.Error()))
 	}
 	return graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, Work: work, Output: graphserve.AnswerLog,
 		Credentials: holder}, err
@@ -146,7 +147,7 @@ func (c *command) sayShared(project string) {
 			continue
 		}
 		if i := slices.IndexFunc(runs, func(o runcopy.Run) bool { return o.ID == r.ID && !o.InCopy() }); i >= 0 {
-			fmt.Fprintf(c.err, "ygg: run %s is in place in %s and in the copy %s: the page shows the one in place\n", r.ID, shown(runs[i].Dir), shown(r.Dir))
+			shell.Tell(c.err, "ygg: run %s is in place in %s and in the copy %s: the page shows the one in place\n", r.ID, shown(runs[i].Dir), shown(r.Dir))
 		}
 	}
 }

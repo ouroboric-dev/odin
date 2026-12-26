@@ -91,7 +91,7 @@ func (c *command) runClean(args []string) int {
 			continue
 		}
 		if err := c.readLiveness(p); err != nil {
-			fmt.Fprintf(c.err, "ygg run clean: cannot tell whether a run is live: %v\n", err)
+			shell.Tell(c.err, "ygg run clean: cannot tell whether a run is live: %v\n", err)
 			return ExitRefused
 		}
 	}
@@ -137,7 +137,7 @@ func (c *command) runClean(args []string) int {
 	}
 	for _, it := range items {
 		if err := it.apply(c.ctx); err != nil {
-			fmt.Fprintf(c.err, "failed: %s of %s: %s\n", shown(it.named()), shown(it.owner()), shown(err.Error()))
+			shell.Tell(c.err, "failed: %s of %s: %s\n", shown(it.named()), shown(it.owner()), shown(err.Error()))
 			failed = true
 			continue
 		}
@@ -354,7 +354,7 @@ func (c *command) cleanFind(p *cleanProject) (left []leftover, failed bool) {
 	report := func(level, what, msg string) {
 		switch {
 		case level == "ERROR":
-			fmt.Fprintf(c.err, "ygg run clean: %s: %s: %s\n", shown(p.dir), what, shown(msg))
+			shell.Tell(c.err, "ygg run clean: %s: %s: %s\n", shown(p.dir), what, shown(msg))
 			failed = true
 		case level == "WARN" && what == "gateways": // why a gateway is left is said: the next run of it meets it
 			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), shown(msg))

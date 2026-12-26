@@ -53,7 +53,7 @@ func (c *command) workspace(args []string) int {
 		// The entry is gone: an index that cannot be rewritten is a warning, since lines of a workspace the list does
 		// not hold show on no page.
 		if err := runindex.Open(cfg).Forget(rest[0]); err != nil {
-			fmt.Fprintf(c.err, "ygg: warning: workspace %s is removed from the list, but its lines stay in the run index (%v). "+
+			shell.Tell(c.err, "ygg: warning: workspace %s is removed from the list, but its lines stay in the run index (%v). "+
 				"No page shows them while the list holds no workspace %s; if you add it again they come back with it, "+
 				"and %s adds the runs they miss.\n", rest[0], err, rest[0],
 				shell.Line("ygg", "dashboard", "workspace", "reindex", rest[0]))
@@ -114,7 +114,7 @@ func (c *command) workspaceReindex(cfg string, list *workspace.List, args []stri
 	}
 	added, unread, err := runindex.Open(cfg).ReindexWith(e.Name, filepath.Clean(root), work)
 	for _, u := range unread {
-		fmt.Fprintf(c.err, "ygg: warning: a run is not added: %s\n", shown(u.Error()))
+		shell.Tell(c.err, "ygg: warning: a run is not added: %s\n", shown(u.Error()))
 	}
 	if err != nil {
 		return c.refuse(err)

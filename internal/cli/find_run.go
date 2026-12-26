@@ -81,7 +81,7 @@ func (c *command) runPlace(line []string, project string, named bool, id string)
 			reason = fmt.Sprintf("%s holds an unfinished copy of it, with no %s", shown(root), runcopy.File)
 		}
 		if reason != "" {
-			fmt.Fprintf(c.err, "ygg: warning: run %s is taken from %s, which may have been written by a run: %s. --project names the project of the run that you mean.\n",
+			shell.Tell(c.err, "ygg: warning: run %s is taken from %s, which may have been written by a run: %s. --project names the project of the run that you mean.\n",
 				id, shown(place.Dir), reason)
 		}
 	}
@@ -141,7 +141,7 @@ func (c *command) projectRuns(project string) ([]runcopy.Run, error) {
 			c.warned = map[string]bool{}
 		}
 		c.warned[h.Error()] = true
-		fmt.Fprintf(c.err, "ygg: warning: a run may be missing here: %s\n", shown(h.Error()))
+		shell.Tell(c.err, "ygg: warning: a run may be missing here: %s\n", shown(h.Error()))
 	}
 	return runs, err
 }

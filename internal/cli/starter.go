@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/starter"
 )
 
@@ -31,7 +32,7 @@ func (c *command) starter(args []string) int {
 		return starterUsage
 	}
 	if len(pos) > 1 || f.set["project"] || f.set["mode"] {
-		fmt.Fprintf(c.err, "ygg project init: want at most one umbrella folder, and no --project or --mode\n%s", usage)
+		shell.Tell(c.err, "ygg project init: want at most one umbrella folder, and no --project or --mode\n%s", shell.Own(usage))
 		return starterUsage
 	}
 	dir := "."
@@ -39,7 +40,7 @@ func (c *command) starter(args []string) int {
 		dir = pos[0]
 	}
 	refuse := func(err error) int {
-		fmt.Fprintf(c.err, "ygg project init: %s\n", strings.TrimPrefix(err.Error(), "starter: ")) // Gungnir's renderer says starter: too
+		shell.Tell(c.err, "ygg project init: %s\n", strings.TrimPrefix(err.Error(), "starter: ")) // Gungnir's renderer says starter: too
 		return starterRefused
 	}
 	cfg, err := loadFactory(f.config)

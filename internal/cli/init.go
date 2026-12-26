@@ -32,7 +32,7 @@ func (c *command) init(args []string) int {
 	fs := flag.NewFlagSet("ygg init", flag.ContinueOnError)
 	fs.SetOutput(c.err)
 	fs.Usage = func() {
-		fmt.Fprintf(c.err, "usage: %s\n", initUsage)
+		shell.Tell(c.err, "usage: %s\n", initUsage)
 		fs.PrintDefaults()
 	}
 	fs.StringVar(&folder, "folder", "", "the work folder: an absolute path, one relative to the current folder, or ~/..., where runs, model weights and grading suites live")
@@ -234,18 +234,18 @@ func (c *command) initTools(folder string, code int) int {
 	byHand := shell.Line(append([]string{"npm"}, args...)...)
 	npm, err := exec.LookPath("npm")
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: npm is not installed, so the devcontainer CLI was not installed. Install Node and npm, then run `ygg init` again, or run: %s\n", byHand)
+		shell.Tell(c.err, "ygg: npm is not installed, so the devcontainer CLI was not installed. Install Node and npm, then run `ygg init` again, or run: %s\n", byHand)
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "installing the devcontainer CLI %s into %s\n", devcontainerCLIVersion, prefix)
 	cmd := exec.Command(npm, args...) //nolint:gosec // npm comes from LookPath; args are fixed strings and a pinned version
 	cmd.Stdout, cmd.Stderr = c.out, c.err
 	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(c.err, "ygg: the devcontainer CLI install failed (%v). The config is written; run `ygg init` again, or run: %s\n", err, byHand)
+		shell.Tell(c.err, "ygg: the devcontainer CLI install failed (%v). The config is written; run `ygg init` again, or run: %s\n", err, byHand)
 		return ExitFailed
 	}
 	if got := devcontainerCLIAt(prefix); got != devcontainerCLIVersion {
-		fmt.Fprintf(c.err, "ygg: after the install the devcontainer CLI in %s is %q, want %s. Run: %s\n", prefix, got, devcontainerCLIVersion, byHand)
+		shell.Tell(c.err, "ygg: after the install the devcontainer CLI in %s is %q, want %s. Run: %s\n", prefix, got, devcontainerCLIVersion, byHand)
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "devcontainer CLI %s installed\n", devcontainerCLIVersion)

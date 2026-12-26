@@ -38,7 +38,7 @@ var (
 
 // setupRefuse prints why setup refuses and exits 2: nothing was changed.
 func (c *command) setupRefuse(format string, a ...any) int {
-	fmt.Fprintf(c.err, "ygg models: %s; nothing was changed\n", fmt.Sprintf(format, a...))
+	shell.Tell(c.err, "ygg models: "+format+"; nothing was changed\n", a...)
 	return ExitRefused
 }
 
@@ -198,7 +198,7 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 	// 2. The list.
 	if fresh {
 		if err := writeNewList(m.listPath, data, s.Weights, s.State); err != nil {
-			fmt.Fprintf(c.err, "ygg models: writing %s failed: %v\n", m.listPath, err)
+			shell.Tell(c.err, "ygg models: writing %s failed: %v\n", m.listPath, err)
 			return ExitFailed
 		}
 		fmt.Fprintf(c.out, "model list: written %s (weights %s, state %s)\n", m.listPath, s.Weights, s.State)
@@ -263,7 +263,7 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 			return code
 		}
 		if !isFile(tplFile) {
-			fmt.Fprintf(c.err, "ygg models: the server's template needs no fix, so %s was not saved; save the template there, or take the chat-template-file line out of %s\n", tplFile, m.listPath)
+			shell.Tell(c.err, "ygg models: the server's template needs no fix, so %s was not saved; save the template there, or take the chat-template-file line out of %s\n", tplFile, m.listPath)
 			return ExitFailed
 		}
 		fmt.Fprintf(c.out, "template: saved %s\n", tplFile)
@@ -288,7 +288,7 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 	res := c.gpuCheck(m.env)
 	switch res.Problem {
 	case "":
-		fmt.Fprintf(c.out, "gpu: already in place (%s)\n", res.Line)
+		shell.Tell(c.out, "gpu: already in place (%s)\n", res.Line)
 		return ExitDone
 	case "engine":
 		return c.engineDown(errors.New(res.Line))
@@ -298,8 +298,8 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 		return ExitStopped
 	case "spec", "stale spec":
 	default:
-		fmt.Fprintln(c.err, res.Output)
-		fmt.Fprintf(c.err, "ygg models: the CUDA container failed: %s\n", res.Line)
+		fmt.Fprintln(c.err, shell.Log(res.Output))
+		shell.Tell(c.err, "ygg models: the CUDA container failed: %s\n", res.Line)
 		fmt.Fprintln(c.err, "ygg models: the GPU is not ready for the engine")
 		return ExitFailed
 	}
@@ -310,10 +310,10 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 	ctk := c.host.nvidiaCtkName()
 	generate := []string{ctk, "cdi", "generate", "--output=" + spec}
 	manual := func(head string) int {
-		fmt.Fprintf(c.err, "ygg models: %s\n  %s\n", head, shell.Line(generate...))
+		shell.Tell(c.err, "ygg models: %s\n  %s\n", head, shell.Line(generate...))
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "ygg models: the GPU's CDI spec is missing (%s); this runs, as root:\n  %s\n", res.Problem, shell.Line(append([]string{"sudo"}, generate...)...))
+	shell.Tell(c.out, "ygg models: the GPU's CDI spec is missing (%s); this runs, as root:\n  %s\n", res.Problem, shell.Line(append([]string{"sudo"}, generate...)...))
 	if !yes {
 		if !isTerminal(c.in) {
 			return manual("nothing was run; run this as root, then run ygg models setup again:")
@@ -338,13 +338,13 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 	}
 	again := c.gpuCheck(m.env)
 	if again.Problem != "" {
-		fmt.Fprintf(c.err, "ygg models: the GPU is still not ready after the repair (%s)\n", again.Problem)
+		shell.Tell(c.err, "ygg models: the GPU is still not ready after the repair (%s)\n", again.Problem)
 		if again.Line != "" {
-			fmt.Fprintln(c.err, again.Line)
+			shell.Tell(c.err, "%s\n", again.Line)
 		}
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "gpu: set up (%s)\n", again.Line)
+	shell.Tell(c.out, "gpu: set up (%s)\n", again.Line)
 	return ExitDone
 }
 
@@ -431,16 +431,16 @@ func (c *command) setupDownloads(m *modelsCtx, missing []string, tool string) in
 			args = append([]string{"uvx", "--from", "huggingface_hub"}, args...)
 		}
 		if err := os.MkdirAll(weights, 0o755); err != nil { //nolint:gosec // the model server reads it
-			fmt.Fprintf(c.err, "ygg models: %v\n", err)
+			shell.Tell(c.err, "ygg models: %v\n", err)
 			return ExitFailed
 		}
 		cmd := exec.CommandContext(c.ctx, args[0], args[1:]...) //nolint:gosec // the arguments were checked by the list's schema
 		if out, err := cmd.CombinedOutput(); err != nil {
-			fmt.Fprintf(c.err, "ygg models: download of %s failed: %v: %s\n", f, err, shown(strings.TrimSpace(string(out))))
+			shell.Tell(c.err, "ygg models: download of %s failed: %v: %s\n", f, err, shown(strings.TrimSpace(string(out))))
 			return ExitFailed
 		}
 		if !isFile(filepath.Join(weights, filepath.FromSlash(f))) {
-			fmt.Fprintf(c.err, "ygg models: the download of %s finished, but the file is not in %s\n", f, weights)
+			shell.Tell(c.err, "ygg models: the download of %s finished, but the file is not in %s\n", f, weights)
 			return ExitFailed
 		}
 		fmt.Fprintf(c.out, "download: %s: done\n", f)

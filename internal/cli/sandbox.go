@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // sandbox runs ygg sandbox build: the one command that pulls and builds images. A run never does
@@ -66,7 +67,7 @@ func (c *command) sandbox(args []string) int {
 	fmt.Fprintf(c.out, "Building the factory layer on %s.\n", sandbox.FactoryStack)
 	fimgs, err := d.BuildFactory(c.ctx)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: building the factory layer failed: %v\n", err)
+		shell.Tell(c.err, "ygg: building the factory layer failed: %v\n", err)
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "Built:\n  %s\n  %s\n", fimgs.Work, fimgs.Firewall)
@@ -75,7 +76,7 @@ func (c *command) sandbox(args []string) int {
 			fmt.Fprintf(c.out, "Building the stack %s from the realm's context.\n", st.ref)
 			built, err := d.BuildStack(c.ctx, st.ref, st.dir, st.target)
 			if err != nil {
-				fmt.Fprintf(c.err, "ygg: building the stack failed: %v\n", err)
+				shell.Tell(c.err, "ygg: building the stack failed: %v\n", err)
 				return ExitFailed
 			}
 			if !built {
@@ -85,7 +86,7 @@ func (c *command) sandbox(args []string) int {
 		fmt.Fprintf(c.out, "Pulling and building the images for %s; this takes a few minutes.\n", st.ref)
 		imgs, err := d.Build(c.ctx, st.ref)
 		if err != nil {
-			fmt.Fprintf(c.err, "ygg: the build failed: %v\n", err)
+			shell.Tell(c.err, "ygg: the build failed: %v\n", err)
 			return ExitFailed
 		}
 		fmt.Fprintf(c.out, "Built:\n  %s\n  %s\n", imgs.Work, imgs.Firewall)
@@ -93,7 +94,7 @@ func (c *command) sandbox(args []string) int {
 	for _, image := range services {
 		fmt.Fprintf(c.out, "Pulling the service image %s.\n", image)
 		if err := d.Pull(c.ctx, image); err != nil {
-			fmt.Fprintf(c.err, "ygg: pulling a service image failed: %v\n", err)
+			shell.Tell(c.err, "ygg: pulling a service image failed: %v\n", err)
 			return ExitFailed
 		}
 	}
@@ -106,7 +107,7 @@ func (c *command) sandbox(args []string) int {
 func (c *command) buildGateway(e gleipnir.Engine) int {
 	switch has, err := gateway.HasImage(c.ctx, e); {
 	case err != nil:
-		fmt.Fprintf(c.err, "ygg: cannot tell whether the gateway's image is there: %v\n", err)
+		shell.Tell(c.err, "ygg: cannot tell whether the gateway's image is there: %v\n", err)
 		return ExitFailed
 	case has:
 		fmt.Fprintf(c.out, "The gateway's image is there already:\n  %s\n", gleipnir.Image())
@@ -115,7 +116,7 @@ func (c *command) buildGateway(e gleipnir.Engine) int {
 	fmt.Fprintln(c.out, "Building the gateway's image.")
 	img, err := gleipnir.Build(c.ctx, e)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: building the gateway's image failed: %v\n", err)
+		shell.Tell(c.err, "ygg: building the gateway's image failed: %v\n", err)
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "Built the gateway's image:\n  %s\n", img)

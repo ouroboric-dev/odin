@@ -240,7 +240,7 @@ func (c *command) runsRm(args []string) int {
 	}
 	work, err := copiesFolder()
 	if err != nil && project == "" { // else projectRuns said so
-		fmt.Fprintf(c.err, "ygg: warning: %s, so no run in a copy can go\n", shown(err.Error()))
+		shell.Tell(c.err, "ygg: warning: %s, so no run in a copy can go\n", shown(err.Error()))
 	}
 	req := runclean.Request{Level: level, DiscardUnpushed: o.discardUnpushed, SkipRefused: o.skipRefused, NoContainers: o.noContainers, Work: work}
 	var ambiguous []string // the ids of runs in more than one project, which --project tells apart
@@ -331,7 +331,7 @@ func (c *command) runsRm(args []string) int {
 		if slices.Contains(removed, u.dir) {
 			c.givenUp(u)
 		} else if u.unsent != nil {
-			fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", u.state.Item, u.unsent)
+			shell.Tell(c.err, "ygg: warning: item %s: %v\n", u.state.Item, u.unsent)
 		}
 	}
 	verb := "removed run"
@@ -346,7 +346,7 @@ func (c *command) runsRm(args []string) int {
 		fmt.Fprintf(c.out, "%s %s (%s)\n", verb, shown(filepath.Base(dir)), shown(what))
 	}
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: %s\n", shown(err.Error()))
+		shell.Tell(c.err, "ygg: %s\n", shown(err.Error()))
 		return ExitFailed
 	}
 	if level == runclean.Clone {
@@ -674,7 +674,7 @@ func (c *command) unfinishedItems(plan *runclean.Plan) []unfinishedRun {
 			defer done()
 			// Every config is taken before any command starts, so none comes too late.
 			if _, err := c.holderFor(s.ConfigPath); err != nil {
-				fmt.Fprintf(c.err, "ygg: %v\n", err)
+				shell.Tell(c.err, "ygg: %v\n", err)
 			}
 		}
 	}
@@ -725,8 +725,8 @@ func (c *command) givenUp(u unfinishedRun) {
 		if shell.Copyable(u.state.Item) {
 			by = " with " + shell.Line("ygg", "backlog", "update", u.state.Item, "--stage", "ready")
 		}
-		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; move it%s\n", shown(u.state.Item), errKind(err), by)
+		shell.Tell(c.err, "ygg: warning: item %s: %s; move it%s\n", shown(u.state.Item), errKind(err), by)
 	case errors.As(u.unsent, &kept):
-		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; an earlier update of the run was not sent, and is gone with its folder\n", shown(u.state.Item), kept.kind)
+		shell.Tell(c.err, "ygg: warning: item %s: %s; an earlier update of the run was not sent, and is gone with its folder\n", shown(u.state.Item), kept.kind)
 	}
 }

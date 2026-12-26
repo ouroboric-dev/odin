@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -156,5 +158,76 @@ func TestShownKeepsACommand(t *testing.T) {
 	}
 	if got := Shown("a\nb\x1b é"); got != `a\nb\x1b é` {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A value of several lines stays below the line that it is on, and the format's own line breaks stay.
+func TestTell(t *testing.T) {
+	t.Parallel()
+	two := "one\nygg: two\x1b[2K"
+	for _, c := range []struct {
+		format string
+		args   []any
+		want   string
+	}{
+		{"ygg: %v\nnext\n", []any{errors.New(two)}, "ygg: one\n  ygg: two\x1b[2K\nnext\n"},
+		{"%s|%d|%*d|%.3s|%v\n", []any{two, 3, 4, 5, two, nil}, "one\n  ygg: two\x1b[2K|3|   5|one|<nil>\n"},
+		{"%q\n", []any{"a\nb"}, "\"a\\nb\"\n"},
+		{"%s\n", []any{"one\n\ntwo\n"}, "one\n\n  two\n"},
+		{"%s\n%s", []any{"a", Own("the run\nygg run resume\n")}, "a\nthe run\nygg run resume\n"},
+	} {
+		var b strings.Builder
+		Tell(&b, c.format, c.args...)
+		if b.String() != c.want {
+			t.Errorf("%q: got %q, want %q", c.format, b.String(), c.want)
+		}
+	}
+}
+
+// What a Screen passes on shows, whatever is written to it and in whatever pieces: a terminal acts on no part of it.
+func TestScreen(t *testing.T) {
+	t.Parallel()
+	in := "é\ta\nb\x1b[2K\r\n\r\x00\x7f\u0085\u009b\u2028\u202e\xff 😀\u00a0."
+	want := "é\ta\nb\\x1b[2K\\r\n\\r\\x00\\u007f\\u0085\\u009b\\u2028\\u202e\\xff 😀\u00a0."
+	for size := 1; size <= len(in); size++ {
+		var b strings.Builder
+		s := NewScreen(&b)
+		for rest := in; rest != ""; {
+			n := min(size, len(rest))
+			if got, err := s.Write([]byte(rest[:n])); got != n || err != nil {
+				t.Fatalf("wrote %d, %v", got, err)
+			}
+			rest = rest[n:]
+		}
+		if b.String() != want {
+			t.Errorf("in pieces of %d: got %q, want %q", size, b.String(), want)
+		}
+	}
+	var b strings.Builder
+	s := NewScreen(&b)
+	_, _ = s.Write([]byte("cut \xf0\x9f"))
+	s.Flush()
+	if b.String() != `cut \xf0\x9f` {
+		t.Errorf("got %q", b.String())
+	}
+	// JSON stays the same value.
+	v := "a\x7f\u009b\u2028\x1b"
+	j, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Reset()
+	_, _ = NewScreen(&b).Write(j)
+	var back string
+	if err := json.Unmarshal([]byte(b.String()), &back); err != nil || back != v {
+		t.Errorf("%s is %q, %v", b.String(), back, err)
+	}
+}
+
+// A log keeps its lines, and loses its colours and its other control characters.
+func TestLog(t *testing.T) {
+	t.Parallel()
+	if got := Log("\x1b[1;31mred\x1b[0m\tx\r\n50%\r100%\n\x1b]0;title\x07end\x1b\x00"); got != "red\tx\n50%\n100%\nend" {
+		t.Errorf("got %q", got)
 	}
 }

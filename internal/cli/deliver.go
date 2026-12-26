@@ -16,6 +16,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // resumeDelivery delivers the work of run id when it is done in a copy, and ok is false for every other run. It needs the copy
@@ -58,7 +59,7 @@ func (c *command) resumeDelivery(place runcopy.Place, id string) (code int, ok b
 	c.indexEnded(dir, s)
 	code = c.reportDone(s, place, d, err)
 	if now, err := keepMoment(s, dir, code); err != nil {
-		fmt.Fprintf(c.err, "ygg: warning: item %s: the update of the tracker could not be kept: %v\n", s.Item, err)
+		shell.Tell(c.err, "ygg: warning: item %s: the update of the tracker could not be kept: %v\n", s.Item, err)
 	} else if now && !kept {
 		fmt.Fprint(c.err, keptUpdate(id))
 	}

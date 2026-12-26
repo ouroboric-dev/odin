@@ -10,6 +10,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // begun is the copy that a new run works in.
@@ -84,7 +85,7 @@ func (c *command) beginCopy(o run.Options, from string) (*begun, error) {
 			return
 		}
 		if err := os.RemoveAll(root); err != nil {
-			fmt.Fprintf(c.err, "ygg: warning: the copy of the run that did not start, %s, could not be removed whole: %v. Delete it by hand\n", shown(root), err)
+			shell.Tell(c.err, "ygg: warning: the copy of the run that did not start, %s, could not be removed whole: %v. Delete it by hand\n", shown(root), err)
 		}
 	}
 	return b, nil

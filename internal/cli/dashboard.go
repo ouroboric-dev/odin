@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/graphserve"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
@@ -76,11 +77,11 @@ func (c *command) dashboardDo(sub string, args []string) int {
 			"Stop this with Ctrl-C.\n", address)
 	})
 	if errors.Is(err, syscall.EADDRINUSE) {
-		fmt.Fprintf(c.err, "ygg: the port %d is in use: stop what serves on it, or start the dashboard with --port <port> (%v)\n", port, err)
+		shell.Tell(c.err, "ygg: the port %d is in use: stop what serves on it, or start the dashboard with --port <port> (%v)\n", port, err)
 		return ExitFailed
 	}
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: %v\n", err)
+		shell.Tell(c.err, "ygg: %v\n", err)
 		return ExitFailed
 	}
 	return ExitDone
@@ -94,7 +95,7 @@ func (c *command) dashboardOptions(cfg, key string) graphserve.DashboardOptions 
 	}
 	work, hidden := copiesFolder()
 	if hidden != nil {
-		fmt.Fprintf(c.err, "ygg: warning: %s, so the page does not say which run in a copy is not delivered\n", shown(hidden.Error()))
+		shell.Tell(c.err, "ygg: warning: %s, so the page does not say which run in a copy is not delivered\n", shown(hidden.Error()))
 	}
 	return graphserve.DashboardOptions{
 		Work:   work,

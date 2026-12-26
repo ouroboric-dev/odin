@@ -81,7 +81,7 @@ case "$1 $2" in
   "inspect --format") cat "$S/running"; exit 0 ;;
   "rm -f") rm -f "$S/name" "$S/running"; exit 0 ;;
   "stop -t") echo false > "$S/running"; exit 0 ;;
-  "logs --tail") echo "boom in the log"; exit 0 ;;
+  "logs --tail") printf 'boom in the log\n\033[31mred\033[0m\tline\a\n'; exit 0 ;;
 esac
 case "$1" in
   info) echo ok ;;
@@ -290,7 +290,7 @@ func TestModelsStartStopStatus(t *testing.T) {
 		var errOut strings.Builder
 		l.cmd.err = &errOut
 		code, _ := l.run("start")
-		if code != ExitFailed || !strings.Contains(errOut.String(), "ygg models: the container exited while starting; the end of its log:\nboom in the log") {
+		if code != ExitFailed || !strings.Contains(errOut.String(), "ygg models: the container exited while starting; the end of its log:\nboom in the log\nred\tline\n") {
 			t.Errorf("exit %d: %s", code, errOut.String())
 		}
 	})
