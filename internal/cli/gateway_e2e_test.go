@@ -7,10 +7,12 @@ package cli
 // wrapper, which the test builds and puts first on ygg's PATH, is all that differs: it takes the test's build of the
 // gateway's image, which trusts the test's certificate alone, and writes the stand-in's address in place of the
 // provider's in the lines that ygg gives the gateway. It ends with an error and starts nothing for a line that it does
-// not know, so no run of the test reaches the provider. It looks the provider's name up, as ygg does, and no more.
+// not know, so no run of the test reaches the provider. It looks the provider's name up, as ygg does, and no more. It
+// also gives each compose call a compose file of the test's, so that the sandbox's containers have their limits from
+// their creation.
 //
 // It needs YGG_SANDBOX_ENGINE and YGG_SANDBOX_TREE (see gleipnir/sandbox/integration_test.go) and the factory's images,
-// which it does not build. Every container it sees of its run has at most one CPU and 1 GB:
+// which it does not build. Every container and build that it asks for has at most one CPU and 1 GB:
 //
 //	go test -tags sandbox -run '^TestARunThroughTheGatewayOnARealEngine$' -v -timeout 20m ./internal/cli
 
@@ -32,6 +34,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -58,7 +61,7 @@ import (
 	"syscall"
 )
 
-var real, runImage, testImage, standIn string
+var real, runImage, testImage, standIn, limits string
 
 func refuse(why string) {
 	fmt.Fprintln(os.Stderr, "the test's podman wrapper: "+why)
@@ -95,8 +98,28 @@ func rewrite(line []byte, want string) []byte {
 	return line
 }
 
+// limited adds the test's compose file after the last one of a compose call.
+func limited(args []string) []string {
+	last := -1
+	for i, a := range args {
+		if (a == "-f" || a == "--file") && i+1 < len(args) {
+			last = i + 1
+		}
+	}
+	if last < 0 {
+		if slices.Contains(args, "up") {
+			refuse("a compose project with no file to add the limits to")
+		}
+		return args
+	}
+	return slices.Insert(args, last+1, "-f", limits)
+}
+
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "compose" {
+		args = limited(args)
+	}
 	gateway := false
 	if len(args) > 0 && args[0] == "run" {
 		for _, a := range args {
@@ -279,7 +302,7 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 		t.Fatal("the image of the test build has the tag of a run's")
 	}
 	podman("pull", "-q", base[1])
-	podman("build", "--pull=never", "--network=none", "--layers=false", "--memory", "4g", "--cpu-quota", "400000", "-t", image, "-f", containerfile,
+	podman("build", "--pull=never", "--network=none", "--layers=false", "--memory", "1g", "--memory-swap", "1g", "--cpu-quota", "100000", "-t", image, "-f", containerfile,
 		"--build-arg", "BASE="+base[1], "--build-arg", "LINK=-X main.portOverride=8443 -X main.authorityOverride="+base64.StdEncoding.EncodeToString(certPEM), build)
 	t.Cleanup(func() { _, _ = try("rmi", image) })
 
@@ -311,13 +334,16 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 	}
 	address := podman("inspect", "--format", `{{(index .NetworkSettings.Networks "podman").IPAddress}}`, name)
 
-	// The wrapper, and ygg as it is released.
+	// The wrapper, the limits of the sandbox's services, and ygg as it is released.
+	const limit = "    mem_limit: 1g\n    memswap_limit: 1g\n    cpus: 1\n"
+	limits := write(filepath.Join(dir, "limits.yml"), "services:\n  fw:\n"+limit+"  work:\n"+limit, 0o644)
 	wrapper := filepath.Join(dir, "wrapper")
 	write(filepath.Join(wrapper, "go.mod"), "module wrapper\n\ngo 1.26.0\n", 0o644)
 	write(filepath.Join(wrapper, "main.go"), wrapperSource, 0o644)
 	bin := filepath.Join(dir, "bin")
 	command(wrapper, append(os.Environ(), "GOFLAGS=", "GOWORK=off"), "go", "build", "-o", filepath.Join(bin, "podman"), "-ldflags",
-		"-X main.real="+podmanPath+" -X main.runImage="+gleipnir.Image()+" -X main.testImage="+image+" -X main.standIn="+address, ".")
+		"-X main.real="+podmanPath+" -X main.runImage="+gleipnir.Image()+" -X main.testImage="+image+" -X main.standIn="+address+
+			" -X main.limits="+limits, ".")
 	// The wrapper refuses, before it asks the engine for anything, what would let a run reach the provider.
 	for _, lines := range []string{"{\"token\":\"x\"}\n{\"addresses\":[]}\n", "{\"token\":\"x\"}\n{\"other\":1}\n", "{\"addresses\":[\"192.0.2.1\"]}\n"} {
 		refused := exec.CommandContext(ctx, filepath.Join(bin, "podman"), "run", "--label", gleipnir.Label+"=none", gleipnir.Image())
@@ -353,7 +379,7 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 
-	// While the run goes: each container of the run is held to the limits and looked at.
+	// While the run goes: each container of the run is looked at, as it was made.
 	var (
 		mu       sync.Mutex
 		run      string
@@ -377,9 +403,6 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 			for _, id := range strings.Fields(ids) {
 				if _, ok := looked[id]; ok {
 					continue
-				}
-				if label != gleipnir.Label {
-					_, _ = try("update", "--cpus", "1", "--memory", "1g", "--memory-swap", "1g", id)
 				}
 				said, err := try("inspect", "--format", "{{.Name}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.CpuQuota}} {{json .Config.Cmd}} {{json .Config.Entrypoint}} {{json .Args}} {{json .Config.Env}} {{json .Config.Labels}}", id)
 				if err == nil {
@@ -448,7 +471,13 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 		}
 		if strings.HasPrefix(held, "ygg-gateway-") {
 			gateways++
+			if m, err := strconv.ParseInt(f[1], 10, 64); err != nil || m <= 0 || m > 1<<30 || f[2] != "1000000000" {
+				t.Errorf("the gateway %s is not held to one CPU and 1 GB", f[0])
+			}
 		} else {
+			if f[1] != "1073741824" || f[2] != "1000000000" {
+				t.Errorf("the container %s was not made with one CPU and 1 GB", f[0])
+			}
 			sandboxes++
 			if !strings.Contains(held, "PATH=") {
 				t.Errorf("the container %s was looked at without its environment", id)
