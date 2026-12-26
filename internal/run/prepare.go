@@ -130,26 +130,20 @@ func (s *Setup) SandboxFor(repo string) (stack string, egress []string, svcs []g
 	if r.Pack.Sandbox == nil || r.Stack == "" {
 		return "", nil, nil, fmt.Errorf("the leaf %s is provided by the realm %s, which names no sandbox stack in its pack.yaml, and %s has a sandbox section", repo, r.Name, s.ConfigPath)
 	}
-	if svcs, err = services.For(s.Project.Umbrella, []string{repo}, setupLoader{s}); err != nil {
+	if svcs, err = s.servicesOf([]string{repo}); err != nil {
 		return "", nil, nil, err
 	}
 	return r.Stack, sortedUnique(slices.Concat(r.Pack.Sandbox.Egress, s.Sandbox.Hosts)), svcs, nil
 }
 
-// setupLoader is the services.Loader of a run: the realms it loaded.
-type setupLoader struct{ s *Setup }
-
-func (l setupLoader) Leaf(repo string) (*realm.Realm, error) { return l.s.RealmOf(repo) }
-func (l setupLoader) Runtime() (*realm.Realm, error)         { return l.s.Runtime, nil }
-
-// projectLeaves are the leaves the sandbox of a snapshot holds: those the run works in and those the
-// project's umbrella records, sorted.
+// projectLeaves are the leaves the sandbox of a snapshot holds: those the run works in and those that the
+// umbrellas of the project's tree record, sorted.
 func (s *Setup) projectLeaves() []string {
 	paths := s.Leaves()
-	if u := s.Project.Umbrella; u != nil {
-		for p, c := range u.Children {
+	for _, u := range s.umbrellas() {
+		for p, c := range u.node.Umbrella.Children {
 			if c.Kind == schema.ChildLeaf {
-				paths = append(paths, p)
+				paths = append(paths, u.from(p))
 			}
 		}
 	}
@@ -197,24 +191,24 @@ func (s *Setup) leafRealms(extra []*realm.Realm) ([]*realm.Realm, error) {
 	return out, nil
 }
 
-// leafShapes are the realms of the project's leaves as each leaf's shape holds them, the graph pack when Start
+// leafShapes are the realms of leaves as each leaf's shape holds them, the graph pack when Start
 // creates a leaf from it, and extra: one entry per realm name and shape, sorted by name, the shape with an API
 // first. The needs of a realm are asked of each shape its leaves hold.
-func (s *Setup) leafShapes(extra []*realm.Realm) ([]*realm.Realm, error) {
+func (s *Setup) leafShapes(leaves []string, extra []*realm.Realm, creates bool) ([]*realm.Realm, error) {
 	var out []*realm.Realm
 	add := func(r *realm.Realm) {
 		if r != nil && !slices.ContainsFunc(out, func(x *realm.Realm) bool { return x.Name == r.Name && x.Standalone == r.Standalone }) {
 			out = append(out, r)
 		}
 	}
-	for _, p := range s.projectLeaves() {
+	for _, p := range leaves {
 		r, err := s.RealmOf(p)
 		if err != nil {
 			return nil, err
 		}
 		add(r)
 	}
-	if len(s.Create) > 0 {
+	if creates {
 		add(s.GraphPack)
 	}
 	for _, r := range extra {
@@ -352,18 +346,20 @@ func (s *Setup) websites(realmName, check string) ([]AcceptanceRun, error) {
 	return runs, nil
 }
 
-// defaultAPI is where the check of a website looks for an API when it is given no folder of one.
+// defaultAPI is where the check of a website looks for an API, in the umbrella that lists the website, when it is given no folder of one.
 const defaultAPI = "repos/api"
 
 // checkStandaloneCommand refuses the check on the standalone leaf when its realm rl runs the same command as for a leaf
 // with an API, and the project has a leaf at the default place of one: a realm from before the command looks there, and
 // nowhere else, to tell the two apart, whatever that leaf is.
 func (s *Setup) checkStandaloneCommand(rl *realm.Realm, leaf, check string) error {
-	if s.standaloneCommand(rl.Name, check) || !slices.Contains(s.projectLeaves(), defaultAPI) {
+	u, _, _, _ := s.listing(leaf)
+	api := u.from(defaultAPI)
+	if s.standaloneCommand(rl.Name, check) || !s.lists(api) {
 		return nil
 	}
 	return fmt.Errorf("the realm %s %s has no command of its acceptance check %s for a website that consumes nothing, as %s, and would take %s for its API: pin a newer version of that realm (realm_version of each of its leaves in %s)",
-		rl.Name, rl.Version, check, leaf, defaultAPI, schema.UmbrellaFile)
+		rl.Name, rl.Version, check, leaf, api, u.from(schema.UmbrellaFile))
 }
 
 // standaloneCommand says whether the realm runs the check with a command of its own on a leaf that consumes nothing.
@@ -380,38 +376,33 @@ func (s *Setup) standaloneCommand(realmName, check string) bool {
 // realm from before the standalone command runs the website against a mock when that place is empty, which hides several
 // APIs. With one leaf that names no contract it goes on as before, since its realm may be older than that key.
 func (s *Setup) checkConsumesAnAPI(rl *realm.Realm, leaf, check string, owners []string) error {
-	u := s.Project.Umbrella
-	if u == nil {
-		return nil
-	}
-	consumes := u.Children[leaf].Consumes
-	if len(consumes) == 0 || slices.Contains(consumes, defaultAPI) {
+	u, _, _, _ := s.listing(leaf)
+	consumes, file := s.Consumes(leaf), u.from(schema.UmbrellaFile)
+	if len(consumes) == 0 || slices.Contains(consumes, u.from(defaultAPI)) {
 		return nil
 	}
 	if len(owners) > 1 {
 		return fmt.Errorf("the website %s consumes %d APIs (%s), and its acceptance check %s starts one: leave one of them in its consumes in %s",
-			leaf, len(owners), strings.Join(owners, ", "), check, schema.UmbrellaFile)
+			leaf, len(owners), strings.Join(owners, ", "), check, file)
 	}
 	if !s.standaloneCommand(rl.Name, check) {
 		return nil
 	}
 	return fmt.Errorf("the website %s consumes %s, and no realm of those names the contract of an API (leaf.contract in its pack.yaml), so its acceptance check %s has no API to start. "+
 		"If one of them is its API, pin a newer version of that leaf's realm (realm_version in %s). If none is, take consumes out of %s there: a website that calls no API of the project consumes nothing",
-		leaf, strings.Join(consumes, ", "), check, schema.UmbrellaFile, leaf)
+		leaf, strings.Join(consumes, ", "), check, file, leaf)
 }
 
 // ContractOwners are the leaves that the leaf at repo consumes and whose realm owns an API's contract.
 func (s *Setup) ContractOwners(repo string) ([]string, error) {
 	var owners []string
-	if u := s.Project.Umbrella; u != nil {
-		for _, q := range u.Children[repo].Consumes {
-			rl, err := s.RealmOf(q)
-			if err != nil {
-				return nil, err
-			}
-			if rl.Pack.Leaf != nil && rl.Pack.Leaf.Contract != "" {
-				owners = append(owners, q)
-			}
+	for _, q := range s.Consumes(repo) {
+		rl, err := s.RealmOf(q)
+		if err != nil {
+			return nil, err
+		}
+		if rl.Pack.Leaf != nil && rl.Pack.Leaf.Contract != "" {
+			owners = append(owners, q)
 		}
 	}
 	return owners, nil
@@ -486,29 +477,41 @@ func (s *Setup) SnapshotSandbox(rl *realm.Realm) (stack string, egress []string,
 			egress = append(egress, r.Pack.Sandbox.Egress...)
 		}
 	}
-	if svcs, err = services.For(s.Project.Umbrella, sortedUnique(slices.Concat(s.projectLeaves(), s.Create)), setupLoader{s}); err != nil {
+	if svcs, err = s.servicesOf(sortedUnique(slices.Concat(s.projectLeaves(), s.Create))); err != nil {
 		return "", nil, nil, fmt.Errorf("the snapshot of the project: %w", err)
 	}
 	return rl.Acceptance, sortedUnique(egress), svcs, nil
 }
 
 // CheckNeeds refuses, before any leaf is created or any leaf sandbox starts, a need of a realm of the project's
-// leaves that the project's runtime realm does not provide, or any need in a project that pins no runtime realm
+// leaves that the runtime realm of their umbrella does not provide, or any need in a project that pins no runtime realm
 // (spec §6.1, §9.4). extra are the realms of the leaves init is about to create. Every unmet need is listed, on one line with the first problem leading, since a stage failure shows the first line only.
 func (s *Setup) CheckNeeds(extra []*realm.Realm) error { return s.CheckNeedsWith(s.Runtime, extra) }
 
 // CheckNeedsWith is CheckNeeds with runtime as the project's runtime realm: the one a leaves file pins, before
 // init records it. runtime is nil when there is none.
 func (s *Setup) CheckNeedsWith(runtime *realm.Realm, extra []*realm.Realm) error {
-	realms, err := s.leafShapes(extra)
-	if err != nil {
-		return err
-	}
 	var problems []string
-	for _, r := range realms {
-		for _, need := range r.Pack.Needs {
-			if _, err := services.Provider(runtime, r, need); err != nil {
-				problems = append(problems, err.Error())
+	for _, u := range s.umbrellas() {
+		var leaves []string
+		for _, p := range s.projectLeaves() {
+			if at, _, _, _ := s.listing(p); at.at == u.at {
+				leaves = append(leaves, p)
+			}
+		}
+		provides, joining := runtime, extra // the leaves that init makes are the project's own
+		if u.at != "" {
+			provides, joining = s.runtimeOf(u), nil
+		}
+		realms, err := s.leafShapes(leaves, joining, u.at == "" && len(s.Create) > 0)
+		if err != nil {
+			return err
+		}
+		for _, r := range realms {
+			for _, need := range r.Pack.Needs {
+				if _, err := services.Provider(provides, r, need); err != nil {
+					problems = append(problems, u.names(err).Error())
+				}
 			}
 		}
 	}

@@ -50,7 +50,7 @@ func For(u *schema.Umbrella, repos []string, l Loader) ([]gungnir.Service, error
 	set := serviceSet{where: strings.Join(repos, " and ")}
 	for _, r := range realms { // every realm's own services first, so a conflict of names comes before any need
 		for _, v := range r.Pack.ServiceList() {
-			if err := set.add(r.Name, v); err != nil {
+			if err := set.add("the realm "+r.Name, v); err != nil {
 				return nil, err
 			}
 		}
@@ -77,7 +77,7 @@ func For(u *schema.Umbrella, repos []string, l Loader) ([]gungnir.Service, error
 			if err != nil {
 				return nil, err
 			}
-			if err := set.add(runtime.Name, v); err != nil {
+			if err := set.add("the realm "+runtime.Name, v); err != nil {
 				return nil, err
 			}
 		}
@@ -87,6 +87,31 @@ func For(u *schema.Umbrella, repos []string, l Loader) ([]gungnir.Service, error
 	}
 	slices.SortFunc(set.list, func(a, b gungnir.Service) int { return strings.Compare(a.Name, b.Name) })
 	return set.list, nil
+}
+
+// Set is the services of a part of a sandbox, and what they are of.
+type Set struct {
+	Of   string
+	List []gungnir.Service
+}
+
+// Join is the services of one sandbox that holds each of sets, sorted by name. A service that several of them have is started once; two
+// different services of one name are refused.
+func Join(sets []Set) ([]gungnir.Service, error) {
+	var names []string
+	for _, s := range sets {
+		names = append(names, s.Of)
+	}
+	all := serviceSet{where: strings.Join(names, " and ")}
+	for _, s := range sets {
+		for _, v := range s.List {
+			if err := all.add(s.Of, v); err != nil {
+				return nil, err
+			}
+		}
+	}
+	slices.SortFunc(all.list, func(a, b gungnir.Service) int { return strings.Compare(a.Name, b.Name) })
+	return all.list, nil
 }
 
 // Unmet is the error of a need with no provider.
@@ -121,10 +146,10 @@ func Provider(runtime, r *realm.Realm, need string) (gungnir.Service, error) {
 type serviceSet struct {
 	where  string
 	list   []gungnir.Service
-	owners map[string]string // service name: the realm that offers it
+	owners map[string]string // service name: what offers it
 }
 
-// add adds the service v, which the realm from offers, as a copy: a pack's service shares its maps and slices
+// add adds the service v, which from offers, as a copy: a pack's service shares its maps and slices
 // with the pack.
 func (ss *serviceSet) add(from string, v gungnir.Service) error {
 	if ss.owners == nil {
@@ -137,7 +162,7 @@ func (ss *serviceSet) add(from string, v gungnir.Service) error {
 		ss.list = append(ss.list, v)
 		ss.owners[v.Name] = from
 	case !same(ss.list[i], v):
-		return fmt.Errorf("the sandbox of %s would start two different services named %s: the realm %s offers one and the realm %s another",
+		return fmt.Errorf("the sandbox of %s would start two different services named %s: %s offers one and %s another",
 			ss.where, v.Name, ss.owners[v.Name], from)
 	}
 	return nil

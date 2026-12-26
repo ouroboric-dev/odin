@@ -153,6 +153,33 @@ func walk(ctx context.Context, n Node, fn func(Node) error) error {
 	return nil
 }
 
+// UmbrellasBelow are the umbrellas below the umbrella n that are checked out, a parent before its own, in path order. It checks out
+// nothing, and does not look at a leaf.
+func UmbrellasBelow(ctx context.Context, n Node) ([]Node, error) {
+	if n.Umbrella == nil {
+		return nil, nil
+	}
+	var below []Node
+	for _, p := range n.Umbrella.Paths() {
+		if n.Umbrella.Children[p].Kind != schema.ChildUmbrella {
+			continue
+		}
+		c, err := child(ctx, n, p, false)
+		if err != nil {
+			return nil, err
+		}
+		if !c.Present {
+			continue
+		}
+		more, err := UmbrellasBelow(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		below = append(append(below, c), more...)
+	}
+	return below, nil
+}
+
 func rootNode(ctx context.Context, root string) (Node, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {

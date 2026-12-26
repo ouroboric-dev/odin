@@ -437,6 +437,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that only reads it (`status`, `report`, `doctor`, the tracker, the bridge's spend, the UI review page and the run
   view) uses `run.LoadStateToRead`, which reads the fields it knows and names the others in `State.Unknown`;
   `ygg doctor` reports such a run as a WARN.
+- Judges a leaf by the umbrella that lists it (change changes-across-repositories, R18). A project may list projects of its own, as a
+  company lists its products. `Setup.UmbrellaOf` finds the umbrella of a repository, which a run names by its path from the project. The leaf's realm, what it
+  consumes, its services and its runtime realm are what that umbrella says, and never those of the one above. One version of a realm serves
+  the whole tree: two are refused before a session, with the file of each pin. An umbrella that is not checked out is left out, with its
+  leaves. `ygg run` still refuses a project whose umbrella lists another, until a landing there is built.
 - Loads the project's runtime realm (change gallery-runtime, spec §9.4): a realm with no leaf that names
   services and the needs they provide (`provides`), pinned once per project as `runtime` and
   `runtime_version` in `umbrella.yaml`. The spec stage names it under `runtime` in `docs/leaves.yaml`, and

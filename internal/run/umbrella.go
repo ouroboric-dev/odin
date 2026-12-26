@@ -1,0 +1,189 @@
+package run
+
+import (
+	"context"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/services"
+	"github.com/ouroboric-dev/odin/internal/tree"
+)
+
+// A project may list projects of its own, as a company lists its products. A leaf is judged by the umbrella that lists it: its realm,
+// what it consumes and its runtime realm are what that umbrella says. The repositories of a run are named by their paths from the project.
+
+// umbrella is an umbrella of the project's tree.
+type umbrella struct {
+	at   string // its path from the project; "" is the project itself
+	node tree.Node
+}
+
+// from is the path from the project of p, a path from the umbrella.
+func (u umbrella) from(p string) string { return path.Join(u.at, p) }
+
+// umbrellas are the umbrellas of the project's tree: the project itself, as it is now, then those below it, a parent before its own.
+func (s *Setup) umbrellas() []umbrella {
+	if s.Project.Umbrella == nil {
+		return nil
+	}
+	return append([]umbrella{{"", s.Project}}, s.below...)
+}
+
+// findBelow reads the umbrellas below the project. One that is not checked out is left out, with its leaves: the copy that a run works
+// in has them all.
+func (s *Setup) findBelow(ctx context.Context) error {
+	s.below = nil
+	nodes, err := tree.UmbrellasBelow(ctx, s.Project)
+	for _, n := range nodes {
+		at, relErr := filepath.Rel(filepath.Join("/", s.Project.Path), filepath.Join("/", n.Path))
+		if relErr != nil {
+			return relErr
+		}
+		s.below = append(s.below, umbrella{filepath.ToSlash(at), n})
+	}
+	return err
+}
+
+// listing is the umbrella that lists repo, a path from the project, and repo's path from it.
+func (s *Setup) listing(repo string) (u umbrella, child string, c schema.Child, ok bool) {
+	for _, u := range slices.Backward(s.umbrellas()) { // the innermost first
+		child := repo
+		if u.at != "" {
+			var in bool
+			if child, in = strings.CutPrefix(repo, u.at+"/"); !in {
+				continue
+			}
+		}
+		if c, ok := u.node.Umbrella.Children[child]; ok {
+			return u, child, c, true
+		}
+	}
+	return umbrella{}, "", schema.Child{}, false
+}
+
+// UmbrellaOf is the umbrella that lists repo, a path from the project, repo's path from it, and its entry there. What the entry consumes
+// are paths from that umbrella too; Consumes gives them from the project.
+func (s *Setup) UmbrellaOf(repo string) (u tree.Node, child string, c schema.Child, ok bool) {
+	at, child, c, ok := s.listing(repo)
+	return at.node, child, c, ok
+}
+
+// Consumes are the leaves that the leaf at repo consumes, as paths from the project.
+func (s *Setup) Consumes(repo string) []string {
+	u, _, c, _ := s.listing(repo)
+	var out []string
+	for _, q := range c.Consumes {
+		out = append(out, u.from(q))
+	}
+	return out
+}
+
+// lists reports whether an umbrella of the project's tree lists a leaf at repo.
+func (s *Setup) lists(repo string) bool {
+	_, _, c, ok := s.listing(repo)
+	return ok && c.Kind == schema.ChildLeaf
+}
+
+// RuntimeOf is the runtime realm of the leaf at repo: the one that its umbrella pins, or nil. A leaf that no umbrella lists yet is about
+// to join the project's own.
+func (s *Setup) RuntimeOf(repo string) *realm.Realm {
+	u, _, _, _ := s.listing(repo)
+	return s.runtimeOf(u)
+}
+
+func (s *Setup) runtimeOf(u umbrella) *realm.Realm {
+	if u.at == "" {
+		return s.Runtime
+	}
+	if p, ok := u.node.Umbrella.RuntimePin(); ok && s.Realms != nil {
+		return s.Realms.Realms[p.Realm]
+	}
+	return nil
+}
+
+// leafPins are the pins of the leaves of every umbrella of the project's tree, and the pins of their runtime realms. The project's own
+// runtime pin alone has Where schema.RuntimeWhere. In a tree of several umbrellas, each other one names the file that has it.
+func (s *Setup) leafPins() []schema.Pin {
+	var pins []schema.Pin
+	for _, u := range s.umbrellas() {
+		file := ""
+		if len(s.below) > 0 {
+			file = " (" + u.from(schema.UmbrellaFile) + ")"
+		}
+		for _, p := range u.node.Umbrella.Pins() {
+			if u.node.Umbrella.Children[p.Where].Kind == schema.ChildLeaf {
+				p.Where = u.from(p.Where) + file
+				pins = append(pins, p)
+			}
+		}
+		if p, ok := u.node.Umbrella.RuntimePin(); ok {
+			if u.at != "" {
+				p.Where += " of " + u.at + file
+			}
+			pins = append(pins, p)
+		}
+	}
+	return pins
+}
+
+// servicesOf are the services of a sandbox that holds the leaves at repos: what services.For gives those of each umbrella, from its own
+// runtime realm.
+func (s *Setup) servicesOf(repos []string) ([]gungnir.Service, error) {
+	byUmbrella := map[string][]string{}
+	for _, repo := range repos {
+		u, child, _, ok := s.listing(repo)
+		if !ok {
+			child = repo // the run creates it, in the project itself
+		}
+		byUmbrella[u.at] = append(byUmbrella[u.at], child)
+	}
+	var sets []services.Set
+	for _, u := range s.umbrellas() {
+		if len(byUmbrella[u.at]) == 0 {
+			continue
+		}
+		list, err := services.For(u.node.Umbrella, byUmbrella[u.at], setupLoader{s, u})
+		if err != nil {
+			return nil, u.names(err)
+		}
+		of := "the project"
+		if u.at != "" {
+			of = u.at
+		}
+		sets = append(sets, services.Set{Of: of, List: list})
+	}
+	if len(sets) == 1 {
+		return sets[0].List, nil
+	}
+	return services.Join(sets)
+}
+
+// names is err, which names repositories by their paths from u, with u named when it is not the project itself.
+func (u umbrella) names(err error) error {
+	if u.at == "" {
+		return err
+	}
+	return &belowError{u.at, err}
+}
+
+type belowError struct {
+	at  string
+	err error
+}
+
+func (e *belowError) Error() string { return e.at + ": " + e.err.Error() }
+func (e *belowError) Unwrap() error { return e.err }
+
+// setupLoader is the services.Loader of an umbrella of a run: the realms the run loaded.
+type setupLoader struct {
+	s *Setup
+	u umbrella
+}
+
+func (l setupLoader) Leaf(repo string) (*realm.Realm, error) { return l.s.RealmOf(l.u.from(repo)) }
+func (l setupLoader) Runtime() (*realm.Realm, error)         { return l.s.runtimeOf(l.u), nil }

@@ -203,3 +203,30 @@ func TestWalkVisitsInitialisedNodesAndReportsLeaks(t *testing.T) {
 		t.Error("Walk initialised a submodule")
 	}
 }
+
+func TestUmbrellasBelow(t *testing.T) {
+	t.Parallel()
+	below := func(dir string) (paths []string) {
+		t.Helper()
+		root, err := Locate(ctx, dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodes, err := UmbrellasBelow(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes {
+			paths = append(paths, n.Path)
+		}
+		return paths
+	}
+	dir := treetest.Build(t, treetest.Deep())
+	if got := below(dir); len(got) != 0 {
+		t.Errorf("UmbrellasBelow() = %q with nothing checked out", got)
+	}
+	treetest.Git(t, dir, "submodule", "update", "-q", "--init", "--recursive")
+	if got, want := below(dir), []string{"projects/gallery", "projects/gallery/services/backend"}; !slices.Equal(got, want) {
+		t.Errorf("UmbrellasBelow() = %q, want %q, and no leaf", got, want)
+	}
+}

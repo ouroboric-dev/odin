@@ -81,7 +81,7 @@ func TestLeafSandboxGetsTheProvidersOfItsNeeds(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SandboxFor(%s) = %v", repo, err)
 		}
-		want, err := services.For(r.Setup.Project.Umbrella, []string{repo}, setupLoader{r.Setup})
+		want, err := services.For(r.Setup.Project.Umbrella, []string{repo}, setupLoader{r.Setup, umbrella{node: r.Setup.Project}})
 		if err != nil || !reflect.DeepEqual(got, want) || serviceNames(got) != both {
 			t.Errorf("SandboxFor(%s) gives %s; services.For gives %s (%v); want %s from niflheim-local", repo, serviceNames(got), serviceNames(want), err, both)
 		}
