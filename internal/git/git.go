@@ -144,7 +144,12 @@ func output(ctx context.Context, dir string, pre, extra []string, args ...string
 // ctx ends they end too. An ssh there has no terminal, so it asks nothing in one, where it would wait unseen. A
 // program that outlives a git that ended well, such as the shared connection of an ssh, is left alone.
 func RunAlone(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := command(ctx, dir, nil, nil, args)
+	return RunAloneEnv(ctx, dir, nil, args...)
+}
+
+// RunAloneEnv is RunAlone with extra added to git's environment after Odin's own, as OutputEnv does.
+func RunAloneEnv(ctx context.Context, dir string, extra []string, args ...string) (string, error) {
+	cmd := command(ctx, dir, nil, extra, args)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second

@@ -91,7 +91,7 @@ func maybeCopy(dir string) error {
 	if unknown == nil {
 		return nil
 	}
-	note := filepath.Join(filepath.Dir(dir), runcopy.File)
+	note := filepath.Join(runcopy.Beside(dir), runcopy.File)
 	if _, err := os.Lstat(note); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
