@@ -227,10 +227,15 @@ func TestDoctorOfTheHostReadsAConfigOnAPipeOnce(t *testing.T) {
 
 // engineWithImages puts first on PATH a client of an engine that has every image and does nothing else: a run with a
 // gateway is refused before its credential's command when the engine cannot say that the gateway's image is there.
-func engineWithImages(t *testing.T) {
+func engineWithImages(t *testing.T) { t.Helper(); engineOfImages(t, 0) }
+
+// engineWithoutImages is engineWithImages for an engine that has no image.
+func engineWithoutImages(t *testing.T) { t.Helper(); engineOfImages(t, 1) }
+
+func engineOfImages(t *testing.T, exists int) {
 	t.Helper()
 	bin := t.TempDir()
-	podman := "#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit 0\necho 'the made-up engine does nothing else' >&2\nexit 125\n"
+	podman := "#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit " + strconv.Itoa(exists) + "\necho 'the made-up engine does nothing else' >&2\nexit 125\n"
 	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(podman), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -785,5 +790,82 @@ func TestRunOfAnItemLooksAtEveryVariableFirst(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The refusals of a run with a gateway hold for each command that takes a run up again: it is refused before the
+// credential's command runs, records nothing and sends no kept update, with a credential and with none.
+//
+// serial: puts a stand-in for the engine's client on PATH.
+func TestTheGatewaysRefusalsHoldWhenARunIsTakenUp(t *testing.T) {
+	for name, c := range map[string]struct {
+		engine func(*testing.T)
+		model  string
+		want   []string
+	}{
+		"no image": {engineWithoutImages, "sonnet", []string{"the gateway's image", "ygg sandbox build"}},
+		"haiku":    {engineWithImages, "haiku", []string{"role planner", "haiku", "change roles.planner.model in ", "then run the command again; a newer model needs a newer ygg"}},
+	} {
+		for _, command := range [][]string{{"resume"}, {"approve", "design-gate"}, {"reject", "design-gate", "--reason", "made-up"}, {"retry", "no-such-task"}} {
+			for _, source := range []string{"a command", "none"} {
+				t.Run(name+"/"+command[0]+"/"+source, func(t *testing.T) {
+					c.engine(t)
+					dir, config, adir, id := itemRunAtAGate(t)
+					claudeRole(t, config, "planner")
+					body := strings.Replace(read(t, config), "model: sonnet", "model: "+c.model, 1)
+					mark := filepath.Join(t.TempDir(), "asked")
+					if source == "a command" {
+						body += "credentials:\n  claude:\n    command: [sh, -c, 'echo asked >" + mark + "; echo made-up-token-0123456789']\n"
+					}
+					if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					args := append([]string{command[0], id}, append(command[1:], "--project", dir)...)
+					before, asked := runFolder(t, run.Dir(dir, id)), len(requests(t, adir))
+					code, out := commandStartedWith(t, []string{madeUpTracker}, args...)
+					if code != ExitRefused {
+						t.Errorf("exit %d, %q; want %d", code, out, ExitRefused)
+					}
+					for _, w := range c.want {
+						if !strings.Contains(out, w) {
+							t.Errorf("the refusal %q does not say %q", out, w)
+						}
+					}
+					if _, err := os.Stat(mark); err == nil {
+						t.Error("the credential's command ran")
+					}
+					if n := len(requests(t, adir)); n != asked {
+						t.Errorf("the refused command made %d adapter calls", n-asked)
+					}
+					if after := runFolder(t, run.Dir(dir, id)); !maps.Equal(before, after) {
+						t.Error("the refused command changed the run's folder")
+					}
+				})
+			}
+		}
+	}
+}
+
+// A command that opens a run shows what its gateway says, such as the line of a restart.
+func TestAnOpenedRunShowsTheGatewaysLines(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "")
+	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--disposable-clone"); code != ExitStopped {
+		t.Fatalf("run: exit %d\n%s%s", code, out, errOut)
+	}
+	var out bytes.Buffer
+	c := &command{ctx: context.Background(), in: strings.NewReader(""), out: &out, err: &out}
+	defer c.closeCredentials()
+	r, code := c.open(&flags{project: dir, config: config}, runID(t, dir))
+	if code != ExitDone {
+		t.Fatalf("open: exit %d\n%s", code, out.String())
+	}
+	defer r.Close()
+	if r.Say == nil {
+		t.Fatal("an opened run shows nothing of its gateway")
+	}
+	r.Say("the gateway was started again")
+	if !strings.Contains(out.String(), "the gateway was started again") {
+		t.Errorf("the line is not shown: %q", out.String())
 	}
 }

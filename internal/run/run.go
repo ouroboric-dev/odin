@@ -347,7 +347,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	// anything a command records: Start writes the run, and Open its changes, only after this.
 	if !o.noSessions {
 		if err := s.checkGateway(ctx); err != nil {
-			return nil, err
+			return nil, refusalBeforeSessions{err}
 		}
 		if err := s.needCredentials(ctx, o); err != nil {
 			return nil, err
@@ -359,7 +359,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 // needCredentials asks for the credentials of the roles the graph uses and, for a run of a tracker item, for the
 // token of the project's tracker: of the first entry that matches the project, as backlog.Resolve takes it. It looks
 // at every variable first; a new run of an item then has the item read, into s.Item; the commands run last. A refusal
-// of its own is a credentialRefusal, and one of the item's reading is returned as it is.
+// of its own is a refusalBeforeSessions, and one of the item's reading is returned as it is.
 func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	var trackers []schema.FactoryTracker
 	if o.Item != nil || o.ReadItem != nil || o.Resume != nil && o.Resume.Item != "" {
@@ -374,7 +374,7 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 	}
 	roles := slices.Sorted(maps.Keys(s.Agents))
 	if err := s.credentials.NeedVariables(ctx, s.Config, roles, trackers...); err != nil {
-		return credentialRefusal{err}
+		return refusalBeforeSessions{err}
 	}
 	if o.ReadItem != nil {
 		var err error
@@ -383,15 +383,16 @@ func (s *Setup) needCredentials(ctx context.Context, o Options) error {
 		}
 	}
 	if err := s.credentials.NeedCommands(ctx, s.Config, roles, trackers...); err != nil {
-		return credentialRefusal{err}
+		return refusalBeforeSessions{err}
 	}
 	return nil
 }
 
-// credentialRefusal is the refusal of Prepare's credential check, which CheckCredentials tells from every other.
-type credentialRefusal struct{ error }
+// refusalBeforeSessions is the refusal of Prepare's checks of the gateway and of the credentials, which
+// CheckCredentials tells from every other: a command makes them before it does anything for the run.
+type refusalBeforeSessions struct{ error }
 
-func (r credentialRefusal) Unwrap() error { return r.error }
+func (r refusalBeforeSessions) Unwrap() error { return r.error }
 
 // prepareBudget says where the spend journal is, and the retry policy. The journal's folder is made
 // at the first session, not here: Prepare writes nothing.
@@ -1857,8 +1858,8 @@ func openRun(ctx context.Context, project, id string, mode gungnir.Mode, h Hooks
 	return r, nil
 }
 
-// CheckCredentials makes the credential check of Open, or of OpenForRetry when goesOn, and writes nothing: for a
-// command that does something for the run before it opens it. It returns the refusal of that check alone; whatever
+// CheckCredentials makes the checks of the gateway and of the credentials of Open, or of OpenForRetry when goesOn, and
+// writes nothing: for a command that does something for the run before it opens it. It returns their refusal alone; whatever
 // else refuses the run, Open says.
 func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts ...OpenOption) error {
 	var opened openOptions
@@ -1874,7 +1875,7 @@ func CheckCredentials(ctx context.Context, project, id string, goesOn bool, opts
 		return nil //nolint:nilerr // Open refuses a run that cannot be read, and a done one asks for nothing
 	}
 	setup, err := prepareResumed(ctx, project, Dir(project, id), s, s.Mode, Hooks{}, opened, false)
-	var refusal credentialRefusal
+	var refusal refusalBeforeSessions
 	switch {
 	case errors.As(err, &refusal):
 		return err

@@ -1,6 +1,8 @@
 package run
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,8 +11,11 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -76,6 +81,13 @@ func TestWhichSandboxesGetAGateway(t *testing.T) {
 		got.Say == nil || got.Resume != r.State.Command("run resume") {
 		t.Errorf("opened with %+v", got)
 	}
+	// What the gateway says, such as the line of a restart, reaches the run's Say, set after the run was made.
+	var said []string
+	r.Say = func(line string) { said = append(said, line) }
+	got.Say("made-up line")
+	if !slices.Equal(said, []string{"made-up line"}) {
+		t.Errorf("said %q", said)
+	}
 	if err := r.DownSandboxes(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +137,7 @@ func TestTheRefusalsComeFirst(t *testing.T) {
 	t.Run("no image", func(t *testing.T) {
 		t.Parallel()
 		refusedBeforeTheToken(t, claudeRole, "", func(_ *Options, e *gatewayfake.Engines) { e.NoImage = true },
-			"image", "ygg sandbox build")
+			"image", "ygg sandbox build", "--realm "+shell.Line(toySandbox(t)))
 	})
 	t.Run("a realm that opens the provider", func(t *testing.T) {
 		t.Parallel()
@@ -200,5 +212,29 @@ func TestTheNamesThatAreTheGateways(t *testing.T) {
 	}
 	if err := noGatewayName([]gungnir.Service{{Name: "postgres"}, {Name: "ygg-gateway"}}); err == nil || !strings.Contains(err.Error(), "ygg-gateway") {
 		t.Errorf("a service of the gateway's name: %v", err)
+	}
+}
+
+// What gives the gateway the token says nothing of what the holder, or the credential's command, wrote.
+func TestTheTokensErrorQuotesNothing(t *testing.T) {
+	t.Parallel()
+	const planted = "made-up-token-planted-5555555555"
+	for name, command := range map[string][]string{
+		"a command that prints it on standard error and fails": {"sh", "-c", "echo " + planted + " >&2; echo " + planted + "; exit 1"},
+		"a holder whose own error holds it":                    {"/nonexistent/" + planted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var stderr bytes.Buffer
+			h := credentials.New(&schema.Factory{Credentials: map[string]schema.CredentialSource{schema.CredentialClaude: {Command: command}}}, nil, &stderr, false)
+			t.Cleanup(h.Close)
+			token, err := (&Setup{credentials: h}).gatewayToken(context.Background())
+			if err == nil || token != "" {
+				t.Fatalf("a token and no error: %q, %v", token, err)
+			}
+			if strings.Contains(err.Error(), planted) || !strings.Contains(err.Error(), schema.CredentialClaude) {
+				t.Errorf("the error: %v", err)
+			}
+		})
 	}
 }

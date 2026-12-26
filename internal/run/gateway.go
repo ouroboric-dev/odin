@@ -48,7 +48,8 @@ func (s *Setup) checkGateway(ctx context.Context) error {
 	for _, role := range slices.Sorted(maps.Keys(s.Agents)) {
 		need, err := s.gatewayNeed(role)
 		if err != nil {
-			return fmt.Errorf("role %s: %w", role, err)
+			return fmt.Errorf("role %s: %w; change roles.%s.model in %s, then run the command again; a newer model needs a newer ygg",
+				role, err, role, s.ConfigPath)
 		}
 		s.needsGateway = s.needsGateway || need != nil
 	}
@@ -85,18 +86,31 @@ func (s *Setup) checkGateway(ctx context.Context) error {
 		return fmt.Errorf("cannot tell whether the gateway's image %s is there: %w", gleipnir.Image(), err)
 	}
 	if !has {
-		var build string
-		if s.Config.Realms != nil {
-			build = shell.Line("ygg", "sandbox", "build", "--all", "--config", s.ConfigPath)
-		} else {
-			build = shell.Line("ygg", "sandbox", "build") + " --realm <realm> " + shell.Line("--config", s.ConfigPath)
-		}
-		return fmt.Errorf("the gateway's image %s is not there; build it: %s", gleipnir.Image(), build)
+		return fmt.Errorf("the gateway's image %s is not there; build it: %s", gleipnir.Image(), s.buildCommand())
 	}
 	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
 		return fmt.Errorf("the core limit cannot be set to 0, so no token is asked for: %w", err)
 	}
 	return nil
+}
+
+// buildCommand is the command that builds the gateway's image with those of the realms: all of the config's folder of
+// realms, else the folder of each of the run's realms that has a stack.
+func (s *Setup) buildCommand() string {
+	words := []string{"ygg", "sandbox", "build"}
+	if s.Config.Realms != nil {
+		words = append(words, "--all")
+	} else {
+		for _, name := range s.Realms.Names() {
+			if r := s.Realms.Realms[name]; r.Stack != "" {
+				words = append(words, "--realm", r.Dir)
+			}
+		}
+	}
+	if len(words) == 3 {
+		return shell.Line(words...) + " --realm <realm> " + shell.Line("--config", s.ConfigPath)
+	}
+	return shell.Line(append(words, "--config", s.ConfigPath)...)
 }
 
 // noProvider refuses hosts that name the gateway's provider: a sandbox reaches it through the gateway alone.

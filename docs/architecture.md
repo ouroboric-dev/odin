@@ -1494,7 +1494,7 @@ the provider.
 - **Who gets it.** The sandboxes that can hold a session: a leaf's, a reviewer's and a scratch one. A snapshot and a
   drawing get none.
 - **Refused before a session starts,** and before the credential's command runs: a role whose model the gateway's lists
-  lack (the message names the role and the known models), a realm or role that opens `api.anthropic.com` to a sandbox, a
+  lack (the message names the role, the known models and what to change in `factory.yaml`), a realm or role that opens `api.anthropic.com` to a sandbox, a
   model server or a service named `ygg-gateway`, no sandbox section, and an engine without the gateway's image (the
   message names `ygg sandbox build`). `ygg doctor` reports each role with a model that the lists lack. A paused run goes
   on after the model is changed in `factory.yaml`, since a resume takes a changed config.
