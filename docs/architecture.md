@@ -1152,7 +1152,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   file, synced, then renamed), so a failed write leaves the old index whole. Each build writes
   `routing_index_built`.
 - Guards the generated files with the shrink guard: a pointer move is refused, at the hard approval point
-  `shrink-guard`, when a generated file keeps fewer than half of the rows of its last version.
+  `shrink-guard`, when a generated file keeps fewer than half of the rows of its last version. It counts the rows of the tree that is committed.
+- Reads each name under `generated:` as the literal path of one file. The move builds the tree of its commit in an index of
+  its own, asks the guard about every path in which that tree differs from the project, before the checks and after them, and commits that tree.
+  A name that is a folder, or a file that nobody made, fails the move. Where the project's last commit has a folder of that name and nothing is there now,
+  the move takes its files away, and the guard sees each of them. The folder of a publication and the files of a new repository are
+  literal paths too.
 - Measures an index before it ships. A pack's `routing: {threshold, bench}` block makes the indexes ship only
   when they answer at least `threshold` of the questions of the project's bench right
   (`.ygg/routing-bench.yaml` by default); an index under the bar, or a bench that cannot be read, fails the

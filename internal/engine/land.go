@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -124,24 +123,6 @@ func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`
 func guardedChange(ctx context.Context, repo guardrail.Git, base, head string, paths []string) (string, error) {
 	raw, err := repo.Output(ctx, append([]string{"--literal-pathspecs", "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=none", base, head, "--"}, paths...)...)
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(strings.Join(paths, "\x00")+"\x00\x00"), raw...))), err
-}
-
-// moveTree is the tree that a move of child to the commit to would commit in the umbrella dir, with the generated files
-// as they are now. A generated file that the checks are still to make is in neither base nor the folder, and is left
-// out. The tree is built in an index of its own, so the umbrella's index stays as it is.
-func moveTree(ctx context.Context, r *run.Run, dir, base, child, to string, generated []string) (string, error) {
-	return indexTree(ctx, r, dir, base, func(string) ([][]string, error) {
-		steps := [][]string{{"update-index", "--cacheinfo", "160000," + to + "," + child}}
-		for _, f := range generated {
-			if _, err := os.Lstat(filepath.Join(dir, f)); errors.Is(err, fs.ErrNotExist) {
-				if _, err := git.Run(ctx, dir, "cat-file", "-e", base+":"+f); err != nil {
-					continue
-				}
-			}
-			steps = append(steps, []string{"add", "--", f})
-		}
-		return steps, nil
-	})
 }
 
 // indexTree is the tree that the git commands of steps make of base in the repo at dir, in an index of its own. steps
@@ -451,15 +432,13 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 	began := time.Now()
 	guarded := shownAt(s, n.ID, parent.Dir)
-	guard := func(ctx context.Context, changed []string) error {
+	guard := func(ctx context.Context, changed []string, tree string) error {
 		at, err := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
 		if err != nil {
 			return err
 		}
 		repo := guardrail.Dir(parent.Dir)
-		return guarded.pass(ctx, repo, guardrail.CheckPaths(ctx, repo, at, changed), at, func() (string, error) {
-			return moveTree(ctx, r, parent.Dir, at, child, to, n.Generated)
-		})
+		return guarded.pass(ctx, repo, guardrail.CheckPaths(ctx, repo, at, changed), at, func() (string, error) { return tree, nil })
 	}
 	res, moveErr := pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: l, To: to, Guard: guard,
 		Lock:  r.LockFile(parentRepo),
