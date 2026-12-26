@@ -178,7 +178,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   folder for a part of the project) and for a branch that was deleted (`delivery.BranchGone`; the command puts it back at the landed
   commit). What the plan and a failed delivery say is between quote marks. A given-up task names `ygg run retry`, which ends this wait and no other. A direct requirement in the
   `go.mod` of the waiting repository says that the pin is to be moved there first. `ygg run approve` answers it
-  (next item). `ygg run reject` is refused. So no run ends with a part that is held back: it stops before the first part that needs it. A part in which nothing
+  (next item). `ygg run reject` is refused (`rejectPart`): it says what the run waits for, where the delivered and the undelivered work is, and names
+  `ygg run rm`. So no run ends with a part that is held back: it stops before the first part that needs it. A part in which nothing
   landed has nothing to merge. No plan of several parts starts yet.
 - Takes a person's answer at `part-done` (`engine.ApprovePart`; change changes-across-repositories, R9). It takes a note, and refuses
   decisions and answers, which no stage would read. It reads the plan through the check of its hash and

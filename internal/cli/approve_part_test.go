@@ -132,3 +132,19 @@ func TestApprovePartDone(t *testing.T) {
 		t.Errorf("the login name is on the lines %q", got)
 	}
 }
+
+// ygg run reject <id> part-done is refused, with what to do instead.
+func TestRejectPartDone(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, _ := waitsBeforeAPart(t, "")
+	before := runFiles(t, runDir)
+	code, out, errOut := ygg(t, "run", "reject", id, "part-done", "--reason", "No.", "--project", dir)
+	for _, want := range []string{"nothing can be rejected at part-done", "To end the run for good", "ygg run rm " + id} {
+		if code != ExitRefused || !strings.Contains(errOut, want) {
+			t.Errorf("reject: exit %d, want %d with %q:\n%s%s", code, ExitRefused, want, out, errOut)
+		}
+	}
+	if after := runFiles(t, runDir); linesOfLedger(after) != linesOfLedger(before) {
+		t.Error("the refusal wrote to the ledger")
+	}
+}

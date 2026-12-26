@@ -565,6 +565,9 @@ func RejectOverruling(ctx context.Context, r *run.Run, gateID string, d schema.D
 	s := r.State
 	nodes := r.Nodes()
 	if !Rejectable(r) {
+		if s.PendingGate == gungnir.GatePartDone {
+			return rejectPart(ctx, r)
+		}
 		return fmt.Errorf("%s stopped at the hard approval point %s, which takes approve; to drop the work, start a new run", gateID, s.PendingGate)
 	}
 	if err := checkGiven(r, d, true); err != nil {
