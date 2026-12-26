@@ -1,4 +1,4 @@
-package tree
+package tree_test // runcopy finds runs, and internal/run imports this package
 
 import (
 	"os"
@@ -7,34 +7,35 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
 func TestACopyIsTheRootOfItsTree(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	company := treetest.Build(t, treetest.Standard())
-	if _, err := Resolve(ctx, company, "projects/gallery/repos/api"); err != nil {
+	if _, err := tree.Resolve(t.Context(), company, "projects/gallery/repos/api"); err != nil {
 		t.Fatal(err)
 	}
 	project := filepath.Join(company, "projects", "gallery") // its umbrella.yaml has no root: true
 	work := filepath.Join(company, "projects")               // so an umbrella that does not list the copy lies above it
-	c, _, err := runcopy.Make(ctx, runcopy.Spec{Work: work, Run: "20261225-120000-aaaaaa", Project: project})
+	c, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: work, Run: "20261225-120000-aaaaaa", Project: project})
 	if err != nil {
 		t.Fatal(err)
 	}
 	copied := filepath.Join(runcopy.Root(work, c.Run), c.Name)
 	for dir, rel := range map[string]string{copied: "", filepath.Join(copied, "repos", "api"): "repos/api"} {
-		if root, at, err := FindRoot(ctx, dir); err != nil || root != copied || at != rel {
+		if root, at, err := tree.FindRoot(t.Context(), dir); err != nil || root != copied || at != rel {
 			t.Errorf("FindRoot(%s) = %s, %q, %v; want %s, %q", dir, root, at, err, copied, rel)
 		}
 	}
 	for _, rel := range []string{"repos/api", "repos/web"} {
-		nodes, err := Resolve(ctx, copied, rel)
+		nodes, err := tree.Resolve(t.Context(), copied, rel)
 		if err != nil || len(nodes) != 2 || nodes[0].Dir != copied || nodes[1].Path != rel || nodes[1].GitDir != filepath.Join(copied, ".git", "modules", rel) {
 			t.Errorf("Resolve(%s) = %+v, %v", rel, nodes, err)
 		}
 	}
-	if st, err := git.Run(ctx, copied, "status", "--porcelain"); err != nil || st != "" {
+	if st, err := git.Run(t.Context(), copied, "status", "--porcelain"); err != nil || st != "" {
 		t.Errorf("the copy is not clean: %q, %v", st, err)
 	}
 
@@ -47,17 +48,17 @@ func TestACopyIsTheRootOfItsTree(t *testing.T) {
 		if err := os.WriteFile(note, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := FindRoot(ctx, copied); err == nil {
+		if _, _, err := tree.FindRoot(t.Context(), copied); err == nil {
 			t.Errorf("a copy.json that is %s makes a root", name)
 		}
 	}
 	if err := os.Remove(note); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := FindRoot(ctx, copied); err == nil {
+	if _, _, err := tree.FindRoot(t.Context(), copied); err == nil {
 		t.Error("a folder with no copy.json beside it is a root")
 	}
-	if _, err := Resolve(ctx, copied, "repos/api"); err == nil {
+	if _, err := tree.Resolve(t.Context(), copied, "repos/api"); err == nil {
 		t.Error("Resolve takes a folder with no copy.json beside it as a root")
 	}
 }

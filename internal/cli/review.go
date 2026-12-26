@@ -32,11 +32,15 @@ func (c *command) review(args []string) int {
 	case f.set["port"] && f.set["export"]:
 		return c.refuse(errors.New("give --port or --export, not both: an exported page needs no server"))
 	}
+	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
+	}
 	c.sendPending(f.project, pos[0])
 	rv, err := engine.OpenUIReview(f.project, pos[0], pos[1])
 	if err != nil {
 		return c.refuse(err)
 	}
+	rv.Project = f.named()
 	if f.set["export"] {
 		return c.export(rv, export)
 	}
@@ -47,9 +51,9 @@ func (c *command) review(args []string) int {
 	err = server.Serve(c.ctx, port, func(address string) {
 		fmt.Fprintf(c.out, "The review of run %s at %s:\n\n  %s\n\n"+
 			"The address holds the key that saves choices: give it to nobody but the owner. It works on this machine only; "+
-			"for another device, stop this and run ygg run review %s %s --export <file>.\n"+
-			"Saving approves nothing. Once the choices are saved, stop this with Ctrl-C and run ygg run approve %s %s or ygg run reject %s %s.\n",
-			rv.Run, rv.Gate, address, rv.Run, rv.Gate, rv.Run, rv.Gate, rv.Run, rv.Gate)
+			"for another device, stop this and run %s --export <file>.\n"+
+			"Saving approves nothing. Once the choices are saved, stop this with Ctrl-C and run %s or %s.\n",
+			rv.Run, rv.Gate, address, rv.Command("review"), rv.Command("approve"), rv.Command("reject"))
 	})
 	if err != nil {
 		fmt.Fprintf(c.err, "ygg: %v\n", err)
@@ -80,7 +84,7 @@ func (c *command) export(rv *engine.UIReview, path string) int {
 		path = abs
 	}
 	fmt.Fprintf(c.out, "Wrote %s. The owner opens it in a browser, decides, and downloads her decisions file; "+
-		"then run ygg run approve %s %s --decisions <that file>, or ygg run reject.\n", path, rv.Run, rv.Gate)
+		"then run %s --decisions <that file>, or %s.\n", path, rv.Command("approve"), rv.Command("reject"))
 	return ExitDone
 }
 
@@ -109,10 +113,10 @@ func (c *command) savedChoices(r *run.Run, name, gate string, file, text bool) (
 	}
 	switch {
 	case name != saved && text:
-		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg run %s %s %s, or give the %s you mean as a decisions file with --decisions",
-			path, saved, other, saved, r.State.ID, gate, name)
+		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run %s, or give the %s you mean as a decisions file with --decisions",
+			path, saved, other, r.State.Command("run "+saved, gate), name)
 	case name != saved:
-		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run ygg run %s %s %s", path, saved, other, saved, r.State.ID, gate)
+		return d, false, fmt.Errorf("the choices saved in %s say %s, not %s: run %s", path, saved, other, r.State.Command("run "+saved, gate))
 	case text:
 		return left()
 	}

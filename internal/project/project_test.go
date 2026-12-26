@@ -3,6 +3,7 @@ package project
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,4 +112,41 @@ func TestFindStopsAtWhatItCannotRead(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAbove(t *testing.T) {
+	t.Parallel()
+	company, product, outside := tree(t)
+	inside := filepath.Join(product, "engine", "odin", "internal")
+	links := t.TempDir()
+	link := filepath.Join(links, "link")
+	if err := os.Symlink(product, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(links, schema.UmbrellaFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		dir  string
+		want []string
+	}{
+		"a folder deep in a product": {inside, []string{product, company}},
+		"the company":                {company, []string{company}},
+		"in no project":              {outside, nil},
+		"by a link, both ways up":    {filepath.Join(link, "engine"), []string{link, links, company}},
+	} {
+		if got, err := Above(c.dir); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, c.want)
+		}
+	}
+	if os.Geteuid() == 0 {
+		return // root reads every folder
+	}
+	if err := os.Chmod(product, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(product, 0o700) }) //nolint:gosec // the test's own folder, for its removal
+	if got, err := Above(inside); err == nil || !strings.Contains(err.Error(), product) || !slices.Equal(got, []string{company}) {
+		t.Errorf("a folder on the way that cannot be read: %q, %v; want %s and an error", got, err, company)
+	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
 // Exit codes.
@@ -127,6 +128,8 @@ type command struct {
 	unset    func(string) error         // takes a variable out of the process's environment; nil leaves it
 	holder   *credentials.Holder        // the credentials of this process, made at their first use
 	learnt   map[string]*schema.Factory // the configs the holder has taken, by path
+
+	noFolders bool // ygg view status leaves the project and the folder out: a person pastes the text
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -150,6 +153,8 @@ type flags struct {
 	yes                                    bool              // backlog delete: --yes
 	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run
 	item                                   string            // run: --item, the tracker item key
+	place                                  runcopy.Place     // a command with a run id: where the run is (findRun)
+	command                                string            // the command with its positional arguments (commandLine)
 }
 
 // parse parses flags that may come before, between or after the positional arguments, and
@@ -186,6 +191,7 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 	}
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
+	f.command = commandLine(name, pos...)
 	return f, pos, true
 }
 
@@ -257,6 +263,7 @@ func (c *command) runStart(args []string) int {
 	if f.project, err = runProject(f); err != nil {
 		return c.refuse(err)
 	}
+	f.place = runcopy.Place{Dir: f.project, Project: f.project}
 	if f.config, err = runConfig(f); err != nil {
 		return c.refuse(err)
 	}
@@ -283,7 +290,7 @@ func (c *command) runStart(args []string) int {
 		fmt.Fprintf(c.out, "project: %s\nconfig: %s\n", f.project, read)
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
-		Set: f.sets, Libraries: f.libraries, Credentials: holder}
+		CommandProject: f.named(), Set: f.sets, Libraries: f.libraries, Credentials: holder}
 	var tracker *itemTracker
 	refused := errors.New("the item is refused") // readItem has said why
 	if f.set["item"] {
@@ -313,7 +320,7 @@ func (c *command) runStart(args []string) int {
 				tracker.once(c.ctx, c.err, itemNeedsYou, nil, fmt.Sprintf("%s failed %d", itemNeedsYou, st.Position), nil, run.Dir(f.project, failed.ID))
 			}
 		}
-		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(failed.ID))
+		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(run.Command(f.named(), "run resume", failed.ID), failed.ID))
 		return ExitFailed
 	}
 	if err != nil {
@@ -333,9 +340,9 @@ func (c *command) runStart(args []string) int {
 }
 
 // resumeHint tells the operator how to go on after a failure, and what a resume does to the leaves.
-func resumeHint(id string) string {
-	return fmt.Sprintf("Fix the cause, then run: ygg run resume %s\n"+
-		"A resume puts each leaf back to its last checkpoint; changes made since are saved under refs/ygg/%s/discarded/.\n", id, id)
+func resumeHint(resume, id string) string {
+	return fmt.Sprintf("Fix the cause, then run: %s\n"+
+		"A resume puts each leaf back to its last checkpoint; changes made since are saved under refs/ygg/%s/discarded/.\n", resume, id)
 }
 
 // continuedConfigFlag adds the --config of a command that goes on with a run.
@@ -353,7 +360,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if err != nil {
 		return nil, c.refuse(err)
 	}
-	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config))
+	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -367,6 +374,9 @@ func (c *command) resume(args []string) int {
 	f, pos, ok := c.parse("run resume", args, 1, continuedConfigFlag)
 	if !ok {
 		return ExitRefused
+	}
+	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
 	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
 	if err != nil {
@@ -414,6 +424,9 @@ func (c *command) decide(name string, args []string) int {
 	})
 	if !ok {
 		return ExitRefused
+	}
+	if err := c.findRun(f, pos[0]); err != nil {
+		return c.refuse(err)
 	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
 	if err != nil {
@@ -507,10 +520,10 @@ func (c *command) retry(args []string) int {
 	if !singleLine(f.reason) {
 		return c.refuse(errors.New("--reason is one line of text, and this one has a control character or a line or paragraph separator"))
 	}
-	project, err := filepath.Abs(f.project)
-	if err != nil {
+	if err := c.findRun(f, id); err != nil {
 		return c.refuse(err)
 	}
+	project := f.project
 	dir := run.Dir(project, id)
 	s, err := run.LoadState(dir)
 	if err != nil {
@@ -518,11 +531,7 @@ func (c *command) retry(args []string) int {
 	}
 	held, known := runLocked(dir)
 	if !known && s.Status != run.StatusDone { // a run that is done goes on: OpenForRetry takes its lock before it changes a thing
-		resume := id
-		if f.set["project"] {
-			resume += " --project " + run.ShellWord(f.project)
-		}
-		return c.refuse(fmt.Errorf("%s (%s), and ygg run retry takes up a task of a run that nothing works on. ygg run resume %s takes the run's lock itself: it continues the run when the lock is free, which can start paid sessions", run.CannotTell, id, resume))
+		return c.refuse(fmt.Errorf("%s (%s), and ygg run retry takes up a task of a run that nothing works on. %s takes the run's lock itself: it continues the run when the lock is free, which can start paid sessions", run.CannotTell, id, run.Command(f.named(), "run resume", id)))
 	}
 	if held {
 		return c.refuse(fmt.Errorf("run %s is running: ygg run retry takes up a task of a run that is not running. Wait for it to end, or stop it, and then retry", id))
@@ -540,6 +549,7 @@ func (c *command) retry(args []string) int {
 	if s, err = run.LoadState(dir); err != nil {
 		return c.refuse(err)
 	}
+	s.CommandProject = f.named()
 	if _, err := engine.Retriable(s, task); err != nil {
 		return c.refuse(err)
 	}
@@ -551,7 +561,7 @@ func (c *command) retry(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config))
+	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
 	if err != nil {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}
@@ -600,7 +610,7 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	case run.StatusDone:
 		if blocked := blockedTasks(r.State); len(blocked) > 0 {
 			fmt.Fprintf(c.out, "Run %s is done, with %d task(s) given up. They are listed first, because they need you:\n%s", id, len(blocked), strings.Join(blocked, ""))
-			fmt.Fprintf(c.out, "To take one up again, with the tasks that depend on it: ygg run retry %s <task> [--reason \"...\"]\n", id)
+			fmt.Fprintf(c.out, "To take one up again, with the tasks that depend on it: %s [--reason \"...\"]\n", r.State.Command("run retry", "<task>"))
 			return ExitBlocked
 		}
 		fmt.Fprintf(c.out, "Run %s is done.\n", id)
@@ -609,28 +619,29 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		approve, reject := engine.Approvable(r), engine.Rejectable(r)
 		gates := filepath.Join(r.Dir, "gates")
 		if r.State.PendingGate == gungnir.GateUI {
-			fmt.Fprintf(c.out, "Review the screens first: ygg run review %s %s. approve and reject then read the choices saved there.\n", id, out.Gate)
+			fmt.Fprintf(c.out, "Review the screens first: %s. approve and reject then read the choices saved there.\n", r.State.Command("run review", out.Gate))
 		}
+		approval, rejection := r.State.Command("run approve", out.Gate), r.State.Command("run reject", out.Gate)
 		switch {
 		case reject && approve:
 			fmt.Fprintf(c.out, "Run %s stopped at approval point %s. Read %s, then run one of:\n"+
-				"  ygg run approve %s %s [--note \"...\" | --decisions <file>]\n  ygg run reject %s %s --reason \"...\" | --decisions <file>\n",
-				id, out.Gate, gates, id, out.Gate, id, out.Gate)
+				"  %s [--note \"...\" | --decisions <file>]\n  %s --reason \"...\" | --decisions <file>\n",
+				id, out.Gate, gates, approval, rejection)
 		case reject:
 			fmt.Fprintf(c.out, "Run %s stopped at approval point %s, which takes no approval. Read %s, then run:\n"+
-				"  ygg run reject %s %s --reason \"...\" | --decisions <file>\n", id, out.Gate, gates, id, out.Gate)
+				"  %s --reason \"...\" | --decisions <file>\n", id, out.Gate, gates, rejection)
 		default:
 			fmt.Fprintf(c.out, "Run %s stopped at the hard approval point %s. Read %s, then run:\n"+
-				"  ygg run approve %s %s [--note \"...\" | --decisions <file>]\nA hard stop takes no rejection: to drop the work, start a new run.\n",
-				id, r.State.PendingGate, gates, id, out.Gate)
+				"  %s [--note \"...\" | --decisions <file>]\nA hard stop takes no rejection: to drop the work, start a new run.\n",
+				id, r.State.PendingGate, gates, approval)
 		}
 		return ExitStopped
 	case run.StatusPaused:
-		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider's quota is back, run: ygg run resume %s\n"+
-			"A resume starts the node again from its last checkpoint.\n", id, metrics.Clean(fmt.Sprint(out.Err)), id)
+		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider's quota is back, run: %s\n"+
+			"A resume starts the node again from its last checkpoint.\n", id, metrics.Clean(fmt.Sprint(out.Err)), r.State.Command("run resume"))
 		return ExitPaused
 	default:
-		fmt.Fprintf(c.err, "Run %s failed: %s\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), resumeHint(id))
+		fmt.Fprintf(c.err, "Run %s failed: %s\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), resumeHint(r.State.Command("run resume"), id))
 		return ExitFailed
 	}
 }
@@ -654,17 +665,16 @@ func (c *command) status(args []string) int {
 	if watch && (every < 50*time.Millisecond || every > time.Hour) {
 		return c.refuse(fmt.Errorf("--interval %s is not between 50ms and 1h", every))
 	}
-	project, err := filepath.Abs(f.project)
-	if err != nil {
+	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
 	}
 	if !watch {
-		_, code := c.printStatus(project, pos[0])
+		_, code := c.printStatus(f.place, f.named(), pos[0])
 		return code
 	}
 	for {
-		s, code := c.printStatus(project, pos[0])
-		if s == nil || code != ExitDone || s.Status != run.StatusRunning || !runMayBeLive(run.Dir(project, pos[0])) {
+		s, code := c.printStatus(f.place, f.named(), pos[0])
+		if s == nil || code != ExitDone || s.Status != run.StatusRunning || !runMayBeLive(run.Dir(f.project, pos[0])) {
 			return code
 		}
 		fmt.Fprintln(c.out)
@@ -676,23 +686,29 @@ func (c *command) status(args []string) int {
 	}
 }
 
-// printStatus prints the status of one run, and returns its state so a watch can tell whether it still runs.
-func (c *command) printStatus(project, id string) (*run.State, int) {
-	dir := run.Dir(project, id)
+// printStatus prints the status of one run, whose commands name the project named, and returns its state so a watch can tell whether it still runs.
+func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State, int) {
+	project, dir := place.Dir, run.Dir(place.Dir, id)
 	s, err := run.LoadStateToRead(dir)
 	if err != nil {
 		return nil, c.refuse(err)
+	}
+	if c.noFolders {
+		named = ""
 	}
 	status := string(s.Status)
 	if s.Status == run.StatusRunning {
 		if held, known := runLocked(dir); !known {
 			status += " (" + run.CannotTell + ")"
 		} else if !held {
-			status += " (no ygg process holds it: interrupted; ygg run resume " + s.ID + ")"
+			status += " (no ygg process holds it: interrupted; " + run.Command(named, "run resume", s.ID) + ")"
 		}
 	}
 	fmt.Fprintf(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
 		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)
+	if !c.noFolders {
+		fmt.Fprintf(c.out, "project:  %s\nfolder:   %s\n", shown(place.Project), shown(dir))
+	}
 	if now, err := metrics.Current(dir); err == nil && now.Node != "" && s.Status == run.StatusRunning {
 		if now.Between {
 			fmt.Fprintf(c.out, "now:      between nodes, after %s (attempt %d)\n", now.Node, now.Attempt)

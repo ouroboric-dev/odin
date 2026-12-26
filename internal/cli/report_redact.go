@@ -166,10 +166,16 @@ func (c *command) reportRedact(project, id, config, output string) int {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ygg evidence: run %s\n\n## status\n\n", id)
-	b.WriteString(c.captured(func(s *command) int { return s.status([]string{id, "--project", project}) }))
+	b.WriteString(c.captured(func(s *command) int {
+		s.noFolders = true
+		return s.status([]string{id, "--project", project})
+	}))
 	if config != "" {
 		b.WriteString("\n## doctor\n\n")
-		b.WriteString(c.captured(func(s *command) int { return s.doctor([]string{"--project", project, "--config", config}) }))
+		b.WriteString(c.captured(func(s *command) int {
+			s.noFolders = true
+			return s.doctor([]string{"--project", project, "--config", config})
+		}))
 	}
 	b.WriteString("\n## ledger\n\n")
 	sc := bufio.NewScanner(ledger)

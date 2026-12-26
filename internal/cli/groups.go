@@ -5,11 +5,16 @@ import (
 	"strings"
 )
 
+// findNote says where a command with a run id looks for the run.
+const findNote = "A command with a <run-id> works from any folder: it takes the run's copy in the work folder, else the run in place in the project at or above the current folder that holds it; when two hold it, it takes none.\n" +
+	"With --project, a run in place in that folder comes first, then a copy whose project it is."
+
 // groupNotes is the sentence each group adds to its help, after its command lines.
 var groupNotes = map[string]string{
 	"project":   "ygg project init writes one product's root files (compose.yaml, Makefile, .env.example).\nEach ygg project subcommand acts on the tree that --project names (or the project the current folder is in) and on nothing outside it.",
 	"dashboard": "ygg dashboard workspace: a workspace is the operator's own slice of projects for the dashboard; it is not the work folder.",
-	"run":       "With no --project, a new run takes the nearest folder at or above the current one that holds umbrella.yaml.\nWith no --config, it reads factory.yaml in the current folder, else the one in the work folder of ygg init, and prints both paths.\nA factory.yaml found so inside a project is used only when it is committed and unchanged, and not on a run's branch; --config names any other.",
+	"run":       "With no --project, a new run takes the nearest folder at or above the current one that holds umbrella.yaml.\nWith no --config, it reads factory.yaml in the current folder, else the one in the work folder of ygg init, and prints both paths.\nA factory.yaml found so inside a project is used only when it is committed and unchanged, and not on a run's branch; --config names any other.\n" + findNote,
+	"view":      findNote + "\nygg view status prints the project of the run and the folder of its records.",
 	"models":    "preset, server, sources, image and build are advanced.",
 }
 

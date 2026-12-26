@@ -54,12 +54,13 @@ type Options struct {
 	Item    *Item             // a new run: the ready tracker item it starts from (--item)
 	// ReadItem, for a new run, reads that item in Item's place: after the variables of the run's credentials have been
 	// looked at, and before any credential's command runs. Its error is Start's, as it is.
-	ReadItem  func(context.Context) (*Item, error)
-	Design    string       // the design input's folder (spec §4.1); a resume reads the project's copy instead
-	Resources string       // the folder of the operator's resource files
-	Resume    *State       // a resume: the run's state, which says whether an init node is still ahead
-	Mode      gungnir.Mode // "" means the config's mode
-	Hooks     Hooks        // tests only
+	ReadItem       func(context.Context) (*Item, error)
+	Design         string       // the design input's folder (spec §4.1); a resume reads the project's copy instead
+	Resources      string       // the folder of the operator's resource files
+	Resume         *State       // a resume: the run's state, which says whether an init node is still ahead
+	Mode           gungnir.Mode // "" means the config's mode
+	CommandProject string       // the new run's State.CommandProject
+	Hooks          Hooks        // tests only
 
 	Set       []string          // a library graph: --set <name>=<value>, as given
 	Libraries map[string]string // a library graph: --library <name>=<dir>, a library read from its folder as it is
@@ -1271,6 +1272,7 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		os.RemoveAll(dir) // the run's own new directory: nothing ran
 		return nil, err
 	}
+	r.State.CommandProject = o.CommandProject
 	r.Notes = setup.notes
 	if err := r.pinGraph(ctx); err != nil {
 		r.Close()
@@ -1532,6 +1534,12 @@ type OpenOption func(*openOptions)
 type openOptions struct {
 	credentials *credentials.Holder
 	config      string
+	project     string
+}
+
+// WithCommandProject has every command that is printed for the run name the folder project (State.CommandProject).
+func WithCommandProject(project string) OpenOption {
+	return func(o *openOptions) { o.project = project }
 }
 
 // WithConfig has the run go on with the config at path, which it records in place of its own; "" is its own.
@@ -1705,6 +1713,7 @@ func open(ctx context.Context, project, dir string, mode gungnir.Mode, h Hooks, 
 		}
 		s.Exec = nil
 	}
+	s.CommandProject = opened.project
 	r := &Run{Project: setup.Project.Dir, Dir: dir, State: s, Setup: setup, Ledger: l, unlock: func() {}}
 	if r.nodes, err = setup.NodesFor(s); err != nil { // State.check made it once, so this holds
 		l.Close()

@@ -84,7 +84,7 @@ func stopEscalation(r *run.Run, n schema.Node, e *escalation) (Outcome, error) {
 	if e.out.Reason == ReasonContractDisputed {
 		b.WriteString("\n## Decide\n\n" + disputeDecideText(r, n))
 	} else {
-		b.WriteString("\n## Decide\n\n" + decideText(s.ID, n, e.out.Reason, rec.Escalation))
+		b.WriteString("\n## Decide\n\n" + decideText(s, n, e.out.Reason, rec.Escalation))
 	}
 	if len(behind) > 0 && approvableReason(e.out.Reason) {
 		fmt.Fprintf(&b, "\nAfter an approval, the work goes on without a look at attempt %d by %s.\n", last, mdsafe.Line(listed(behind)))
@@ -171,9 +171,9 @@ const overruleText = "With --reason, add --overrule <finding id>[,<finding id>] 
 // approval do, each reason in its own words. A reviewer whose answer can't be read is offered no approval, and
 // neither is a check that could not run. esc is the loop's escalation record, which names a blocked reviewer, or the
 // check and its service.
-func decideText(id string, n schema.Node, reason string, esc *run.Escalation) string {
-	reject := fmt.Sprintf("    ygg run reject %s %s --reason \"...\" | --decisions <file>\n\n", id, n.ID)
-	approve := fmt.Sprintf("\n    ygg run approve %s %s [--note \"...\" | --decisions <file>]\n\n", id, n.ID)
+func decideText(s *run.State, n schema.Node, reason string, esc *run.Escalation) string {
+	reject := "    " + s.Command("run reject", n.ID) + " --reason \"...\" | --decisions <file>\n\n"
+	approve := "\n    " + s.Command("run approve", n.ID) + " [--note \"...\" | --decisions <file>]\n\n"
 	again := fmt.Sprintf("The reason goes to the implementer's next attempt, as its rejection input, and to each reviewer of the loop, as the operator's ruling. "+
 		"The loop gets %d more attempts, with the findings above.\n", n.Attempts) + overruleText
 	// What an approval's note does (change given-up-tasks, §7.2): it is kept for the loop's sessions, which read it if

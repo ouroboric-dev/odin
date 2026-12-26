@@ -2,7 +2,6 @@ package cli
 
 import (
 	"flag"
-	"path/filepath"
 
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -16,20 +15,20 @@ func (c *command) compare(args []string) int {
 	if !ok {
 		return ExitRefused
 	}
-	project, err := filepath.Abs(f.project)
-	if err != nil {
-		return c.refuse(err)
-	}
 	var runs [2]*metrics.Run
 	for i, id := range pos {
-		ids, err := runIDs(project, id)
+		place, err := c.runPlace(f.command, f.project, f.set["project"], id)
+		if err != nil {
+			return c.refuse(err)
+		}
+		ids, err := runIDs(place.Dir, id)
 		if err != nil || len(ids) != 1 || id != ids[0] {
 			if err == nil {
 				err = errNotOneRun(id)
 			}
 			return c.refuse(err)
 		}
-		if runs[i], err = metrics.Collect(run.Dir(project, id)); err != nil {
+		if runs[i], err = metrics.Collect(run.Dir(place.Dir, id)); err != nil {
 			return c.refuse(err)
 		}
 	}

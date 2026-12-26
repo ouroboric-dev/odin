@@ -68,7 +68,7 @@ const recordWarned = "record.json could not be written: "
 // recordWarning is the warning of a record.json that could not be built or written. It does not change how the run
 // goes or ended, and ygg run record builds it again.
 func recordWarning(r *run.Run, err error) string {
-	return fmt.Sprintf(recordWarned+"%v; ygg run record %s writes it", err, r.State.ID)
+	return fmt.Sprintf(recordWarned+"%v; %s writes it", err, r.State.Command("run record"))
 }
 
 // settleRecordWarnings leaves one record warning at most in warn, at the end of a run: the record written there

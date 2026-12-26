@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 )
@@ -35,6 +36,41 @@ func Find(dir string) (string, error) {
 		}
 		cur = parent
 	}
+}
+
+// Above is every project at or above dir, the nearest first, each once: by the way that dir is named, and by its real
+// place when a link led there, since what lies above the two differs. A folder that cannot be looked into is an error
+// beside those that were found.
+func Above(dir string) (found []string, err error) {
+	from, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	ways := []string{from}
+	real, err := filepath.EvalSymlinks(from)
+	if err == nil && real != from {
+		ways = append(ways, real)
+	}
+	var seen []os.FileInfo
+	for _, cur := range ways {
+		for parent := ""; cur != parent; cur, parent = filepath.Dir(cur), cur {
+			ok, look := holds(cur)
+			if look != nil {
+				err = errors.Join(err, look)
+			}
+			if !ok {
+				continue
+			}
+			info, look := os.Stat(cur)
+			if look != nil {
+				err = errors.Join(err, look)
+			} else if slices.ContainsFunc(seen, func(s os.FileInfo) bool { return os.SameFile(s, info) }) {
+				continue
+			}
+			seen, found = append(seen, info), append(found, cur)
+		}
+	}
+	return found, err
 }
 
 // At is dir itself, as an absolute path. A dir with no project file is an error that names both, also when a folder

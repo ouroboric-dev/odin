@@ -104,8 +104,8 @@ or a project with runs. The page no longer shows a graph pack on its own: the gr
 name or a folder that you give is checked (a pack with no graph is refused) and opens nothing. `--config` names the `factory.yaml` to read, `factory.yaml` in the current folder by default. `--project` names the
 project whose runs the page lists, the current folder by default: the runs are the folders of `.factory/runs`.
 `--run <run-id>` names one of them, and the page opens on that run, on the map of the pack it pinned. A value that is
-not a run id is refused in the words of `ygg view status`, `"ID" is not a run id`; a run the project does not have is
-refused with `no run ID in DIR`. The server gives the list of the runs at `api/runs`, the view of one run at
+not a run id is refused in the words of `ygg view status`, `"ID" is not a run id`; a run that is not there is
+refused with `no run ID in DIR`, and with the work folder that holds no copy of it either. For a run in a copy the page lists that copy's run alone. The server gives the list of the runs at `api/runs`, the view of one run at
 `api/run?id=<run id>`, and the map of the pack a run pinned at `api/view?run=<run id>`, with no machine part, since the
 run's pack was judged when the run started. The editor only reads: it never writes a file, and it asks git only for
 the commit state of a pack, without taking a lock. A pack with a change that is not committed still opens, and the machine part says a run would
@@ -368,6 +368,17 @@ are used as they are. A command that goes on with a run (`resume`, `approve`, `r
 that the run recorded. When that file lies in a project and has changed since, the command is refused before it does
 anything: put the file back, or name it with `--config`, and the run records the file you name. The other commands still take the
 current folder for `--project`, unless they say otherwise, and `factory.yaml` in it for `--config`.
+
+A command that takes one run id works from any folder: `ygg run resume`, `approve`, `reject`, `retry`, `review`, `grade`,
+`score`, `record` and `report`, `ygg view status` and `metrics`, `ygg graph --run`, and the rename. It looks for a copy of
+the run in `runs/<run-id>/` of the work folder first, then for a run in place in a project at or above the
+current folder. A run can write a project and a run of its own into its leaf, so when two projects there hold the id, none is
+taken: the refusal names both, and gives the command with `--project` for each. No command makes such a copy yet. With `--project`, a run in place in that folder comes first, then a copy
+whose project it is; a copy of another project is refused, with the project it is of. A run in neither place is refused
+with both. With no `config.yaml` only the run in place is looked for. The rename finds a run that is in neither place through the run index, and says when the index does not hold the run it renamed.
+When `--project` named a run in place, the commands that `ygg` prints for it, also in its gate files, have `--project` too.
+`ygg view status` prints the operator's project (`project:`) and the folder of the run's records (`folder:`), which
+`ygg run report --redact` leaves out.
 
 `--project` names a project umbrella. A project is usually its own tree, its `umbrella.yaml` setting
 `root: true`; inside a company umbrella, every umbrella above it lists the one below, up to the one
