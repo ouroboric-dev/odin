@@ -59,8 +59,8 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 	if err != nil {
 		return refuse("item %s: %v", key, err)
 	}
-	return &run.Item{Key: it.Key, Title: backlog.Tame(it.Title), State: it.State, Body: ans.Item.Body, Revision: gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body),
-		JSON: append(b, '\n')}, &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(f.project), folder: f.project}, ExitDone
+	return &run.Item{Key: it.Key, Title: backlog.Title(it.Title), State: it.State, Body: ans.Item.Body, Revision: gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body),
+		JSON: append(backlog.EscapeJSON(b), '\n')}, &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(f.project), folder: f.project}, ExitDone
 }
 
 // itemTracker is what a run started with --item needs to tell the tracker about it.

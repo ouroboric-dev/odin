@@ -87,6 +87,9 @@ func TestRunStartItemTitleIsCleanedWhereItEnters(t *testing.T) {
 	if code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
+	if strings.Contains(out+errOut, "changed since") { // the check at the first stop
+		t.Errorf("the item counts as changed:\n%s%s", out, errOut)
+	}
 	id := runID(t, dir)
 	runDir := filepath.Join(dir, ".factory", "runs", id)
 	read := func(name string) string {
@@ -123,4 +126,107 @@ func TestRunStartItemTitleIsCleanedWhereItEnters(t *testing.T) {
 	if strings.Contains(out+errOut, "changed since") {
 		t.Errorf("the item counts as changed:\n%s%s", out, errOut)
 	}
+}
+
+func TestBacklogShowsAMappedStateClean(t *testing.T) {
+	t.Parallel()
+	get := `{"version":1,"op":"get","item":` + item("K-1", `to\u200bdo`, "t") + `}`
+	answers := map[string]string{"describe": describeGithub, "get": get, "list": listing(item("K-1", `to\u200bdo`, "t"))}
+	project, config, _ := backlogSetup(t, answers)
+	um := strings.Replace(backlogUmbrella, "ready: [todo]", `ready: ["to\u200bdo"]`, 1)
+	if err := os.WriteFile(filepath.Join(project, "umbrella.yaml"), []byte(um), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"list"}, "K-1\tready\ttodo\tt\n"},
+		{[]string{"get", "K-1"}, "\nstate: todo\n"},
+	} {
+		code, out, errOut := runBacklog(t, append(c.args, "--project", project, "--config", config)...)
+		if code != 0 || !strings.Contains(out, c.want) {
+			t.Errorf("%s: exit %d, out %q, err %q", c.args[0], code, out, errOut)
+		}
+	}
+}
+
+// The characters a terminal would act on, which the JSON of encoding/json leaves as they are.
+const rawInJSON = "\u007f\u0085\u009b\u200e\u202e\u2066\U000e0041"
+
+func TestJSONHoldsNoControlOrFormatCharacterAsItIs(t *testing.T) {
+	t.Parallel()
+	title := "a" + rawInJSON + "b हिन्दी"
+	it := item("B-7", "todo", title)
+	answers := map[string]string{"describe": describeGithub, "get": `{"version":1,"op":"get","item":` + it + `}`, "list": listing(it)}
+	check := func(what, got string, list bool) {
+		t.Helper()
+		if i := strings.IndexAny(got, rawInJSON); i >= 0 {
+			t.Errorf("%s holds a character as it is: %q", what, got)
+		}
+		if !strings.Contains(got, `\u009b`) || !strings.Contains(got, `\udb40\udc41`) {
+			t.Errorf("%s lacks the escapes: %q", what, got)
+		}
+		var v any
+		if err := json.Unmarshal([]byte(got), &v); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if list {
+			v = v.([]any)[0]
+		}
+		if v.(map[string]any)["title"] != title {
+			t.Errorf("%s reads as %q", what, v.(map[string]any)["title"])
+		}
+	}
+	project, config, _ := backlogSetup(t, answers)
+	for _, args := range [][]string{{"list"}, {"get", "B-7"}} {
+		code, out, errOut := runBacklog(t, append(args, "--json", "--project", project, "--config", config)...)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		check(args[0]+" --json", out, args[0] == "list")
+	}
+	dir, cfg := itemProject(t, answers)
+	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", cfg, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", runID(t, dir), "item.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("item.json", string(b), false)
+}
+
+func TestRunStartItemTitleWithNothingSeenIsEmpty(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ title, want string }{
+		"blanks":          {`  \u3000 \u00a0`, ""},
+		"not seen":        {`\u200b \u3164\u2800\u200d\ufe0f\u0301`, ""},
+		"blanks around a": {` \u200b Add \u3164 `, "Add"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, config := itemProject(t, map[string]string{"describe": describeGithub, "get": `{"version":1,"op":"get","item":` + item("B-7", "todo", c.title) + `}`})
+			code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+			if code != ExitStopped {
+				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+			}
+			st := readState(t, dir, runID(t, dir))
+			if got, _ := st["title"].(string); got != c.want {
+				t.Errorf("title %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func readState(t *testing.T, dir, id string) (st map[string]any) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", id, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
 }

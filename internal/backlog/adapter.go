@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -194,6 +195,13 @@ func shownFaults(data []byte, token string, err error) string {
 	if derr := dec.Decode(&doc); derr != nil {
 		return derr.Error() // it quotes one character at most
 	}
+	// The copy below loses these two faults, and the fault itself would quote a name, so each has a line of its own.
+	if _, terr := dec.Token(); !errors.Is(terr, io.EOF) {
+		return "there is text after the JSON value"
+	}
+	if namedTwice(json.NewDecoder(bytes.NewReader(data))) {
+		return "a name appears twice in one object"
+	}
 	redacted, merr := json.Marshal(redactAll(doc, token))
 	if merr != nil {
 		return merr.Error()
@@ -202,6 +210,32 @@ func shownFaults(data []byte, token string, err error) string {
 		return faults(rerr)
 	}
 	return "it breaks the tracker protocol"
+}
+
+// namedTwice says that an object in the next value of dec, which is valid JSON, holds a name twice.
+func namedTwice(dec *json.Decoder) bool {
+	dec.UseNumber()
+	tok, err := dec.Token()
+	open, ok := tok.(json.Delim)
+	if err != nil || !ok {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			t, err := dec.Token()
+			name, _ := t.(string)
+			if err != nil || seen[name] {
+				return err == nil
+			}
+			seen[name] = true
+		}
+		if namedTwice(dec) {
+			return true
+		}
+	}
+	_, _ = dec.Token() // the closing bracket
+	return false
 }
 
 // redactAll is v, a decoded JSON value, with every name and text in it redacted.
@@ -279,11 +313,17 @@ func breaksOrActs(r rune) bool {
 	return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 }
 
-// unseen says that r is a format character with no use in a title or a line: one that changes the direction of text,
-// or takes no room. The two joiners, which words and emoji need, and the signs that are written before a number are
-// kept.
+// blank says that r is shown as nothing, or as room only, though it is no format character or mark by its category: a
+// blank letter, the blank of Braille, or a code point that Unicode says is not drawn.
+func blank(r rune) bool {
+	return r == '\u2800' || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+}
+
+// unseen says that r has no use in a title or a line: it is blank, or a format character that changes the direction of
+// text or takes no room. The two joiners, which words and emoji need, and the signs that are written before a number are
+// kept, and so is a variation selector, which belongs to the sign before it.
 func unseen(r rune) bool {
-	return unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && !unicode.Is(unicode.Prepended_Concatenation_Mark, r)
+	return blank(r) || unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && !unicode.Is(unicode.Prepended_Concatenation_Mark, r)
 }
 
 // News returns the lines a person should see about the tracker's copy, or nil. now is the time the age is counted to.
@@ -302,8 +342,8 @@ func News(ans gungnir.TrackerAnswer, now time.Time) []string {
 	return lines
 }
 
-// redact puts [REDACTED] for the token in s. It also looks for it in a bare copy of s, without the format characters and
-// the nonspacing marks (unicode.Cf and unicode.Mn), which would else hide it. Only the stretch of s that holds it is
+// redact puts [REDACTED] for the token in s. It also looks for it in a bare copy of s, without the format characters, the
+// nonspacing marks (unicode.Cf and unicode.Mn) and the blank characters, which would else hide it. Only the stretch of s that holds it is
 // replaced: the rest stays as written, since in many languages such a mark is part of a letter.
 func redact(s, token string) string {
 	if token == "" {
@@ -331,13 +371,13 @@ func redact(s, token string) string {
 	return out.String()
 }
 
-// bare is s without its format characters and nonspacing marks, and for each of its bytes the place in s. Bytes that are
+// bare is s without its format characters, nonspacing marks and blank characters, and for each of its bytes the place in s. Bytes that are
 // no UTF-8 are kept.
 func bare(s string) (string, []int) {
 	out, at := make([]byte, 0, len(s)), make([]int, 0, len(s))
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
-		if !unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.Mn, r) {
+		if !unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.Mn, r) && !blank(r) {
 			for k := range size {
 				out, at = append(out, s[i+k]), append(at, i+k)
 			}
@@ -380,4 +420,35 @@ func Require(can *gungnir.TrackerCan, ability string) error {
 		return nil
 	}
 	return refuse("the adapter cannot %s (describe says can.%s is false)", ability, ability)
+}
+
+// Title is Tame for the title a run takes: without the blanks around it, and "" when nothing in it is seen.
+func Title(s string) string {
+	t := strings.TrimSpace(Tame(s))
+	for _, r := range t {
+		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.M, r) {
+			return t
+		}
+	}
+	return ""
+}
+
+// EscapeJSON writes each control and format character that a JSON text holds as it is as \uXXXX, so that a terminal
+// does not act on it. A program reads the same text: such a character can only stand inside a string.
+func EscapeJSON(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); {
+		r, size := utf8.DecodeRune(b[i:])
+		switch {
+		case r < 0x7f || !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r):
+			out = append(out, b[i:i+size]...)
+		case r > 0xffff:
+			high, low := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, high, low)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, r)
+		}
+		i += size
+	}
+	return out
 }
