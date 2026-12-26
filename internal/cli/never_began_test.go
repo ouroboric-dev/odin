@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -196,9 +195,7 @@ func TestACopyWithWorkOfAPersonIsNeverCalledUnbegun(t *testing.T) {
 	const id = "20261226-090000-a1b2c3"
 	commit := func(t *testing.T, repo string) {
 		t.Helper()
-		if _, err := git.Run(t.Context(), repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "mine"); err != nil {
-			t.Fatal(err)
-		}
+		gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "mine")
 	}
 	for name, change := range map[string]func(t *testing.T, copied string){
 		"on main":      commit,

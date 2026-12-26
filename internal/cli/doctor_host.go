@@ -272,6 +272,11 @@ func (c *command) checkHostCopies(work string, fail func(level, what, msg, fix s
 			shell.LineOr("remove it by hand: a command cannot hold its name", "rm", "-r", dir))
 	}
 	for _, dir := range s.Pushes {
+		if runcopy.IsPushFolder(dir) {
+			fail("WARN", what, shown(dir)+" was left behind by a ygg run push that was killed: what it holds is in the run's copy too, and nothing changed in it for a day",
+				shell.LineOr("remove it by hand: a command cannot hold its name", "rm", "-r", dir))
+			continue
+		}
 		fail("WARN", what, shown(dir)+" may have been left behind by a ygg that was killed: nothing changed in it for a day",
 			"look into it first: ygg cannot tell whether it made it")
 	}

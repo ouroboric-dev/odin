@@ -16,6 +16,7 @@ run resume
 run approve
 run reject
 run retry
+run push
 run review
 run grade
 run score

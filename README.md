@@ -34,6 +34,7 @@ ygg run        score   <run-id> --score <0-10> --well <text> --wrong <text> [--t
 ygg run        record  <run-id> [--project <dir>]
 ygg run        report  <run-id> [--commit] [--project <dir>]
 ygg run        report  [<run-id>] --redact [--config <factory.yaml>] [--output <file>] [--project <dir>]
+ygg run        push    <run-id> [--project <dir>]
 ygg run        rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]
 ygg run        clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]
 ygg view       status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
@@ -229,7 +230,7 @@ the folder `budget.journal` of `factory.yaml` names, else `$XDG_STATE_HOME/ygg/s
 does not move it, on purpose: a run with another `YGG_HOME` still counts against the same daily caps. To move to another
 machine, copy that folder with the config folder, or the day's spend starts at zero there.
 
-`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, git (2.38 or later), subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none (in `runs/` it names only folders whose name is a run id, and for one in `push/` it gives no command); `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget, prices and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them. Of the gateway, which holds Claude Code's token outside the sandboxes, it says whether the image that `ygg sandbox build` builds is there, when a role needs it, and, once an adapter has a gateway, it names each role whose session is still given a credential that its agent can read.
+`ygg doctor` checks the machine and the project, and prints one line per finding. It has four sections, each with a flag: `ygg doctor --host` checks the engine, the devcontainer CLI, git (2.38 or later), subuid and cgroups, and says how many copies of projects the work folder holds, their size, and which folders there a killed `ygg` left behind (nothing changed in them for a day), each with the `rm -r` that removes it, or are damaged, with none (in `runs/` it names only folders whose name is a run id, and one in `push/` whose name `ygg run push` did not give has no command); `ygg doctor --gpu` checks the GPU toolkit, the CDI spec and a CUDA container; `ygg doctor --models` checks that the model server runs and a model is loaded; `--project <dir>` checks the project's config, tree, realms, graphs, budget, prices and grader, and the leftovers of runs, the project being the one the current folder is in by default. The flags combine. With no flag it runs all four, and a section that cannot run shows as `SKIP  <section>: skipped: <why>`; a section whose flag was named and cannot run is an `ERROR` and exit 2. Exit codes: 0 no error, 1 an error found, 2 the command or a named section cannot run. `ygg doctor --root <dir>` checks a tree without a project. The command is read-only: it reports the leftovers of a killed `ygg` (containers, empty pods, processes) and names `ygg run clean`, which removes them. Of the gateway, which holds Claude Code's token outside the sandboxes, it says whether the image that `ygg sandbox build` builds is there, when a role needs it, and, once an adapter has a gateway, it names each role whose session is still given a credential that its agent can read.
 
 ygg run clean removes those leftovers: the processes, containers and empty pods that a killed `ygg` left, the runs' sandboxes, and the gateway containers and networks of runs that no `ygg` works on (one that still runs is left, and named). `--project <dir>` or `--workspace <name>` chooses what it looks at (the project the current folder is in by default; a workspace's projects from the run index, a run in a copy under the project that it is a copy of, each with the config of its newest run, else with the project's `factory.yaml`, taken as `ygg run` takes one that it finds: a project whose config is not taken is skipped, with the reason and the command that names the file). It prints the plan, one line per leftover, and changes nothing unless `--apply` is given. A run that is live is skipped and said so, and so is one whose id a live run has in another place, in a copy or in place, since a container names the id alone. When it cannot tell whether a run is live, it names the run and removes nothing (exit code 2). Exit codes: 0 done or nothing to do, 1 a removal failed, 2 refused or bad usage, 3 needs `--apply`.
 
@@ -462,6 +463,29 @@ could read all of it there. A repository that has the work from an earlier deliv
 the list of the page shows it under "Needs you" with the command (`undelivered` in the data). A run that is done and delivered has nothing to resume.
 `ygg view status` prints the operator's project (`project:`) and the folder of the run's records (`folder:`), which
 `ygg run report --redact` leaves out.
+
+`ygg run push <run-id>` pushes the branch `ygg/<run-id>` of each repository that the run changed, the leaves first and the project last. It is
+for you to run, in your own terminal: the push has your own git settings, credential helper and ssh, and it can ask for a password there. No other
+command of `ygg` pushes. It works for a run that is done, and for one that waits and has delivered a part of its work. The push goes from your own
+repository to its remote `origin`, or to its only remote when there is no `origin`. A leaf that is not checked out is pushed from a repository that
+`ygg` makes for it in `push/` of the work folder and removes, to the address in `.gitmodules` at the commit that the run started from (a setting that
+your git config has for a folder alone, by `includeIf`, does not count there). Nothing is forced, no other branch and no tag goes, and no hook of
+yours or of the run's copy runs; when a remote is a folder on your machine, its own hooks run there. A setting in `GIT_CONFIG_COUNT` or
+`GIT_CONFIG_PARAMETERS` does not count: a credential helper belongs in a config file. `ygg` says what goes where before each push, passes on
+what git and the remote say after `git says:`, and prints one line for each repository. Run again, it pushes what is left; what arrived is
+`already pushed`, also when the branch is gone from the remote. The exit code is 1 when something was not pushed, and its line says what to do: a
+remote that refused, a repository that did not get the work yet, a branch that you moved or removed. The others are pushed all the same. A
+repository that the run created is not pushed yet, and neither is a project whose branch points at one, since nobody else could get it: the
+lines have the commands to do it by hand. While the run is not done, a last line says that what it lands later needs another push. A push is refused with 2 for a run in place, for a run of which nothing was delivered, and when the run, or a
+run in place that the project still has the records of, had a session with no sandbox, also when it had one before or after: such a run could write to any folder of yours. The refusal then has the `git push` commands
+to give yourself, once you have looked.
+
+Three things to know of a push:
+
+- The address in a line of `ygg` is the one of the remote. A `pushInsteadOf` or `insteadOf` in your git config can send the push elsewhere: the line
+  `git says: To …` has the address that git used.
+- Git LFS uploads its files in a `pre-push` hook, which is off here. In a repository with LFS, run `git lfs push <remote> ygg/<run-id>` there yourself.
+- A `kill` of `ygg` while git asks for a password can leave the terminal without echo: `stty sane` brings it back.
 
 `--project` names a project umbrella. A project is usually its own tree, its `umbrella.yaml` setting
 `root: true`; inside a company umbrella, every umbrella above it lists the one below, up to the one

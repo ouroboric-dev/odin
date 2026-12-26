@@ -42,6 +42,8 @@ func TestDoctorCountsCopies(t *testing.T) {
 	gitIn(t, empty, "init", "-q")
 	push := filepath.Join(h.work, "push", "it's here")
 	rmWrite(t, filepath.Join(push, "HEAD"), "")
+	killed := filepath.Join(h.work, "push", "20261220-130000-dddddd-123456789")
+	rmWrite(t, filepath.Join(killed, "HEAD"), "")
 	own := runcopy.Root(h.work, "my notes") // a person's, whatever holds it
 	rmWrite(t, filepath.Join(own, "file"), "")
 	damaged := runcopy.Root(h.work, "20261220-120000-cccccc")
@@ -50,7 +52,7 @@ func TestDoctorCountsCopies(t *testing.T) {
 	at := func(age time.Duration) string {
 		t.Helper()
 		then := time.Now().Add(-age)
-		for _, dir := range []string{half, unbegun, damaged, push, own} {
+		for _, dir := range []string{half, unbegun, damaged, push, killed, own} {
 			if err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
 				if err != nil {
 					return err
@@ -71,11 +73,11 @@ func TestDoctorCountsCopies(t *testing.T) {
 		rmSame(t, "doctor", before, rmTree(t, filepath.Join(h.work, "runs"), filepath.Join(h.work, "push")))
 		return out
 	}
-	commands := []string{"\nfix: rm -r " + half + "\n", "\nfix: rm -r " + unbegun + "\n"}
+	commands := []string{"\nfix: rm -r " + half + "\n", "\nfix: rm -r " + unbegun + "\n", "\nfix: rm -r " + killed + "\n"}
 	old := at(48 * time.Hour)
 	wants(t, "after two days", old, append(commands, "WARN  host copies: "+push)...)
-	if n := strings.Count(old, "rm -r "); n != 2 || strings.Contains(old, "my notes") {
-		t.Errorf("%d commands that remove a folder, want 2, of folders that are certainly ygg's:\n%s", n, old)
+	if n := strings.Count(old, "rm -r "); n != 3 || strings.Contains(old, "my notes") {
+		t.Errorf("%d commands that remove a folder, want 3, of folders that are certainly ygg's:\n%s", n, old)
 	}
 	fresh := at(time.Minute)
 	for _, c := range append(commands, "rm -r", push) {

@@ -728,11 +728,11 @@ func checkReadOnly(ctx context.Context, r *run.Run, sp sessionSpec, ev gungnir.E
 	return sessionErr
 }
 
-// sandboxFailure is a sandbox that wouldn't start: an infrastructure failure, so the run stops
+// sandboxFailure is a sandbox that wouldn't start. As an infrastructure failure it stops the run
 // failed with no retry loop (spec §12), and a resume tries again.
 type sandboxFailure struct{ err error }
 
-func (f *sandboxFailure) Error() string { return "the sandbox didn't start: " + f.err.Error() }
+func (f *sandboxFailure) Error() string { return run.SandboxNotStarted + f.err.Error() }
 func (f *sandboxFailure) Unwrap() error { return f.err }
 
 // sandboxStart classifies an error from starting a sandbox: a configuration that breaks the
@@ -740,7 +740,7 @@ func (f *sandboxFailure) Unwrap() error { return f.err }
 func sandboxStart(err error) error {
 	var pe *sandbox.PolicyError
 	if errors.As(err, &pe) {
-		return &hardStop{gate: gungnir.GatePolicyViolation, err: err}
+		return &hardStop{gate: gungnir.GatePolicyViolation, err: &sandboxFailure{err}}
 	}
 	return &nodeFailure{&sandboxFailure{err}}
 }

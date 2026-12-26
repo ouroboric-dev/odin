@@ -99,8 +99,8 @@ type Survey struct {
 	Bytes   int64 // of their files, together
 	AtLeast bool  // a part of them could not be read
 	// Left is the folders in runs/ that a killed ygg left behind, which nothing changed for a day: one with no copy.json
-	// and no records, and one whose copy.json names a run that never began. None holds a commit that ygg did not put there. Pushes is those in push/: nothing says yet
-	// which names ygg gives there, so one may be anybody's.
+	// and no records, and one whose copy.json names a run that never began. None holds a commit that ygg did not put there. Pushes is those in
+	// push/; IsPushFolder tells whether ygg gave one its name.
 	Left, Pushes []string
 	// Damaged is the folders in runs/ that can hold work and that no command can use: with records or work and no copy.json of
 	// theirs, with work and no records, or with a copy.json that cannot be read.
@@ -137,11 +137,11 @@ func Look(ctx context.Context, work string, now time.Time) (Survey, error) {
 			s.Left = append(s.Left, root)
 		}
 	}
-	pushes, err := folders(filepath.Join(work, "push"))
+	left, err := folders(pushes(work))
 	if err != nil {
 		return s, err
 	}
-	for _, dir := range pushes {
+	for _, dir := range left {
 		if still(ctx, dir, now, leftAfter) {
 			s.Pushes = append(s.Pushes, dir)
 		}

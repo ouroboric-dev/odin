@@ -26,7 +26,10 @@ var subHelp = map[string]string{
 	"project sync":       "fast-forwards the project's leaves to origin's main; it " + treeOnly,
 	"project guardrails": "lists the guarded paths of each repository; it " + treeOnly,
 	"project init":       "writes one product's root files (compose.yaml, Makefile, .env.example); it acts on the umbrella folder and its leaves, and on nothing outside them.",
-	"project deps bump":  "moves one package to one version, canary first; it " + treeOnly,
+	"run push": "pushes the branch ygg/<run-id> of each repository that the run changed: from your repository to its remote origin (its only remote when there is no origin), and a leaf that is not checked out to its address in .gitmodules. " +
+		"It works for a run that is done and for one that waits and delivered a part. It is for you to run: the push has your own git settings, credentials and ssh, can ask in the terminal, and no other command of ygg pushes. " +
+		"Nothing is forced, no other branch and no tag goes, and no hook runs. A setting in GIT_CONFIG_COUNT or GIT_CONFIG_PARAMETERS does not count: a credential helper belongs in a config file.",
+	"project deps bump": "moves one package to one version, canary first; it " + treeOnly,
 }
 
 // groupLines returns the command lines of usage that belong to the group.
@@ -76,7 +79,7 @@ func (c *command) group(name string, args []string, subs map[string]func([]strin
 func (c *command) runGroup(args []string) int {
 	return c.group("run", args, map[string]func([]string) int{
 		"start": c.runStart, "resume": c.resume, "approve": c.approve, "reject": c.reject, "retry": c.retry, "review": c.review,
-		"grade": c.grade, "score": c.score, "record": c.record, "report": c.report, "rm": c.runsRm, "clean": c.runClean,
+		"grade": c.grade, "score": c.score, "record": c.record, "report": c.report, "push": c.runPush, "rm": c.runsRm, "clean": c.runClean,
 	}, c.runStart)
 }
 

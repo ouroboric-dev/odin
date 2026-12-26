@@ -334,7 +334,7 @@ func TestTheReportOfADelivery(t *testing.T) {
 			"  tools/no         NOT DELIVERED: its repository [31m/srv/x is not there any more.\n" +
 			"  tools/stopped    NOT DELIVERED: the delivery was stopped.\n" +
 			"  tools/look       at 0123456. Look first: The branch moved.\n" +
-			"  tools/kept       stays in the run's copy, /w/runs/" + id + "/studio/tools/kept: it is not checked out in the project\n" +
+			"  tools/kept       stays in the run's copy, /w/runs/" + id + "/studio/tools/kept: it is not checked out in the project. This pushes it from there: ygg run push " + id + "\n" +
 			"  engine/odin      at 0123456\n" +
 			"  the project      at 0123456 (documents and pins)\n" + end},
 		{"many", &schema.Delivery{Repositories: many}, nil, ExitDone, "Run " + id + " is done. Its work is on the branch ygg/" + id + " in your repositories:\n" +
@@ -355,7 +355,7 @@ func TestTheReportOfADelivery(t *testing.T) {
 			"Run " + id + " is done. No branch and no file of yours changed:\n  engine/a    delivered before at 0123456, not touched now\n"},
 		{"only kept", &schema.Delivery{Repositories: []schema.DeliveredRepo{entry("tools/kept", "kept", "")}}, nil, ExitDone,
 			"Run " + id + " is done. No branch and no file of yours changed:\n  tools/kept    stays in the run's copy, /w/runs/" + id +
-				"/studio/tools/kept: it is not checked out in the project\n"},
+				"/studio/tools/kept: it is not checked out in the project. This pushes it from there: ygg run push " + id + "\n"},
 		{"an error", nil, errors.New("no\nmain"), ExitFailed, "Run " + id + " is done, but the delivery of its work did not end: no main.\n" + end},
 	} {
 		t.Run(c.name, func(t *testing.T) {

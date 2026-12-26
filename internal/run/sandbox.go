@@ -127,6 +127,9 @@ func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func
 	return gungnir.Bind(r.Sandbox, env), nil
 }
 
+// SandboxNotStarted begins the reason of a node whose sandbox did not start, so that no session ran in it. ygg run push reads it in the ledger.
+const SandboxNotStarted = "the sandbox didn't start: "
+
 // ReviewSandbox is the name a reviewer's sandbox on repo's leaf is recorded under (ReviewRunner).
 func ReviewSandbox(repo, reviewer string) string { return "review/" + repo + "/" + reviewer }
 
