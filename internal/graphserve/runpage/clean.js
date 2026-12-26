@@ -67,6 +67,7 @@ var YggClean = (function () {
     [/holds the run .* not in the request|of the same clone .* is refused/, 'Another run needs the clone.'],
     [/holds the same run id/, 'Another run folder has the same id, and the stop of the containers cannot tell them apart.'],
     [/container sweep cannot tell a live run/, "The run's lock cannot be read, so the stop of the containers cannot tell a live run from a stopped one."],
+    [/podman unshare rm/, 'The folder holds files that a user of a container may own, and a delete may not take them.'],
     [/symlink/, 'A link is in the way, and a delete never follows one.'],
     [/not in the index|is not a run id|more than one project|have the id/, 'The dashboard cannot tell which run this is.'],
   ];

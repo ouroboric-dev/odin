@@ -28,6 +28,7 @@ const UMBRELLA = "the clone holds the run's documents for the umbrella's pull re
 const COPY = "run r1 works in a copy, /w/runs/r1, which holds what is nowhere else: engine/a: 2 commit(s), at refs/heads/main (abc123). Keep what you want of it, then pass --discard-unpushed, which lets all of it go; --level forget leaves the folder";
 const UNTOLD = "cannot read what run r1 landed: no such file; --discard-unpushed lets it go";
 const MOUNT = "/w/runs/r1/p/data is a mount in /w/runs/r1, and a removal would take the files behind it: unmount it first";
+const STUCK = "/w/runs/r1 holds folders that ygg may not empty, as a container's user may own them: podman unshare rm -rf '/w/runs/r1/p/data' removes them; then run the same command again";
 const HALF = "ygg: remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them\nexit 1\n";
 const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; use --no-containers, or forget the other folder first (ygg run rm r1 --project /w/cell/project --level forget)";
 const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot tell a live run of /w/p from a stopped one: --level forget removes its lines alone";
@@ -62,6 +63,7 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
   assert.ok(!/pull request/i.test(C.why(COPY)), C.why(COPY));
   assert.strictEqual(C.unpushed(COPY), true);
   assert.ok(/mounted/i.test(C.why(MOUNT)), C.why(MOUNT));
+  assert.ok(/user of a container/i.test(C.why(STUCK)), C.why(STUCK));
   assert.strictEqual(C.unpushed(RUNNING), false);
 
   // The plan: one GET of api/clean-plan, the discard only when asked.

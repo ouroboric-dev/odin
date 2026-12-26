@@ -337,8 +337,8 @@ func TestACopyOfAnotherWorkFolder(t *testing.T) {
 	sameSnap(t, "a thawed run", snapshot(t, thawed), without(before, a.Dir))
 }
 
-// A removal that stops halfway says so, and the index keeps the run. What the plan reads goes last, so the same command
-// ends it once the person did what the message says.
+// A removal that stops halfway, at a folder that came after the last look, says so. What the plan reads goes last, so the
+// same command names the folder, and ends the removal once the person did what the message says.
 func TestACopyThatGoesInPart(t *testing.T) {
 	t.Parallel()
 	if os.Getuid() == 0 {
@@ -370,12 +370,14 @@ func TestACopyThatGoesInPart(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				ok(t, p.Decisions[0])
+				if d := p.Decisions[0]; d.Refused {
+					return nil, errors.New(d.Reason)
+				}
 				return Apply(p, ix, probe, (&doctor{}).run)
 			}
-			gone, err := remove()
-			if err == nil || gone != nil {
-				t.Fatalf("removed %q, %v", gone, err)
+			err := removeCopy(root, "studio", idA)
+			if err == nil {
+				t.Fatal("it went")
 			}
 			refused(t, Decision{Refused: true, Reason: err.Error()}, filepath.Join(root, "studio"), "podman unshare rm -rf", "the same command again")
 			if strings.Contains(err.Error(), "rm -rf '"+filepath.Join(root, "studio")+"'") {
@@ -391,6 +393,11 @@ func TestACopyThatGoesInPart(t *testing.T) {
 				t.Errorf("run.json did not stay for the second try: %v", err)
 			}
 
+			gone, err := remove()
+			if err == nil || gone != nil {
+				t.Fatalf("removed %q, %v", gone, err)
+			}
+			refused(t, Decision{Refused: true, Reason: err.Error()}, "podman unshare rm -rf '"+stuck+"'", "the same command again")
 			if err := os.Chmod(stuck, 0o700); err != nil {
 				t.Fatal(err)
 			}

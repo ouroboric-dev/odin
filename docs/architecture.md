@@ -208,6 +208,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `origin` with the address and no `origin/HEAD`, so its default branch is not known and no squash merge is found there; a recorded push holds the work. A repository of the operator that is shallow may lack the history of a
   commit that it holds. A push that `delivery.json` records is believed, and the remote is not asked. An editor that writes
   into the copy after the second look loses what it wrote.
+- Looks for what this user may not remove before it removes anything (`internal/runclean/stuck.go`): in the plan, before the containers are swept, and
+  last with the locks held. The kernel's answer for each folder with something in it tells (`access(2)`, and the owners where the sticky bit is set), not the owner alone; one that cannot be
+  listed counts. The refusal gives `podman unshare rm -rf` for the topmost of them, and no command for a folder that holds a run's records,
+  without which the next try would not find the run. A folder that changes after the last look still stops a removal halfway.
 - Follows no symlink when it removes a run in place, a copy or a clone: each folder on the way is opened as an `os.Root` once it is seen
   to be a real one, and everything below goes through it, so a link there goes as a link, also one that is put there meanwhile. A
   link directly in the run's folder is refused (`linkedRecord`), in the plan and again with the locks held: `ygg` writes its records there before the folder goes.

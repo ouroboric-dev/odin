@@ -294,13 +294,19 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		a, b := addRun(t, p1, idA, true), addRun(t, p2, idB, true)
 		ix := index(t, a, b)
 		plan := mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Run}, newProbe())
-		readOnly(t, filepath.Dir(b.Dir))
-		var doc doctor
-		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		removed, err := Apply(plan, ix, newProbe(), func(p string) error {
+			if p == p2 {
+				readOnly(t, filepath.Dir(b.Dir))
+			}
+			return nil
+		})
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want %s removed and an error", removed, err, a.Dir)
 		}
-		if !strings.Contains(err.Error(), "podman unshare rm -rf '"+b.Dir+"'") || !strings.Contains(err.Error(), "container") {
+		if !strings.Contains(err.Error(), filepath.Dir(b.Dir)) || !strings.Contains(err.Error(), "nothing of "+p2+" removed") {
+			t.Errorf("error %q does not name the folder in the way", err)
+		}
+		if err := removeRun(p2, idB); err == nil || !strings.Contains(err.Error(), "podman unshare rm -rf '"+b.Dir+"'") || !strings.Contains(err.Error(), "container") {
 			t.Errorf("error %q does not name the way out", err)
 		}
 		if _, err := os.Lstat(b.Dir); err != nil {
@@ -334,9 +340,15 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		a := addRun(t, project, idA, true)
 		ix := index(t, a)
 		plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
-		readOnly(t, w)
+		probe := newProbe()
+		probe.mounts = func() ([]string, error) { // the last look before the clone goes, and after its run went
+			if _, err := os.Lstat(a.Dir); err != nil {
+				readOnly(t, w)
+			}
+			return nil, nil
+		}
 		var doc doctor
-		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		removed, err := Apply(plan, ix, probe, doc.run)
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want the run removed and an error", removed, err)
 		}

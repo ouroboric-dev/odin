@@ -296,6 +296,9 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		if !req.DiscardUnpushed {
 			reason, notes := onlyCopy(req.Work, ref, probe)
 			if reason != "" {
+				if way := stuck(Decision{Dir: ref.Dir, Copy: root}); way != "" {
+					reason += ". Also, " + way
+				}
 				return reason
 			}
 			d.Notes = notes
@@ -326,7 +329,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		return reason
 	}
 	if level != Clone {
-		return engine()
+		return cmp.Or(stuck(*d), engine())
 	}
 	if !ref.Disposable {
 		return fmt.Sprintf("the project %s is not a disposable clone: the index has no marker for run %s; --level run removes the run alone",
@@ -340,7 +343,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 			return reason
 		}
 	}
-	if reason := engine(); reason != "" {
+	if reason := cmp.Or(stuck(*d), engine()); reason != "" {
 		return reason
 	}
 	cloneBytes, err := bytesIn(d.Project)
@@ -505,14 +508,21 @@ func linkedRecord(dir string) string {
 	return ""
 }
 
-// bytesIn is the bytes of the regular files under dir. It follows no link.
+// bytesIn is the bytes of the regular files under dir, but for those that this user may not see: stuck names their folder.
+// It follows no link.
 func bytesIn(dir string) (bytes int64, err error) {
 	err = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrPermission) {
+			return nil
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
 		info, err := d.Info()
-		if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			return nil
+		case err != nil:
 			return err
 		}
 		bytes += info.Size()

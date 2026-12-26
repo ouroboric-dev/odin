@@ -324,7 +324,8 @@ the branch is gone and what to do, or names that file. A repository that the run
 a later commit of the run changed or took back, goes with the commits and is not named. What `ygg` cannot tell keeps the copy too. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
 of `config.yaml`, when a link stands in place of it, `runs/`, the project's copy or `copy.json`, or when the copy holds
 another run or a bump, or a `ygg` works in it, or when anything but the project's copy and `copy.json` lies in `<work>/runs/<id>`. A removal of a copy that stops halfway
-says what to do: the same command with `--discard-unpushed` then ends it. No folder that something is mounted in is removed at any level: unmount it first. A run those flags cannot judge, whose `run.json` cannot be read or has no last
+says what to do: the same command with `--discard-unpushed` then ends it. No folder that something is mounted in is removed at any level: unmount it first. None is removed in part either: a folder in it that you may not empty, such as one that
+a container's user owns, refuses the run at levels `run` and `clone`, and the message gives the `podman unshare rm -rf` that removes those folders; run the same command again after it. A run those flags cannot judge, whose `run.json` cannot be read or has no last
 update, is listed as skipped and not selected. The command prints the plan first, one line a run with its decision
 and the bytes that would go, and changes nothing unless `--apply` is given: without it, it exits 3; `--dry-run` changes
 nothing, with `--apply` too, and exits 0 when the plan can go, 2 when a run is refused. `--yes` is not a flag of `ygg run rm`: `ygg run rm <run-id> --yes` is refused as an unknown flag, removes nothing and exits 2.
@@ -349,8 +350,7 @@ has no `sandbox:` section is refused (exit 2), with the ways out: `--config` nam
 twin id and of the engine, not that of a lock that cannot be read; `--level forget` needs neither. Every id and path it prints with a control character in it is quoted. It never follows a
 symlink: one in what goes, such as those that a package manager puts in `node_modules/.bin`, goes as a link, and what it leads to stays. One in the place of a
 folder on the way to the run, or of a file or folder directly in the run's folder, refuses the run at levels `run` and `clone`. Nothing makes it run on its own. Exit codes: 0 done, 1 a removal failed, or a run changed between the plan
-and the removal (a lock taken, a run that moved; nothing of its project is removed), and a folder a container's user
-owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--apply`.
+and the removal (a lock taken, a run that moved; nothing of its project is removed), 2 refused or bad usage, 3 needs `--apply`.
 
 The dashboard asks the same engine: `<workspace>/runs/api/clean-plan?id=<run>&level=<level>[&discard_unpushed=true]`
 answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`, and for a run in a copy `copy`, the folder that goes whole, and `notes`, the lines on squash-merged commits that go), asked with every run of the

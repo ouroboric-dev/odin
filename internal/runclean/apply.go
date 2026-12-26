@@ -26,7 +26,7 @@ type Doctor func(project string) error
 // plan Make did not make, and a blocked one.
 //
 // It looks again before it removes anything: every run is still the index's, of its shape, not running, its folders
-// real folders with no mount in them, its records no symlinks, and at level clone the clone holds no other run. When one is not, it removes
+// real folders with no mount in them and nothing that this user may not remove, its records no symlinks, and at level clone the clone holds no other run. When one is not, it removes
 // nothing. Then, project by project, it calls doctor for the project; takes the project's runs lock and the lock of
 // each of its runs, never waiting, so a ygg that holds one keeps the whole project; with them held looks at each run
 // again, unpushed work too; then removes each run folder, or the whole copy that a run works in, and takes its lines out of the index at once. At level clone
@@ -74,6 +74,11 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 				return nil, fmt.Errorf("%s: nothing removed", reason)
 			}
 			if reason := sameEngine(d.Dir, p.engine, p.config, probe); reason != "" {
+				return nil, fmt.Errorf("%s: nothing removed", reason)
+			}
+		}
+		if d.Level != Forget {
+			if reason := stuck(d); reason != "" {
 				return nil, fmt.Errorf("%s: nothing removed", reason)
 			}
 		}
@@ -152,6 +157,11 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 					return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
 				}
 			}
+		}
+	}
+	for _, d := range ds { // last, as a container may have written until it was stopped
+		if reason := stuck(d); reason != "" {
+			return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
 		}
 	}
 	for _, d := range ds {
