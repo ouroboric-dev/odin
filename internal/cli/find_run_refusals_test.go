@@ -80,6 +80,7 @@ func TestEveryPrintedCommandNamesTheProject(t *testing.T) {
 		{"reject that fails", runAtAGate, []string{"run", "reject", "ID", "GATE", "--reason", "again"}, []string{"run resume"}},
 		{"retry of a task that waits for another", givenUp, []string{"run", "retry", "ID", "gallery-T004"}, []string{"run retry"}},
 		{"retry that cannot tell", hidden, []string{"run", "retry", "ID", "gallery-T002"}, []string{"run resume"}},
+		{"retry", givenUp, []string{"run", "retry", "ID", "gallery-T002", "--mode", "step-by-step"}, []string{"run approve", "run reject"}},
 		{"status of an interrupted run", interrupted, []string{"view", "status", "ID"}, []string{"run resume"}},
 		{"doctor of an interrupted run", interrupted, []string{"doctor"}, []string{"run resume"}},
 		{"review of the screens", uiToy, []string{"run", "review", "ID", "GATE", "--export", "EXPORT"}, []string{"run approve", "run reject"}},
@@ -313,6 +314,62 @@ func TestAPlantedRunIsNotTaken(t *testing.T) {
 	}
 }
 
+// A run in place that is taken for the folder that a person stands in, while the work folder gives no answer, may be a planted
+// one: a line says so. A person who names the project knows which run it is.
+//
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestARunTakenWithoutTheWorkFolderIsSaid(t *testing.T) {
+	work := workFolder(t)
+	dir, id := runAtAGate(t)
+	other, otherID := runAtAGate(t)
+	t.Chdir(dir)
+	config := filepath.Join(os.Getenv("YGG_HOME"), "config.yaml")
+	good := read(t, config)
+	said := func(what string, want bool, words ...string) {
+		t.Helper()
+		for _, args := range [][]string{{"view", "status", id}, {"view", "metrics", "--compare", id, id}} {
+			_, _, errOut := ygg(t, args...)
+			var warned []string
+			for line := range strings.Lines(errOut) {
+				if strings.HasPrefix(line, "ygg: warning: ") {
+					warned = append(warned, line)
+				}
+			}
+			if !want {
+				if len(warned) != 0 {
+					t.Errorf("%s, %q: %q", what, args, warned)
+				}
+				continue
+			}
+			if len(warned) == 0 || args[1] == "status" && len(warned) != 1 {
+				t.Errorf("%s, %q: the warnings are %q", what, args, warned)
+				continue
+			}
+			wants(t, what, warned[0], append(words, "run "+id, dir, "--project")...)
+		}
+		if _, _, errOut := ygg(t, "view", "status", id, "--project", dir); strings.Contains(errOut, "warning") {
+			t.Errorf("%s, with --project: %s", what, errOut)
+		}
+	}
+	said("the work folder has no such run", false)
+	put(t, config, "folder: relative\n")
+	said("a config.yaml that is wrong", true, config, "not an absolute path")
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	said("no config.yaml", true, config)
+	put(t, config, good)
+	copied := intoItsCopy(t, work, other, otherID)
+	if err := os.CopyFS(run.Dir(dir, otherID), os.DirFS(run.Dir(copied, otherID))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(runcopy.Root(work, otherID), runcopy.File)); err != nil {
+		t.Fatal(err)
+	}
+	id = otherID
+	said("a copy that lost its copy.json", true, runcopy.Root(work, id), runcopy.File)
+}
+
 // serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
 func TestRenameTakesTheRunThatIsFound(t *testing.T) {
 	workFolder(t)
@@ -410,7 +467,7 @@ func TestARefusalOfTheFinderSaysWhatToDo(t *testing.T) {
 	if err := os.CopyFS(run.Dir(other, id), os.DirFS(run.Dir(copied, id))); err != nil {
 		t.Fatal(err)
 	}
-	refusal([]string{note, "the run is in " + other + " too: --project " + other + " takes it there"}, id)
+	refusal([]string{note, "the run is in " + other + " too, which may have been written by a run: look at it, and --project " + other + " takes it there"}, id)
 	if code, out, errOut := ygg(t, "view", "status", id, "--project", other); code != ExitDone {
 		t.Errorf("the command that the refusal names: exit %d:\n%s%s", code, out, errOut)
 	}

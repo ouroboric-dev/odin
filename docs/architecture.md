@@ -82,7 +82,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Takes no run for a person when it may be a planted one: a session can write an `umbrella.yaml` and a `.factory/runs/<id>` into its
   leaf. With no `--project`, two projects that hold the id, or one below a folder that cannot be looked into, are refused
   (`runcopy.UnsureError`) with both folders and the command with `--project`. Only the projects above the current folder are seen, so
-  a planted run whose id no project above holds is not told apart.
+  a planted run whose id no project above holds is not told apart. When the work folder gives no answer (`config.yaml` is missing or
+  wrong, or the copy there has no `copy.json`), a run in place that is taken with no `--project` is said in one line on standard error.
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.

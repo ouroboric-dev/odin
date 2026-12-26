@@ -110,7 +110,7 @@ func findFrom(work, dir, id string) (Place, error) {
 	at, found, err := findCopy(work, id)
 	switch {
 	case err != nil && len(holders) == 1 && unsure == nil:
-		return Place{}, fmt.Errorf("%w; the run is in %s too: --project %s takes it there", err, holders[0], runs.ShellWord(holders[0]))
+		return Place{}, fmt.Errorf("%w; the run is in %s too, which may have been written by a run: look at it, and --project %s takes it there", err, holders[0], runs.ShellWord(holders[0]))
 	case err != nil:
 		return Place{}, err
 	case found:
@@ -150,6 +150,22 @@ func findCopy(work, id string) (at Place, found bool, err error) {
 		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: %s is no folder", id, dir)
 	}
 	return Place{Dir: dir, Project: c.Project, Copy: c}, true, nil
+}
+
+// Unfinished is the folder of a copy of run id in the work folder that holds no copy.json, "" when there is none: a copy that
+// was never finished, or one that lost its note.
+func Unfinished(work, id string) string {
+	root := Root(work, id)
+	if work == "" {
+		return ""
+	}
+	if _, err := os.Lstat(root); err != nil {
+		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(root, File)); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	return root
 }
 
 // nowhere is the refusal of a run that is not where (" in <folder>") nor in a copy.

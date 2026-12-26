@@ -53,7 +53,7 @@ func (c *command) graph(args []string) int {
 		}
 		named := false
 		fs.Visit(func(fl *flag.Flag) { named = named || fl.Name == "project" })
-		place, err := runPlace("ygg graph --run "+runID, project, named, runID)
+		place, err := c.runPlace("ygg graph --run "+runID, project, named, runID)
 		if err != nil {
 			return c.refuse(err)
 		}
