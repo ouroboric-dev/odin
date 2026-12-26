@@ -324,7 +324,8 @@ the branch is gone and what to do, or names that file. A repository that the run
 a later commit of the run changed or took back, goes with the commits and is not named. What `ygg` cannot tell keeps the copy too. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
 of `config.yaml`, when a link stands in place of it, `runs/`, the project's copy or `copy.json`, or when the copy holds
 another run or a bump, or a `ygg` works in it, or when anything but the project's copy and `copy.json` lies in `<work>/runs/<id>`. A removal of a copy that stops halfway
-says what to do: the same command with `--discard-unpushed` then ends it. No folder that something is mounted in is removed at any level: unmount it first. A run those flags cannot judge, whose `run.json` cannot be read or has no last
+says what to do: the same command with `--discard-unpushed` then ends it. No folder that something is mounted in is removed at any level: unmount it first. None is removed in part either: a folder in it that you may not empty, such as one that
+a container's user owns, refuses the run at levels `run` and `clone`, and the message names those folders. It gives the `podman unshare rm -rf` that removes them only once no container of the run is left on its engine: until then it says how to stop them (`ygg run clean`), and with `--no-containers`, or in the dashboard, nobody looks. Where `ygg` could not look into a folder outside `.factory/`, the message says so and gives the command that lists it first, as it can hold work that is nowhere else. A path with a character that does not show gets no command: remove that folder by hand. Run the same command again after it. A run those flags cannot judge, whose `run.json` cannot be read or has no last
 update, is listed as skipped and not selected. The command prints the plan first, one line a run with its decision
 and the bytes that would go, and changes nothing unless `--apply` is given: without it, it exits 3; `--dry-run` changes
 nothing, with `--apply` too, and exits 0 when the plan can go, 2 when a run is refused. `--yes` is not a flag of `ygg run rm`: `ygg run rm <run-id> --yes` is refused as an unknown flag, removes nothing and exits 2.
@@ -335,7 +336,7 @@ that holds a run not named, a `clone` whose leaves `ygg-run-prs.sh` pushed (`prs
 opened the umbrella's pull request from the clone's documents (`umbrella-pr.txt` missing or empty; unless
 `--discard-unpushed`), and an id the index does not hold are refused with the way out, and nothing is removed while one
 is, unless `--skip-refused`. At levels `run` and `clone` the containers are stopped through the sandbox engine of
-`--config` (default `factory.yaml`), as ygg run clean --apply stops them, before the folder goes, since the folder is what ties a container to its run. That sweep is the one ygg run clean uses: it stops the leftover containers of every stopped run of the
+`--config`, as ygg run clean --apply stops them, before the folder goes, since the folder is what ties a container to its run. That sweep is the one ygg run clean uses: it stops the leftover containers of every stopped run of the
 project, not only those of the runs named. It finds a run's containers by the run's id alone, so a run whose id another
 run folder of the index holds too, in any project (an experiment's cells keep the frozen run's id), could have its
 containers stopped by a clean of the other: until the sandbox's labels name the project, levels `run` and `clone`
@@ -343,13 +344,14 @@ refuse a project that holds a run of such an id (stopping the other run lifts no
 forget the other folder first with `ygg run rm <id> --project <its project> --level forget`), and a run whose lock
 cannot be read (no `/proc/locks`: the sweep cannot tell a live run from a stopped one). On a filesystem whose device numbers in `/proc/locks` differ from those stat gives, such as a btrfs subvolume, ygg finds the lock's holder by the lock file, which names the process that took the lock last and when that process started, or else through the process that has the lock file open. The config each run recorded (`config_path` of its `run.json`) must name
 the same sandbox engine as `--config`, by another path too; a run whose recorded config is not known, does not load or
-names another engine is refused, naming `--config <the recorded config>`. A recorded config inside a project counts only with the bytes that the run recorded or when it is committed, and a `--config` file with the recorded bytes stands for it. A config that is not there, does not load or
+names another engine is refused, naming `--config <the recorded config>`. Without `--config` it is the config that the runs recorded, the first
+that can be used, so the command works from any folder, and `factory.yaml` of the current folder when none can; it prints the engine's address with the config's path. A config that you did not name and that lies inside a project, recorded or of the current folder, counts only with the bytes that a run recorded, also when it is committed: else name one with `--config`. A `--config` file with the recorded bytes stands for it. A config that is not there, does not load or
 has no `sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or
 `--no-containers`, which removes the folders and leaves their containers (the plan says so), and lifts the check of a
-twin id and of the engine, not that of a lock that cannot be read; `--level forget` needs neither. Every id and path it prints with a control character in it is quoted. It never follows or removes through a
-symlink, and nothing makes it run on its own. Exit codes: 0 done, 1 a removal failed, or a run changed between the plan
-and the removal (a lock taken, a run that moved; nothing of its project is removed), and a folder a container's user
-owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--apply`.
+twin id and of the engine, not that of a lock that cannot be read; `--level forget` needs neither. Every id and path it prints with a control character in it is quoted. It never follows a
+symlink: one in what goes, such as those that a package manager puts in `node_modules/.bin`, goes as a link, and what it leads to stays. One in the place of a
+folder on the way to the run, or of a file or folder directly in the run's folder, refuses the run at levels `run` and `clone`. Nothing makes it run on its own. Exit codes: 0 done, 1 a removal failed, or a run changed between the plan
+and the removal (a lock taken, a run that moved; nothing of its project is removed), 2 refused or bad usage, 3 needs `--apply`.
 
 The dashboard asks the same engine: `<workspace>/runs/api/clean-plan?id=<run>&level=<level>[&discard_unpushed=true]`
 answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`, and for a run in a copy `copy`, the folder that goes whole, and `notes`, the lines on squash-merged commits that go), asked with every run of the

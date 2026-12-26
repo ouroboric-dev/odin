@@ -170,7 +170,7 @@ func restOf(work string, d Decision, probe Probe) error {
 	}
 	defer r.Close()
 	if err := r.RemoveAll(name); err != nil {
-		return removeError(rest, err)
+		return &notRemoved{rest, err}
 	}
 	return nil
 }
@@ -207,13 +207,13 @@ func removeCopy(root, name, id string) error {
 	}
 	defer sub.Close()
 	if err := emptyBut(sub, root, name, ".factory", "runs", id, "run.json"); err != nil {
-		return fmt.Errorf("%w; then run the same command again, with --discard-unpushed: what is left of the copy cannot be judged any more", err)
+		return err
 	}
 	if err := sub.RemoveAll(name); err != nil {
-		return removeError(filepath.Join(root, name), err)
+		return &notRemoved{filepath.Join(root, name), err}
 	}
 	if err := copies.RemoveAll(filepath.Base(root)); err != nil {
-		return removeError(root, err)
+		return &notRemoved{root, err}
 	}
 	return nil
 }
@@ -240,7 +240,7 @@ func emptyBut(parent *os.Root, at, name string, way ...string) error {
 			continue
 		}
 		if err := r.RemoveAll(n); err != nil {
-			return removeError(filepath.Join(at, n), err)
+			return &notRemoved{filepath.Join(at, n), err}
 		}
 	}
 	if len(way) == 1 || !slices.Contains(names, way[0]) {

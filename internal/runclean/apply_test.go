@@ -190,7 +190,8 @@ func TestApplyReadsTheIndexAgain(t *testing.T) {
 	sameSnap(t, "gone from the index", snapshot(t, project), before)
 }
 
-// A symlink in what would go, or on the way to it, is refused and never followed: its target stays.
+// A symlink on the way to what would go, or in the place of a record of the run, is refused; one further down goes as a
+// link (TestLinksGoAsLinks). None is followed: its target stays.
 func TestSymlinkIsNeverFollowed(t *testing.T) {
 	t.Parallel()
 	outside := t.TempDir()
@@ -205,7 +206,7 @@ func TestSymlinkIsNeverFollowed(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, lvl := range []Level{Run, Clone} {
-			refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, newProbe()), "symlink", filepath.Join(a.Dir, "outputs", "link"))
+			ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: lvl}, newProbe()))
 		}
 		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Forget}, newProbe()))
 	})
@@ -216,7 +217,7 @@ func TestSymlinkIsNeverFollowed(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(project, "node_modules")); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()), "symlink")
+		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()))
 		ok(t, one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Run}, newProbe()))
 	})
 	t.Run("a symlinked project", func(t *testing.T) {
@@ -293,14 +294,17 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		a, b := addRun(t, p1, idA, true), addRun(t, p2, idB, true)
 		ix := index(t, a, b)
 		plan := mustMake(t, []runindex.Ref{a, b}, Request{IDs: []string{idA, idB}, Level: Run}, newProbe())
-		readOnly(t, filepath.Dir(b.Dir))
-		var doc doctor
-		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		removed, err := Apply(plan, ix, newProbe(), func(p string) error {
+			if p == p2 {
+				readOnly(t, filepath.Dir(b.Dir))
+			}
+			return nil
+		})
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want %s removed and an error", removed, err, a.Dir)
 		}
-		if !strings.Contains(err.Error(), "podman unshare rm -rf '"+b.Dir+"'") || !strings.Contains(err.Error(), "container") {
-			t.Errorf("error %q does not name the way out", err)
+		if !strings.Contains(err.Error(), filepath.Dir(b.Dir)) || !strings.Contains(err.Error(), "Nothing of "+p2+" removed") {
+			t.Errorf("error %q does not name the folder in the way", err)
 		}
 		if _, err := os.Lstat(b.Dir); err != nil {
 			t.Errorf("%s: %v", b.Dir, err)
@@ -333,14 +337,20 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		a := addRun(t, project, idA, true)
 		ix := index(t, a)
 		plan := mustMake(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe())
-		readOnly(t, w)
+		probe := newProbe()
+		probe.mounts = func() ([]string, error) { // the last look before the clone goes, and after its run went
+			if _, err := os.Lstat(a.Dir); err != nil {
+				readOnly(t, w)
+			}
+			return nil, nil
+		}
 		var doc doctor
-		removed, err := Apply(plan, ix, newProbe(), doc.run)
+		removed, err := Apply(plan, ix, probe, doc.run)
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want the run removed and an error", removed, err)
 		}
-		if !strings.Contains(err.Error(), "podman unshare rm -rf '"+project+"'") || !strings.Contains(err.Error(), "container") {
-			t.Errorf("error %q does not name the way out", err)
+		if !strings.Contains(err.Error(), project) || !strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "podman") {
+			t.Errorf("error %q does not say what stopped it, or gives a command for the whole clone", err)
 		}
 		if got := dirsOf(t, ix); len(got) != 0 {
 			t.Errorf("index %v, want the removed run gone", got)
@@ -791,13 +801,6 @@ func TestTakeLockNamesItsHolder(t *testing.T) {
 		}
 		release()
 		write(t, path, longer)
-	}
-}
-
-func TestShellQuote(t *testing.T) {
-	t.Parallel()
-	if got, want := shellQuote("/w/it's here"), `'/w/it'\''s here'`; got != want {
-		t.Errorf("shellQuote = %s, want %s", got, want)
 	}
 }
 

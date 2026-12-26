@@ -53,6 +53,7 @@ case "$1" in
   ps)
     case "$*" in
       *label=dev.ouroboric.ygg.gateway*) answer gateways "[]" ;;
+      *label=ygg.grader*--format*) answer graders "[]" ;;
       *--format*) answer left "[]" ;;
       *) echo c1 ;;
     esac ;;

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -337,8 +338,8 @@ func TestACopyOfAnotherWorkFolder(t *testing.T) {
 	sameSnap(t, "a thawed run", snapshot(t, thawed), without(before, a.Dir))
 }
 
-// A removal that stops halfway says so, and the index keeps the run. What the plan reads goes last, so the same command
-// ends it once the person did what the message says.
+// A removal that stops halfway, at a folder that came after the last look, says so. What the plan reads goes last, so the
+// same command names the folder, and ends the removal once the person did what the message says.
 func TestACopyThatGoesInPart(t *testing.T) {
 	t.Parallel()
 	if os.Getuid() == 0 {
@@ -355,9 +356,6 @@ func TestACopyThatGoesInPart(t *testing.T) {
 			root, a := addCopy(t, work, idA)
 			stuck := filepath.Join(root, filepath.FromSlash(at))
 			write(t, filepath.Join(stuck, "x"), "")
-			if err := os.Chmod(stuck, 0o500); err != nil {
-				t.Fatal(err)
-			}
 			t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })
 			ix, probe := index(t, a), newProbe()
 			remove := func() ([]string, error) {
@@ -366,18 +364,43 @@ func TestACopyThatGoesInPart(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(a.Dir, "run.json")); err != nil {
 					probe.engineErr[a.Dir] = err
 				}
-				p, err := Make([]runindex.Ref{a}, Request{Dirs: []string{a.Dir}, Level: Run, Work: work, DiscardUnpushed: true}, probe)
+				p, err := Make([]runindex.Ref{a}, Request{Dirs: []string{a.Dir}, Level: Run, Work: work, DiscardUnpushed: true, Left: noneLeft}, probe)
 				if err != nil {
 					t.Fatal(err)
 				}
-				ok(t, p.Decisions[0])
+				if d := p.Decisions[0]; d.Refused {
+					return nil, errors.New(d.Reason)
+				}
 				return Apply(p, ix, probe, (&doctor{}).run)
 			}
+			// The rest of a delivery makes the removal ask for the mounts once more, after its last look.
+			gitDir := filepath.Join(t.TempDir(), ".git")
+			write(t, filepath.Join(gitDir, "HEAD"), gitHead)
+			for _, d := range []string{"objects", "refs", "ygg-" + idA} {
+				if err := os.MkdirAll(filepath.Join(gitDir, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, err := json.Marshal(runcopy.Copy{Version: 1, Run: idA, Project: "/srv/studio", Name: "studio", GitDir: gitDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(root, runcopy.File), string(b))
+			probe.mounts = func() ([]string, error) {
+				if strings.Contains(string(debug.Stack()), "runclean.restOf") {
+					return nil, os.Chmod(stuck, 0o500)
+				}
+				return nil, nil
+			}
 			gone, err := remove()
+			probe.mounts = nil
 			if err == nil || gone != nil {
 				t.Fatalf("removed %q, %v", gone, err)
 			}
-			refused(t, Decision{Refused: true, Reason: err.Error()}, filepath.Join(root, "studio"), "podman unshare rm -rf", "the same command again")
+			refused(t, Decision{Refused: true, Reason: err.Error()}, "podman unshare rm -rf '"+stuck+"'", "the same command again, with --discard-unpushed")
+			if _, err := os.Lstat(filepath.Join(root, "studio", "README.md")); at == "studio/.factory/cache" && err == nil {
+				t.Error("nothing went, so this is no removal that stopped halfway")
+			}
 			if strings.Contains(err.Error(), "rm -rf '"+filepath.Join(root, "studio")+"'") {
 				t.Errorf("the command takes the records too, so that no second try can go: %v", err)
 			}
@@ -391,6 +414,14 @@ func TestACopyThatGoesInPart(t *testing.T) {
 				t.Errorf("run.json did not stay for the second try: %v", err)
 			}
 
+			if got := dirsOf(t, ix); !slices.Equal(got, []string{a.Dir}) {
+				t.Errorf("the index holds %q", got)
+			}
+			gone, err = remove()
+			if err == nil || gone != nil {
+				t.Fatalf("removed %q, %v", gone, err)
+			}
+			refused(t, Decision{Refused: true, Reason: err.Error()}, "podman unshare rm -rf '"+stuck+"'", "the same command again")
 			if err := os.Chmod(stuck, 0o700); err != nil {
 				t.Fatal(err)
 			}

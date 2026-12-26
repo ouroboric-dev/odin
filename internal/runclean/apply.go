@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/ouroboric-dev/odin/internal/lock"
@@ -26,7 +25,7 @@ type Doctor func(project string) error
 // plan Make did not make, and a blocked one.
 //
 // It looks again before it removes anything: every run is still the index's, of its shape, not running, its folders
-// real folders with no symlink and no mount in them, and at level clone the clone holds no other run. When one is not, it removes
+// real folders with no mount in them and nothing that this user may not remove, its records no symlinks, and at level clone the clone holds no other run. When one is not, it removes
 // nothing. Then, project by project, it calls doctor for the project; takes the project's runs lock and the lock of
 // each of its runs, never waiting, so a ygg that holds one keeps the whole project; with them held looks at each run
 // again, unpushed work too; then removes each run folder, or the whole copy that a run works in, and takes its lines out of the index at once. At level clone
@@ -77,12 +76,14 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 				return nil, fmt.Errorf("%s: nothing removed", reason)
 			}
 		}
+		if d.Level != Forget {
+			if reason := p.advice().stuck(d); reason != "" {
+				return nil, fmt.Errorf("%s. Nothing removed", reason)
+			}
+		}
 		if d.Level == Clone {
 			if reason := cloneHolds(d.Project, func(dir string) bool { return going[dir] }, probe, true); reason != "" {
 				return nil, errors.New(reason)
-			}
-			if err := noLink(d.Project); err != nil {
-				return nil, err
 			}
 			if !p.discard {
 				if reason := umbrellaWaits(d.Project); reason != "" {
@@ -157,6 +158,11 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 			}
 		}
 	}
+	for _, d := range ds { // last, as a container may have written until it was stopped
+		if reason := p.advice().stuck(d); reason != "" {
+			return nil, fmt.Errorf("%s. Nothing of %s removed", reason, quote(project))
+		}
+	}
 	for _, d := range ds {
 		what, remove := d.Dir, func() error { return removeRun(project, d.Run) }
 		if d.Copy != "" {
@@ -169,7 +175,7 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 		}
 		if err := remove(); err != nil {
 			if _, statErr := os.Lstat(what); !errors.Is(statErr, fs.ErrNotExist) {
-				return gone, err
+				return gone, p.advice().halfway(d, err)
 			}
 		}
 		gone = append(gone, d.Dir)
@@ -183,20 +189,23 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 	if reason := cloneHolds(project, func(string) bool { return false }, probe, false); reason != "" {
 		return gone, errors.New(reason)
 	}
-	return gone, removeClone(project)
+	if err := removeClone(project); err != nil {
+		return gone, p.advice().halfway(ds[0], err)
+	}
+	return gone, nil
 }
 
 // forget takes the lock of each run of ds, looks at each again, and takes their lines out of the index. A run whose
 // folder is gone has no lock to take: nothing can run there.
 func forget(ds []Decision, ix *runindex.Index, probe Probe) ([]string, error) {
-	release, err := lockRuns("", ds, true)
+	release, locked, err := lockRuns("", ds, true)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	dirs := make([]string, 0, len(ds))
 	for _, d := range ds {
-		if _, err := check(d, ix, probe, true); err != nil {
+		if _, err := check(d, ix, probe, locked[d.Dir]); err != nil {
 			return nil, err
 		}
 		dirs = append(dirs, d.Dir)
@@ -230,7 +239,7 @@ func markOf(dir string) mark {
 // no runs lock: a sibling that advances walks the shared leaves, never a stopped run's folder. It returns the
 // function that releases them all.
 func lockAll(project string, ds []Decision) (func(), error) {
-	releaseRuns, err := lockRuns(project, ds, false)
+	releaseRuns, _, err := lockRuns(project, ds, false)
 	if err != nil {
 		return nil, err
 	}
@@ -253,9 +262,11 @@ func lockAll(project string, ds []Decision) (func(), error) {
 
 // lockRuns takes the lock of each run of ds, never waiting. For forget, which removes no folder, a run with no lock
 // to take (its folder gone, a symlink or no folder, its lock file missing or a symlink) is nothing to lock, and no
-// lock file is made; otherwise such a run refuses them.
-func lockRuns(project string, ds []Decision, forget bool) (func(), error) {
+// lock file is made; otherwise such a run refuses them. The same holds for a run whose folder is reached through a link.
+// locked is the run folders whose lock was taken.
+func lockRuns(project string, ds []Decision, forget bool) (release func(), locked map[string]bool, err error) {
 	var releases []func()
+	locked = map[string]bool{}
 	releaseAll := func() {
 		for _, r := range slices.Backward(releases) {
 			r()
@@ -266,10 +277,19 @@ func lockRuns(project string, ds []Decision, forget bool) (func(), error) {
 		if where == "" {
 			where = d.Project
 		}
-		r, err := takeLock(filepath.Join(d.Dir, "lock"), !forget)
+		var r func()
+		err := errNoLock
+		if reason := runFolder(d.Project, d.Dir); reason == "" {
+			r, err = takeLock(filepath.Join(d.Dir, "lock"), !forget)
+		} else if _, serr := os.Lstat(d.Dir); errors.Is(serr, fs.ErrNotExist) {
+			err = fmt.Errorf("%s: %w %w", quote(reason), errNoLock, fs.ErrNotExist)
+		} else {
+			err = fmt.Errorf("%s: %w", quote(reason), errNoLock)
+		}
 		switch {
 		case err == nil:
 			releases = append(releases, r)
+			locked[d.Dir] = true
 			continue
 		case errors.Is(err, errNoLock) && forget:
 			continue
@@ -277,14 +297,14 @@ func lockRuns(project string, ds []Decision, forget bool) (func(), error) {
 		releaseAll()
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return nil, fmt.Errorf("the folder of run %s is gone: another clean may have removed it; nothing of %s removed", d.Run, where)
+			return nil, nil, fmt.Errorf("the folder of run %s is gone: another clean may have removed it; nothing of %s removed", d.Run, where)
 		case errors.Is(err, lock.ErrHeld):
-			return nil, fmt.Errorf("run %s is in use by another ygg process: nothing of %s removed; ygg view status %s --project %s shows it; %s",
-				d.Run, where, d.Run, d.Project, stopIt)
+			return nil, nil, fmt.Errorf("run %s is in use by another ygg process: nothing of %s removed; %s%s",
+				d.Run, quote(where), shows(d.Run, d.Project), stopIt)
 		}
-		return nil, fmt.Errorf("run %s: %w: nothing of %s removed", d.Run, err, where)
+		return nil, nil, fmt.Errorf("run %s: %w: nothing of %s removed", d.Run, err, where)
 	}
-	return releaseAll, nil
+	return releaseAll, locked, nil
 }
 
 // errNoLock is why takeLock found no lock it may take: no real folder holds it, or the lock file is missing (and not
@@ -298,7 +318,7 @@ const lockMode fs.FileMode = 0o644
 // lock, and never waits: a held lock is lock.ErrHeld. It writes into the file which process holds it, as lock.Take
 // does. Unlike lock.Take it makes no folder, so it never brings back a run folder another clean removed (a missing
 // folder is fs.ErrNotExist and errNoLock), and it never follows a symlink: a lock file is made, when create is set,
-// only in a real folder and only when it is not there. Every other lock it cannot take is errNoLock.
+// only in a real folder and only when it is not there. Nor does it take a lock file with more than one name. Every other lock it cannot take is errNoLock.
 func takeLock(path string, create bool) (func(), error) {
 	path = filepath.Clean(path)
 	if reason := realDir(filepath.Dir(path)); reason != "" {
@@ -330,6 +350,9 @@ func takeLock(path string, create bool) (func(), error) {
 	if now, err := os.Lstat(path); err != nil || !opened.Mode().IsRegular() || !os.SameFile(opened, now) {
 		return nil, errors.Join(fmt.Errorf("%s is not the lock file ygg opened: %w", path, errNoLock), err, f.Close())
 	}
+	if st, ok := opened.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 { // ygg writes into it
+		return nil, errors.Join(fmt.Errorf("%s has more than one name: %w", quote(path), errNoLock), f.Close())
+	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			err = fmt.Errorf("%s: %w", path, lock.ErrHeld)
@@ -344,7 +367,7 @@ func takeLock(path string, create bool) (func(), error) {
 
 // check is why d's run cannot go now, or nil, and the index's last line of it: the index no longer holds it as it
 // did, it is not of its shape, it runs (asked of probe unless locked: the caller holds its lock), or at level run and
-// clone its folders are not real folders or hold a symlink, or something is mounted in what goes.
+// clone its folders are not real folders or one of its records is a symlink, or something is mounted in what goes.
 func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.Line, error) {
 	l, ok := ix.Last(d.Dir)
 	if !ok || l.Run != d.Run {
@@ -375,19 +398,10 @@ func check(d Decision, ix *runindex.Index, probe Probe, locked bool) (runindex.L
 	if reason := mounted(goes, probe); reason != "" {
 		return l, fmt.Errorf("%s: nothing removed", reason)
 	}
-	return l, noLink(d.Dir)
-}
-
-// noLink is an error when dir holds a symlink, or cannot be read.
-func noLink(dir string) error {
-	_, link, err := scan(dir)
-	if err != nil {
-		return err
+	if reason := linkedRecord(d.Dir); reason != "" {
+		return l, errors.New(reason)
 	}
-	if link != "" {
-		return errors.New(symlink(dir, link))
-	}
-	return nil
+	return l, nil
 }
 
 // removeRun removes project/.factory/runs/id through an os.Root of each folder on the way, each opened only after
@@ -414,22 +428,10 @@ func removeRun(project, id string) error {
 		return err
 	}
 	if err := runs.RemoveAll(id); err != nil {
-		return removeError(dir, err)
+		return &notRemoved{dir, err}
 	}
 	return nil
 }
-
-// removeError is the error of a folder path that did not go; a permission error names the way out, as a container's
-// user may own files in it.
-func removeError(path string, err error) error {
-	if errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("remove %s: %w; it may hold files that a container's user owns: podman unshare rm -rf %s removes them", path, err, shellQuote(path))
-	}
-	return fmt.Errorf("remove %s: %w", path, err)
-}
-
-// shellQuote is s in single quotes for a shell, a single quote in it written '\”.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // openRoot opens dir as an os.Root and refuses it when it is not the folder Lstat sees at dir: a symlink swapped in.
 func openRoot(dir string) (*os.Root, error) {
@@ -496,15 +498,12 @@ func same(r *os.Root, before fs.FileInfo, path string) error {
 	return nil
 }
 
-// removeClone removes the clone project, then its work folder when nothing is left in it but the files allowed
-// beside a clone.
+// removeClone removes the clone project through an os.Root of its work folder, so that a link in it goes and is never
+// followed, then the work folder when nothing is left in it but the files allowed beside a clone.
 func removeClone(project string) error {
 	work := filepath.Dir(project)
 	if reason := cloneShape(project); reason != "" {
 		return errors.New(reason)
-	}
-	if err := noLink(project); err != nil {
-		return err
 	}
 	r, err := openRoot(work)
 	if err != nil {
@@ -515,7 +514,7 @@ func removeClone(project string) error {
 		return err
 	}
 	if err := r.RemoveAll("project"); err != nil {
-		return removeError(project, err)
+		return &notRemoved{project, err}
 	}
 	if _, goes := workGoes(work); !goes {
 		return nil
