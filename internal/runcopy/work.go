@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	runs "github.com/ouroboric-dev/odin/internal/run"
 )
@@ -77,56 +78,72 @@ func lookForWork(ctx context.Context, root string, c *Copy) error {
 		return errWork
 	}
 	dir := filepath.Join(root, c.Name)
-	top := filepath.Join(dir, ".git")
-	if info, err := os.Lstat(top); errors.Is(err, fs.ErrNotExist) {
-		if part {
-			return nothingIn(dir, "")
+	own := filepath.Join(dir, ".git")
+	projects := []string{own} // the git folders of the project and of those below it
+	for path, l := range c.Leaves {
+		if l.Kind == schema.ChildUmbrella {
+			projects = append(projects, filepath.Join(dir, path, ".git"))
 		}
-		return errWork
-	} else if err != nil {
-		return err
-	} else if !info.IsDir() {
-		return errWork
 	}
-	repos, err := repositories(dir)
+	for _, at := range projects {
+		if info, err := os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
+			if !part {
+				return errWork
+			}
+			if err := nothingIn(filepath.Dir(at), ""); err != nil {
+				return err
+			}
+			if at == own {
+				return nil
+			}
+		} else if err != nil {
+			return err
+		} else if !info.IsDir() {
+			return errWork
+		}
+	}
+	repos, err := repositories(dir, projects)
 	if err != nil {
 		return err
 	}
-	trees, starts := map[string]string{".": dir}, map[string]string{".": c.Start} // by repository
-	known := map[string]bool{}                                                    // the working trees that are looked at
+	trees, starts, tips := map[string]string{own: dir}, map[string]string{own: c.Start}, map[string][]string{own: c.Tips} // by git folder
+	known := map[string]bool{}                                                                                            // the working trees that are looked at
 	for path, l := range c.Leaves {
-		at, tree := filepath.Join("modules", l.Name), filepath.Join(dir, path)
+		tree := filepath.Join(dir, path)
 		known[tree] = true
+		at, err := c.GitDirIn(dir, path)
+		if err != nil {
+			return err
+		}
 		if slices.Contains(repos, at) {
-			trees[at], starts[at] = tree, l.Start
+			trees[at], starts[at], tips[at] = tree, l.Start, l.Tips
 		} else if !part {
 			return errWork
 		} else if err := nothingIn(tree, ".git"); err != nil {
 			return err
 		}
 	}
-	for _, rel := range repos {
-		if trees[rel] == "" { // no note tells it
+	for _, gitDir := range repos {
+		if trees[gitDir] == "" { // no note tells it
 			if part {
 				return errWork
 			}
-			at, err := ask(ctx, filepath.Join(top, rel), "config", "--get", "core.worktree")
+			at, err := ask(ctx, gitDir, "config", "--get", "core.worktree")
 			if err != nil {
 				return err
 			}
 			if at == "" || filepath.IsAbs(at) {
 				return errWork
 			}
-			trees[rel] = filepath.Join(top, rel, at)
+			trees[gitDir] = filepath.Join(gitDir, at)
 		}
-		known[trees[rel]] = true
+		known[trees[gitDir]] = true
 	}
-	for _, rel := range repos {
-		gitDir := filepath.Join(top, rel)
+	for _, gitDir := range repos {
 		if part {
-			err = lookAtPart(ctx, gitDir, trees[rel], starts[rel], filepath.Base(root), known)
-		} else if err = historyOf(ctx, gitDir, rel, filepath.Base(root), c); err == nil {
-			err = filesOf(ctx, at(gitDir), trees[rel], known)
+			err = lookAtPart(ctx, gitDir, trees[gitDir], starts[gitDir], filepath.Base(root), known)
+		} else if err = historyOf(ctx, gitDir, filepath.Base(root), tips[gitDir]); err == nil {
+			err = filesOf(ctx, at(gitDir), trees[gitDir], known)
 		}
 		if err != nil {
 			return err
@@ -149,24 +166,29 @@ func nothingIn(dir, but string) error {
 	return err
 }
 
-// repositories is the git folders in the .git of the project's copy at dir, from there: "." and those of its submodules. A repository in
-// the working tree, a git folder that lost its HEAD, and a file beside the git folders of the submodules is errWork.
-func repositories(dir string) (found []string, err error) {
-	top := filepath.Join(dir, ".git")
+// repositories is the git folders of the project's copy at dir: those of projects, the git folders of its projects, and the ones of their
+// submodules in there. A repository in a working tree, a git folder that lost its HEAD, and a file beside the git folders of the
+// submodules is errWork.
+func repositories(dir string, projects []string) (found []string, err error) {
 	return found, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(top, p)
-		if err != nil {
-			return err
+		rel, held := "", false // where p is in the git folder of a project
+		for _, top := range projects {
+			if rel, err = filepath.Rel(top, p); err != nil {
+				return err
+			}
+			if held = filepath.IsLocal(rel); held {
+				break
+			}
 		}
 		inside, err := isGitDir(filepath.Dir(p)) // a part of a git folder
 		if err != nil {
 			return err
 		}
 		if !d.IsDir() {
-			if filepath.IsLocal(rel) && !inside {
+			if held && !inside {
 				return errWork
 			}
 			return nil
@@ -175,7 +197,7 @@ func repositories(dir string) (found []string, err error) {
 		if err != nil {
 			return err
 		}
-		if !filepath.IsLocal(rel) { // in the working tree
+		if !held { // in a working tree
 			if is {
 				return errWork
 			}
@@ -185,7 +207,7 @@ func repositories(dir string) (found []string, err error) {
 			return fs.SkipDir // but for the one of its submodules
 		}
 		if is {
-			found = append(found, rel)
+			found = append(found, p)
 			return nil
 		}
 		if _, err := os.Lstat(filepath.Join(p, "objects")); rel == "." || !errors.Is(err, fs.ErrNotExist) {
@@ -325,23 +347,14 @@ func noRefOf(ctx context.Context, gitDir, id string) error {
 	return err
 }
 
-// historyOf is errWork when the repository of gitDir, which is at rel in the git folder of the project's copy, has a ref of the run id or a
-// commit that ygg did not copy there.
-func historyOf(ctx context.Context, gitDir, rel, id string, c *Copy) error {
+// historyOf is errWork when the repository of gitDir has a ref of the run id or a commit that ygg did not copy there: tips is what its
+// refs named then.
+func historyOf(ctx context.Context, gitDir, id string, tips []string) error {
 	if err := noRefOf(ctx, gitDir, id); err != nil {
 		return err
 	}
-	var known []string
-	if rel == "." {
-		known = append(known, c.Tips...)
-	}
-	for _, l := range c.Leaves {
-		if rel == filepath.Join("modules", l.Name) {
-			known = append(known, l.Tips...)
-		}
-	}
 	var not strings.Builder
-	for _, commit := range known {
+	for _, commit := range tips {
 		not.WriteString("^" + commit + "\n")
 	}
 	own := ""

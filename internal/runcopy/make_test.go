@@ -126,8 +126,8 @@ func whole(t *testing.T, c *Copy, dir string) {
 	at := map[string]string{"": c.Start}
 	for path, l := range c.Leaves {
 		at[path] = l.Start
-		if want := filepath.Join(dir, ".git", "modules", l.Name); run(t, filepath.Join(dir, path), "rev-parse", "--absolute-git-dir") != want {
-			t.Errorf("the git folder of %s is not %s", path, want)
+		if want, err := c.GitDirIn(dir, path); err != nil || run(t, filepath.Join(dir, path), "rev-parse", "--absolute-git-dir") != want {
+			t.Errorf("the git folder of %s is not %s, %v", path, want, err)
 		}
 	}
 	for path, commit := range at {

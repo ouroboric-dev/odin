@@ -37,7 +37,7 @@ func PinOf(ctx context.Context, own, operator, path string) (Pin, error) {
 	if err != nil {
 		return pin, err
 	}
-	if pin.GitDir, err = (&source{project: p}).gitDirOf(&leaf{path: path, submodule: modules[path]}); err != nil || pin.GitDir == "" {
+	if pin.GitDir, err = (&source{project: p}).gitDirOf(&leaf{at: path, submodule: modules[path]}); err != nil || pin.GitDir == "" {
 		return pin, err
 	}
 	err = pin.compare(ctx)

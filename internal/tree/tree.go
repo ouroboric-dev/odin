@@ -23,12 +23,13 @@ import (
 type Node struct {
 	Path       string             // relative to the root; "" is the root
 	Dir        string             // its working copy
-	GitDir     string             // the root's .git, or <parent's git dir>/modules/<name>
+	GitDir     string             // the root's .git, or <parent's git dir>/modules/<name>; an umbrella's in a run's copy is its own .git
 	Kind       schema.ChildKind   // the root is an umbrella
 	Owner      string             // as its parent records it; the root's own
 	Visibility gungnir.Visibility // likewise
 	Umbrella   *schema.Umbrella   // an umbrella's umbrella.yaml; nil for a leaf, or one not checked out
 	Present    bool               // checked out
+	inCopy     bool               // in a run's copy
 }
 
 // FindRoot walks up from dir, a node of the tree, to the root: every umbrella on the way must list
@@ -169,7 +170,7 @@ func rootNode(ctx context.Context, root string) (Node, error) {
 		return Node{}, err
 	}
 	return Node{Dir: root, GitDir: gitDir, Kind: schema.ChildUmbrella, Owner: u.Owner, Visibility: u.Visibility,
-		Umbrella: u, Present: true}, nil
+		Umbrella: u, Present: true, inCopy: isCopy(root)}, nil
 }
 
 // child returns parent's child at path p, checking it out first if checkout is set.
@@ -183,6 +184,11 @@ func child(ctx context.Context, parent Node, p string, checkout bool) (Node, err
 		return Node{}, fmt.Errorf("%s: submodule %s: %w", filepath.Join(parent.Dir, ".gitmodules"), p, err)
 	}
 	gitDir := filepath.Join(parent.GitDir, "modules", name)
+	if parent.inCopy && rec.Kind == schema.ChildUmbrella {
+		if gitDir, err = ownGitDir(parent.Dir, p); err != nil {
+			return Node{}, err
+		}
+	}
 	// "present" is Odin's own fact: the submodule's git dir, which the parent holds, exists. Never
 	// `git submodule status`, which runs git inside the leaf and so reads the leaf's own .git file,
 	// which the leaf's code can rewrite (decision 3).
@@ -191,6 +197,9 @@ func child(ctx context.Context, parent Node, p string, checkout bool) (Node, err
 		present = false
 	} else if err != nil {
 		return Node{}, err
+	}
+	if !present && checkout && parent.inCopy { // the copy got all that it has when it was made
+		return Node{}, fmt.Errorf("the run's copy has no repository %s any more", gitDir)
 	}
 	if !present && checkout {
 		// Only this submodule, and not recursively (spec §3.3 rules 5 and 6).
@@ -201,7 +210,7 @@ func child(ctx context.Context, parent Node, p string, checkout bool) (Node, err
 	}
 	n := Node{Path: filepath.Join(parent.Path, p), Dir: filepath.Join(parent.Dir, p),
 		GitDir: gitDir, Kind: rec.Kind, Owner: rec.Owner,
-		Visibility: rec.Visibility, Present: present}
+		Visibility: rec.Visibility, Present: present, inCopy: parent.inCopy}
 	if present && rec.Kind == schema.ChildUmbrella {
 		if n.Umbrella, err = schema.LoadUmbrella(n.Dir); err != nil {
 			return Node{}, fmt.Errorf("%s is listed as an umbrella: %w", n.Path, err)
