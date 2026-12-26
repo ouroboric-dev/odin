@@ -29,7 +29,7 @@ import (
 // Exit codes.
 const (
 	ExitDone    = 0 // the run finished, or the command succeeded
-	ExitFailed  = 1 // a node failed; fix the cause, then resume
+	ExitFailed  = 1 // a node failed, or a branch could not be delivered; fix the cause, then resume
 	ExitRefused = 2 // bad usage or config: nothing ran
 	ExitStopped = 3 // the run waits at an approval point
 	ExitPaused  = 4 // the provider takes no more requests for now; resume once it does
@@ -74,7 +74,7 @@ const usage = `usage:
   ygg models     [--models <file>] [--folder <dir>] start | stop | status | load <name> | template <name> | clean [--state] [--weights]
   ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]   (advanced)
   ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
-exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused: the provider takes no more requests for now,
+exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refused, 3 stopped at an approval point, 4 paused: the provider takes no more requests for now,
   5 done, with tasks given up (unattended)
 `
 
@@ -131,6 +131,8 @@ type command struct {
 
 	warned    map[string]bool // the warnings of projectRuns that were printed: one that every project shares is printed once
 	noFolders bool            // ygg view status leaves the project and the folder out: a person pastes the text
+
+	beforeLock, beforeDelivery func() // tests only: called by resumeDelivery between its two looks, and with the lock held
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -387,6 +389,9 @@ func (c *command) resume(args []string) int {
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
 	}
+	if code, ok := c.resumeDelivery(f.place, pos[0]); ok {
+		return code
+	}
 	done, err := c.checkThenSendPending(f, pos[0], false)
 	if err != nil {
 		return c.refuse(err)
@@ -399,7 +404,7 @@ func (c *command) resume(args []string) int {
 	defer r.Close()
 	switch r.State.Status {
 	case run.StatusDone:
-		return c.refuse(fmt.Errorf("run %s is done; there is nothing to resume", r.State.ID))
+		return c.refuse(nothingToResume(r.State.ID))
 	case run.StatusStopped:
 		// Save keeps a --mode switch made at this pause; advance then reports the gate it waits at.
 		if err := r.Save(); err != nil {
@@ -617,13 +622,7 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	}
 	switch out.Status {
 	case run.StatusDone:
-		if blocked := blockedTasks(r.State); len(blocked) > 0 {
-			fmt.Fprintf(c.out, "Run %s is done, with %d task(s) given up. They are listed first, because they need you:\n%s", id, len(blocked), strings.Join(blocked, ""))
-			fmt.Fprintf(c.out, "To take one up again, with the tasks that depend on it: %s [--reason \"...\"]\n", r.State.Command("run retry", "<task>"))
-			return ExitBlocked
-		}
-		fmt.Fprintf(c.out, "Run %s is done.\n", id)
-		return ExitDone
+		return c.reportDone(r.State, runcopy.Place{}, nil, nil)
 	case run.StatusStopped:
 		approve, reject := engine.Approvable(r), engine.Rejectable(r)
 		gates := filepath.Join(r.Dir, "gates")
@@ -717,6 +716,10 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 			status += " (no ygg process holds it: interrupted; " + run.Command(named, "run resume", s.ID) + ")"
 		}
 	}
+	owed := c.owed(place, s, dir)
+	if len(owed) > 0 {
+		status = notDelivered(s.ID)
+	}
 	fmt.Fprintf(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
 		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)
 	if !c.noFolders {
@@ -731,6 +734,9 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 	}
 	if s.Pending != "" {
 		fmt.Fprintf(c.out, "waiting:  %s (%s)\n", s.Pending, s.PendingGate)
+	}
+	for _, why := range owed {
+		fmt.Fprintf(c.out, "delivery: %s\n", why)
 	}
 	for _, line := range blockedTasks(s) {
 		fmt.Fprintf(c.out, "blocked:  %s", line)

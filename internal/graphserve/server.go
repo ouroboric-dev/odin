@@ -80,7 +80,7 @@ func NewServer(o Options) (*Server, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, work: o.Work, runs: runview.NewReader(16),
+	srv := &Server{cfg: o.Config, path: o.ConfigPath, open: o.Open, project: o.Project, work: o.Work, runs: newReader(o.Work),
 		key: hex.EncodeToString(b), start: o.Start, output: o.Output, probe: o.Probe, credentials: o.Credentials, answers: &answers{running: map[string]bool{}}}
 	if o.Config.Sandbox != nil {
 		srv.engine = o.Config.Sandbox.Engine

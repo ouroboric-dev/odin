@@ -7,6 +7,7 @@ package delivery
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -410,7 +411,7 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 	if ok, err := runcopy.IsGitDir(d.copy.GitDir); err != nil {
 		return err
 	} else if !ok {
-		return fmt.Errorf("the project's git folder %s is not there any more", d.copy.GitDir)
+		return fmt.Errorf("the project's git folder %s is not there any more. If the project was moved, put it back there", d.copy.GitDir)
 	}
 	if e.Created {
 		if _, err := os.Lstat(e.GitDir); errors.Is(err, fs.ErrNotExist) {
@@ -433,7 +434,7 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 	if ok, err := runcopy.IsGitDir(e.GitDir); err != nil {
 		return err
 	} else if !ok {
-		return fmt.Errorf("its repository %s is not there any more", e.GitDir)
+		return fmt.Errorf("its repository %s is not there any more. If it was moved, put it back there", e.GitDir)
 	}
 	to := repo(e.GitDir)
 	at, err := resolve(ctx, e.GitDir, d.branch)
@@ -455,7 +456,7 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 	if trees, err := d.checkedOut(ctx, e.GitDir); err != nil {
 		return err
 	} else if len(trees) > 0 {
-		return fmt.Errorf("the branch %s is checked out in a working tree of %s, so it is not moved: switch to another branch there", e.Branch, e.GitDir)
+		return fmt.Errorf("the branch %s is checked out in %s, so it was not moved. Switch to another branch there", e.Branch, strings.Join(trees, " and "))
 	}
 	if busy, err := d.inUse(e.GitDir); err != nil {
 		return err
@@ -658,6 +659,12 @@ func read(runDir, id string) (*schema.Delivery, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	var form struct {
+		Version int `json:"version"`
+	}
+	if json.Unmarshal(data, &form) == nil && form.Version > 1 {
+		return nil, fmt.Errorf("%s has version %d, and this ygg reads version 1: a newer ygg wrote it", file, form.Version)
+	}
 	d, err := schema.ParseDelivery(file, data)
 	if err == nil && d.Run != id {
 		return nil, fmt.Errorf("%s is of run %s", file, d.Run)
@@ -710,6 +717,51 @@ func text(err error) string { return strings.ToValidUTF8(err.Error(), "\uFFFD") 
 func Recorded(runDir, id string) (map[string]schema.DeliveredRepo, error) {
 	f, err := read(runDir, id)
 	return byPath(f), err
+}
+
+// OnBranch reports whether the run's branch still stands where r, a delivered entry, was delivered. It does not when the person removed
+// the branch or built on it since, or when the repository is gone. It starts no program; what cannot be read says nothing against it.
+func OnBranch(r schema.DeliveredRepo, id string) bool {
+	at, err := readRef(r.GitDir, "refs/heads/"+run.Branch(id))
+	return at == r.Landed || err != nil && !errors.Is(err, fs.ErrNotExist)
+}
+
+// CheckCopy reads all that the run added to the copy of p, in the project and in each repository below it that the run landed in or
+// made, and returns what cannot be read.
+func CheckCopy(ctx context.Context, p runcopy.Place) error {
+	own := filepath.Join(p.Dir, ".git")
+	added := func(gitDir, start string) error {
+		args := []string{"rev-list", "--quiet", "--objects", "--verify-objects", mainRef}
+		if start != "" {
+			args = append(args, "^"+start)
+		}
+		_, err := repo(gitDir).Run(ctx, args...)
+		return err
+	}
+	if err := added(own, p.Copy.Start); err != nil {
+		return err
+	}
+	names, err := runcopy.SubmoduleNames(ctx, own, mainRef)
+	if err != nil {
+		return err
+	}
+	starts := map[string]string{} // by name; none for a repository that the run made
+	for _, name := range names {
+		starts[name] = ""
+	}
+	for _, l := range p.Copy.Leaves {
+		starts[l.Name] = l.Start
+	}
+	for _, name := range slices.Sorted(maps.Keys(starts)) {
+		gitDir, err := runcopy.GitDirOf(own, name)
+		if err == nil {
+			err = added(gitDir, starts[name])
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // repo is the repository of gitDir with no working tree named.

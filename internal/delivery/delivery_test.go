@@ -798,7 +798,7 @@ func TestAgain(t *testing.T) {
 		gitIn(t, r.project, "worktree", "add", "-q", aside, "ygg/"+runID)
 		d := r.deliver(t)
 		wantStates(t, d, "engine/a pending, . pending")
-		holds(t, "the reason", of(t, d, "engine/a").Reason, "checked out")
+		holds(t, "the reason", of(t, d, "engine/a").Reason, "the branch ygg/"+runID+" is checked out in "+filepath.Join(r.project, "engine/a")+", so it was not moved. Switch to another branch there")
 		same(t, "the branch", at(t, r.modules("engine/a")), of(t, first, "engine/a").Landed)
 		same(t, "the status", gitIn(t, leafDir, "status", "--porcelain")+gitIn(t, aside, "status", "--porcelain"), "")
 		gitIn(t, leafDir, "checkout", "-q", "--detach")
@@ -866,7 +866,21 @@ func TestAgain(t *testing.T) {
 		}
 		d := r.deliver(t)
 		wantStates(t, d, "engine/a pending, engine/b delivered")
-		holds(t, "the reason", of(t, d, "engine/a").Reason, r.modules("engine/a"))
+		holds(t, "the reason", of(t, d, "engine/a").Reason, r.modules("engine/a"), "If it was moved, put it back there")
+	})
+	t.Run("the project was moved", func(t *testing.T) {
+		r := begin(t, "engine/a")
+		r.land(t, "engine/a", "one.txt")
+		if err := os.Rename(r.project, r.project+"-moved"); err != nil {
+			t.Fatal(err)
+		}
+		d := r.deliver(t)
+		wantStates(t, d, "engine/a pending")
+		holds(t, "the reason", of(t, d, "engine/a").Reason, filepath.Join(r.project, ".git"), "If the project was moved, put it back there")
+		if err := os.Rename(r.project+"-moved", r.project); err != nil {
+			t.Fatal(err)
+		}
+		wantStates(t, r.deliver(t), "engine/a delivered")
 	})
 }
 
@@ -1061,6 +1075,11 @@ func TestAnotherRunsFiles(t *testing.T) {
 	nothing("delivery.json")
 	if open, why := Undelivered(r.place, r.state, r.runDir); !open || len(why) != 1 || !strings.Contains(why[0], other) {
 		t.Errorf("Undelivered is %v, %q", open, why)
+	}
+	put(t, filepath.Join(r.runDir, schema.DeliveryFile), `{"version":2,"run":"`+runID+`","more":1}`)
+	nothing("a newer delivery.json")
+	if _, why := Undelivered(r.place, r.state, r.runDir); len(why) != 1 || !strings.Contains(why[0], "has version 2, and this ygg reads version 1: a newer ygg wrote it") {
+		t.Errorf("Undelivered is %q", why)
 	}
 }
 

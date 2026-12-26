@@ -10,6 +10,8 @@
 //                                          request, a run in a copy, a mount in the folder; else a plain refusal
 //   YggClean.unpushed(reason)              whether a refusal is for work no pull request holds: the one the person may
 //                                          let go, with a tick of their own
+//   YggClean.inCopy(plan)                  whether a plan is of a run in a copy
+//   YggClean.boxWords(copy)                what the box of a discard says: for a run in a copy, or for one in place
 //   YggClean.plan(fetch, id, level, discard) -> { kind, level, bytes, reason, discard, unpushed }: GET api/clean-plan.
 //                                          With copy too, the folder that goes whole, for a run in a copy, and notes, the
 //                                          lines on commits that go although their changes are held.
@@ -129,6 +131,10 @@ var YggClean = (function () {
     return { lead: p.lead || 'The plan could not be read.', detail: p.reason, tone: 'refused' };
   }
 
+  function inCopy(p) { return !!p && (!!p.copy || p.kind === 'refused' && /works in a copy/.test(p.reason)); }
+
+  function boxWords(copy) { return copy ? 'Discard work that is nowhere else' : 'Discard work no pull request holds'; }
+
   function offer(p, ticked, seen) {
     var box = seen === true || ticked === true;
     if (p && p.kind === 'ok') return { confirm: p.discard === (ticked === true) ? 'ready' : 'disabled', box: box };
@@ -197,5 +203,5 @@ var YggClean = (function () {
     return { ok: true, log: json.log, ended: ended(json.log) };
   }
 
-  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, words: words, offer: offer, start: start, log: log, ended: ended, endNote: endNote, goneNote: goneNote, routes: routes };
+  return { levels: LEVELS, size: size, why: why, unpushed: unpushed, plan: plan, inCopy: inCopy, boxWords: boxWords, words: words, offer: offer, start: start, log: log, ended: ended, endNote: endNote, goneNote: goneNote, routes: routes };
 })();

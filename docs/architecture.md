@@ -90,7 +90,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
-- Delivers a finished run of a copy (`internal/delivery`; no command calls it yet): `Deliver` puts what landed into the
+- Delivers a finished run of a copy (`internal/delivery`; `ygg run resume` calls it for a run that is done and not delivered): `Deliver` puts what landed into the
   operator's repositories as the branch `ygg/<run-id>`, and changes no other ref, index, working tree or `FETCH_HEAD` there. A
   leaf's branch is at the leaf's `main` in the copy. The project's is one commit on the start commit (`refs/ygg/<run-id>/umbrella`
   in the copy holds it), with the run's documents and pins: the pointers of the submodules that were there stay at the start
@@ -113,6 +113,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   So `delivered` says that the branch was put there once, not that the commits are still there. `Undelivered` says what is left to deliver and starts no
   program: it reads `delivery.json`, the checkpoints of `run.json`, and, for the project itself, whether the copy's `main` is still
   the commit that `refs/ygg/<run-id>/delivered` names, which `Deliver` sets at its end.
+- Finishes a delivery with `ygg run resume` (`internal/cli/deliver.go`). The command looks at `run.json` and `delivery.Undelivered` before
+  it reads a config, sends a tracker update that waits or opens the run, so nothing but the copy and the operator's repositories
+  can stop it. It takes the run's lock, looks again, calls `Deliver` alone, and gives the run an end line in the index when its last
+  line there is none. It names `ygg run report` for a tracker update that is kept, since sending one needs the config and a credential.
+  After a delivery that failed, `delivery.CheckCopy` reads all objects that the run added, and only then `ygg` says that nothing is lost.
+  `delivery.OnBranch` tells an entry of an earlier delivery whose branch is gone or was built on. `reportDone` prints what became of the work, and is the one place that gives the exit code of a delivery. The status,
+  `doctor` and the lists (`runview.Reader.Work` is the work folder that they look for copies in) ask `Undelivered` too, and
+  say nothing while a ygg holds the run's lock, since that one may be delivering. The status of `run report --redact` leaves the reasons
+  out: they name folders.
 - Lists the runs of a project (`runcopy.RunsOf`): those in place in it and those of every copy whose `copy.json` names it, links
   resolved, in the order of their ids. The range of `view metrics`, `view board`, `run rm` and `run clean` with `--project`,
   `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be

@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/delivery"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runname"
 )
 
@@ -37,6 +39,11 @@ type runRecord struct {
 	Usage        *struct {
 		CostUSD *float64 `json:"cost_usd"`
 	} `json:"usage"`
+	Leaves map[string]struct { // what delivery.Undelivered reads of them
+		Base       string `json:"base"`
+		Checkpoint string `json:"checkpoint"`
+		Landed     string `json:"landed"`
+	} `json:"leaves"`
 }
 
 // listed is what List read of a run.json: the file's Lstat before the read, and the record, or why it has none.
@@ -85,7 +92,9 @@ func (r *Reader) List(project string) (*schema.RunList, error) {
 			continue
 		}
 		now[id] = l
-		runs = append(runs, listEntry(id, l.rec, l.heading, filepath.Join(abs, runsFolder, id, "lock")))
+		e := listEntry(id, l.rec, l.heading, filepath.Join(abs, runsFolder, id, "lock"))
+		r.addUndelivered(&e, l.rec, filepath.Join(abs, runsFolder, id))
+		runs = append(runs, e)
 	}
 	r.listed[abs] = now
 	sortRuns(runs)
@@ -149,6 +158,7 @@ func (r *Reader) ListRuns(workspaceDir string, refs []RunRef) *schema.RunList {
 		}
 		r.byDir[at.dir] = l
 		e = listEntry(at.id, l.rec, l.heading, filepath.Join(at.dir, "lock"))
+		r.addUndelivered(&e, l.rec, at.dir)
 		for _, f := range []struct {
 			from string
 			to   **string
@@ -295,6 +305,26 @@ func listEntry(id string, rec runRecord, heading, lockPath string) schema.RunLis
 		e.Name = &n
 	}
 	return e
+}
+
+// addUndelivered gives e, the entry of the run in dir with the record rec, the command that delivers its work: when it is done in a
+// copy, the work is not all delivered, and no ygg works on it. A delivery writes no run.json, so each list looks again.
+func (r *Reader) addUndelivered(e *schema.RunListEntry, rec runRecord, dir string) {
+	if r.Work == "" || run.Status(rec.Status) != run.StatusDone || *e.Live {
+		return
+	}
+	place, err := runcopy.At(r.Work, dir)
+	if err != nil || !place.InCopy() {
+		return // which project a damaged copy is of cannot be told, and ygg doctor says so
+	}
+	s := &run.State{ID: e.ID, Status: run.StatusDone, Leaves: map[string]run.LeafRecord{}}
+	for path, l := range rec.Leaves {
+		s.Leaves[path] = run.LeafRecord{Base: l.Base, Checkpoint: l.Checkpoint, Landed: l.Landed}
+	}
+	if open, _ := delivery.Undelivered(place, s, dir); open {
+		command := run.Command("", "run resume", e.ID)
+		e.Undelivered = &command
+	}
 }
 
 // rank is the group of a state in the list (spec §3.6): what runs, what waits for a person or the provider, what
