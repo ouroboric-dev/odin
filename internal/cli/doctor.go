@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
+	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/agent"
@@ -20,6 +21,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	projects "github.com/ouroboric-dev/odin/internal/project"
 	"github.com/ouroboric-dev/odin/internal/realm"
@@ -114,6 +116,10 @@ func (c *command) doctor(args []string) int {
 	return exit(bad)
 }
 
+// gatewayAdapters is the registry that says what a role reaches through a gateway. A test gives an adapter a gateway
+// that none has yet.
+var gatewayAdapters = adapters.All
+
 // configReader is credentials.Load of a config: the parsed config, the bytes read and the error.
 type configReader func(path string) (*schema.Factory, []byte, error)
 
@@ -173,6 +179,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 	}
 	if factory != nil {
 		c.checkCredentials(factory, report)
+		checkSessionCredentials(factory, report)
 	}
 	root := f.root
 	if root == "" {
@@ -468,6 +475,52 @@ func (c *command) checkCredentials(f *schema.Factory, report func(level, what, m
 	}
 }
 
+// checkSessionCredentials names each role whose session is given a credential, where its agent can read it: every role
+// that needs one and reaches it through no gateway. It says nothing while no adapter has a gateway, since then there is
+// no other way for any of them.
+func checkSessionCredentials(f *schema.Factory, report func(level, what, msg string)) {
+	if !slices.ContainsFunc(gatewayAdapters, func(s agent.Spec) bool { return s.Gateway != nil }) {
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
+		role := f.Roles[name]
+		credential := credentials.For(role)
+		// An adapter that refuses the role's model needs a gateway all the same: checkGatewayImage says why it refuses.
+		if need, err := gatewayAdapters.Gateway(role); credential == "" || need != nil || err != nil {
+			continue
+		}
+		report("WARN", "credentials."+credential, fmt.Sprintf("the session of the role %s is given this credential, and its agent can read it", name))
+	}
+}
+
+// checkGatewayImage says whether the engine has the gateway's image, when a role needs a gateway.
+func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *schema.Factory, report func(level, what, msg string)) {
+	needed := false
+	for _, name := range slices.Sorted(maps.Keys(f.Roles)) {
+		need, err := gatewayAdapters.Gateway(f.Roles[name])
+		if err != nil {
+			report("ERROR", "gateway", fmt.Sprintf("the role %s: %v", name, err))
+		}
+		needed = needed || need != nil
+	}
+	if !needed {
+		return
+	}
+	image := gleipnir.Image()
+	switch has, err := gateway.HasImage(c.ctx, gateway.EngineOf(d, "")); {
+	case err != nil:
+		report("ERROR", "gateway", "cannot tell whether the image "+image+" is there: "+err.Error())
+	case !has:
+		of := "--all"
+		if f.Realms == nil {
+			of = "--realm <realm>"
+		}
+		report("ERROR", "gateway", fmt.Sprintf("the image %s is missing; build it: ygg sandbox build %s --config %s", image, of, run.ShellWord(configPath)))
+	default:
+		report("OK", "gateway", "the image "+image+" is there")
+	}
+}
+
 // adapterWarnings asks the adapter of each role, in the roles' sorted order, for its warnings (agent.Spec.Doctor): each
 // is "<what>: <message>", with {role} where the role's name goes. It returns each with its role's name put in. An
 // adapter reads a variable from environ, the "NAME=value" lines ygg was started with.
@@ -549,6 +602,7 @@ func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath st
 	} else {
 		report("OK", "devcontainer", "CLI "+v)
 	}
+	c.checkGatewayImage(d, configPath, f, report)
 	left, settled := c.findLeftovers(d, project, runs, f, report)
 	for _, l := range left {
 		report("WARN", l.what(), l.advice(project))

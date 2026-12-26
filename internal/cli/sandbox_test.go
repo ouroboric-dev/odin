@@ -45,10 +45,12 @@ func stubEngine(t *testing.T) (log string) {
 	write("podman", `d=$(dirname "$0")
 echo "podman $*" >> "$d/calls.log"
 answer() { if [ -f "$d/$1" ]; then cat "$d/$1"; else echo "$2"; fi; }
+[ "$1 $2" = "network ls" ] && { answer gateway-networks "[]"; exit 0; }
 case "$1" in
   info) echo "$(answer rootless true) 5.7.1" ;;
   ps)
     case "$*" in
+      *label=dev.ouroboric.ygg.gateway*) answer gateways "[]" ;;
       *--format*) answer left "[]" ;;
       *) echo c1 ;;
     esac ;;
@@ -60,9 +62,11 @@ case "$1" in
     esac ;;
   network) [ "$2" = exists ] && exit 1 ;;
   image) case "$2 $3" in
+      "exists localhost/ygg-gateway:"*) [ ! -f "$d/no-gateway-image" ] || exit 1 ;;
       "exists localhost/ygg-stack-"*) [ -f "$d/built-$(echo "$3" | tr '/:' '__')" ] || exit 1 ;;
     esac ;;
-  build) case "$*" in *-t\ localhost/ygg-factory-stack:*) [ -f "$d/fail-factory" ] && exit 1 ;; esac
+  build) case "$*" in *-t\ localhost/ygg-gateway:*) [ -f "$d/fail-gateway" ] && exit 1 ;; esac
+    case "$*" in *-t\ localhost/ygg-factory-stack:*) [ -f "$d/fail-factory" ] && exit 1 ;; esac
     prev=; for a in "$@"; do
       [ "$prev" = -t ] && case "$a" in localhost/ygg-stack-*) touch "$d/built-$(echo "$a" | tr '/:' '__')" ;; esac
       prev=$a

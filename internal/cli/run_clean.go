@@ -43,6 +43,8 @@ func (l leftover) named() string {
 		return "the sandbox of " + l.thing
 	case leftPod:
 		return "the empty pod " + l.thing
+	case leftGateway, leftNetwork:
+		return "the " + l.kind + " " + l.thing
 	}
 	return fmt.Sprintf("the grader container %.12s", l.thing)
 }
@@ -311,9 +313,12 @@ func (c *command) cleanFind(p *cleanProject) (left []leftover, failed bool) {
 		return left, false
 	}
 	report := func(level, what, msg string) {
-		if level == "ERROR" {
+		switch {
+		case level == "ERROR":
 			fmt.Fprintf(c.err, "ygg run clean: %s: %s: %s\n", shown(p.dir), what, shown(msg))
 			failed = true
+		case level == "WARN" && what == "gateways": // why a gateway is left is said: the next run of it meets it
+			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), shown(msg))
 		}
 	}
 	d, done, ok := c.engine(p.factory, report)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -22,12 +23,15 @@ const (
 	leftBump    = "bump sandbox"
 	leftPod     = "pod"
 	leftGrader  = "grader"
+
+	leftGateway = "gateway container"
+	leftNetwork = "gateway network"
 )
 
 // leftover is a thing that a run or a bump left running or standing: found by ygg doctor, which only names it, and
 // applied by ygg run rm (and ygg run clean), which stops or removes it.
 type leftover struct {
-	kind  string // leftProcess, leftSandbox, leftBump, leftPod or leftGrader
+	kind  string // leftProcess, leftSandbox, leftBump, leftPod, leftGrader, leftGateway or leftNetwork
 	id    string // the run or bump that left it
 	thing string // the leaf, the pod, the container id or the process group, as the kind says
 	state string
@@ -47,6 +51,8 @@ func (l leftover) what() string {
 		return "sandboxes"
 	case leftPod:
 		return "pods"
+	case leftGateway, leftNetwork:
+		return "gateways"
 	}
 	return "graders"
 }
@@ -62,6 +68,10 @@ func (l leftover) describe() string {
 		return fmt.Sprintf("run %s left the sandbox of %s (%s)", l.id, l.thing, l.state)
 	case leftPod:
 		return fmt.Sprintf("run %s left the empty pod %s (%s)", l.id, l.thing, l.state)
+	case leftGateway:
+		return fmt.Sprintf("run %s left the gateway container %s (%s)", l.id, l.thing, l.state)
+	case leftNetwork:
+		return fmt.Sprintf("run %s left the gateway network %s", l.id, l.thing)
 	}
 	return fmt.Sprintf("run %s left the grader container %.12s (%s)", l.id, l.thing, l.state)
 }
@@ -117,6 +127,8 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 	if f.Grader != nil {
 		left = append(left, c.findGraders(d, project, runs, report)...)
 	}
+	// Last: a network goes only once nothing is on it, the sandboxes above among it.
+	left = append(left, c.findGateways(d, project, runs, report)...)
 	return left, settled
 }
 
@@ -279,6 +291,48 @@ func (c *command) findGraders(d *sandbox.Driver, project string, runs []runcopy.
 	return left
 }
 
+// findGateways lists the gateway containers and networks that a killed ygg left, by their label, that no live run
+// holds, whatever status the run records. A container that runs stays, with its network: a gateway whose ygg is gone
+// ends by itself after eight seconds, so one that runs is fed by a ygg that no lock here shows. Nothing is said when
+// there is none.
+func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy.Run, report func(level, what, msg string)) (left []leftover) {
+	e := gateway.EngineOf(d, "")
+	all, err := gateway.Leftovers(c.ctx, e)
+	if err != nil {
+		report("ERROR", "gateways", err.Error())
+		return nil
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	fed := map[string]bool{} // the runs whose gateway runs
+	containers := 0
+	for _, g := range all { // the containers come first
+		kind, thing := leftGateway, "gateway container "+g.Name
+		if g.Network {
+			kind, thing = leftNetwork, "gateway network "+g.Name
+		} else {
+			containers++
+		}
+		dirs := dirsOf(project, runs, g.Run)
+		switch {
+		case len(dirs) == 0:
+			report("WARN", "gateways", fmt.Sprintf("%s of run %s belongs to another project; ygg run clean in that project removes it", thing, g.Run))
+		case idMayBeLive("gateways", g.Run, thing, dirs, report):
+		case fed[g.Run]:
+		case g.State == "running" || g.State == "paused":
+			fed[g.Run] = true
+			report("WARN", "gateways", fmt.Sprintf("the %s of run %s is %s, so another ygg may be working on the run, and it is left alone; "+
+				"if none is: podman rm -f %s", thing, g.Run, g.State, g.Name))
+		default:
+			left = append(left, leftover{kind: kind, id: g.Run, thing: g.Name, state: g.State, verb: "remove",
+				apply: func(ctx context.Context) error { return gateway.RemoveLeftover(ctx, e, g) }})
+		}
+	}
+	report("OK", "gateways", fmt.Sprintf("%d gateway container(s) and %d network(s) of ygg runs", containers, len(all)-containers))
+	return left
+}
+
 // findProcess is the process group that the exec node of a run left running, when no live ygg holds the run. When
 // that cannot be told there is none to stop.
 func findProcess(dir string, exec *run.ExecProcess) (leftover, bool) {
@@ -301,6 +355,8 @@ func (c *command) applyLeftovers(project string, left []leftover, report func(le
 				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of bump %s: %v", l.node, l.id, err))
 			case leftSandbox:
 				report("ERROR", "sandboxes", fmt.Sprintf("couldn't stop %s of run %s: %v", l.node, l.id, err))
+			case leftGateway, leftNetwork:
+				report("ERROR", "gateways", fmt.Sprintf("couldn't remove the %s %s of run %s: %v", l.kind, l.thing, l.id, err))
 			case leftGrader:
 				report("ERROR", "graders", fmt.Sprintf("couldn't remove %.12s of run %s: %v", l.thing, l.id, err))
 			default:

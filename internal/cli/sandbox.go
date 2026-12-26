@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 
+	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/realm"
 )
 
@@ -68,6 +70,14 @@ func (c *command) sandbox(args []string) int {
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "Built:\n  %s\n  %s\n", fimgs.Work, fimgs.Firewall)
+	// One for all realms: the gateway holds no stack.
+	fmt.Fprintln(c.out, "Building the gateway's image.")
+	gimg, err := gleipnir.Build(c.ctx, gateway.EngineOf(d, work))
+	if err != nil {
+		fmt.Fprintf(c.err, "ygg: building the gateway's image failed: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprintf(c.out, "Built the gateway's image:\n  %s\n", gimg)
 	for _, st := range stacks {
 		if st.dir != "" {
 			fmt.Fprintf(c.out, "Building the stack %s from the realm's context.\n", st.ref)
