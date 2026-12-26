@@ -181,6 +181,9 @@ var writers = map[string]bool{
 	"metrics.WriteRange": true, "metrics.WriteCost": true, "metrics.WriteCapLine": true,
 }
 
+// commands are the names of a *command, by which the test knows its outputs: it refuses another name.
+var commands = map[string]bool{"c": true, "s": true, "sub": true}
+
 // outputFaults lists what a file of this package writes to an output in another way than through shell.Tell, and counts its texts.
 func outputFaults(t *testing.T, path string, src []byte) (faults []string, texts int) {
 	t.Helper()
@@ -196,6 +199,11 @@ func outputFaults(t *testing.T, path string, src []byte) (faults []string, texts
 		}
 		return b.String()
 	}
+	output := func(e ast.Expr) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		return ok && (sel.Sel.Name == "out" || sel.Sel.Name == "err") && commands[text(sel.X)]
+	}
+	again := func(e ast.Expr) bool { return text(e) == "c" && file.Name.Name == "cli" } // a second name for the command
 	for _, decl := range file.Decls {
 		in := ""
 		if f, ok := decl.(*ast.FuncDecl); ok {
@@ -220,6 +228,25 @@ func outputFaults(t *testing.T, path string, src []byte) (faults []string, texts
 			}
 			above = append(above, n)
 			fault := func(why string) { faults = append(faults, fmt.Sprintf("%s: %s", set.Position(n.Pos()), why)) }
+			switch n := n.(type) {
+			case *ast.Field: // the receiver, or a parameter
+				for _, name := range n.Names {
+					if text(n.Type) == "*command" && !commands[name.Name] {
+						fault("calls a command by another name than c, s or sub")
+					}
+				}
+			case *ast.ValueSpec:
+				if slices.ContainsFunc(n.Values, func(from ast.Expr) bool { return again(from) }) {
+					fault("calls a command by another name than c, s or sub")
+				}
+			case *ast.AssignStmt:
+				for i, from := range n.Rhs {
+					call, ok := from.(*ast.CallExpr)
+					if made := ok && (text(call.Fun) == "c.sub" || text(call.Fun) == "newCommand"); (made || again(from)) && !commands[text(n.Lhs[i])] {
+						fault("calls a command by another name than c, s or sub")
+					}
+				}
+			}
 			if call, ok := n.(*ast.CallExpr); ok {
 				switch fun := text(call.Fun); {
 				case fun == "fmt.Print" || fun == "fmt.Printf" || fun == "fmt.Println" || fun == "print" || fun == "println":
@@ -229,7 +256,7 @@ func outputFaults(t *testing.T, path string, src []byte) (faults []string, texts
 				case fun == "shell.Tell":
 					texts++
 				case strings.HasPrefix(fun, "fmt.Fprint"):
-					if to := text(call.Args[0]); to != "c.out" && to != "c.err" && to != "w" {
+					if to := text(call.Args[0]); to != "w" && !output(call.Args[0]) {
 						return true
 					}
 					for _, a := range call.Args[1:] {
@@ -255,7 +282,7 @@ func outputFaults(t *testing.T, path string, src []byte) (faults []string, texts
 					fault("writes past the Screen")
 				}
 			case "out", "err":
-				if _, ok := sel.X.(*ast.Ident); !ok {
+				if !output(sel) {
 					return true
 				}
 				switch p := parent.(type) {
@@ -273,7 +300,7 @@ func outputFaults(t *testing.T, path string, src []byte) (faults []string, texts
 						return true
 					}
 				}
-				if id := text(sel.X); in != "flush" && (id == "c" || id == "sub" || id == "s") {
+				if in != "flush" {
 					fault("gives an output away")
 				}
 			}
@@ -320,27 +347,39 @@ func TestTheOutputsAreWrittenInOnePlace(t *testing.T) {
 func TestAnotherWayToWriteIsSeen(t *testing.T) {
 	t.Parallel()
 	for body, want := range map[string]int{
-		`shell.Tell(c.err, "%v\n", err)`:                       0,
-		`fmt.Fprint(c.err, "a\n", usage)`:                      0,
-		`fmt.Fprintln(c.out, x)`:                               1,
-		`fmt.Fprintf(w, "%s\n", x)`:                            1,
-		`fmt.Println(x)`:                                       1,
-		`fmt.Fprint(os.Stderr, "a")`:                           1,
-		`w := os.Stdout`:                                       1,
-		`fmt.Fprint(c.rawErr, "a")`:                            1,
-		`c.err.Write(x)`:                                       1,
-		`w := c.err`:                                           1,
-		`var w io.Writer = c.out`:                              1,
-		`cmd.Stdout, cmd.Stderr = c.out, c.err`:                2,
-		`io.WriteString(c.out, x)`:                             1,
-		`return c.err`:                                         1,
-		`shell.Tell(c.err, "%s", shell.Own(x))`:                1,
-		`shell.Tell(c.err, "%s", shell.Own(err.Error()))`:      1,
-		`fmt.Fprint(c.err, shell.Log(x))`:                      1,
-		`shell.Tell(c.err, "%s", shell.Own(shell.Log(x)))`:     1,
-		`shell.Tell(c.err, "%s", shell.Own(inItsCopy(place)))`: 0,
+		`shell.Tell(c.err, "%v\n", err)`:                        0,
+		`fmt.Fprint(c.err, "a\n", usage)`:                       0,
+		`fmt.Fprintln(c.out, x)`:                                1,
+		`fmt.Fprintf(w, "%s\n", x)`:                             1,
+		`fmt.Println(x)`:                                        1,
+		`fmt.Fprint(os.Stderr, "a")`:                            1,
+		`w := os.Stdout`:                                        1,
+		`fmt.Fprint(c.rawErr, "a")`:                             1,
+		`c.err.Write(x)`:                                        1,
+		`w := c.err`:                                            1,
+		`var w io.Writer = c.out`:                               1,
+		`cmd.Stdout, cmd.Stderr = c.out, c.err`:                 2,
+		`io.WriteString(c.out, x)`:                              1,
+		`func (c *command) f() {}`:                              0,
+		`func (cmd *command) f() { fmt.Fprint(cmd.out, x) }`:    1,
+		`do(func(other *command) { fmt.Fprint(other.out, x) })`: 1,
+		`do(func(s *command) { fmt.Fprint(s.out, x) })`:         1,
+		`other := c`:                                            1,
+		`var other = c`:                                         1,
+		`other := c.sub(ctx, w)`:                                1,
+		`sub := c.sub(ctx, w)`:                                  0,
+		`return c.err`:                                          1,
+		`shell.Tell(c.err, "%s", shell.Own(x))`:                 1,
+		`shell.Tell(c.err, "%s", shell.Own(err.Error()))`:       1,
+		`fmt.Fprint(c.err, shell.Log(x))`:                       1,
+		`shell.Tell(c.err, "%s", shell.Own(shell.Log(x)))`:      1,
+		`shell.Tell(c.err, "%s", shell.Own(inItsCopy(place)))`:  0,
 	} {
-		faults, _ := outputFaults(t, "made-up.go", []byte("package cli\nfunc f() {\n"+body+"\n}\n"))
+		src := "package cli\nfunc f() {\n" + body + "\n}\n"
+		if strings.HasPrefix(body, "func (") {
+			src = "package cli\n" + body
+		}
+		faults, _ := outputFaults(t, "made-up.go", []byte(src))
 		if len(faults) != want {
 			t.Errorf("%s: %q, want %d", body, faults, want)
 		}

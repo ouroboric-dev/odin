@@ -141,7 +141,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   too (`ygg dashboard workspace list`, `ygg models server`, `ygg models sources`): there is no way to get it unescaped. A log that a
   person asks to see keeps its lines and loses its colours (`shell.Log`). The protocol of `ygg bridge`, and a program that gives a
   credential, write past the Screen. A program whose output a person sees (`npm`, `sudo`) is waited for alone (`runShown`): one
-  that it leaves behind does not hold `ygg`.
+  that it leaves behind does not hold `ygg`. What such a program prints later is lost, and it may end at such a print.
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
