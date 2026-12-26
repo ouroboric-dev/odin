@@ -11,7 +11,8 @@
 //   YggClean.unpushed(reason)              whether a refusal is for work no pull request holds: the one the person may
 //                                          let go, with a tick of their own
 //   YggClean.plan(fetch, id, level, discard) -> { kind, level, bytes, reason, discard, unpushed }: GET api/clean-plan.
-//                                          With copy too, the folder that goes whole, for a run in a copy.
+//                                          With copy too, the folder that goes whole, for a run in a copy, and notes, the
+//                                          lines on commits that go although their changes are held.
 //                                          kind is ok, refused, error, or absent when the server has no such route (the
 //                                          graph editor's: a 404 that is not the dashboard's JSON)
 //   YggClean.words(phase, plan, id)        -> { lead, detail, tone }: what the dialog says
@@ -92,6 +93,7 @@ var YggClean = (function () {
     var refused = json.decision === 'refused';
     var p = { kind: json.decision, level: level, bytes: refused ? 0 : Number(json.bytes) || 0, reason: reason, discard: ask, unpushed: refused && unpushed(reason) };
     if (typeof json.copy === 'string' && json.copy !== '') p.copy = json.copy;
+    if (Array.isArray(json.notes)) p.notes = json.notes;
     return p;
   }
 
@@ -114,7 +116,8 @@ var YggClean = (function () {
     }
     if (!p) return { lead: 'Choose what to delete.', detail: '', tone: '' };
     if (p.kind === 'ok' && p.copy) {
-      return { lead: okWords(p), detail: p.copy + (p.discard ? ' goes for good, also what is nowhere else.' : ' goes for good. What the run added is somewhere else too.'), tone: '' };
+      return { lead: okWords(p), detail: p.copy + (p.discard ? ' goes for good, also what is nowhere else.' : ' goes for good. What the run added is somewhere else too.') +
+        (p.notes || []).map(function (n) { return '\n' + n + '.'; }).join(''), tone: '' };
     }
     if (p.kind === 'ok') {
       return { lead: okWords(p), detail: p.discard ? 'The work no pull request holds goes with it, for good.' : '', tone: '' };

@@ -32,8 +32,9 @@ const copyMain = "refs/heads/main"
 // run-copy-and-single-repository, R24): work that was not delivered, commits that neither the operator's repository nor a
 // push holds, the documents and pins of the project, and files that are changed or not tracked. What cannot be told is a
 // line too, so that the copy stays. It changes nothing, neither in the copy nor in the operator's repositories, and runs no
-// program that the copy names.
-func (probe) Only(p runcopy.Place, id string) []string {
+// program that the copy names. notes is a line for each repository with commits that are nowhere else and count as held, since they
+// were squash-merged (squash.go).
+func (probe) Only(p runcopy.Place, id string) (found, notes []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), onlyWait)
 	defer cancel()
 	o := &only{place: p, id: id, own: filepath.Join(p.Dir, ".git"), dirs: map[string]bool{}}
@@ -49,7 +50,7 @@ func (probe) Only(p runcopy.Place, id string) []string {
 	}
 	if reason := realDir(o.own); reason != "" {
 		o.unsure("the project", errors.New(reason))
-		return o.found
+		return o.found, nil
 	}
 	repos, err := o.modules(ctx)
 	for _, r := range repos {
@@ -64,7 +65,7 @@ func (probe) Only(p runcopy.Place, id string) []string {
 	for _, r := range repos {
 		o.repository(ctx, r)
 	}
-	return o.found
+	return o.found, o.notes
 }
 
 // only is one look of Only.
@@ -74,6 +75,7 @@ type only struct {
 	recorded map[string]schema.DeliveredRepo
 	dirs     map[string]bool // the working trees of the repositories that are looked at, but for the project's own
 	found    []string
+	notes    []string
 }
 
 func (o *only) add(line string) { o.found = append(o.found, line) }
@@ -92,6 +94,14 @@ type repoIn struct {
 	pushed   string
 	ours     []string // refs that are judged in another way
 	main     string   // the ref of ours that hides no ref which stands behind it, "" for none
+}
+
+// name is what a person is told of r's place.
+func (r repoIn) name() string {
+	if r.path == "." {
+		return "the project"
+	}
+	return r.path
 }
 
 // modules is each repository below the project, those that the run made among them.
@@ -179,10 +189,7 @@ func (o *only) checkout(ctx context.Context, gitDir string) string {
 
 // repository adds what r holds alone.
 func (o *only) repository(ctx context.Context, r repoIn) {
-	what := r.path
-	if what == "." {
-		what = "the project"
-	}
+	what := r.name()
 	if is, err := runcopy.IsGitDir(r.gitDir); err != nil || !is {
 		o.unsure(what, errors.Join(err, fmt.Errorf("%s is no git folder", r.gitDir)))
 		return
@@ -319,6 +326,10 @@ func (o *only) documents(ctx context.Context, r repoIn) (at, why string, err err
 			if err != nil || len(alone) == 0 {
 				return "", "", err
 			}
+			if held, into := o.merged(ctx, r, []string{landed}); len(held) > 0 {
+				o.noteMerged("the project", len(alone), into)
+				return "", "", nil
+			}
 			return landed, "", nil
 		}
 	}
@@ -389,21 +400,41 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 			passed = append(passed, x.commit)
 		}
 	}
-	alone, err := o.alone(ctx, r, passed)
+	// The commits of the refs that no other place holds, when the commits held and their history do not count.
+	count := func(held []string) (map[string]bool, error) {
+		all, r := map[string]bool{}, r
+		r.known = slices.Concat(r.known, held)
+		for _, tips := range [][]string{passed, tips} {
+			alone, err := o.alone(ctx, r, tips)
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(all, alone)
+			if main != "" {
+				r.known = append(r.known, main)
+			}
+		}
+		return all, nil
+	}
+	alone, err := count(nil)
 	if err != nil {
 		return "", nil, err
 	}
-	if main != "" {
-		r.known = append(r.known, main)
+	if len(alone) > 0 {
+		var ends []string
+		for _, x := range refs {
+			if alone[x.commit] && !slices.Contains(ends, x.commit) {
+				ends = append(ends, x.commit)
+			}
+		}
+		if held, into := o.merged(ctx, r, ends); len(held) > 0 {
+			all := len(alone)
+			if alone, err = count(held); err != nil {
+				return "", nil, err
+			}
+			o.noteMerged(r.name(), all-len(alone), into)
+		}
 	}
-	more, err := o.alone(ctx, r, tips)
-	if err != nil {
-		return "", nil, err
-	}
-	if alone == nil {
-		alone = map[string]bool{}
-	}
-	maps.Copy(alone, more)
 	var at []string
 	for _, x := range refs {
 		if alone[x.commit] {

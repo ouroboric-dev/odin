@@ -500,6 +500,9 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 			what = fmt.Sprintf(": removes %s with everything in it", shown(d.Copy))
 		}
 		fmt.Fprintf(c.out, "run %s%s (%s), level %s: ok, %s%s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes), what)
+		for _, n := range d.Notes {
+			fmt.Fprintf(c.out, "  %s\n", shown(n))
+		}
 	}
 	fmt.Fprintf(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
 	return ok, refused

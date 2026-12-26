@@ -817,7 +817,8 @@ func TestTheLookWritesNothingInTheCopy(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	}
-	found := strings.Join(NewProbe().Only(w.place, idA), "\n")
+	lines, _ := NewProbe().Only(w.place, idA)
+	found := strings.Join(lines, "\n")
 	for _, dir := range []string{filepath.Dir(objects), objects} {
 		if err := os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)

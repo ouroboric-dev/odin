@@ -14,6 +14,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
@@ -310,5 +311,16 @@ func TestRunCleanWorkspaceSaysWhatItLeaves(t *testing.T) {
 	}
 	if calls := engineCalls(t, log); calls != "" {
 		t.Errorf("the clean reached a run that it could not place:\n%s", calls)
+	}
+}
+
+func TestThePlanNamesTheCommitsThatWereSquashMerged(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	c := &command{out: &out}
+	c.printPlan(&runclean.Plan{Decisions: []runclean.Decision{{Run: "r1", Project: "/w/runs/r1/p", Level: runclean.Run, Copy: "/w/runs/r1",
+		Notes: []string{"2 commit(s) of engine/a were squash-merged"}}}})
+	if !strings.Contains(out.String(), " with everything in it\n  2 commit(s) of engine/a were squash-merged\n1 run(s) may go") {
+		t.Errorf("the plan is:\n%s", out.String())
 	}
 }

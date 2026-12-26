@@ -116,8 +116,9 @@ func copyHolds(project, id string, probe Probe, busy bool) string {
 	return ""
 }
 
-// onlyCopy is why the copy of ref does not go without DiscardUnpushed, or "": all that it holds and nothing else does.
-func onlyCopy(work string, ref runindex.Ref, probe Probe) string {
+// onlyCopy is why the copy of ref does not go without DiscardUnpushed, or "": all that it holds and nothing else does. notes is
+// what goes with it all the same.
+func onlyCopy(work string, ref runindex.Ref, probe Probe) (reason string, notes []string) {
 	place, err := runcopy.At(work, ref.Dir)
 	var found []string
 	switch {
@@ -126,15 +127,19 @@ func onlyCopy(work string, ref runindex.Ref, probe Probe) string {
 	case !place.InCopy():
 		found = []string{"ygg cannot tell which copy it is"}
 	default:
-		for _, line := range probe.Only(place, ref.Run) {
+		lines, merged := probe.Only(place, ref.Run)
+		for _, line := range lines {
 			found = append(found, quote(line))
+		}
+		for _, line := range merged {
+			notes = append(notes, quote(line))
 		}
 	}
 	if len(found) == 0 {
-		return ""
+		return "", notes
 	}
 	return fmt.Sprintf("run %s works in a copy, %s, which holds what is nowhere else: %s. Keep what you want of it, then pass --discard-unpushed, "+
-		"which lets all of it go; --level forget leaves the folder", ref.Run, quote(runcopy.Root(work, ref.Run)), strings.Join(found, "; "))
+		"which lets all of it go; --level forget leaves the folder", ref.Run, quote(runcopy.Root(work, ref.Run)), strings.Join(found, "; ")), nil
 }
 
 // restOf removes what a killed delivery of run id left in the operator's git folder: ygg-<id>, and nothing else there. It

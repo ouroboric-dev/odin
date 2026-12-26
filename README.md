@@ -308,7 +308,10 @@ repository: work that was not delivered (`ygg run resume <run-id>` delivers it),
 of your repositories and no recorded push holds (with the refs of the copy that lead to them), documents and pins of the project, files that
 are changed or not in git, files in the folder of a submodule that `ygg` did not check out, and linked working trees. Files that git
 ignores and the run's own records do not count. A commit that only a detached `HEAD`, a stash, a bisect or a reflog of yours holds
-counts as nowhere else, and so does one whose branch you deleted after a squash merge: the message then says that the branch is gone.
+counts as nowhere else. One whose branch you deleted after a squash merge is held when a merge of it into your default branch, the local one
+or what you last fetched from `origin`, has no conflict and changes nothing. The plan then says that the commits themselves go. It is
+not held when the change was reverted there, when only a part of it was merged, when the same lines changed since, when a commit of
+the run took back a file that an earlier one had changed, or when `ygg` cannot tell; the message then says that the branch is gone.
 A commit that only a reflog of the copy holds is not looked for. What `ygg` cannot tell keeps the copy too. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
 of `config.yaml`, when a link stands in place of it, `runs/`, the project's copy or `copy.json`, or when the copy holds
 another run or a bump, or a `ygg` works in it, or when anything but the project's copy and `copy.json` lies in `<work>/runs/<id>`. A removal of a copy that stops halfway
@@ -340,7 +343,7 @@ and the removal (a lock taken, a run that moved; nothing of its project is remov
 owns names `podman unshare rm -rf`, 2 refused or bad usage, 3 needs `--apply`.
 
 The dashboard asks the same engine: `<workspace>/runs/api/clean-plan?id=<run>&level=<level>[&discard_unpushed=true]`
-answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`, and for a run in a copy `copy`, the folder that goes whole), asked with every run of the
+answers the plan of one run of that workspace (`decision`, `reason`, `bytes`, `level`, and for a run in a copy `copy`, the folder that goes whole, and `notes`, the lines on squash-merged commits that go), asked with every run of the
 index so that a run of another workspace with the same id refuses it, and changes nothing, and a POST
 of exactly `{id, level, discard_unpushed}` to `<workspace>/runs/api/clean` starts `ygg run rm <run> --level <level>
 --apply [--discard-unpushed] --project <its project> [--config <file>]` in a process of its own and answers 202; one

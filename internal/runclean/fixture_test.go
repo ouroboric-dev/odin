@@ -61,7 +61,7 @@ func (p *fakeProbe) Mounts() ([]string, error) {
 	return p.mounts()
 }
 
-func (p *fakeProbe) Only(_ runcopy.Place, id string) []string { return p.only[id] }
+func (p *fakeProbe) Only(_ runcopy.Place, id string) (found, notes []string) { return p.only[id], nil }
 
 func (p *fakeProbe) Running(dir string) (bool, bool) {
 	if p.onRunning != nil {

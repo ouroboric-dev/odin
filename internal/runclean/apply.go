@@ -140,7 +140,7 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 			return nil, err
 		}
 		if !p.discard && d.Copy != "" {
-			if reason := onlyCopy(p.work, runindex.Ref{Run: d.Run, Dir: d.Dir}, probe); reason != "" {
+			if reason, _ := onlyCopy(p.work, runindex.Ref{Run: d.Run, Dir: d.Dir}, probe); reason != "" {
 				return nil, fmt.Errorf("%s. Nothing of %s was removed", reason, project)
 			}
 		}

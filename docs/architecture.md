@@ -146,11 +146,17 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   repository (its objects borrowed for that one command) and the recorded push. The commits of the project's own `main` mix documents
   with moves of pointers, so the tree that its branch would get (`delivery.UmbrellaTree`) is compared with that of the start and of
   the delivered commit; a ref behind that `main` is counted as if `main` did not have it, since a later commit may have removed its files.
+  A commit that is in none of these is held all the same when it was squash-merged (`internal/runclean/squash.go`): `git merge-tree
+  --write-tree` of the operator's default branch (`runcopy.DefaultRefs`: the local branch, or the one last fetched) and the commit
+  ends clean and gives the very tree of that branch, and no file that the run changed on the way is as it was at the end. A
+  conflict, another tree, no commit in common, more than one merge base, an error and a default branch that cannot be told are all no.
+  It runs in an empty repository in a temporary folder that borrows the objects of both, so no config, attribute or merge driver of
+  either counts. The commits themselves go, and `Decision.Notes` says so in the plan and on the page.
   Then come the files that `git status` names, and what it does not say: files that a flag of the index hides from it, files in the
   folder of a submodule that is no repository the look knows, a `.git` that is a folder, and linked working trees. Last,
   what `delivery.Undelivered` says. All of it is one refusal, and what cannot be told is a line of it. The look
   writes in a temporary folder alone, and runs no filter, hook or monitor that the copy's config names.
-  It has limits. It does not name a commit that only a reflog holds, the message of an annotated tag whose commit is held, or a file
+  It has limits. A change that the operator's branch holds by chance, or through other commits, passes for a squash merge. It does not name a commit that only a reflog holds, the message of an annotated tag whose commit is held, or a file
   that git ignores, by `info/exclude` of the copy too. A repository of the operator that is shallow may lack the history of a
   commit that it holds. A push that `delivery.json` records is believed, and the remote is not asked. An editor that writes
   into the copy after the second look loses what it wrote.

@@ -83,6 +83,10 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
     // Without the discard the engine has found all of it somewhere else.
     const kept = await C.plan(fake(200, { decision: "ok", reason: "", bytes: 1536, level, copy: "/w/runs/r1" }), "r1", level, false);
     assert.strictEqual(plain(C.words("", kept, "r1")).detail, "/w/runs/r1 goes for good. What the run added is somewhere else too.");
+    // Commits that go although their changes are in main: said, as text.
+    const note = "2 commit(s) of engine/a were squash-merged: their changes are in main, and the commits themselves go";
+    const merged = await C.plan(fake(200, { decision: "ok", reason: "", bytes: 1536, level, copy: "/w/runs/r1", notes: [note, "b"] }), "r1", level, false);
+    assert.strictEqual(plain(C.words("", merged, "r1")).detail, "/w/runs/r1 goes for good. What the run added is somewhere else too.\n" + note + ".\nb.");
   }
   p = await C.plan(fake(200, { decision: "refused", reason: UNPUSHED, bytes: 0, level: "run" }), "r1", "run", false);
   assert.strictEqual(p.kind, "refused");
