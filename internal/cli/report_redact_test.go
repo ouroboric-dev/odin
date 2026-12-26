@@ -459,16 +459,22 @@ func TestRedactHidesAPersonalAccessToken(t *testing.T) {
 func TestFoldersAreCutWhole(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ folder, text, want string }{
-		"in the middle of a path":     {"/a", "repos/api and x/a", "repos/api and x/a"},
-		"another folder":              {"/home/ada", "/home/adam /home/ada-2 /home/ada.old /home/ada_x", "/home/adam /home/ada-2 /home/ada.old /home/ada_x"},
-		"with a path below it":        {"/home/ada", `look in /home/ada/x, "/home/ada" and '/home/ada'`, `look in [REDACTED]/x, "[REDACTED]" and '[REDACTED]'`},
-		"at both ends":                {"/home/ada", "/home/ada", "[REDACTED]"},
-		"at the end of a sentence":    {"/home/ada", "it is /home/ada. Then /home/ada: no", "it is [REDACTED]. Then [REDACTED]: no"},
-		"in JSON":                     {`/home/a"b`, `{"note":"/home/a\"b/x\n/home/a\"b"}`, `{"note":"[REDACTED]/x\n[REDACTED]"}`},
-		"in an option and an address": {"/home/ada", "--git-dir=/home/ada/x file:///home/ada/y", "--git-dir=[REDACTED]/x file://[REDACTED]/y"},
-		"that is not clean":           {"/home/./ada/", "in /home/ada/x", "in [REDACTED]/x"},
-		"the root":                    {"/", "a / b /x", "a / b /x"},
-		"none":                        {"", "a . b", "a . b"},
+		"in the middle of a path":       {"/a", "repos/api and x/a", "repos/api and x/a"},
+		"another folder":                {"/home/ada", "/home/adam /home/ada-2 /home/ada.old /home/ada_x", "/home/adam /home/ada-2 /home/ada.old /home/ada_x"},
+		"with a path below it":          {"/home/ada", `look in /home/ada/x, "/home/ada" and '/home/ada'`, `look in [REDACTED]/x, "[REDACTED]" and '[REDACTED]'`},
+		"at both ends":                  {"/home/ada", "/home/ada", "[REDACTED]"},
+		"at the end of a sentence":      {"/home/ada", "it is /home/ada. Then /home/ada: no", "it is [REDACTED]. Then [REDACTED]: no"},
+		"in JSON":                       {`/home/a"b`, `{"note":"/home/a\"b/x\n/home/a\"b"}`, `{"note":"[REDACTED]/x\n[REDACTED]"}`},
+		"in an option and an address":   {"/home/ada", "--git-dir=/home/ada/x file:///home/ada/y", "--git-dir=[REDACTED]/x file://[REDACTED]/y"},
+		"after an escaped rune in JSON": {"/home/ada", `{"note":"\u003c/home/ada/x\u003e \u001B/home/ada"}`, `{"note":"\u003c[REDACTED]/x\u003e \u001B[REDACTED]"}`},
+		"after a colour":                {"/home/ada", "\x1b[1;31m/home/ada/x\x1b[0m", "\x1b[1;31m[REDACTED]/x\x1b[0m"},
+		"after a colour in JSON":        {"/home/ada", `"\u001b[31m/home/ada/x \x1b[m/home/ada"`, `"\u001b[31m[REDACTED]/x \x1b[m[REDACTED]"`},
+		"after a flag of one letter":    {"/home/ada", "cc -I/home/ada/inc '-L/home/ada' -I/home/adam", "cc -I[REDACTED]/inc '-L[REDACTED]' -I/home/adam"},
+		"after what is no flag":         {"/a", "x-y/a --ab/a a/-I/a", "x-y/a --ab/a a/-I/a"},
+		"after two slashes":             {"/home/ada", "in //home/ada/x and a//home/ada", "in /[REDACTED]/x and a//home/ada"},
+		"that is not clean":             {"/home/./ada/", "in /home/ada/x", "in [REDACTED]/x"},
+		"the root":                      {"/", "a / b /x", "a / b /x"},
+		"none":                          {"", "a . b", "a . b"},
 	} {
 		if got := cutFolders(c.text, []string{c.folder}); got != c.want {
 			t.Errorf("%s: cutFolders(%q) = %q, want %q", name, c.text, got, c.want)

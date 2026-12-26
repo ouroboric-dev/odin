@@ -172,15 +172,24 @@ func cutFolders(text string, folders []string) string {
 // nameRune reports whether r can stand in the name of a file with no quote marks around it. More of them than these would hide less.
 func nameRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' }
 
-// beginsAPath reports whether a path can begin after before: not in the middle of one, but after the :// of an address.
+// beginsAPath reports whether a path can begin after before: not in the middle of one, but after the :// of an address, after one more
+// slash, and after what pathStart names.
 func beginsAPath(before string) bool {
-	last, _ := utf8.DecodeLastRuneInString(before)
-	return before == "" || strings.HasSuffix(before, "://") || jsonBreak.MatchString(before[max(0, len(before)-8):]) ||
-		!nameRune(last) && last != '.' && last != '/' && last != '~'
+	last, size := utf8.DecodeLastRuneInString(before)
+	if before == "" || strings.HasSuffix(before, "://") || pathStart.MatchString(before[max(0, len(before)-64):]) {
+		return true
+	}
+	if last == '/' {
+		return beginsAPath(before[:len(before)-size])
+	}
+	return !nameRune(last) && last != '.' && last != '~'
 }
 
-// jsonBreak is white space as a JSON string writes it, before the end.
-var jsonBreak = regexp.MustCompile(`(^|[^\\])(\\\\)*\\[nrt]$`)
+// pathStart is what ends in a letter or a digit and is no name: a character as a JSON string escapes it, the code of a colour, raw or in
+// JSON, and a flag of one letter that begins a word.
+var pathStart = regexp.MustCompile(`(^|[^\\])(\\\\)*\\([nrt]|u[0-9a-fA-F]{4})$` +
+	`|(\x1b|\\u001[bB]|\\x1[bB])\[[0-9;]*[A-Za-z]$` +
+	`|(^|[\s"'=(\[{,;:]|\\[nrt])-[A-Za-z]$`)
 
 // endsAName reports whether the name of a folder ends before after. A full stop ends it only at the end of a sentence.
 func endsAName(after string) bool {
