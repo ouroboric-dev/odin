@@ -550,8 +550,8 @@ func (c *command) decide(name string, args []string) int {
 			return c.refuse(err)
 		}
 	}
-	atPart := pos[1] == string(gungnir.GatePartDone)
-	if (f.set["live"] || f.set["merged"] || f.set["part"]) && !atPart {
+	partFlags := f.set["live"] || f.set["merged"] || f.set["part"]
+	if partFlags && pos[1] != string(gungnir.GatePartDone) {
 		return c.refuse(fmt.Errorf("--live, --merged and --part answer the approval point %s, and no other", gungnir.GatePartDone))
 	}
 	if err := c.findRun(f, pos[0]); err != nil {
@@ -600,6 +600,10 @@ func (c *command) decide(name string, args []string) int {
 	defer r.Close()
 	if err := expect.check(r, pos[1]); err != nil { // the run's lock is held: the stop stays the one that is compared
 		return c.refuse(err)
+	}
+	atPart := r.State.PendingGate == gungnir.GatePartDone && pos[1] == string(gungnir.GatePartDone) // a graph may have a node of that name
+	if partFlags && !atPart && r.State.Pending == pos[1] {
+		return c.refuse(fmt.Errorf("--live, --merged and --part answer a stop between two parts of a plan, and run %s waits at the node %s of its graph", r.State.ID, pos[1]))
 	}
 	saved, used, err := c.savedChoices(r, name, pos[1], f.set["decisions"], f.set[shorthand])
 	if err != nil {

@@ -150,3 +150,54 @@ func TestRejectPartDone(t *testing.T) {
 		t.Error("the refusal wrote to the ledger")
 	}
 }
+
+// A graph may have a node called part-done. What counts is the kind of the stop, not the name that was typed.
+func TestANodeCalledPartDoneIsAnsweredAsItsOwnStop(t *testing.T) {
+	t.Parallel()
+	graph := t.TempDir()
+	if err := os.CopyFS(graph, os.DirFS(toyRealm(t))); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(graph, "graph.yaml")
+	was := read(t, file)
+	now := strings.ReplaceAll(was, "design-gate", "part-done")
+	if now == was {
+		t.Fatal("the toy graph has no design-gate")
+	}
+	put(t, file, now)
+	dir, config := project(t, "script.yaml", "")
+	if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", graph, "--mode", "step-by-step"); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	id := runID(t, dir)
+	for _, given := range [][]string{{"--part", "repos/web"}, {"--live", "repos/web"}, {"--merged", "repos/web=0123456789abcdef0123456789abcdef01234567"}} {
+		before := runFiles(t, run.Dir(dir, id))
+		code, out, errOut := ygg(t, append([]string{"run", "approve", id, "part-done", "--project", dir}, given...)...)
+		if code != ExitRefused || !strings.Contains(errOut, "between two parts") || runFiles(t, run.Dir(dir, id)) != before {
+			t.Errorf("%q: exit %d, want a refusal that changes nothing:\n%s%s", given, code, out, errOut)
+		}
+	}
+	if code, out, errOut := ygg(t, "run", "approve", id, "part-done", "--project", dir, "--note", "Good."); code != ExitStopped || strings.Contains(out, "The run still waits") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if s, err := run.LoadState(run.Dir(dir, id)); err != nil || s.Pending != "spec-gate" {
+		t.Errorf("the run waits at %q, want spec-gate: %v", s.Pending, err)
+	}
+}
+
+// The answer names the stop: at a stop between two parts, the name of a node is no answer to it.
+func TestAnotherNameIsNoAnswerBetweenTwoParts(t *testing.T) {
+	t.Parallel()
+	dir, id, runDir, merge := waitsBeforeAPart(t, "")
+	merge()
+	s, err := run.LoadState(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{s.Pending, "spec-gate"} {
+		before := runFiles(t, runDir)
+		if code, out, errOut := ygg(t, "run", "approve", id, name, "--project", dir); code != ExitRefused || runFiles(t, runDir) != before {
+			t.Errorf("approve of %q: exit %d, want a refusal that changes nothing:\n%s%s", name, code, out, errOut)
+		}
+	}
+}
