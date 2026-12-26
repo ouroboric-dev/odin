@@ -143,7 +143,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   alternates, so no config, attribute, merge driver or hook of the operator counts and nothing is written in their
   repository, but for the time of an object that git would have written and finds there. They may not use the
   network (`git.NoFetchEnv`). `git merge-tree --write-tree` came with git 2.38: `ygg doctor --host` is an ERROR with an older one
-  (`git.CheckMergeTree`).
+  (`git.CheckMergeTree`), and a run of a graph whose `tasks` node has `parts: true` is refused with it (exit code 2).
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

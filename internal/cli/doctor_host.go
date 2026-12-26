@@ -53,9 +53,10 @@ func orDefault(v, def string) string {
 }
 
 // checkHost checks what the host must give the factory before a project does: a rootless engine, the devcontainer
-// CLI ygg init installed, a git that is new enough, subordinate ids, delegated cgroup controllers and, when the config names models, a CDI
-// spec for the GPU; then the copies in the work folder. It needs no project, never starts or stops the engine, and writes nothing but what
-// engineenv.Env makes. After each ERROR or WARN line it reports a line of level "fix" that says what to do.
+// CLI ygg init installed, a git that is new enough, subordinate ids, delegated cgroup controllers and, when the config
+// names models, a CDI spec for the GPU; then the copies in the work folder. It needs no project, never starts or stops
+// the engine, and writes nothing but what engineenv.Env makes. After each ERROR or WARN line it reports a line of level
+// "fix" that says what to do.
 func (c *command) checkHost(configFlag string, configGiven bool, read configReader, report func(level, what, msg string)) {
 	fail := func(level, what, msg, fix string) {
 		report(level, what, msg)
