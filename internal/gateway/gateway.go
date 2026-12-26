@@ -34,7 +34,7 @@ const (
 	provider = "api.anthropic.com"
 )
 
-// closing is how long Close waits for the gateway and for the engine.
+// closing is how long ygg waits for the engine, and for a gateway or its client to end.
 const closing = 30 * time.Second
 
 // ErrNoReport is wrapped by End when the gateway's report of a session did not come in time.
@@ -65,13 +65,14 @@ type Options struct {
 	// Log is the file that the gateway's log is added to, gateway.jsonl in the run's folder; "" writes none.
 	Log string
 	// Resume is the command that goes on with the run, which the message of a gateway that gave up ends with: the
-	// run state's own, which can name a project. "" is ygg run resume with Run.
+	// run state's own, which can name a project. A run that needs a gateway has one.
 	Resume string
 
 	// What tests set.
 	now                                           func() time.Time
 	beat, refresh, startWait, endWait, rejectWait time.Duration
 	writeWait, beginWait, leftWait, leftPoll      time.Duration
+	closing, retryWait, goneWait                  time.Duration
 	lookup                                        func(context.Context, string) ([]netip.Addr, error)
 	podman                                        func(context.Context, ...string) (string, error)
 	start                                         func(context.Context, gleipnir.Engine, gleipnir.Spec) (*process, error)
@@ -83,7 +84,8 @@ func (o Options) withDefaults() Options {
 		is time.Duration
 	}{{&o.beat, time.Second}, {&o.refresh, 5 * time.Minute}, {&o.startWait, time.Minute}, {&o.endWait, 10 * time.Second},
 		{&o.rejectWait, 20 * time.Second}, {&o.writeWait, 10 * time.Second}, {&o.beginWait, 30 * time.Second},
-		{&o.leftWait, 10 * time.Second}, {&o.leftPoll, 500 * time.Millisecond}} {
+		{&o.leftWait, 10 * time.Second}, {&o.leftPoll, 500 * time.Millisecond}, {&o.closing, closing},
+		{&o.retryWait, time.Second}, {&o.goneWait, 2 * time.Second}} {
 		if *d.to == 0 {
 			*d.to = d.is
 		}
@@ -150,9 +152,11 @@ type Gateway struct {
 	gen       *generation         // the last one started; set under in and mu
 	sessions  map[string]*Session // the live ones, by name
 	count     int
-	addresses []string    // of the provider
-	born      time.Time   // of the first start
-	ends      []time.Time // when the gateway ended
+	addresses []string            // of the provider
+	born      time.Time           // of the first start
+	ends      []time.Time         // when the gateway ended
+	ran       bool                // a session was begun
+	stuck     map[string]*process // whose containers could not be removed, by name
 
 	slots chan struct{} // one for each live session
 
@@ -174,6 +178,9 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	o = o.withDefaults()
 	if !runID.MatchString(o.Run) {
 		return nil, fmt.Errorf("%q is not a run id", o.Run)
+	}
+	if o.Resume == "" {
+		return nil, errors.New("the gateway needs the command that goes on with the run")
 	}
 	if o.Sessions < 1 {
 		return nil, fmt.Errorf("the gateway needs at least one session, not %d", o.Sessions)
@@ -208,14 +215,14 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	}
 
 	g := &Gateway{o: o, network: "ygg-gw-" + o.Run, log: log, rejected: make(chan struct{}), givenUp: make(chan struct{}),
-		stop: make(chan struct{}), sessions: map[string]*Session{}, addresses: addresses, slots: make(chan struct{}, o.Sessions)}
+		stop: make(chan struct{}), sessions: map[string]*Session{}, stuck: map[string]*process{}, addresses: addresses, slots: make(chan struct{}, o.Sessions)}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx)) // the gateway lives as long as the run, not as ctx
 	if _, err := o.podman(ctx, "network", "create", "--internal", "--label", gleipnir.Label+"="+o.Run, g.network); err != nil {
 		g.cancel()
 		err = errors.Join(err, log.close())
 		if ctx.Err() != nil {
 			// The engine may have made the network although the call was cancelled.
-			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), closing)
+			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.closing)
 			defer cancel()
 			err = errors.Join(err, removeLeft(after, o))
 		}
@@ -237,13 +244,6 @@ func (g *Gateway) run(ctx context.Context, token string) error {
 	go g.feed()
 	gen, err := g.first(ctx, token)
 	if err != nil {
-		return err
-	}
-	// And again before the first sandbox joins it (R18).
-	if err := lookAt(ctx, g.o.podman, g.network, gen.proc.name); err != nil {
-		return err
-	}
-	if g.address, err = gen.proc.address(ctx); err != nil {
 		return err
 	}
 	g.supervised = make(chan struct{})
@@ -375,7 +375,10 @@ func (g *Gateway) read(gen *generation) {
 			ready = true
 			close(gen.ready)
 		case l.Begun != nil:
-			g.of(l.Begun.Name, func(s *Session) { s.begunOnce.Do(func() { close(s.begun) }) })
+			g.of(l.Begun.Name, func(s *Session) {
+				g.ran = true
+				s.begunOnce.Do(func() { close(s.begun) })
+			})
 		case l.Answered != nil && l.Answered.Status == 401:
 			g.of(l.Answered.Name, func(s *Session) { s.unauthorized.Store(true) })
 		case l.Ended != nil:
@@ -588,32 +591,43 @@ func (g *Gateway) Close() error {
 	if g == nil {
 		return nil
 	}
-	g.closed.Do(func() {
-		close(g.stop)
-		g.cancel()
-		if g.supervised != nil {
-			<-g.supervised
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), closing)
-		defer cancel()
-		g.in.Lock()
-		gen := g.gen
-		g.in.Unlock()
-		var errs []error
-		if gen != nil {
-			errs = append(errs, g.remove(ctx, gen))
-			select {
-			case <-gen.gone:
-				g.working.Wait()
-			case <-ctx.Done():
-				errs = append(errs, errors.New("the gateway's client did not end"))
-			}
-		}
-		errs = append(errs, g.log.close())
-		err := removeNetwork(ctx, g.o.podman, g.network)
-		g.closeErr = errors.Join(append(errs, err)...)
-	})
+	g.closed.Do(func() { g.closeErr = g.shut() })
 	return g.closeErr
+}
+
+// shut does the work of Close. Each thing that it waits for has a limit, so an engine that does not answer, or a client
+// that does not end, holds nothing up.
+func (g *Gateway) shut() error {
+	var errs []error
+	close(g.stop)
+	g.cancel()
+	if g.supervised != nil {
+		select {
+		case <-g.supervised:
+		case <-time.After(g.o.closing):
+			errs = append(errs, errors.New("the gateway's restart did not end"))
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), g.o.closing)
+	defer cancel()
+	g.in.Lock()
+	gen := g.gen
+	g.in.Unlock()
+	if gen != nil {
+		_ = g.remove(ctx, gen) // removeAgain reports it
+	}
+	errs = append(errs, g.removeAgain(ctx))
+	idle := make(chan struct{})
+	go func() { defer close(idle); g.working.Wait() }()
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		errs = append(errs, errors.New("the gateway's client did not end"))
+	}
+	errs = append(errs, g.log.close())
+	after, done := context.WithTimeout(context.Background(), g.o.closing)
+	defer done()
+	return errors.Join(append(errs, removeNetwork(after, g.o.podman, g.network))...)
 }
 
 // GivenUp is closed when the gateway cannot be started again (R21): every live session then ends.

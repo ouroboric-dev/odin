@@ -5,7 +5,10 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,8 +44,11 @@ func (e *givenUpError) Is(target error) bool { return target == ErrGivenUp }
 // live session, and only then a beat, since the gateway listens at the first beat.
 func (g *Gateway) spawn(ctx context.Context, address, token string) *generation {
 	gen := &generation{ready: make(chan struct{}), gone: make(chan struct{})}
-	proc, err := g.o.start(ctx, g.o.Engine, gleipnir.Spec{Run: g.o.Run, Network: g.network, Name: name, Port: port,
+	// The limit is for the engine's calls of the start: the gateway lives on past it.
+	limit, cancel := context.WithTimeout(ctx, g.o.startWait)
+	proc, err := g.o.start(limit, g.o.Engine, gleipnir.Spec{Run: g.o.Run, Network: g.network, Name: name, Port: port,
 		Sessions: g.o.Sessions, Address: address})
+	cancel()
 	if err != nil {
 		gen.why, gen.reason = err, err.Error()
 		close(gen.gone)
@@ -50,6 +56,17 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	gen.proc = proc
 	g.in.Lock()
 	defer g.in.Unlock()
+	select {
+	case <-g.stop: // a start that came back after Close gave up on it gets no token
+		if err == nil {
+			after, cancel := context.WithTimeout(context.Background(), g.o.closing)
+			defer cancel()
+			_ = g.remove(after, gen)
+			g.broke(gen, errClosed)
+		}
+		return gen
+	default:
+	}
 	g.mu.Lock()
 	g.gen = gen // before the first write, so that Close finds it
 	addresses := g.addresses
@@ -74,8 +91,8 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	return gen
 }
 
-// await waits for gen to be ready. One that is not ready in time is ended for that. It returns an error when ctx ended
-// first.
+// await waits for gen to be ready. One that is not ready in time is ended for that, and is over also when its client
+// does not end. It returns an error when ctx ended first.
 func (g *Gateway) await(ctx context.Context, gen *generation) (ready bool, err error) {
 	wait := time.NewTimer(g.o.startWait)
 	defer wait.Stop()
@@ -86,77 +103,211 @@ func (g *Gateway) await(ctx context.Context, gen *generation) (ready bool, err e
 	case <-ctx.Done():
 	case <-wait.C:
 		g.broke(gen, fmt.Errorf("it was not ready within %s", g.o.startWait))
-		_ = g.remove(ctx, gen) // the engine's word on the removal changes nothing here
-		<-gen.gone
+		_ = g.remove(ctx, gen) // one that stays is removed again in Close
+		limit := time.NewTimer(g.o.closing)
+		defer limit.Stop()
+		select {
+		case <-gen.gone:
+		case <-ctx.Done():
+		case <-limit.C:
+		}
 	}
 	if ctx.Err() != nil {
-		return false, fmt.Errorf("the gateway was not ready: %w", ctx.Err())
+		return false, notReady(ctx)
 	}
 	return false, nil
 }
 
-// remove ends gen and removes its container.
+func notReady(ctx context.Context) error {
+	return fmt.Errorf("the gateway was not ready: %w", ctx.Err())
+}
+
+// whyEnded is why gen ended, or why ygg ended one whose client does not end.
+func (g *Gateway) whyEnded(gen *generation) (reason string, why error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if gen.why == nil && gen.broken != nil {
+		return gen.broken.Error(), gen.broken
+	}
+	return gen.reason, gen.why
+}
+
+// remove ends gen and removes its container, in the time of closing at most. A container that it cannot remove is kept
+// for Close.
 func (g *Gateway) remove(ctx context.Context, gen *generation) error {
 	if gen.proc == nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, g.o.closing)
+	defer cancel()
 	// The input first: the gateway ends by itself, also when the engine has no container of it yet.
 	_ = gen.proc.stdin.Close()
 	select {
 	case <-gen.gone:
-	case <-time.After(closing / 3):
+	case <-time.After(g.o.closing / 3):
+	case <-ctx.Done():
 	}
-	return gen.proc.remove(ctx)
+	return g.discard(ctx, gen.proc)
 }
 
-// first starts the run's gateway, three times at most.
+// discard removes the container of p, and does not wait past ctx for an engine that does not answer.
+func (g *Gateway) discard(ctx context.Context, p *process) error {
+	done := make(chan error, 1)
+	go func() { done <- p.remove(ctx) }()
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = fmt.Errorf("the engine did not remove it in time: %w", ctx.Err())
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err != nil {
+		g.stuck[p.name] = p
+	} else {
+		delete(g.stuck, p.name)
+	}
+	return err
+}
+
+// removeAgain tries the containers that could not be removed once more, and names those that are still there.
+func (g *Gateway) removeAgain(ctx context.Context) error {
+	g.mu.Lock()
+	stuck := maps.Clone(g.stuck)
+	g.mu.Unlock()
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(stuck)) {
+		if err := g.discard(ctx, stuck[name]); err != nil {
+			errs = append(errs, fmt.Errorf("the gateway's container %s is still there: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// backoff is the wait after the failed-th start in a row that failed: first, then twice and four times as long.
+func backoff(first time.Duration, failed int) time.Duration { return first << min(failed-1, 2) }
+
+// pause waits after a start that failed, until ctx or Close ends the wait.
+func (g *Gateway) pause(ctx context.Context, failed int) error {
+	wait := time.NewTimer(backoff(g.o.retryWait, failed))
+	defer wait.Stop()
+	select {
+	case <-wait.C:
+		return nil
+	case <-ctx.Done():
+		return notReady(ctx)
+	case <-g.stop:
+		return errClosed
+	}
+}
+
+// first starts the run's gateway, three times at most, and takes its address.
 func (g *Gateway) first(ctx context.Context, token string) (*generation, error) {
 	g.born = g.o.now()
 	for try := 1; ; try++ {
 		gen := g.spawn(ctx, "", token)
 		ready, err := g.await(ctx, gen)
-		switch {
-		case err != nil:
+		if err != nil {
 			return nil, err
-		case ready:
-			return gen, nil
+		}
+		failed := ""
+		if ready {
+			if failed, err = g.join(ctx, gen); err != nil {
+				return nil, err
+			}
+			if failed == "" {
+				return gen, nil
+			}
+		} else {
+			failed, _ = g.whyEnded(gen)
 		}
 		_ = g.remove(ctx, gen)
 		if try == firstStarts {
-			return nil, g.giveUp(try, g.o.now().Sub(g.born), gen.reason)
+			return nil, g.giveUp(try, g.o.now().Sub(g.born), failed)
+		}
+		if err := g.pause(ctx, try); err != nil {
+			return nil, err
 		}
 	}
+}
+
+// join looks at the network again before the first sandbox joins it (R18), and takes the gateway's address, which a
+// restart takes again. failed says why the start is one that failed: the gateway ended meanwhile, or the engine gave no
+// address. err stops the run.
+func (g *Gateway) join(ctx context.Context, gen *generation) (failed string, err error) {
+	// ended waits a moment: the engine can know of a gateway's end before ygg has read it.
+	ended := func() bool {
+		select {
+		case <-gen.gone:
+			failed, _ = g.whyEnded(gen)
+			return true
+		case <-time.After(g.o.goneWait):
+		case <-ctx.Done():
+		}
+		return false
+	}
+	if err := lookAt(ctx, g.o.podman, g.network, gen.proc.name); err != nil {
+		if ended() {
+			return failed, nil
+		}
+		return "", err
+	}
+	limit, cancel := context.WithTimeout(ctx, g.o.closing)
+	defer cancel()
+	address, err := gen.proc.address(limit)
+	switch {
+	case err == nil:
+		g.address = address
+		return "", nil
+	case ctx.Err() != nil:
+		return "", notReady(ctx)
+	case ended():
+		return failed, nil
+	}
+	return "the engine gave no address for it", nil
 }
 
 // supervise starts the gateway again each time it ends, until Close or until ygg gives up.
 func (g *Gateway) supervise(gen *generation, token string) {
 	defer close(g.supervised)
+	failed, over := 0, false // the starts in a row that failed; over: gen was given up, and may never be gone
 	for restart := 1; ; restart++ {
-		select {
-		case <-gen.gone:
-		case <-g.stop:
-			return
+		if !over {
+			select {
+			case <-gen.gone:
+			case <-g.stop:
+				return
+			}
 		}
 		if g.ctx.Err() != nil || !g.ended(gen) { // Close ends the context before it ends the gateway
 			return
 		}
-		ctx, cancel := context.WithTimeout(g.ctx, closing)
-		_ = g.remove(ctx, gen) // it is gone, or going; its address must be free
-		cancel()
+		_ = g.remove(g.ctx, gen) // it is gone, or going; its address must be free
+		reason, _ := g.whyEnded(gen)
 		if g.o.Say != nil {
-			g.o.Say(fmt.Sprintf("the gateway ended (%s); ygg starts it again (restart %d)", gen.reason, restart))
+			g.o.Say(fmt.Sprintf("the gateway ended (%s); ygg starts it again (restart %d)", reason, restart))
 		}
-		g.log.restart(restart, gen.reason)
+		g.log.restart(restart, reason)
+		if failed > 0 && g.pause(g.ctx, failed) != nil {
+			return
+		}
 		gen = g.spawn(g.ctx, g.address, token)
-		if _, err := g.await(g.ctx, gen); err != nil {
+		ready, err := g.await(g.ctx, gen)
+		if err != nil {
 			return // Close came
+		}
+		if over = !ready; ready {
+			failed = 0
+		} else {
+			failed++
 		}
 	}
 }
 
-// ended keeps that gen ended, and tells the live sessions. It returns false when ygg gives up.
+// ended keeps that gen ended, and tells the live sessions that ran. It returns false when ygg gives up.
 func (g *Gateway) ended(gen *generation) bool {
 	now := g.o.now()
+	reason, why := g.whyEnded(gen)
 	g.mu.Lock()
 	g.ends = append(g.ends, now)
 	recent, all := 0, len(g.ends)
@@ -166,15 +317,19 @@ func (g *Gateway) ended(gen *generation) bool {
 		}
 	}
 	for _, s := range g.sessions {
-		s.seen.Died, s.restarted = gen.why, true
+		select {
+		case <-s.begun:
+			s.seen.Died, s.restarted = why, true
+		default: // it waits for the next gateway
+		}
 	}
 	g.mu.Unlock()
 	g.log.flush()
 	switch {
 	case recent >= endsWithin:
-		_ = g.giveUp(recent, within, gen.reason)
+		_ = g.giveUp(recent, within, reason)
 	case all >= endsInAll:
-		_ = g.giveUp(all, now.Sub(g.born), gen.reason)
+		_ = g.giveUp(all, now.Sub(g.born), reason)
 	default:
 		return true
 	}
@@ -187,14 +342,17 @@ func (g *Gateway) giveUp(times int, span time.Duration, last string) error {
 	if minutes <= 1 {
 		minutes, unit = 1, "minute"
 	}
-	resume := g.o.Resume
-	if resume == "" {
-		resume = "ygg run resume " + g.o.Run
+	g.mu.Lock()
+	ran := g.ran
+	g.mu.Unlock()
+	held := ""
+	if ran {
+		held = "Until the resume, a leaf holds the uncommitted work of its session. "
 	}
+	g.log.gaveUp(times, last)
 	// The command ends the message, with nothing after it: it can end in a path.
 	g.lost = &givenUpError{fmt.Sprintf("the gateway ended %d times in %d %s (last: %s). This is a fault of the factory, "+
-		"and no attempt was spent. Until the resume, a leaf holds the uncommitted work of its session. Run: ygg doctor. "+
-		"Then: %s", times, minutes, unit, last, resume)}
+		"and no attempt was spent. %sRun: ygg doctor. Then: %s", times, minutes, unit, last, held, g.o.Resume)}
 	close(g.givenUp)
 	return g.lost
 }

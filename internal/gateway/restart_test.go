@@ -182,8 +182,12 @@ func TestWhileItIsDown(t *testing.T) {
 	}
 }
 
-const tail = ". This is a fault of the factory, and no attempt was spent. Until the resume, a leaf holds the uncommitted " +
-	"work of its session. Run: ygg doctor. Then: ygg run resume 20261225-100000-abc123"
+const (
+	fault = ". This is a fault of the factory, and no attempt was spent. "
+	held  = "Until the resume, a leaf holds the uncommitted work of its session. "
+	then  = "Run: ygg doctor. Then: ygg run resume 20261225-100000-abc123"
+	tail  = fault + held + then // of a run with a session that ran
+)
 
 func TestItGivesUp(t *testing.T) {
 	t.Parallel()
@@ -193,8 +197,8 @@ func TestItGivesUp(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, err := g.Begin(ctx, []string{"m"})
-		if !errors.Is(err, ErrGivenUp) || err.Error() != message+tail {
-			t.Errorf("Begin() after it gave up = %v\nwant %s", err, message+tail)
+		if !errors.Is(err, ErrGivenUp) || err.Error() != message {
+			t.Errorf("Begin() after it gave up = %v\nwant %s", err, message)
 		}
 		time.Sleep(20 * time.Millisecond)
 		if w.started() != starts {
@@ -214,7 +218,7 @@ func TestItGivesUp(t *testing.T) {
 			c.pass(time.Minute)
 		}
 		w.end(4)
-		gaveUp(t, w, g, 4, "the gateway ended 4 times in 10 minutes (last: no line for too long, exit code 1)")
+		gaveUp(t, w, g, 4, "the gateway ended 4 times in 10 minutes (last: no line for too long, exit code 1)"+tail)
 		if r := s.Finish(t.Context()); !errors.Is(r.Gone, ErrGivenUp) {
 			t.Errorf("the live session: %+v", r)
 		}
@@ -235,7 +239,7 @@ func TestItGivesUp(t *testing.T) {
 			t.Fatal("it gave up before its tenth end")
 		}
 		w.end(10)
-		gaveUp(t, w, g, 10, "the gateway ended 10 times in 40 minutes (last: no line for too long, exit code 1)")
+		gaveUp(t, w, g, 10, "the gateway ended 10 times in 40 minutes (last: no line for too long, exit code 1)"+fault+then)
 	})
 
 	t.Run("three failed first starts", func(t *testing.T) {
@@ -243,7 +247,7 @@ func TestItGivesUp(t *testing.T) {
 		w := newWorld()
 		w.starter = func(int) error { return errors.New("made-up engine failure") }
 		_, err := Open(t.Context(), w.options())
-		want := "the gateway ended 3 times in 1 minute (last: made-up engine failure)" + tail
+		want := "the gateway ended 3 times in 1 minute (last: made-up engine failure)" + fault + then
 		if !errors.Is(err, ErrGivenUp) || err.Error() != want {
 			t.Errorf("Open() = %v\nwant %s", err, want)
 		}
@@ -274,7 +278,7 @@ func TestItGivesUp(t *testing.T) {
 		}
 		g := open(t, w.options())
 		w.end(1)
-		gaveUp(t, w, g, 4, "the gateway ended 4 times in 10 minutes (last: made-up engine failure)")
+		gaveUp(t, w, g, 4, "the gateway ended 4 times in 10 minutes (last: made-up engine failure)"+fault+then)
 	})
 
 	t.Run("a third first start that works", func(t *testing.T) {

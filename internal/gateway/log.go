@@ -80,6 +80,13 @@ func (j *journal) write(e entry) {
 			*v = strings.ReplaceAll(*v, secret, "[removed]")
 		}
 	}
+	// The gateway takes these two from the provider's answer: nothing but its own form of them goes into the log.
+	if !ownForm(e.Type, 64) {
+		e.Type = "other"
+	}
+	if !ownForm(e.Ratelimit, 32) {
+		e.Ratelimit = "other"
+	}
 	b, err := json.Marshal(e)
 	if err == nil {
 		_, err = j.f.Write(append(b, '\n'))
@@ -87,6 +94,11 @@ func (j *journal) write(e entry) {
 	if err != nil && j.failed == nil {
 		j.failed = fmt.Errorf("the gateway's log: %w", err)
 	}
+}
+
+// ownForm says whether s has the form of the gateway's own words: a-z and _, and at most n of them.
+func ownForm(s string, n int) bool {
+	return len(s) <= n && !strings.ContainsFunc(s, func(r rune) bool { return (r < 'a' || r > 'z') && r != '_' })
 }
 
 // ofSession adds a line of a session, within its limit; the caller holds j.mu.
@@ -119,7 +131,8 @@ func (j *journal) line(l Line) {
 			Ratelimit: a.Ratelimit})
 	case l.Ended != nil:
 		for _, c := range l.Ended.Counts {
-			j.ofSession(entry{Event: "count", Session: l.Ended.Name, Path: c.Path, Model: c.Model, Status: c.Status, N: c.N})
+			// The counts are the session's sum, not one line for each thing it did: they are outside its limit.
+			j.write(entry{Event: "count", Session: l.Ended.Name, Path: c.Path, Model: c.Model, Status: c.Status, N: c.N})
 		}
 	}
 }
@@ -154,6 +167,16 @@ func (j *journal) restart(n int, reason string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.write(entry{Event: "restart", N: n, Reason: reason})
+}
+
+// gaveUp writes that the gateway cannot be started again.
+func (j *journal) gaveUp(times int, reason string) {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.write(entry{Event: "gave-up", N: times, Reason: reason})
 }
 
 // forget ends the lines of a session.

@@ -113,7 +113,7 @@ func TestTheLog(t *testing.T) {
 		}
 	}
 	left := of(lines, "left-out", many.name)
-	if total != 201 || len(left) != 1 || left[0]["n"] != 801.0 { // 1,000 refusals and one count, less 200
+	if total != 202 || len(left) != 1 || left[0]["n"] != 800.0 { // 200 refusals, the line for the rest, and the count beside them
 		t.Errorf("a session with 1,000 refusals has %d lines, and left out %v", total, left)
 	}
 	rest := 0.0
