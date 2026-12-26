@@ -50,6 +50,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `guardrails.yaml` takes one of them off; an entry that names the path adds its own reason. A repository that has none of these files is guarded as before.
   An approval to take the hierarchy file away releases the lint config too, for each change after that one.
   A repository that a run creates stops too when its first commit or the rest of its template holds such a path.
+- Creates a repository in a run only at an `init` node, and there only the leaves that the spec names, or for a node of a graph whose
+  own `pack.yaml` holds a recipe for it. It is made on this machine, inside the project, with no remote: Odin creates
+  none on GitHub or any other host. A graph with no `init` node and no such recipe creates none.
 - Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; no command makes one yet). `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
