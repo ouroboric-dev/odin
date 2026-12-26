@@ -13,10 +13,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runview"
 )
 
 // fakeStarter records each command it is given and never starts a process. A process "ends" when its release is
@@ -63,12 +66,35 @@ func writeServer(t *testing.T) (*Server, *fakeStarter, string, string) {
 	return s, f, project, id
 }
 
+// gateSince is the time of the stop at which each run that is copied from the Gate fixture waits, as the page has it.
+func gateSince() string {
+	fixturesMu.Lock()
+	f := fixtures["Gate"]
+	fixturesMu.Unlock()
+	if f == nil || !f.ok {
+		return ""
+	}
+	v, err := runview.Build(f.f.Dir)
+	if err != nil || v.Waiting == nil {
+		return ""
+	}
+	return v.Waiting.Since.Format(time.RFC3339Nano)
+}
+
+// asked is body as the page sends it: an answer that names a stop has the time of it too.
+func asked(body string) *strings.Reader {
+	if since := gateSince(); since != "" && !strings.Contains(body, `"since"`) {
+		body = strings.Replace(body, `"stop":`, `"since":"`+since+`","stop":`, 1)
+	}
+	return strings.NewReader(body)
+}
+
 func post(s *Server, route, runID, body string, header map[string]string) *httptest.ResponseRecorder {
 	target := base(s) + "api/" + route
 	if runID != "" {
 		target += "?run=" + url.QueryEscape(runID)
 	}
-	req := httptest.NewRequest(http.MethodPost, "http://"+host+target, strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "http://"+host+target, asked(body))
 	req.Host = host
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range header {
@@ -85,7 +111,7 @@ func post(s *Server, route, runID, body string, header map[string]string) *httpt
 
 func TestApproveStartsOneProcess(t *testing.T) {
 	s, f, project, id := writeServer(t)
-	w := post(s, "approve", id, `{"gate":"design-gate","note":"Looks right."}`, nil)
+	w := post(s, "approve", id, `{"gate":"design-gate","stop":"design","note":"Looks right."}`, nil)
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
@@ -96,15 +122,15 @@ func TestApproveStartsOneProcess(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("started %d processes, want 1", f.count())
 	}
-	want := []string{"run", "approve", id, "design-gate", "--project", project, "--note", "Looks right."}
+	want := []string{"run", "approve", id, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince(), "--note", "Looks right."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
 	// A second answer while the first runs.
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusConflict {
 		t.Errorf("second answer = %d, want 409", w.Code)
 	}
-	if w := post(s, "reject", id, `{"gate":"design-gate","reason":"No."}`, nil); w.Code != http.StatusConflict {
+	if w := post(s, "reject", id, `{"gate":"design-gate","stop":"design","reason":"No."}`, nil); w.Code != http.StatusConflict {
 		t.Errorf("reject while approve runs = %d, want 409", w.Code)
 	}
 	if f.count() != 1 {
@@ -112,7 +138,7 @@ func TestApproveStartsOneProcess(t *testing.T) {
 	}
 	// The process ends: the run is free again.
 	close(f.release[0])
-	for i := 0; i < 200 && post(s, "approve", id, `{"gate":"design-gate"}`, nil).Code != http.StatusAccepted; i++ {
+	for i := 0; i < 200 && post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil).Code != http.StatusAccepted; i++ {
 	}
 	if f.count() != 2 {
 		t.Errorf("after the first ended, started %d, want 2", f.count())
@@ -121,12 +147,94 @@ func TestApproveStartsOneProcess(t *testing.T) {
 
 func TestRejectArgs(t *testing.T) {
 	s, f, project, id := writeServer(t)
-	if w := post(s, "reject", id, `{"gate":"design-gate","reason":"Name the users."}`, nil); w.Code != http.StatusAccepted {
+	if w := post(s, "reject", id, `{"gate":"design-gate","stop":"design","reason":"Name the users."}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
-	want := []string{"run", "reject", id, "design-gate", "--project", project, "--reason", "Name the users."}
+	want := []string{"run", "reject", id, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince(), "--reason", "Name the users."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
+	}
+}
+
+// A stop and a loop of one node have the same name, so an answer also says which approval point its page showed.
+func TestAnAnswerToAnotherStopOfTheNode(t *testing.T) {
+	s, f, project, _ := writeServer(t)
+	id := runID(903)
+	copyRun(t, fixture(t, "Gate"), project, id, func(st *run.State) { st.PendingGate = gungnir.GateShrinkGuard })
+	for body, want := range map[string]string{
+		`{"gate":"design-gate","stop":"escalation"}`: "is waiting at design-gate for shrink-guard, and the answer is to escalation",
+		`{"gate":"design-gate"}`:                     "does not say which approval point it is for",
+	} {
+		for _, verb := range []string{"approve", "reject"} {
+			body := strings.TrimSuffix(body, "}") + map[string]string{"approve": "}", "reject": `,"reason":"No."}`}[verb]
+			if w := post(s, verb, id, body, nil); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), want) || !strings.Contains(w.Body.String(), "Load the page again") {
+				t.Errorf("%s %s = %d: %s; want 409 with %q", verb, body, w.Code, w.Body, want)
+			}
+		}
+	}
+	if f.count() != 0 {
+		t.Errorf("%d processes were started", f.count())
+	}
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"shrink-guard"}`, nil); w.Code != http.StatusAccepted {
+		t.Errorf("the answer to this stop = %d: %s", w.Code, w.Body)
+	}
+}
+
+// An answer counts for the very stop that the page showed: a node can stop again for the same thing.
+func TestAnAnswerToAnEarlierStopOfTheNode(t *testing.T) {
+	s, f, project, _ := writeServer(t)
+	first, second := time.Date(2026, 12, 20, 10, 0, 0, 123456789, time.UTC), time.Date(2026, 12, 20, 11, 0, 0, 5, time.UTC)
+	for i, kind := range []gungnir.Gate{gungnir.GateGuardrailChange, gungnir.GateEscalation} {
+		id := runID(910 + i)
+		dir := copyRun(t, fixture(t, "Gate"), project, id, func(st *run.State) { st.PendingGate = kind })
+		pending := func(at time.Time) {
+			t.Helper()
+			line, err := json.Marshal(gungnir.Event{Name: gungnir.EventGatePending, Time: at, Run: id, Node: "design-gate", Gate: "design-gate"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "ledger.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTo(t, filepath.Join(dir, "ledger.jsonl"), string(b)+string(line)+"\n")
+		}
+		body := func(verb string, at time.Time) string {
+			reason := map[string]string{"reject": `,"reason":"No."`}[verb]
+			return `{"gate":"design-gate","stop":"` + string(kind) + `","since":"` + at.Format(time.RFC3339Nano) + `"` + reason + `}`
+		}
+		pending(first)
+		pending(second)
+		for _, verb := range []string{"approve", "reject"} {
+			for _, at := range []time.Time{first, {}} {
+				if w := post(s, verb, id, body(verb, at), nil); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Load the page again") || !strings.Contains(w.Body.String(), `"earlier_stop":true`) {
+					t.Errorf("%s of %s at %s = %d: %s; want 409", verb, kind, at, w.Code, w.Body)
+				}
+			}
+		}
+		if f.count() != i {
+			t.Fatalf("%d processes were started", f.count())
+		}
+		if w := post(s, "approve", id, body("approve", second), nil); w.Code != http.StatusAccepted {
+			t.Fatalf("the answer to this stop = %d: %s", w.Code, w.Body)
+		}
+		if got, want := f.started[i].Args, string(kind)+"@"+second.Format(time.RFC3339Nano); !slices.Contains(got, want) {
+			t.Errorf("args %q, want %q among them", got, want)
+		}
+	}
+}
+
+// With no line of the stop in the ledger, the time that the page has is the zero time.
+func TestAnAnswerToAStopWithNoLine(t *testing.T) {
+	s, _, project, _ := writeServer(t)
+	id := runID(920)
+	dir := copyRun(t, fixture(t, "Gate"), project, id, nil)
+	writeTo(t, filepath.Join(dir, "ledger.jsonl"), "")
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design","since":"2026-12-20T10:00:00Z"}`, nil); w.Code != http.StatusConflict {
+		t.Errorf("a time that no line has = %d: %s; want 409", w.Code, w.Body)
+	}
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design","since":"0001-01-01T00:00:00Z"}`, nil); w.Code != http.StatusAccepted {
+		t.Errorf("the zero time = %d: %s; want 202", w.Code, w.Body)
 	}
 }
 
@@ -139,17 +247,17 @@ func TestWriteRefusals(t *testing.T) {
 		header                 map[string]string
 		want                   int
 	}{
-		{"reject without a reason", "reject", id, `{"gate":"design-gate"}`, nil, 422},
-		{"reject with a blank reason", "reject", id, `{"gate":"design-gate","reason":"  "}`, nil, 422},
-		{"reject with a reason of two lines", "reject", id, `{"gate":"design-gate","reason":"a\nb"}`, nil, 422},
+		{"reject without a reason", "reject", id, `{"gate":"design-gate","stop":"design"}`, nil, 422},
+		{"reject with a blank reason", "reject", id, `{"gate":"design-gate","stop":"design","reason":"  "}`, nil, 422},
+		{"reject with a reason of two lines", "reject", id, `{"gate":"design-gate","stop":"design","reason":"a\nb"}`, nil, 422},
 		{"a gate that is not pending", "approve", id, `{"gate":"spec-gate"}`, nil, 409},
-		{"a run with no gate waiting", "approve", idle, `{"gate":"design-gate"}`, nil, 409},
-		{"another origin", "approve", id, `{"gate":"design-gate"}`, map[string]string{"Origin": "http://evil.example"}, 403},
+		{"a run with no gate waiting", "approve", idle, `{"gate":"design-gate","stop":"design"}`, nil, 409},
+		{"another origin", "approve", id, `{"gate":"design-gate","stop":"design"}`, map[string]string{"Origin": "http://evil.example"}, 403},
 		{"a form", "approve", id, `gate=design-gate`, map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, 403},
-		{"no content type", "approve", id, `{"gate":"design-gate"}`, map[string]string{"Content-Type": ""}, 403},
-		{"an unknown run", "approve", runID(999), `{"gate":"design-gate"}`, nil, 404},
-		{"not a run id", "approve", "../x", `{"gate":"design-gate"}`, nil, 404},
-		{"no run", "approve", "", `{"gate":"design-gate"}`, nil, 404},
+		{"no content type", "approve", id, `{"gate":"design-gate","stop":"design"}`, map[string]string{"Content-Type": ""}, 403},
+		{"an unknown run", "approve", runID(999), `{"gate":"design-gate","stop":"design"}`, nil, 404},
+		{"not a run id", "approve", "../x", `{"gate":"design-gate","stop":"design"}`, nil, 404},
+		{"no run", "approve", "", `{"gate":"design-gate","stop":"design"}`, nil, 404},
 		{"not json", "approve", id, `nope`, nil, 400},
 	}
 	for _, c := range cases {
@@ -169,7 +277,7 @@ func TestWriteRefusedWhileLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusConflict {
 		t.Errorf("= %d, want 409", w.Code)
 	}
 	if f.count() != 0 {
@@ -201,9 +309,9 @@ func TestNoAnswerWhenItCannotTell(t *testing.T) {
 		t.Fatal(err)
 	}
 	for body, c := range map[string]struct{ verb, tail, unsent string }{
-		`{"gate":"design-gate"}`:                {"approve", "", ""},
-		`{"gate":"design-gate","note":"Yes."}`:  {"approve", ` --note "..."`, "Your note was not sent"},
-		`{"gate":"design-gate","reason":"No."}`: {"reject", ` --reason "..."`, "Your reason was not sent"},
+		`{"gate":"design-gate","stop":"design"}`:                {"approve", "", ""},
+		`{"gate":"design-gate","stop":"design","note":"Yes."}`:  {"approve", ` --note "..."`, "Your note was not sent"},
+		`{"gate":"design-gate","stop":"design","reason":"No."}`: {"reject", ` --reason "..."`, "Your reason was not sent"},
 	} {
 		verb := c.verb
 		w := post(s, verb, id, body, nil)
@@ -211,7 +319,7 @@ func TestNoAnswerWhenItCannotTell(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusConflict {
 			t.Fatalf("%s = %d: %s", verb, w.Code, w.Body)
 		}
-		for _, want := range []string{"cannot tell whether a ygg works on this run", "ygg run " + verb + " " + id + " design-gate --project '" + project + "'" + c.tail, c.unsent} {
+		for _, want := range []string{"cannot tell whether a ygg works on this run", "Look at the stop first: ygg view status " + id + " --project '" + project + "'", "ygg run " + verb + " " + id + " design-gate --project '" + project + "'" + c.tail, c.unsent} {
 			if !strings.Contains(got.Error, want) {
 				t.Errorf("%s: %q lacks %q", verb, got.Error, want)
 			}
@@ -228,7 +336,7 @@ func TestNoAnswerWhenItCannotTell(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Errorf("once it can tell = %d: %s", w.Code, w.Body)
 	}
 }
@@ -236,7 +344,7 @@ func TestNoAnswerWhenItCannotTell(t *testing.T) {
 func TestStarterFailureFreesTheRun(t *testing.T) {
 	s, f, _, id := writeServer(t)
 	f.err = os.ErrPermission
-	w := post(s, "approve", id, `{"gate":"design-gate"}`, nil)
+	w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil)
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("= %d, want 500", w.Code)
 	}
@@ -244,7 +352,7 @@ func TestStarterFailureFreesTheRun(t *testing.T) {
 		t.Errorf("body = %s, want it to say could not start ygg run approve", w.Body.String())
 	}
 	f.err = nil
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Errorf("after a failed start = %d, want 202", w.Code)
 	}
 }
@@ -305,8 +413,8 @@ func probedServer(t *testing.T, pr *probeRecorder) (*Server, *fakeStarter, strin
 
 func TestAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
 	for _, tc := range []struct{ route, body string }{
-		{"approve", `{"gate":"design-gate","note":"ok"}`},
-		{"reject", `{"gate":"design-gate","reason":"No."}`},
+		{"approve", `{"gate":"design-gate","stop":"design","note":"ok"}`},
+		{"reject", `{"gate":"design-gate","stop":"design","reason":"No."}`},
 	} {
 		t.Run(tc.route, func(t *testing.T) {
 			pr := &probeRecorder{err: errors.New("connection refused")}
@@ -344,8 +452,8 @@ func TestAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
 
 func TestAnswerAcceptedWhenEngineAnswers(t *testing.T) {
 	for _, tc := range []struct{ route, body string }{
-		{"approve", `{"gate":"design-gate","note":"ok"}`},
-		{"reject", `{"gate":"design-gate","reason":"No."}`},
+		{"approve", `{"gate":"design-gate","stop":"design","note":"ok"}`},
+		{"reject", `{"gate":"design-gate","stop":"design","reason":"No."}`},
 	} {
 		t.Run(tc.route, func(t *testing.T) {
 			pr := &probeRecorder{}
@@ -375,7 +483,7 @@ func TestAnswerAcceptedWhenNoEngine(t *testing.T) {
 	f := &fakeStarter{}
 	pr := &probeRecorder{err: errors.New("must not be called")}
 	s := newServer(t, Options{Config: &schema.Factory{Sandbox: &schema.Sandbox{}}, ConfigPath: "factory.yaml", Project: project, Start: f.start, Probe: pr.probe})
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
 	if pr.count() != 0 {
@@ -396,13 +504,13 @@ func TestAnswerProbeNotCalledForEarlierRefusals(t *testing.T) {
 		header                 map[string]string
 		want                   int
 	}{
-		{"another origin", "approve", id, `{"gate":"design-gate"}`, map[string]string{"Origin": "http://evil.example"}, 403},
-		{"unknown run", "approve", runID(999), `{"gate":"design-gate"}`, nil, 404},
+		{"another origin", "approve", id, `{"gate":"design-gate","stop":"design"}`, map[string]string{"Origin": "http://evil.example"}, 403},
+		{"unknown run", "approve", runID(999), `{"gate":"design-gate","stop":"design"}`, nil, 404},
 		{"not json", "approve", id, `nope`, nil, 400},
 		{"no gate", "approve", id, `{}`, nil, 422},
-		{"reject without reason", "reject", id, `{"gate":"design-gate"}`, nil, 422},
+		{"reject without reason", "reject", id, `{"gate":"design-gate","stop":"design"}`, nil, 422},
 		{"wrong gate", "approve", id, `{"gate":"spec-gate"}`, nil, 409},
-		{"no gate waiting", "approve", idle, `{"gate":"design-gate"}`, nil, 409},
+		{"no gate waiting", "approve", idle, `{"gate":"design-gate","stop":"design"}`, nil, 409},
 	}
 	for _, c := range cases {
 		if w := post(s, c.route, c.run, c.body, c.header); w.Code != c.want {
@@ -413,7 +521,7 @@ func TestAnswerProbeNotCalledForEarlierRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusConflict {
 		t.Errorf("locked = %d: %s, want 409", w.Code, w.Body)
 	}
 	unlock()
@@ -433,7 +541,7 @@ func TestOutputSinkIsGiven(t *testing.T) {
 	var gotVerb string
 	sink := func(p, r, g, verb string) (*os.File, error) { gotVerb = verb; return os.Open(os.DevNull) }
 	s := newServer(t, Options{Config: &schema.Factory{}, ConfigPath: "factory.yaml", Project: project, Start: f.start, Output: sink})
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
 	if gotVerb != "approve" || f.started[0].Out == nil {
@@ -475,7 +583,7 @@ func TestAStartedYggGetsTheCredentialVariables(t *testing.T) {
 		copyRun(t, fixture(t, "Gate"), project, id, nil)
 		f := &fakeStarter{}
 		s := newServer(t, Options{Config: &schema.Factory{}, ConfigPath: "factory.yaml", Project: project, Start: f.start, Credentials: holder})
-		if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 			t.Fatalf("approve: %d %s", w.Code, w.Body)
 		}
 		if got := f.started[0].Env; !slices.Equal(got, environ) {

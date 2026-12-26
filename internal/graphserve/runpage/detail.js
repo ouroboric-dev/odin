@@ -18,7 +18,13 @@
   var problem = '';      // why the run could not be read, when it could not
   var folds = {};        // row key -> open, once a person folded or opened it
   var said = '';         // the words the box says of the person's last answer: that it was sent, or why it was not
-  var sending = false;   // an answer is on its way: a second press waits
+  var aside = '';        // the words of an answer to another run than the one shown
+  var lastSent = null;   // the last reason that the server took: { run, waiting, text }, until its run leaves the stop
+  var anew = null;       // the stop that came into an open box in place of another: { waiting, until }, until when Approve takes no click
+  var drawnAnew = null;  // anew, at the last draw: the focus stays on a button of the box, but not from one stop to the next
+  var NEW_STOP = 1000;
+  var saidEarlier = false; // said is of an answer that did not count, to a stop that the page had not seen left
+  var sending = null;    // the answer on its way: a second press waits
   var prevStamps = null; // what each row and each loop of the map depended on at the last read of this run: null before the first
   var turning = [];      // the keys whose ring turns in the draw of the read that just came; empty in any other draw
   var asked = 0;         // the number of the last fetch, so an old answer never draws over a newer one
@@ -108,7 +114,9 @@
   }
 
   // ---- The dialogs: made once, so a poll that draws the panel again does not close one that is open.
-  var rejectDialog, reasonBox, rejectConfirm, rejectTitle, fileDialog, fileTitle, fileBody;
+  var rejectFor = null;  // the stop that the reject dialog was opened for: { run, waiting }
+  var refusal = '';      // what the server said of an answer to a stop that the run had left
+  var rejectDialog, stopNote, reasonBox, rejectConfirm, rejectTitle, fileDialog, fileTitle, fileBody;
 
   function makeDialogs() {
     rejectDialog = make('dialog', 'modal');
@@ -122,12 +130,26 @@
     reasonBox.placeholder = 'What should change?';
     reasonBox.setAttribute('aria-label', 'Reason');
     var help = make('p', 'help', 'A reason is required, in one line.');
+    stopNote = make('p', 'help');
+    stopNote.id = 'reject-stop';
+    stopNote.setAttribute('role', 'status');
+    stopNote.hidden = true;
     var cancel = command('', 'x', 'Cancel', function () { rejectDialog.close(); });
     rejectConfirm = command('invert', 'x', 'Reject with this reason', function () {
       if (!YggRun.canReject(reasonBox.value)) return;
-      var reason = reasonBox.value;
-      rejectDialog.close();
-      answer('reject', reason).then(function (sent) { if (sent) reasonBox.value = ''; });
+      var left = !stopNote.hidden; // then the dialog stays open, with the person's text and what the server says
+      if (!left) rejectDialog.close();
+      var stop = rejectFor, reason = reasonBox.value;
+      answer('reject', stop, reason).then(function (res) {
+        if (!res) return;
+        if (res.sent) {
+          // Only what was sent goes: the person may have written another reason, or opened the dialog for another stop, by now.
+          if (rejectFor === stop && reasonBox.value === reason) { reasonBox.value = ''; rejectDialog.close(); }
+        } else if (left && rejectFor === stop) {
+          refusal = res.words;
+          checkStop();
+        }
+      });
     });
     rejectConfirm.id = 'reject-confirm';
     rejectConfirm.hidden = true;
@@ -135,7 +157,7 @@
     reasonBox.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); rejectConfirm.click(); } }); // one line: Enter confirms
     var row = make('div', 'modal-actions');
     row.append(cancel, rejectConfirm);
-    rejectDialog.append(rejectTitle, help, reasonBox, row);
+    rejectDialog.append(rejectTitle, help, stopNote, reasonBox, row);
 
     fileDialog = make('dialog', 'modal wide');
     fileDialog.setAttribute('aria-labelledby', 'file-title');
@@ -149,17 +171,38 @@
     document.body.append(rejectDialog, fileDialog);
   }
 
-  // answer sends the person's answer to the gate the box shows, then says so in the box. It gives whether the server took it;
-  // the next poll shows what it did.
-  async function answer(verb, text) {
-    if (sending || !doc || !doc.waiting) return false;
-    sending = true;
-    var res = await YggRun.send(fetch, picked, verb, doc.waiting, text);
-    sending = false;
+  // checkStop says in the open reject dialog what became of the stop that it was opened for. The person's text stays.
+  function checkStop() {
+    if (!rejectFor || !rejectDialog.open) return;
+    var words = refusal;
+    if (words === '' && picked !== rejectFor.run) {
+      words = 'This answer is for run ' + rejectFor.run + ', which is not the one shown.';
+    } else if (words === '') {
+      if (!doc) return; // not read yet
+      if (!YggRun.sameStop(doc.waiting, rejectFor.waiting)) words = 'The run no longer waits at this stop, so an answer to it does not count. Copy your text if you want to use it again.';
+    }
+    if (stopNote.textContent !== words) stopNote.textContent = words; // said once, and not at each poll
+    stopNote.hidden = words === '';
+  }
+
+  // answer sends the person's answer to the stop (its run, and what waited there) that the box or the dialog was made for, then
+  // says so in the box. It gives what send gives, or null when another answer is on its way; the next poll shows what it did.
+  async function answer(verb, stop, text) {
+    if (sending) return null;
+    var mine = sending = {};
+    var res = await YggRun.send(fetch, stop.run, verb, stop.waiting, text);
+    if (sending === mine) sending = null;
+    if (res.sent && verb === 'reject') lastSent = { run: stop.run, waiting: stop.waiting, text: text };
+    if (stop.run !== picked) { // the box is of another run by now
+      aside = 'Run ' + stop.run + ': ' + res.words;
+      draw();
+      return res;
+    }
     said = res.words;
+    saidEarlier = !!res.earlier && YggRun.sameStop(stop.waiting, doc && doc.waiting);
     draw();
-    if (res.sent) load();
-    return res.sent;
+    if (res.sent || res.earlier) load();
+    return res;
   }
 
   // ---- The pieces
@@ -167,30 +210,61 @@
     var wrap = make('section', 'top');
     var word = make('h1', 'word ' + (waiting ? 'need' : head.state), YggRun.stateWord(head, waiting));
     wrap.append(word, make('p', 'line', YggRun.line(head, Date.now())));
+    if (aside !== '') {
+      var p = make('p', 'line', aside);
+      p.setAttribute('role', 'status');
+      wrap.append(p);
+    }
     return wrap;
   }
 
   function decide(waiting) {
+    var stop = { run: picked, waiting: waiting }; // what the person sees: an answer names it, whatever a poll brings
     var box = make('section', 'decide');
     box.setAttribute('aria-label', 'Decide');
     var since = Date.parse(String(waiting.since).replace(/(\.\d{3})\d+/, '$1'));
     var how = Number.isNaN(since) ? '' : ' · ' + YggRun.span(Date.now() - since) + ' ago';
-    box.append(make('p', 'ask', waiting.node + ' waits for you' + how));
+    var kind = YggRun.stopWords(waiting.gate);
+    box.append(make('p', 'ask', waiting.node + ' waits for you' + (kind ? ': ' + kind : '') + how));
+    var fresh = anew && YggRun.sameStop(anew.waiting, waiting) ? anew : null;
+    if (fresh) {
+      var said2 = make('p', 'answer', 'The run stopped again: this is a new stop.');
+      said2.id = 'new-stop';
+      said2.tabIndex = -1; // it takes the focus of the box that it changed
+      said2.setAttribute('role', 'status');
+      box.append(said2);
+    }
     var actions = make('div', 'actions');
-    actions.append(
-      command('go', 'check', 'Approve', function () { answer('approve'); }),
-      command('invert', 'x', 'Reject', function () {
+    var approve = command('go', 'check', 'Approve', function () { if (!fresh || Date.now() >= fresh.until) answer('approve', stop); });
+    var wait = fresh ? fresh.until - Date.now() : 0;
+    if (wait > 0) { // a press that was on its way to the stop before must not land on this one
+      approve.setAttribute('aria-disabled', 'true');
+      setTimeout(function () { approve.removeAttribute('aria-disabled'); }, wait);
+    }
+    approve.dataset.keep = 'approve';
+    actions.append(approve);
+    if (YggRun.rejectable(doc, view)) {
+      var reject = command('invert', 'x', 'Reject', function () {
+        rejectFor = stop;
+        refusal = '';
+        stopNote.textContent = '';
+        stopNote.hidden = true;
+        if (reasonBox.value === '' && lastSent && lastSent.run === stop.run) reasonBox.value = lastSent.text;
         rejectTitle.textContent = 'Reject ' + waiting.node;
         rejectConfirm.hidden = !YggRun.canReject(reasonBox.value);
         rejectDialog.showModal();
         reasonBox.focus();
-      }),
-      tool('file-text', "Read the gate's file", function () {
-        fileTitle.textContent = waiting.file;
-        fileBody.textContent = YggRun.fileText(waiting);
-        fileDialog.showModal();
-      })
-    );
+      });
+      reject.dataset.keep = 'reject';
+      actions.append(reject);
+    }
+    var file = tool('file-text', "Read the gate's file", function () {
+      fileTitle.textContent = waiting.file;
+      fileBody.textContent = YggRun.fileText(waiting);
+      fileDialog.showModal();
+    });
+    file.dataset.keep = 'file';
+    actions.append(file);
     box.append(actions);
     var note = make('p', 'answer', said);
     note.setAttribute('role', 'status');
@@ -439,8 +513,11 @@
   function draw() {
     var el = area();
     if (!el) return;
+    checkStop();
     var focused = el.contains(document.activeElement) ? document.activeElement : null;
     var again = focused && focused.dataset.fold ? '[data-fold="' + CSS.escape(focused.dataset.fold) + '"]' : '';
+    if (focused && focused.dataset.keep) again = drawnAnew === anew ? '[data-keep="' + focused.dataset.keep + '"]' : '#new-stop';
+    drawnAnew = anew;
     if (watcher) { watcher.disconnect(); watcher = null; }
     if (resizing) { window.removeEventListener('resize', resizing); resizing = null; }
     el.replaceChildren();
@@ -502,7 +579,14 @@
       return false;
     }
     problem = '';
+    var before = doc && doc.waiting;
     doc = run.json;
+    if (!YggRun.sameStop(before, doc.waiting)) {
+      anew = before && doc.waiting ? { waiting: doc.waiting, until: Date.now() + NEW_STOP } : null;
+      if (before && !saidEarlier) said = ''; // it was said of the stop before
+      saidEarlier = false;
+    }
+    if (lastSent && lastSent.run === id && !YggRun.sameStop(lastSent.waiting, doc.waiting)) lastSent = null;
     // The stages come from the graph the run pinned; when it does not come, the table has no stages.
     view = pack && pack.status === 200 && pack.json ? pack.json : null;
     if (!doc.waiting) said = '';
@@ -519,7 +603,7 @@
   window.YggDetail = {
     ring: ring,
     open: function (id) {
-      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; folds = {}; said = ''; sending = false; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
+      if (id !== picked) { picked = id; prevStamps = null; doc = null; view = null; problem = ''; aside = ''; anew = null; folds = {}; said = ''; sending = null; fullOpen = false; mv = null; fitted = true; onBox = ''; shut = []; }
       draw();
       return load();
     },

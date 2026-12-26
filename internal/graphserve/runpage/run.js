@@ -348,12 +348,53 @@ var YggRun = (function () {
 
   // ---- The decision
 
+  // What a stop is for, by its approval point.
+  const STOPS = {
+    'design': 'the design',
+    'spec': 'the spec',
+    'ui': 'the screens',
+    'scenarios': 'the scenarios',
+    'plan': 'the plan',
+    'feature': 'a finished feature',
+    'merge': 'a merge',
+    'pointer': 'a pointer to a new commit',
+    'pointer-contract': 'a pointer to a changed contract',
+    'escalation': 'a loop that gave up',
+    'deploy-prod': 'a deploy to production',
+    'store-submit': 'a submission to a store',
+    'real-secrets-or-user-data': 'real secrets or user data',
+    'budget-cap': 'a budget cap that was reached',
+    'external-input': 'something only a person can give',
+    'policy-violation': 'a rule that was not kept',
+    'shrink-guard': 'a change that removes tests or documents',
+    'guardrail-change': 'a change to guarded files',
+    'part-done': 'the next part of the plan',
+    'repo-admin': 'an action that needs admin rights on a repository',
+  };
+  // stopWords gives the words of an approval point, or its name when it has none.
+  function stopWords(gate) { return Object.hasOwn(STOPS, gate) ? STOPS[gate] : gate; }
+
+  // sameStop is whether a and b, two times what api/run says of the wait, are one stop: the node, the approval point and the time.
+  function sameStop(a, b) { return !!a && !!b && a.node === b.node && a.gate === b.gate && a.since === b.since; }
+
+  // rejectable is whether the stop of doc takes a rejection, as the engine says (engine.Rejectable): the step is a gate, or a loop
+  // that gave up. Without the graph it is not known here, and the engine refuses what it must.
+  function rejectable(doc, view) {
+    const at = doc.run.current;
+    if (!view) return true;
+    if (!doc.waiting || !at) return false;
+    let node = (view.nodes || []).find((n) => n.id === (at.top || at.id));
+    if (at.body) node = ((node && node.body) || []).find((n) => n.id === at.body);
+    return !!node && (node.kind === 'gate' || (node.kind === 'loop' && doc.waiting.gate === 'escalation'));
+  }
+
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
 
-  // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON, {gate} or {gate, reason},
-  // where gate is the node that waits. It gives { sent, words }: sent when the server took it (202), else the words to show.
+  // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON,
+  // {gate, stop, since} or {gate, stop, since, reason}, where gate is the node that waits, stop the approval point there and since
+  // the time of that stop, as api/run gave it. It gives { sent, words }: sent when the server took it (202), else the words to show.
   async function send(fetchFn, id, verb, waiting, text) {
-    const body = { gate: waiting.node };
+    const body = { gate: waiting.node, stop: waiting.gate, since: waiting.since };
     if (verb === 'reject') {
       if (!canReject(text)) return { sent: false, words: 'A reason is required.' };
       body.reason = text.trim();
@@ -367,11 +408,13 @@ var YggRun = (function () {
     let json = null;
     try { json = await res.json(); } catch (e) { json = null; }
     if (res.status === 202) return { sent: true, words: (verb === 'approve' ? 'Approve' : 'Reject') + ' sent to ' + waiting.node + '.' };
+    if (json && json.earlier_stop) return { sent: false, words: 'Your answer did not count: it was for an earlier stop.', earlier: true };
     return { sent: false, words: json && json.error ? String(json.error) : 'The server answered ' + res.status + '.' };
   }
 
   // answerLines gives the plain text of what the answers printed, for under the decide box: the head line and the text, of an
-  // answer that is running, or that ended while its gate still waits. The text is shown as text and never as markup.
+  // answer that is running, or that ended while its gate still waits. When the run stopped again after an answer, what the answer
+  // printed is about the stop before, so only that it was given is said. The text is shown as text and never as markup.
   function answerLines(doc, now) {
     const out = [];
     const gate = doc.waiting && doc.waiting.node;
@@ -379,8 +422,13 @@ var YggRun = (function () {
       const running = a.state === 'running';
       if (!running && !(a.state === 'ended' && gate && a.gate === gate)) continue;
       const verb = a.verb === 'reject' ? 'Reject' : 'Approve';
-      let head = verb + ' of ' + a.gate + (running ? ' is running' : ' ended, and the gate still waits');
       const from = a.since ? at(a.since) : NaN;
+      // The answer's time is in whole seconds, so the stop's is cut to them.
+      if (!running && Math.floor(at(doc.waiting.since) / 1000) * 1000 > from) {
+        out.push('Your ' + (verb.toLowerCase() === 'reject' ? 'rejection' : 'approval') + ' of ' + a.gate + ' ended. The run stopped again since then.');
+        continue;
+      }
+      let head = verb + ' of ' + a.gate + (running ? ' is running' : ' ended, and the gate still waits');
       if (!Number.isNaN(from)) head += ' · ' + span(Math.max(Number(now) - from, 0)) + ' ago';
       out.push(head);
       if (a.text) out.push(a.text);
@@ -395,5 +443,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { stopWords: stopWords, sameStop: sameStop, rejectable: rejectable, stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();

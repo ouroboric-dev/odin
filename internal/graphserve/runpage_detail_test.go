@@ -1,6 +1,7 @@
 package graphserve
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
@@ -9,6 +10,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/ouroboric-dev/gungnir"
+
+	"github.com/ouroboric-dev/odin/internal/engine"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runview"
+	"github.com/ouroboric-dev/odin/internal/runview/runviewtest"
 )
 
 // The second slice of the new run view: for the run picked, the top (the state word and the run's line), the decide
@@ -20,6 +28,87 @@ func TestRunPageRulesOfTheRun(t *testing.T) {
 	out, err := exec.Command(node, "testdata/runpage/run.test.js", "runpage/run.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// An answer names the stop for which its box or its dialog was made, with the page's own scripts.
+func TestRunPageAnswersTheStopThatThePersonSaw(t *testing.T) {
+	args := []string{"testdata/runpage/detail.test.js"}
+	for _, name := range []string{"run.js", "layout.js", "map.js", "mapview.js", "motion.js", "detail.js"} {
+		args = append(args, "runpage/"+name)
+	}
+	if out, err := exec.Command(nodeOrSkip(t), args...).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// The page offers Reject at the stops that take one: at every step of a run, for each kind of stop, it says what the engine says.
+func TestRunPageOffersRejectWhereTheEngineTakesOne(t *testing.T) {
+	node := nodeOrSkip(t)
+	type stop struct {
+		Doc, View json.RawMessage
+		Want      bool
+		What      string
+	}
+	var stops []stop
+	for _, make := range []func(testing.TB) runviewtest.Fixture{runviewtest.Loop, runviewtest.Tasks} {
+		f := make(t)
+		r, err := run.Open(t.Context(), f.Project, f.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		project := t.TempDir()
+		s := runsServer(t, project)
+		for i, n := range r.Nodes() {
+			for j, kind := range []gungnir.Gate{gungnir.GateDesign, gungnir.GateEscalation, gungnir.GateGuardrailChange} {
+				at := func(st *run.State) {
+					st.Status, st.Position, st.Pending, st.PendingGate = run.StatusStopped, i, n.ID, kind
+				}
+				id := filepath.Base(copyRun(t, f, project, runID(3*i+j), at))
+				at(r.State)
+				c := stop{Want: engine.Rejectable(r), What: n.ID + " " + string(kind)}
+				// Built, and not asked of the server: that refuses the view of a run that never was at this step.
+				v, err := runview.Build(run.Dir(project, id))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.Doc, err = json.Marshal(v); err != nil {
+					t.Fatal(err)
+				}
+				w := ask(s, http.MethodGet, base(s)+"api/view?run="+url.QueryEscape(id), nil)
+				if w.Code != http.StatusOK {
+					t.Fatalf("api/view?run=%s = %d: %s", id, w.Code, w.Body)
+				}
+				c.View = w.Body.Bytes()
+				stops = append(stops, c)
+			}
+		}
+	}
+	b, err := json.Marshal(stops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "stops.json")
+	writeTo(t, p, string(b))
+	if out, err := exec.Command(node, "testdata/runpage/reject.test.js", "runpage/run.js", p).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// Each approval point of the contract has its words.
+func TestRunPageHasWordsForEveryStop(t *testing.T) {
+	js, err := os.ReadFile("runpage/run.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range []gungnir.Gate{gungnir.GateDesign, gungnir.GateSpec, gungnir.GateUI, gungnir.GateScenarios, gungnir.GatePlan, gungnir.GateFeature,
+		gungnir.GateMerge, gungnir.GatePointer, gungnir.GatePointerContract, gungnir.GateEscalation, gungnir.GateDeployProd, gungnir.GateStoreSubmit,
+		gungnir.GateRealSecrets, gungnir.GateBudgetCap, gungnir.GateExternalInput, gungnir.GatePolicyViolation, gungnir.GateShrinkGuard,
+		gungnir.GateGuardrailChange, gungnir.GatePartDone, gungnir.GateRepoAdmin} {
+		if !regexp.MustCompile(`(?m)^    '?` + string(g) + `'?: '`).Match(js) {
+			t.Errorf("run.js has no words for %s", g)
+		}
 	}
 }
 
@@ -350,6 +439,19 @@ func TestRunPageOverviewFitsItsSpace(t *testing.T) {
 	for _, banned := range []string{"maxWidth", "maxHeight"} {
 		if strings.Contains(js, banned) {
 			t.Errorf("detail.js caps the overview's drawing with %s", banned)
+		}
+	}
+}
+
+// The focus ring stands outside its control, on the page's ground, so it has the colour for that ground on each control.
+func TestRunPageFocusRingShowsOnTheGround(t *testing.T) {
+	for _, name := range []string{"runpage/page.css", "dashboardpage/page.css"} {
+		css, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(css), "--focus-color-on-accent") {
+			t.Errorf("%s draws a focus ring in the colour for an orange ground", name)
 		}
 	}
 }

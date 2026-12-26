@@ -77,11 +77,15 @@ func environOf(h *credentials.Holder) []string {
 // maxAnswerBody is the most a request of these routes may carry.
 const maxAnswerBody = 64 << 10
 
-// answerBody is the body of both routes: Note is the approver's, Reason the rejecter's.
+// answerBody is the body of both routes: Gate is the node that waits, and Stop the approval point there that the page showed, since a
+// stop and a loop of one node have the same name. Since is the time of that stop as the page has it (waiting.since), since a node
+// can stop again for the same thing. Note is the approver's, Reason the rejecter's.
 type answerBody struct {
-	Gate   string `json:"gate"`
-	Note   string `json:"note"`
-	Reason string `json:"reason"`
+	Gate   string    `json:"gate"`
+	Stop   string    `json:"stop"`
+	Since  time.Time `json:"since"`
+	Note   string    `json:"note"`
+	Reason string    `json:"reason"`
 }
 
 // serveAnswer answers a POST of approve or reject. The order of the refusals is the order of the cost: the request's
@@ -100,7 +104,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxAnswerBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil {
-		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, note} or {gate, reason}: %w", err))
+		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, stop, since, note} or {gate, stop, since, reason}: %w", err))
 		return
 	}
 	if b.Gate == "" {
@@ -133,10 +137,25 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusUnprocessableEntity, err)
 		return
 	case st.Pending == "":
-		fail(w, http.StatusConflict, fmt.Errorf("run %s isn't waiting at an approval point", id))
+		anotherStop(w, fmt.Errorf("run %s isn't waiting at an approval point", id))
 		return
 	case st.Pending != b.Gate:
-		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s, not %s", id, st.Pending, b.Gate))
+		anotherStop(w, fmt.Errorf("run %s is waiting at %s, not %s", id, st.Pending, b.Gate))
+		return
+	case string(st.PendingGate) != b.Stop && b.Stop == "":
+		fail(w, http.StatusConflict, errors.New("the answer does not say which approval point it is for. Load the page again"))
+		return
+	case string(st.PendingGate) != b.Stop:
+		anotherStop(w, fmt.Errorf("run %s is waiting at %s for %s, and the answer is to %s. Load the page again", id, st.Pending, st.PendingGate, b.Stop))
+		return
+	}
+	since, err := s.runs.PendingSince(dir, st.Pending)
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	if !since.Equal(b.Since) {
+		anotherStop(w, fmt.Errorf("the answer is not to the stop that run %s waits at now, at %s for %s. Load the page again", id, st.Pending, st.PendingGate))
 		return
 	}
 	if !s.reserve(dir) {
@@ -151,7 +170,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			cmd += " --" + field + ` "..."`
 			unsent = " Your " + field + " was not sent: put it in place of the dots."
 		}
-		fail(w, http.StatusConflict, fmt.Errorf("%s, so the answer was not started.%s To answer it, run: %s", run.CannotTell, unsent, cmd))
+		fail(w, http.StatusConflict, fmt.Errorf("%s, so the answer was not started.%s Look at the stop first: %s. To answer it, run: %s", run.CannotTell, unsent, run.Command(project, "view status", id), cmd))
 		return
 	}
 	if held { // another ygg process, not started by this server, holds the run
@@ -169,7 +188,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			return
 		}
 	}
-	args := []string{"run", verb, id, b.Gate, "--project", project}
+	args := []string{"run", verb, id, b.Gate, "--project", project, "--expect-stop", b.Stop + "@" + since.Format(time.RFC3339Nano)}
 	if text != "" {
 		args = append(args, "--"+field, text)
 	}
@@ -192,6 +211,12 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		s.release(dir)
 	}()
 	answer(w, http.StatusAccepted, map[string]any{"run": id, "gate": b.Gate, "started": true})
+}
+
+// anotherStop refuses (409) an answer to a stop that the run does not wait at now. earlier_stop tells the page so, which has words of
+// its own for a person who sees the new stop already.
+func anotherStop(w http.ResponseWriter, err error) {
+	answer(w, http.StatusConflict, map[string]any{"error": err.Error(), "earlier_stop": true})
 }
 
 // sameOrigin refuses (403) an answer that another origin or site could have sent: an Origin that is not this server's,

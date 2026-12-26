@@ -133,7 +133,7 @@ func (x *dashboard) runs(ws string) string { return x.root() + ws + "/runs/" }
 // dask makes one request of the dashboard's handler in memory. target is the path and the query as a client writes
 // them, escapes included: %2F in target reaches the handler as a client's would.
 func dask(d *Dashboard, method, target string, header map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "http://"+host+"/", strings.NewReader(`{"gate":"design-gate"}`))
+	req := httptest.NewRequest(method, "http://"+host+"/", asked(`{"gate":"design-gate","stop":"design"}`))
 	u, err := url.Parse(target)
 	if err != nil {
 		panic(err)
@@ -167,7 +167,7 @@ func dget(t *testing.T, d *Dashboard, target string) *httptest.ResponseRecorder 
 
 // dpost asks for an answer of the run id through workspace ws.
 func dpost(x *dashboard, ws, verb, id, body string, header map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "http://"+host+x.runs(ws)+"api/"+verb+"?run="+url.QueryEscape(id), strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "http://"+host+x.runs(ws)+"api/"+verb+"?run="+url.QueryEscape(id), asked(body))
 	req.Host = host
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range header {
@@ -360,13 +360,13 @@ func TestDashboardRoutes(t *testing.T) {
 		}
 	})
 	t.Run("<ws>/runs/api/approve and reject", func(t *testing.T) {
-		if w := dpost(x, "example-studio", "reject", x.gate, `{"gate":"design-gate","reason":"No."}`, nil); w.Code != http.StatusAccepted {
+		if w := dpost(x, "example-studio", "reject", x.gate, `{"gate":"design-gate","stop":"design","reason":"No."}`, nil); w.Code != http.StatusAccepted {
 			t.Fatalf("reject = %d: %s", w.Code, w.Body)
 		}
 		close(x.start.release[0])
 		var w *httptest.ResponseRecorder
 		for i := 0; i < 200; i++ {
-			if w = dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code == http.StatusAccepted {
+			if w = dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code == http.StatusAccepted {
 				break
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -494,7 +494,7 @@ func TestDashboardRefusals(t *testing.T) {
 					t.Errorf("GET %s = %d, want 404", route, w.Code)
 				}
 			}
-			if w := dpost(x, "example-studio", "approve", id, `{"gate":"design-gate"}`, nil); w.Code != http.StatusNotFound {
+			if w := dpost(x, "example-studio", "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusNotFound {
 				t.Errorf("approve %s = %d, want 404", id, w.Code)
 			}
 		}
@@ -519,7 +519,7 @@ func TestDashboardRefusals(t *testing.T) {
 		if w := dask(d, http.MethodGet, x.runs("example-studio")+"api/run?id="+gone, nil); w.Code != http.StatusNotFound {
 			t.Errorf("its view = %d, want 404", w.Code)
 		}
-		if w := dpost(x, "example-studio", "approve", gone, `{"gate":"design-gate"}`, nil); w.Code != http.StatusNotFound {
+		if w := dpost(x, "example-studio", "approve", gone, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusNotFound {
 			t.Errorf("approve on it = %d, want 404", w.Code)
 		}
 	})
@@ -530,14 +530,14 @@ func TestDashboardRefusals(t *testing.T) {
 			"a form":         {"Content-Type": "application/x-www-form-urlencoded"},
 			"no type":        {"Content-Type": ""},
 		} {
-			if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, h); w.Code != http.StatusForbidden {
+			if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, h); w.Code != http.StatusForbidden {
 				t.Errorf("%s = %d: %s; want 403", name, w.Code, w.Body)
 			}
 		}
-		if w := dpost(x, "other", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusNotFound {
+		if w := dpost(x, "other", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusNotFound {
 			t.Errorf("approve through another workspace = %d, want 404", w.Code)
 		}
-		if w := dpost(x, "nope", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusNotFound {
+		if w := dpost(x, "nope", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusNotFound {
 			t.Errorf("approve through no workspace = %d, want 404", w.Code)
 		}
 	})
@@ -581,18 +581,18 @@ func TestDashboardTwoProjects(t *testing.T) {
 // TestDashboardApproveUsesTheRunsProject: the process of an answer is started in the project of the run's folder.
 func TestDashboardApproveUsesTheRunsProject(t *testing.T) {
 	x := newDashboard(t)
-	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","note":"Looks right."}`, nil); w.Code != http.StatusAccepted {
+	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design","note":"Looks right."}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("approve = %d: %s", w.Code, w.Body)
 	}
-	if w := dpost(x, "other", "reject", x.otherGate, `{"gate":"design-gate","reason":"Not yet."}`, nil); w.Code != http.StatusAccepted {
+	if w := dpost(x, "other", "reject", x.otherGate, `{"gate":"design-gate","stop":"design","reason":"Not yet."}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("reject = %d: %s", w.Code, w.Body)
 	}
 	if x.start.count() != 2 {
 		t.Fatalf("started %d processes, want 2", x.start.count())
 	}
 	want := [][]string{
-		{"run", "approve", x.gate, "design-gate", "--project", x.a, "--note", "Looks right."},
-		{"run", "reject", x.otherGate, "design-gate", "--project", x.b, "--reason", "Not yet."},
+		{"run", "approve", x.gate, "design-gate", "--project", x.a, "--expect-stop", "design@" + gateSince(), "--note", "Looks right."},
+		{"run", "reject", x.otherGate, "design-gate", "--project", x.b, "--expect-stop", "design@" + gateSince(), "--reason", "Not yet."},
 	}
 	for i, w := range want {
 		if g := x.start.started[i].Args; !slices.Equal(g, w) {
@@ -605,7 +605,7 @@ func TestDashboardApproveUsesTheRunsProject(t *testing.T) {
 	}
 	x.mu.Unlock()
 	// One answer at a time for a run, across requests and workspaces' servers.
-	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusConflict {
 		t.Errorf("a second answer while the first runs = %d, want 409", w.Code)
 	}
 	if x.start.count() != 2 {
@@ -739,22 +739,22 @@ func TestDashboardTheSameIDInTwoWorkspaces(t *testing.T) {
 			t.Errorf("%s: the view is of %s", ws, v.Run.ID)
 		}
 	}
-	if w := dpost(x, "example-studio", "approve", twin, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := dpost(x, "example-studio", "approve", twin, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("approve in cell-a = %d: %s", w.Code, w.Body)
 	}
-	if w := dpost(x, "other", "approve", twin, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := dpost(x, "other", "approve", twin, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("approve in cell-b while cell-a's answer runs = %d: %s", w.Code, w.Body)
 	}
 	if x.start.count() != 2 {
 		t.Fatalf("started %d processes, want 2", x.start.count())
 	}
 	for i, project := range []string{cellA, cellB} {
-		if g := x.start.started[i].Args; !slices.Equal(g, []string{"run", "approve", twin, "design-gate", "--project", project}) {
+		if g := x.start.started[i].Args; !slices.Equal(g, []string{"run", "approve", twin, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince()}) {
 			t.Errorf("args %q, want the project %s", g, project)
 		}
 	}
 	// One answer at a time for each folder still.
-	if w := dpost(x, "other", "approve", twin, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+	if w := dpost(x, "other", "approve", twin, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusConflict {
 		t.Errorf("a second answer in cell-b = %d, want 409", w.Code)
 	}
 }
@@ -795,7 +795,7 @@ func TestDashboardAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
 	t.Run("probe fails", func(t *testing.T) {
 		pr := &probeRecorder{err: errors.New("connection refused")}
 		x, start := engineDashboard(t, pr.probe, factory, "workspace")
-		w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil)
+		w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("approve = %d: %s; want 503", w.Code, w.Body)
 		}
@@ -812,7 +812,7 @@ func TestDashboardAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
 	t.Run("probe succeeds", func(t *testing.T) {
 		pr := &probeRecorder{}
 		x, start := engineDashboard(t, pr.probe, factory, "workspace")
-		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 			t.Fatalf("approve = %d: %s; want 202", w.Code, w.Body)
 		}
 		if pr.count() != 1 || pr.engines[0] != engine {
@@ -825,7 +825,7 @@ func TestDashboardAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
 	t.Run("recorded config is not the workspace's", func(t *testing.T) {
 		pr := &probeRecorder{err: errors.New("connection refused")}
 		x, start := engineDashboard(t, pr.probe, factory, "other")
-		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 			t.Fatalf("approve = %d: %s; want 202", w.Code, w.Body)
 		}
 		if pr.count() != 0 {
@@ -838,7 +838,7 @@ func TestDashboardAnswerRefusedWhenEngineDoesNotAnswer(t *testing.T) {
 	t.Run("config has no sandbox section", func(t *testing.T) {
 		pr := &probeRecorder{err: errors.New("connection refused")}
 		x, start := engineDashboard(t, pr.probe, noSandbox, "workspace")
-		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+		if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 			t.Fatalf("approve = %d: %s; want 202", w.Code, w.Body)
 		}
 		if pr.count() != 0 {
@@ -866,7 +866,7 @@ func TestDashboardRefusesAnIDTwoFoldersOfAWorkspaceShare(t *testing.T) {
 	for _, w := range []*httptest.ResponseRecorder{
 		dask(x.d, http.MethodGet, x.runs("example-studio")+"api/run?id="+twin, nil),
 		dask(x.d, http.MethodGet, x.runs("example-studio")+"api/view?run="+twin, nil),
-		dpost(x, "example-studio", "approve", twin, `{"gate":"design-gate"}`, nil),
+		dpost(x, "example-studio", "approve", twin, `{"gate":"design-gate","stop":"design"}`, nil),
 	} {
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "cell-a/project") || !strings.Contains(w.Body.String(), "cell-b/project") {
 			t.Errorf("= %d: %.300s; want 409 naming cell-a/project and cell-b/project", w.Code, w.Body)

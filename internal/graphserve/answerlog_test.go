@@ -178,7 +178,7 @@ func TestAnAnswerThatFailsLeavesItsWordsInTheRunView(t *testing.T) {
 		return func() error { return nil }, nil
 	}
 	s := newServer(t, Options{Config: &schema.Factory{}, ConfigPath: "factory.yaml", Project: project, Start: start, Output: AnswerLog})
-	if w := post(s, "approve", id, `{"gate":"design-gate"}`, nil); w.Code != 202 {
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != 202 {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
 	waitFor(t, "the view to show the words", func() bool {
