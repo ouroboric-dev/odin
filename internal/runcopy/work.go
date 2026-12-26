@@ -3,6 +3,7 @@ package runcopy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,10 +50,11 @@ func lookForWork(ctx context.Context, root string, c *Copy) error {
 			return nil
 		}
 		c, err = readNote(filepath.Join(root, Making), filepath.Base(root))
+		var cut *json.SyntaxError
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			return errWork
-		case err != nil && len(entries) == 1: // Make was killed when it wrote it
+		case len(entries) == 1 && entries[0].Type().IsRegular() && errors.As(err, &cut): // Make was killed when it wrote it
 			return nil
 		case err != nil:
 			return err

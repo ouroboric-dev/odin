@@ -423,3 +423,36 @@ func unjoined(t *testing.T, copied string) {
 	empty(t, leaf)
 	put(t, filepath.Join(leaf, ".git"), "gitdir: "+gitDir+"\n")
 }
+
+// Alone in the folder, only a file that ends before its JSON does is the note of a Make that was killed when it wrote it.
+func TestWhatIsNoNoteThatWasCutOff(t *testing.T) {
+	t.Parallel()
+	const id = "20261226-120000-aaaaaa"
+	for name, c := range map[string]struct {
+		put  func(t *testing.T, note string)
+		work bool
+	}{
+		"an empty file":         {func(t *testing.T, note string) { put(t, note, "") }, false},
+		"the start of a note":   {func(t *testing.T, note string) { put(t, note, `{"version":1,"run":"2026`) }, false},
+		"a folder":              {func(t *testing.T, note string) { put(t, filepath.Join(note, "x"), "") }, true},
+		"a note of another run": {func(t *testing.T, note string) { put(t, note, `{"version":1,"run":"b","project":"/p","name":"a"}`) }, true},
+		"a note of a newer ygg": {func(t *testing.T, note string) { put(t, note, `{"version":2}`) }, true},
+		"a link that leads nowhere": {func(t *testing.T, note string) {
+			if err := os.Symlink("nowhere", note); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := filepath.Join(t.TempDir(), id)
+			if err := os.Mkdir(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			c.put(t, filepath.Join(root, Making))
+			if work, _ := holdsWork(t.Context(), root, nil); work != c.work {
+				t.Errorf("holdsWork = %v, want %v", work, c.work)
+			}
+		})
+	}
+}

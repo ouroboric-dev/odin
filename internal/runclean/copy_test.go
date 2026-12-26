@@ -205,6 +205,9 @@ func TestACopyThatMayNotGo(t *testing.T) {
 		"another folder beside the project's copy": {func(t *testing.T, _, root string, _ *fakeProbe) {
 			write(t, filepath.Join(root, "my notes", "x"), "")
 		}, []string{"my notes", "copy.json"}},
+		"a folder with the name of the note of a copy that is not finished": {func(t *testing.T, _, root string, _ *fakeProbe) {
+			write(t, filepath.Join(root, runcopy.Making, "x"), "")
+		}, []string{runcopy.Making}},
 		"a file beside the project's copy": {func(t *testing.T, _, root string, _ *fakeProbe) {
 			write(t, filepath.Join(root, "notes.md"), "")
 		}, []string{"notes.md"}},
