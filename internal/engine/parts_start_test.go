@@ -160,6 +160,15 @@ func TestALineOfAPartThatCannotStartQuotesTheBranch(t *testing.T) {
 		return waits[0].Do
 	}
 	gitOut(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/ma"in`)
+	const gone = `has no "remotes/origin/ma\"in"`
+	if _, err := pinOfPart(bg, r, report); err == nil || !strings.Contains(err.Error(), gone+", so its part cannot start.") {
+		t.Errorf("pinOfPart() = %v", err)
+	}
+	if pin, err := operatorsPin(bg, r, report); err != nil {
+		t.Fatal(err)
+	} else if _, err := hasWork(bg, pin, run.LeafRecord{}, "", pin.Head); err == nil || err.Error() != "the repository "+gone {
+		t.Errorf("hasWork() = %v", err)
+	}
 	if do := pinned(); !strings.HasPrefix(do, `it has no "remotes/origin/ma\"in", so its part cannot start.`) {
 		t.Errorf("the branch is gone: %s", do)
 	}

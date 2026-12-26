@@ -35,7 +35,7 @@ function boot() {
   const page = { posts, waiting: null, answer: { status: 202, json: {} }, hold: null, answers: [] };
   const fetch = async (url, init) => {
     if (init && init.method === "POST") { posts.push({ url, body: JSON.parse(init.body) }); if (page.hold) await page.hold; return { status: page.answer.status, json: async () => page.answer.json }; }
-    if (url.startsWith("api/run?")) return { status: 200, json: async () => ({ run: { id: url.slice("api/run?id=".length), state: "stopped", status: "stopped", usage: {}, current: { id: "build", top: "build" } }, nodes: [], tasks: [], answers: page.answers, waiting: page.waiting, parts: page.parts, }) };
+    if (url.startsWith("api/run?")) return { status: 200, json: async () => ({ run: { id: url.slice("api/run?id=".length), state: "stopped", status: "stopped", usage: {}, current: { id: "build", top: "build" } }, nodes: [], tasks: [], answers: page.answers, waiting: page.waiting, parts: page.parts && structuredClone(page.parts), }) };
     if (url.startsWith("api/view?")) return { status: 200, json: async () => ({ nodes: [{ id: "build", kind: page.kind || "gate" }], refs: [] }) };
     return { status: 404, json: async () => null };
   };
@@ -54,6 +54,14 @@ function boot() {
     find: (cls) => panel.all().filter((e) => e.className.split(" ").includes(cls)),
     order: () => panel.children.map((e) => e.className),
     drawn: (el) => { const say = (e) => "<" + e.tagName + (e.className ? "." + e.className : "") + (e.hidden ? " hidden" : "") + ">" + e._text + e.children.map(say).join(""); return say(el); },
+    // key is what a browser does with a key on the element with the focus: Enter is a press when it goes down, again for each repeat, and
+    // Space when it comes up, unless the page takes the event.
+    key: (type, key, repeat) => {
+      const el = ctx.document.activeElement;
+      let taken = false;
+      (el.listeners[type] || []).forEach((f) => f({ key, repeat: !!repeat, target: el, preventDefault() { taken = true; } }));
+      if (!taken && el.tagName === "button" && (type === "keydown" ? key === "Enter" : key === " ")) el.click();
+    },
     press: (words) => button(panel, words).click(),
     later: (ms) => { clock += ms; const due = timers.filter((t) => t.at <= clock); timers = timers.filter((t) => t.at > clock); due.forEach((t) => t.f()); },
     button: (words) => panel.all().find((e) => e.tagName === "button" && e.textContent === words),
@@ -292,6 +300,7 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
 
   // When what to do changes within the stop, and the button with it, the button takes no press for a second and keeps the focus.
   const merge = '"repos/api": merge it. Then run: ygg run approve r1 part-done', sent = between.posts.length;
+  between.later(1000); // it had changed too
   between.button("Look again").focus();
   between.parts[1].lines = [merge];
   await between.detail.refresh();
@@ -311,6 +320,29 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
   between.press("Look again and go on");
   await settle();
   assert.strictEqual(between.posts.length, sent + 1);
+
+  // A key that was down when the button changed is no press of the new one, for as long as it is held.
+  for (const key of ["Enter", " "]) {
+    between.parts[1].lines = [merge.replace("approve", "retry")];
+    await between.detail.refresh();
+    between.later(1000);
+    between.button("Look again").focus();
+    between.parts[1].lines = [merge];
+    await between.detail.refresh();
+    const before = between.posts.length;
+    between.key("keydown", key, true);
+    between.key("keydown", key); // down again in the pause
+    between.later(1000);
+    between.key("keydown", key, true);
+    between.key("keydown", key, true);
+    between.key("keyup", key);
+    await settle();
+    assert.strictEqual(between.posts.length, before, "held: " + JSON.stringify(key));
+    between.key("keydown", key);
+    between.key("keyup", key);
+    await settle();
+    assert.strictEqual(between.posts.length, before + 1, "pressed anew: " + JSON.stringify(key));
+  }
 
   // A run that goes on has its parts, and no box.
   between.waiting = null;

@@ -461,13 +461,14 @@ var YggRun = (function () {
     const part = (doc.parts || []).find((p) => p.state === 'waiting');
     if (!part) return { ask: 'The next part of the plan waits for you', steps: [], button: 'Look again', go: false, notes: ["What to do is in the gate's file."] };
     const lines = part.lines || [], steps = lines.map((l) => { const s = step(l); return Object.assign(s, { note: toPut(s) }); });
-    const on = steps.map((s) => s.repository).filter((name, i, all) => name !== '' && flat(nameOf(lines[i])) !== part.repository && all.indexOf(name) === i);
+    const names = lines.map(nameOf);
+    const on = names.filter((name, i) => name !== '' && flat(name) !== part.repository && names.indexOf(name) === i).map(shown);
     const ask = shown(part.repository) + (on.length > 0 ? ' waits for ' + and(on) : steps.some((s) => s.command !== '') ? ' cannot start yet' : ' waits for you');
     const has = (c, option) => c.includes(' ' + option + ' ');
-    const answers = steps.map((s) => ({ of: s.repository, does: bare(s.command) })).filter((a) => a.of !== '' && has(a.does, 'approve'));
+    const answers = steps.map((s, i) => ({ of: names[i], does: bare(s.command) })).filter((a) => a.of !== '' && has(a.does, 'approve'));
     const live = answers.some((a) => has(a.does, '--live'));
     const enough = answers.filter((a) => !has(a.does, '--live') && !has(a.does, '--merged')); // what the button does, too
-    const go = steps.length > 0 && steps.every((s) => enough.some((a) => a.of === s.repository)); // for each repository that is waited for
+    const go = names.length > 0 && names.every((name) => enough.some((a) => a.of === name)); // for each repository that is waited for
     const fetch = (go ? enough : answers).some((a) => has(a.does, 'fetch'));
     const notes = [];
     if (live) notes.push('Only you can say that something is live. You say it in the terminal, with the command that has --live.');

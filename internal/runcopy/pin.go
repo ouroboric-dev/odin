@@ -90,7 +90,7 @@ func (p *Pin) compare(ctx context.Context) error {
 			return err
 		}
 	}
-	p.Lacks = fmt.Sprintf("does not have the commit %.12s, which the project pins, in %s", p.Commit, strings.TrimPrefix(d.refs+d.name, "refs/"))
+	p.Lacks = fmt.Sprintf("does not have the commit %.12s, which the project pins, in %q", p.Commit, strings.TrimPrefix(d.refs+d.name, "refs/"))
 	if d.refs != originRefs {
 		return nil
 	}

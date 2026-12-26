@@ -142,7 +142,7 @@ func fetchedDefault(ctx context.Context, gitDir string) (fetched, error) {
 	}
 	if missing == "" {
 		if d.head, err = resolve(ctx, gitDir, d.refs+name); err == nil && d.head == "" {
-			d.missing = "has no " + strings.TrimPrefix(d.refs+name, "refs/")
+			d.missing = fmt.Sprintf("has no %q", strings.TrimPrefix(d.refs+name, "refs/"))
 		}
 	}
 	return d, err

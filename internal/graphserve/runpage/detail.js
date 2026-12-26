@@ -289,6 +289,23 @@
     return wrap;
   }
 
+  // freshKeys lets a key press b only when it went down on it while open says so. The focus stays when b takes the place of another
+  // button, and a key that is held then goes on to b: Enter presses with each repeat, and Space when it comes up.
+  function freshKeys(b, open) {
+    var down = false; // Space went down on b as a press of its own
+    b.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var press = !e.repeat && open();
+      if (e.key === ' ' && !e.repeat) down = press;
+      if (!press) e.preventDefault();
+    });
+    b.addEventListener('keyup', function (e) {
+      if (e.key !== ' ') return;
+      if (!down) e.preventDefault();
+      down = false;
+    });
+  }
+
   function decide(waiting) {
     var part = YggRun.waitOf(doc); // null but at a stop between two parts of a plan
     var stop = { run: picked, waiting: waiting }; // what the person sees: an answer names it, whatever a poll brings
@@ -319,6 +336,7 @@
       approve.setAttribute('aria-disabled', 'true');
       setTimeout(function () { approve.removeAttribute('aria-disabled'); }, wait);
     }
+    freshKeys(approve, function () { return Date.now() >= until; });
     approve.dataset.keep = 'approve';
     actions.append(approve);
     if (YggRun.rejectable(doc, view)) {

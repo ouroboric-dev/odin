@@ -430,6 +430,10 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   for (const rest of [other("the task T1 was given up. To go on, run: ygg run retry r1 T1"), other("start a new run."), "a line with no name"]) {
     assert.strictEqual(R.waitOf(doc([line("repos/api", "merge it. Then run: " + approve), rest])).go, false, rest);
   }
+  // Two names that are shown alike are two repositories.
+  const alike = ['"a\\u200b": merge it. Then run: ' + approve, '"a\\\\u200b": it is merged. Then run: ' + approve + " --live a --part b"];
+  deep(alike.map((l) => R.step(l).repository), ["a\\u200b", "a\\u200b"]);
+  assert.strictEqual(R.waitOf(doc(alike)).go, false);
   const fetchLive = R.waitOf(doc([line("repos/api", "merge it. Then run: " + fetched + " --live repos/api --part repos/web")]));
   assert.strictEqual(fetchLive.notes[fetchLive.notes.length - 1], "The button below only looks again, and it does not fetch.");
   assert.strictEqual(live.notes[1], "The button below only looks again.");

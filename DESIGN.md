@@ -957,7 +957,7 @@ merged an earlier one. The decide box then says other things, in the order in wh
    a command in the terminal, is the quiet button, words alone as Copy: the command is the way on.
    The box then has no filled button, and only its `accent` edge says that the run waits. When
    what to do changes within the stop and the button with it, the new one takes no press for one second, as at a new stop, and keeps
-   the focus. Each sends the same answer to `api/approve`. There is no Reject.
+   the focus. A key that is held then is no press of it. Each sends the same answer to `api/approve`. There is no Reject.
 
 What the answer printed shows without the lines that the box has already.
 

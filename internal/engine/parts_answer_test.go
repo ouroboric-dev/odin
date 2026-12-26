@@ -704,7 +704,7 @@ func TestAMergeThatCannotBeLookedFor(t *testing.T) {
 		t.Errorf("before a look, no line asks origin for the name of its default branch:\n%s", lines)
 	}
 	answersPart(t, r, schema.Decisions{}, PartAnswer{})
-	if lines := linesAt(t, r); !strings.Contains(lines, "its merge can't be looked for") || !strings.Contains(lines, asksOrigin) || strings.Contains(lines, "--merged") {
+	if lines := linesAt(t, r); !strings.Contains(lines, `its merge can't be looked for: it has no "remotes/origin/main". Its default branch`) || !strings.Contains(lines, asksOrigin) || strings.Contains(lines, "--merged") {
 		t.Errorf("after a look, the lines do not mend the default branch alone:\n%s", lines)
 	}
 	gitOut(t, theirs, "update-ref", "refs/remotes/origin/main", head)
