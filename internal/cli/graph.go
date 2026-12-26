@@ -114,7 +114,7 @@ func (c *command) graph(args []string) int {
 		if runID != "" {
 			address += "#run=" + runID
 		}
-		fmt.Fprintf(c.out, "The graph editor at:\n\n  %s\n\n"+
+		shell.Tell(c.out, "The graph editor at:\n\n  %s\n\n"+
 			"The address holds a key: give it to nobody. It works on this machine only. The page reads your files and writes nothing.\n"+
 			"Stop this with Ctrl-C.\n", address)
 	})

@@ -66,11 +66,11 @@ func (c *command) beginCopy(o run.Options, from string) (*begun, error) {
 		if branch == "" {
 			branch = "none, since --from names a commit"
 		}
-		fmt.Fprintf(c.out, "project: %s\nbranch: %s\nstart: %s\nconfig: %s\n", o.Project, branch, b.Commit, absolute(o.Config))
+		shell.Tell(c.out, "project: %s\nbranch: %s\nstart: %s\nconfig: %s\n", o.Project, branch, b.Commit, absolute(o.Config))
 		if err := run.CheckGraph(o, b.Umbrella); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.out, "run: %s\n", id) // from here on there is a folder of that name, also after a kill
+		shell.Tell(c.out, "run: %s\n", id) // from here on there is a folder of that name, also after a kill
 		return nil
 	}
 	made, warnings, err := runcopy.Make(c.ctx, runcopy.Spec{Work: work, Run: id, Project: o.Project, From: from, Begin: begin})

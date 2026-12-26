@@ -126,7 +126,7 @@ func (c *command) runsRename(args []string) int {
 	if name == "" {
 		verb = "cleared"
 	}
-	fmt.Fprintf(c.out, "%s %s\n%s", verb, shown(id), lacks)
+	shell.Tell(c.out, "%s %s\n%s", verb, shown(id), shell.Own(lacks))
 	return ExitDone
 }
 
@@ -259,7 +259,7 @@ func (c *command) runsRm(args []string) int {
 	} else {
 		dirs, skipped := c.selectRuns(all, o, f.set, age, project, placed)
 		for _, s := range skipped {
-			fmt.Fprintln(c.out, s)
+			shell.Tell(c.out, "%s\n", s)
 		}
 		if len(dirs) == 0 {
 			return c.refuse(errors.New("the selection holds no run: nothing to clean"))
@@ -281,7 +281,7 @@ func (c *command) runsRm(args []string) int {
 		if err != nil {
 			return c.refuse(fmt.Errorf("%w%s", err, why))
 		}
-		fmt.Fprintln(c.out, note)
+		shell.Tell(c.out, "%s\n", note)
 		if factory != nil {
 			req.Config = config
 			req.Engine = factory.Sandbox.Engine // each run's recorded config must name it (runclean)
@@ -301,7 +301,7 @@ func (c *command) runsRm(args []string) int {
 	}
 	okRuns, refused := c.printPlan(plan)
 	for _, id := range ambiguous {
-		fmt.Fprintf(c.out, "Run %s is in more than one project: --project <dir> names the one to clean.\n", shown(id))
+		shell.Tell(c.out, "Run %s is in more than one project: --project <dir> names the one to clean.\n", shown(id))
 	}
 	switch {
 	case okRuns == 0:
@@ -343,7 +343,7 @@ func (c *command) runsRm(args []string) int {
 		if i := slices.IndexFunc(plan.Decisions, func(d runclean.Decision) bool { return d.Dir == dir }); i >= 0 && plan.Decisions[i].Copy != "" {
 			what = "with its copy " + plan.Decisions[i].Copy
 		}
-		fmt.Fprintf(c.out, "%s %s (%s)\n", verb, shown(filepath.Base(dir)), shown(what))
+		shell.Tell(c.out, "%s %s (%s)\n", verb, shown(filepath.Base(dir)), shown(what))
 	}
 	if err != nil {
 		shell.Tell(c.err, "ygg: %s\n", shown(err.Error()))
@@ -354,7 +354,7 @@ func (c *command) runsRm(args []string) int {
 		for _, d := range plan.Decisions {
 			if !d.Refused && d.Copy == "" && !slices.Contains(clones, d.Project) {
 				clones = append(clones, d.Project)
-				fmt.Fprintf(c.out, "removed the clone %s\n", shown(d.Project))
+				shell.Tell(c.out, "removed the clone %s\n", shown(d.Project))
 			}
 		}
 	}
@@ -615,7 +615,7 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 	for _, d := range p.Decisions {
 		if d.Refused {
 			refused++
-			fmt.Fprintf(c.out, "run %s, level %s: refused: %s\n", shown(d.Run), d.Level, shown(d.Reason))
+			shell.Tell(c.out, "run %s, level %s: refused: %s\n", shown(d.Run), d.Level, shown(d.Reason))
 			continue
 		}
 		ok++
@@ -624,12 +624,12 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 		if d.Copy != "" {
 			what = fmt.Sprintf(": removes %s with everything in it", shown(d.Copy))
 		}
-		fmt.Fprintf(c.out, "run %s%s (%s), level %s: ok, %s%s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes), what)
+		shell.Tell(c.out, "run %s%s (%s), level %s: ok, %s%s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes), what)
 		for _, n := range d.Notes {
-			fmt.Fprintf(c.out, "  %s\n", shown(n))
+			shell.Tell(c.out, "  %s\n", shown(n))
 		}
 	}
-	fmt.Fprintf(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
+	shell.Tell(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
 	return ok, refused
 }
 

@@ -27,12 +27,13 @@ func Tell(w io.Writer, format string, args ...any) {
 	fmt.Fprintf(w, format, args...)
 }
 
-// below prints its value with each line after the first indented, and with no line break at the end.
+// below prints its value with each line after the first indented, and with no line break at the end. A carriage return before a
+// line break is part of it.
 type below struct{ value any }
 
 func (b below) Format(f fmt.State, verb rune) {
 	text := fmt.Sprintf(fmt.FormatString(f, verb), b.value)
-	for i, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+	for i, line := range strings.Split(strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), "\n") {
 		if i > 0 {
 			fmt.Fprint(f, "\n")
 			if line != "" {

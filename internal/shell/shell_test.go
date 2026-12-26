@@ -174,6 +174,8 @@ func TestTell(t *testing.T) {
 		{"%s|%d|%*d|%.3s|%v\n", []any{two, 3, 4, 5, two, nil}, "one\n  ygg: two\x1b[2K|3|   5|one|<nil>\n"},
 		{"%q\n", []any{"a\nb"}, "\"a\\nb\"\n"},
 		{"%s\n", []any{"one\n\ntwo\n"}, "one\n\n  two\n"},
+		{"%s\n", []any{"one\r\ntwo\r\n"}, "one\n  two\n"},
+		{"- run: %s\n", []any{Line("ygg", "run", "--project", "/work/a b's \"c\"")}, "- run: " + Line("ygg", "run", "--project", "/work/a b's \"c\"") + "\n"},
 		{"%s\n%s", []any{"a", Own("the run\nygg run resume\n")}, "a\nthe run\nygg run resume\n"},
 	} {
 		var b strings.Builder

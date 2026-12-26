@@ -261,7 +261,7 @@ func (c *command) modelsStart(m *modelsCtx) int {
 	}
 	switch state {
 	case "running":
-		fmt.Fprintf(c.out, "already running on %s (stop first to apply list changes: ygg models stop)\n", m.url)
+		shell.Tell(c.out, "already running on %s (stop first to apply list changes: ygg models stop)\n", m.url)
 		return ExitDone
 	case "stopped":
 		if out, err := m.podman(c, "rm", "-f", m.name).CombinedOutput(); err != nil {
@@ -342,7 +342,7 @@ func (c *command) modelsWaitReady(m *modelsCtx, timeout int) int {
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	for {
 		if _, code, err := c.serverModels(m.url); err == nil && code == http.StatusOK {
-			fmt.Fprintf(c.out, "ready on %s (container %s; log: %s)\n", m.url, m.name, shell.Line("podman", "logs", m.name))
+			shell.Tell(c.out, "ready on %s (container %s; log: %s)\n", m.url, m.name, shell.Line("podman", "logs", m.name))
 			return ExitDone
 		}
 		state, err := c.containerState(m.env, m.name)
@@ -396,7 +396,7 @@ func (c *command) modelsStop(m *modelsCtx) int {
 		shell.Tell(c.err, "ygg models: removing %s failed: %v: %s\n", m.name, err, shown(strings.TrimSpace(string(out))))
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "stopped %s\n", m.name)
+	shell.Tell(c.out, "stopped %s\n", m.name)
 	return ExitDone
 }
 
@@ -414,10 +414,10 @@ func (c *command) modelsStatus(m *modelsCtx) int {
 	}
 	entries, code, err := c.serverModels(m.url)
 	if err != nil || code != http.StatusOK {
-		fmt.Fprintf(c.out, "running on %s, loaded: unknown (the server does not answer yet)\n", m.url)
+		shell.Tell(c.out, "running on %s, loaded: unknown (the server does not answer yet)\n", m.url)
 		return ExitDone
 	}
-	fmt.Fprintf(c.out, "running on %s, loaded: %s\n", m.url, shown(loadedModel(entries)))
+	shell.Tell(c.out, "running on %s, loaded: %s\n", m.url, shown(loadedModel(entries)))
 	return ExitDone
 }
 
@@ -489,7 +489,7 @@ func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
 		return c.engineDown(err)
 	}
 	if state == "absent" {
-		fmt.Fprintf(c.out, "container %s: not there\n", m.name)
+		shell.Tell(c.out, "container %s: not there\n", m.name)
 	} else {
 		if state == "running" {
 			if o, err := m.podman(c, "stop", "-t", "30", m.name).CombinedOutput(); err != nil {
@@ -501,13 +501,13 @@ func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
 			shell.Tell(c.err, "ygg models: removing %s failed: %v: %s\n", m.name, err, shown(strings.TrimSpace(string(o))))
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "container %s: removed\n", m.name)
+		shell.Tell(c.out, "container %s: removed\n", m.name)
 	}
 	for _, r := range []struct{ kind, name string }{{"network", s.Network}, {"image", tag}} {
 		err := m.podman(c, r.kind, "exists", r.name).Run()
 		switch {
 		case exitCode(err) == 1:
-			fmt.Fprintf(c.out, "%s %s: not there\n", r.kind, r.name)
+			shell.Tell(c.out, "%s %s: not there\n", r.kind, r.name)
 			continue
 		case err != nil:
 			return c.engineDown(err)
@@ -516,7 +516,7 @@ func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
 			shell.Tell(c.err, "ygg models: removing the %s %s failed: %v: %s\n", r.kind, r.name, err, shown(strings.TrimSpace(string(o))))
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "%s %s: removed\n", r.kind, r.name)
+		shell.Tell(c.out, "%s %s: removed\n", r.kind, r.name)
 	}
 	if withState {
 		n := 0
@@ -529,7 +529,7 @@ func (c *command) modelsClean(m *modelsCtx, withState, withWeights bool) int {
 				return ExitFailed
 			}
 		}
-		fmt.Fprintf(c.out, "state: removed %d files from %s (the folder stays)\n", n, s.State)
+		shell.Tell(c.out, "state: removed %d files from %s (the folder stays)\n", n, s.State)
 	}
 	if withWeights {
 		return c.cleanWeights(s.Weights, files)
@@ -547,18 +547,18 @@ func (c *command) cleanWeights(weights string, files []string) int {
 		fi, err := os.Lstat(p)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			fmt.Fprintf(c.out, "weights: %s: not there\n", f)
+			shell.Tell(c.out, "weights: %s: not there\n", f)
 		case err != nil:
 			shell.Tell(c.err, "ygg models: %v\n", err)
 			return ExitFailed
 		case fi.IsDir():
-			fmt.Fprintf(c.out, "weights: %s is a folder; left as it is\n", p)
+			shell.Tell(c.out, "weights: %s is a folder; left as it is\n", p)
 		default:
 			if err := os.Remove(p); err != nil {
 				shell.Tell(c.err, "ygg models: %v\n", err)
 				return ExitFailed
 			}
-			fmt.Fprintf(c.out, "deleted %s\n", p)
+			shell.Tell(c.out, "deleted %s\n", p)
 		}
 	}
 	hf := filepath.Join(weights, ".cache", "huggingface")
@@ -567,7 +567,7 @@ func (c *command) cleanWeights(weights string, files []string) int {
 			shell.Tell(c.err, "ygg models: %v\n", err)
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "deleted %s (hf download's state)\n", hf)
+		shell.Tell(c.out, "deleted %s (hf download's state)\n", hf)
 	}
 	return ExitDone
 }

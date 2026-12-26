@@ -82,7 +82,7 @@ func (c *command) report(args []string) int {
 	if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "report: %s\n", path)
+	shell.Tell(c.out, "report: %s\n", path)
 	if !commit {
 		return ExitDone
 	}
@@ -99,6 +99,6 @@ func (c *command) report(args []string) int {
 	if _, err := git.Run(c.ctx, project, "commit", "-q", "-m", "Report of run "+pos[0], "--", rel); err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "committed: %s\n", rel)
+	shell.Tell(c.out, "committed: %s\n", rel)
 	return ExitDone
 }

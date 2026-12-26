@@ -50,14 +50,14 @@ func (c *command) dashboardDo(sub string, args []string) int {
 		if err != nil {
 			return c.refuse(err)
 		}
-		fmt.Fprintln(c.out, dashboardAddress(port, key))
+		shell.Tell(c.out, "%s\n", dashboardAddress(port, key))
 		return ExitDone
 	case "rotate-key":
 		key, err := workspace.RotateKey(cfg)
 		if err != nil {
 			return c.refuse(err)
 		}
-		fmt.Fprintf(c.out, "The dashboard's new address:\n\n  %s\n\n"+
+		shell.Tell(c.out, "The dashboard's new address:\n\n  %s\n\n"+
 			"The old address no longer opens a dashboard started from now on. A dashboard that is running keeps the old key until it restarts.\n",
 			dashboardAddress(port, key))
 		return ExitDone
@@ -71,7 +71,7 @@ func (c *command) dashboardDo(sub string, args []string) int {
 		return c.refuse(err)
 	}
 	err = d.Serve(c.ctx, port, func(address string) {
-		fmt.Fprintf(c.out, "The run dashboard at:\n\n  %s\n\n"+
+		shell.Tell(c.out, "The run dashboard at:\n\n  %s\n\n"+
 			"The address holds a key: give it to nobody. It works on this machine only. The page lists the runs of your "+
 			"workspaces; its Approve and Reject answer a gate as ygg run approve and ygg run reject do.\n"+
 			"Stop this with Ctrl-C.\n", address)

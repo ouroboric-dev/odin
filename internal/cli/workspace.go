@@ -40,7 +40,7 @@ func (c *command) workspace(args []string) int {
 			return c.refuse(err)
 		}
 		for _, e := range all {
-			fmt.Fprintf(c.out, "%s\t%s\n", e.Name, e.Dir)
+			shell.Tell(c.out, "%s\t%s\n", e.Name, e.Dir)
 		}
 		return ExitDone
 	case "remove":
@@ -75,7 +75,7 @@ func (c *command) workspaceAdd(list *workspace.List, name, dir string) int {
 	}
 	err := workspace.WriteConfig(dir, name)
 	if errors.Is(err, workspace.ErrConfigExists) {
-		fmt.Fprintf(c.out, "%s holds a factory.yaml, left as it is; add this line to it:\nworkspace: %s\n", dir, name)
+		shell.Tell(c.out, "%s holds a factory.yaml, left as it is; add this line to it:\nworkspace: %s\n", dir, name)
 		return ExitDone
 	}
 	if err != nil {
@@ -119,6 +119,6 @@ func (c *command) workspaceReindex(cfg string, list *workspace.List, args []stri
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "%d run(s) added to the index of workspace %s.\n", added, e.Name)
+	shell.Tell(c.out, "%d run(s) added to the index of workspace %s.\n", added, e.Name)
 	return ExitDone
 }

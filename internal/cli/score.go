@@ -117,6 +117,6 @@ func (c *command) score(args []string) int {
 	if j.Task != "" {
 		what = "task " + j.Task + " of run " + id
 	}
-	fmt.Fprintf(c.out, "Judged %s: %d/10.\n%s\n", what, j.Score, path)
+	shell.Tell(c.out, "Judged %s: %d/10.\n%s\n", what, j.Score, path)
 	return ExitDone
 }

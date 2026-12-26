@@ -169,7 +169,7 @@ func (c *command) deps(args []string) int {
 		shell.Tell(c.err, "ygg: %s failed (%s) and is back as it was; no product after it was touched. The ledger is %s\n", last.Product, last.Reason, filepath.Join(work, "ledger.jsonl"))
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "Bump %s done: %s is at %s in %d product(s). The change is in the working copies, uncommitted.\n", id, pos[0], pos[1], len(rep.Steps))
+	shell.Tell(c.out, "Bump %s done: %s is at %s in %d product(s). The change is in the working copies, uncommitted.\n", id, pos[0], pos[1], len(rep.Steps))
 	return ExitDone
 }
 

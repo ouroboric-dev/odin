@@ -2,7 +2,6 @@ package cli
 
 import (
 	"flag"
-	"fmt"
 	"path/filepath"
 
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -39,9 +38,9 @@ func (c *command) pin(args []string) int {
 		old = "none (not pinned before)"
 	}
 	if !res.Moved {
-		fmt.Fprintf(c.out, "The library %s is already pinned at %s; nothing to commit.\n", pos[0], res.New)
+		shell.Tell(c.out, "The library %s is already pinned at %s; nothing to commit.\n", pos[0], res.New)
 		return ExitDone
 	}
-	fmt.Fprintf(c.out, "Pinned the library %s.\n  old: %s\n  new: %s\n", pos[0], old, res.New)
+	shell.Tell(c.out, "Pinned the library %s.\n  old: %s\n  new: %s\n", pos[0], old, res.New)
 	return ExitDone
 }

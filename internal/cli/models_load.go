@@ -85,7 +85,7 @@ func (c *command) modelsLoad(m *modelsCtx, name string) int {
 		return ExitFailed
 	}
 	if e.Value == "loaded" {
-		fmt.Fprintf(c.out, "loaded %s\n", name)
+		shell.Tell(c.out, "loaded %s\n", name)
 		return ExitDone
 	}
 	if !c.postLoad(m, name) {
@@ -99,7 +99,7 @@ func (c *command) modelsLoad(m *modelsCtx, name string) int {
 		}
 		switch {
 		case e.Value == "loaded":
-			fmt.Fprintf(c.out, "loaded %s\n", name)
+			shell.Tell(c.out, "loaded %s\n", name)
 			return ExitDone
 		case e.Failed:
 			shell.Tell(c.err, "ygg models: model %s: the load failed, exit_code %d\n", name, e.ExitCode)
@@ -173,7 +173,7 @@ func (c *command) modelsTemplate(m *modelsCtx, name string) int {
 	}
 	switch n := strings.Count(tpl, refusingLine); {
 	case n == 0 && strings.Contains(tpl, systemTurn):
-		fmt.Fprintf(c.out, "model %s: the fix is already in place (the server's template has the system turn); nothing saved\n", name)
+		shell.Tell(c.out, "model %s: the fix is already in place (the server's template has the system turn); nothing saved\n", name)
 		return ExitDone
 	case n != 1:
 		fmt.Fprintln(c.err, "ygg models: did not find the line that refuses later system messages in the chat template exactly once; check the template by hand")
@@ -185,7 +185,7 @@ func (c *command) modelsTemplate(m *modelsCtx, name string) int {
 		shell.Tell(c.err, "ygg models: saving %s failed: %v\n", target, err)
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "saved %s; the list's chat-template-file: /models/chat-template.jinja uses it from the next start:\n  ygg models stop && ygg models start\n", target)
+	shell.Tell(c.out, "saved %s; the list's chat-template-file: /models/chat-template.jinja uses it from the next start:\n  ygg models stop && ygg models start\n", target)
 	return ExitDone
 }
 

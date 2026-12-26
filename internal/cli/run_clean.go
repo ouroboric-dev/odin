@@ -99,14 +99,14 @@ func (c *command) runClean(args []string) int {
 	failed := false
 	for _, p := range projects {
 		if p.skip != "" {
-			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), p.skip)
+			shell.Tell(c.out, "skipped: %s: %s\n", shown(p.dir), p.skip)
 			continue
 		}
 		for _, why := range p.left {
-			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), why)
+			shell.Tell(c.out, "skipped: %s: %s\n", shown(p.dir), why)
 		}
 		for _, id := range p.live {
-			fmt.Fprintf(c.out, "skipped: %s: run %s is live\n", shown(p.dir), shown(id))
+			shell.Tell(c.out, "skipped: %s: run %s is live\n", shown(p.dir), shown(id))
 		}
 		left, bad := c.cleanFind(p)
 		failed = failed || bad
@@ -122,9 +122,9 @@ func (c *command) runClean(args []string) int {
 		} else {
 			remove++
 		}
-		fmt.Fprintf(c.out, "would %s %s of %s\n", verb, shown(it.named()), shown(it.owner()))
+		shell.Tell(c.out, "would %s %s of %s\n", verb, shown(it.named()), shown(it.owner()))
 	}
-	fmt.Fprintf(c.out, "plan: %d to stop, %d to remove\n", stop, remove)
+	shell.Tell(c.out, "plan: %d to stop, %d to remove\n", stop, remove)
 	if !apply {
 		switch {
 		case failed:
@@ -145,7 +145,7 @@ func (c *command) runClean(args []string) int {
 		if it.verb == "stop" {
 			done = "stopped"
 		}
-		fmt.Fprintf(c.out, "%s %s of %s\n", done, shown(it.named()), shown(it.owner()))
+		shell.Tell(c.out, "%s %s of %s\n", done, shown(it.named()), shown(it.owner()))
 	}
 	if failed {
 		return ExitFailed
@@ -357,7 +357,7 @@ func (c *command) cleanFind(p *cleanProject) (left []leftover, failed bool) {
 			shell.Tell(c.err, "ygg run clean: %s: %s: %s\n", shown(p.dir), what, shown(msg))
 			failed = true
 		case level == "WARN" && what == "gateways": // why a gateway is left is said: the next run of it meets it
-			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), shown(msg))
+			shell.Tell(c.out, "skipped: %s: %s\n", shown(p.dir), shown(msg))
 		}
 	}
 	d, done, ok := c.engine(p.factory, report)

@@ -95,13 +95,13 @@ func (c *command) repoGuardrails(dir string) bool {
 			s += "\tUNMATCHED"
 			sound = false
 		}
-		fmt.Fprintln(c.out, s)
+		shell.Tell(c.out, "%s\n", s)
 	}
 	glob := func(pattern string) func(string) bool {
 		return func(p string) bool { return schema.MatchGlob(pattern, p) }
 	}
 	if len(g.Guarded) == 0 && len(g.Suite) == 0 {
-		fmt.Fprintf(c.out, "%s: guards nothing of its own\n", shown(dir))
+		shell.Tell(c.out, "%s: guards nothing of its own\n", shown(dir))
 	}
 	for _, e := range g.Guarded {
 		line(e.Path, e.Why, glob(e.Path), true)

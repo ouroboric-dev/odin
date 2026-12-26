@@ -203,16 +203,16 @@ func (c *Comparison) WriteText(w io.Writer) {
 	} else {
 		fmt.Fprintln(w, "what differed:")
 		for _, d := range c.Differences {
-			fmt.Fprintf(w, "  %-16s %s  ->  %s\n", d.What, d.A, d.B)
+			tell(w, "  %-16s %s  ->  %s\n", d.What, d.A, d.B)
 		}
 	}
-	fmt.Fprintf(w, "\n%-24s %12s %12s %10s\n", "metric", "A", "B", "delta")
+	tell(w, "\n%-24s %12s %12s %10s\n", "metric", "A", "B", "delta")
 	for _, r := range c.Rows {
 		if !r.Valid {
-			fmt.Fprintf(w, "%-24s %12s %12s %10s\n", r.Name, "n/a", "n/a", "")
+			tell(w, "%-24s %12s %12s %10s\n", r.Name, "n/a", "n/a", "")
 			continue
 		}
-		fmt.Fprintf(w, "%-24s %12.*f %12.*f %+10.*f\n", r.Name, r.Dec, r.A, r.Dec, r.B, r.Dec, r.D)
+		tell(w, "%-24s %12.*f %12.*f %+10.*f\n", r.Name, r.Dec, r.A, r.Dec, r.B, r.Dec, r.D)
 	}
 	fmt.Fprintln(w)
 	if !c.Comparable {

@@ -58,6 +58,6 @@ func (c *command) record(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintln(c.out, path)
+	shell.Tell(c.out, "%s\n", path)
 	return ExitDone
 }

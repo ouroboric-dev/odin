@@ -157,7 +157,7 @@ func (c *command) printJSON(v any) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "%s\n", backlog.EscapeJSON(b))
+	fmt.Fprintln(c.out, string(backlog.EscapeJSON(b)))
 	return ExitDone
 }
 

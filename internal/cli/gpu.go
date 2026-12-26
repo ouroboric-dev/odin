@@ -168,7 +168,7 @@ func (c *command) checkGPU(configPath string, read configReader, report func(lev
 	report("ERROR", "gpu", "the CUDA container failed: "+res.Line)
 	lines := strings.Split(shell.Log(res.Output), "\n")
 	for _, l := range lines[:len(lines)-1] {
-		fmt.Fprintln(c.out, l)
+		shell.Tell(c.out, "  %s\n", l)
 	}
 	report("fix", "", "after a driver update, run: ygg models setup")
 	return ""

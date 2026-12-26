@@ -46,5 +46,5 @@ func WriteCapLine(w io.Writer, c PerRunCap) {
 		fmt.Fprintln(w, "ygg-cost: per_run cap unknown")
 		return
 	}
-	fmt.Fprintf(w, "ygg-cost: per_run cap $%.2f\n", c.USD)
+	tell(w, "ygg-cost: per_run cap $%.2f\n", c.USD)
 }

@@ -201,11 +201,11 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 			shell.Tell(c.err, "ygg models: writing %s failed: %v\n", m.listPath, err)
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "model list: written %s (weights %s, state %s)\n", m.listPath, s.Weights, s.State)
+		shell.Tell(c.out, "model list: written %s (weights %s, state %s)\n", m.listPath, s.Weights, s.State)
 	} else {
-		fmt.Fprintf(c.out, "model list: already in place (%s)\n", m.listPath)
+		shell.Tell(c.out, "model list: already in place (%s)\n", m.listPath)
 		if o.weights != "" || o.state != "" || o.price != "" {
-			fmt.Fprintf(c.out, "ygg models: %s exists: --weights, --state and --price count only for a new list, so it is used as is\n", m.listPath)
+			shell.Tell(c.out, "ygg models: %s exists: --weights, --state and --price count only for a new list, so it is used as is\n", m.listPath)
 		}
 	}
 
@@ -217,12 +217,12 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 	// 4. The image.
 	switch err := m.podman(c, "image", "exists", tag).Run(); {
 	case err == nil:
-		fmt.Fprintf(c.out, "image: already in place (%s)\n", tag)
+		shell.Tell(c.out, "image: already in place (%s)\n", tag)
 	case exitCode(err) == 1:
 		if c.quiet(func() int { return c.modelsBuild([]string{"--config", m.config}) }) != ExitDone {
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "image: built %s\n", tag)
+		shell.Tell(c.out, "image: built %s\n", tag)
 	default:
 		return c.engineDown(err)
 	}
@@ -233,7 +233,7 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 		return c.engineDown(err)
 	}
 	if state == "running" {
-		fmt.Fprintf(c.out, "server: already running on %s\n", m.url)
+		shell.Tell(c.out, "server: already running on %s\n", m.url)
 	} else {
 		full := m.list.Models[name]
 		if mustMake {
@@ -245,9 +245,9 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 			return code
 		}
 		if mustMake {
-			fmt.Fprintf(c.out, "server: started on %s, without the chat template for now\n", m.url)
+			shell.Tell(c.out, "server: started on %s, without the chat template for now\n", m.url)
 		} else {
-			fmt.Fprintf(c.out, "server: started on %s\n", m.url)
+			shell.Tell(c.out, "server: started on %s\n", m.url)
 		}
 	}
 
@@ -266,19 +266,19 @@ func (c *command) modelsSetupRun(listFlag, folderFlag string, o setupOpts) int {
 			shell.Tell(c.err, "ygg models: the server's template needs no fix, so %s was not saved; save the template there, or take the chat-template-file line out of %s\n", tplFile, m.listPath)
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "template: saved %s\n", tplFile)
+		shell.Tell(c.out, "template: saved %s\n", tplFile)
 		if code := c.quiet(func() int { return c.modelsStop(m) }); code != ExitDone {
 			return code
 		}
 		if code := c.quiet(func() int { return c.modelsStart(m) }); code != ExitDone {
 			return code
 		}
-		fmt.Fprintf(c.out, "server: started again on %s, with the chat template\n", m.url)
+		shell.Tell(c.out, "server: started again on %s, with the chat template\n", m.url)
 		return c.setupLoad(m, name, false)
 	case tplArg == templateFile:
-		fmt.Fprintf(c.out, "template: already in place (%s)\n", tplFile)
+		shell.Tell(c.out, "template: already in place (%s)\n", tplFile)
 	default:
-		fmt.Fprintf(c.out, "template: none in the list for %s\n", name)
+		shell.Tell(c.out, "template: none in the list for %s\n", name)
 	}
 	return ExitDone
 }
@@ -329,11 +329,10 @@ func (c *command) setupGPU(m *modelsCtx, yes bool) int {
 		return manual("could not generate the spec; run this as root, then run ygg models setup again:")
 	}
 	cmd := exec.CommandContext(c.ctx, sudo, generate...) //nolint:gosec // the command was printed and confirmed
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, c.err, c.err
 	if os.Stdin == c.in {
 		cmd.Stdin = os.Stdin // sudo may ask for a password
 	}
-	if err := cmd.Run(); err != nil {
+	if err := runShown(cmd, c.err, c.err); err != nil {
 		return manual("could not generate the spec; run this as root, then run ygg models setup again:")
 	}
 	again := c.gpuCheck(m.env)
@@ -413,7 +412,7 @@ func (c *command) setupDownloads(m *modelsCtx, missing []string, tool string) in
 	weights := m.list.Server.Weights
 	for _, f := range files {
 		if !slices.Contains(missing, f) {
-			fmt.Fprintf(c.out, "download: %s: already in place\n", f)
+			shell.Tell(c.out, "download: %s: already in place\n", f)
 			continue
 		}
 		var repo, rev string
@@ -443,7 +442,7 @@ func (c *command) setupDownloads(m *modelsCtx, missing []string, tool string) in
 			shell.Tell(c.err, "ygg models: the download of %s finished, but the file is not in %s\n", f, weights)
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "download: %s: done\n", f)
+		shell.Tell(c.out, "download: %s: done\n", f)
 	}
 	return ExitDone
 }
@@ -468,7 +467,7 @@ func (c *command) setupLoad(m *modelsCtx, name string, say bool) int {
 	}
 	if e.Value == "loaded" {
 		if say {
-			fmt.Fprintf(c.out, "load: %s: already loaded\n", name)
+			shell.Tell(c.out, "load: %s: already loaded\n", name)
 		}
 		return ExitDone
 	}
@@ -476,7 +475,7 @@ func (c *command) setupLoad(m *modelsCtx, name string, say bool) int {
 		return code
 	}
 	if say {
-		fmt.Fprintf(c.out, "load: %s: loaded\n", name)
+		shell.Tell(c.out, "load: %s: loaded\n", name)
 	}
 	return ExitDone
 }

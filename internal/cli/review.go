@@ -50,7 +50,7 @@ func (c *command) review(args []string) int {
 		return c.refuse(err)
 	}
 	err = server.Serve(c.ctx, port, func(address string) {
-		fmt.Fprintf(c.out, "The review of run %s at %s:\n\n  %s\n\n"+
+		shell.Tell(c.out, "The review of run %s at %s:\n\n  %s\n\n"+
 			"The address holds the key that saves choices: give it to nobody but the owner. It works on this machine only; "+
 			"for another device, stop this and run %s --export <file>.\n"+
 			"Saving approves nothing. Once the choices are saved, stop this with Ctrl-C and run %s or %s.\n",
@@ -84,7 +84,7 @@ func (c *command) export(rv *engine.UIReview, path string) int {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	fmt.Fprintf(c.out, "Wrote %s. The owner opens it in a browser, decides, and downloads her decisions file; "+
+	shell.Tell(c.out, "Wrote %s. The owner opens it in a browser, decides, and downloads her decisions file; "+
 		"then run %s --decisions <that file>, or %s.\n", path, rv.Command("approve"), rv.Command("reject"))
 	return ExitDone
 }
@@ -121,6 +121,6 @@ func (c *command) savedChoices(r *run.Run, name, gate string, file, text bool) (
 	case text:
 		return left()
 	}
-	fmt.Fprintf(c.out, "Using the choices saved in %s.\n", path)
+	shell.Tell(c.out, "Using the choices saved in %s.\n", path)
 	return d, true, nil
 }

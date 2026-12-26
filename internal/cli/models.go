@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // shellSafePath is what ygg models server prints unquoted for a path: nothing a shell reads as syntax.
@@ -101,7 +102,7 @@ func (c *command) models(args []string) int {
 					rev = "main"
 				}
 				for _, file := range d.Files {
-					fmt.Fprintf(c.out, "%s %s %s %s\n", name, d.Repo, rev, file)
+					shell.Tell(c.out, "%s %s %s %s\n", name, d.Repo, rev, file)
 				}
 			}
 			return ExitDone
@@ -119,9 +120,9 @@ func (c *command) models(args []string) int {
 		if err != nil {
 			return c.refuse(err)
 		}
-		fmt.Fprintf(c.out, "NAME=%s\nNETWORK=%s\nPORT=%d\nHOST_PORT=%d\nWEIGHTS=%s\nSTATE=%s\n", s.Name, s.Network, s.Port, s.HostPort, s.Weights, s.State)
+		shell.Tell(c.out, "NAME=%s\nNETWORK=%s\nPORT=%d\nHOST_PORT=%d\nWEIGHTS=%s\nSTATE=%s\n", s.Name, s.Network, s.Port, s.HostPort, s.Weights, s.State)
 		if f.config != "" {
-			fmt.Fprintf(c.out, "ENGINE_WEIGHTS=%s\nENGINE_STATE=%s\n", engine[0], engine[1])
+			shell.Tell(c.out, "ENGINE_WEIGHTS=%s\nENGINE_STATE=%s\n", engine[0], engine[1])
 		}
 		return ExitDone
 	case "image":
@@ -135,7 +136,7 @@ func (c *command) models(args []string) int {
 		if err != nil {
 			return c.refuse(err)
 		}
-		fmt.Fprintln(c.out, tag)
+		shell.Tell(c.out, "%s\n", tag)
 		return ExitDone
 	case "build":
 		return c.modelsBuild(args[1:])
@@ -208,7 +209,7 @@ func (c *command) modelsBuild(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintln(c.out, tag)
+	shell.Tell(c.out, "%s\n", tag)
 	return ExitDone
 }
 

@@ -45,7 +45,7 @@ func (c *command) backlogFail(err error) int {
 // printNews prints what the answer says about the adapter's copy of the tracker, each line after prefix, on w.
 func printNews(w io.Writer, prefix string, ans gungnir.TrackerAnswer) {
 	for _, line := range backlog.News(ans, time.Now()) {
-		fmt.Fprintln(w, backlog.Tame(prefix+line))
+		shell.Tell(w, "%s\n", backlog.Tame(prefix+line))
 	}
 }
 
@@ -120,7 +120,7 @@ func (c *command) backlogList(args []string) int {
 		c.printJSON(items)
 	} else {
 		for _, it := range items {
-			fmt.Fprintf(c.out, "%s\t%s\t%s\t%s\n", backlog.Tame(it.Key), it.Stage, backlog.Tame(it.State), backlog.Tame(it.Title))
+			shell.Tell(c.out, "%s\t%s\t%s\t%s\n", backlog.Tame(it.Key), it.Stage, backlog.Tame(it.State), backlog.Tame(it.Title))
 		}
 	}
 	if left > 0 {
@@ -160,11 +160,11 @@ func (c *command) backlogGet(args []string) int {
 	if f.json {
 		return c.printJSON(it)
 	}
-	fmt.Fprintf(c.out, "key: %s\ntitle: %s\nstage: %s\nstate: %s\n", backlog.Tame(it.Key), backlog.Tame(it.Title), it.Stage, backlog.Tame(it.State))
+	shell.Tell(c.out, "key: %s\ntitle: %s\nstage: %s\nstate: %s\n", backlog.Tame(it.Key), backlog.Tame(it.Title), it.Stage, backlog.Tame(it.State))
 	if it.URL != "" {
-		fmt.Fprintf(c.out, "url: %s\n", backlog.Tame(it.URL))
+		shell.Tell(c.out, "url: %s\n", backlog.Tame(it.URL))
 	}
-	fmt.Fprintf(c.out, "\n%s\n", backlog.TameLines(it.Body))
+	shell.Tell(c.out, "\n  %s\n", backlog.TameLines(it.Body))
 	return ExitDone
 }
 
@@ -236,7 +236,7 @@ func (c *command) backlogAdd(args []string) int {
 	if ans.Item == nil {
 		return c.backlogFail(fmt.Errorf("the adapter's answer to add holds no item"))
 	}
-	fmt.Fprintln(c.out, backlog.Tame(ans.Item.Key))
+	shell.Tell(c.out, "%s\n", backlog.Tame(ans.Item.Key))
 	return ExitDone
 }
 
@@ -323,7 +323,7 @@ func (c *command) backlogUpdate(args []string) int {
 	if _, err := c.ask(cfg, req); err != nil {
 		return c.backlogFail(err)
 	}
-	fmt.Fprintf(c.out, "updated %s\n", pos[0])
+	shell.Tell(c.out, "updated %s\n", pos[0])
 	return ExitDone
 }
 
@@ -342,7 +342,7 @@ func (c *command) backlogDelete(args []string) int {
 			shell.Tell(c.err, "ygg backlog: delete %s: standard input is not a terminal; give --yes to delete without a question\n", key)
 			return ExitRefused
 		}
-		fmt.Fprintf(c.out, "delete %s from the tracker? type yes to confirm: ", key)
+		shell.Tell(c.out, "delete %s from the tracker? type yes to confirm: ", key)
 		line, _ := bufio.NewReader(c.in).ReadString('\n')
 		if strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r") != "yes" {
 			fmt.Fprintln(c.out, "not deleted")
@@ -363,6 +363,6 @@ func (c *command) backlogDelete(args []string) int {
 	if _, err := c.ask(cfg, gungnir.TrackerRequest{Op: gungnir.TrackerOpDelete, Key: key}); err != nil {
 		return c.backlogFail(err)
 	}
-	fmt.Fprintf(c.out, "deleted %s\n", key)
+	shell.Tell(c.out, "deleted %s\n", key)
 	return ExitDone
 }

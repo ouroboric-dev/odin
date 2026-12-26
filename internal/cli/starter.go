@@ -68,10 +68,10 @@ func (c *command) starter(args []string) int {
 			if r.Added == 1 {
 				s = ""
 			}
-			fmt.Fprintf(c.out, "%s %s (+%d line%s)\n", r.Action, r.Path, r.Added, s)
+			shell.Tell(c.out, "%s %s (+%d line%s)\n", r.Action, r.Path, r.Added, s)
 			continue
 		}
-		fmt.Fprintf(c.out, "%s %s\n", r.Action, r.Path)
+		shell.Tell(c.out, "%s %s\n", r.Action, r.Path)
 	}
 	if starter.Written(res) == 0 {
 		fmt.Fprintln(c.out, "nothing to write")

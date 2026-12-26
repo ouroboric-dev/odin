@@ -3,7 +3,6 @@ package metrics
 import (
 	"bufio"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 
@@ -68,10 +67,10 @@ func WriteCost(w io.Writer, lines []LedgerLine) {
 		cost += l.Event.CostUSD
 		estimated = estimated || l.Event.CostEstimated
 	}
-	fmt.Fprintf(w, "ygg-cost: %d session line(s): %d tokens in, %d out, %d cache read, %d turns\n", n, in, out, cache, turns)
+	tell(w, "ygg-cost: %d session line(s): %d tokens in, %d out, %d cache read, %d turns\n", n, in, out, cache, turns)
 	suffix := ""
 	if estimated {
 		suffix = " (at least one session's cost is an estimate)"
 	}
-	fmt.Fprintf(w, "ygg-cost: cost $%.4f%s\n", cost, suffix)
+	tell(w, "ygg-cost: cost $%.4f%s\n", cost, suffix)
 }
