@@ -45,6 +45,7 @@ func (c *command) grade(args []string) int {
 		return c.refuse(fmt.Errorf("%s needs the grader and the sandbox sections to grade a run", r.Setup.ConfigPath))
 	}
 	g, err := engine.Grade(c.ctx, r, f.task)
+	c.tellWarnings(r)
 	var refusal *task.Refusal
 	switch {
 	case errors.As(err, &refusal):

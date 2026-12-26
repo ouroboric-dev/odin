@@ -421,3 +421,17 @@ func TestACommandOnTheHostInheritsNoCredential(t *testing.T) {
 		t.Errorf("the command's variables are %q, want %q", names, want)
 	}
 }
+
+// The run is done although a volume of its sandbox stays, and says so.
+func TestAdvanceWarnsOfAVolumeThatStays(t *testing.T) {
+	t.Parallel()
+	r, fake := startSandboxed(t, buildNodes+"  - { id: check, kind: exec, run: [grep, -q, done, build.txt], repo: repos/app }\n", buildScript)
+	fake.DownErr = func(gungnir.Env) error { return &sandbox.VolumeLeftError{Err: errors.New("volume rm aaa")} }
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusDone || len(r.State.Sandboxes) != 0 {
+		t.Fatalf("Advance() = %+v, %v; recorded %v", out, err, r.State.Sandboxes)
+	}
+	if n := strings.Count(strings.Join(out.Warn, "\n"), "volume rm aaa"); n != 1 {
+		t.Errorf("the warnings are %q, want the volume once", out.Warn)
+	}
+}

@@ -122,7 +122,7 @@ func TestGradeGradesADoneRunAndPrintsTheScore(t *testing.T) {
 	if n := strings.Count(runLine, "--mount"); n != 3 {
 		t.Errorf("%d mounts, want 3", n)
 	}
-	if !strings.Contains(string(calls), "podman rm -f --ignore --time 0 ygg-grader-"+id+"-tiny-task") {
+	if !strings.Contains(string(calls), "podman rm -f -v --ignore --time 0 ygg-grader-"+id+"-tiny-task") {
 		t.Errorf("the container was not removed:\n%s", calls)
 	}
 }
@@ -305,5 +305,36 @@ func TestDoctorWarnsWhenTheGraderRunsWithNoLimit(t *testing.T) {
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
 	if code != ExitDone || !strings.Contains(out, "WARN  grader: the grader's container runs with no memory or CPU limit") {
 		t.Errorf("doctor with no limit: exit %d\n%s", code, out)
+	}
+}
+
+// A run that a killed ygg left is graded although a volume of its sandbox stays: the command that opens the run warns.
+// serial: uses a helper that changes the process environment or a package variable.
+func TestGradeWarnsOfAVolumeThatStays(t *testing.T) {
+	dir, _, id, _ := gradedRun(t, true)
+	log := engineStub(t, tasktest.Results(nil), "[]")
+	podman := filepath.Join(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0], "podman")
+	stub, err := os.ReadFile(podman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(podman, []byte(strings.Replace(string(stub), "case \"$1\" in\n", "case \"$1\" in\n  container) echo 'the volumes are not known' >&2; exit 125 ;;\n", 1)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state, err := run.LoadState(run.Dir(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Sandboxes = map[string]gungnir.Env{"repos/app": {Name: "repos/app", Project: "ygg-p1", Container: "c1"}}
+	if err := state.Save(run.Dir(dir, id)); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := ygg(t, "run", "grade", id, "--project", dir)
+	if code != ExitDone {
+		calls, _ := os.ReadFile(log)
+		t.Fatalf("grade: exit %d\n%s%s\n%s", code, out, errOut, calls)
+	}
+	if n := strings.Count(errOut, "ygg: warning: the sandbox of repos/app is stopped"); n != 1 {
+		t.Errorf("%d warnings, want one:\n%s", n, errOut)
 	}
 }

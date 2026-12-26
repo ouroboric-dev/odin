@@ -230,3 +230,29 @@ func TestReviewRunnerStartsAReadOnlySandboxForEachReviewer(t *testing.T) {
 		t.Errorf("ReviewRunner(umbrella) = %v, %v; a reviewer of an umbrella's loop reads on the host", umb, err)
 	}
 }
+
+// A sandbox that is gone but for a volume counts as stopped: the record goes, the ledger has the line, and the operator is warned. Any
+// other failure beside it keeps the record.
+func TestAVolumeThatStaysIsAWarningAndTheSandboxIsStopped(t *testing.T) {
+	t.Parallel()
+	volume := &sandbox.VolumeLeftError{Err: errors.New("volume rm aaa:\nno space")}
+	r, fake, _, _ := startSandboxed(t)
+	defer r.Close()
+	if _, err := r.Runner(ctx, "repos/app"); err != nil {
+		t.Fatal(err)
+	}
+	fake.DownErr = func(gungnir.Env) error { return errors.Join(volume, errors.New("the container stays")) }
+	if err := r.DownSandboxes(ctx); err == nil || len(r.State.Sandboxes) != 1 || len(r.Warn) != 0 {
+		t.Fatalf("with another failure: %v, recorded %v, warnings %q", err, r.State.Sandboxes, r.Warn)
+	}
+	fake.DownErr = func(gungnir.Env) error { return errors.Join(volume, volume) }
+	if err := r.DownSandboxes(ctx); err != nil || len(r.State.Sandboxes) != 0 {
+		t.Errorf("DownSandboxes() = %v, recorded %v", err, r.State.Sandboxes)
+	}
+	if len(r.Warn) != 1 || !strings.Contains(r.Warn[0], "sandbox of repos/app") || !strings.Contains(r.Warn[0], "volume rm aaa: no space") || strings.Contains(r.Warn[0], "\n") {
+		t.Errorf("warnings = %q", r.Warn)
+	}
+	if got := events(t, r); got[len(got)-1] != "sandbox_down" {
+		t.Errorf("events = %v, want sandbox_down last", got)
+	}
+}

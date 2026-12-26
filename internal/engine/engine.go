@@ -58,6 +58,7 @@ func Advance(ctx context.Context, r *run.Run) (out Outcome, err error) {
 		if derr := r.DownSandboxes(context.WithoutCancel(ctx)); derr != nil {
 			out.Warn = append(out.Warn, derr.Error()+"; ygg doctor finds and stops what is left")
 		}
+		out.Warn, r.Warn = append(out.Warn, r.Warn...), nil // a volume that a stopped sandbox left
 		tried, final := false, ""
 		if err == nil {
 			if err = r.Save(); err == nil { // the record reads run.json; a save that fails is Odin's own

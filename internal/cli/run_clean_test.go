@@ -130,3 +130,20 @@ func TestRunCleanWorkspaceSkipsAProjectWithNoConfig(t *testing.T) {
 	}
 	wants(t, "the output", out, "skipped: "+bare+": no config found", "stopped the sandbox of repos/app of run "+rmA)
 }
+
+// serial: sets YGG_HOME and PATH.
+func TestRunCleanWarnsOfAVolumeThatStays(t *testing.T) {
+	log, project, config, _, _ := cleanWorld(t)
+	stubSays(t, log, "fail-container", "x")
+	code, out, errOut := ygg(t, "run", "clean", "--project", project, "--config", config, "--apply")
+	if code != ExitDone {
+		t.Fatalf("exit %d, want 0:\n%s%s", code, out, errOut)
+	}
+	wants(t, "the warning", errOut, "ygg: warning: ", "sandbox of repos/app", "the volumes are not known")
+	wants(t, "the apply", out, "stopped the sandbox of repos/app of run "+rmA)
+
+	stubSays(t, log, "fail-rm", "x") // and a container that stays is a failure still
+	if code, _, errOut := ygg(t, "run", "clean", "--project", project, "--config", config, "--apply"); code != ExitFailed {
+		t.Errorf("exit %d, want 1:\n%s", code, errOut)
+	}
+}

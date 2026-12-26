@@ -482,6 +482,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	for _, s := range r.Saved {
 		shell.Tell(c.err, "ygg: %s\n", s)
 	}
+	c.tellWarnings(r)
 	for _, line := range r.Moved {
 		shell.Tell(c.out, "%s\n", oneLine(line))
 	}
@@ -778,6 +779,7 @@ func (c *command) retry(args []string) int {
 	for _, saved := range r.Saved {
 		shell.Tell(c.err, "ygg: %s\n", saved)
 	}
+	c.tellWarnings(r)
 	for _, line := range r.Moved {
 		shell.Tell(c.out, "%s\n", oneLine(line))
 	}
@@ -794,6 +796,15 @@ func (c *command) retry(args []string) int {
 		shell.Tell(c.out, "The nodes after the tasks run again once the tasks are built. What they wrote before is kept in %s.\n", kept)
 	}
 	return c.advance(r)
+}
+
+// tellWarnings prints what the run could not do since the last time, such as a volume of a sandbox that stays. The engine's
+// Advance hands on what comes while it runs.
+func (c *command) tellWarnings(r *run.Run) {
+	for _, w := range r.Warn { // each warning ends with its own next step
+		shell.Tell(c.err, "ygg: warning: %s.\n", w)
+	}
+	r.Warn = nil
 }
 
 // advance walks the run and reports where it stopped. A run that is done, failed or paused gets its end line in the

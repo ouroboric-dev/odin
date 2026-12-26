@@ -63,6 +63,7 @@ case "$1" in
       ls) answer pods "[]" ;;
       rm) [ -f "$d/fail-pod-rm" ] && echo "pod is busy" >&2 && exit 1 ;;
     esac ;;
+  container) [ ! -f "$d/fail-container" ] || { echo "the volumes are not known" >&2; exit 125; } ;;
   network) [ "$2" = exists ] && exit 1 ;;
   image) case "$2 $3" in
       "exists localhost/ygg-gateway:"*) [ ! -f "$d/no-gateway-image" ] || exit 1 ;;

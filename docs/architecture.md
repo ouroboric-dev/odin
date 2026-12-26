@@ -1180,6 +1180,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the runtime realm's. A realm's stack is an image pinned by digest or one that `ygg sandbox build` builds
   from the realm's own build context (change realm-content); the tag is a hash of the context.
   `ygg sandbox build` builds each stack with the factory layer on top of it.
+- Counts a sandbox that is gone but for a volume as stopped (`sandbox.OnlyVolumesLeft`), since nothing uses that volume:
+  its record in `run.json` is cleared, `sandbox_down` is logged, and the operator gets one warning with the volume
+  (`run.VolumeWarning`), from `Run.Warn` in a run, a resume, a grade and a release, and from `ygg project deps bump`,
+  `ygg run clean` and `ygg run rm` too. It fails none of them. Any other failure beside it is a sandbox that did not stop.
 - Runs a pointer move's acceptance checks, when the run has a sandbox, in a sandbox that holds a snapshot
   of the project: the committed files of the umbrella and of each leaf, at the commits they are on, in a
   plain folder with no git directory. Each leaf realm that defines the check runs it, in realm-name
