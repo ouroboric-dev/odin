@@ -1190,10 +1190,12 @@ func TestNamedMerge(t *testing.T) {
 	want := f.squash()
 	f.commit("another.txt", "x\n")
 	f.fetched()
+	files := strings.Fields(f.git("diff", "--name-only", f.base, f.landed))
+	slices.Sort(files)
 	name := func(name string) (string, error) {
-		got, changes, err := NamedMerge(t.Context(), filepath.Join(f.dir, ".git"), f.base, f.landed, name, runBranch)
-		if err == nil && changes != (got != before) {
-			t.Errorf("NamedMerge(%s) says that it changes a file of the part: %v", name, changes)
+		got, same, changes, err := NamedMerge(t.Context(), filepath.Join(f.dir, ".git"), f.base, f.landed, name, runBranch)
+		if err == nil && (changes != (got != before) || changes && len(same) != 0 || !changes && !slices.Equal(same, files)) {
+			t.Errorf("NamedMerge(%s) says that it changes a file of the part: %v, and that these are as before: %q of %q", name, changes, same, files)
 		}
 		return got, err
 	}

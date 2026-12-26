@@ -768,6 +768,30 @@ func TestANamedCommitWithoutTheWork(t *testing.T) {
 		}
 		ends(t, r)
 	})
+	t.Run("one of somebody else that changed one of the two files", func(t *testing.T) {
+		t.Parallel()
+		p := planInParts(partOf(api), partOf(report, needs(api, "built.txt")))
+		p.Tasks = append(p.Tasks, taskOf("p-T003", api, "S"))
+		steps := buildSteps(p)
+		r := runInParts(t, "unattended", p, steps)
+		standsAt(t, r, report, api)
+		leaf := r.State.Leaves[api]
+		files := strings.Fields(gitOut(t, filepath.Join(r.Project, api), "diff", "--name-only", leaf.Base, leaf.Landed))
+		if len(files) < 2 {
+			t.Fatalf("the part changes %q, want two files", files)
+		}
+		commit := other(t, r, files[0])
+		fetched(t, r, api, func(in func(...string) string, put func(string, string)) {
+			in("merge", "-q", "--squash", "-X", "theirs", "part")
+			put(files[0], "changed\n")
+			in("commit", "-q", "-m", "changed")
+		})
+		want := fmt.Sprintf(`"repos/api": at the commit %.12s that you named, these files of the part are as they were before it: %s. The run goes on, on your word`, commit, quoted(files[1:]))
+		if got := answersPart(t, r, schema.Decisions{}, name(commit)); len(got) == 0 || got[0] != want {
+			t.Errorf("the warnings are %q, want first %q", got, want)
+		}
+		ends(t, r)
+	})
 }
 
 // The person hears of later commits on the files of the part at each approval until the waiting part begins, however the merge was found.

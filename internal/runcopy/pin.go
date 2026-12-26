@@ -26,6 +26,21 @@ type Pin struct {
 	Fetch   string // the arguments of a git fetch that can mend that; "" when none can
 }
 
+// Branch is the default branch as git shows it: origin/main, or main in a repository with no remote.
+func (p Pin) Branch() string {
+	if p.Origin {
+		return "origin/" + p.Default
+	}
+	return p.Default
+}
+
+// HeadGone reports whether git has a name for the default branch of origin and no such branch, as after a rename there and a fetch that
+// pruned the old one. SetHead asks origin for the name again.
+func (p Pin) HeadGone() bool { return p.Origin && p.Default != "" && p.Head == "" }
+
+// SetHead are the arguments of git that mend what HeadGone reports.
+var SetHead = []string{"remote", "set-head", "origin", "--auto"}
+
 // PinOf is the pin of the leaf at path in the HEAD of the project of the git folder own, which can be a run's copy.
 // operator is the folder of the operator's project, and the leaf's repository is looked for there. PinOf fetches nothing.
 func PinOf(ctx context.Context, own, operator, path string) (Pin, error) {

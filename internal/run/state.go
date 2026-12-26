@@ -167,6 +167,7 @@ type State struct {
 type PartRecord struct {
 	schema.Part
 	Start  string     `json:"start,omitempty"`      // the commit it started from; empty before it began
+	From   string     `json:"from,omitempty"`       // the branch that it was the head of, as last fetched: origin/main; written with Start
 	Reads  []PartRead `json:"reads,omitempty"`      // where the files of its needs are read; written with Start
 	Merged string     `json:"merged,omitempty"`     // the merged commit, found or named
 	Words  []LiveWord `json:"live_words,omitempty"` // what a person said is live of the parts that this one needs

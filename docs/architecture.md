@@ -198,9 +198,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `main` and the run's branch. This holds for the first part too, whose pin can be behind. A run of one part starts at the pin. Then
   Odin looks once more at all that the part waits for, with the `go.mod` of that same commit, and only then writes `start` in `run.json`, with the commits at which the
   part reads its files (`reads`). A start that was stopped has no `start` and is made again, from what is fetched by then. A copy in which the run already has
-  a commit or a change of its own is refused, never overwritten. The first `task_started` of the part and the output name the commit and
-  say "as last fetched", since Odin fetches nothing from an origin and the first part has no stop that asks for it. A part whose own repository cannot give
-  a commit, because it is not checked out or its default branch lacks the pin, waits at `part-done` with the command. A part is delivered on top of its start, and one with no
+  a commit or a change of its own is refused with its folder, never overwritten. The first `task_started` of the part and the output name the commit and
+  the branch that it is the head of (`from`), and say "as last fetched", since Odin fetches nothing from an origin and the first part has no stop that asks for it. A part whose own repository cannot give
+  a commit, because it is not checked out or its default branch lacks the pin, waits at `part-done` with the command. When origin renamed that branch and a fetch pruned the old one, the command is `git remote set-head origin --auto`. A part is delivered on top of its start, and one with no
   `start` delivers nothing. The pointer in the copy follows at the first landing. A run that works in the project itself takes no plan of several parts.
 - Shows the parts (`delivery.Parts`; R14): to do, waiting, building, delivered or merged, in the order in which they are built. `ygg view status` and
   `ygg.run-view/v1` (`parts`) both take it, and it asks no repository. The lines of the gate stand in `run.json` (`waits` of the part that waits), as last looked at, and
@@ -218,7 +218,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the change when `ygg` cannot tell it, and says that the plan still holds. `delivery.NamedMerge` takes only an id on the first-parent
   line of the default branch after the base. What git says goes before the word: a name is refused when the default branch does not have
   the work now, or when the merge was found and is later. Where nobody can tell, a warning says that the named commit has no change in
-  the files of the part. Another name replaces the recorded merge until the waiting part begins, and what was live goes. A merge, found or named, counts while the default branch has the work as last fetched
+  the files of the part, or which of them are there as they were at the base. Another name replaces the recorded merge until the waiting part begins, and what was live goes. A merge, found or named, counts while the default branch has the work as last fetched
   (`runclean.HasWork`, the rule by which `ygg run rm` tells that work was merged). That is asked again each time until the waiting part begins, so a
   later revert makes the run wait, and what was live goes with the merge. When the `go.mod` of the waiting repository requires the merged module, its
   version, in the default branch as last fetched, must name a commit that has the work; a `replace` of that module is not judged, and a line says so.

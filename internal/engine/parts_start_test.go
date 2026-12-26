@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -64,13 +65,13 @@ func TestAPartStartsFromTheDefaultBranch(t *testing.T) {
 	}
 	// It is said, with the word that nothing was fetched for it.
 	said := strings.Join(out.Starts, "\n")
-	for _, want := range []string{`the part "repos/api" started from ` + first[:12], `the part "repos/web" started from `, "as last fetched"} {
+	for _, want := range []string{`the part "repos/api" started from ` + first[:12], `the part "repos/web" started from `, `, the head of "origin/main" as last fetched`} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the start does not say %q:\n%s", want, said)
 		}
 	}
 	started := eventsNamed(t, r, gungnir.EventTaskStarted)
-	if len(started) != 2 || started[0].Repository != api || started[0].Commit != first || !strings.Contains(started[0].Result, "as last fetched") {
+	if len(started) != 2 || started[0].Repository != api || started[0].Commit != first || !strings.Contains(started[0].Result, `the head of "origin/main" as last fetched`) {
 		t.Errorf("the ledger has the starts %+v", started)
 	}
 
@@ -107,6 +108,37 @@ func TestAPartStartsFromAShallowRepository(t *testing.T) {
 	ends(t, r)
 	startsAt(t, r, api, first)
 	gitOut(t, filepath.Join(r.Project, api), "rev-list", "HEAD")
+}
+
+// When the default branch was renamed at origin and the old one pruned, git still takes the old name for the default one. The line has
+// the command that asks origin.
+func TestAStartWhoseDefaultBranchIsGone(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "built.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	squashed(t, r, api)
+	dir := filepath.Join(r.Operator, report)
+	head := gitOut(t, dir, "rev-parse", "refs/remotes/origin/main")
+	gitOut(t, dir, "update-ref", "refs/remotes/origin/trunk", head)
+	gitOut(t, dir, "update-ref", "-d", "refs/remotes/origin/main")
+	pin, err := operatorsPin(bg, r, report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := shell.Line("git", "-C", dir, "remote", "set-head", "origin", "--auto")
+	if waits := cannotStart(r, report, pin); len(waits) != 1 || !strings.Contains(waits[0].Do, "Then run: "+command+" && ygg run approve") {
+		t.Errorf("cannotStart() = %+v, want the command %s", waits, command)
+	}
+	if _, err := pinOfPart(bg, r, report); err == nil || !strings.HasSuffix(err.Error(), "Run: "+command) {
+		t.Errorf("pinOfPart() = %v, want the command %s", err, command)
+	}
+	gitOut(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk") // what the command does
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusDone || !strings.Contains(strings.Join(out.Starts, "\n"), `the head of "origin/trunk" as last fetched`) {
+		t.Errorf("Advance() = %+v, %v", out, err)
+	}
 }
 
 // A run of one part starts from the pin, as any other run.
@@ -347,8 +379,8 @@ func TestAStartLosesNothing(t *testing.T) {
 	dir := filepath.Join(r.Project, report)
 	refused := func(want string) {
 		t.Helper()
-		if _, err := startPart(bg, r, 1); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("startPart() = %v, want %q", err, want)
+		if _, err := startPart(bg, r, 1); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), strconv.Quote(dir)) {
+			t.Errorf("startPart() = %v, want %q and the folder %q", err, want, dir)
 		}
 		if raw, err := os.ReadFile(filepath.Join(dir, "work.txt")); err != nil || string(raw) != "work" || partRecord(r, report).Start != "" {
 			t.Errorf("the work is %q, %v, and the start %q", raw, err, partRecord(r, report).Start)

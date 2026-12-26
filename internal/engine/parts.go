@@ -132,6 +132,9 @@ func pinOfPart(ctx context.Context, r *run.Run, repository string) (runcopy.Pin,
 	case pin.Fetch != "":
 		return pin, fmt.Errorf("the repository %q %s, so its part cannot start. Run: %s. If the commit is still not there, it was never merged: merge it first",
 			repository, pin.Lacks, shell.Line(slices.Concat([]string{"git", "-C", filepath.Join(operator, repository)}, strings.Fields(pin.Fetch))...))
+	case pin.HeadGone():
+		return pin, fmt.Errorf("the repository %q %s, so its part cannot start. Its default branch may have another name now, which this asks. Run: %s",
+			repository, pin.Lacks, shell.Line(slices.Concat([]string{"git", "-C", filepath.Join(operator, repository)}, runcopy.SetHead)...))
 	case pin.Lacks != "":
 		return pin, fmt.Errorf("the repository %q %s, so its part cannot start: mend that in %s", repository, pin.Lacks, shell.Shown(filepath.Join(operator, repository)))
 	}

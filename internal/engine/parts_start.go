@@ -40,14 +40,14 @@ func startPart(ctx context.Context, r *run.Run, at int) ([]Wait, error) {
 		return waits, nil
 	}
 	if err := moveLeaf(ctx, r, part.Repository, own); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("in the run's copy of it, %s: %w", quotedName(filepath.Join(r.Project, filepath.FromSlash(part.Repository))), err)
 	}
 	// The go.mod is that of the same commit, whatever was fetched meanwhile.
 	waits, reads, err := waitsOf(ctx, r, *part, own)
 	if err != nil || len(waits) > 0 {
 		return waits, err
 	}
-	part.Start, part.Reads, part.On, part.Waits = own.Head, reads, builtOnLanded(r, *part), nil
+	part.Start, part.From, part.Reads, part.On, part.Waits = own.Head, own.Branch(), reads, builtOnLanded(r, *part), nil
 	if err := r.Save(); err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func moveLeaf(ctx context.Context, r *run.Run, repository string, own runcopy.Pi
 	if changed, err := l.Git(ctx, "status", "--porcelain"); err != nil {
 		return err
 	} else if changed != "" {
-		return fmt.Errorf("the run's copy of it has changes that are not committed:\n%s", metrics.Clean(changed))
+		return fmt.Errorf("there are changes that are not committed:\n%s", metrics.Clean(changed))
 	}
 	main, err := l.Rev(ctx, "refs/heads/main")
 	if err != nil {
@@ -102,7 +102,7 @@ func moveLeaf(ctx context.Context, r *run.Run, repository string, own runcopy.Pi
 	if work, err := l.Git(ctx, "rev-list", "--max-count=1", main, "HEAD", "^"+own.Head, "^"+was.Base); err != nil {
 		return err
 	} else if work != "" {
-		return fmt.Errorf("the run's copy of it has the commit %.12s from before the part, which its default branch does not have", work)
+		return fmt.Errorf("there is the commit %.12s from before the part, which its default branch does not have", work)
 	}
 	// The record comes first: a resume puts the branch where it says, and finds nothing to set aside.
 	rec, err := r.LeafRecordAt(ctx, repository, own.Head)
@@ -138,6 +138,9 @@ func cannotStart(r *run.Run, repository string, own runcopy.Pin) []Wait {
 	case own.Fetch != "":
 		return line(fmt.Sprintf("it %s, so its part cannot start. If that commit was never merged there, merge it first.", metrics.Clean(own.Lacks)),
 			shell.Line(slices.Concat([]string{"git", "-C", folderOf(r, repository)}, strings.Fields(own.Fetch))...))
+	case own.HeadGone():
+		return line(fmt.Sprintf("it %s, so its part cannot start. Its default branch may have another name now, which this asks.", metrics.Clean(own.Lacks)),
+			shell.Line(slices.Concat([]string{"git", "-C", folderOf(r, repository)}, runcopy.SetHead)...))
 	case own.Lacks != "":
 		return line(fmt.Sprintf("it %s, so its part cannot start. Put that right in %s.", metrics.Clean(own.Lacks), quotedName(folderOf(r, repository))))
 	}
@@ -155,9 +158,9 @@ func startOf(s *run.State, repository string) *run.PartRecord {
 	return &s.Parts[i]
 }
 
-// startSaid says which commit part took. Nothing was fetched for it, and the first part has no stop at which a person is told to fetch.
+// startSaid says which commit part took, and of which branch: git can still have the old name of one that was renamed. Nothing was fetched for it, and the first part has no stop at which a person is told to fetch.
 func startSaid(part run.PartRecord) string {
-	return fmt.Sprintf("the part %q started from %.12s, the default branch of its repository as last fetched", part.Repository, part.Start)
+	return fmt.Sprintf("the part %q started from %.12s, the head of %s as last fetched", part.Repository, part.Start, quotedName(part.From))
 }
 
 // filesOf is where part reads the files of each repository that it needs, and what has to be put right when one cannot be given. A
