@@ -39,7 +39,7 @@ steps:
            "decisions": [], "deviations": [],
            "leaves": {"runtime": {"realm": "niflheim-local", "realm_version": "0.2.0"},
                       "leaves": {"repos/api": {"realm": "helheim-go", "realm_version": "0.3.0", "description": "The gallery's API."},
-                                 "repos/web": {"realm": "midgard-react", "realm_version": "0.3.0", "description": "The gallery's web app.", "consumes": ["repos/api"]}}}}
+                                 "repos/web": {"realm": "midgard-react", "realm_version": "0.4.0", "description": "The gallery's web app.", "consumes": ["repos/api"]}}}}
   conformance:
     - result: { status: ok, summary: the spec stays inside the design, usage: { in: 500, out: 50, turns: 1 }, output: '{"deviation": false}' }
   # The contract step's answer, for a graph with the contract step (change binding-contract-and-scenarios): the API
