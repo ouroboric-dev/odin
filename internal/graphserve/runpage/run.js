@@ -350,10 +350,10 @@ var YggRun = (function () {
 
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
 
-  // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON, {gate} or {gate, reason},
-  // where gate is the node that waits. It gives { sent, words }: sent when the server took it (202), else the words to show.
+  // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON, {gate, stop} or
+  // {gate, stop, reason}, where gate is the node that waits and stop the approval point there. It gives { sent, words }: sent when the server took it (202), else the words to show.
   async function send(fetchFn, id, verb, waiting, text) {
-    const body = { gate: waiting.node };
+    const body = { gate: waiting.node, stop: waiting.gate };
     if (verb === 'reject') {
       if (!canReject(text)) return { sent: false, words: 'A reason is required.' };
       body.reason = text.trim();

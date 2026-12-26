@@ -310,7 +310,7 @@ func TestCleanStartsYggRunRm(t *testing.T) {
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.gate, "forget", false), nil); w.Code != http.StatusAccepted {
 		t.Fatalf("clean of the gate run = %d: %s", w.Code, w.Body)
 	}
-	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusConflict {
+	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusConflict {
 		t.Errorf("an approve while a clean runs = %d, want 409", w.Code)
 	}
 	if x.start.count() != 3 {
@@ -680,7 +680,7 @@ func TestCleanBodyLimitAndAnAnswerFirst(t *testing.T) {
 	if w := cleanPost(x, "example-studio", "api/clean", big, nil); w.Code != http.StatusBadRequest {
 		t.Errorf("a body over 64 KiB = %d: %s; want 400", w.Code, w.Body)
 	}
-	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := dpost(x, "example-studio", "approve", x.gate, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("approve = %d: %s", w.Code, w.Body)
 	}
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.gate, "forget", false), nil); w.Code != http.StatusConflict {

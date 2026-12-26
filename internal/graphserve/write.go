@@ -77,9 +77,11 @@ func environOf(h *credentials.Holder) []string {
 // maxAnswerBody is the most a request of these routes may carry.
 const maxAnswerBody = 64 << 10
 
-// answerBody is the body of both routes: Note is the approver's, Reason the rejecter's.
+// answerBody is the body of both routes: Gate is the node that waits, and Stop the approval point there that the page showed, since a
+// stop and a loop of one node have the same name. Note is the approver's, Reason the rejecter's.
 type answerBody struct {
 	Gate   string `json:"gate"`
+	Stop   string `json:"stop"`
 	Note   string `json:"note"`
 	Reason string `json:"reason"`
 }
@@ -100,7 +102,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxAnswerBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil {
-		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, note} or {gate, reason}: %w", err))
+		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, stop, note} or {gate, stop, reason}: %w", err))
 		return
 	}
 	if b.Gate == "" {
@@ -137,6 +139,12 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		return
 	case st.Pending != b.Gate:
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s, not %s", id, st.Pending, b.Gate))
+		return
+	case string(st.PendingGate) != b.Stop && b.Stop == "":
+		fail(w, http.StatusConflict, errors.New("the answer does not say which approval point it is for. Load the page again"))
+		return
+	case string(st.PendingGate) != b.Stop:
+		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s for %s, and the answer is to %s. Load the page again", id, st.Pending, st.PendingGate, b.Stop))
 		return
 	}
 	if !s.reserve(dir) {

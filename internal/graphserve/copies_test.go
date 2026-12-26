@@ -64,7 +64,7 @@ func TestTheRunsOfCopies(t *testing.T) {
 	if w := ask(s, http.MethodGet, base(s)+"api/run?id="+others, nil); w.Code != http.StatusNotFound {
 		t.Errorf("a run of another project = %d, want 404", w.Code)
 	}
-	if w := post(s, "approve", copied, `{"gate":"design-gate"}`, nil); w.Code != http.StatusAccepted {
+	if w := post(s, "approve", copied, `{"gate":"design-gate","stop":"design"}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("approve = %d: %s", w.Code, w.Body)
 	}
 	want := []string{"run", "approve", copied, "design-gate", "--project", filepath.Join(runcopy.Root(work, copied), "studio")}
