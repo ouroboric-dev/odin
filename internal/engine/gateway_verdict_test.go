@@ -26,15 +26,17 @@ type fakeGateway struct {
 	rejected chan struct{}
 	once     sync.Once
 	finished []error // the error of the context of each Finish
+	givenUp  chan struct{}
 }
 
 func newFake() *fakeGateway {
 	return &fakeGateway{reports: map[string][]gateway.Report{}, beginErr: map[string][]error{}, begun: map[string]int{},
-		rejected: make(chan struct{})}
+		rejected: make(chan struct{}), givenUp: make(chan struct{})}
 }
 
 func (f *fakeGateway) reject()                   { f.once.Do(func() { close(f.rejected) }) }
 func (f *fakeGateway) Rejected() <-chan struct{} { return f.rejected }
+func (f *fakeGateway) GivenUp() <-chan struct{}  { return f.givenUp }
 
 func (f *fakeGateway) Begin(_ context.Context, key, _ string) (run.GatewaySession, error) {
 	f.mu.Lock()
@@ -154,7 +156,7 @@ func TestHowAFailedSessionIsJudged(t *testing.T) {
 	rejected := answered(401, "")
 	rejected.Rejected = true
 	died := gateway.Report{Gone: errors.New("the gateway ended: out of memory (exit code 137)"), Asked: true}
-	given := gateway.Report{Gone: fmt.Errorf("the gateway ended 4 times in 10 minutes: %w", gateway.ErrGivenUp), Asked: true}
+	given := gateway.Report{Gone: lostGateway{}, Asked: true}
 	late := gateway.Report{NoReport: true}
 	stranger := gateway.Report{Ended: &gateway.Ended{}, Stranger: true}
 	nothing := gateway.Report{Ended: &gateway.Ended{}}
@@ -180,7 +182,8 @@ func TestHowAFailedSessionIsJudged(t *testing.T) {
 			[]string{"a request past what a session may have open", "503"}, false},
 		"7 a cut":                     {"agent", []gateway.Report{cutReport()}, run.StatusDone, false, nil, false},
 		"7 the gateway ended":         {"agent", []gateway.Report{died}, run.StatusDone, false, nil, false},
-		"8 it cannot be started":      {"agent", []gateway.Report{given}, run.StatusFailed, false, []string{"the gateway ended 4 times in 10 minutes"}, false},
+		"7 it was started again":      {"agent", []gateway.Report{{Ended: &gateway.Ended{}, Asked: true, Died: errors.New("made up")}}, run.StatusDone, false, nil, false},
+		"8 it cannot be started":      {"agent", []gateway.Report{given}, run.StatusFailed, false, []string{"the gateway ended 4 times in 10 minutes", "Then: ygg run resume r1 --project /made/up"}, true},
 		"no report":                   {"agent", []gateway.Report{late}, run.StatusDone, false, nil, false},
 		"9 nothing of these":          {"agent", []gateway.Report{answered(200, "")}, run.StatusDone, true, nil, false},
 		"9 no request":                {"agent", []gateway.Report{nothing}, run.StatusDone, true, nil, false},
@@ -535,7 +538,7 @@ func TestARefusedBeginIsAFaultOfTheFactory(t *testing.T) {
 	// The scripted agent takes its step by the session's number, and the refused try has one.
 	r := startWith(t, setup{pack: unitCheck, nodes: loopNode, script: "steps:\n  build:\n" + goodStep + goodStep, hooks: hooks(w)})
 	f := newFake()
-	f.beginErr["build"] = []error{fmt.Errorf("the gateway ended 4 times in 10 minutes: %w", gateway.ErrGivenUp)}
+	f.beginErr["build"] = []error{lostGateway{}}
 	r.Gateway = f
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusFailed || len(w.got) != 0 || !strings.Contains(out.Err.Error(), "4 times in 10 minutes") ||
@@ -838,5 +841,82 @@ func TestTheRejectedTokensCommandFindsTheRun(t *testing.T) {
 	r.State.CommandProject = ""
 	if msg := rejectedMessage(r, held); !strings.HasSuffix(msg, "then run: ygg run resume "+r.State.ID+".") {
 		t.Errorf("rejectedMessage() = %s", msg)
+	}
+}
+
+// lostGateway is the error of a gateway that cannot be started again, whose text is the whole message.
+type lostGateway struct{}
+
+func (lostGateway) Error() string {
+	return "the gateway ended 4 times in 10 minutes (last: made up). This is a fault of the factory, and no attempt was spent. Until the resume, a leaf may hold uncommitted work of its session. Run: ygg doctor. Then: ygg run resume r1 --project /made/up"
+}
+func (lostGateway) Is(target error) bool { return target == gateway.ErrGivenUp }
+
+// The message of a gateway that gave up says itself what to do: it is said once, and no other hint follows it.
+func TestAGiveUpHasOneHint(t *testing.T) {
+	t.Parallel()
+	check := func(t *testing.T, out Outcome) {
+		t.Helper()
+		msg := fmt.Sprint(out.Err)
+		if out.Status != run.StatusFailed || !NoResumeHint(out.Err) || strings.Count(msg, "ygg run resume") != 1 ||
+			!strings.HasSuffix(msg, "--project /made/up") || !strings.Contains(msg, "uncommitted work") ||
+			strings.Count(msg, "fault of the factory") != 1 {
+			t.Errorf("Advance() = %+v: %s", out, msg)
+		}
+	}
+	t.Run("at a begin", func(t *testing.T) {
+		t.Parallel()
+		r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+		f := newFake()
+		f.beginErr["a"] = []error{lostGateway{}}
+		r.Gateway = f
+		out, err := Advance(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, out)
+	})
+	t.Run("while the session runs", func(t *testing.T) {
+		t.Parallel()
+		r := startWith(t, setup{pack: unitCheck, nodes: loopNode, script: "steps:\n  build:\n" + goodStep + goodStep})
+		f := newFake()
+		f.reports["build"] = []gateway.Report{{Gone: lostGateway{}, Asked: true}}
+		r.Gateway = f
+		for role, a := range r.Setup.Agents {
+			r.Setup.Agents[role] = wrapped{a, func(ctx context.Context, _ gungnir.Task, _ gungnir.Agent) (gungnir.Result, error) {
+				close(f.givenUp)
+				return untilEnded(t, ctx) // the live session is ended
+			}}
+		}
+		out, err := Advance(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, out)
+		if attempt(r) != 1 {
+			t.Errorf("loop attempt = %d, want 1", attempt(r))
+		}
+	})
+}
+
+// A session of a role that needs no gateway goes on when the gateway gave up.
+func TestAGiveUpLeavesASessionWithNoneOfItsOwn(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	f := newFake()
+	close(f.givenUp)
+	r.Gateway = needsNone{f}
+	for role, a := range r.Setup.Agents {
+		r.Setup.Agents[role] = wrapped{a, func(ctx context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+			select {
+			case <-ctx.Done():
+				return gungnir.Result{}, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+				return a.Run(ctx, task)
+			}
+		}}
+	}
+	if out, err := Advance(context.Background(), r); err != nil || out.Status != run.StatusDone {
+		t.Errorf("Advance() = %+v, %v", out, err)
 	}
 }

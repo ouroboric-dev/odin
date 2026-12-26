@@ -138,6 +138,7 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 		w.running["real"] = true
 		w.mu.Unlock()
 		return &process{name: "real", stdin: stdin, stdout: reader,
+			address: func(context.Context) (string, error) { return "127.0.0.1", nil },
 			wait: func() (int, string) {
 				_ = cmd.Wait()
 				return cmd.ProcessState.ExitCode(), strings.TrimSpace(reason.String())
@@ -217,8 +218,8 @@ func TestTheLinesAreTheProgramS(t *testing.T) {
 	if err := g.Close(); err != nil {
 		t.Errorf("Close() = %v", err)
 	}
-	if g.why.Error() != "the gateway ended: ygg-gateway: standard input closed (exit code 0)" {
-		t.Errorf("it ended: %v", g.why)
+	if g.gen.why.Error() != "the gateway ended: ygg-gateway: standard input closed (exit code 0)" {
+		t.Errorf("it ended: %v", g.gen.why)
 	}
 	mu.Lock()
 	defer mu.Unlock()

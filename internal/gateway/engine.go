@@ -29,6 +29,8 @@ func runner(e gleipnir.Engine) func(context.Context, ...string) (string, error) 
 		cmd := engineenv.Command(ctx, append([]string{}, e.Env...), e.Podman, args...)
 		// A group of its own: a signal to the terminal's group, such as an interrupt, does not end the removal.
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		// A child of the client that holds its pipes does not hold the call past the end of ctx.
+		cmd.WaitDelay = time.Second
 		out, err := cmd.Output()
 		if err != nil {
 			var exit *exec.ExitError

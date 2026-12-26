@@ -32,6 +32,9 @@ type world struct {
 	engine  []string // the calls on the engine, and "start"
 	wrote   []string // the lines that ygg wrote
 	starts  []gleipnir.Spec
+	per     [][]string          // the lines that ygg wrote to each start
+	dying   []func(int, string) // ends each start
+	starter func(n int) error   // run at each start, the first is 1; an error fails it
 	lookups int
 
 	internal, ipv6 bool
@@ -57,6 +60,14 @@ type world struct {
 	reply func(w *world, key string, value map[string]any, say func(string))
 	say   func(string)
 	die   func(code int, reason string)
+
+	at       []time.Time                 // when each start came
+	mute     func(n int) bool            // the start n never says ready
+	hangs    func(n int) bool            // the client of the start n never ends, and its removal never returns
+	release  []func()                    // ends the clients that hang
+	addr     func(n int) (string, error) // the answer to the question for the start n's address
+	looked   func()                      // run at each listing of the network's containers
+	unremove int                         // how many calls of the gateway's remove fail
 }
 
 func newWorld() *world {
@@ -67,15 +78,7 @@ func newWorld() *world {
 func good(w *world, key string, value map[string]any, say func(string)) {
 	switch key {
 	case "beat":
-		w.mu.Lock()
-		first := !slices.Contains(w.engine, "ready")
-		if first {
-			w.engine = append(w.engine, "ready")
-		}
-		w.mu.Unlock()
-		if first {
-			say(`{"ready":{}}`)
-		}
+		say(`{"ready":{}}`) // the start's say passes the first alone
 	case "begin":
 		say(`{"begun":{"name":` + quote(value["name"]) + `}}`)
 	case "end":
@@ -124,6 +127,12 @@ func (w *world) podman(ctx context.Context, args ...string) (string, error) {
 	}
 	line := strings.Join(args, " ")
 	w.note(line)
+	w.mu.Lock()
+	looked := w.looked
+	w.mu.Unlock()
+	if looked != nil && strings.HasPrefix(line, "ps -a --filter network=") {
+		looked()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	last := args[len(args)-1]
@@ -184,18 +193,39 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 	w.mu.Lock()
 	name := "ygg-gateway-" + spec.Run + "-" + strconv.Itoa(len(w.starts))
 	w.starts = append(w.starts, spec)
+	n := len(w.starts)
+	w.per = append(w.per, nil)
+	w.at = append(w.at, time.Now())
 	w.running[name] = true
-	reply := w.reply
+	reply, starter := w.reply, w.starter
+	mute, hangs := w.mute != nil && w.mute(n), w.hangs != nil && w.hangs(n)
 	w.mu.Unlock()
+	if starter != nil {
+		if err := starter(n); err != nil {
+			w.mu.Lock()
+			delete(w.running, name)
+			w.dying = append(w.dying, nil)
+			w.mu.Unlock()
+			return nil, err
+		}
+	}
 	if reply == nil {
 		reply = good
 	}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	var outMu sync.Mutex
+	ready := false
 	say := func(s string) {
 		outMu.Lock()
 		defer outMu.Unlock()
+		if s == `{"ready":{}}` { // once for each start, as the program says it
+			if ready || mute {
+				return
+			}
+			ready = true
+			w.note("ready")
+		}
 		_, _ = io.WriteString(outW, s+"\n")
 	}
 	end := make(chan struct{})
@@ -210,7 +240,13 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 		})
 	}
 	w.mu.Lock()
+	if hangs {
+		end := die
+		w.release = append(w.release, func() { end(1, "released") })
+		die = func(int, string) {}
+	}
 	w.say, w.die = say, die
+	w.dying = append(w.dying, die)
 	w.mu.Unlock()
 	go func() {
 		for s := bufio.NewScanner(inR); ; {
@@ -227,6 +263,7 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 			_ = json.Unmarshal(s.Bytes(), &m)
 			w.mu.Lock()
 			w.wrote = append(w.wrote, s.Text())
+			w.per[n-1] = append(w.per[n-1], s.Text())
 			w.mu.Unlock()
 			for k, v := range m {
 				value, _ := v.(map[string]any)
@@ -237,12 +274,30 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 	}()
 	return &process{name: name, stdin: inW, stdout: outR,
 		wait: func() (int, string) { <-end; return code, reason },
+		address: func(context.Context) (string, error) {
+			w.mu.Lock()
+			addr := w.addr
+			w.mu.Unlock()
+			if addr != nil {
+				return addr(n)
+			}
+			return "10.89.0.2", nil
+		},
 		remove: func(context.Context) error {
+			if hangs {
+				w.note("remove " + name)
+				<-end
+				return nil
+			}
 			_ = inW.Close()
 			w.note("remove " + name)
 			w.mu.Lock()
-			delete(w.running, name)
 			defer w.mu.Unlock()
+			if w.unremove > 0 {
+				w.unremove--
+				return errors.New("made-up removal failure")
+			}
+			delete(w.running, name)
 			return w.unremoved
 		},
 	}, nil
@@ -253,6 +308,7 @@ func (w *world) options() Options {
 	return Options{
 		Engine: gleipnir.Engine{Podman: "podman", Env: []string{"CONTAINER_HOST=unix:///made-up"}, Work: os.TempDir()},
 		Run:    "20261225-100000-abc123", Sessions: 3, Needed: true,
+		Resume: "ygg run resume 20261225-100000-abc123", retryWait: time.Millisecond, goneWait: 20 * time.Millisecond,
 		Token: func(context.Context) (string, error) { return madeUp, nil },
 		beat:  10 * time.Millisecond, podman: w.podman, start: w.start,
 		lookup: func(context.Context, string) ([]netip.Addr, error) {
@@ -432,7 +488,7 @@ func TestTheNetworkIsCheckedFirst(t *testing.T) {
 		"a container there": {func(w *world) { w.containers = []string{"another"} }, "another", false},
 		"a container that comes": {func(w *world) {
 			w.reply = func(w *world, key string, value map[string]any, say func(string)) {
-				if key == "token" {
+				if key == "beat" { // before the ready that good says at the first one
 					w.mu.Lock()
 					w.containers = []string{"came-later"}
 					w.mu.Unlock()
@@ -709,6 +765,8 @@ func TestNothingHoldsTheToken(t *testing.T) {
 	var mu sync.Mutex
 	o := w.options()
 	o.Observe = func(l Line) { mu.Lock(); seen = append(seen, l); mu.Unlock() }
+	var shown []string
+	o.Say = func(l string) { mu.Lock(); shown = append(shown, l); mu.Unlock() }
 	g := open(t, o)
 	s := begin(t, g)
 	placeholder = s.Gateway().Placeholder
@@ -716,11 +774,13 @@ func TestNothingHoldsTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.say(`{"x":"` + madeUp + `"}`) // a line that ygg does not know ends the gateway, and is not quoted
-	waitFor(t, "the end", func() bool { _, err := g.Begin(t.Context(), []string{"m"}); return err != nil })
-	_, err := g.Begin(t.Context(), []string{"m"})
+	w.up(t, 2)
 	mu.Lock()
 	defer mu.Unlock()
-	said := strings.Join(w.calls(), "\n") + err.Error() + quote(seen) + quote(w.starts)
+	if len(shown) != 1 {
+		t.Errorf("the terminal got %q", shown)
+	}
+	said := strings.Join(w.calls(), "\n") + strings.Join(shown, "\n") + quote(seen) + quote(w.starts)
 	for _, secret := range []string{madeUp, placeholder} {
 		if strings.Contains(said, secret) {
 			t.Errorf("the token or a placeholder is in: %s", said)
