@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/ouroboric-dev/odin/internal/lock"
@@ -433,9 +432,6 @@ func removeRun(project, id string) error {
 	}
 	return nil
 }
-
-// shellQuote is s in single quotes for a shell, a single quote in it written '\”.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // openRoot opens dir as an os.Root and refuses it when it is not the folder Lstat sees at dir: a symlink swapped in.
 func openRoot(dir string) (*os.Root, error) {

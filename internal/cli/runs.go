@@ -286,7 +286,11 @@ func (c *command) runsRm(args []string) int {
 			req.Config = config
 			req.Engine = factory.Sandbox.Engine // each run's recorded config must name it (runclean)
 			req.Left = func(project string, going func(id string) bool) ([]string, error) {
-				return c.containersOf(project, factory, going)
+				unknown := func(id string) bool { return false }
+				if level == runclean.Clone {
+					unknown = func(id string) bool { return !hasFolder(all, req.Work, id) }
+				}
+				return c.containersOf(project, factory, going, unknown)
 			}
 		}
 	}
@@ -500,8 +504,9 @@ func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here 
 }
 
 // containersOf names the containers on the engine of f of the runs of project that going names, and those of its bumps:
-// every one, whoever holds the run and whether a sweep would take it. Any fault of the engine is an error.
-func (c *command) containersOf(project string, f *schema.Factory, going func(id string) bool) ([]string, error) {
+// every one, whoever holds the run and whether a sweep would take it. It names those of the runs that unknown names too, with
+// the run. Any fault of the engine is an error.
+func (c *command) containersOf(project string, f *schema.Factory, going, unknown func(id string) bool) ([]string, error) {
 	fault := errors.New("the engine cannot be asked")
 	d, done, ok := c.engine(f, func(level, _, msg string) {
 		if level == "ERROR" {
@@ -520,27 +525,41 @@ func (c *command) containersOf(project string, f *schema.Factory, going func(id 
 	if err != nil {
 		return nil, err
 	}
-	gateways, err := gateway.Leftovers(c.ctx, gateway.EngineOf(d, ""))
+	gateways, err := gateway.Containers(c.ctx, gateway.EngineOf(d, ""))
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, l := range sandboxes {
-		if going(l.Run) || isBump(project, l.Run) {
-			out = append(out, fmt.Sprintf("%.12s (the sandbox of %s)", l.Container, l.Leaf))
+	add := func(id, name, what string) {
+		switch {
+		case going(id) || isBump(project, id):
+			out = append(out, fmt.Sprintf("%s (%s)", name, what))
+		case unknown(id):
+			out = append(out, fmt.Sprintf("%s (%s of run %s, whose folder ygg does not know: look what it is, and remove it with podman)", name, what, id))
 		}
+	}
+	for _, l := range sandboxes {
+		add(l.Run, fmt.Sprintf("%.12s", l.Container), "the sandbox of "+l.Leaf)
 	}
 	for _, l := range graders {
-		if going(l.Run) {
-			out = append(out, fmt.Sprintf("%.12s (a grader)", l.Container))
-		}
+		add(l.Run, fmt.Sprintf("%.12s", l.Container), "a grader")
 	}
 	for _, l := range gateways {
-		if !l.Network && going(l.Run) {
-			out = append(out, l.Name+" (a gateway)")
-		}
+		add(l.Run, l.Name, "a gateway")
 	}
 	return out, nil
+}
+
+// hasFolder reports whether run id has a folder in a place that ygg knows: one of all, or its copy in work.
+func hasFolder(all []runindex.Ref, work, id string) bool {
+	if slices.ContainsFunc(all, func(r runindex.Ref) bool { return r.Run == id && !missing(r.Dir) }) {
+		return true
+	}
+	if !run.ValidID(id) {
+		return false
+	}
+	_, found, err := runcopy.CopyOf(work, id)
+	return found || err != nil
 }
 
 // runsConfig loads the config whose sandbox engine holds the runs' containers, and returns the line that says what is

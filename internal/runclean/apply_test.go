@@ -804,13 +804,6 @@ func TestTakeLockNamesItsHolder(t *testing.T) {
 	}
 }
 
-func TestShellQuote(t *testing.T) {
-	t.Parallel()
-	if got, want := shellQuote("/w/it's here"), `'/w/it'\''s here'`; got != want {
-		t.Errorf("shellQuote = %s, want %s", got, want)
-	}
-}
-
 // Apply looks again at what the sweep could reach: a twin of a run of the project that the index took after the plan
 // (an experiment's cell made since), or a lock that can no longer be read, removes nothing and calls no doctor; a plan
 // of --no-containers is not held by the twin.

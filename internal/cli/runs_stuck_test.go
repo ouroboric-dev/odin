@@ -21,23 +21,47 @@ import (
 // removing is the command that a refusal gives a person, as it stands in what ygg printed.
 var removing = regexp.MustCompile(`(?s)This removes them: (podman .*?); then run the same command again`)
 
-// typed gives command to a shell whose only program is a stand-in for podman, and returns the arguments podman got.
+// stopping is the command that a refusal gives a person to stop the containers of the run.
+var stopping = regexp.MustCompile(`(?s)stop them first: (ygg run clean .*? --apply); then`)
+
+// oddNames are names that a shell reads as they are only in the right quotes.
+var oddNames = []string{`\`, `a\b`, `a\\b`, `a\\\b`, `end\`, `end\\`, `a\'b`, `a\\'b`, `a'\b`, `''`, `=ls`, `a\';>marker;'b`, `a\\';>marker;'b`, `a';>marker;'b`}
+
+// typed gives command to each shell that is installed, whose only programs are stand-ins for podman and ygg, and returns
+// the program and the arguments that it got.
 func typed(t *testing.T, command string) []string {
 	t.Helper()
-	bin, got := t.TempDir(), filepath.Join(t.TempDir(), "args")
-	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte("#!/bin/sh\nprintf '%s\\0' \"$@\" >> \"$GOT\"\n"), 0o755); err != nil {
-		t.Fatal(err)
+	bin := t.TempDir()
+	for _, program := range []string{"podman", "ygg"} {
+		if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\nprintf '%s\\0' "+program+" \"$@\" >> \"$GOT\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	cmd := exec.Command("/bin/sh", "-c", command)
-	cmd.Dir, cmd.Env = t.TempDir(), []string{"PATH=" + bin, "GOT=" + got}
-	if out, err := cmd.CombinedOutput(); err != nil || len(out) > 0 {
-		t.Errorf("the shell on %s: %v, %s", command, err, out)
+	var first []string
+	for _, shell := range [][]string{{"sh"}, {"zsh", "-f"}, {"fish", "--no-config"}} {
+		path, err := exec.LookPath(shell[0])
+		if err != nil {
+			t.Logf("%s is not installed, so nothing is typed into it", shell[0])
+			continue
+		}
+		here, got := t.TempDir(), filepath.Join(t.TempDir(), "args")
+		cmd := exec.Command(path, append(shell[1:], "-c", command)...)
+		cmd.Dir, cmd.Env = here, []string{"PATH=" + bin, "GOT=" + got, "HOME=" + t.TempDir(), "LANG=C.UTF-8"}
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) > 0 {
+			t.Errorf("%s on %s: %v, %s", shell[0], command, err, out)
+		}
+		if made, err := os.ReadDir(here); err != nil || len(made) > 0 {
+			t.Errorf("%s did more than %s says: %v, %v", shell[0], command, made, err)
+		}
+		b, _ := os.ReadFile(got) // none when nothing was started
+		args := strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
+		if first == nil {
+			first = args
+		} else if !slices.Equal(args, first) {
+			t.Errorf("%s reads %s as %q, and sh as %q", shell[0], command, args, first)
+		}
 	}
-	b, err := os.ReadFile(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
+	return first
 }
 
 // full makes the folder dir with a file in it that this user may not remove, until the test ends.
@@ -62,8 +86,12 @@ func TestAPrintedCommandHoldsThePathAsItIs(t *testing.T) {
 	config := withSandbox(t, plain)
 	project := rmProject(t, "it's a \"studio\"")
 	dir := w.add(t, project, rmRun{id: rmA, ws: "es", config: config})
-	want := []string{"unshare", "rm", "-rf"}
-	for _, name := range []string{`a b`, `a"b`, `a$HOME`, `a'b`, `a;b`, `a\nb`, "a`b`", `é*`} {
+	want := []string{"podman", "unshare", "rm", "-rf"}
+	names := append([]string{`a b`, `a"b`, `a$HOME`, `a'b`, `a;b`, "a`b`", `é*`}, oddNames...)
+	if len(names) > 20 {
+		names = names[len(names)-20:] // a refusal names no more
+	}
+	for _, name := range names {
 		full(t, filepath.Join(dir, "outputs", name))
 		want = append(want, filepath.Join(dir, "outputs", name))
 	}
@@ -74,10 +102,41 @@ func TestAPrintedCommandHoldsThePathAsItIs(t *testing.T) {
 			t.Fatalf("%v: exit %d, no command:\n%s%s", args, code, out, errOut)
 		}
 		got := typed(t, m[1])
-		slices.Sort(got[3:])
-		slices.Sort(want[3:])
+		if len(got) > 4 {
+			slices.Sort(got[4:])
+		}
+		slices.Sort(want[4:])
 		if !slices.Equal(got, want) {
 			t.Errorf("%v: podman got %q, want %q", args, got, want)
+		}
+	}
+}
+
+// The command that stops the containers holds the paths of the project and of the config as they are.
+// serial: uses a helper that changes the process environment or a package variable.
+func TestTheCommandThatStopsHoldsItsPathsAsTheyAre(t *testing.T) {
+	log := stubEngine(t)
+	w := newRmWorld(t)
+	_, plain := project(t, "script.yaml", "")
+	b, err := os.ReadFile(withSandbox(t, plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range oddNames {
+		id := fmt.Sprintf("202612%02d-090000-a1b2c3", i+1)
+		config, project := filepath.Join(t.TempDir(), name, "factory.yaml"), rmProject(t, name)
+		rmWrite(t, config, string(b))
+		dir := w.add(t, project, rmRun{id: id, ws: "es", config: strings.ReplaceAll(config, `\`, `\\`)})
+		full(t, filepath.Join(dir, "outputs", "data"))
+		stubSays(t, log, "left", leftoverJSON(id, "repos/app", "ygg-p1"))
+		_, out, errOut := ygg(t, "run", "rm", id, "--dry-run", "--config", config)
+		m := stopping.FindStringSubmatch(out + errOut)
+		if m == nil {
+			t.Errorf("%s: no command:\n%s%s", name, out, errOut)
+			continue
+		}
+		if got, want := typed(t, m[1]), []string{"ygg", "run", "clean", "--project", project, "--config", config, "--apply"}; !slices.Equal(got, want) {
+			t.Errorf("%s: ygg got %q, want %q", name, got, want)
 		}
 	}
 }
@@ -151,11 +210,16 @@ func TestNoCommandWhileAContainerOfTheRunIsThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	left, err := (&command{ctx: context.Background()}).containersOf(project, f, func(id string) bool { return id == rmA })
+	left, err := (&command{ctx: context.Background()}).containersOf(project, f, func(id string) bool { return id == rmA }, func(string) bool { return false })
 	release()
 	if err != nil || len(left) != 1 || !strings.Contains(left[0], name) {
 		t.Errorf("with the lock held: %q, %v", left, err)
 	}
+	// The label says whose a container is, whatever its name.
+	stubSays(t, log, "gateways", gatewayJSON([3]string{"another-name", rmA, "running"}))
+	text = ask()
+	wants(t, "a gateway of another name is there", text, stuck, "another-name", stop)
+	lacks(t, "a gateway of another name is there", text, "podman unshare")
 	stubSays(t, log, "gateways", "[]")
 
 	text = ask("--no-containers")
@@ -242,4 +306,28 @@ func TestRunsRmTakesAConfigOfAProjectAsItWasRecorded(t *testing.T) {
 			wants(t, name, errOut, "--config")
 		}
 	}
+}
+
+// A clone goes with every run that was in it: a container of a run whose folder is nowhere that ygg knows may be one of them.
+// serial: uses a helper that changes the process environment or a package variable.
+func TestNoCommandForACloneWhileAContainerIsOfNoKnownRun(t *testing.T) {
+	log := stubEngine(t)
+	w := newRmWorld(t)
+	_, plain := project(t, "script.yaml", "")
+	config := withSandbox(t, plain)
+	project := rmClone(t, "")
+	stuck := filepath.Join(w.add(t, project, rmRun{id: rmA, ws: "es", config: config, disposable: true}), "outputs", "data")
+	full(t, stuck)
+	w.add(t, rmProject(t, "studio"), rmRun{id: rmB, ws: "es", config: config})
+	ask := func(level string) string {
+		_, out, errOut := ygg(t, "run", "rm", rmA, "--dry-run", "--discard-unpushed", "--level", level)
+		return out + errOut
+	}
+	stubSays(t, log, "left", leftoverJSON(rmB, "repos/app", "ygg-p1"))
+	wants(t, "a container of a run elsewhere", ask("clone"), stuck, "podman unshare rm -rf")
+	stubSays(t, log, "left", leftoverJSON(rmC, "repos/app", "ygg-p1"))
+	wants(t, "level run", ask("run"), stuck, "podman unshare rm -rf")
+	text := ask("clone")
+	wants(t, "a container of no known run", text, stuck, "c1c1c1", rmC)
+	lacks(t, "a container of no known run", text, "podman unshare")
 }

@@ -795,7 +795,7 @@ func Locked(dir string) (held, known bool) { return lock.HeldOrUnknown(filepath.
 // CannotTell is what a command says of a run when Locked cannot tell.
 const CannotTell = "cannot tell whether a ygg works on this run"
 
-var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@+:,./-][A-Za-z0-9_@%+=:,./-]*$`)
 
 // ShellWord is s as one word of a command that a person copies into a shell: quoted when it holds more than plain
 // characters, with a control or format character escaped, so that it cannot forge a line.
@@ -807,7 +807,13 @@ func ShellWord(s string) string {
 		q := strconv.Quote(s)
 		return "$'" + strings.ReplaceAll(q[1:len(q)-1], "'", `\'`) + "'"
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return ShellQuote(s)
+}
+
+// ShellQuote is s in single quotes, as one word that sh, zsh and fish read as it is: a quote mark and a backslash stand
+// outside the quotes, each after a backslash.
+func ShellQuote(s string) string {
+	return "'" + strings.NewReplacer(`'`, `'\''`, `\`, `'\\'`).Replace(s) + "'"
 }
 
 // Copyable reports whether s can stand in a command that a person copies from a terminal or a page: each character of it

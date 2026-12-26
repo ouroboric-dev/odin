@@ -34,36 +34,21 @@ type Leftover struct {
 // Leftovers lists what the engine holds of the gateways of all runs, live ones included: the containers, then the
 // networks. The label alone does not decide: the run is a run id, and the name has the form that ygg gives.
 func Leftovers(ctx context.Context, e gleipnir.Engine) ([]Leftover, error) {
-	podman := runner(e)
-	list := func(into any, args ...string) error {
-		out, err := podman(ctx, append(args, "--filter", "label="+gleipnir.Label, "--format", "json")...)
-		if err != nil || out == "" { // no answer at all lists nothing
-			return err
-		}
-		if err := json.Unmarshal([]byte(out), into); err != nil {
-			return fmt.Errorf("the engine's list of the gateways: %w", err)
-		}
-		return nil
-	}
-	var containers []struct {
-		Names  []string
-		State  string
-		Labels map[string]string
-	}
-	if err := list(&containers, "ps", "-a"); err != nil {
+	containers, err := Containers(ctx, e)
+	if err != nil {
 		return nil, err
 	}
 	var networks []struct {
 		Name   string
 		Labels map[string]string
 	}
-	if err := list(&networks, "network", "ls"); err != nil {
+	if err := labelled(ctx, e, &networks, "network", "ls"); err != nil {
 		return nil, err
 	}
 	var left []Leftover
 	for _, c := range containers {
-		if run := c.Labels[gleipnir.Label]; runID.MatchString(run) && len(c.Names) > 0 && strings.HasPrefix(c.Names[0], "ygg-gateway-"+run+"-") {
-			left = append(left, Leftover{Run: run, Name: c.Names[0], State: strings.ToLower(c.State)})
+		if runID.MatchString(c.Run) && strings.HasPrefix(c.Name, "ygg-gateway-"+c.Run+"-") {
+			left = append(left, c)
 		}
 	}
 	for _, n := range networks {
@@ -72,6 +57,39 @@ func Leftovers(ctx context.Context, e gleipnir.Engine) ([]Leftover, error) {
 		}
 	}
 	return left, nil
+}
+
+// Containers lists every container that the engine labels as the gateway of a run, whatever the label and the name are.
+func Containers(ctx context.Context, e gleipnir.Engine) ([]Leftover, error) {
+	var containers []struct {
+		Names  []string
+		State  string
+		Labels map[string]string
+	}
+	if err := labelled(ctx, e, &containers, "ps", "-a"); err != nil {
+		return nil, err
+	}
+	var all []Leftover
+	for _, c := range containers {
+		l := Leftover{Run: c.Labels[gleipnir.Label], State: strings.ToLower(c.State)}
+		if len(c.Names) > 0 {
+			l.Name = c.Names[0]
+		}
+		all = append(all, l)
+	}
+	return all, nil
+}
+
+// labelled reads into into what the engine lists for args with the label of a gateway.
+func labelled(ctx context.Context, e gleipnir.Engine, into any, args ...string) error {
+	out, err := runner(e)(ctx, append(args, "--filter", "label="+gleipnir.Label, "--format", "json")...)
+	if err != nil || out == "" { // no answer at all lists nothing
+		return err
+	}
+	if err := json.Unmarshal([]byte(out), into); err != nil {
+		return fmt.Errorf("the engine's list of the gateways: %w", err)
+	}
+	return nil
 }
 
 // RemoveLeftover removes l, never by force: the engine refuses a container that runs, and a network that holds one.

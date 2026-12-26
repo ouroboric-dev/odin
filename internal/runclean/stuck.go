@@ -83,7 +83,7 @@ func (a advice) folders(d Decision, root, then string) string {
 	var commands, byHand, look, dark []string
 	for _, p := range found {
 		if run.Copyable(p) {
-			commands = append(commands, shellQuote(p))
+			commands = append(commands, run.ShellQuote(p))
 		} else {
 			byHand = append(byHand, p)
 		}
@@ -92,7 +92,7 @@ func (a advice) folders(d Decision, root, then string) string {
 		}
 		for _, u := range unlisted(p) {
 			if run.Copyable(u) {
-				look = append(look, shellQuote(u))
+				look = append(look, run.ShellQuote(u))
 			} else {
 				dark = append(dark, u)
 			}
