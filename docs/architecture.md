@@ -1240,6 +1240,22 @@ names a need for it.
   every value, and an error type or a header value that is not of the gateway's own form (`a` to `z` and `_`, at most 64
   and 32) is written as `other`.
 - **The token** is in no file, argument, variable, message or log of `ygg`, and neither is a placeholder.
+- **`ygg sandbox build`** builds the gateway's image, once for all realms, and prints its tag. It builds it after the
+  stacks and the services, so a failure takes none of them, and leaves an image that is there.
+- **`ygg doctor`** says, when a role needs a gateway, whether the engine has that image, and else the command that builds
+  it. Once an adapter has a gateway, it names each role whose session is still given a credential that its agent can read,
+  such as `opencode` on OpenRouter. It names the gateway containers and networks that are left, found by the label
+  `dev.ouroboric.ygg.gateway`. The label alone does not decide: the run is a run id, and the names are
+  `ygg-gateway-<run>-…` and `ygg-gw-<run>`. A label's text is printed with no control character.
+- **`ygg run clean`** removes the gateway container and network of a run of the project that no `ygg` works on, whatever
+  status the run records, never by force. It reads the run's lock again before it removes a network. It leaves and says:
+  one of a run that the project's folder holds no record of, with the engine's command for when no folder has the run;
+  one of a run for which it cannot tell; and a container that runs or is paused, with its network. A gateway whose `ygg`
+  is gone ends by itself after eight seconds, unless it is paused: that one holds the token until a person removes it. A
+  live run's stays without a word.
+- **`ygg run rm`** removes them with the other leftovers. It removes nothing of a project, neither a container nor a
+  folder, while a gateway of a run that goes runs or is paused, or cannot be told: the folder is what ties a gateway to
+  its run.
 
 ### How a failed session is judged
 
