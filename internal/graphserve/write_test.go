@@ -238,6 +238,19 @@ func TestAnAnswerToAStopWithNoLine(t *testing.T) {
 	}
 }
 
+// The page names the node at which the run stands. The command takes the name of the gate, when that is no node's.
+func TestAnAnswerBetweenTwoParts(t *testing.T) {
+	s, f, project, _ := writeServer(t)
+	id := runID(902)
+	copyRun(t, fixture(t, "Gate"), project, id, func(st *run.State) { st.PendingGate = gungnir.GatePartDone })
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"part-done"}`, nil); w.Code != http.StatusAccepted {
+		t.Fatalf("= %d: %s", w.Code, w.Body)
+	}
+	if got, want := f.started[0].Args, []string{"run", "approve", id, "part-done", "--project", project, "--expect-stop", "part-done@" + gateSince()}; !slices.Equal(got, want) {
+		t.Errorf("args %q, want %q", got, want)
+	}
+}
+
 func TestWriteRefusals(t *testing.T) {
 	s, f, project, id := writeServer(t)
 	idle := runID(901)

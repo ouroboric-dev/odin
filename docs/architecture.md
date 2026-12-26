@@ -164,6 +164,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   parts alone, and the end adds the rest. An entry that stays `pending` gives its reason, stops nothing and is tried again after the next task.
   The ledger gets `part_delivered` once the branch is there and before the entry says `delivered`, so after a kill the line can be there twice
   and is never missing. `spec.md` beside `delivery.json` is the published delta, or the proposal of a graph that has no delta.
+- Waits before a part of the plan (`internal/engine/parts_wait.go`; change changes-across-repositories). `run.json` has the parts
+  in the order in which they are built (`parts`), and it alone says what is merged, what is live and where a part started. Before the
+  first task of a part, and after the delivery of the one before it, the walk asks what the part needs (`waitsFor`). A need is
+  met by the landed commit or by the merge, as at the plan gate. A task that was given up meets none. While something is missing
+  the run stops at `part-done`, in every mode. No later part goes ahead, no task of the waiting part is blocked, and the run has
+  no session, no sandbox and no lock. Its pending node is the first one of the part, and the commands take the gate's name
+  (`State.WaitsAt`). The gate file, `gates/part-done-<n>.md` for the n-th part, and the output have one line for each part
+  that is waited for. It says what to do and gives the whole command: merge, then `git fetch` in each repository where
+  something was merged, then `ygg run approve <run-id> part-done`. The fetch is left out where there is no `origin`. A delivery that
+  failed gives its reason. A given-up task names `ygg run retry`, which ends this wait and no other. A direct requirement in the
+  `go.mod` of the waiting repository says that the pin is to be moved there first. `ygg run approve` tries a failed delivery again
+  and asks once more: with something still missing the run stays, the gate file is written again, and the ledger gets no
+  `gate_approved`. `ygg run reject` is refused. So no run ends with a part that is held back: it stops before the first part that needs it. A part in which nothing landed has nothing to merge. Nothing in this version
+  records a merge or the word on what is live, and no plan of several parts starts yet.
 - Finishes a delivery with `ygg run resume` (`internal/cli/deliver.go`). The command looks at `run.json` and `delivery.Undelivered` before
   it reads a config, sends a tracker update that waits or opens the run, so nothing but the copy and the operator's repositories
   can stop it. It takes the run's lock, looks again, calls `Deliver` alone, and gives the run an end line in the index when its last
@@ -784,7 +798,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   task blocked only because of it, to do; gives the task's loop a new set of attempts with no finding, numbered on
   from the ones it had; keeps the reason as the loop's rejection, which its reviewers read as the operator's ruling;
   and logs `task_retried`. It moves no position and
-  clears no stop. The walk does the rest (`nextTodo`): at the edge of a task it goes back to the first task that is
+  clears no stop but `part-done`. The walk does the rest (`nextTodo`): at the edge of a task it goes back to the first task that is
   to do, and it passes a task that is done, so a retried task is built after the task in hand and no done task is
   built again. In a run that had ended, the nodes after the tasks run again; `Retry` first copies what they wrote
   (the kept outputs, `score.json`, the grader's log, `record.json`) into `earlier/<n>/` of the run folder.

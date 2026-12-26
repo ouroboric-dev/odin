@@ -73,8 +73,9 @@ func blockedDependency(s *run.State, f schema.FeatureRecord) int {
 // given-up attempts is written over. The ref that keeps the given-up work is left as it is. The ledger gets
 // task_retried, with the reason and the ids of the tasks that became "to do", in the plan's order.
 //
-// Retry starts nothing and passes no stop: Advance then goes on with the run. A run that waits at an approval point
-// still waits there, and builds the task after the task in hand ends. In a run whose walk had gone past its tasks,
+// Retry starts nothing and passes no stop but part-done, where no task is in hand and the walk asks again: Advance then
+// goes on with the run. A run that waits at another approval point still waits there, and builds the task after the task in
+// hand ends. In a run whose walk had gone past its tasks,
 // the nodes after them run again once the tasks are built, so what they wrote before (the outputs they kept, the
 // score, the record) is copied first into a folder of the run, kept, beside the new; kept is "" when nothing was.
 //
@@ -102,7 +103,8 @@ func Retry(ctx context.Context, r *run.Run, id, reason string) (todo []string, k
 	if kept, err = keepEarlier(r, nodes); err != nil {
 		return nil, "", err
 	}
-	if s.Pending == "" {
+	parted := s.PendingGate == gungnir.GatePartDone
+	if s.Pending == "" || parted {
 		// The run goes on with this command, as with a resume: the time since it stopped or ended is not work.
 		note := "ygg run retry " + id
 		if len(r.Saved) > 0 {
@@ -119,6 +121,9 @@ func Retry(ctx context.Context, r *run.Run, id, reason string) (todo []string, k
 	}
 	if err := r.Log(gungnir.Event{Name: gungnir.EventTaskRetried, Task: slug, Note: reason, Result: strings.Join(todo, " ")}); err != nil {
 		return nil, "", err
+	}
+	if parted {
+		leavePart(s)
 	}
 	return todo, kept, r.Save()
 }

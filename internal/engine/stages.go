@@ -58,7 +58,14 @@ func runTasks(ctx context.Context, r *run.Run, n schema.Node) error {
 		return &nodeFailure{err}
 	}
 	s := r.State
-	s.Features, s.PlanSource, s.PlanSHA256 = nil, source, sum
+	s.Features, s.Parts, s.PlanSource, s.PlanSHA256 = nil, nil, source, sum
+	if n.Parts {
+		p, err := loadOutput[schema.Plan](r, n.From)
+		if err != nil {
+			return &nodeFailure{fmt.Errorf("the plan can't be read: %w", err)}
+		}
+		s.Parts = partRecords(r.Setup.Project.Umbrella, p)
+	}
 	for _, f := range fs {
 		s.Features = append(s.Features, schema.FeatureRecord{Feature: f, Status: schema.TaskTodo})
 	}
@@ -613,6 +620,9 @@ func skipBlocked(r *run.Run, nodes []schema.Node) (bool, error) {
 			s.Position++
 		}
 		moved = true
+		if len(s.Parts) > 0 {
+			break // the next task can be the first one of a part that waits
+		}
 	}
 	if moved {
 		return true, r.Save()

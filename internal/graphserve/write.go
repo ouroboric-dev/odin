@@ -165,7 +165,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	held, known := run.Locked(dir)
 	if !known { // the command takes the run's lock itself, and so finds out
 		s.release(dir)
-		cmd, unsent := run.Command(project, "run "+verb, id, b.Gate), ""
+		cmd, unsent := run.Command(project, "run "+verb, id, st.WaitsAt()), ""
 		if text != "" {
 			cmd += " --" + field + ` "..."`
 			unsent = " Your " + field + " was not sent: put it in place of the dots."
@@ -188,7 +188,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			return
 		}
 	}
-	args := []string{"run", verb, id, b.Gate, "--project", project, "--expect-stop", b.Stop + "@" + since.Format(time.RFC3339Nano)}
+	args := []string{"run", verb, id, st.WaitsAt(), "--project", project, "--expect-stop", b.Stop + "@" + since.Format(time.RFC3339Nano)}
 	if text != "" {
 		args = append(args, "--"+field, text)
 	}

@@ -127,6 +127,7 @@ type State struct {
 	Loops           map[string]*LoopRecord   `json:"loops,omitempty"`         // loop node id: where its loop stands
 	Dispute         *Dispute                 `json:"dispute,omitempty"`       // a ruling on a disputed contract, while it runs the contract and scenarios steps again
 	Features        []schema.FeatureRecord   `json:"features,omitempty"`      // the plan's tasks in the order they are built, once the tasks node has run
+	Parts           []PartRecord             `json:"parts,omitempty"`         // the parts of a plan of several repositories, in the order they are built; none for another plan
 	PlanSource      string                   `json:"plan_source,omitempty"`   // the plan's kept output they came from (outputs/<node>.json), relative to the project
 	PlanSHA256      string                   `json:"plan_sha256,omitempty"`   // that output's SHA-256, as Odin kept it
 	Expanded        map[string]bool          `json:"expanded,omitempty"`      // foreach node ids already expanded into the nodes of each task
@@ -157,6 +158,24 @@ type State struct {
 	// a run that is done ends with them.
 	GatewayWarnings     []string `json:"gateway_warnings,omitempty"`
 	GatewayWarningsLeft int      `json:"gateway_warnings_left,omitempty"` // refusals and failed requests past those, which may repeat one
+}
+
+// PartRecord is a part of the plan and how far it is with the others (change changes-across-repositories, R11). It is the one record
+// of what is merged, of what is live and of where a part started: the ledger and delivery.json are never asked.
+type PartRecord struct {
+	schema.Part
+	Start  string    `json:"start,omitempty"`  // the commit it started from; empty before it began
+	Merged string    `json:"merged,omitempty"` // the merged commit, found or named
+	LiveAt time.Time `json:"live_at,omitzero"` // when a person said that it is live
+}
+
+// WaitsAt is what a person names to answer the stop at which the run waits: the gate's node, and for a wait between two parts,
+// which no node of the graph makes, part-done.
+func (s *State) WaitsAt() string {
+	if s.PendingGate == gungnir.GatePartDone {
+		return string(gungnir.GatePartDone)
+	}
+	return s.Pending
 }
 
 // GateDecisions is what a person gave at a gate node, approving or rejecting it (spec §7.2, change typed-boundaries):

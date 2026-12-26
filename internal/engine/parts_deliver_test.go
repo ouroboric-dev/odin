@@ -39,15 +39,19 @@ func brokenSteps(node string) string {
 }
 
 // runInParts is a run of p in a copy of a project with the repositories of fourRepositories, at the first task of the plan. Until runs
-// build in parts, the node that reads such a plan fails, and the test takes that step for it.
-func runInParts(t *testing.T, mode string, p schema.Plan, steps string) *run.Run {
+// build in parts, the node that reads such a plan fails, and the test takes that step for it. more changes the setup.
+func runInParts(t *testing.T, mode string, p schema.Plan, steps string, more ...func(*realmsSetup)) *run.Run {
 	t.Helper()
 	delta := "  proposal:\n    - result: { status: ok, summary: wrote the proposal, output: '" + strings.ReplaceAll(proposalDoc, "repos/app", api) + "' }\n" +
 		"  spec:\n    - result: { status: ok, summary: wrote the delta, output: '" + deltaWith("The home page shows the opening hours.", `"`+api+`"`) + "' }\n"
 	realms := map[string]string{api: "go", web: "go", lib: "go", report: "go"}
-	r := startRealms(t, realmsSetup{mode: mode, nodes: deltaNodes + planScratch + readyParts + planGate + partNodes, script: withPlan(scripted(t, p), "steps:\n"+delta+steps),
+	o := realmsSetup{mode: mode, nodes: deltaNodes + planScratch + readyParts + planGate + partNodes, script: withPlan(scripted(t, p), "steps:\n"+delta+steps),
 		realms: []realmFiles{recipeRealm("go", "0.1.0", "built.txt && ! test -f broken.txt", "Build it.")}, leaves: realms, consumes: map[string][]string{web: {api}},
-		work: t.TempDir(), built: func(project string) { withLeaves(t, project, api, web, lib, report) }})
+		work: t.TempDir(), built: func(project string) { withLeaves(t, project, api, web, lib, report) }}
+	for _, change := range more {
+		change(&o)
+	}
+	r := startRealms(t, o)
 	if !severalRepositories(p) {
 		return r
 	}
@@ -63,6 +67,7 @@ func runInParts(t *testing.T, mode string, p schema.Plan, steps string) *run.Run
 	for _, f := range fs {
 		r.State.Features = append(r.State.Features, schema.FeatureRecord{Feature: f, Status: schema.TaskTodo})
 	}
+	r.State.Parts = partRecords(r.Setup.Project.Umbrella, p)
 	r.State.Position += 2 // past the plan gate too, which only a run with a sandbox passes
 	if err := writeFeatures(r); err != nil {
 		t.Fatal(err)
@@ -216,10 +221,8 @@ func TestAGivenUpTaskHoldsThePart(t *testing.T) {
 	r := runInParts(t, "unattended", p, brokenSteps("p-t004-implement")+
 		"    - actions: [ "+write("built.txt", "mended")+" ]\n      result: { status: ok, summary: mended it, output: '{\"summary\": \"mended it\"}' }\n"+
 		writeStep("p-t001-implement", "built.txt")+writeStep("p-t002-implement", "built.txt")+brokenSteps("p-t005-implement")+writeStep("p-t003-implement", "built.txt"))
-	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
-		t.Fatalf("Advance() = %+v, %v", out, err)
-	}
-	wantStatuses(t, r, "at the end", map[string]schema.TaskStatus{"p-T001": schema.TaskDone, "p-T004": schema.TaskBlocked, "p-T002": schema.TaskDone, "p-T005": schema.TaskBlocked})
+	standsAt(t, r, web, api)
+	wantStatuses(t, r, "at the stop", map[string]schema.TaskStatus{"p-T001": schema.TaskDone, "p-T004": schema.TaskBlocked, "p-T002": schema.TaskDone, "p-T005": schema.TaskBlocked})
 	if _, all, _ := entries(t, r); all != lib+" delivered" || branchIn(t, r, api) != "" || branchIn(t, r, lib) != r.State.Leaves[lib].Landed || partsDelivered(t, r) != lib {
 		t.Errorf("delivery.json has %q, and the ledger %q; want %s alone", all, partsDelivered(t, r), lib)
 	}

@@ -70,3 +70,28 @@ func TestAnAnswerActsOnTheStopThatItExpects(t *testing.T) {
 		t.Errorf("the help of approve:\n%s", errOut)
 	}
 }
+
+// Between two parts of a plan the command names the approval point, and the run stands at a node. An answer to that stop
+// is taken as one, and an answer to another is refused.
+func TestAnAnswerBetweenTwoPartsNamesItsStop(t *testing.T) {
+	t.Parallel()
+	dir, id := runAtAGate(t)
+	state := filepath.Join(run.Dir(dir, id), "run.json")
+	was := read(t, state)
+	now := strings.Replace(was, `"pending_gate": "design"`, `"pending_gate": "part-done"`, 1)
+	if now == was {
+		t.Fatalf("the run records no such stop:\n%s", was)
+	}
+	put(t, state, now)
+	v, err := runview.Build(run.Dir(dir, id))
+	if err != nil || v.Waiting == nil {
+		t.Fatalf("the run waits at no stop: %v", err)
+	}
+	since := v.Waiting.Since.Format(time.RFC3339Nano)
+	for expect, another := range map[string]bool{"part-done@" + since: false, "design@" + since: true, "part-done@2026-01-01T00:00:00Z": true} {
+		_, _, errOut := ygg(t, "run", "approve", id, "part-done", "--project", dir, "--expect-stop", expect)
+		if got := strings.Contains(errOut, "Load the page again"); got != another {
+			t.Errorf("%s: refused as another stop is %t, want %t: %s", expect, got, another, errOut)
+		}
+	}
+}

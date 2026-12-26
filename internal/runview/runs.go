@@ -39,6 +39,7 @@ type span struct {
 	open    bool
 	result  string
 	note    string
+	parted  bool                 // of a wait: it is one between two parts of a plan
 	role    string               // the role of a session's node_started
 	usage   *schema.RunViewUsage // what the run's session used; nil when its lines carry none
 }
@@ -126,6 +127,13 @@ func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf 
 			if e.Name == gungnir.EventRunFailed && name != "" {
 				end(fanout, name, e, resFailed, e.Result) // a run_failed that names a fanout
 			}
+			if e.Name == gungnir.EventRunResumed { // ygg run retry ends a wait between two parts
+				for _, n := range sortedKeys(wait) {
+					if wait[n].parted {
+						end(wait, n, e, resStopped, "")
+					}
+				}
+			}
 			for _, open := range []map[string]*span{session, loop, fanout} {
 				for _, n := range sortedKeys(open) {
 					end(open, n, e, resStopped, "")
@@ -171,7 +179,8 @@ func count(events []gungnir.Event, fanoutOf func(string) (string, bool), loopOf 
 			}
 		case gungnir.EventGatePending:
 			end(wait, name, e, resStopped, "") // a wait no decision ended: a gate_pending does not come twice
-			begin(r.wait, wait, name, i, e).note = e.Note
+			w := begin(r.wait, wait, name, i, e)
+			w.note, w.parted = e.Note, e.Gate == string(gungnir.GatePartDone)
 		case gungnir.EventGateApproved:
 			end(wait, name, e, resApproved, decisionWords(e.Note))
 		case gungnir.EventGateRejected:

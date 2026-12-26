@@ -42,6 +42,21 @@ func TestAProcessKilledWithoutALedgerLineLeavesAGapThatTheResumeClosesAndTheRepo
 	}
 }
 
+// ygg run retry ends a wait between two parts of a plan. What the run builds after it is no wait.
+func TestARetryEndsAWaitBetweenParts(t *testing.T) {
+	f := newFake(t)
+	f.log(0, gungnir.Event{Name: gungnir.EventRunStarted})
+	f.log(10, gungnir.Event{Name: gungnir.EventGatePending, Node: "implement", Gate: "part-done"})
+	f.log(40, gungnir.Event{Name: gungnir.EventRunResumed})
+	f.log(60, gungnir.Event{Name: gungnir.EventGatePending, Node: "implement", Gate: "part-done"})
+	f.log(65, gungnir.Event{Name: gungnir.EventGateApproved, Node: "implement", Gate: "part-done"})
+	f.log(70, gungnir.Event{Name: gungnir.EventRunFinished, Result: "done"})
+	got := mustCollect(t, f.done()).Time
+	if minutes(got.ApprovalWait) != 35 || got.Stopped != 0 || minutes(got.Active) != 35 {
+		t.Errorf("approval wait %v, stopped %v, active %v; want 35, 0 and 35 minutes", got.ApprovalWait, got.Stopped, got.Active)
+	}
+}
+
 func TestARunStillWaitingAtAGateCountsTheWaitUpToItsLastLineNotBeyond(t *testing.T) {
 	f := newFake(t)
 	f.State.Status = "stopped"

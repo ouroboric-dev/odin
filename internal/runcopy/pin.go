@@ -16,6 +16,7 @@ type Pin struct {
 	GitDir string // the operator's repository; "" when it is not checked out
 	Behind int    // how many commits its default branch, as last fetched, has that Commit lacks
 	Lacks  string // why no work can start from that branch, to follow the name of the repository; "" when it holds Commit
+	Origin bool   // the default branch is that of an origin, so a fetch brings what was merged there
 	Fetch  string // the arguments of a git fetch that can mend that; "" when none can
 }
 
@@ -50,6 +51,7 @@ func (p *Pin) compare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	p.Origin = d.refs == originRefs
 	if d.missing != "" {
 		p.Lacks = d.missing
 		return nil

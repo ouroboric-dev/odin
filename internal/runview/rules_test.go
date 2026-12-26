@@ -220,6 +220,9 @@ func TestTheRunsOfAName(t *testing.T) {
 			lines: []gungnir.Event{line(1, gungnir.EventLoopAttempt, "l", 1), with(line(4, gungnir.EventEscalation, "l", 1), "stopped", "limit: no attempt left"),
 				line(5, gungnir.EventGatePending, "l", 1)},
 			want: []string{"gave-up", "waiting"}},
+		{name: "a retry ends a wait between two parts", g: loops, st: running, lock: "held", node: "l",
+			lines: []gungnir.Event{partWait(1, "l"), line(5, gungnir.EventRunResumed, "", 0), partWait(9, "l"), line(12, gungnir.EventGateApproved, "l", 0)},
+			want:  []string{"stopped", "approved"}, attempts: []int{0, 0}},
 		// A loop.
 		{name: "a loop passes, and its first attempt was sent back", g: loops, st: running, lock: "held", node: "l",
 			lines: []gungnir.Event{with(line(1, gungnir.EventLoopAttempt, "l", 1), "attempt 1 of 3 starts with 0 finding(s) open", ""),
@@ -963,4 +966,11 @@ func TestALoopsImplementerAndChecksHaveTheirOwnNodes(t *testing.T) {
 			t.Errorf("implementer %s, checks %s; want done, and checks neither failed nor running, as no check said so", i.State, c.State)
 		}
 	})
+}
+
+// partWait is the line of a wait before a part of the plan, whose first node is name.
+func partWait(at int, name string) gungnir.Event {
+	e := line(at, gungnir.EventGatePending, name, 0)
+	e.Gate = string(gungnir.GatePartDone)
+	return e
 }

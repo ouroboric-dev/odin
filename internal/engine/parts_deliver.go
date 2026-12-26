@@ -62,6 +62,7 @@ func deliverParts(ctx context.Context, r *run.Run) error {
 		if err != nil {
 			return &nodeFailure{fmt.Errorf("the delivery of the part %q: %w", part.Repository, err)}
 		}
+		reached("the delivery of " + part.Repository)
 	}
 	return nil
 }

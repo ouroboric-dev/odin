@@ -29,7 +29,9 @@ const ExecTimeout = 10 * time.Minute
 // Outcome is where Advance left the run.
 type Outcome struct {
 	Status run.Status // done, stopped or failed
-	Gate   string     // stopped: the gate node waiting for a decision
+	Gate   string     // stopped: the gate node waiting for a decision, or part-done
+	Part   string     // stopped at part-done: the repository of the part that waits
+	Waits  []Wait     // and what it waits for
 	Err    error      // failed: why
 	Warn   []string   // what Odin couldn't do and the operator can, each ending with its next step: a sandbox that wouldn't stop (ygg doctor), a record.json not written (ygg run record)
 }
@@ -102,7 +104,7 @@ func settleRecordWarnings(warn []string, tried bool, final string) []string {
 func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 	s := r.State
 	if s.Pending != "" {
-		return Outcome{Status: run.StatusStopped, Gate: s.Pending}, nil
+		return waiting(ctx, r)
 	}
 	s.Status, s.Error, s.Paused = run.StatusRunning, "", nil
 	if err := r.Save(); err != nil {
@@ -134,17 +136,21 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		} else if moved {
 			continue
 		}
-		if moved, err := skipBlocked(r, nodes); err != nil {
-			return Outcome{}, err
-		} else if moved {
-			continue
-		}
-		if err := deliverParts(ctx, r); err != nil {
+		// A part is delivered before the next one asks for it, and the next one waits before a task of it is blocked because of a
+		// task that was given up in the first.
+		if waits, err := betweenParts(ctx, r, nodes); err != nil {
 			var nf *nodeFailure
 			if errors.As(err, &nf) {
 				return fail(r, nodes[min(s.Position, len(nodes)-1)], nf.err)
 			}
 			return Outcome{}, err
+		} else if len(waits) > 0 {
+			return stopAtPart(r, nodes, waits)
+		}
+		if moved, err := skipBlocked(r, nodes); err != nil {
+			return Outcome{}, err
+		} else if moved {
+			continue
 		}
 		if err := startTask(ctx, r, nodes); err != nil {
 			var nf *nodeFailure
@@ -255,6 +261,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		if err := r.Save(); err != nil {
 			return Outcome{}, err
 		}
+		reached("the node " + n.ID)
 	}
 	s.Status = run.StatusDone
 	if err := r.Log(gungnir.Event{Name: gungnir.EventRunFinished, Result: doneResult(s)}.WithUsage(s.Usage)); err != nil {
