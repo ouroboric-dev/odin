@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"io/fs"
@@ -232,5 +233,39 @@ func TestAResumeOfAnOlderRun(t *testing.T) {
 	}
 	if opened, _ := c.engines.Count(); opened != 1 || downs == 0 || len(c.box.Ups) != 1 || c.box.Ups[0].Gateway == nil {
 		t.Errorf("%d gateway(s), %d sandbox(es) stopped before the first session, sandboxes %+v", opened, downs, c.box.Ups)
+	}
+}
+
+// The evidence of a run with a gateway holds neither the token nor what a session had in its place.
+// serial: uses a helper that changes the process environment.
+func TestTheRedactedReportOfARunWithAGateway(t *testing.T) {
+	engineStub(t, "{}", "[]")
+	c := newClaudeRun(t, "sonnet")
+	out, shown := c.advance(context.Background(), t)
+	if out.Status != run.StatusDone {
+		t.Fatalf("status %s: %s", out.Status, shown)
+	}
+	id := runID(t, c.dir)
+	code, report, errOut := ygg(t, "run", "report", id, "--redact", "--project", c.dir)
+	if code != ExitDone {
+		t.Fatalf("exit %d: %s%s", code, report, errOut)
+	}
+	for _, not := range []string{gatewayToken, "made-up-placeholder", "ygg-gateway:8443"} {
+		if strings.Contains(report+errOut, not) {
+			t.Errorf("the report holds %q:\n%s", not, report)
+		}
+	}
+	err := filepath.WalkDir(run.Dir(c.dir, id), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if bytes.Contains(data, []byte("made-up-placeholder")) {
+			t.Errorf("the placeholder is in %s", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
