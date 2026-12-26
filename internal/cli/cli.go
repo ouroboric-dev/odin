@@ -1030,7 +1030,7 @@ func (c *command) printParts(dir string, s *run.State) {
 	for i, p := range parts {
 		shell.Tell(c.out, "part:     %s: %s", p.Repository, p.State)
 		if len(p.MergeFirst) > 0 {
-			shell.Tell(c.out, ". It was built on %s, so merge that first.", strings.Join(p.MergeFirst, " and "))
+			shell.Tell(c.out, ". It was built on %s, so merge that first, if it is not merged yet.", strings.Join(p.MergeFirst, " and "))
 		}
 		if p.State != schema.PartWaiting || c.noFolders {
 			fmt.Fprintln(c.out)

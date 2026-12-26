@@ -743,6 +743,34 @@ func TestTheShortLinesAfterALook(t *testing.T) {
 	short("its merge was taken back or changed. If it was taken back, merge it again; if not, see below.")
 }
 
+// A resume before any approval looks for the merge, and says so when it is there.
+func TestAResumeLooksBeforeTheFirstApproval(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "built.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	says := func(want string, tries int) {
+		t.Helper()
+		out := waitingAt(t, r)
+		if !slices.ContainsFunc(out.Waits, func(w Wait) bool { return strings.Contains(w.Line(), want) }) {
+			t.Errorf("the resume says %+v, want %q", out.Waits, want)
+		}
+		s, err := run.LoadState(r.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(s.Parts[1].Waits, out.Waits) || len(s.Parts[1].Tries) != tries {
+			t.Errorf("run.json has %+v and the tries %+v", s.Parts[1].Waits, s.Parts[1].Tries)
+		}
+	}
+	says("open a pull request", 0)
+	merged := squashed(t, r, api)
+	says("its merge is there, as "+merged[:12], 1)
+	says("its merge is there, as "+merged[:12], 1)
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	ends(t, r)
+}
+
 // A resume at the stop saves what it saw, for the status and the views, also after a kill between the gate file and run.json. When nothing
 // is left to wait for, it says so.
 func TestAResumeSavesWhatItSaw(t *testing.T) {

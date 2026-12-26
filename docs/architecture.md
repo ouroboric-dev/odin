@@ -204,7 +204,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `start` delivers nothing. The pointer in the copy follows at the first landing. A run that works in the project itself takes no plan of several parts.
 - Shows the parts (`delivery.Parts`; R14): to do, waiting, building, delivered or merged, in the order in which they are built. `ygg view status` and
   `ygg.run-view/v1` (`parts`) both take it, and it asks no repository. The lines of the gate stand in `run.json` (`waits` of the part that waits), as last looked at, and
-  go when the wait ends. A `ygg run resume` at the stop looks again and saves the lines that are new. `delivery.WaitsOf` names the gate file for a run of an older ygg, which has none on record.
+  go when the wait ends. A `ygg run resume` at the stop looks for the merge as an approval does, also before the first one, and saves the lines that are new; one that finds nothing new changes nothing. `delivery.WaitsOf` names the gate file for a run of an older ygg, which has none on record.
   When `delivery.json` cannot be read the view has no `parts`, and the status says why. The status prints the shortest form of each first, what to merge and the command, and then the lines whole; the text of
   `run report --redact` has the states alone, since the lines name folders, and the folders of the project, of the run's copy and of the home are `[REDACTED]` in all of it (`foldersOf`). A part that was built on the landed commit of another (`on`, written with its start) names
   that one as the first to merge, until it is merged. The check of the view refuses a part that waits with no line.

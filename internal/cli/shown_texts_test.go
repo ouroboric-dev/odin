@@ -162,11 +162,11 @@ var ownTexts = map[string]bool{
 	"tell: format":                             true, "tell: args": true, // internal/metrics: each on one line
 	"metrics: string(b)": true, // JSON
 	"record: string(b)":  true, // JSON
-	"reportRedact: redact(b.String(), c.env(), hidden)": true, // evidence to paste, made of these prints
-	"printNews: backlog.Tame(prefix + line)":            true, // one line
-	"containerLog: shell.Log(string(out))":              true, // a log that a person asks for
-	"modelsStart: shell.Log(res.Output)":                true,
-	"setupGPU: shell.Log(res.Output)":                   true,
+	"reportRedact: cutFolders(redact(b.String(), c.env(), hidden), folders)": true, // evidence to paste, made of these prints
+	"printNews: backlog.Tame(prefix + line)":                                 true, // one line
+	"containerLog: shell.Log(string(out))":                                   true, // a log that a person asks for
+	"modelsStart: shell.Log(res.Output)":                                     true,
+	"setupGPU: shell.Log(res.Output)":                                        true,
 }
 
 // rawPlaces are the functions that write past the Screen: the protocol of the bridge and the program that gives a credential.

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -130,6 +131,66 @@ func (c *command) captured(f func(*command) int) string {
 	return b.String()
 }
 
+// cutFolders puts [REDACTED] in the place of each of folders in text, also as it is named without its symbolic links, where a path begins with
+// it and its name ends there.
+func cutFolders(text string, folders []string) string {
+	var names []string
+	for _, folder := range folders {
+		if !filepath.IsAbs(folder) {
+			continue
+		}
+		names = append(names, filepath.Clean(folder))
+		if to, err := filepath.EvalSymlinks(folder); err == nil {
+			names = append(names, to)
+		}
+	}
+	names = slices.DeleteFunc(names, func(n string) bool { return n == "/" })
+	names = forms(names)
+	slices.SortFunc(names, func(a, b string) int { return len(b) - len(a) })
+	for _, name := range names {
+		var out strings.Builder
+		for rest := text; ; {
+			at := strings.Index(rest, name)
+			if at < 0 {
+				out.WriteString(rest)
+				break
+			}
+			before, after := text[:len(text)-len(rest)+at], rest[at+len(name):]
+			out.WriteString(rest[:at])
+			if beginsAPath(before) && endsAName(after) {
+				out.WriteString(redacted)
+			} else {
+				out.WriteString(name)
+			}
+			rest = after
+		}
+		text = out.String()
+	}
+	return text
+}
+
+// nameRune reports whether r can stand in the name of a file with no quote marks around it. More of them than these would hide less.
+func nameRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' }
+
+// beginsAPath reports whether a path can begin after before: not in the middle of one, but after the :// of an address.
+func beginsAPath(before string) bool {
+	last, _ := utf8.DecodeLastRuneInString(before)
+	return before == "" || strings.HasSuffix(before, "://") || jsonBreak.MatchString(before[max(0, len(before)-8):]) ||
+		!nameRune(last) && last != '.' && last != '/' && last != '~'
+}
+
+// jsonBreak is white space as a JSON string writes it, before the end.
+var jsonBreak = regexp.MustCompile(`(^|[^\\])(\\\\)*\\[nrt]$`)
+
+// endsAName reports whether the name of a folder ends before after. A full stop ends it only at the end of a sentence.
+func endsAName(after string) bool {
+	next, size := utf8.DecodeRuneInString(after)
+	if next == '.' {
+		next, _ = utf8.DecodeRuneInString(after[size:])
+	}
+	return !nameRune(next)
+}
+
 // foldersOf are the folders of this machine that an error of the run in dir can name: that of the run, the project's and the person's own.
 func (c *command) foldersOf(dir string) []string {
 	folders := []string{runindex.ProjectOf(dir)}
@@ -177,8 +238,6 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		return c.refuse(err)
 	}
 
-	hidden = append(hidden, c.foldersOf(run.Dir(project, id))...)
-
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ygg evidence: run %s\n\n## status\n\n", id)
 	b.WriteString(c.captured(func(s *command) int {
@@ -225,6 +284,7 @@ func (c *command) reportRedact(project, id, config, output string) int {
 		b.WriteString(strings.Join(lines, "\n"))
 		b.WriteByte('\n')
 	}
-	fmt.Fprint(c.out, redact(b.String(), c.env(), hidden))
+	folders := c.foldersOf(run.Dir(project, id))
+	fmt.Fprint(c.out, cutFolders(redact(b.String(), c.env(), hidden), folders))
 	return ExitDone
 }

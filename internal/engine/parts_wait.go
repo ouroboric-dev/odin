@@ -368,7 +368,7 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, next runcopy.
 	if theirs.Origin {
 		merge = fmt.Sprintf("open a pull request for the branch %s in %s and merge it.", branch, folder)
 		push := s.Command("run push")
-		w := line(fmt.Sprintf("if the branch %s is not pushed yet, push it. Where ygg can't push it, this prints the git command. Run:", branch), push)
+		w := line(fmt.Sprintf("if the branch %s is not pushed yet, push it. Where ygg can't push it, this says what to do. Run:", branch), push)
 		if !looked {
 			w = inShort(w, "push its branch. Run:", push)
 		}
@@ -651,29 +651,62 @@ func waiting(ctx context.Context, r *run.Run) (Outcome, error) {
 	if r.State.PendingGate != gungnir.GatePartDone {
 		return out, nil
 	}
-	var err error
 	out.Part = partAt(r.State, r.Nodes())
-	if out.Waits, err = waitsFor(ctx, r, r.Nodes()); err != nil {
+	at := partToStart(r.State, r.Nodes())
+	looked, err := firstLook(ctx, r, at)
+	if err == nil {
+		out.Waits, err = waitsFor(ctx, r, r.Nodes())
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return Outcome{}, errors.Join(ctx.Err(), err)
 		}
 		out.Warn = append(out.Warn, fmt.Sprintf("what the next part waits for can't be read again: %v. The gate file has it as it was", err))
 		return out, nil
 	}
-	at := partToStart(r.State, r.Nodes())
 	if at < 0 {
 		return out, nil
 	}
 	if len(out.Waits) == 0 {
 		out.Waits = []Wait{{Repository: out.Part, Do: "nothing is left to wait for. Run: " + r.State.Command("run approve", out.Gate)}}
 	}
-	if slices.Equal(out.Waits, r.State.Parts[at].Waits) {
+	if !looked && slices.Equal(out.Waits, r.State.Parts[at].Waits) {
 		return out, nil
 	}
 	if _, err := writePartFile(r, r.Nodes(), out.Waits); err != nil {
 		return Outcome{}, err
 	}
 	return out, r.Save()
+}
+
+// firstLook looks for the merges for which the part at index at waits, before an approval did, and records each one that is there: the lines
+// say from then on what was found. It is false when nothing is new: a resume that finds no merge changes nothing.
+func firstLook(ctx context.Context, r *run.Run, at int) (bool, error) {
+	if at < 0 {
+		return false, nil
+	}
+	part := &r.State.Parts[at]
+	var looked []string
+	for _, repository := range neededRepositories(*part) {
+		st, err := standingOf(ctx, r, *part, repository)
+		if err != nil {
+			return false, err
+		}
+		if st.wait != nil || !st.merge || st.merged || part.HasLooked(repository) {
+			continue
+		}
+		m, _, err := lookForMerge(ctx, r, st.theirs, r.State.Leaves[repository])
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if err == nil && m.Commit != "" { // an approval says why it could not look
+			looked = append(looked, repository)
+		}
+	}
+	if len(looked) > 0 {
+		part.Tries = append(part.Tries, run.PartTry{At: time.Now().UTC(), Looked: looked})
+	}
+	return len(looked) > 0, nil
 }
 
 // stepped is called after each node and after each write between two parts, where a kill can come. It is nil outside tests.

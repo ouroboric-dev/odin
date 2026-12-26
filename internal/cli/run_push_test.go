@@ -166,7 +166,7 @@ func TestRunPushOutput(t *testing.T) {
 	if err := saved.Save(records); err != nil {
 		t.Fatal(err)
 	}
-	const first = "repos/web was built on repos/app, so merge repos/app first.\n"
+	const first = "repos/web was built on repos/app, so merge repos/app first, if it is not merged yet.\n"
 	if _, out, errOut = ygg(t, "run", "push", id); !strings.Contains(out, "\n"+first) {
 		t.Errorf("a part that was built on another:\n%s%s\nwant\n%s", out, errOut, first)
 	}
@@ -174,7 +174,7 @@ func TestRunPushOutput(t *testing.T) {
 	if err := saved.Save(records); err != nil {
 		t.Fatal(err)
 	}
-	if _, out, errOut = ygg(t, "run", "push", id); strings.Contains(out, "first.") {
+	if _, out, errOut = ygg(t, "run", "push", id); strings.Contains(out, "first,") {
 		t.Errorf("once that is merged:\n%s%s", out, errOut)
 	}
 	saved.Parts, saved.Leaves = nil, leaves

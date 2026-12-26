@@ -112,5 +112,5 @@ func TestStatusOfParts(t *testing.T) {
 	if err := s.Save(runDir); err != nil {
 		t.Fatal(err)
 	}
-	status("part:     repos/web: delivered\n", "part:     repos/api: building. It was built on repos/web, so merge that first.\n")
+	status("part:     repos/web: delivered\n", "part:     repos/api: building. It was built on repos/web, so merge that first, if it is not merged yet.\n")
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -451,5 +452,38 @@ func TestRedactHidesAPersonalAccessToken(t *testing.T) {
 	got := redact("a made-up-access-value b /made-up/search/path", []string{"GH_PAT=made-up-access-value", "PATH=/made-up/search/path"}, nil)
 	if want := "a " + redacted + " b /made-up/search/path"; got != want {
 		t.Errorf("redact() = %q, want %q", got, want)
+	}
+}
+
+// A folder is replaced where a path begins and where its name ends, and nowhere else.
+func TestFoldersAreCutWhole(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ folder, text, want string }{
+		"in the middle of a path":     {"/a", "repos/api and x/a", "repos/api and x/a"},
+		"another folder":              {"/home/ada", "/home/adam /home/ada-2 /home/ada.old /home/ada_x", "/home/adam /home/ada-2 /home/ada.old /home/ada_x"},
+		"with a path below it":        {"/home/ada", `look in /home/ada/x, "/home/ada" and '/home/ada'`, `look in [REDACTED]/x, "[REDACTED]" and '[REDACTED]'`},
+		"at both ends":                {"/home/ada", "/home/ada", "[REDACTED]"},
+		"at the end of a sentence":    {"/home/ada", "it is /home/ada. Then /home/ada: no", "it is [REDACTED]. Then [REDACTED]: no"},
+		"in JSON":                     {`/home/a"b`, `{"note":"/home/a\"b/x\n/home/a\"b"}`, `{"note":"[REDACTED]/x\n[REDACTED]"}`},
+		"in an option and an address": {"/home/ada", "--git-dir=/home/ada/x file:///home/ada/y", "--git-dir=[REDACTED]/x file://[REDACTED]/y"},
+		"that is not clean":           {"/home/./ada/", "in /home/ada/x", "in [REDACTED]/x"},
+		"the root":                    {"/", "a / b /x", "a / b /x"},
+		"none":                        {"", "a . b", "a . b"},
+	} {
+		if got := cutFolders(c.text, []string{c.folder}); got != c.want {
+			t.Errorf("%s: cutFolders(%q) = %q, want %q", name, c.text, got, c.want)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "real")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := errors.Join(os.Mkdir(dir, 0o755), os.Symlink(dir, link)); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cutFolders(dir+"/x "+link+"/y", []string{link}); got != "[REDACTED]/x [REDACTED]/y" {
+		t.Errorf("through a link: %q", got)
 	}
 }

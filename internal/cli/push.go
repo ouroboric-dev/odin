@@ -93,7 +93,7 @@ func (c *command) runPush(args []string) int {
 		for _, part := range parts {
 			if len(part.MergeFirst) > 0 {
 				on := strings.Join(part.MergeFirst, " and ")
-				shell.Tell(c.out, "%s was built on %s, so merge %s first.\n", part.Repository, on, on)
+				shell.Tell(c.out, "%s was built on %s, so merge %s first, if it is not merged yet.\n", part.Repository, on, on)
 			}
 		}
 	}

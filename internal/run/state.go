@@ -173,7 +173,7 @@ type PartRecord struct {
 	Words  []LiveWord `json:"live_words,omitempty"` // what a person said is live of the parts that this one needs
 	On     []string   `json:"on,omitempty"`         // the parts on whose landed commit it was built; written with Start
 	Waits  []PartWait `json:"waits,omitempty"`      // what it waits for, as last looked at, while the run stands before it
-	Tries  []PartTry  `json:"tries,omitempty"`      // the approvals that left the run at the stop, when they say something new
+	Tries  []PartTry  `json:"tries,omitempty"`      // the approvals and resumes that left the run at the stop, when they say something new
 }
 
 // PartRead is the commit at which a part reads the files that it needs of a repository. It does not change once the part has started,
@@ -206,15 +206,15 @@ type LiveWord struct {
 	At         time.Time `json:"at"`
 }
 
-// PartTry is an approval at part-done after which something was still missing, with what the person gave. Looked are the delivered
-// parts whose merge the person said was there, by approving, and that was not found.
+// PartTry is an approval at part-done after which something was still missing, with what the person gave, or a resume there that found a merge. Looked are
+// the delivered parts whose merge it looked for: an approval did not find it, and a resume did.
 type PartTry struct {
 	At     time.Time `json:"at"`
 	Looked []string  `json:"looked,omitempty"`
 	Note   string    `json:"note,omitempty"`
 }
 
-// HasLooked reports whether an approval at the stop before this part looked for the merge of repository in vain.
+// HasLooked reports whether an approval or a resume at the stop before this part looked for the merge of repository, and left the run there.
 func (p PartRecord) HasLooked(repository string) bool {
 	return slices.ContainsFunc(p.Tries, func(t PartTry) bool { return slices.Contains(t.Looked, repository) })
 }

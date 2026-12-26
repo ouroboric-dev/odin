@@ -341,7 +341,7 @@ func TestTheLinesOfTheGate(t *testing.T) {
 	}
 	folder := func(repository string) string { return strconv.Quote(filepath.Join(r.Operator, repository)) }
 	push := func(repository string) string {
-		return `"` + repository + `": if the branch ` + branch + ` is not pushed yet, push it. Where ygg can't push it, this prints the git command. Run: ygg run push ` + id
+		return `"` + repository + `": if the branch ` + branch + ` is not pushed yet, push it. Where ygg can't push it, this says what to do. Run: ygg run push ` + id
 	}
 	ofLib := `"repos/lib": open a pull request for the branch ` + branch + ` in ` + folder(lib) + ` and merge it. The go.mod of "tools/report" requires this module: after that merge, move the pin there by a pull request of its own, and merge that too. ` +
 		`"tools/report" gets these files from it: "go.mod". Then run: ` + fetch(lib) + fetch(report) + "ygg run approve " + id + " part-done"
