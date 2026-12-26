@@ -238,3 +238,59 @@ func TestTheTokensErrorQuotesNothing(t *testing.T) {
 		})
 	}
 }
+
+// A run keeps its realm. One that began with no gateway and a realm that opens the provider cannot drop the host from
+// what it kept, so the refusal of a resume says that a new run is what goes on.
+func TestARunThatKeptARealmWithTheProviderIsToldToStartANewOne(t *testing.T) {
+	t.Parallel()
+	realm := variant(t, "pack.yaml", func(s string) string {
+		return strings.Replace(s, "egress: [", "egress: [api.anthropic.com, ", 1)
+	})
+	scripted := "{ agent: scripted, model: none, options: { script: " + filepath.Join(realm, "script.yaml") + " } }"
+	o, box, engines := gatewayRun(t, scripted, "")
+	o.Graph = realm
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.State.ID
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	was, err := os.ReadFile(o.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(o.Config, []byte(strings.ReplaceAll(string(was), scripted, claudeRole)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenWith(ctx, o.Project, id, "", Hooks{Gateways: engines,
+		NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return box, nil }}, WithCredentials(o.Credentials))
+	if err == nil {
+		again.Close()
+		t.Fatal("the run was opened")
+	}
+	for _, want := range []string{"api.anthropic.com", "take the host out", "start a new run"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %q does not say %q", err, want)
+		}
+	}
+}
+
+// A realm that joined after the start is held to the rule when its sandbox starts. The run has recorded it by then, so
+// the refusal says that a new run is what goes on.
+func TestARealmThatJoinedAndOpensTheProviderAsksForANewRun(t *testing.T) {
+	t.Parallel()
+	o, _, _ := gatewayRun(t, claudeRole, "")
+	r, err := Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	_, err = r.sessionGateway(ctx, []string{"api.anthropic.com"}, nil)
+	for _, want := range []string{"api.anthropic.com", "take the host out", "start a new run"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %v does not say %q", err, want)
+		}
+	}
+}

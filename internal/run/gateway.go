@@ -43,8 +43,9 @@ func (s *Setup) gatewayNeed(role string) (*agent.GatewayNeed, error) {
 // checkGateway makes the refusals of R18, for a run that goes on to start sessions: before the credential's command
 // runs, so that nobody is asked to unlock a tool for a run that is refused. It also says whether the run needs a
 // gateway, and if it does sets the core limit of this process to 0 before anything is asked for its token: the
-// command of the credential inherits the limit.
-func (s *Setup) checkGateway(ctx context.Context) error {
+// command of the credential inherits the limit. resumed says that the run goes on, with the realms and the graph that
+// it kept.
+func (s *Setup) checkGateway(ctx context.Context, resumed bool) error {
 	for _, role := range slices.Sorted(maps.Keys(s.Agents)) {
 		need, err := s.gatewayNeed(role)
 		if err != nil {
@@ -62,11 +63,11 @@ func (s *Setup) checkGateway(ctx context.Context) error {
 	for _, name := range slices.Sorted(maps.Keys(s.Realms.Realms)) {
 		if p := s.Realms.Realms[name].Pack.Sandbox; p != nil {
 			if err := noProvider("the realm "+name, p.Egress); err != nil {
-				return err
+				return orNewRun(err, resumed)
 			}
 		}
 	}
-	if err := noProvider("a role of the graph", s.Sandbox.Hosts); err != nil {
+	if err := noProvider("a role of the graph", s.Sandbox.Hosts); err != nil { // from the config, which a resume reads again
 		return err
 	}
 	if m := s.Sandbox.Models; m != nil && strings.EqualFold(m.Name, gateway.Host) {
@@ -124,6 +125,14 @@ func noProvider(whose string, hosts []string) error {
 	return nil
 }
 
+// orNewRun adds, to a refusal of a host that the run keeps, that taking it out alone does not let that run go on.
+func orNewRun(err error, resumed bool) error {
+	if err == nil || !resumed {
+		return err
+	}
+	return fmt.Errorf("%w, and start a new run: this one goes on with what it kept", err)
+}
+
 func noGatewayName(svcs []gungnir.Service) error {
 	for _, v := range svcs {
 		if strings.EqualFold(v.Name, gateway.Host) {
@@ -152,7 +161,8 @@ func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir
 	if !s.needsGateway {
 		return nil, nil //nolint:nilnil // no role needs one
 	}
-	if err := errors.Join(noProvider("this sandbox's realm", hosts), noGatewayName(svcs)); err != nil {
+	// A realm is recorded by the run before its sandbox starts, so taking the host out does not let this run go on.
+	if err := errors.Join(orNewRun(noProvider("this sandbox's realm", hosts), true), noGatewayName(svcs)); err != nil {
 		return nil, err
 	}
 	if r.gateway == nil {

@@ -346,7 +346,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session and
 	// anything a command records: Start writes the run, and Open its changes, only after this.
 	if !o.noSessions {
-		if err := s.checkGateway(ctx); err != nil {
+		if err := s.checkGateway(ctx, o.Resume != nil); err != nil {
 			return nil, refusalBeforeSessions{err}
 		}
 		if err := s.needCredentials(ctx, o); err != nil {
