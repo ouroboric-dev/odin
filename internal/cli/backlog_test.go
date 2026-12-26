@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 const backlogUmbrella = `owner: acme
@@ -64,9 +65,7 @@ if [ "$op" = update ] && [ -z "$st" ] && [ -f "$d/ans-comment" ]; then cat "$d/a
 if [ "$op" = get ] && [ -f "$d/state" ]; then sed "s/\"state\":\"[^\"]*\"/\"state\":\"$(cat "$d/state")\"/" "$d/ans-get"; else cat "$d/ans-$op" 2>/dev/null; fi
 `
 	command = filepath.Join(dir, "adapter")
-	if err := os.WriteFile(command, []byte(script), 0o700); err != nil { //nolint:gosec // a test script must be executable
-		t.Fatal(err)
-	}
+	programtest.Write(t, command, script)
 	return command, dir
 }
 

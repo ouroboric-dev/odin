@@ -13,6 +13,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 const fakeToken = "fake-token-123"
@@ -30,9 +31,7 @@ func fakeAdapter(t *testing.T, answer string) (*Config, string) {
 	}
 	script := "#!/bin/sh\ncat > '" + dir + "/stdin'\nenv > '" + dir + "/env'\npwd > '" + dir + "/pwd'\necho \"$#\" > '" + dir + "/argc'\ncat '" + dir + "/answer'\n"
 	prog := filepath.Join(dir, "adapter")
-	if err := os.WriteFile(prog, []byte(script), 0o700); err != nil { //nolint:gosec // a test script must be executable
-		t.Fatal(err)
-	}
+	programtest.Write(t, prog, script)
 	c := &Config{
 		Project: project,
 		Tracker: schema.UmbrellaTracker{Type: "github"},
@@ -57,18 +56,6 @@ func answerTo(op gungnir.TrackerOp) string {
 	return `{"version":1,"op":"` + string(op) + `"}`
 }
 
-// doRetry runs c.Do again while the kernel says the freshly written script is busy: a parallel test that forks holds
-// the write descriptor for an instant before it closes on exec.
-func doRetry(c *Config, ctx context.Context, req gungnir.TrackerRequest) (gungnir.TrackerAnswer, error) { //nolint:revive // the test helper reads best with the config first
-	for i := 0; ; i++ {
-		a, err := c.Do(ctx, req)
-		if err == nil || i >= 50 || !strings.Contains(err.Error(), "text file busy") {
-			return a, err
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
 func read(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -87,7 +74,7 @@ func TestDo(t *testing.T) {
 	t.Run("request_and_target", func(t *testing.T) {
 		t.Parallel()
 		c, dir := fakeAdapter(t, ok)
-		if _, err := doRetry(c, ctx, get); err != nil {
+		if _, err := c.Do(ctx, get); err != nil {
 			t.Fatal(err)
 		}
 		var req gungnir.TrackerRequest
@@ -112,7 +99,7 @@ func TestDo(t *testing.T) {
 	t.Run("no_credential_in_request", func(t *testing.T) {
 		t.Parallel()
 		c, dir := fakeAdapter(t, ok)
-		if _, err := doRetry(c, ctx, get); err != nil {
+		if _, err := c.Do(ctx, get); err != nil {
 			t.Fatal(err)
 		}
 		in := read(t, dir+"/stdin")
@@ -124,7 +111,7 @@ func TestDo(t *testing.T) {
 	t.Run("environment", func(t *testing.T) {
 		t.Parallel()
 		c, dir := fakeAdapter(t, ok)
-		if _, err := doRetry(c, ctx, get); err != nil {
+		if _, err := c.Do(ctx, get); err != nil {
 			t.Fatal(err)
 		}
 		env := read(t, dir+"/env")
@@ -145,7 +132,7 @@ func TestDo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c, _ := fakeAdapter(t, tc.answer)
-			_, err := doRetry(c, ctx, get)
+			_, err := c.Do(ctx, get)
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -176,7 +163,7 @@ func TestDo(t *testing.T) {
 			}
 			b, _ := json.Marshal(gungnir.TrackerAnswer{Version: 1, Op: gungnir.TrackerOpGet, Error: &e})
 			c, _ := fakeAdapter(t, string(b))
-			_, err := doRetry(c, ctx, get)
+			_, err := c.Do(ctx, get)
 			var ae *AnswerError
 			if !errors.As(err, &ae) {
 				t.Fatalf("%s: err = %v", kind, err)
@@ -190,7 +177,7 @@ func TestDo(t *testing.T) {
 	t.Run("redaction", func(t *testing.T) {
 		t.Parallel()
 		c, _ := fakeAdapter(t, `{"version":1,"op":"get","error":{"kind":"invalid","message":"bad `+fakeToken+` here"}}`)
-		_, err := doRetry(c, ctx, get)
+		_, err := c.Do(ctx, get)
 		if err == nil || strings.Contains(err.Error(), fakeToken) || !strings.Contains(err.Error(), "bad [REDACTED] here") {
 			t.Errorf("err = %v", err)
 		}
@@ -232,15 +219,13 @@ func TestDo(t *testing.T) {
 // serial: it changes the package value Timeout
 func TestDoTimeout(t *testing.T) {
 	c, dir := fakeAdapter(t, "")
-	if err := os.WriteFile(c.Entry.Command, []byte("#!/bin/sh\nsleep 5\n"), 0o700); err != nil { //nolint:gosec // a test script must be executable
-		t.Fatal(err)
-	}
+	programtest.Write(t, c.Entry.Command, "#!/bin/sh\nsleep 5\n")
 	_ = dir
 	old := Timeout
 	t.Cleanup(func() { Timeout = old })
 	Timeout = 200 * time.Millisecond
 	start := time.Now()
-	_, err := doRetry(c, context.Background(), gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"})
+	_, err := c.Do(context.Background(), gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"})
 	if err == nil || !strings.Contains(err.Error(), "timed out after 0.2s") || !strings.Contains(err.Error(), c.Entry.Command) {
 		t.Errorf("err = %v", err)
 	}
@@ -259,7 +244,7 @@ func TestDoMappedStates(t *testing.T) {
 		c, dir := fakeAdapter(t, answerTo(req.Op))
 		c.Tracker.Stages = stages
 		c.Entry.URL = "https://api.github.com"
-		if _, err := doRetry(c, ctx, req); err != nil {
+		if _, err := c.Do(ctx, req); err != nil {
 			t.Fatal(err)
 		}
 		return strings.TrimSpace(read(t, dir+"/stdin"))
@@ -341,9 +326,7 @@ func opAdapter(t *testing.T, describe, other string) (*Config, func() []string) 
 	}
 	script := "#!/bin/sh\nin=$(cat)\nprintf '%s\\n' \"$in\" >> '" + dir + "/log'\ncase $in in *'\"op\":\"describe\"'*) cat '" + dir +
 		"/describe' ;; *) cat '" + dir + "/answer' ;; esac\n"
-	if err := os.WriteFile(c.Entry.Command, []byte(script), 0o700); err != nil { //nolint:gosec // a test script must be executable
-		t.Fatal(err)
-	}
+	programtest.Write(t, c.Entry.Command, script)
 	return c, func() []string {
 		b, err := os.ReadFile(filepath.Join(dir, "log"))
 		if err != nil {
@@ -365,7 +348,7 @@ func TestDoPassesTheSettings(t *testing.T) {
 		c, log := opAdapter(t, describeBoth, `{"version":2,"op":"get",`+item+`}`)
 		c.Entry.Settings = settings
 		for range 2 {
-			if _, err := doRetry(c, ctx, get); err != nil {
+			if _, err := c.Do(ctx, get); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -390,7 +373,7 @@ func TestDoPassesTheSettings(t *testing.T) {
 		if _, err := c.Describe(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := doRetry(c, ctx, get); err != nil {
+		if _, err := c.Do(ctx, get); err != nil {
 			t.Fatal(err)
 		}
 		if got := log(); len(got) != 2 {
@@ -403,7 +386,7 @@ func TestDoPassesTheSettings(t *testing.T) {
 			t.Parallel()
 			c, log := opAdapter(t, describeOne, `{"version":1,"op":"get",`+item+`}`)
 			c.Entry.Settings = s
-			if _, err := doRetry(c, ctx, get); err != nil {
+			if _, err := c.Do(ctx, get); err != nil {
 				t.Fatal(err)
 			}
 			want := `{"version":1,"op":"get","key":"K-1","target":{"scope":"acme/shop","url":"https://example.test"}}`
@@ -417,7 +400,7 @@ func TestDoPassesTheSettings(t *testing.T) {
 		t.Parallel()
 		c, _ := opAdapter(t, describeBoth, `{"version":1,"op":"get","error":{"kind":"invalid","message":"no"}}`)
 		c.Entry.Settings = settings
-		_, err := doRetry(c, ctx, get)
+		_, err := c.Do(ctx, get)
 		var ae *AnswerError
 		if !errors.As(err, &ae) {
 			t.Errorf("err = %v", err)
@@ -428,7 +411,7 @@ func TestDoPassesTheSettings(t *testing.T) {
 		t.Parallel()
 		c, _ := opAdapter(t, describeBoth, `{"version":1,"op":"get",`+item+`}`)
 		c.Entry.Settings = settings
-		if _, err := doRetry(c, ctx, get); err == nil || !strings.Contains(err.Error(), "version 1") {
+		if _, err := c.Do(ctx, get); err == nil || !strings.Contains(err.Error(), "version 1") {
 			t.Errorf("err = %v", err)
 		}
 	})
@@ -437,7 +420,7 @@ func TestDoPassesTheSettings(t *testing.T) {
 		t.Parallel()
 		c, _ := opAdapter(t, describeBoth, `{"version":2,"op":"get","error":{"kind":"not_found","message":"no"},"not_sent":"offline"}`)
 		c.Entry.Settings = settings
-		ans, err := doRetry(c, ctx, get)
+		ans, err := c.Do(ctx, get)
 		if err == nil || ans.NotSent != "offline" {
 			t.Errorf("ans = %+v, err = %v", ans, err)
 		}
@@ -460,7 +443,7 @@ func TestDoRefusesAnAdapterWithoutVersion2(t *testing.T) {
 			t.Parallel()
 			c, log := opAdapter(t, describeOne, "")
 			c.Entry.Settings, c.Entry.Project = map[string]string{"sync": "no"}, "github.com/acme/shop"
-			_, err := doRetry(c, ctx, req)
+			_, err := c.Do(ctx, req)
 			var ref *Refusal
 			want := `trackers: project "github.com/acme/shop": the adapter ` + c.Entry.Command +
 				` does not speak version 2 of the tracker protocol, which settings need`
@@ -476,7 +459,7 @@ func TestDoRefusesAnAdapterWithoutVersion2(t *testing.T) {
 		t.Parallel()
 		c, log := opAdapter(t, `{"version":1,"op":"describe","error":{"kind":"unreachable","message":"down"}}`, "")
 		c.Entry.Settings = map[string]string{"sync": "no"}
-		_, err := doRetry(c, ctx, reqs[0])
+		_, err := c.Do(ctx, reqs[0])
 		var ae *AnswerError
 		if !errors.As(err, &ae) || len(log()) != 1 {
 			t.Errorf("err = %v, requests %q", err, log())
@@ -508,7 +491,7 @@ func TestDoChecksTheAnswer(t *testing.T) {
 			t.Parallel()
 			c, _ := opAdapter(t, describeBoth, tc.answer)
 			c.Entry.Settings = map[string]string{"sync": "no"}
-			ans, err := doRetry(c, ctx, gungnir.TrackerRequest{Op: tc.op, Key: "K-1"})
+			ans, err := c.Do(ctx, gungnir.TrackerRequest{Op: tc.op, Key: "K-1"})
 			if err == nil || !strings.Contains(err.Error(), "is missing or does not parse") {
 				t.Fatalf("ans = %+v, err = %v", ans, err)
 			}
@@ -534,7 +517,7 @@ func TestDoChecksTheAnswer(t *testing.T) {
 			if field == "/not_sent" {
 				op = gungnir.TrackerOpUpdate
 			}
-			if _, err := doRetry(c, ctx, gungnir.TrackerRequest{Op: op, Key: "K-1"}); err == nil || !strings.Contains(err.Error(), field) {
+			if _, err := c.Do(ctx, gungnir.TrackerRequest{Op: op, Key: "K-1"}); err == nil || !strings.Contains(err.Error(), field) {
 				t.Errorf("%s: %v", field, err)
 			}
 		}
@@ -586,7 +569,7 @@ func TestAnErrorAnswerIsTamed(t *testing.T) {
 		t.Helper()
 		c, _ := opAdapter(t, describeBoth, doc)
 		c.Entry.Settings = map[string]string{"sync": "no"}
-		ans, err := doRetry(c, ctx, get)
+		ans, err := c.Do(ctx, get)
 		var ae *AnswerError
 		if !errors.As(err, &ae) {
 			t.Fatalf("err = %v", err)
@@ -632,7 +615,7 @@ func TestAnErrorAnswerIsTamed(t *testing.T) {
 		}
 		c, _ := opAdapter(t, describeBoth, `{"version":2,"op":"get","item":{"ref":"r","key":"K-1","title":"t","body":"","state":"open"},"stale":"`+escaped+`"}`)
 		c.Entry.Settings = map[string]string{"sync": "no"}
-		if ans, err := doRetry(c, ctx, get); err != nil || ans.Stale != "[REDACTED]" {
+		if ans, err := c.Do(ctx, get); err != nil || ans.Stale != "[REDACTED]" {
 			t.Errorf("stale = %q, %v", ans.Stale, err)
 		}
 	})
@@ -673,7 +656,7 @@ func TestATokenWithAMarkInsideIsNotPrinted(t *testing.T) {
 			split := fakeToken[:4] + mark + fakeToken[4:] // as the JSON escape writes it
 			c, _ := opAdapter(t, describeBoth, `{"version":2,"op":"get","error":{"kind":"invalid","message":"bad `+split+`"},"not_sent":"at `+split+`"}`)
 			c.Entry.Settings = map[string]string{"sync": "no"}
-			ans, err := doRetry(c, ctx, get)
+			ans, err := c.Do(ctx, get)
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -716,7 +699,7 @@ func TestTheTokenIsNotPrintedFromOtherTexts(t *testing.T) {
 		t.Run("an item of "+string(op), func(t *testing.T) {
 			t.Parallel()
 			c, _ := opAdapter(t, describeOne, answer)
-			ans, err := doRetry(c, ctx, gungnir.TrackerRequest{Op: op, Key: "K-1"})
+			ans, err := c.Do(ctx, gungnir.TrackerRequest{Op: op, Key: "K-1"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -733,7 +716,7 @@ func TestTheTokenIsNotPrintedFromOtherTexts(t *testing.T) {
 func TestDoRefusesAnErrorOfVersion2ToARequestOfVersion1(t *testing.T) {
 	t.Parallel()
 	c, _ := opAdapter(t, describeBoth, `{"version":2,"op":"get","error":{"kind":"invalid","message":"no"}}`)
-	_, err := doRetry(c, context.Background(), gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"})
+	_, err := c.Do(context.Background(), gungnir.TrackerRequest{Op: gungnir.TrackerOpGet, Key: "K-1"})
 	var ae *AnswerError
 	if err == nil || errors.As(err, &ae) || !strings.Contains(err.Error(), "the answer has the version 2") {
 		t.Errorf("err = %v", err)

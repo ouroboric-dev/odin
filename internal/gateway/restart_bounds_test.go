@@ -14,6 +14,7 @@ import (
 	"time"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // inTime runs do and fails the test when it does not return: a hang is the fault looked for.
@@ -506,9 +507,7 @@ func TestTheLogSaysThatItGaveUp(t *testing.T) {
 func TestTheEnginesClientThatLeavesAChild(t *testing.T) {
 	t.Parallel()
 	script := filepath.Join(t.TempDir(), "podman")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 8 &\nwait\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	programtest.Write(t, script, "#!/bin/sh\nsleep 8 &\nwait\n")
 	run := runner(gleipnir.Engine{Podman: script, Env: []string{"PATH=/usr/bin:/bin"}})
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()

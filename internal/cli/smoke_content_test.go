@@ -57,7 +57,7 @@ func TestTheContentSmokeFilesLoad(t *testing.T) {
 		t.Errorf("the spec's leaves pin the runtime %+v, want niflheim-local 0.2.0", r)
 	}
 	// The versions are the packs' (TestTheContentSmokeKitsPinTheRealmsAtTheirPackVersions holds them to the packs).
-	for leaf, want := range map[string][2]string{"repos/api": {"helheim-go", "0.3.0"}, "repos/web": {"midgard-react", "0.3.0"}} {
+	for leaf, want := range map[string][2]string{"repos/api": {"helheim-go", "0.3.0"}, "repos/web": {"midgard-react", "0.4.0"}} {
 		if l := spec.Leaves.Leaves[leaf]; l.Realm != want[0] || l.RealmVersion != want[1] {
 			t.Errorf("the spec's leaf %s is %+v, want %s %s", leaf, l, want[0], want[1])
 		}
