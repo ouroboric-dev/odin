@@ -146,7 +146,7 @@ func Undelivered(p runcopy.Place, s *run.State, runDir string) (bool, []string) 
 		why = append(why, r.Path+": "+reason)
 	}
 	// A retry that landed more, and was killed before its delivery, leaves the delivery.json of the time before. A task that
-	// was given up after its land puts the leaf's main back, and the checkpoint with it, but not Landed.
+	// was given up after its land puts the leaf's main back, and the checkpoint and Landed with it.
 	for _, path := range slices.Sorted(maps.Keys(s.Leaves)) {
 		if l := s.Leaves[path]; l.Landed != "" && l.Checkpoint != l.Base && l.Checkpoint != at[path] {
 			why = append(why, path+": the run landed more after its last delivery")

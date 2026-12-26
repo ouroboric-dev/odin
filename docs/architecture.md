@@ -712,6 +712,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `run.OpenForRetry` opens a done run as one that goes on, and refuses all that a resume refuses. A task given up
   again keeps the work of each time: `refs/ygg/<run>/blocked/<task>`, then `<task>-2`. With `escalation: stop` the
   task that gives up again is not given up: the run stops at its loop for a person.
+- Takes the work of a given-up or disputed task off the leaf's `main` only when `main` stands exactly where the task's own lands
+  put it, and back to where it was just before the first of them. Each land is saved in `run.json` (`task_lands`) before it moves
+  `main`, so one that was stopped is known too, and no person is blamed for what it did to `design/`. The leaf's record of its last land (`landed`) goes back to what it was when the task
+  started. A `main` that holds none of the task's work stays as it is. From anywhere else nothing moves: the run fails, lists the
+  task's commits on `main` and the others that came since, and goes on with `ygg run resume` once a person has taken the task's commits off,
+  with `git rebase` or `git reset`; after a `git revert` they are still there. A commit of the task that a person rebased, or whose message a person
+  amended, is known by its change (`git cherry`). The limit: one whose content was changed too, by an amend or a squash, is not seen.
 - Runs a loop on typed answers and typed checks (change typed-boundaries). `loopSteps.Implement` and
   `loopSteps.Review` read the implementer's `ygg.implement/v1` answer and the reviewer's `ygg.review/v1` report
   through the output channel, as every node does: asked for once more when it does not validate, and kept in

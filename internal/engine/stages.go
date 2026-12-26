@@ -299,6 +299,8 @@ func startTask(ctx context.Context, r *run.Run, nodes []schema.Node) error {
 		} else if err != nil {
 			return err
 		}
+		before := rec.Landed
+		rec.TaskLands, rec.LandedBefore = nil, &before
 		s.Leaves[n.Repo] = rec
 	}
 	return setTask(r, n.Task, schema.TaskDoing, gungnir.EventTaskStarted)
@@ -365,9 +367,10 @@ func blockTask(ctx context.Context, r *run.Run, nodes []schema.Node, n schema.No
 	return r.Save()
 }
 
-// putTaskBack puts the leaf of the task node n works for back to its main as it was when the task started, with what
+// putTaskBack puts the leaf of the task node n works for back to its main as it was before the task's work, with what
 // the task did kept on a ref of its own (taskRef, with why), which it returns. A merge of the task that landed is
-// taken off main too. It returns "" for a node that works in no leaf the run tracks.
+// taken off main too, unless main holds a commit that is not the task's: that is a *nodeFailure, and nothing has changed.
+// It returns "" for a node that works in no leaf the run tracks.
 func putTaskBack(ctx context.Context, r *run.Run, n schema.Node, why string) (string, error) {
 	s := r.State
 	rec, ok := s.Leaves[n.Repo]
@@ -378,6 +381,19 @@ func putTaskBack(ctx context.Context, r *run.Run, n schema.Node, why string) (st
 	if err != nil {
 		return "", err
 	}
+	release, err := lock.Take(r.LockFile(n.Repo))
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	main, err := l.Rev(ctx, "main")
+	if err != nil {
+		return "", err
+	}
+	base, err := mainBefore(ctx, l, n.Repo, rec, main)
+	if err != nil {
+		return "", err
+	}
 	ref, err := taskRef(ctx, l, s.ID, why, n.Task)
 	if err != nil {
 		return "", err
@@ -385,40 +401,169 @@ func putTaskBack(ctx context.Context, r *run.Run, n schema.Node, why string) (st
 	if _, err := l.Git(ctx, "update-ref", ref, rec.Checkpoint); err != nil {
 		return "", err
 	}
-	base, err := mainBack(ctx, r, l, n.Repo, rec.TaskBase)
-	if err != nil {
-		return "", err
+	if base != main {
+		if err := moveMain(ctx, l, base, main); err != nil {
+			return "", err
+		}
 	}
 	if err := l.Reset(ctx, rec.Branch, base); err != nil {
 		return "", err
 	}
-	rec.Checkpoint, rec.TaskBase = base, ""
+	switch { // what the leaf's last land was, without the task's own
+	case rec.LandedBefore != nil:
+		rec.Landed = *rec.LandedBefore
+	case base != main: // a run.json from before LandedBefore was recorded: what it was is not known
+		rec.Landed = ""
+	}
+	rec.Checkpoint, rec.TaskBase, rec.TaskLands, rec.LandedBefore = base, "", nil, nil
 	s.Leaves[n.Repo] = rec
 	return ref, nil
 }
 
-// mainBack moves the leaf's main back to taskBase, under the leaf's lock, and returns where main is. A
-// main that has moved on since the task started holds only the task's merge, since tasks run one at a
-// time; taskBase must be an ancestor of it all the same, or main stays where it is. An empty taskBase
-// (a run.json from before it was recorded) leaves main as it is.
-func mainBack(ctx context.Context, r *run.Run, l *leaf.Leaf, repo, taskBase string) (string, error) {
-	release, err := lock.Take(r.LockFile(repo))
+// moveMain moves the leaf's main from the commit from to the commit to, only if it is still at from.
+func moveMain(ctx context.Context, l *leaf.Leaf, to, from string) error {
+	_, err := l.Git(ctx, "update-ref", "refs/heads/main", to, from)
+	return err
+}
+
+// saveLand saves what a land is about to do to the leaf's main, before main moves (recordLand), so a land that is stopped
+// after that is known.
+func saveLand(ctx context.Context, r *run.Run, l *leaf.Leaf, repo string, rec *run.LeafRecord, base, head string) error {
+	if err := recordLand(ctx, l, rec, base, head); err != nil {
+		return err
+	}
+	r.State.Leaves[repo] = *rec
+	return r.Save()
+}
+
+// settleLands goes over the lands of the leaf's task that rec holds, with the leaf's main at main. Those that are not on main
+// are dropped. The last one that is there is the leaf's last land, also when it was stopped before the run recorded that.
+func settleLands(ctx context.Context, l *leaf.Leaf, rec *run.LeafRecord, main string) error {
+	var there []run.TaskLand
+	for _, t := range rec.TaskLands {
+		if on, err := broughtTo(ctx, l, t, main); err != nil {
+			return err
+		} else if len(on) > 0 {
+			there = append(there, t)
+		}
+	}
+	rec.TaskLands = there
+	if i := len(there) - 1; i >= 0 && !there[i].Found {
+		rec.Landed = there[i].Head
+	}
+	return nil
+}
+
+// recordLand records in rec, whose lands are settled (settleLands), that a land of the leaf's task is about to move main from
+// base to head.
+func recordLand(ctx context.Context, l *leaf.Leaf, rec *run.LeafRecord, base, head string) error {
+	work := rec.Checkpoint // the task's work, before main was merged into it
+	if base != head {
+		rec.TaskLands = append(rec.TaskLands, run.TaskLand{Base: base, Head: head})
+		return nil
+	}
+	// Main holds the branch already: by the lands above, or because somebody else put the task's work there.
+	past := []string{"^" + rec.TaskBase}
+	for _, t := range rec.TaskLands {
+		past = append(past, "^"+t.Head)
+	}
+	more, err := l.Git(ctx, append([]string{"rev-list", "--max-count=1", work}, past...)...)
+	if err == nil && more != "" {
+		rec.TaskLands = append(rec.TaskLands, run.TaskLand{Base: rec.TaskBase, Head: work, Found: true})
+	}
+	return err
+}
+
+// broughtTo is the commits on main that the land t brought. A person may have rebased one, or amended its message: a commit
+// on main that makes the same change counts too, but for an empty one. One whose content was amended is not known again.
+func broughtTo(ctx context.Context, l *leaf.Leaf, t run.TaskLand, main string) ([]string, error) {
+	all, err := l.Git(ctx, "rev-list", t.Head, "^"+t.Base)
+	if err != nil {
+		return nil, err
+	}
+	off, err := l.Git(ctx, "rev-list", t.Head, "^"+t.Base, "^"+main)
+	if err != nil {
+		return nil, err
+	}
+	away := strings.Fields(off)
+	on := slices.DeleteFunc(strings.Fields(all), func(id string) bool { return slices.Contains(away, id) })
+	same, err := l.Git(ctx, "cherry", t.Head, main, t.Base) // "- <id>" for each commit of main that makes a change of the land
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range strings.Split(same, "\n") {
+		id, is := strings.CutPrefix(line, "- ")
+		if !is {
+			continue
+		}
+		if changes, err := l.Git(ctx, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", id); err != nil {
+			return nil, err
+		} else if changes != "" {
+			on = append(on, id)
+		}
+	}
+	return on, nil
+}
+
+// mainBefore is where the leaf's main, now at main, goes when its task is taken back. From exactly where the task's own lands
+// put it, main goes back to what it was before the first of them. When main holds none of what they brought, it stays. From
+// anywhere else a move would drop a commit that is not the task's, or leave some of the task's work, so a person decides.
+func mainBefore(ctx context.Context, l *leaf.Leaf, repo string, rec run.LeafRecord, main string) (string, error) {
+	if rec.TaskBase == "" {
+		return main, nil // a run.json from before TaskBase was recorded
+	}
+	lands := rec.TaskLands
+	if len(lands) == 0 && rec.LandedBefore == nil && rec.Landed != "" {
+		lands = []run.TaskLand{{Base: rec.TaskBase, Head: rec.Landed}} // a run.json from before TaskLands was recorded
+	}
+	var on []run.TaskLand
+	var brought []string
+	for _, t := range lands {
+		if ids, err := broughtTo(ctx, l, t, main); err != nil {
+			return "", err
+		} else if len(ids) > 0 {
+			on, brought = append(on, t), append(brought, ids...)
+		}
+	}
+	if len(on) == 0 {
+		return main, nil
+	}
+	own, at := true, on[0].Base
+	for _, t := range on {
+		own, at = own && !t.Found && t.Base == at, t.Head
+	}
+	if own && at == main {
+		return on[0].Base, nil
+	}
+	// The task's commits, then the others that came to main since the task started.
+	since, err := l.Git(ctx, "log", "--format=%H %h %s", main, "^"+rec.TaskBase)
 	if err != nil {
 		return "", err
 	}
-	defer release()
-	main, err := l.Rev(ctx, "main")
-	if err != nil || taskBase == "" || taskBase == main {
-		return main, err
+	var tasks, others []string
+	for _, line := range strings.Split(since, "\n") {
+		id, rest, _ := strings.Cut(line, " ")
+		if slices.Contains(brought, id) {
+			tasks = append(tasks, rest)
+		} else {
+			others = append(others, rest)
+		}
 	}
-	if _, err := l.Git(ctx, "merge-base", "--is-ancestor", taskBase, main); err != nil {
-		return "", fmt.Errorf("the leaf's main is at %s, which doesn't hold %s, where it was when the task started: %w", main, taskBase, err)
+	return "", &nodeFailure{fmt.Errorf("the task is taken back, and some of its work is on main of %s, which is at %s: not where a land of the task left it, "+
+		"so the run can't take the work off. Nothing was moved.\nThe task's commits on main:\n%s\nThe other commits that came to main since the task started:\n%s\n"+
+		"Take the task's commits off main with git rebase or git reset, keep the others, and resume the run; after a git revert they are still there", repo, main, firstLines(tasks), firstLines(others))}
+}
+
+// firstLines is the first twenty of lines, and how many more there are.
+func firstLines(lines []string) string {
+	const most = 20
+	if len(lines) == 0 {
+		return "none"
 	}
-	// update-ref with the old value moves main only if it is still where it was read.
-	if _, err := l.Git(ctx, "update-ref", "refs/heads/main", taskBase, main); err != nil {
-		return "", err
+	if len(lines) > most {
+		lines = append(slices.Clone(lines[:most]), fmt.Sprintf("and %d more", len(lines)-most))
 	}
-	return taskBase, nil
+	return strings.Join(lines, "\n")
 }
 
 // markBlocked records the task as blocked, in features.json and the ledger.

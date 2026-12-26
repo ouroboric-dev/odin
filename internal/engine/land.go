@@ -276,10 +276,22 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	// the one that the stop showed.
 	guarded := shownAt(r.State, n.ID, l.Dir())
 	spec.Guard = func(ctx context.Context, base, head string) error {
+		ofTask := n.Task != "" && rec.TaskBase != ""
+		if ofTask {
+			// Before a person is asked about main: a land that was stopped after it moved main is the run's, not theirs.
+			if err := settleLands(ctx, l, &rec, base); err != nil {
+				return err
+			}
+			r.State.Leaves[n.Repo] = rec
+		}
 		if err := personsDesign(ctx, r, n, base, "nothing was landed"); err != nil {
 			return err
 		}
-		return guarded.pass(ctx, leafGit{l}, guardrail.Check(ctx, leafGit{l}, base, head, nil), base, func() (string, error) { return head, nil })
+		err := guarded.pass(ctx, leafGit{l}, guardrail.Check(ctx, leafGit{l}, base, head, nil), base, func() (string, error) { return head, nil })
+		if err != nil || !ofTask {
+			return err
+		}
+		return saveLand(ctx, r, l, n.Repo, &rec, base, head)
 	}
 	res, landErr := merge.Land(ctx, spec)
 	// A waiver is for the next land only: whatever came of it, a later land is not waived.
