@@ -6,6 +6,7 @@
 package runclean
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -332,7 +333,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		return reason
 	}
 	if !req.DiscardUnpushed {
-		if reason := umbrellaWaits(d.Project); reason != "" {
+		if reason := cmp.Or(umbrellaWaits(d.Project), givenUp(d.Project, ref.Run)); reason != "" {
 			return reason
 		}
 	}

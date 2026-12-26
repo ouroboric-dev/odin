@@ -1,16 +1,18 @@
 // Package guardrail decides whether a change touches a path that a repo's guardrails.yaml guards (spec §7.1,
-// design §10), or a factory.yaml, which is guarded in every repo with no list to say so. It is pure: it reads git and writes nothing, so merge.Land and pointer.Move can call it under their
-// locks. The list that applies is the one at the task's start commit, never the task's own.
+// design §10), or that ygg guards in every repo with no list to say so (BuiltIn). It is pure: it reads git and writes
+// nothing, so merge.Land and pointer.Move can call it under their locks. The list that applies is the one at the task's start commit, never the task's own.
 package guardrail
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,22 +26,66 @@ import (
 // selfWhy is the reason the list gives for guarding itself, when no entry names it.
 const selfWhy = "the list of guarded paths"
 
-// FactoryPattern is the built-in entry: a file named factory.yaml in any folder of any repo of a run. ygg run reads the
-// one in the current folder by default, so an agent's change of it would set up a person's next run. No guardrails.yaml
-// has to name it, and none can take the guard away.
-const FactoryPattern = "**/" + factoryFile
-
 const factoryFile = "factory.yaml"
 
-const factoryWhy = "built in: this file sets the roles, the caps and the sandbox of the runs started here"
+// lintConfig names the hooks of a repository's lint, and so the check of the layers.
+const lintConfig = ".pre-commit-config.yaml"
 
-// BuiltIn is the reason of the built-in entry when it guards p, else "". The case of the name does not count: on some
-// file systems ygg run opens Factory.yaml as factory.yaml.
-func BuiltIn(p string) string {
-	if strings.EqualFold(path.Base(p), factoryFile) {
-		return factoryWhy
+const (
+	factoryWhy   = "built in: this file sets the roles, the caps and the sandbox of the runs started here"
+	hierarchyWhy = "built in: where the repository sits in the layers, and what guards it"
+	lintWhy      = "built in: the hook that checks the layers"
+)
+
+// Entry is a built-in entry: what it guards in every repo of a run, with no guardrails.yaml to name it, and none can
+// take the guard away. The case of a name does not count: on some file systems Factory.yaml opens as factory.yaml.
+type Entry struct {
+	Pattern, Why string
+	Matches      func(p string) bool
+}
+
+// BuiltIn are the built-in entries of a repo; layered says that it holds a hierarchy.yaml.
+//   - A file named factory.yaml in any folder: ygg run reads the one in the current folder by default, so an agent's
+//     change of it would set up a person's next run.
+//   - The folder that says where the repo sits in the layers. Git names it, or the folder above it, only when a link, a
+//     file or a submodule stands in its place, which takes all that is below away.
+//   - In a repo that has a place there, the lint config: without its hook nothing checks the layers.
+func BuiltIn(layered bool) []Entry {
+	entries := []Entry{
+		{"**/" + factoryFile, factoryWhy, func(p string) bool { return strings.EqualFold(path.Base(p), factoryFile) }},
+		{schema.GuardrailsFolder + "/**", hierarchyWhy, func(p string) bool {
+			return strings.EqualFold(p, path.Dir(schema.GuardrailsFolder)) || strings.EqualFold(p, schema.GuardrailsFolder) || isBelow(p, schema.GuardrailsFolder)
+		}},
 	}
-	return ""
+	if layered {
+		entries = append(entries, Entry{lintConfig, lintWhy, isLintConfig})
+	}
+	return entries
+}
+
+func isLintConfig(p string) bool { return strings.EqualFold(p, lintConfig) }
+
+// isBelow compares folder by folder, since a letter and its other case may differ in length.
+func isBelow(p, folder string) bool {
+	all, above := strings.Split(p, "/"), strings.Split(folder, "/")
+	return len(all) > len(above) && strings.EqualFold(strings.Join(all[:len(above)], "/"), folder)
+}
+
+// builtInAt are the built-in entries for a change of paths that starts at the commit.
+func builtInAt(ctx context.Context, g Git, commit string, paths []string) ([]Entry, error) {
+	if !slices.ContainsFunc(paths, isLintConfig) {
+		return BuiltIn(false), nil
+	}
+	out, err := g.Output(ctx, "ls-tree", "-r", "--full-tree", "--name-only", "-z", commit)
+	if err != nil {
+		return nil, err
+	}
+	return BuiltIn(InLayers(strings.Split(string(out), "\x00"))), nil
+}
+
+// InLayers says whether a repo that holds the files has a hierarchy.yaml, in any case.
+func InLayers(files []string) bool {
+	return slices.ContainsFunc(files, func(p string) bool { return strings.EqualFold(p, schema.HierarchyFile) })
 }
 
 // Hit is one changed path that the list guards, with the reason of each entry that matched it.
@@ -101,7 +147,7 @@ func plain(why string) string {
 }
 
 // Check compares the paths that differ between start and to in the repo at dir with the list at start, and with the
-// built-in entry, which needs no list. It returns
+// built-in entries, which need no list. It returns
 // nil when none is guarded, a *Error when some are, and any other error when it could not tell: a list that cannot
 // be read is never a pass. pins holds the commits that Odin made to pin a graph or a library; a commit that
 // touches umbrella.yaml is exempt only when it is one of them and changes nothing but its pin keys.
@@ -114,9 +160,13 @@ func Check(ctx context.Context, g Git, start, to string, pins map[string]bool) e
 	if err != nil {
 		return err
 	}
+	builtIn, err := builtInAt(ctx, g, start, changed)
+	if err != nil {
+		return err
+	}
 	var hits []Hit
 	for _, p := range changed {
-		why := whyGuarded(list, p)
+		why := whyGuarded(list, builtIn, p)
 		if len(why) == 0 {
 			continue
 		}
@@ -142,26 +192,53 @@ func CheckPaths(ctx context.Context, g Git, at string, paths []string) error {
 	if err != nil {
 		return err
 	}
-	return stopAt(list, paths)
+	builtIn, err := builtInAt(ctx, g, at, paths)
+	if err != nil {
+		return err
+	}
+	return stopAt(list, builtIn, paths)
 }
 
-// CheckBuiltIn is Check with the built-in entry alone: for what a run puts on a branch in a node that no guardrails.yaml
+// CheckBuiltIn is Check with the built-in entries alone: for what a run puts on a branch in a node that no guardrails.yaml
 // applies to, such as the template of a repo it creates.
 func CheckBuiltIn(ctx context.Context, g Git, start, to string) error {
 	changed, err := changedPaths(ctx, g, start, to)
 	if err != nil {
 		return err
 	}
-	return CheckBuiltInPaths(changed)
+	builtIn, err := builtInAt(ctx, g, start, changed)
+	if err != nil {
+		return err
+	}
+	return stopAt(nil, builtIn, changed)
 }
 
-// CheckBuiltInPaths is CheckBuiltIn for paths that are not in a commit yet.
-func CheckBuiltInPaths(paths []string) error { return stopAt(nil, paths) }
+// CheckNewRepo is CheckBuiltIn for a repo that is to be made in folder, whose files start..to shows at their place in the
+// project. It holds nothing before, so it has no place in the layers that its lint config could take away.
+func CheckNewRepo(ctx context.Context, g Git, folder, start, to string) error {
+	changed, err := changedPaths(ctx, g, start, to)
+	if err != nil {
+		return err
+	}
+	for i, p := range changed {
+		changed[i] = strings.TrimPrefix(p, folder+"/")
+	}
+	stop := stopAt(nil, BuiltIn(false), changed)
+	if e := (*Error)(nil); errors.As(stop, &e) {
+		for i := range e.Hits {
+			e.Hits[i].Path = folder + "/" + e.Hits[i].Path
+		}
+	}
+	return stop
+}
 
-func stopAt(list *schema.Guardrails, paths []string) error {
+// MayStop says whether the built-in entries could stop a change of paths, in a repo that nobody has looked at.
+func MayStop(paths []string) bool { return stopAt(nil, BuiltIn(true), paths) != nil }
+
+func stopAt(list *schema.Guardrails, builtIn []Entry, paths []string) error {
 	var hits []Hit
 	for _, p := range paths {
-		if why := whyGuarded(list, p); len(why) > 0 {
+		if why := whyGuarded(list, builtIn, p); len(why) > 0 {
 			hits = append(hits, Hit{Path: p, Why: why})
 		}
 	}
@@ -172,26 +249,23 @@ func stopAt(list *schema.Guardrails, paths []string) error {
 }
 
 // whyGuarded is the reason of each entry of the list that matches p, the list's own for guardrails.yaml, which is
-// guarded whether or not an entry names it, and the built-in one. A nil list is a repo with none.
-func whyGuarded(list *schema.Guardrails, p string) []string {
-	builtIn := BuiltIn(p)
-	if list == nil {
-		if builtIn != "" {
-			return []string{builtIn}
-		}
-		return nil
-	}
+// guarded whether or not an entry names it, and those of the built-in entries. A nil list is a repo with none.
+func whyGuarded(list *schema.Guardrails, builtIn []Entry, p string) []string {
 	var why []string
-	for _, g := range list.Guarded {
-		if schema.MatchGlob(g.Path, p) {
-			why = append(why, g.Why)
+	if list != nil {
+		for _, g := range list.Guarded {
+			if schema.MatchGlob(g.Path, p) {
+				why = append(why, g.Why)
+			}
+		}
+		if p == schema.GuardrailsFile && len(why) == 0 {
+			why = append(why, selfWhy)
 		}
 	}
-	if p == schema.GuardrailsFile && len(why) == 0 {
-		why = append(why, selfWhy)
-	}
-	if builtIn != "" {
-		why = append(why, builtIn)
+	for _, e := range builtIn {
+		if e.Matches(p) {
+			why = append(why, e.Why)
+		}
 	}
 	return why
 }

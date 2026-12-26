@@ -82,7 +82,7 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	for _, d := range docs {
 		write[d.path] = d.data
 	}
-	if err := guardFiles(ctx, r, n, write, stale); err != nil {
+	if err := guardFiles(ctx, r, n, "", write, stale); err != nil {
 		return err
 	}
 	for _, d := range docs {
@@ -95,14 +95,14 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 		return &nodeFailure{fmt.Errorf("publishing the scenarios under %s: %w", view, err)}
 	}
 	ev := gungnir.Event{Name: gungnir.EventDocsPublished, Node: n.ID, Attempt: attempt}
-	if _, err := git.Run(ctx, project, append([]string{"add", "--"}, append(paths, gone...)...)...); err != nil {
+	if _, err := git.Run(ctx, project, append([]string{"--literal-pathspecs", "add", "--"}, append(paths, gone...)...)...); err != nil {
 		return err
 	}
 	if changed, err := git.Run(ctx, project, "diff", "--cached", "--name-only"); err != nil {
 		return err
 	} else if changed != "" {
 		msg := fmt.Sprintf("Publish %s's documents %s%s)", n.From, runMark(r.State.ID), n.ID)
-		if _, err := git.Run(ctx, project, append([]string{"commit", "-q", "-m", msg, "--"}, append(paths, gone...)...)...); err != nil {
+		if _, err := git.Run(ctx, project, append([]string{"--literal-pathspecs", "commit", "-q", "-m", msg, "--"}, append(paths, gone...)...)...); err != nil {
 			return err
 		}
 		if ev.Commit, err = git.Run(ctx, project, "rev-parse", "HEAD"); err != nil {
@@ -526,11 +526,11 @@ func copyDocument(project string, data []byte, dst string) error {
 // check reads every feature file of the folder, so a scenario of an earlier answer must not stay there. A file git does
 // not track is not Odin's, and is left as it is.
 func staleScenarios(ctx context.Context, project, dir string, published []string) ([]string, error) {
-	tracked, err := git.Run(ctx, project, "ls-files", "--", dir)
-	if err != nil || tracked == "" {
+	tracked, err := git.Output(ctx, project, "--literal-pathspecs", "ls-files", "-z", "--", dir)
+	if err != nil || len(tracked) == 0 {
 		return nil, err
 	}
-	return slices.DeleteFunc(strings.Split(tracked, "\n"), func(p string) bool { return slices.Contains(published, p) }), nil
+	return slices.DeleteFunc(strings.Split(strings.TrimSuffix(string(tracked), "\x00"), "\x00"), func(p string) bool { return slices.Contains(published, p) }), nil
 }
 
 // removeDocuments removes the files at paths from the project, and returns the paths, for the publication's commit.

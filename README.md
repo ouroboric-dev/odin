@@ -302,7 +302,9 @@ index, `run` (the default) also stops the containers its sandbox left and remove
 is refused until `--project <dir>` names the one. Or they are selected by `--older-than` (the last update in the run's
 `run.json`, such as `36h` or `7d`), `--state` (a state word of the run list: `running`, `interrupted`, `unknown`,
 `stopped`, `failed`, `paused` or `done`), `--workspace` (`unassigned` for the runs of none) and `--project`; together
-they select the runs that match each. `--project` takes the project's runs in place and those in copies. A run in a copy goes
+they select the runs that match each. Level `clone` is refused while a leaf of the clone keeps work that a task gave up (`refs/ygg/<run>/blocked/`,
+`refs/ygg/<run>/disputed/`) and that is not on its `origin/main`, or while the
+clone's tree cannot be read; at level `run` those refs stay in the project. `--project` takes the project's runs in place and those in copies. A run in a copy goes
 at levels `run` and `clone` with its whole copy, `<work>/runs/<id>`, and everything in it, as the plan says. It is
 refused without `--discard-unpushed` when the copy holds what is nowhere else, and the message lists all of it by
 repository: work that was not delivered (`ygg run resume <run-id>` delivers it), commits that no branch, tag or remote-tracking ref
@@ -375,7 +377,13 @@ section it refuses (exit 2) unless you pass `--host`, which runs the bump on the
 your user id, and records that in the first line of the bump's ledger. With a sandbox section `--host` has no effect.
 
 ygg project guardrails lists the guarded paths of each repository of the project, the root first and then each checked-out leaf, in the tree `--project` names (default the project the current folder is in), and in nothing outside it.
-The last line of each repository is the built-in entry: a run that would add, change or delete a file named `factory.yaml`, in any folder of any repository, stops at `guardrail-change` until a person approves, with or without a `guardrails.yaml`.
+The last lines of each repository are the built-in entries. A run that would add, change or delete one of these stops at `guardrail-change` until a person approves, with or without a `guardrails.yaml`, and no list can take one off:
+
+- a file named `factory.yaml`, in any folder of any repository;
+- anything in `.ygg/guardrails/`, or a link or a file that stands in the place of that folder or of `.ygg`: it says where the repository sits in the layers. The template of a repository that a run creates counts too;
+- `.pre-commit-config.yaml` at the top of a repository that holds a `.ygg/guardrails/hierarchy.yaml`: its hook checks the layers.
+
+Upper and lower case do not count in these names.
 
 `ygg run` takes the nearest folder, at or above the current one, that holds a project file, `umbrella.yaml`: from a
 product in a company's tree it takes the product, not the company. `--project` names the project's own folder, and one

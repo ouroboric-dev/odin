@@ -182,7 +182,7 @@ func TestMoveStopsAtTheGuardBeforeTheChecksAndTheCommit(t *testing.T) {
 	before, _ := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
 	stop := errors.New("guarded path repos/api")
 	var got []string
-	spec.Guard = func(_ context.Context, changed []string) error { got = changed; return stop }
+	spec.Guard = func(_ context.Context, changed []string, _ string) error { got = changed; return stop }
 	spec.Generated = []string{"INDEX.md"}
 	spec.Check = func(context.Context) error { t.Error("the leaf's checks ran although the guard refused"); return nil }
 	spec.Acceptance = func(context.Context) error {
@@ -206,7 +206,7 @@ func TestMoveStopsAtTheGuardBeforeTheChecksAndTheCommit(t *testing.T) {
 
 func TestMoveCommitsWhenTheGuardPasses(t *testing.T) {
 	_, parent, spec := landed(t)
-	spec.Guard = func(context.Context, []string) error { return nil }
+	spec.Guard = func(context.Context, []string, string) error { return nil }
 	if _, err := Move(ctx, spec); err != nil {
 		t.Fatalf("Move() = %v", err)
 	}

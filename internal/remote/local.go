@@ -77,11 +77,11 @@ func (l *Local) Create(ctx context.Context, r gungnir.Repo) error {
 	if err := p.Umbrella.Save(p.Dir); err != nil {
 		return err
 	}
-	if _, err := git.Run(ctx, p.Dir, "add", "--", ".gitmodules", schema.UmbrellaFile, r.Path); err != nil {
+	if _, err := git.Run(ctx, p.Dir, "--literal-pathspecs", "add", "--", ".gitmodules", schema.UmbrellaFile, r.Path); err != nil {
 		return err
 	}
 	msg := fmt.Sprintf("Create leaf %s (%s/%s, %s)", r.Path, r.Owner, r.Name, r.Visibility)
-	_, err := git.Run(ctx, p.Dir, "commit", "-q", "-m", msg, "--", ".gitmodules", schema.UmbrellaFile, r.Path)
+	_, err := git.Run(ctx, p.Dir, "--literal-pathspecs", "commit", "-q", "-m", msg, "--", ".gitmodules", schema.UmbrellaFile, r.Path)
 	return err
 }
 
@@ -106,7 +106,7 @@ func firstCommit(ctx context.Context, dir string, r gungnir.Repo) error {
 			return err
 		}
 	}
-	if _, err := git.Run(ctx, dir, append([]string{"add", "--"}, paths...)...); err != nil {
+	if _, err := git.Run(ctx, dir, append([]string{"--literal-pathspecs", "add", "--"}, paths...)...); err != nil {
 		return err
 	}
 	_, err := git.Run(ctx, dir, "commit", "-q", "-m", "First commit: "+r.Description)

@@ -120,6 +120,13 @@ func rmClone(t *testing.T, prs string) string {
 		rmWrite(t, filepath.Join(work, f), f+"\n")
 	}
 	rmWrite(t, filepath.Join(work, "prs.txt"), prs)
+	rmWrite(t, filepath.Join(work, "project", "umbrella.yaml"), "root: true\nowner: acme\nvisibility: private\nchildren: {}\n")
+	rmWrite(t, filepath.Join(work, "project", ".git", "HEAD"), "ref: refs/heads/main\n") // the least that git takes for a repository
+	for _, d := range []string{"objects", "refs"} {
+		if err := os.MkdirAll(filepath.Join(work, "project", ".git", d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return project
 }
 

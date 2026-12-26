@@ -27,7 +27,11 @@ func runGuardrails(t *testing.T, args ...string) (int, string, string) {
 }
 
 // builtIn is the reason that ygg gives for guarding every factory.yaml.
-const builtIn = "built in: this file sets the roles, the caps and the sandbox of the runs started here"
+const (
+	builtIn     = "built in: this file sets the roles, the caps and the sandbox of the runs started here"
+	inTheLayers = "built in: where the repository sits in the layers, and what guards it"
+	layersHook  = "built in: the hook that checks the layers"
+)
 
 func TestProjectGuardrailsListsGuardedPaths(t *testing.T) {
 	t.Parallel()
@@ -39,6 +43,7 @@ func TestProjectGuardrailsListsGuardedPaths(t *testing.T) {
 	writeGuardFile(t, filepath.Join(root, "a b/c d.txt"), "x")
 	writeGuardFile(t, filepath.Join(leaf, "guardrails.yaml"), "version: 1\nguarded:\n  - path: \"*.txt\"\n    why: texts\n")
 	writeGuardFile(t, filepath.Join(leaf, "conf/Factory.yaml"), "x: 1\n")
+	writeGuardFile(t, filepath.Join(leaf, ".ygg/guardrails/Hierarchy.yaml"), "version: 1\n")
 	sg(t, root, "add", "-f", ".")
 	sg(t, leaf, "add", "-f", ".")
 
@@ -51,8 +56,11 @@ func TestProjectGuardrailsListsGuardedPaths(t *testing.T) {
 		root + "\ta b/*.txt\t1 files\tspaced",
 		root + "\tsuite *_test.go\t0 files\t^TestX$\tUNMATCHED",
 		root + "\t**/factory.yaml\t0 files\t" + builtIn,
+		root + "\t.ygg/guardrails/**\t0 files\t" + inTheLayers,
 		leaf + "\t*.txt\t1 files\ttexts",
 		leaf + "\t**/factory.yaml\t1 files\t" + builtIn,
+		leaf + "\t.ygg/guardrails/**\t1 files\t" + inTheLayers,
+		leaf + "\t.pre-commit-config.yaml\t0 files\t" + layersHook, // for a repository in the layers alone
 	}
 	if got := strings.Split(strings.TrimSpace(out), "\n"); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s\nwant\n%s", out, strings.Join(want, "\n"))

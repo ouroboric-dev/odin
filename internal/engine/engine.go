@@ -218,7 +218,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 		var cb *contractBlock
 		if errors.As(err, &cb) {
 			if err := blockTask(ctx, r, nodes, n, cb.why); err != nil {
-				return Outcome{}, err
+				return notGivenUp(r, n, err)
 			}
 			continue
 		}
@@ -228,7 +228,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 				// Unattended: give the task up and go on with the tasks that don't depend on it (spec §7.3). A
 				// config that says escalation: stop keeps the task for a person, as the other modes do (§7.2).
 				if err := blockTask(ctx, r, nodes, n, "its loop gave up ("+esc.out.Reason+"): "+esc.out.Detail+"."); err != nil {
-					return Outcome{}, err
+					return notGivenUp(r, n, err)
 				}
 				continue
 			}
@@ -286,6 +286,15 @@ func fail(r *run.Run, n schema.Node, cause error) (Outcome, error) {
 		return Outcome{}, err
 	}
 	return Outcome{Status: run.StatusFailed, Err: fmt.Errorf("node %s: %w", n.ID, cause)}, r.Save()
+}
+
+// notGivenUp is the outcome of a run whose task at n could not be given up, for err.
+func notGivenUp(r *run.Run, n schema.Node, err error) (Outcome, error) {
+	var nf *nodeFailure
+	if errors.As(err, &nf) {
+		return fail(r, n, nf.err)
+	}
+	return Outcome{}, err
 }
 
 // startAttempt counts a new attempt of n and saves it before the node runs, so an attempt that

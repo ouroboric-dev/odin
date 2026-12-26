@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -88,7 +90,7 @@ func (p probe) Landed(runDir string) ([]Landed, error) {
 	if len(out) == 0 {
 		return nil, nil
 	}
-	nodes := leafNodes(runindex.ProjectOf(runDir))
+	nodes, _ := leafNodes(runindex.ProjectOf(runDir))
 	for i := range out {
 		if n, ok := nodes[filepath.Clean(out[i].Leaf)]; ok {
 			out[i].GitDir, out[i].Dir = n.GitDir, n.Dir
@@ -97,18 +99,17 @@ func (p probe) Landed(runDir string) ([]Landed, error) {
 	return out, nil
 }
 
-// leafNodes is the checked-out leaves of the tree that holds project, by their path from the project; none when the
-// tree cannot be read. It reads the project's own root, never the root a run.json names.
-func leafNodes(project string) map[string]tree.Node {
+// leafNodes is the checked-out leaves of the tree that holds project, by their path from the project. When the
+// tree, or a part of it, cannot be read, it is the leaves that were seen, and the error. It reads the project's own root, never the root a run.json names.
+func leafNodes(project string) (map[string]tree.Node, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
 	defer cancel()
 	out := map[string]tree.Node{}
 	root, rel, err := tree.FindRoot(ctx, project)
 	if err != nil {
-		return out
+		return out, err
 	}
-	// A walk that fails part of the way keeps the leaves it saw: a leaf it did not see has no git dir.
-	_ = tree.Walk(ctx, root, func(n tree.Node) error {
+	err = tree.Walk(ctx, root, func(n tree.Node) error {
 		if !n.Present || n.Umbrella != nil {
 			return nil
 		}
@@ -117,7 +118,7 @@ func leafNodes(project string) map[string]tree.Node {
 		}
 		return nil
 	})
-	return out
+	return out, err
 }
 
 // Held reports whether a line of workFolder/prs.txt names the leaf and the commit, as ygg-run-prs.sh writes it
@@ -152,6 +153,37 @@ func (p probe) Held(workFolder string, l Landed) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("the leaf %s: %w", l.Leaf, err)
+}
+
+// givenUp is why the clone project holds work that tasks of the run gave up, or "": the refs that keep it (taskRef in
+// internal/engine) go with the clone. Work that is on a leaf's origin/main is not counted.
+func givenUp(project, id string) string {
+	var refs []string
+	nodes, err := leafNodes(project)
+	if err != nil {
+		return fmt.Sprintf("cannot tell whether the clone keeps work that run %s gave up: %v; --discard-unpushed lets it go", id, err)
+	}
+	for _, leaf := range slices.Sorted(maps.Keys(nodes)) {
+		ctx, cancel := context.WithTimeout(context.Background(), gitWait)
+		repo := git.Repo{GitDir: nodes[leaf].GitDir, WorkTree: nodes[leaf].Dir}
+		args := []string{"for-each-ref", "--format=%(refname)"}
+		if _, err := repo.Run(ctx, "rev-parse", "-q", "--verify", "refs/remotes/origin/main"); err == nil {
+			args = append(args, "--no-merged=refs/remotes/origin/main")
+		}
+		out, err := repo.Run(ctx, append(args, "refs/ygg/"+id+"/blocked", "refs/ygg/"+id+"/disputed")...)
+		cancel()
+		if err != nil {
+			return fmt.Sprintf("cannot tell whether %s keeps work that run %s gave up: %v; --discard-unpushed lets it go", leaf, id, err)
+		}
+		for _, ref := range strings.Fields(out) {
+			refs = append(refs, ref+" in "+leaf)
+		}
+	}
+	if len(refs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("the clone alone keeps the work of tasks that run %s gave up: %s. Fetch or push what you want to keep, or pass --discard-unpushed",
+		id, strings.Join(refs, ", "))
 }
 
 // Engine reads the config_path of the run's run.json, as the dashboard reads it, and the sandbox engine of that

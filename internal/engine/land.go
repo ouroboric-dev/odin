@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -126,24 +125,6 @@ func guardedChange(ctx context.Context, repo guardrail.Git, base, head string, p
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(strings.Join(paths, "\x00")+"\x00\x00"), raw...))), err
 }
 
-// moveTree is the tree that a move of child to the commit to would commit in the umbrella dir, with the generated files
-// as they are now. A generated file that the checks are still to make is in neither base nor the folder, and is left
-// out. The tree is built in an index of its own, so the umbrella's index stays as it is.
-func moveTree(ctx context.Context, r *run.Run, dir, base, child, to string, generated []string) (string, error) {
-	return indexTree(ctx, r, dir, base, func(string) ([][]string, error) {
-		steps := [][]string{{"update-index", "--cacheinfo", "160000," + to + "," + child}}
-		for _, f := range generated {
-			if _, err := os.Lstat(filepath.Join(dir, f)); errors.Is(err, fs.ErrNotExist) {
-				if _, err := git.Run(ctx, dir, "cat-file", "-e", base+":"+f); err != nil {
-					continue
-				}
-			}
-			steps = append(steps, []string{"add", "--", f})
-		}
-		return steps, nil
-	})
-}
-
 // indexTree is the tree that the git commands of steps make of base in the repo at dir, in an index of its own. steps
 // gets a folder for its own files, which is removed.
 func indexTree(ctx context.Context, r *run.Run, dir, base string, steps func(tmp string) ([][]string, error)) (string, error) {
@@ -208,11 +189,16 @@ func forgetGuard(ctx context.Context, r *run.Run, n schema.Node) {
 }
 
 // guardFiles is stopAtGuard for files that n is about to write to the project, by path, and to remove from it. The
-// built-in entry alone guards them. The tree they make is what is judged and shown: a file that is there already as it
-// would be written is no change.
-func guardFiles(ctx context.Context, r *run.Run, n schema.Node, write map[string][]byte, remove []string) error {
+// built-in entries alone guard them. The tree they make is what is judged and shown: a file that is there already as it
+// would be written is no change. created is the folder of the repository that the files are the first of, or "" when they
+// are the project's own.
+func guardFiles(ctx context.Context, r *run.Run, n schema.Node, created string, write map[string][]byte, remove []string) error {
 	paths := slices.Concat(slices.Sorted(maps.Keys(write)), remove)
-	if guardrail.CheckBuiltInPaths(paths) == nil {
+	inRepo := slices.Clone(paths)
+	for i, p := range inRepo {
+		inRepo[i] = strings.TrimPrefix(p, created+"/")
+	}
+	if !guardrail.MayStop(inRepo) {
 		return nil
 	}
 	base, err := git.Run(ctx, r.Project, "rev-parse", "HEAD")
@@ -247,6 +233,9 @@ func guardFiles(ctx context.Context, r *run.Run, n schema.Node, write map[string
 		return err
 	}
 	g := guardrail.Dir(r.Project)
+	if created != "" {
+		return stopAtGuard(ctx, r, n, "", g, guardrail.CheckNewRepo(ctx, g, created, base, to), base, to)
+	}
 	return stopAtGuard(ctx, r, n, "", g, guardrail.CheckBuiltIn(ctx, g, base, to), base, to)
 }
 
@@ -287,10 +276,22 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	// the one that the stop showed.
 	guarded := shownAt(r.State, n.ID, l.Dir())
 	spec.Guard = func(ctx context.Context, base, head string) error {
+		ofTask := n.Task != "" && rec.TaskBase != ""
+		if ofTask {
+			// Before a person is asked about main: a land that was stopped after it moved main is the run's, not theirs.
+			if err := settleLands(ctx, l, &rec, base); err != nil {
+				return err
+			}
+			r.State.Leaves[n.Repo] = rec
+		}
 		if err := personsDesign(ctx, r, n, base, "nothing was landed"); err != nil {
 			return err
 		}
-		return guarded.pass(ctx, leafGit{l}, guardrail.Check(ctx, leafGit{l}, base, head, nil), base, func() (string, error) { return head, nil })
+		err := guarded.pass(ctx, leafGit{l}, guardrail.Check(ctx, leafGit{l}, base, head, nil), base, func() (string, error) { return head, nil })
+		if err != nil || !ofTask {
+			return err
+		}
+		return saveLand(ctx, r, l, n.Repo, &rec, base, head)
 	}
 	res, landErr := merge.Land(ctx, spec)
 	// A waiver is for the next land only: whatever came of it, a later land is not waived.
@@ -443,15 +444,13 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	}
 	began := time.Now()
 	guarded := shownAt(s, n.ID, parent.Dir)
-	guard := func(ctx context.Context, changed []string) error {
+	guard := func(ctx context.Context, changed []string, tree string) error {
 		at, err := git.Run(ctx, parent.Dir, "rev-parse", "HEAD")
 		if err != nil {
 			return err
 		}
 		repo := guardrail.Dir(parent.Dir)
-		return guarded.pass(ctx, repo, guardrail.CheckPaths(ctx, repo, at, changed), at, func() (string, error) {
-			return moveTree(ctx, r, parent.Dir, at, child, to, n.Generated)
-		})
+		return guarded.pass(ctx, repo, guardrail.CheckPaths(ctx, repo, at, changed), at, func() (string, error) { return tree, nil })
 	}
 	res, moveErr := pointer.Move(ctx, pointer.Spec{Parent: parent, Child: child, Leaf: l, To: to, Guard: guard,
 		Lock:  r.LockFile(parentRepo),

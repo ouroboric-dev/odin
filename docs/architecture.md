@@ -43,6 +43,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
   stop shows it and the approval is tied to it as at a land (`guard_shown`). What a publication or init is about to write
   to the project is judged and shown as the tree it would make, built in an index of its own, before anything is written.
+- Guards in the same way, in each repository of a run and with no list to name them, any path at or below `.ygg/guardrails`, and a path `.ygg`
+  that is no folder: they say where the repository sits in the layers, and what guards it. In a repository that holds
+  `.ygg/guardrails/hierarchy.yaml` before the change, `.pre-commit-config.yaml` at its top is guarded too, because its hook checks the layers. When git cannot
+  say whether that file is there, the change does not pass. Upper and lower case do not count in these names. No entry of a
+  `guardrails.yaml` takes one of them off; an entry that names the path adds its own reason. A repository that has none of these files is guarded as before.
+  An approval to take the hierarchy file away releases the lint config too, for each change after that one.
+  A repository that a run creates stops too when its first commit or the rest of its template holds such a path.
+- Creates a repository in a run only at an `init` node, and there only the leaves that the spec names, or for a node of a graph whose
+  own `pack.yaml` holds a recipe for it. It is made on this machine, inside the project, with no remote: Odin creates
+  none on GitHub or any other host. A graph with no `init` node and no such recipe creates none.
 - Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; no command makes one yet). `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
@@ -705,6 +715,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `run.OpenForRetry` opens a done run as one that goes on, and refuses all that a resume refuses. A task given up
   again keeps the work of each time: `refs/ygg/<run>/blocked/<task>`, then `<task>-2`. With `escalation: stop` the
   task that gives up again is not given up: the run stops at its loop for a person.
+- Takes the work of a given-up or disputed task off the leaf's `main` only when `main` stands exactly where the task's own lands
+  put it, and back to where it was just before the first of them. Each land is saved in `run.json` (`task_lands`) before it moves
+  `main`, so one that was stopped is known too, and no person is blamed for what it did to `design/`. The leaf's record of its last land (`landed`) goes back to what it was when the task
+  started. A `main` that holds none of the task's work stays as it is. From anywhere else nothing moves: the run fails, lists the
+  task's commits on `main` and the others that came since, and goes on with `ygg run resume` once a person has taken the task's commits off,
+  with `git rebase` or `git reset`; after a `git revert` they are still there. A commit of the task that a person rebased, or whose message a person
+  amended, is known by its change (`git cherry`). The limit: one whose content was changed too, by an amend or a squash, is not seen.
 - Runs a loop on typed answers and typed checks (change typed-boundaries). `loopSteps.Implement` and
   `loopSteps.Review` read the implementer's `ygg.implement/v1` answer and the reviewer's `ygg.review/v1` report
   through the output channel, as every node does: asked for once more when it does not validate, and kept in
@@ -1145,7 +1162,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   file, synced, then renamed), so a failed write leaves the old index whole. Each build writes
   `routing_index_built`.
 - Guards the generated files with the shrink guard: a pointer move is refused, at the hard approval point
-  `shrink-guard`, when a generated file keeps fewer than half of the rows of its last version.
+  `shrink-guard`, when a generated file keeps fewer than half of the rows of its last version. It counts the rows of the tree that is committed.
+- Reads each name under `generated:` as the literal path of one file. The move builds the tree of its commit in an index of
+  its own, asks the guard about every path in which that tree differs from the project, before the checks and after them, and commits that tree.
+  A name that is a folder, or a file that nobody made, fails the move. Where the project's last commit has a folder of that name and nothing is there now,
+  the move takes its files away, and the guard sees each of them. The folder of a publication and the files of a new repository are
+  literal paths too.
 - Measures an index before it ships. A pack's `routing: {threshold, bench}` block makes the indexes ship only
   when they answer at least `threshold` of the questions of the project's bench right
   (`.ygg/routing-bench.yaml` by default); an index under the bar, or a bench that cannot be read, fails the

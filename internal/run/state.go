@@ -303,9 +303,15 @@ type LeafRecord struct {
 	// DesignMoved compares design/ of main with that one, since Base is from before the copy. A run saved before the
 	// field has none.
 	DesignCopied string `json:"design_copied,omitempty"`
-	// TaskBase is the leaf's main when the task working in it now started: a task given up after its
-	// merge landed puts main back there (spec §7.3).
+	// TaskBase is the leaf's main when the task working in it now started: a task given up after its merge landed puts main
+	// back to what it was before its lands (spec §7.3).
 	TaskBase string `json:"task_base,omitempty"`
+	// TaskLands is what the lands of that task do to main, in order. Each is recorded before main moves, so a land that
+	// was stopped is known: it moved main when its commits are on main. A run saved before the field was there has none.
+	TaskLands []TaskLand `json:"task_lands,omitempty"`
+	// LandedBefore is Landed when that task started: Landed goes back to it when the task is taken back. Nil when no
+	// task works in the leaf, and in a run saved before the field was there.
+	LandedBefore *string `json:"landed_before,omitempty"`
 	// Realm and RealmVersion are the realm leaf that provides this leaf, as the run used it, from the leaf's
 	// own pin.
 	Realm        string `json:"realm,omitempty"`
@@ -318,6 +324,14 @@ type LeafRecord struct {
 	// Landed is the commit that the leaf's last land checked and landed on its main (change checks-run-once). A run
 	// saved before the change has none.
 	Landed string `json:"landed,omitempty"`
+}
+
+// TaskLand is a land of a task on its leaf's main, which moves main from Base to Head.
+type TaskLand struct {
+	Base string `json:"base"`
+	Head string `json:"head"`
+	// Found is true when the run did not move main so: the land found the task's work, up to Head, on main already.
+	Found bool `json:"found,omitempty"`
 }
 
 // CheckRecord is a check of a loop's ladder that passed on a leaf commit, with what the check read besides the
