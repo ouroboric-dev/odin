@@ -41,7 +41,7 @@ paths:
 
 // boundTail is the graph after the planner: readiness, init, and each task's loop, land and move with acceptance.
 const boundTail = `  - { id: ready, kind: tasks, from: plan, leaves: docs/leaves.yaml, back_to: plan }
-  - { id: leaves, kind: init, from: docs/leaves.yaml }
+  - { id: leaves, kind: init, from: docs/leaves.yaml, creates: true }
   - id: tasks
     kind: foreach
     over: tasks

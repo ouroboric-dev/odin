@@ -381,7 +381,7 @@ func prepareProcess(ctx context.Context, o Options, dir string, rv *resolved) (*
 		return nil, err
 	}
 	po := o
-	po.Graph, po.process = pack, true
+	po.Graph, po.process, po.graphRef, po.localLibs = pack, true, rv.res.Record.Graph, rv.res.Record.Local
 	setup, err := Prepare(ctx, po)
 	if err != nil {
 		return nil, err
@@ -503,18 +503,23 @@ func PinLibrary(ctx context.Context, project, config, name, commit string) (*Pin
 }
 
 // checkProcessPack refuses to resume a library run whose process pack is gone, or whose process.json does not hash
-// as run.json recorded: a resume reads the pack the run started with, never the libraries (spec §3.9).
-func (s *State) checkProcessPack() error {
+// as run.json recorded: a resume reads the pack the run started with, never the libraries (spec §3.9). It returns the
+// record that process.json holds.
+func (s *State) checkProcessPack() (schema.Process, error) {
+	var rec schema.Process
 	if s.GraphDir == "" {
-		return errors.New("run.json records a process pack and no graph_dir to find it in; start a new run")
+		return rec, errors.New("run.json records a process pack and no graph_dir to find it in; start a new run")
 	}
 	data, err := os.ReadFile(filepath.Join(s.GraphDir, processFile))
 	if err != nil {
-		return fmt.Errorf("the run's process pack has no %s it can read (%v); a resume reads the pack the run started with, so start a new run", processFile, err)
+		return rec, fmt.Errorf("the run's process pack has no %s it can read (%v); a resume reads the pack the run started with, so start a new run", processFile, err)
 	}
 	if got := sum(data); got != s.ProcessSHA256 {
-		return fmt.Errorf("the process pack changed since the run started (%s: its sha256 is %s, and the run recorded %s); start a new run",
+		return rec, fmt.Errorf("the process pack changed since the run started (%s: its sha256 is %s, and the run recorded %s); start a new run",
 			filepath.Join(s.GraphDir, processFile), shortHash(got), shortHash(s.ProcessSHA256))
 	}
-	return nil
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return rec, fmt.Errorf("%s: %w", filepath.Join(s.GraphDir, processFile), err)
+	}
+	return rec, nil
 }

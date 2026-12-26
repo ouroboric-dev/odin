@@ -320,8 +320,8 @@ func TestARealmWithAnAcceptanceCheckAndNoAcceptanceStackIsRefusedBeforeTheRunSta
 		api.files["templates/leaf/LICENSE"] = "licence\n"
 		api.files["prompts/implementer.md"] = "API.\n"
 		initRefused(t, initAcceptanceRun(t, fake, api), want)
-		if len(fake.Ups) != 0 {
-			t.Error("a sandbox came up before the refusal")
+		if len(fake.Ups) != 1 { // the spec stage's own
+			t.Errorf("%d sandboxes came up before the refusal, want the spec stage's alone", len(fake.Ups))
 		}
 	})
 }

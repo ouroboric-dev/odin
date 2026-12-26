@@ -432,8 +432,8 @@ func TestInitRefusesAWebsiteThatNoCheckCanJudge(t *testing.T) {
 				t.Fatal(err)
 			}
 			initRefused(t, r, c.want)
-			if len(fake.Ups) != 0 {
-				t.Error("a sandbox came up before the refusal")
+			if len(fake.Ups) != 1 { // the spec stage's own
+				t.Errorf("%d sandboxes came up before the refusal, want the spec stage's alone", len(fake.Ups))
 			}
 		})
 	}

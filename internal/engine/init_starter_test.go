@@ -139,7 +139,7 @@ func TestInitWritesTheStarterFilesOfTheRuntimeRealm(t *testing.T) {
 
 	// Run again, init adds no commit.
 	head := git1(t, r.Project, "rev-parse", "HEAD")
-	if err := runInit(ctx, r, schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"}); err != nil {
+	if err := runInit(ctx, r, schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}); err != nil {
 		t.Fatalf("init run again = %v", err)
 	}
 	if again := git1(t, r.Project, "rev-parse", "HEAD"); again != head {
@@ -149,7 +149,7 @@ func TestInitWritesTheStarterFilesOfTheRuntimeRealm(t *testing.T) {
 	// A stop between the write and the commit leaves the plan's file untracked: run again, init commits it.
 	git1(t, r.Project, "rm", "-q", "--cached", "--", "Makefile")
 	git1(t, r.Project, "commit", "-q", "-m", "untrack the Makefile")
-	if err := runInit(ctx, r, schema.Node{ID: "leaves", Kind: schema.KindInit, From: "docs/leaves.yaml"}); err != nil {
+	if err := runInit(ctx, r, schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}); err != nil {
 		t.Fatalf("init run again over an untracked Makefile = %v", err)
 	}
 	if shas := starterCommits(t, r.Project); len(shas) != 2 || !slices.Equal(committedFiles(t, r.Project, shas[0]), []string{"Makefile"}) {

@@ -10,7 +10,7 @@ nodes:
   - { id: plan, kind: agent, role: planner, prompt: prompts/plan.md, scratch: true, max_turns: 8, timeout: 5m, input: [rejection, refusal], output: ygg.plan/v1 }
   - { id: plan-docs, kind: publish, from: plan, to: docs }
   - { id: ready, kind: tasks, from: plan, leaves: docs/leaves.yaml, back_to: plan, returns: 1 }
-  - { id: leaves, kind: init, from: docs/leaves.yaml }
+  - { id: leaves, kind: init, from: docs/leaves.yaml, creates: true }
   - id: tasks
     kind: foreach
     over: tasks
