@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,13 +85,13 @@ func (l leftover) advice(project string) string {
 // findLeftovers lists what the project's runs and bumps left in the engine, when no live ygg holds it: the containers
 // of their sandboxes, their empty pods and, with a grader, its containers. It stops and removes nothing. A thing of
 // another project, or of a run or bump that may be live (mayBeLive), is reported, not listed. runs is the project's runs:
-// those in copies count when it holds them. settled is true when no
+// those in copies count when it holds them. standing is what findGateways says stands. settled is true when no
 // container of a bump is listed.
-func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcopy.Run, f *schema.Factory, report func(level, what, msg string)) (left []leftover, settled bool) {
+func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcopy.Run, f *schema.Factory, report func(level, what, msg string)) (left, standing []leftover, settled bool) {
 	listed, err := d.Leftovers(c.ctx)
 	if err != nil {
 		report("ERROR", "sandboxes", err.Error())
-		return nil, false
+		return nil, nil, false
 	}
 	settled = true // no container of a bump is listed
 	seen := map[string]bool{}
@@ -128,8 +129,8 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcop
 		left = append(left, c.findGraders(d, project, runs, report)...)
 	}
 	// Last: a network goes only once nothing is on it, the sandboxes above among it.
-	left = append(left, c.findGateways(d, project, runs, report)...)
-	return left, settled
+	gone, standing := c.findGateways(d, project, runs, report)
+	return append(left, gone...), standing, settled
 }
 
 // dirsOf is the folders that hold the records of run id: the one in place in project, and those in runs, more than one
@@ -292,18 +293,19 @@ func (c *command) findGraders(d *sandbox.Driver, project string, runs []runcopy.
 }
 
 // findGateways lists the gateway containers and networks that a killed ygg left, by their label, that no live run
-// holds, whatever status the run records. A container that runs stays, with its network: a gateway whose ygg is gone
-// ends by itself after eight seconds, so one that runs is fed by a ygg that no lock here shows. Nothing is said when
-// there is none.
-func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy.Run, report func(level, what, msg string)) (left []leftover) {
+// holds, whatever status the run records. A container that runs or is paused stays, with its network: a gateway whose
+// ygg is gone ends by itself after eight seconds, so one that runs may be fed by a ygg that no lock here shows. These,
+// and what a run holds whose lock cannot be told, are standing: ygg run rm takes no folder of such a run, since the
+// folder is what ties a gateway to its run. Nothing is said when there is none.
+func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy.Run, report func(level, what, msg string)) (left, standing []leftover) {
 	e := gateway.EngineOf(d, "")
 	all, err := gateway.Leftovers(c.ctx, e)
 	if err != nil {
 		report("ERROR", "gateways", err.Error())
-		return nil
+		return nil, nil
 	}
 	if len(all) == 0 {
-		return nil
+		return nil, nil
 	}
 	fed := map[string]bool{} // the runs whose gateway runs
 	containers := 0
@@ -314,23 +316,80 @@ func (c *command) findGateways(d *sandbox.Driver, project string, runs []runcopy
 		} else {
 			containers++
 		}
+		l := leftover{kind: kind, id: g.Run, thing: g.Name, state: g.State, verb: "remove"}
 		dirs := dirsOf(project, runs, g.Run)
+		if len(dirs) == 0 {
+			report("WARN", "gateways", fmt.Sprintf("%s of run %s: this project's folder holds no record of that run: it is of "+
+				"another project, or of another copy of this one, and ygg run clean there removes it. If no folder has the run "+
+				"any more: %s", thing, g.Run, byHand(g)))
+			continue
+		}
+		if idMayBeLive("gateways", g.Run, thing, dirs, report) {
+			if held, known := liveNow(g.Run, dirs); !held && !known {
+				l.state = stateUntold
+				standing = append(standing, l)
+			}
+			continue
+		}
 		switch {
-		case len(dirs) == 0:
-			report("WARN", "gateways", fmt.Sprintf("%s of run %s belongs to another project; ygg run clean in that project removes it", thing, g.Run))
-		case idMayBeLive("gateways", g.Run, thing, dirs, report):
 		case fed[g.Run]:
 		case g.State == "running" || g.State == "paused":
 			fed[g.Run] = true
-			report("WARN", "gateways", fmt.Sprintf("the %s of run %s is %s, so another ygg may be working on the run, and it is left alone; "+
-				"if none is: podman rm -f %s", thing, g.Run, g.State, g.Name))
+			standing = append(standing, l)
+			report("WARN", "gateways", l.stands())
 		default:
-			left = append(left, leftover{kind: kind, id: g.Run, thing: g.Name, state: g.State, verb: "remove",
-				apply: func(ctx context.Context) error { return gateway.RemoveLeftover(ctx, e, g) }})
+			l.apply = func(ctx context.Context) error {
+				// A ygg that took the run since the look has a network of this name, with nothing on it yet.
+				if g.Network {
+					if held, known := liveNow(g.Run, dirs); held || !known {
+						return errors.New("a ygg may be working on the run now, so it is left")
+					}
+				}
+				return gateway.RemoveLeftover(ctx, e, g)
+			}
+			left = append(left, l)
 		}
 	}
 	report("OK", "gateways", fmt.Sprintf("%d gateway container(s) and %d network(s) of ygg runs", containers, len(all)-containers))
-	return left
+	return left, standing
+}
+
+// stateUntold is the state of a standing leftover of a run whose lock cannot be told.
+const stateUntold = "untold"
+
+// liveNow says whether a ygg holds the run id, whose folders here are dirs, in any of its places; known is false
+// when that cannot be told.
+func liveNow(id string, dirs []string) (held, known bool) {
+	if held, known = anyLocked(dirs); held || !known {
+		return held, known
+	}
+	held, known, _ = lockedElsewhere(id, dirs)
+	return held, known
+}
+
+// byHand is the engine's own command that removes g.
+func byHand(g gateway.Leftover) string {
+	switch {
+	case g.Network:
+		return "podman network rm " + g.Name
+	case g.State == "running" || g.State == "paused":
+		return "podman rm -f " + g.Name
+	}
+	return "podman rm " + g.Name
+}
+
+// stands says why a standing gateway is left, and what to do.
+func (l leftover) stands() string {
+	what := fmt.Sprintf("the %s %s of run %s", l.kind, l.thing, l.id)
+	switch l.state {
+	case stateUntold:
+		return fmt.Sprintf("cannot tell whether a ygg works on run %s, which has %s %s", l.id, l.kind, l.thing)
+	case "paused":
+		return what + " is paused, so it is left alone. It does not end by itself, and it still holds the credential; " +
+			"if no ygg works on the run: podman rm -f " + l.thing
+	}
+	return what + " is " + l.state + ", so a ygg may be working on the run, and it is left alone. After a ygg that ended " +
+		"seconds ago: run this again in ten seconds; if it still runs and no ygg works on the run: podman rm -f " + l.thing
 }
 
 // findProcess is the process group that the exec node of a run left running, when no live ygg holds the run. When

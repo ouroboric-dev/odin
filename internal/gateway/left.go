@@ -32,7 +32,7 @@ type Leftover struct {
 }
 
 // Leftovers lists what the engine holds of the gateways of all runs, live ones included: the containers, then the
-// networks.
+// networks. The label alone does not decide: the run is a run id, and the name has the form that ygg gives.
 func Leftovers(ctx context.Context, e gleipnir.Engine) ([]Leftover, error) {
 	podman := runner(e)
 	list := func(into any, args ...string) error {
@@ -62,12 +62,12 @@ func Leftovers(ctx context.Context, e gleipnir.Engine) ([]Leftover, error) {
 	}
 	var left []Leftover
 	for _, c := range containers {
-		if run, ok := c.Labels[gleipnir.Label]; ok && len(c.Names) > 0 {
+		if run := c.Labels[gleipnir.Label]; runID.MatchString(run) && len(c.Names) > 0 && strings.HasPrefix(c.Names[0], "ygg-gateway-"+run+"-") {
 			left = append(left, Leftover{Run: run, Name: c.Names[0], State: strings.ToLower(c.State)})
 		}
 	}
 	for _, n := range networks {
-		if run, ok := n.Labels[gleipnir.Label]; ok {
+		if run := n.Labels[gleipnir.Label]; runID.MatchString(run) && n.Name == "ygg-gw-"+run {
 			left = append(left, Leftover{Run: run, Name: n.Name, Network: true})
 		}
 	}

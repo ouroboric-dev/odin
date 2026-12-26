@@ -45,6 +45,8 @@ func stubEngine(t *testing.T) (log string) {
 	write("podman", `d=$(dirname "$0")
 echo "podman $*" >> "$d/calls.log"
 answer() { if [ -f "$d/$1" ]; then cat "$d/$1"; else echo "$2"; fi; }
+case "$*" in *"ls --filter label=dev.ouroboric.ygg.gateway"* | *"ps -a --filter label=dev.ouroboric.ygg.gateway"*) [ -f "$d/fail-gateway-list" ] && { echo "the engine is busy" >&2; exit 1; } ;; esac
+[ "$1 $2" = "network rm" ] && [ -f "$d/fail-network-rm" ] && { echo "the network is in use" >&2; exit 1; }
 [ "$1 $2" = "network ls" ] && { answer gateway-networks "[]"; exit 0; }
 case "$1" in
   info) echo "$(answer rootless true) 5.7.1" ;;

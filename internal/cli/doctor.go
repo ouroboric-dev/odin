@@ -603,7 +603,8 @@ func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath st
 		report("OK", "devcontainer", "CLI "+v)
 	}
 	c.checkGatewayImage(d, configPath, f, report)
-	left, settled := c.findLeftovers(d, project, runs, f, report)
+	// What the engine's labels say is in these lines, so no control character of it is printed.
+	left, _, settled := c.findLeftovers(d, project, runs, f, func(level, what, msg string) { report(level, what, shown(msg)) })
 	for _, l := range left {
 		report("WARN", l.what(), l.advice(project))
 	}
@@ -613,9 +614,10 @@ func (c *command) checkSandbox(project string, runs []runcopy.Run, configPath st
 // stopLeftovers stops the containers, and removes the empty pods and the grader containers, that the project's runs
 // left, as ygg doctor does, through the same code: ygg run rm calls it before a run's folder goes, since the folder is
 // how a container is tied to its run. Each WARN line, a thing it stopped, is printed as doctor prints it; its ERROR
-// lines are the error. A config with no sandbox section has no container to stop. It checks nothing else, so a run
+// lines are the error. A gateway that stands for one of the runs going stops it before anything is stopped or
+// removed: going says which runs those are. A config with no sandbox section has no container to stop. It checks nothing else, so a run
 // whose ledger or config doctor would fault can still be cleaned.
-func (c *command) stopLeftovers(project string, f *schema.Factory) error {
+func (c *command) stopLeftovers(project string, f *schema.Factory, going func(id string) bool) error {
 	if f == nil || f.Sandbox == nil {
 		return nil
 	}
@@ -629,7 +631,17 @@ func (c *command) stopLeftovers(project string, f *schema.Factory) error {
 		}
 	}
 	if d, done, ok := c.engine(f, report); ok {
-		left, _ := c.findLeftovers(d, project, nil, f, report)
+		left, standing, _ := c.findLeftovers(d, project, nil, f, report)
+		var stays []string
+		for _, l := range standing {
+			if going(l.id) {
+				stays = append(stays, l.stands())
+			}
+		}
+		if len(stays) > 0 {
+			done()
+			return errors.New(strings.Join(append(errs, stays...), "; "))
+		}
 		c.applyLeftovers(project, left, report)
 		done()
 	}

@@ -300,7 +300,14 @@ func (c *command) runsRm(args []string) int {
 	if level != runclean.Forget {
 		unfinished = c.unfinishedItems(plan)
 	}
-	removed, err := runclean.Apply(plan, idx, probe, func(p string) error { return c.stopLeftovers(p, factory) })
+	removed, err := runclean.Apply(plan, idx, probe, func(p string) error {
+		return c.stopLeftovers(p, factory, func(id string) bool {
+			// A clone goes whole, with every run that it holds.
+			return slices.ContainsFunc(plan.Decisions, func(d runclean.Decision) bool {
+				return !d.Refused && d.Project == p && (d.Run == id || d.Level == runclean.Clone)
+			})
+		})
+	})
 	for _, u := range unfinished {
 		if slices.Contains(removed, u.dir) {
 			c.givenUp(u)

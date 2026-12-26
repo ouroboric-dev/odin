@@ -70,14 +70,6 @@ func (c *command) sandbox(args []string) int {
 		return ExitFailed
 	}
 	fmt.Fprintf(c.out, "Built:\n  %s\n  %s\n", fimgs.Work, fimgs.Firewall)
-	// One for all realms: the gateway holds no stack.
-	fmt.Fprintln(c.out, "Building the gateway's image.")
-	gimg, err := gleipnir.Build(c.ctx, gateway.EngineOf(d, work))
-	if err != nil {
-		fmt.Fprintf(c.err, "ygg: building the gateway's image failed: %v\n", err)
-		return ExitFailed
-	}
-	fmt.Fprintf(c.out, "Built the gateway's image:\n  %s\n", gimg)
 	for _, st := range stacks {
 		if st.dir != "" {
 			fmt.Fprintf(c.out, "Building the stack %s from the realm's context.\n", st.ref)
@@ -105,6 +97,28 @@ func (c *command) sandbox(args []string) int {
 			return ExitFailed
 		}
 	}
+	// Last, so that a failure here takes no stack from an operator who needs no gateway. One for all realms: the
+	// gateway holds no stack.
+	return c.buildGateway(gateway.EngineOf(d, work))
+}
+
+// buildGateway builds the gateway's image, unless the engine has it.
+func (c *command) buildGateway(e gleipnir.Engine) int {
+	switch has, err := gateway.HasImage(c.ctx, e); {
+	case err != nil:
+		fmt.Fprintf(c.err, "ygg: cannot tell whether the gateway's image is there: %v\n", err)
+		return ExitFailed
+	case has:
+		fmt.Fprintf(c.out, "The gateway's image is there already:\n  %s\n", gleipnir.Image())
+		return ExitDone
+	}
+	fmt.Fprintln(c.out, "Building the gateway's image.")
+	img, err := gleipnir.Build(c.ctx, e)
+	if err != nil {
+		fmt.Fprintf(c.err, "ygg: building the gateway's image failed: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprintf(c.out, "Built the gateway's image:\n  %s\n", img)
 	return ExitDone
 }
 

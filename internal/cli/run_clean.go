@@ -326,7 +326,7 @@ func (c *command) cleanFind(p *cleanProject) (left []leftover, failed bool) {
 		return left, true
 	}
 	defer done()
-	found, _ := c.findLeftovers(d, p.dir, p.runs, p.factory, report)
+	found, _, _ := c.findLeftovers(d, p.dir, p.runs, p.factory, report)
 	found = slices.DeleteFunc(found, func(l leftover) bool { return l.kind != leftBump && slices.Contains(p.live, l.id) })
 	return append(left, found...), failed
 }
