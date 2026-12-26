@@ -221,7 +221,8 @@ func (l *loopSteps) Implement(ctx context.Context, attempt int, in jormungandr.I
 // Check runs one check of the ladder in the leaf, on the work the attempt committed, and puts the leaf
 // back to that commit afterwards (backlog B-004). The check is typed (gleipnir's checks.Spec.Typed, ruling
 // R28): its result (ygg.check/v1) gives one finding per failure, the tests that failed and the tests that
-// passed, which settle disputes (ruling R23). A failing check always reports at least one finding. A check
+// passed, which settle disputes (ruling R23). A commit that does not hold the same design fails before the check runs
+// (commitDesign). A failing check always reports at least one finding. A check
 // that could not run, because the sandbox failed under it, is an error. How it ended is kept in the loop's
 // record, for the sessions after it.
 //
@@ -242,6 +243,19 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	argv := rl.Pack.Checks[name]
 	if len(argv) == 0 {
 		return jormungandr.CheckOutcome{}, &nodeFailure{fmt.Errorf("the realm %s defines no check %s", rl.Name, name)}
+	}
+	commit, err := leafHead(ctx, r, n.Repo)
+	if err != nil {
+		return jormungandr.CheckOutcome{}, err
+	}
+	if why, err := commitDesign(ctx, r, rl, n, commit); err != nil {
+		return jormungandr.CheckOutcome{}, err
+	} else if why != "" {
+		res, err := designResult(name, filepath.Join(r.Dir, rel), why)
+		if err != nil {
+			return jormungandr.CheckOutcome{}, err
+		}
+		return l.judge(ctx, rl, attempt, name, rel, res, "the commit does not hold the same design, so the check did not run", run.FormFull)
 	}
 	spec, env, plan, err := l.captureSpec(rl, name, argv)
 	if err != nil {

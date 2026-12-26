@@ -9,8 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -201,5 +203,56 @@ func TestTheHashOfALeafsOwnDesign(t *testing.T) {
 				t.Errorf("a commit that is not there gives %q and no error", got)
 			}
 		})
+	}
+}
+
+// The commit holds the same design as the one that the website is judged by.
+func TestTheCommitHoldsTheSameDesign(t *testing.T) {
+	t.Parallel()
+	in, err := design.Load("../../testdata/design-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "design"), os.DirFS("../../testdata/design-input")); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(args ...[]string) string {
+		t.Helper()
+		var out string
+		for _, a := range append(args, []string{"commit", "-q", "--allow-empty", "-m", "a leaf"}, []string{"rev-parse", "HEAD"}) {
+			if out, err = git.Run(ctx, dir, a...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	whole := commit([]string{"init", "-q"}, []string{"add", "-A", "-f"})
+	less := commit([]string{"rm", "-q", "--cached", "design/tokens.json"})
+	if got, err := design.Load(filepath.Join(dir, "design")); err != nil || got.SHA256 != in.SHA256 {
+		t.Fatalf("the test changed more than the commit: %v", err)
+	}
+	site := &realm.Realm{Pack: &schema.Pack{Leaf: &schema.PackRecipe{UI: true}}}
+	tool := &realm.Realm{Pack: &schema.Pack{Leaf: &schema.PackRecipe{}}}
+	other := strings.Repeat("0", 64)
+	for name, c := range map[string]struct {
+		rl          *realm.Realm
+		run, own    string
+		commit, why string
+	}{
+		"its own":                   {site, "", in.SHA256, whole, ""},
+		"the run's":                 {site, in.SHA256, "", whole, ""},
+		"a file less, its own":      {site, "", in.SHA256, less, "tokens.json"},
+		"a file less, the run's":    {site, in.SHA256, "", less, "tokens.json"},
+		"another one":               {site, "", other, whole, "design/"},
+		"no hash":                   {site, "", "", less, ""},
+		"a leaf that is no website": {tool, in.SHA256, "", less, ""},
+	} {
+		r := &Run{State: &State{DesignSHA256: c.run, Leaves: map[string]LeafRecord{"repos/web": {DesignSHA256: c.own}}},
+			Setup: &Setup{Repos: map[string]tree.Node{"repos/web": {Dir: dir, GitDir: filepath.Join(dir, ".git")}}}}
+		why, err := r.DesignProblem(ctx, c.rl, "repos/web", c.commit)
+		if err != nil || (why == "") != (c.why == "") || !strings.Contains(why, c.why) {
+			t.Errorf("%s: DesignProblem() = %q, %v; want %q", name, why, err, c.why)
+		}
 	}
 }

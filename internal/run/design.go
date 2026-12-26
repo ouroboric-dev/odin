@@ -105,6 +105,26 @@ func (s *Setup) designNotes(ctx context.Context) []string {
 // oneLine is the text of err on one line.
 func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
 
+// DesignProblem says on one line why the design/ of commit, of the leaf at repo of the realm rl, is not the one that the
+// leaf is judged by (State.DesignHash), or "" when it is. It reads the commit with git. A leaf
+// that is no website, or that has no hash, has none to hold: the realm's check judges that one.
+func (r *Run) DesignProblem(ctx context.Context, rl *realm.Realm, repo, commit string) (string, error) {
+	want := r.State.DesignHash(repo)
+	if want == "" || !isWebsite(rl) {
+		return "", nil
+	}
+	got, why, err := ownDesign(ctx, r.Setup.Repos[repo], commit)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s: its design/ at %s cannot be read: %w", repo, commit, err)
+	case got == want:
+		return "", nil
+	case got != "":
+		why = fmt.Sprintf("the run records sha256:%s for design/, and the commit has sha256:%s", want, got)
+	}
+	return why, nil
+}
+
 // ownDesign is the hash of the design/ that the leaf n has at commit, as design.Load gives it for a folder with these
 // files. When it has none that Load would take, the hash is "" and why says on one line what is wrong, with the file. It is
 // an error when git cannot read the commit.

@@ -269,6 +269,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the realm's check fails. The hash is of the files as git holds them, so a `.gitattributes` that rewrites a file of
   `design/` at checkout, such as its line ends, makes the check fail. `--design` counts for every leaf. A record of a
   passed check holds the hash that the check was given, and the land uses the check again only when it is the leaf's.
+  The commit holds the same design: before each check of a loop's attempt, and at the landing, Odin compares `design/` of
+  the commit itself with the hash the leaf is judged by, on the host, from git (`commitDesign`), with `--design` too. An
+  attempt that breaks the rule fails with a finding that says so, and nothing lands.
   A leaf whose `design/` git cannot read stops the run where the leaf joins it, before its branch is made, so a resume
   goes on once it can be read. The start of a run without `--design` says that the run cannot change the `design/` of a
   website, and names each website of the project whose `design/` is not sound, cannot be read or is not checked out

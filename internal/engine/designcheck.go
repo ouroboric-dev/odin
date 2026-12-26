@@ -2,9 +2,17 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 
+	"github.com/ouroboric-dev/gleipnir/checks"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/run"
 )
 
 // DesignEnv names to a command in a leaf's sandbox the sha256 of the run's design input or, without one, of the leaf's
@@ -27,6 +35,56 @@ func (d designRunner) Run(ctx context.Context, c gungnir.Cmd) (gungnir.ExecResul
 	env[DesignEnv] = d.sha256
 	c.Env = env
 	return d.runner.Run(ctx, c)
+}
+
+// commitDesign says why commit, of n's leaf, fails the rule that the commit holds the same design, for the session that
+// mends it, or "" when it keeps it (run.DesignProblem). Odin asks it on the host before each check of a loop's attempt and
+// again at the landing.
+func commitDesign(ctx context.Context, r *run.Run, rl *realm.Realm, n schema.Node, commit string) (string, error) {
+	why, err := r.DesignProblem(ctx, rl, n.Repo, commit)
+	if err != nil || why == "" {
+		return "", err
+	}
+	return fmt.Sprintf("the commit does not hold the same design: %s. No task changes design/: put each file of it back as the task found it, and delete what was added. "+
+		"When a person changed design/ on main during the run, no task can mend this: start a new run.", why), nil
+}
+
+// landsDesign is commitDesign for the landing of merge node n: a *checkFailed, with its log and its line in the ledger,
+// when commit does not hold the same design.
+func landsDesign(ctx context.Context, r *run.Run, n schema.Node, attempt int, commit string) error {
+	rl, err := r.Setup.NodeRealm(n)
+	if err != nil {
+		return &nodeFailure{err}
+	}
+	why, err := commitDesign(ctx, r, rl, n, commit)
+	if err != nil || why == "" {
+		return err
+	}
+	log := filepath.Join(r.Dir, "logs", fmt.Sprintf("%s-%d-%s.log", n.ID, attempt, designCopy))
+	if err := writeLog(log, why); err != nil {
+		return err
+	}
+	if err := r.Log(gungnir.Event{Name: gungnir.EventCheckResult, Node: n.ID, Attempt: attempt, Result: designCopy + ": " + firstLine(why)}); err != nil {
+		return err
+	}
+	return &checkFailed{name: designCopy, err: errors.New("the commit does not hold the same design"), log: log}
+}
+
+// designResult is the result of a check that did not run, since the commit does not hold the same design: one failure
+// that says so. log is where it is written.
+func designResult(name, log, why string) (checks.Result, error) {
+	if err := writeLog(log, why); err != nil {
+		return checks.Result{}, err
+	}
+	return checks.Result{Name: name, ExitCode: 1, Tail: why, Log: log, TypedRun: true,
+		Typed: &schema.CheckResult{Check: name, ExitCode: 1, Failures: []schema.CheckFailure{{Kind: designCopy, Message: why}}}}, nil
+}
+
+func writeLog(path, text string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(text+"\n"), 0o644) //nolint:gosec // as readable as the other logs of the run
 }
 
 // envRunner gives every command it runs variables of its own, besides the command's.

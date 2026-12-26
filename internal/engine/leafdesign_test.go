@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/design"
@@ -258,18 +259,78 @@ func TestEachWebsiteIsGivenTheHashOfItsOwnDesign(t *testing.T) {
 	}
 }
 
-// What a session does to design/ changes nothing of what the checks compare with, in its own task and in the next one,
-// which starts from it.
+const notTheSame = "the commit does not hold the same design"
+
+// What a session does to design/ changes nothing of what the checks compare with, in its own task and in the next one.
+// The attempt that changed it fails before any check runs, and the next session is told.
 func TestASessionThatChangesTheDesignChangesNoHash(t *testing.T) {
 	t.Parallel()
 	files, hash := ownDesign(t, "")
+	page := "design/reference/playground.html"
+	was := strings.ReplaceAll(strings.TrimSuffix(files[page], "\n"), `"`, `\"`)
+	attempts := builds("one", page, "mine") + strings.TrimPrefix(builds("one", page, was), "  one:\n")
 	r, fake := websites(t, websiteNodes("one", "repos/web")+websiteNodes("two", "repos/web"),
-		builds("one", "design/reference/more.css", ".more {}")+builds("two", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files})
+		attempts+builds("two", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files})
 	toTheEnd(t, r)
-	if in, err := design.Load(filepath.Join(r.RepoDir("repos/web"), "design")); err != nil || in.SHA256 == hash {
-		t.Fatalf("the session did not change design/ (%v)", err)
-	}
 	wantHashes(t, r, fake, "repos/web", hash, hash, hash, hash)
+	raised := eventsNamed(t, r, gungnir.EventFindingRaised)
+	if len(raised) != 1 || !strings.Contains(raised[0].Note, notTheSame) || raised[0].Attempt != 1 {
+		t.Errorf("the findings are %+v, want one of attempt 1 that says %q", raised, notTheSame)
+	}
+	if got := r.State.Loops["one"].State.Attempt; got != 2 {
+		t.Errorf("the task took %d attempts, want 2", got)
+	}
+}
+
+// The commit that lands holds the design that the website is judged by: the one of the run's design input too. Here the
+// loop's checks passed, and the branch got another commit since.
+func TestALandingHoldsTheSameDesign(t *testing.T) {
+	t.Parallel()
+	input, _ := designFixture(t)
+	for name, c := range map[string]struct{ design, recheck string }{
+		"its own":                     {"", ""},
+		"the run's":                   {input, ""},
+		"its own, with checks kept":   {"", ", recheck: changed"},
+		"the run's, with checks kept": {input, ", recheck: changed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files, _ := ownDesign(t, "")
+			nodes := "  - { id: one, kind: merge, repo: repos/web, checks: [gate]" + c.recheck + " }\n"
+			r, _ := websites(t, nodes, "", c.design, map[string]map[string]string{"repos/web": files})
+			web, err := r.Leaf("repos/web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			main, err := web.Rev(bg, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := web.Git(bg, "rm", "-q", "design/tokens.json"); err != nil {
+				t.Fatal(err)
+			}
+			head, _, err := web.Checkpoint(bg, "a commit with another design")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rl, err := r.Setup.RealmOf("repos/web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := r.State.Leaves["repos/web"]
+			rec.Checkpoint = head
+			rec.Checked = []run.CheckRecord{{Check: "gate", Commit: head, Main: main, RealmSHA256: rl.Hash,
+				DesignSHA256: r.State.DesignHash("repos/web"), Loop: "one", Attempt: 1, Ended: time.Now().UTC()}}
+			r.State.Leaves["repos/web"] = rec
+			out, err := Advance(bg, r)
+			if err != nil || out.Status != run.StatusFailed || !strings.Contains(ledgerText(t, r), notTheSame) {
+				t.Errorf("Advance() = %+v, %v, want a landing that is refused because %s\n%s", out, err, notTheSame, ledgerText(t, r))
+			}
+			if after, err := web.Rev(bg, "main"); err != nil || after != main {
+				t.Errorf("main moved to %s (%v)", after, err)
+			}
+		})
+	}
 }
 
 // A design/ that Odin's reader refuses, or none, gives no hash: the realm's check then fails, as it is for the check to say.
@@ -296,17 +357,24 @@ func TestAnUnsoundDesignGivesNoHash(t *testing.T) {
 	}
 }
 
-// The design input of the run counts for every website, whatever each holds.
+// The design input of the run counts for every website: one that holds it passes, and one that holds a design of its own
+// fails.
 func TestTheRunsDesignInputWins(t *testing.T) {
 	t.Parallel()
 	dir, in := designFixture(t)
-	shop, _ := ownDesign(t, "/* the shop */\n")
+	shop, _ := ownDesign(t, "")
 	site, _ := ownDesign(t, "/* the site */\n")
 	r, fake := websites(t, websiteNodes("shop", "repos/shop")+websiteNodes("site", "repos/site"),
 		builds("shop", "a.txt", "a")+builds("site", "a.txt", "a"), dir, map[string]map[string]string{"repos/shop": shop, "repos/site": site})
-	toTheEnd(t, r)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped || out.Gate != "site" {
+		t.Fatalf("Advance() = %+v, %v, want a stop at the site\n%s", out, err, ledgerText(t, r))
+	}
 	wantHashes(t, r, fake, "repos/shop", in.SHA256, in.SHA256)
-	wantHashes(t, r, fake, "repos/site", in.SHA256, in.SHA256)
+	wantHashes(t, r, fake, "repos/site")
+	raised := eventsNamed(t, r, gungnir.EventFindingRaised)
+	if len(raised) != 1 || raised[0].Node != "site" || !strings.Contains(raised[0].Note, notTheSame+": the run records sha256:"+in.SHA256) {
+		t.Errorf("the findings are %+v, want one of the site that names the hash of the run's design input", raised)
+	}
 	for repo, l := range r.State.Leaves {
 		if l.DesignSHA256 != "" {
 			t.Errorf("%s records a hash of its own, %s", repo, l.DesignSHA256)
@@ -350,8 +418,11 @@ func TestAResumedRunKeepsTheHash(t *testing.T) {
 	if got := r.State.Leaves["repos/web"].DesignSHA256; got != hash {
 		t.Errorf("the resumed run has the hash %q, want %s", got, hash)
 	}
-	toTheEnd(t, r)
-	wantHashes(t, r, fake, "repos/web", hash, hash)
+	// The task passes with the recorded hash. What would land has the other design by then, so the landing is refused.
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusFailed || !strings.Contains(ledgerText(t, r), "one-merge") || !strings.Contains(ledgerText(t, r), notTheSame) {
+		t.Fatalf("Advance() = %+v, %v, want a landing that is refused\n%s", out, err, ledgerText(t, r))
+	}
+	wantHashes(t, r, fake, "repos/web", hash)
 }
 
 // A leaf with no user interface has no design to be checked against, whatever its folder design/ holds.

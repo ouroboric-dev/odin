@@ -266,6 +266,13 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	began := time.Now()
 	spec := merge.Spec{Leaf: l, Branch: rec.Branch, Base: "main", Lock: r.LockFile(n.Repo),
 		Check: func(ctx context.Context) error {
+			head, err := l.Head(ctx)
+			if err != nil {
+				return err
+			}
+			if err := landsDesign(ctx, r, n, attempt, head); err != nil { // the commit that lands holds the same design
+				return err
+			}
 			return tidied(ctx, l, runChecks(ctx, r, n, attempt, n.Checks, n.Repo, l.Dir()))
 		}}
 	var kept []run.CheckRecord // the records the gate kept, when it ran no check
@@ -333,7 +340,7 @@ const recheckBound = 24 * time.Hour
 // keptChecks says whether the records cover every check of the merge node n's list on head, the branch's head with
 // base merged in, and returns them (change checks-run-once). Each record must be of head, ended on base, with the
 // realm pin, the design hash, the consumed contract's commit and the binding contract's variables that the gate would
-// give the check now, less than recheckBound before now. Anything missing, different or unreadable is a no: the gate then runs every check.
+// give the check now, less than recheckBound before now, and head holds the same design. Anything missing, different or unreadable is a no: the gate then runs every check.
 func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.CheckRecord, head, base string, now time.Time) ([]run.CheckRecord, bool) {
 	if len(n.Checks) == 0 {
 		return nil, false
@@ -341,6 +348,9 @@ func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.Ch
 	rl, err := r.Setup.NodeRealm(n)
 	if err != nil || rl.Hash == "" {
 		return nil, false
+	}
+	if why, err := r.DesignProblem(ctx, rl, n.Repo, head); err != nil || why != "" {
+		return nil, false // the gate then says it (landsDesign)
 	}
 	contract, err := apiContractOf(ctx, r, n)
 	if err != nil {

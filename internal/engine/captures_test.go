@@ -69,6 +69,7 @@ func newCaptureRun(t *testing.T, fixture, skip, extra string) *captureRun {
 func newCaptureRunOf(t *testing.T, nodes, more string, agents func(*run.Run), fixture, skip, extra string) *captureRun {
 	t.Helper()
 	dir, _ := designFixture(t)
+	web, _ := ownDesign(t, "") // the website holds its copy of the design input, as init gives it
 	realms := uiRealms(true)
 	realms[0].files["u.md"] = "Design the interface.\n"
 	realms[0].files["p.md"] = "Build.\n"
@@ -85,7 +86,7 @@ func newCaptureRunOf(t *testing.T, nodes, more string, agents func(*run.Run), fi
 	host := t.TempDir()
 	sb := &sandboxfake.Sandbox{Dirs: map[string]string{CapturesDir: host}}
 	r := startRealms(t, realmsSetup{nodes: nodes, realms: realms, design: dir, sandbox: sb,
-		leaves: map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"},
+		leaves: map[string]string{"repos/web": "midgard-react", "repos/api": "helheim-go"}, leafFiles: map[string]map[string]string{"repos/web": web},
 		script: "steps:\n" + step("spec", uiSpec(t)) + step("ui-design", scriptOutput(t, schema.ContractUI, stateUI())) + more})
 	if agents != nil {
 		agents(r)
