@@ -40,7 +40,7 @@ func (c *command) workspace(args []string) int {
 			return c.refuse(err)
 		}
 		for _, e := range all {
-			fmt.Fprintf(c.out, "%s\t%s\n", e.Name, e.Dir)
+			shell.Tell(c.out, "%s\t%s\n", e.Name, e.Dir)
 		}
 		return ExitDone
 	case "remove":
@@ -53,7 +53,7 @@ func (c *command) workspace(args []string) int {
 		// The entry is gone: an index that cannot be rewritten is a warning, since lines of a workspace the list does
 		// not hold show on no page.
 		if err := runindex.Open(cfg).Forget(rest[0]); err != nil {
-			fmt.Fprintf(c.err, "ygg: warning: workspace %s is removed from the list, but its lines stay in the run index (%v). "+
+			shell.Tell(c.err, "ygg: warning: workspace %s is removed from the list, but its lines stay in the run index (%v). "+
 				"No page shows them while the list holds no workspace %s; if you add it again they come back with it, "+
 				"and %s adds the runs they miss.\n", rest[0], err, rest[0],
 				shell.Line("ygg", "dashboard", "workspace", "reindex", rest[0]))
@@ -75,7 +75,7 @@ func (c *command) workspaceAdd(list *workspace.List, name, dir string) int {
 	}
 	err := workspace.WriteConfig(dir, name)
 	if errors.Is(err, workspace.ErrConfigExists) {
-		fmt.Fprintf(c.out, "%s holds a factory.yaml, left as it is; add this line to it:\nworkspace: %s\n", dir, name)
+		shell.Tell(c.out, "%s holds a factory.yaml, left as it is; add this line to it:\nworkspace: %s\n", dir, name)
 		return ExitDone
 	}
 	if err != nil {
@@ -114,11 +114,11 @@ func (c *command) workspaceReindex(cfg string, list *workspace.List, args []stri
 	}
 	added, unread, err := runindex.Open(cfg).ReindexWith(e.Name, filepath.Clean(root), work)
 	for _, u := range unread {
-		fmt.Fprintf(c.err, "ygg: warning: a run is not added: %s\n", shown(u.Error()))
+		shell.Tell(c.err, "ygg: warning: a run is not added: %s\n", shown(u.Error()))
 	}
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "%d run(s) added to the index of workspace %s.\n", added, e.Name)
+	shell.Tell(c.out, "%d run(s) added to the index of workspace %s.\n", added, e.Name)
 	return ExitDone
 }

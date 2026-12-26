@@ -11,6 +11,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/report"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // report runs ygg run report: it writes report.md into the run's folder (spec §10.3). With --commit it also commits
@@ -34,7 +35,7 @@ func (c *command) report(args []string) int {
 		return c.refuse(fmt.Errorf("--output and --config are for --redact"))
 	}
 	if len(pos) > 1 || (!redactIt && len(pos) != 1) {
-		fmt.Fprintf(c.err, "ygg run report: want one run id, got %d\n%s", len(pos), usage)
+		shell.Tell(c.err, "ygg run report: want one run id, got %d\n%s", len(pos), shell.Own(usage))
 		return ExitRefused
 	}
 	if len(pos) == 1 {
@@ -81,7 +82,7 @@ func (c *command) report(args []string) int {
 	if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "report: %s\n", path)
+	shell.Tell(c.out, "report: %s\n", path)
 	if !commit {
 		return ExitDone
 	}
@@ -98,6 +99,6 @@ func (c *command) report(args []string) int {
 	if _, err := git.Run(c.ctx, project, "commit", "-q", "-m", "Report of run "+pos[0], "--", rel); err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "committed: %s\n", rel)
+	shell.Tell(c.out, "committed: %s\n", rel)
 	return ExitDone
 }

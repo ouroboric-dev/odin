@@ -307,7 +307,7 @@ func TestBacklogGet(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}
-		want := "key: A-1\ntitle: first\nstage: active\nstate: doing\nurl: https://tracker.example/A-1\n\nthe body\n"
+		want := "key: A-1\ntitle: first\nstage: active\nstate: doing\nurl: https://tracker.example/A-1\n\n  the body\n"
 		if out != want {
 			t.Errorf("out %q, want %q", out, want)
 		}
@@ -322,10 +322,10 @@ func TestBacklogGet(t *testing.T) {
 
 	t.Run("no url", func(t *testing.T) {
 		t.Parallel()
-		it := `{"ref":"r","key":"A-1","title":"t","body":"b","state":"open"}`
+		it := `{"ref":"r","key":"A-1","title":"t","body":"b\nkey: A-9\n\nc","state":"open"}`
 		project, config, _ := backlogSetup(t, get(it))
 		_, out, _ := runBacklog(t, "get", "A-1", "--project", project, "--config", config)
-		if out != "key: A-1\ntitle: t\nstage: triage\nstate: open\n\nb\n" {
+		if out != "key: A-1\ntitle: t\nstage: triage\nstate: open\n\n  b\n  key: A-9\n\n  c\n" {
 			t.Errorf("out %q", out)
 		}
 	})

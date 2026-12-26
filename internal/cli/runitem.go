@@ -18,6 +18,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runname"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // readItem reads the ready tracker item that --item names, while run.Start prepares the run (Options.ReadItem): a
@@ -25,7 +26,7 @@ import (
 func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 	key := f.item
 	refuse := func(format string, a ...any) (*run.Item, *itemTracker, int) {
-		fmt.Fprintf(c.err, "ygg run: "+format+"\n", a...)
+		shell.Tell(c.err, "ygg run: "+format+"\n", a...)
 		return nil, nil, ExitRefused
 	}
 	cfg, err := c.trackerConfig(f.project, f.project, f.config)
@@ -117,10 +118,10 @@ func privateProject(project string) bool {
 func (t *itemTracker) warnCannot(w io.Writer) {
 	key := t.state.Item
 	if t.can == nil || !t.can.Comment {
-		fmt.Fprintf(w, "tracker cannot comment: the run sends no comment to %s\n", key)
+		shell.Tell(w, "tracker cannot comment: the run sends no comment to %s\n", key)
 	}
 	if t.moves && (t.can == nil || !t.can.State) {
-		fmt.Fprintf(w, "tracker cannot change state: the run moves %s nowhere\n", key)
+		shell.Tell(w, "tracker cannot change state: the run moves %s nowhere\n", key)
 	}
 }
 
@@ -189,7 +190,7 @@ func (t *itemTracker) kept(req gungnir.TrackerRequest, err error) error {
 func (t *itemTracker) started(ctx context.Context, w io.Writer) {
 	t.warnCannot(w)
 	if err := t.send(ctx, w, "started", gungnir.TrackerStageActive, []string{spaced(run.ShownName(t.state))}); err != nil {
-		fmt.Fprintf(w, "ygg: warning: item %s: %v\n", t.state.Item, err)
+		shell.Tell(w, "ygg: warning: item %s: %v\n", t.state.Item, err)
 	}
 }
 
@@ -212,7 +213,7 @@ const (
 // first looks for a change of the item. What was sent is kept in run.json, in dir, once the send succeeded.
 func (t *itemTracker) once(ctx context.Context, w io.Writer, moment string, stage *gungnir.TrackerStage, sent string, lines []string, dir string) {
 	if err := t.tell(ctx, w, moment, stage, sent, lines, dir); err != nil {
-		fmt.Fprintf(w, "ygg: warning: item %s: %v\n", t.state.Item, err)
+		shell.Tell(w, "ygg: warning: item %s: %v\n", t.state.Item, err)
 	}
 }
 
@@ -250,11 +251,11 @@ func (t *itemTracker) warnChanged(ctx context.Context, w io.Writer) {
 		if errors.As(err, &ae) {
 			what = string(ae.Err.Kind)
 		}
-		fmt.Fprintf(w, "ygg: warning: item %s: %s\n", key, spaced(what))
+		shell.Tell(w, "ygg: warning: item %s: %s\n", key, spaced(what))
 		return
 	}
 	if gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body) != t.state.ItemRevision {
-		fmt.Fprintf(w, "item %s changed since the run started (its title or body); the run works from its copy in item.json\n", key)
+		shell.Tell(w, "item %s changed since the run started (its title or body); the run works from its copy in item.json\n", key)
 	}
 }
 
@@ -319,7 +320,7 @@ func (c *command) itemMoment(r *run.Run, code int) {
 	}
 	t, err := c.trackerOf(r)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
+		shell.Tell(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
 		return
 	}
 	t.once(c.ctx, c.err, m.name, m.stage, m.sent, m.lines, r.Dir)
@@ -392,7 +393,7 @@ func refusedMove(err error, req gungnir.TrackerRequest) (string, bool) {
 // resendComment prints skipped, drops the move from req and sends the comment alone, when there is one. It returns the
 // request it sent.
 func resendComment(ctx context.Context, cfg *backlog.Config, w io.Writer, req gungnir.TrackerRequest, skipped, comment string) (gungnir.TrackerRequest, error) {
-	fmt.Fprintln(w, skipped)
+	shell.Tell(w, "%s\n", skipped)
 	req.State, req.Expected, req.Comment = "", "", comment
 	if comment == "" {
 		return req, nil
@@ -509,7 +510,7 @@ func (c *command) checkThenSendPending(f *flags, id string, goesOn bool) (done f
 // work. It removes the file when the tracker takes the update, and warns and keeps it when not. It never changes the exit code.
 func (c *command) sendPending(project, id string) {
 	if item, err := c.sendKept(project, id); err != nil {
-		fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", item, err)
+		shell.Tell(c.err, "ygg: warning: item %s: %v\n", item, err)
 	}
 }
 
@@ -567,7 +568,7 @@ func (c *command) sendKept(project, id string) (item string, err error) {
 	if req.State != "" {
 		s.ItemState = req.State
 		if err := s.Save(dir); err != nil {
-			fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
+			shell.Tell(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
 		}
 	}
 	return s.Item, nil

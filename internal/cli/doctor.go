@@ -50,10 +50,10 @@ func (c *command) doctor(args []string) int {
 	report := func(level, what, msg string) {
 		what, msg = shown(what), shown(msg) // both can hold a text of a repository, a run or the engine
 		if level == "fix" {
-			fmt.Fprintf(c.out, "fix: %s\n", msg)
+			shell.Tell(c.out, "fix: %s\n", msg)
 			return
 		}
-		fmt.Fprintf(c.out, "%-5s %s: %s\n", level, what, msg)
+		shell.Tell(c.out, "%-5s %s: %s\n", level, what, msg)
 		if level == "ERROR" {
 			bad = true
 		}
@@ -638,7 +638,7 @@ func (c *command) stopLeftovers(project string, f *schema.Factory, going func(id
 		case "ERROR":
 			errs = append(errs, what+": "+msg)
 		case "WARN":
-			fmt.Fprintf(c.out, "%-5s %s: %s\n", level, what, shown(msg))
+			shell.Tell(c.out, "%-5s %s: %s\n", level, what, shown(msg))
 		}
 	}
 	if d, done, ok := c.engine(f, report); ok {

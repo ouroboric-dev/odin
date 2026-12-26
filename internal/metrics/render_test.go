@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +115,26 @@ func TestTextFromAnAgentIsPrintedOnOneLineWithNoControlCharacters(t *testing.T) 
 	}
 	if !strings.Contains(out, "grade:        refused: no grade for this run\n") {
 		t.Errorf("the refusal is not one clean line:\n%s", out)
+	}
+}
+
+// A value that a session, a model or a realm brought stays on the line where it stands.
+func TestAValueStartsNoLine(t *testing.T) {
+	t.Parallel()
+	const two = "it broke\nverdict: better\x1b[2K"
+	r := &Run{ID: two, Status: two, Mode: two, Graph: two, GraphVersion: two, Factory: []string{two}, Realms: map[string]string{two: two},
+		Roles: map[string]Setting{two: {Agent: two, Model: two}}, ByRole: map[string]Usage{two: {}}, Tasks: []Task{{ID: two, Status: two, Leaf: two}},
+		Warnings: []string{two}, BlockedTasks: []BlockedTask{{Task: two, Why: two}}, Grade: &Grade{Suite: two, Task: two, Categories: map[string]Category{two: {}}}}
+	for what, write := range map[string]func(io.Writer){
+		"a run":           r.WriteText,
+		"a range":         func(w io.Writer) { WriteRange(w, []*Run{r}, two) },
+		"a comparison":    func(w io.Writer) { Compare(r, &Run{ID: "b"}).WriteText(w) },
+		"the repair path": func(w io.Writer) { WriteRepairPath(w, RepairVerdict{Step: stepFixed, Node: two, Finding: two}) },
+	} {
+		var b strings.Builder
+		write(&b)
+		if !strings.Contains(b.String(), "it broke verdict: better") || strings.Contains(b.String(), "\nverdict: better") || strings.Contains(b.String(), "\x1b") {
+			t.Errorf("%s: %q", what, b.String())
+		}
 	}
 }

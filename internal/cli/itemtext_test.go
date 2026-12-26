@@ -45,7 +45,7 @@ func TestBacklogShowsItemTextClean(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}
-		want := "key: K 1\ntitle: " + shownTitle + "\nstage: ready\nstate: todo\nurl: https://tracker.example/ x\n\none\ntwo \n" + long + "\n"
+		want := "key: K 1\ntitle: " + shownTitle + "\nstage: ready\nstate: todo\nurl: https://tracker.example/ x\n\n  one\n  two \n  " + long + "\n"
 		if out != want {
 			t.Errorf("out %q\nwant %q", out, want)
 		}

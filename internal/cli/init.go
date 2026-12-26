@@ -32,7 +32,7 @@ func (c *command) init(args []string) int {
 	fs := flag.NewFlagSet("ygg init", flag.ContinueOnError)
 	fs.SetOutput(c.err)
 	fs.Usage = func() {
-		fmt.Fprintf(c.err, "usage: %s\n", initUsage)
+		shell.Tell(c.err, "usage: %s\n", initUsage)
 		fs.PrintDefaults()
 	}
 	fs.StringVar(&folder, "folder", "", "the work folder: an absolute path, one relative to the current folder, or ~/..., where runs, model weights and grading suites live")
@@ -64,7 +64,7 @@ func (c *command) init(args []string) int {
 		if folder != "" && filepath.Clean(folder) != have {
 			return c.refuse(fmt.Errorf("%s already names the work folder %s; edit that file by hand to change it", filepath.Join(home, workspace.ConfigFile), have))
 		}
-		fmt.Fprintf(c.out, "already set up: the work folder is %s (%s); nothing changed\n", have, filepath.Join(home, workspace.ConfigFile))
+		shell.Tell(c.out, "already set up: the work folder is %s (%s); nothing changed\n", have, filepath.Join(home, workspace.ConfigFile))
 		sock := ""
 		if engine != "" {
 			if sock, err = socketURL(engine); err != nil {
@@ -78,7 +78,7 @@ func (c *command) init(args []string) int {
 
 	in := bufio.NewReader(c.in)
 	ask := func(q string) (string, bool) {
-		fmt.Fprint(c.out, q)
+		shell.Tell(c.out, "%s", q)
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
 			return "", false
@@ -103,7 +103,7 @@ func (c *command) init(args []string) int {
 		return c.refuse(err)
 	}
 	if !yes && asked {
-		fmt.Fprintf(c.out, "\nI will make:\n  %s  (folder: %s)\n  %s  (sandbox.engine: %s), unless it exists\n",
+		shell.Tell(c.out, "\nI will make:\n  %s  (folder: %s)\n  %s  (sandbox.engine: %s), unless it exists\n",
 			filepath.Join(home, workspace.ConfigFile), folder, filepath.Join(folder, "factory.yaml"), sock)
 		if a, ok := ask("Write these? [y/N] "); !ok || !isYes(a) {
 			return c.refuse(errors.New("not confirmed; nothing was written"))
@@ -115,7 +115,7 @@ func (c *command) init(args []string) int {
 	if err := workspace.WriteHostConfig(home, folder); err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "wrote %s\n", filepath.Join(home, workspace.ConfigFile))
+	shell.Tell(c.out, "wrote %s\n", filepath.Join(home, workspace.ConfigFile))
 	return c.initTools(folder, c.initFactory(folder, sock, nil, false))
 }
 
@@ -128,7 +128,7 @@ func (c *command) initEngine(flagValue string, yes bool, ask func(string) (strin
 		if yes {
 			return "unix://" + found, nil
 		}
-		fmt.Fprintf(c.out, "Podman's socket: unix://%s\n", found)
+		shell.Tell(c.out, "Podman's socket: unix://%s\n", found)
 		if a, ok := ask("Use it as the container engine? [y/N] "); ok && isYes(a) {
 			return "unix://" + found, nil
 		}
@@ -161,7 +161,7 @@ func (c *command) initFactory(folder, sock string, _ io.Writer, already bool) in
 	path := filepath.Join(folder, "factory.yaml")
 	if _, err := os.Stat(path); err == nil {
 		if !already {
-			fmt.Fprintf(c.out, "%s is there; left as it is\n", path)
+			shell.Tell(c.out, "%s is there; left as it is\n", path)
 		}
 		return ExitDone
 	}
@@ -182,7 +182,7 @@ func (c *command) initFactory(folder, sock string, _ io.Writer, already bool) in
 	if err := f.Close(); err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "wrote %s\nNext: add roles and budget caps to it, then run: %s\n", shown(path), shell.Line("ygg", "doctor", "--config", path))
+	shell.Tell(c.out, "wrote %s\nNext: add roles and budget caps to it, then run: %s\n", shown(path), shell.Line("ygg", "doctor", "--config", path))
 	return ExitDone
 }
 
@@ -227,28 +227,27 @@ func (c *command) initTools(folder string, code int) int {
 	}
 	prefix := filepath.Join(folder, "dc")
 	if devcontainerCLIAt(prefix) == devcontainerCLIVersion {
-		fmt.Fprintf(c.out, "devcontainer CLI %s already in place (%s)\n", devcontainerCLIVersion, prefix)
+		shell.Tell(c.out, "devcontainer CLI %s already in place (%s)\n", devcontainerCLIVersion, prefix)
 		return ExitDone
 	}
 	args := []string{"install", "--prefix", prefix, "@devcontainers/cli@" + devcontainerCLIVersion}
 	byHand := shell.Line(append([]string{"npm"}, args...)...)
 	npm, err := exec.LookPath("npm")
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: npm is not installed, so the devcontainer CLI was not installed. Install Node and npm, then run `ygg init` again, or run: %s\n", byHand)
+		shell.Tell(c.err, "ygg: npm is not installed, so the devcontainer CLI was not installed. Install Node and npm, then run `ygg init` again, or run: %s\n", byHand)
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "installing the devcontainer CLI %s into %s\n", devcontainerCLIVersion, prefix)
+	shell.Tell(c.out, "installing the devcontainer CLI %s into %s\n", devcontainerCLIVersion, prefix)
 	cmd := exec.Command(npm, args...) //nolint:gosec // npm comes from LookPath; args are fixed strings and a pinned version
-	cmd.Stdout, cmd.Stderr = c.out, c.err
-	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(c.err, "ygg: the devcontainer CLI install failed (%v). The config is written; run `ygg init` again, or run: %s\n", err, byHand)
+	if err := runShown(cmd, c.out, c.err); err != nil {
+		shell.Tell(c.err, "ygg: the devcontainer CLI install failed (%v). The config is written; run `ygg init` again, or run: %s\n", err, byHand)
 		return ExitFailed
 	}
 	if got := devcontainerCLIAt(prefix); got != devcontainerCLIVersion {
-		fmt.Fprintf(c.err, "ygg: after the install the devcontainer CLI in %s is %q, want %s. Run: %s\n", prefix, got, devcontainerCLIVersion, byHand)
+		shell.Tell(c.err, "ygg: after the install the devcontainer CLI in %s is %q, want %s. Run: %s\n", prefix, got, devcontainerCLIVersion, byHand)
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "devcontainer CLI %s installed\n", devcontainerCLIVersion)
+	shell.Tell(c.out, "devcontainer CLI %s installed\n", devcontainerCLIVersion)
 	return ExitDone
 }
 

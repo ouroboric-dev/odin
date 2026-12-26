@@ -135,7 +135,7 @@ func TestDoctorGPUStopsAtTheFirstProblem(t *testing.T) {
 		g := newGPUFixture(t)
 		g.setPodman(t, "echo first; echo 'Failed to initialize NVML' >&2; exit 125")
 		code, out := g.gpu()
-		if code != ExitFailed || !strings.Contains(out, "ERROR gpu: the CUDA container failed: Failed to initialize NVML\nfirst\nfix: after a driver update, run: ygg models setup\n") {
+		if code != ExitFailed || !strings.Contains(out, "ERROR gpu: the CUDA container failed: Failed to initialize NVML\n  first\nfix: after a driver update, run: ygg models setup\n") {
 			t.Errorf("exit %d:\n%s\nfull:\n%s", code, out, g.out.String())
 		}
 	})

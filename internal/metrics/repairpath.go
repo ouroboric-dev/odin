@@ -83,11 +83,11 @@ func WriteRepairPath(w io.Writer, v RepairVerdict) {
 	case stepNone:
 		fmt.Fprintln(w, "repair path: missing step raised: no finding_raised line")
 	case stepRaised:
-		fmt.Fprintf(w, "repair path: missing step fixed: no node_finished on node %s after finding %s was raised\n", v.Node, v.Finding)
+		tell(w, "repair path: missing step fixed: no node_finished on node %s after finding %s was raised\n", v.Node, v.Finding)
 	case stepFixed:
-		fmt.Fprintf(w, "repair path: missing step closed: no finding_closed for finding %s after node %s finished\n", v.Finding, v.Node)
+		tell(w, "repair path: missing step closed: no finding_closed for finding %s after node %s finished\n", v.Finding, v.Node)
 	default:
-		fmt.Fprintf(w, "repair path: finding raised, fixed, closed (finding %s on node %s)\n", v.Finding, v.Node)
+		tell(w, "repair path: finding raised, fixed, closed (finding %s on node %s)\n", v.Finding, v.Node)
 	}
-	fmt.Fprintf(w, "repair path: %d finding(s) raised, %d fixed, %d closed\n", v.R, v.X, v.C)
+	tell(w, "repair path: %d finding(s) raised, %d fixed, %d closed\n", v.R, v.X, v.C)
 }

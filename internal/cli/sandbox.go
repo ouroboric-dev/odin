@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/realm"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // sandbox runs ygg sandbox build: the one command that pulls and builds images. A run never does
@@ -51,7 +52,7 @@ func (c *command) sandbox(args []string) int {
 		return c.refuse(err)
 	}
 	for _, s := range skipped {
-		fmt.Fprintf(c.out, "%s\n", s)
+		shell.Tell(c.out, "%s\n", s)
 	}
 	work, err := os.MkdirTemp("", "ygg-sandbox-build-")
 	if err != nil {
@@ -63,37 +64,37 @@ func (c *command) sandbox(args []string) int {
 		return c.refuse(err)
 	}
 	// The factory layer comes first: a scratch session starts on it, whatever realms the project has.
-	fmt.Fprintf(c.out, "Building the factory layer on %s.\n", sandbox.FactoryStack)
+	shell.Tell(c.out, "Building the factory layer on %s.\n", sandbox.FactoryStack)
 	fimgs, err := d.BuildFactory(c.ctx)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: building the factory layer failed: %v\n", err)
+		shell.Tell(c.err, "ygg: building the factory layer failed: %v\n", err)
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "Built:\n  %s\n  %s\n", fimgs.Work, fimgs.Firewall)
+	shell.Tell(c.out, "Built:\n  %s\n  %s\n", fimgs.Work, fimgs.Firewall)
 	for _, st := range stacks {
 		if st.dir != "" {
-			fmt.Fprintf(c.out, "Building the stack %s from the realm's context.\n", st.ref)
+			shell.Tell(c.out, "Building the stack %s from the realm's context.\n", st.ref)
 			built, err := d.BuildStack(c.ctx, st.ref, st.dir, st.target)
 			if err != nil {
-				fmt.Fprintf(c.err, "ygg: building the stack failed: %v\n", err)
+				shell.Tell(c.err, "ygg: building the stack failed: %v\n", err)
 				return ExitFailed
 			}
 			if !built {
-				fmt.Fprintf(c.out, "The stack %s is there already.\n", st.ref)
+				shell.Tell(c.out, "The stack %s is there already.\n", st.ref)
 			}
 		}
-		fmt.Fprintf(c.out, "Pulling and building the images for %s; this takes a few minutes.\n", st.ref)
+		shell.Tell(c.out, "Pulling and building the images for %s; this takes a few minutes.\n", st.ref)
 		imgs, err := d.Build(c.ctx, st.ref)
 		if err != nil {
-			fmt.Fprintf(c.err, "ygg: the build failed: %v\n", err)
+			shell.Tell(c.err, "ygg: the build failed: %v\n", err)
 			return ExitFailed
 		}
-		fmt.Fprintf(c.out, "Built:\n  %s\n  %s\n", imgs.Work, imgs.Firewall)
+		shell.Tell(c.out, "Built:\n  %s\n  %s\n", imgs.Work, imgs.Firewall)
 	}
 	for _, image := range services {
-		fmt.Fprintf(c.out, "Pulling the service image %s.\n", image)
+		shell.Tell(c.out, "Pulling the service image %s.\n", image)
 		if err := d.Pull(c.ctx, image); err != nil {
-			fmt.Fprintf(c.err, "ygg: pulling a service image failed: %v\n", err)
+			shell.Tell(c.err, "ygg: pulling a service image failed: %v\n", err)
 			return ExitFailed
 		}
 	}
@@ -106,19 +107,19 @@ func (c *command) sandbox(args []string) int {
 func (c *command) buildGateway(e gleipnir.Engine) int {
 	switch has, err := gateway.HasImage(c.ctx, e); {
 	case err != nil:
-		fmt.Fprintf(c.err, "ygg: cannot tell whether the gateway's image is there: %v\n", err)
+		shell.Tell(c.err, "ygg: cannot tell whether the gateway's image is there: %v\n", err)
 		return ExitFailed
 	case has:
-		fmt.Fprintf(c.out, "The gateway's image is there already:\n  %s\n", gleipnir.Image())
+		shell.Tell(c.out, "The gateway's image is there already:\n  %s\n", gleipnir.Image())
 		return ExitDone
 	}
 	fmt.Fprintln(c.out, "Building the gateway's image.")
 	img, err := gleipnir.Build(c.ctx, e)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: building the gateway's image failed: %v\n", err)
+		shell.Tell(c.err, "ygg: building the gateway's image failed: %v\n", err)
 		return ExitFailed
 	}
-	fmt.Fprintf(c.out, "Built the gateway's image:\n  %s\n", img)
+	shell.Tell(c.out, "Built the gateway's image:\n  %s\n", img)
 	return ExitDone
 }
 

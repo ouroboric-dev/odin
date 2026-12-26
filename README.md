@@ -249,7 +249,7 @@ in the operator's local list, `projects.yaml` in the config folder (`$YGG_HOME`,
 `--projects` names: `projects:` and a list of absolute paths. A path that is not a project umbrella, or one project whose board cannot be read, refuses the whole list.
 `--projects` without `--all` is refused.
 
-`ygg backlog` works on the items of the project's tracker through the adapter program that factory.yaml names; it is not `ygg view board`, which shows a run's own tasks. `ygg backlog list` shows the items in the stages triage, ready, active and review, or the stages `--stage` names (repeat it), one `<key>`, stage, state and title per line, tab-separated; an item whose state the stage map does not name is left out and counted on standard error. When the adapter says it left items out (`left_out` above 0 in its answer), `ygg backlog list` also says so on standard error, on a line of its own: `the adapter left out <n> items`. `ygg backlog get <key>` shows one item. `--json` prints the items with their `stage`. It writes no file in the project.
+`ygg backlog` works on the items of the project's tracker through the adapter program that factory.yaml names; it is not `ygg view board`, which shows a run's own tasks. `ygg backlog list` shows the items in the stages triage, ready, active and review, or the stages `--stage` names (repeat it), one `<key>`, stage, state and title per line, tab-separated; an item whose state the stage map does not name is left out and counted on standard error. When the adapter says it left items out (`left_out` above 0 in its answer), `ygg backlog list` also says so on standard error, on a line of its own: `the adapter left out <n> items`. `ygg backlog get <key>` shows one item, its body indented by two spaces. `--json` prints the items with their `stage`. It writes no file in the project.
 
 An approval at a `guardrail-change` stop covers the guarded change that the stop showed; when that has changed by the time
 `ygg` lands, moves or publishes it, or puts it into a repository that init makes or fills, the run stops again and shows the new one. The stop gives the `git diff` command that shows the
@@ -265,7 +265,7 @@ adds the entry and writes `<dir>/factory.yaml` from an example with `workspace: 
 credential); when the folder already holds a `factory.yaml` it is left as it is, and the command prints the line `workspace: <name>`
 to add to it. A name is lower case letters, digits and `-`, starting with a letter, 32 characters at most, never `a` or `api`,
 and never `unassigned`, the dashboard's name for the runs of no workspace.
-`list` prints `NAME<TAB>DIR`; `remove` drops the entry and the workspace's lines of the run index, and deletes no folder.
+`list` prints `NAME<TAB>DIR`, and a control character or a direction mark in DIR is shown escaped, such as `\u202e`; `remove` drops the entry and the workspace's lines of the run index, and deletes no folder.
 A refusal exits 2 and writes nothing. When `remove` has dropped the entry but cannot rewrite the index, it warns on
 standard error and exits 0: the lines stay, and no page shows them while the list holds no workspace of that name.
 

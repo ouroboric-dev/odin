@@ -10,6 +10,7 @@ import (
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // begun is the copy that a new run works in.
@@ -65,11 +66,11 @@ func (c *command) beginCopy(o run.Options, from string) (*begun, error) {
 		if branch == "" {
 			branch = "none, since --from names a commit"
 		}
-		fmt.Fprintf(c.out, "project: %s\nbranch: %s\nstart: %s\nconfig: %s\n", o.Project, branch, b.Commit, absolute(o.Config))
+		shell.Tell(c.out, "project: %s\nbranch: %s\nstart: %s\nconfig: %s\n", o.Project, branch, b.Commit, absolute(o.Config))
 		if err := run.CheckGraph(o, b.Umbrella); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.out, "run: %s\n", id) // from here on there is a folder of that name, also after a kill
+		shell.Tell(c.out, "run: %s\n", id) // from here on there is a folder of that name, also after a kill
 		return nil
 	}
 	made, warnings, err := runcopy.Make(c.ctx, runcopy.Spec{Work: work, Run: id, Project: o.Project, From: from, Begin: begin})
@@ -84,7 +85,7 @@ func (c *command) beginCopy(o run.Options, from string) (*begun, error) {
 			return
 		}
 		if err := os.RemoveAll(root); err != nil {
-			fmt.Fprintf(c.err, "ygg: warning: the copy of the run that did not start, %s, could not be removed whole: %v. Delete it by hand\n", shown(root), err)
+			shell.Tell(c.err, "ygg: warning: the copy of the run that did not start, %s, could not be removed whole: %v. Delete it by hand\n", shown(root), err)
 		}
 	}
 	return b, nil

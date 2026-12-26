@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // spendEvery is how often the bridge tells the adapter what the run has cost so far.
@@ -46,7 +48,7 @@ func (c *command) bridge(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	conn := bridge.NewConn(c.in, c.out)
+	conn := bridge.NewConn(c.in, cmp.Or(c.rawOut, c.out))
 	defer conn.Close()
 	// A signal closes the bridge for the whole command, so that no call waits for an adapter that does not answer.
 	defer context.AfterFunc(c.ctx, conn.Close)()
@@ -65,7 +67,7 @@ func (c *command) bridge(args []string) int {
 	} else if err := os.Mkdir(work, 0o755); err != nil {
 		return c.refuse(fmt.Errorf("--work must be a folder that does not exist yet: %w", err))
 	}
-	fmt.Fprintf(c.err, "bridge: working in %s\n", work)
+	shell.Tell(c.err, "bridge: working in %s\n", work)
 	project, brief := filepath.Join(work, "project"), filepath.Join(work, "brief.md")
 	if err := newProject(c.ctx, project); err != nil {
 		return c.refuse(err)
@@ -86,6 +88,7 @@ func (c *command) bridge(args []string) int {
 	}()
 	// The run prints to standard error: standard output is the bridge.
 	sub := c.sub(runCtx, c.err)
+	sub.rawErr = c.rawErr
 	sub.ownProject = true
 	sub.in = nil                 // standard input is the bridge
 	defer sub.closeCredentials() // it has a holder of its own: no credential's command outlives ygg
@@ -96,14 +99,14 @@ func (c *command) bridge(args []string) int {
 	}
 	code := sub.runStart(runArgs)
 	stopSpend()
-	fmt.Fprintf(c.err, "bridge: the run ended with exit code %d\n", code)
+	shell.Tell(c.err, "bridge: the run ended with exit code %d\n", code)
 	if c.ctx.Err() != nil {
 		fmt.Fprintln(c.err, "bridge: stopped by a signal: nothing is handed over")
 		return stoppedCode(code)
 	}
 	select {
 	case <-conn.Dead():
-		fmt.Fprintf(c.err, "bridge: the adapter went away (%v): nothing is handed over\n", conn.Err())
+		shell.Tell(c.err, "bridge: the adapter went away (%v): nothing is handed over\n", conn.Err())
 		return stoppedCode(code)
 	default:
 	}
@@ -114,31 +117,31 @@ func (c *command) bridge(args []string) int {
 	state := lastState(project)
 	if state != nil {
 		if state.Pending != "" {
-			fmt.Fprintf(c.err, "bridge: the run stopped at %s (%s): there is no one to approve in a Harbor run, so what exists is handed over\n", state.Pending, state.PendingGate)
+			shell.Tell(c.err, "bridge: the run stopped at %s (%s): there is no one to approve in a Harbor run, so what exists is handed over\n", state.Pending, state.PendingGate)
 		}
 		if err := conn.Spend(spentUSD(state)); err != nil {
-			fmt.Fprintf(c.err, "bridge: %v\n", err)
+			shell.Tell(c.err, "bridge: %v\n", err)
 		}
 	}
 	export := filepath.Join(work, "export")
 	if err := c.exportProduct(project, export); err != nil {
-		fmt.Fprintf(c.err, "bridge: %v\n", err)
+		shell.Tell(c.err, "bridge: %v\n", err)
 		code = max(code, ExitFailed)
 	} else if err := conn.UploadDir(export, start.Workdir); err != nil {
-		fmt.Fprintf(c.err, "bridge: %v\n", err)
+		shell.Tell(c.err, "bridge: %v\n", err)
 		code = max(code, ExitFailed)
 	}
 	if ch, err := conn.Selfcheck(); err != nil {
-		fmt.Fprintf(c.err, "bridge: %v\n", err)
+		shell.Tell(c.err, "bridge: %v\n", err)
 	} else {
-		fmt.Fprintf(c.err, "bridge: the adapter's self-check: passed=%v %s\n", ch.Passed, metrics.Clean(ch.Detail))
+		shell.Tell(c.err, "bridge: the adapter's self-check: passed=%v %s\n", ch.Passed, metrics.Clean(ch.Detail))
 	}
 	ch, err := conn.Done()
 	if err != nil {
-		fmt.Fprintf(c.err, "bridge: %v\n", err)
+		shell.Tell(c.err, "bridge: %v\n", err)
 		return max(code, ExitFailed)
 	}
-	fmt.Fprintf(c.err, "bridge: done; the adapter's final self-check: passed=%v %s\n", ch.Passed, metrics.Clean(ch.Detail))
+	shell.Tell(c.err, "bridge: done; the adapter's final self-check: passed=%v %s\n", ch.Passed, metrics.Clean(ch.Detail))
 	return code
 }
 
@@ -181,7 +184,7 @@ func (c *command) reportSpend(conn *bridge.Conn, project string, onFail func()) 
 			case <-tick.C:
 				if s := lastState(project); s != nil {
 					if err := conn.Spend(spentUSD(s)); err != nil {
-						fmt.Fprintf(c.err, "bridge: %v\n", err)
+						shell.Tell(c.err, "bridge: %v\n", err)
 						onFail() // a spend the adapter does not take: no one is counting, so the run stops
 						return
 					}
@@ -241,7 +244,7 @@ func (c *command) exportProduct(project, dst string) error {
 		return err
 	}
 	if note != "" {
-		fmt.Fprintf(c.err, "bridge: %s\n", note)
+		shell.Tell(c.err, "bridge: %s\n", note)
 	}
 	return r.ExportApp(c.ctx, dst)
 }

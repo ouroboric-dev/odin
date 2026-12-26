@@ -97,7 +97,8 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		fmt.Fprint(stderr, usage)
 		return ExitRefused
 	}
-	c := &command{ctx: ctx, in: stdin, out: stdout, err: stderr}
+	c := newCommand(ctx, stdin, stdout, stderr)
+	defer c.flush()
 	defer c.closeCredentials() // a signal ends ctx and the command returns: no credential's command outlives ygg
 	if Unsetenv != nil {
 		if err := c.takeCredentials(Unsetenv); err != nil {
@@ -116,21 +117,38 @@ func MainWithInput(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
-		fmt.Fprintf(stderr, "ygg: unknown command %q\n%s", args[0], usage)
+		shell.Tell(c.err, "ygg: unknown command %q\n%s", args[0], shell.Own(usage))
 		return ExitRefused
 	}
 	return f(args[1:])
+}
+
+// newCommand is a command that writes to stdout and stderr through a shell.Screen: a terminal acts on nothing that it prints.
+func newCommand(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) *command {
+	return &command{ctx: ctx, in: stdin, out: shell.NewScreen(stdout), err: shell.NewScreen(stderr), rawOut: stdout, rawErr: stderr}
+}
+
+// flush ends what the command wrote.
+func (c *command) flush() {
+	for _, w := range []io.Writer{c.out, c.err} {
+		if s, ok := w.(*shell.Screen); ok {
+			s.Flush()
+		}
+	}
 }
 
 type command struct {
 	ctx      context.Context
 	in       io.Reader
 	out, err io.Writer
-	host     hostPaths                  // the host files ygg doctor --host reads; the zero value is the real ones
-	environ  func() []string            // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
-	unset    func(string) error         // takes a variable out of the process's environment; nil leaves it
-	holder   *credentials.Holder        // the credentials of this process, made at their first use
-	learnt   map[string]*schema.Factory // the configs the holder has taken, by path
+	// What out and err write to: for the protocol of ygg bridge, and for the programs of the operator that give a credential, which may
+	// talk to the person. nil is out and err themselves.
+	rawOut, rawErr io.Writer
+	host           hostPaths                  // the host files ygg doctor --host reads; the zero value is the real ones
+	environ        func() []string            // the environment of the backlog adapter, the credentials and the report; nil means os.Environ
+	unset          func(string) error         // takes a variable out of the process's environment; nil leaves it
+	holder         *credentials.Holder        // the credentials of this process, made at their first use
+	learnt         map[string]*schema.Factory // the configs the holder has taken, by path
 
 	warned    map[string]bool // the warnings of projectRuns that were printed: one that every project shares is printed once
 	noFolders bool            // ygg view status leaves the project and the folder out: a person pastes the text
@@ -186,9 +204,9 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 	fs.StringVar(&f.mode, "mode", "", "step-by-step, key-points or unattended")
 	fs.Usage = func() {
 		if intro := subHelp[name]; intro != "" {
-			fmt.Fprintf(c.err, "usage of ygg %s: %s\n", name, intro)
+			shell.Tell(c.err, "usage of ygg %s: %s\n", name, intro)
 		} else {
-			fmt.Fprintf(c.err, "Usage of %s:\n", fs.Name())
+			shell.Tell(c.err, "Usage of %s:\n", fs.Name())
 		}
 		printFlags(fs)
 	}
@@ -207,7 +225,7 @@ func (c *command) parse(name string, args []string, want int, define func(*flag.
 		pos, args = append(pos, args[0]), args[1:]
 	}
 	if want >= 0 && len(pos) != want { // a negative want leaves the count to the command
-		fmt.Fprintf(c.err, "ygg %s: want %d argument(s), got %d\n%s", name, want, len(pos), usage)
+		shell.Tell(c.err, "ygg %s: want %d argument(s), got %d\n%s", name, want, len(pos), shell.Own(usage))
 		return nil, nil, false
 	}
 	f.set = map[string]bool{}
@@ -235,14 +253,14 @@ func (c *command) mode(f *flags) (gungnir.Mode, bool) {
 	}
 	m, err := gungnir.ParseMode(f.mode)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: %v\n", err)
+		shell.Tell(c.err, "ygg: %v\n", err)
 		return "", false
 	}
 	return m, true
 }
 
 func (c *command) refuse(err error) int {
-	fmt.Fprintf(c.err, "ygg: %v\n", err)
+	shell.Tell(c.err, "ygg: %v\n", err)
 	return ExitRefused
 }
 
@@ -325,7 +343,7 @@ func (c *command) runStart(args []string) int {
 	}
 	inPlace := f.disposable || c.ownProject
 	if inPlace && c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
-		fmt.Fprintf(c.out, "project: %s\nconfig: %s\n", f.project, absolute(f.config))
+		shell.Tell(c.out, "project: %s\nconfig: %s\n", f.project, absolute(f.config))
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
 		CommandProject: f.named(), Set: f.sets, Libraries: f.libraries, Credentials: holder, Hooks: c.hooks}
@@ -352,7 +370,7 @@ func (c *command) runStart(args []string) int {
 			return c.refuse(err)
 		}
 		for _, w := range b.warnings {
-			fmt.Fprintf(c.err, "ygg: warning: %s\n", w)
+			shell.Tell(c.err, "ygg: warning: %s\n", w)
 		}
 		o, undo, root = b.options, b.undo, filepath.Dir(b.place.Dir)
 		f.place, f.project = b.place, b.place.Dir // from here on, what is read and said of the run is in its copy
@@ -384,7 +402,7 @@ func (c *command) runStart(args []string) int {
 		if c.ctx.Err() != nil && f.place.InCopy() {
 			why = errors.New("it was interrupted while it began")
 		}
-		fmt.Fprintf(c.err, "Run %s failed: %v\n%s%s", failed.ID, why, inItsCopy(f.place), resumeHint(run.Command(f.named(), "run resume", failed.ID), failed.ID, sandboxed))
+		shell.Tell(c.err, "Run %s failed: %v\n%s%s", failed.ID, why, shell.Own(inItsCopy(f.place)), shell.Own(resumeHint(run.Command(f.named(), "run resume", failed.ID), failed.ID, sandboxed)))
 		return ExitFailed
 	}
 	if err != nil {
@@ -396,12 +414,12 @@ func (c *command) runStart(args []string) int {
 		tracker.started(c.ctx, c.err)
 	}
 	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves, f.disposable)
-	fmt.Fprintf(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
+	shell.Tell(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
 	if f.place.InCopy() {
-		fmt.Fprintf(c.out, "It works in a copy of the project: %s\n", f.place.Dir)
+		shell.Tell(c.out, "It works in a copy of the project: %s\n", f.place.Dir)
 	}
 	for _, n := range r.Notes {
-		fmt.Fprintln(c.out, n)
+		shell.Tell(c.out, "%s\n", n)
 	}
 	return c.advance(r)
 }
@@ -460,7 +478,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 		return nil, c.refuse(err)
 	}
 	for _, s := range r.Saved {
-		fmt.Fprintf(c.err, "ygg: %s\n", s)
+		shell.Tell(c.err, "ygg: %s\n", s)
 	}
 	return r, ExitDone
 }
@@ -629,10 +647,10 @@ func (c *command) decide(name string, args []string) int {
 		return c.refuse(err)
 	}
 	for _, w := range taken { // before the run goes on, which can take hours
-		fmt.Fprintln(c.out, w)
+		shell.Tell(c.out, "%s\n", w)
 	}
 	for _, w := range warnings {
-		fmt.Fprintf(c.out, "Warning: %s.\n", w)
+		shell.Tell(c.out, "Warning: %s.\n", w)
 	}
 	if name == "approve" && atPart && r.State.PendingGate == gungnir.GatePartDone && len(d.Decisions) > 0 {
 		fmt.Fprintln(c.out, "Your note was kept with this approval. The run still waits.")
@@ -748,19 +766,19 @@ func (c *command) retry(args []string) int {
 	}
 	defer r.Close()
 	for _, saved := range r.Saved {
-		fmt.Fprintf(c.err, "ygg: %s\n", saved)
+		shell.Tell(c.err, "ygg: %s\n", saved)
 	}
 	todo, kept, err := engine.Retry(c.ctx, r, task, f.reason)
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "Task %s is to do again", oneLine(task))
+	shell.Tell(c.out, "Task %s is to do again", oneLine(task))
 	if len(todo) > 1 {
-		fmt.Fprintf(c.out, ", and with it %d task(s) that were blocked only because of it: %s", len(todo)-1, oneLine(strings.Join(todo[1:], ", ")))
+		shell.Tell(c.out, ", and with it %d task(s) that were blocked only because of it: %s", len(todo)-1, oneLine(strings.Join(todo[1:], ", ")))
 	}
 	fmt.Fprintln(c.out, ".")
 	if kept != "" {
-		fmt.Fprintf(c.out, "The nodes after the tasks run again once the tasks are built. What they wrote before is kept in %s.\n", kept)
+		shell.Tell(c.out, "The nodes after the tasks run again once the tasks are built. What they wrote before is kept in %s.\n", kept)
 	}
 	return c.advance(r)
 }
@@ -771,7 +789,7 @@ func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
 		place, _ := placeOfRun(r)
-		fmt.Fprintf(c.err, "ygg: run %s: %v\n%s", r.State.ID, err, inItsCopy(place))
+		shell.Tell(c.err, "ygg: run %s: %v\n%s", r.State.ID, err, shell.Own(inItsCopy(place)))
 		return ExitFailed
 	}
 	code := c.reportAdvance(r, out)
@@ -783,10 +801,10 @@ func (c *command) advance(r *run.Run) int {
 func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	id := r.State.ID
 	for _, w := range out.Warn { // each warning ends with its own next step
-		fmt.Fprintf(c.err, "ygg: warning: %s.\n", w)
+		shell.Tell(c.err, "ygg: warning: %s.\n", w)
 	}
 	for _, s := range out.Starts {
-		fmt.Fprintf(c.out, "In run %s %s.\n", id, s)
+		shell.Tell(c.out, "In run %s %s.\n", id, s)
 	}
 	if out.Status != run.StatusStopped {
 		c.indexEnd(r)
@@ -807,46 +825,46 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 		approve, reject := engine.Approvable(r), engine.Rejectable(r)
 		gates := filepath.Join(r.Dir, "gates")
 		if r.State.PendingGate == gungnir.GateUI {
-			fmt.Fprintf(c.out, "Review the screens first: %s. approve and reject then read the choices saved there.\n", r.State.Command("run review", out.Gate))
+			shell.Tell(c.out, "Review the screens first: %s. approve and reject then read the choices saved there.\n", r.State.Command("run review", out.Gate))
 		}
 		approval, rejection := r.State.Command("run approve", out.Gate), r.State.Command("run reject", out.Gate)
 		switch {
 		case reject && approve:
-			fmt.Fprintf(c.out, "Run %s stopped at approval point %s. Read %s, then run one of:\n"+
+			shell.Tell(c.out, "Run %s stopped at approval point %s. Read %s, then run one of:\n"+
 				"  %s [--note \"...\" | --decisions <file>]\n  %s --reason \"...\" | --decisions <file>\n",
 				id, out.Gate, gates, approval, rejection)
 		case reject:
-			fmt.Fprintf(c.out, "Run %s stopped at approval point %s, which takes no approval. Read %s, then run:\n"+
+			shell.Tell(c.out, "Run %s stopped at approval point %s, which takes no approval. Read %s, then run:\n"+
 				"  %s --reason \"...\" | --decisions <file>\n", id, out.Gate, gates, rejection)
 		default:
-			fmt.Fprintf(c.out, "Run %s stopped at the hard approval point %s. Read %s, then run:\n"+
+			shell.Tell(c.out, "Run %s stopped at the hard approval point %s. Read %s, then run:\n"+
 				"  %s [--note \"...\" | --decisions <file>]\nA hard stop takes no rejection: to drop the work, start a new run.\n",
 				id, r.State.PendingGate, gates, approval)
 		}
 		fmt.Fprint(c.out, inItsCopy(place))
 		return ExitStopped
 	case run.StatusPaused:
-		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider takes requests again, run: %s\n"+
-			"A resume starts the node again from its last checkpoint.\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), r.State.Command("run resume"), inItsCopy(place))
+		shell.Tell(c.err, "Run %s paused: %v\nNothing is lost. Once the provider takes requests again, run: %s\n"+
+			"A resume starts the node again from its last checkpoint.\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), r.State.Command("run resume"), shell.Own(inItsCopy(place)))
 		return ExitPaused
 	default:
 		hint := resumeHint(r.State.Command("run resume"), id, r.Sandbox != nil)
 		if engine.NoResumeHint(out.Err) { // the message says itself what to do
 			hint = ""
 		}
-		fmt.Fprintf(c.err, "Run %s failed: %s\n%s%s", id, metrics.Clean(fmt.Sprint(out.Err)), inItsCopy(place), hint)
+		shell.Tell(c.err, "Run %s failed: %s\n%s%s", id, metrics.Clean(fmt.Sprint(out.Err)), shell.Own(inItsCopy(place)), shell.Own(hint))
 		return ExitFailed
 	}
 }
 
 // reportWait prints what a person does before the next part, one line for each part that it waits for.
 func (c *command) reportWait(r *run.Run, out engine.Outcome) {
-	fmt.Fprintf(c.out, "Run %s waits before the part %q, at the approval point %s. Nothing runs meanwhile. What to do:\n", r.State.ID, out.Part, out.Gate)
+	shell.Tell(c.out, "Run %s waits before the part %q, at the approval point %s. Nothing runs meanwhile. What to do:\n", r.State.ID, out.Part, out.Gate)
 	for _, w := range out.Waits {
-		fmt.Fprintf(c.out, "- %s\n", w.Line())
+		shell.Tell(c.out, "- %s\n", w.Line())
 	}
 	if len(out.Waits) == 0 {
-		fmt.Fprintf(c.out, "- run: %s\n", r.State.Command("run approve", out.Gate))
+		shell.Tell(c.out, "- run: %s\n", r.State.Command("run approve", out.Gate))
 	}
 }
 
@@ -912,30 +930,30 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 	if len(owed) > 0 {
 		status = notDelivered(s.ID)
 	}
-	fmt.Fprintf(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
+	shell.Tell(c.out, "run:      %s\nname:     %s\nstatus:   %s\nmode:     %s\ngraph:    %s %s\nposition: %d\n",
 		s.ID, shownName(s), status, s.Mode, s.Graph, s.GraphVersion, s.Position)
 	if !c.noFolders {
-		fmt.Fprintf(c.out, "project:  %s\nfolder:   %s\n", shown(place.Project), shown(dir))
+		shell.Tell(c.out, "project:  %s\nfolder:   %s\n", shown(place.Project), shown(dir))
 	}
 	if now, err := metrics.Current(dir); err == nil && now.Node != "" && s.Status == run.StatusRunning {
 		if now.Between {
-			fmt.Fprintf(c.out, "now:      between nodes, after %s (attempt %d)\n", now.Node, now.Attempt)
+			shell.Tell(c.out, "now:      between nodes, after %s (attempt %d)\n", now.Node, now.Attempt)
 		} else {
-			fmt.Fprintf(c.out, "now:      %s, attempt %d, for %s\n", now.Node, now.Attempt, time.Since(now.Since).Round(time.Second))
+			shell.Tell(c.out, "now:      %s, attempt %d, for %s\n", shown(now.Node), now.Attempt, time.Since(now.Since).Round(time.Second))
 		}
 	}
 	if s.Pending != "" {
 		if at := s.WaitsAt(); at != s.Pending { // no node of the graph has that name
-			fmt.Fprintf(c.out, "waiting:  %s (before %s)\n", at, s.Pending)
+			shell.Tell(c.out, "waiting:  %s (before %s)\n", shown(at), shown(s.Pending))
 		} else {
-			fmt.Fprintf(c.out, "waiting:  %s (%s)\n", at, s.PendingGate)
+			shell.Tell(c.out, "waiting:  %s (%s)\n", shown(at), shown(string(s.PendingGate)))
 		}
 	}
 	for _, why := range owed {
-		fmt.Fprintf(c.out, "delivery: %s\n", why)
+		shell.Tell(c.out, "delivery: %s\n", why)
 	}
 	for _, line := range blockedTasks(s) {
-		fmt.Fprintf(c.out, "blocked:  %s", line)
+		shell.Tell(c.out, "blocked:  %s\n", line)
 	}
 	for _, p := range slices.Sorted(maps.Keys(s.Leaves)) {
 		l := s.Leaves[p]
@@ -943,14 +961,14 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		if l.Realm != "" {
 			from = fmt.Sprintf(" (%s %s)", l.Realm, l.RealmVersion)
 		}
-		fmt.Fprintf(c.out, "leaf:     %s on %s at %.12s%s\n", shown(p), shown(l.Branch), shown(l.Checkpoint), shown(from))
+		shell.Tell(c.out, "leaf:     %s on %s at %.12s%s\n", shown(p), shown(l.Branch), shown(l.Checkpoint), shown(from))
 	}
 	if len(s.Features) > 0 {
 		counts := map[schema.TaskStatus]int{}
 		for _, f := range s.Features {
 			counts[f.Status]++
 		}
-		fmt.Fprintf(c.out, "tasks:    %d (%d done, %d doing, %d to do, %d blocked)\n", len(s.Features),
+		shell.Tell(c.out, "tasks:    %d (%d done, %d doing, %d to do, %d blocked)\n", len(s.Features),
 			counts[schema.TaskDone], counts[schema.TaskDoing], counts[schema.TaskTodo], counts[schema.TaskBlocked])
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.Loops)) {
@@ -962,29 +980,29 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		if l.Escalation != nil {
 			line = fmt.Sprintf("gave up in attempt %d (%s), %d finding(s) open", min(l.State.Attempt, l.State.Limit), l.Escalation.Reason, len(l.State.Book.Open()))
 		}
-		fmt.Fprintf(c.out, "loop:     %s: %s\n", id, line)
+		shell.Tell(c.out, "loop:     %s: %s\n", id, line)
 		for _, o := range engine.Overruled(&l.State) {
 			// A person audits these: the reviewer's claim, then the implementer's evidence and the check run.
-			fmt.Fprintf(c.out, "overruled: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, shown(o.ID), shown(string(o.Severity)), shown(o.Source), shown(o.Location),
+			shell.Tell(c.out, "overruled: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, shown(o.ID), shown(string(o.Severity)), shown(o.Source), shown(o.Location),
 				shown(strings.TrimSpace(o.Claim)), shown(strings.TrimSpace(o.Proof)))
 		}
 		for _, o := range engine.ByPerson(&l.State) {
 			// Apart from those: no check backs these, only the reason a person gave at a rejection (spec §4.6).
-			fmt.Fprintf(c.out, "overruled by a person: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, shown(o.ID), shown(string(o.Severity)), shown(o.Source), shown(o.Location),
+			shell.Tell(c.out, "overruled by a person: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, shown(o.ID), shown(string(o.Severity)), shown(o.Source), shown(o.Location),
 				shown(strings.TrimSpace(o.Claim)), shown(strings.TrimSpace(o.Proof)))
 		}
 	}
 	if s.Paused != nil {
-		fmt.Fprintf(c.out, "paused:   at %s since %s: %s\n", shown(s.Paused.Node), s.Paused.Since.Format(time.RFC3339), oneLine(s.Paused.Reason))
+		shell.Tell(c.out, "paused:   at %s since %s: %s\n", shown(s.Paused.Node), s.Paused.Since.Format(time.RFC3339), oneLine(s.Paused.Reason))
 	}
 	if s.Error != "" {
-		fmt.Fprintf(c.out, "error:    %s\n", oneLine(s.Error))
+		shell.Tell(c.out, "error:    %s\n", oneLine(s.Error))
 	}
 	u := s.Usage
-	fmt.Fprintf(c.out, "usage:    %d tokens in, %d out, %d from cache; %d turns; $%.4f\n",
+	shell.Tell(c.out, "usage:    %d tokens in, %d out, %d from cache; %d turns; $%.4f\n",
 		u.InTok, u.OutTok, u.CacheTok, u.Turns, u.CostUSD)
 	if line := capsLine(s); line != "" {
-		fmt.Fprintf(c.out, "caps:     %s\n", line)
+		shell.Tell(c.out, "caps:     %s\n", line)
 	}
 	if done, err := run.EngineConfig(c.ctx, s); err == nil { // it asks the engine that the config names
 		c.bumpLines(project, s.ConfigPath)
@@ -1047,13 +1065,13 @@ func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 func (c *command) bumpLines(project, configPath string) {
 	ids, msgs, err := c.unfinishedBumps(project, false, "A container of its sandbox may still hold the product, so git is not safe there yet. Run: "+shell.Line("ygg", "doctor", "--project", project))
 	for i := range ids {
-		fmt.Fprintf(c.out, "bump:     %s: %s\n", shown(ids[i]), shown(msgs[i]))
+		shell.Tell(c.out, "bump:     %s: %s\n", shown(ids[i]), shown(msgs[i]))
 	}
 	if err != nil {
-		fmt.Fprintf(c.out, "bump:     %s\n", shown(err.Error()))
+		shell.Tell(c.out, "bump:     %s\n", shown(err.Error()))
 	}
 	cfg, _ := loadFactory(configPath)
 	for _, l := range c.bumpContainers(project, cfg) {
-		fmt.Fprintf(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: %s\n", shown(l.Run), shown(l.Leaf), shown(l.State), shell.Line("ygg", "doctor", "--project", project))
+		shell.Tell(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: %s\n", shown(l.Run), shown(l.Leaf), shown(l.State), shell.Line("ygg", "doctor", "--project", project))
 	}
 }

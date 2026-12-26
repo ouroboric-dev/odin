@@ -8,6 +8,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // record runs ygg run record: it rebuilds the run's experiment record (ygg.run-record/v1) from the ledger, run.json
@@ -46,7 +47,7 @@ func (c *command) record(args []string) int {
 			return c.refuse(err)
 		}
 		fmt.Fprint(c.out, string(b))
-		fmt.Fprintf(c.err, "ygg: run %s is in use; its record.json is written when it stops\n", pos[0])
+		shell.Tell(c.err, "ygg: run %s is in use; its record.json is written when it stops\n", pos[0])
 		return ExitDone
 	}
 	if err != nil {
@@ -57,6 +58,6 @@ func (c *command) record(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintln(c.out, path)
+	shell.Tell(c.out, "%s\n", path)
 	return ExitDone
 }

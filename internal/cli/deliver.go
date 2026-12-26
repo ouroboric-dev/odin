@@ -16,6 +16,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // resumeDelivery delivers the work of run id when it is done in a copy, and ok is false for every other run. It needs the copy
@@ -58,7 +59,7 @@ func (c *command) resumeDelivery(place runcopy.Place, id string) (code int, ok b
 	c.indexEnded(dir, s)
 	code = c.reportDone(s, place, d, err)
 	if now, err := keepMoment(s, dir, code); err != nil {
-		fmt.Fprintf(c.err, "ygg: warning: item %s: the update of the tracker could not be kept: %v\n", s.Item, err)
+		shell.Tell(c.err, "ygg: warning: item %s: the update of the tracker could not be kept: %v\n", s.Item, err)
 	} else if now && !kept {
 		fmt.Fprint(c.err, keptUpdate(id))
 	}
@@ -94,19 +95,19 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 	blocked := blockedTasks(s)
 	if len(blocked) > 0 {
 		code = ExitBlocked
-		fmt.Fprintf(c.out, "%s, with %d task(s) given up. They are listed first, because they need you:\n%s", first, len(blocked), strings.Join(blocked, ""))
-		fmt.Fprintf(c.out, "To take one up again, with the tasks that depend on it: %s [--reason \"...\"]\n", s.Command("run retry", "<task>"))
+		shell.Tell(c.out, "%s, with %d task(s) given up. They are listed first, because they need you:\n%s", first, len(blocked), shell.Own(strings.Join(blocked, "")))
+		shell.Tell(c.out, "To take one up again, with the tasks that depend on it: %s [--reason \"...\"]\n", s.Command("run retry", "<task>"))
 	}
 	// say begins the account of the delivery, which stands below the list of tasks when there is one.
 	say := func(well bool, format string, args ...any) {
-		text := fmt.Sprintf(format, args...)
+		upper := strings.ToUpper(format[:1]) + format[1:]
 		switch {
 		case len(blocked) > 0:
-			fmt.Fprint(c.out, strings.ToUpper(text[:1])+text[1:])
+			shell.Tell(c.out, upper, args...)
 		case well:
-			fmt.Fprintf(c.out, "%s. %s", first, strings.ToUpper(text[:1])+text[1:])
+			shell.Tell(c.out, "%s. "+upper, slices.Concat([]any{first}, args)...)
 		default:
-			fmt.Fprintf(c.out, "%s, but %s", first, text)
+			shell.Tell(c.out, "%s, but "+format, slices.Concat([]any{first}, args)...)
 		}
 	}
 	var l deliveryLines
@@ -119,7 +120,7 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 		say(false, "the delivery of its work did not end: %s\n", sentence(failed.Error()))
 	case d == nil:
 		if len(blocked) == 0 {
-			fmt.Fprintf(c.out, "%s.\n", first)
+			shell.Tell(c.out, "%s.\n", first)
 		}
 		return code
 	case len(d.Repositories) == 0:
@@ -140,7 +141,8 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 			more = fmt.Sprintf("  and %d more\n", len(l.plain)-maxPlain)
 			l.plain = l.plain[:maxPlain]
 		}
-		fmt.Fprint(c.out, strings.Join(slices.Concat(l.pending, l.look, l.kept, l.before, l.plain), "")+more)
+		listed := strings.Join(slices.Concat(l.pending, l.look, l.kept, l.before, l.plain), "")
+		fmt.Fprint(c.out, listed+more)
 		if len(l.pending) == 0 {
 			if l.arrived {
 				fmt.Fprintln(c.out, "No other branch and no file of yours changed.")
@@ -152,9 +154,9 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), copyWait)
 	defer cancel()
 	if place.InCopy() && delivery.CheckCopy(ctx, place) == nil {
-		fmt.Fprintf(c.out, "Nothing is lost: the work is in the run's copy, %s.\n", shown(place.Dir))
+		shell.Tell(c.out, "Nothing is lost: the work is in the run's copy, %s.\n", shown(place.Dir))
 	}
-	fmt.Fprintf(c.out, "%s, run:\n%s\n", again, run.Command("", "run resume", s.ID))
+	shell.Tell(c.out, "%s, run:\n%s\n", again, run.Command("", "run resume", s.ID))
 	return ExitFailed
 }
 

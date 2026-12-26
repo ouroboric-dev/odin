@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"strings"
 )
 
@@ -66,7 +67,7 @@ func (c *command) group(name string, args []string, subs map[string]func([]strin
 		if f, ok := subs[args[0]]; ok {
 			return f(args[1:])
 		}
-		fmt.Fprintf(c.err, "ygg %s: unknown subcommand %q\n", name, args[0])
+		shell.Tell(c.err, "ygg %s: unknown subcommand %q\n", name, args[0])
 	}
 	fmt.Fprint(c.err, groupHelp(name))
 	return ExitRefused

@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // metrics runs ygg view metrics: the figures of spec §10.2 for one run, or for the runs between two ids (A..B). It
@@ -54,7 +55,7 @@ func (c *command) metrics(args []string) int {
 		return c.ledgerCost(f, pos, perRunCap)
 	}
 	if len(pos) != 1 {
-		fmt.Fprintf(c.err, "ygg view metrics: want 1 argument(s), got %d\n%s", len(pos), usage)
+		shell.Tell(c.err, "ygg view metrics: want 1 argument(s), got %d\n%s", len(pos), shell.Own(usage))
 		return ExitRefused
 	}
 	if f.repairPath && (strings.Contains(pos[0], "..") || f.json) {
@@ -156,7 +157,7 @@ func (c *command) printJSON(v any) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	fmt.Fprintf(c.out, "%s\n", backlog.EscapeJSON(b))
+	fmt.Fprintln(c.out, string(backlog.EscapeJSON(b)))
 	return ExitDone
 }
 

@@ -18,7 +18,17 @@ func line(w io.Writer, label, format string, args ...any) {
 	if n := labelWidth - len(label); n > 0 {
 		pad = strings.Repeat(" ", n)
 	}
-	fmt.Fprintf(w, "%s%s%s\n", label, pad, fmt.Sprintf(format, args...))
+	tell(w, "%s%s"+format+"\n", slices.Concat([]any{label, pad}, args)...)
+}
+
+// tell is fmt.Fprintf, with each text in args on one line: an id, a mode or a model may come from elsewhere.
+func tell(w io.Writer, format string, args ...any) {
+	for i, a := range args {
+		if s, ok := a.(string); ok {
+			args[i] = flat(s)
+		}
+	}
+	fmt.Fprintf(w, format, args...)
 }
 
 // WriteText writes the report the operator reads and pastes into a journal entry: every figure of spec §10.2,
@@ -110,13 +120,13 @@ func (r *Run) writeText(w io.Writer, c *PerRunCap) {
 	if len(r.ByRole) > 0 {
 		fmt.Fprintln(w, "\nby role:")
 		for _, k := range slices.Sorted(maps.Keys(r.ByRole)) {
-			fmt.Fprintf(w, "  %-45s %s\n", k, usageLine(r.ByRole[k]))
+			tell(w, "  %-45s %s\n", k, usageLine(r.ByRole[k]))
 		}
 	}
 	if len(r.Tasks) > 0 {
 		fmt.Fprintln(w, "\ntasks:")
 		for _, t := range r.Tasks {
-			fmt.Fprintf(w, "  %-16s %-8s %-12s %s\n", t.ID, t.Status, t.Leaf, usageLine(t.Usage))
+			tell(w, "  %-16s %-8s %-12s %s\n", t.ID, t.Status, t.Leaf, usageLine(t.Usage))
 		}
 	}
 }
@@ -161,7 +171,7 @@ func usageLine(u Usage) string {
 // mean reward: a mean over runs of different briefs or suites would look like a measure. folders, when given, has one
 // entry for each run: the folder that its row ends with, "" for none.
 func WriteRange(w io.Writer, runs []*Run, folders ...string) {
-	fmt.Fprintf(w, "%-24s %-8s %-12s %9s %10s %12s %5s %7s  %s\n", "run", "status", "mode", "active", "cost", "first pass", "ints", "blocked", "reward")
+	tell(w, "%-24s %-8s %-12s %9s %10s %12s %5s %7s  %s\n", "run", "status", "mode", "active", "cost", "first pass", "ints", "blocked", "reward")
 	var active time.Duration
 	var cost float64
 	var ints, blocked int
@@ -178,13 +188,13 @@ func WriteRange(w io.Writer, runs []*Run, folders ...string) {
 		if i < len(folders) && folders[i] != "" {
 			in = "  (in " + Clean(folders[i]) + ")"
 		}
-		fmt.Fprintf(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s%s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), fmt.Sprintf("$%.4f", r.Usage.CostUSD), first, r.Interventions.Total(), len(r.BlockedTasks), reward, in)
+		tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s%s\n", r.ID, r.Status, r.Mode, dur(r.Time.Active), fmt.Sprintf("$%.4f", r.Usage.CostUSD), first, r.Interventions.Total(), len(r.BlockedTasks), reward, in)
 		active += time.Duration(r.Time.Active)
 		cost += r.Usage.CostUSD
 		ints += r.Interventions.Total()
 		blocked += len(r.BlockedTasks)
 	}
-	fmt.Fprintf(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s\n", "total", fmt.Sprintf("%d runs", len(runs)), "", dur(Duration(active)), fmt.Sprintf("$%.4f", cost), "", ints, blocked, "")
+	tell(w, "%-24s %-8s %-12s %9s %10s %12s %5d %7d  %s\n", "total", fmt.Sprintf("%d runs", len(runs)), "", dur(Duration(active)), fmt.Sprintf("$%.4f", cost), "", ints, blocked, "")
 }
 
 func realms(m map[string]string) string {
@@ -245,13 +255,16 @@ func num(n int64) string {
 
 // Clean makes text an agent may have written safe to print: one line, and no control or format character, which a
 // terminal would act on.
-func Clean(s string) string {
-	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+func Clean(s string) string { return strings.Join(strings.Fields(flat(s)), " ") }
+
+// flat is s with a space for each control and format character.
+func flat(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
 		return r
-	}, s)), " ")
+	}, s)
 }
 
 func clean(s string) string { return Clean(s) }

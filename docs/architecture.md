@@ -131,6 +131,17 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   (`shell.LineOr`). `shell.Shown` escapes such a character where it stands in a text and leaves the commands in it as they are.
   `ygg doctor`, the status, `ygg project` and `ygg models` print a text of a session, a repository or the engine through it, so that it stays on the line where it stands.
   `TestEveryPrintedCommandIsALine` reads the texts of the source for one that puts a value into a command itself.
+- Prints texts from elsewhere (a session, a model, a repository, the engine) so that they stay below Odin's own lines and a
+  terminal acts on nothing in them. `shell.Tell` writes what a command says on both outputs: the line breaks of its format are
+  Odin's, and each further line of a value is indented (`shell.Own` marks a text of Odin's own with line breaks). `ygg view metrics`
+  shows each value on one line, and `ygg backlog get` indents the body of the item. `TestTheOutputsAreWrittenInOnePlace` names each
+  other way to an output that there is. Both outputs
+  of `ygg` go through a `shell.Screen`, which escapes control characters and marks that turn the direction of the text, and keeps
+  line breaks and tabs. So a path or a name that holds one is shown escaped, such as `\u202e`, in the lists that a program may read
+  too (`ygg dashboard workspace list`, `ygg models server`, `ygg models sources`): there is no way to get it unescaped. A log that a
+  person asks to see keeps its lines and loses its colours (`shell.Log`). The protocol of `ygg bridge`, and a program that gives a
+  credential, write past the Screen. A program whose output a person sees (`npm`, `sudo`) is waited for alone (`runShown`): one
+  that it leaves behind does not hold `ygg`. What such a program prints later is lost, and it may end at such a print.
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
