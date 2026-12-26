@@ -104,9 +104,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   moves only once the whole history of the commit is in the operator's repository, up to the edge of one that was shallow.
   `delivery.json` in the run's folder says `pending` for every repository before the first branch moves, then `delivered`, or
   the reason; `kept` is a leaf that is not checked out. A branch moves only from where this run left it, and never while a working
-  tree has it checked out, rebases it or bisects it. `Deliver` can be called again after a stop at any point. It touches a repository
-  only when something landed there since it was delivered: until then a branch that the person removed or built on stays as it is, and
-  the entry stays `delivered`; after that a removed branch is made again. `Undelivered` says what is left to deliver and starts no
+  tree has it checked out, rebases it or bisects it. When somebody checks it out at the very moment of the move, the entry is
+  `delivered` and its reason says what `git status` can show there and the command that brings the files up to date.
+  `Deliver` can be called again after a stop at any point. It touches a repository only when something landed there since it was
+  delivered: until then a branch that the person removed or built on stays as it is, and the entry stays `delivered`; after that a removed branch is made again. `Undelivered` says what is left to deliver and starts no
   program: it reads `delivery.json`, the checkpoints of `run.json`, and, for the project itself, whether the copy's `main` is still
   the commit that `refs/ygg/<run-id>/delivered` names, which `Deliver` sets at its end.
 - Lists the runs of a project (`runcopy.RunsOf`): those in place in it and those of every copy whose `copy.json` names it, links

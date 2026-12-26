@@ -416,11 +416,9 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 	} else if to != "" {
 		return fmt.Errorf("the branch %s in %s is a symbolic ref to %s, and this run made none: it is left as it is", e.Branch, e.GitDir, to)
 	}
-	trees, err := to.Run(ctx, "worktree", "list", "--porcelain")
-	if err != nil {
+	if out, err := d.checkedOut(ctx, to); err != nil {
 		return err
-	}
-	if slices.Contains(strings.Split(trees, "\n"), "branch "+d.branch) {
+	} else if out {
 		return fmt.Errorf("the branch %s is checked out in a working tree of %s, so it is not moved: switch to another branch there", e.Branch, e.GitDir)
 	}
 	if busy, err := d.inUse(e.GitDir); err != nil {
@@ -436,7 +434,21 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 		return err
 	}
 	step("branch of " + e.Path)
+	// A person can check the branch out between the look and the move. Git has no lock for that.
+	if out, err := d.checkedOut(ctx, to); err != nil {
+		return err
+	} else if out && at != "" {
+		e.note = strings.TrimPrefix(e.note+". ", ". ") + fmt.Sprintf("The branch %s was checked out in a working tree of %s while it moved, so git status there can "+
+			"show what the run added as taken back. Nothing is lost: `git read-tree -m -u %s HEAD` there brings the files up to date and keeps other changes",
+			e.Branch, e.GitDir, at)
+	}
 	return nil
+}
+
+// checkedOut reports whether a working tree of the repository r has the run's branch checked out.
+func (d *delivery) checkedOut(ctx context.Context, r git.Repo) (bool, error) {
+	trees, err := r.Run(ctx, "worktree", "list", "--porcelain")
+	return slices.Contains(strings.Split(trees, "\n"), "branch "+d.branch), err
 }
 
 // inUse is the file by which git knows that a rebase or a bisect works on the run's branch in the repository of gitDir or in a

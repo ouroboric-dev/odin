@@ -643,6 +643,32 @@ func TestAgain(t *testing.T) {
 			})
 		}
 	})
+	t.Run("a person checks the branch out at the last moment", func(t *testing.T) {
+		r := begin(t, "engine/a")
+		r.land(t, "engine/a", "one.txt")
+		r.deliver(t)
+		r.land(t, "engine/a", "two.txt")
+		linked := filepath.Join(t.TempDir(), "theirs")
+		stepped = func(s string) {
+			if s == "fetched engine/a" {
+				gitIn(t, filepath.Join(r.project, "engine/a"), "worktree", "add", "-q", linked, strings.TrimPrefix(branch, "refs/heads/"))
+				put(t, filepath.Join(linked, "mine.txt"), "mine\n")
+			}
+		}
+		t.Cleanup(func() { stepped = nil })
+		d := r.deliver(t)
+		wantStates(t, d, "engine/a delivered")
+		reason := of(t, d, "engine/a").Reason
+		holds(t, "the reason", reason, "checked out", "git status", "Nothing is lost")
+		same(t, "git status", gitIn(t, linked, "status", "--porcelain"), "D  two.txt\n?? mine.txt")
+		_, command, _ := strings.Cut(reason, "`")
+		command, _, _ = strings.Cut(command, "`")
+		if command == "" {
+			t.Fatal("the reason names no command")
+		}
+		gitIn(t, linked, strings.Fields(command)[1:]...)
+		same(t, "git status after the command of the reason", gitIn(t, linked, "status", "--porcelain"), "?? mine.txt")
+	})
 	t.Run("a kill after the branch moved, and then more landed", func(t *testing.T) {
 		r, _, second := twice(t)
 		ctx, cancel := context.WithCancel(t.Context())
