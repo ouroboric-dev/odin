@@ -15,7 +15,6 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/backlog"
-	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runname"
@@ -212,9 +211,16 @@ const (
 // once sends one moment of the run, unless sent, which names the stop, is what the last send already told. A `needs you`
 // first looks for a change of the item. What was sent is kept in run.json, in dir, once the send succeeded.
 func (t *itemTracker) once(ctx context.Context, w io.Writer, moment string, stage *gungnir.TrackerStage, sent string, lines []string, dir string) {
+	if err := t.tell(ctx, w, moment, stage, sent, lines, dir); err != nil {
+		fmt.Fprintf(w, "ygg: warning: item %s: %v\n", t.state.Item, err)
+	}
+}
+
+// tell is once with the error in place of the warning.
+func (t *itemTracker) tell(ctx context.Context, w io.Writer, moment string, stage *gungnir.TrackerStage, sent string, lines []string, dir string) error {
 	s := t.state
 	if s.ItemSent == sent {
-		return
+		return nil
 	}
 	if moment == itemNeedsYou {
 		t.warnChanged(ctx, w)
@@ -224,13 +230,10 @@ func (t *itemTracker) once(ctx context.Context, w io.Writer, moment string, stag
 		st = *stage
 	}
 	if err := t.send(ctx, w, moment, st, lines); err != nil {
-		fmt.Fprintf(w, "ygg: warning: item %s: %v\n", s.Item, err)
-		return
+		return err
 	}
 	s.ItemSent = sent
-	if err := s.Save(dir); err != nil {
-		fmt.Fprintf(w, "ygg: warning: item %s: %v\n", s.Item, err)
-	}
+	return s.Save(dir)
 }
 
 // warnChanged asks the tracker for the item and says on w when its title or body differ from the copy. It rewrites nothing.
@@ -255,35 +258,63 @@ func (t *itemTracker) warnChanged(ctx context.Context, w io.Writer) {
 	}
 }
 
-// itemMoment tells the tracker where advance left a run started with --item. It never changes the exit code.
-func (c *command) itemMoment(r *run.Run, code int, out engine.Outcome) {
-	s := r.State
-	if s.Item == "" {
-		return
-	}
-	var moment string
-	var stage *gungnir.TrackerStage
-	var lines []string
-	switch {
-	case code == ExitStopped:
-		moment = itemNeedsYou
-		lines = []string{"stopped at " + string(s.PendingGate)}
-	case code == ExitPaused || (code == ExitFailed && s.Status == run.StatusFailed):
-		moment = itemNeedsYou
-	case code == ExitBlocked:
-		moment = itemNeedsYou
+// moment is what the tracker is told of a run where it stopped: the words, the stage to move to, nil for none, the lines below, and
+// sent, which names the stop (once).
+type moment struct {
+	name  string
+	stage *gungnir.TrackerStage
+	lines []string
+	sent  string
+}
+
+// momentOfRun is the moment of the run s that a command left with the exit code code, nil for none.
+func momentOfRun(s *run.State, code int) *moment {
+	m := &moment{name: itemNeedsYou}
+	givenUp := func() {
 		var ids []string
 		for _, f := range s.Features {
 			if f.Status == schema.TaskBlocked {
 				ids = append(ids, oneLine(f.ID))
 			}
 		}
-		lines = []string{"tasks given up: " + strings.Join(ids, ", ")}
+		if len(ids) > 0 {
+			m.lines = append(m.lines, "tasks given up: "+strings.Join(ids, ", "))
+		}
+	}
+	undelivered := ""
+	switch {
+	case code == ExitStopped:
+		m.lines = []string{"stopped at " + string(s.PendingGate)}
+	case code == ExitPaused || (code == ExitFailed && s.Status == run.StatusFailed):
+	case code == ExitFailed && s.Status == run.StatusDone:
+		givenUp()
+		m.lines = append(m.lines, "its work is not delivered: "+run.Command("", "run resume", s.ID))
+		undelivered = " undelivered"
+	case code == ExitBlocked:
+		givenUp()
 	case code == ExitDone:
-		moment = itemDelivered
+		m.name = itemDelivered
 		review := gungnir.TrackerStageReview
-		stage = &review
+		m.stage = &review
 	default:
+		return nil
+	}
+	where := string(s.PendingGate)
+	if where == "" {
+		where = s.Pending
+	}
+	m.sent = fmt.Sprintf("%s %s %s %d%s", m.name, s.Status, where, s.Position, undelivered)
+	return m
+}
+
+// itemMoment tells the tracker where advance left a run started with --item. It never changes the exit code.
+func (c *command) itemMoment(r *run.Run, code int) {
+	s := r.State
+	if s.Item == "" {
+		return
+	}
+	m := momentOfRun(s, code)
+	if m == nil {
 		return
 	}
 	t, err := c.trackerOf(r)
@@ -291,11 +322,25 @@ func (c *command) itemMoment(r *run.Run, code int, out engine.Outcome) {
 		fmt.Fprintf(c.err, "ygg: warning: item %s: %v\n", s.Item, err)
 		return
 	}
-	where := string(s.PendingGate)
-	if where == "" {
-		where = s.Pending
+	t.once(c.ctx, c.err, m.name, m.stage, m.sent, m.lines, r.Dir)
+}
+
+// keepMoment keeps, for a command that may ask for the tracker's credential, what the tracker is to be told of the done run s in dir,
+// which a delivery left with the exit code code. It reads no config, so what is kept is the moment alone, and sendKept makes the
+// update of it. It reports whether it kept one: not when the tracker knows.
+func keepMoment(s *run.State, dir string, code int) (bool, error) {
+	if s.Item == "" {
+		return false, nil
 	}
-	t.once(c.ctx, c.err, moment, stage, fmt.Sprintf("%s %s %s %d", moment, out.Status, where, s.Position), lines, r.Dir)
+	m := momentOfRun(s, code)
+	if m == nil || m.sent == s.ItemSent {
+		return false, nil
+	}
+	b, err := json.MarshalIndent(pendingRequest{TrackerRequest: gungnir.TrackerRequest{Op: gungnir.TrackerOpUpdate, Key: s.Item, ID: "ygg-run-" + s.ID}, Exit: &code}, "", "  ")
+	if err == nil {
+		err = writePending(dir, filepath.Join(dir, pendingFile), append(b, '\n'))
+	}
+	return err == nil, err
 }
 
 // trackerOf rebuilds what a run started with --item needs to tell the tracker about it, from the run's own record.
@@ -399,10 +444,12 @@ func (t *itemTracker) keep(req gungnir.TrackerRequest, err error) error {
 type pendingRequest struct {
 	gungnir.TrackerRequest
 	Version *int `json:"version,omitempty"`
+	// Exit is the exit code of the delivery whose moment is to be told, in place of the request's text (keepMoment).
+	Exit *int `json:"exit,omitempty"`
 }
 
-func readPending(path string) (gungnir.TrackerRequest, error) {
-	var req gungnir.TrackerRequest
+func readPending(path string) (pendingRequest, error) {
+	var req pendingRequest
 	b, err := os.ReadFile(path) //nolint:gosec // the path is in a run folder of this project
 	if err != nil {
 		return req, err
@@ -484,10 +531,14 @@ func (c *command) sendKept(project, id string) (item string, err error) {
 		return "", nil
 	}
 	kept := func(err error) (string, error) { return s.Item, &keptError{kind: errKind(err), path: path} }
-	req, err := readPending(path)
+	pending, err := readPending(path)
 	if err != nil {
 		return kept(err)
 	}
+	if pending.Exit != nil {
+		return s.Item, c.sendMoment(s, dir, *pending.Exit, path)
+	}
+	req := pending.TrackerRequest
 	req.Op, req.Key = gungnir.TrackerOpUpdate, s.Item
 	done, err := run.KeptConfig(s)
 	if err != nil {
@@ -520,4 +571,27 @@ func (c *command) sendKept(project, id string) (item string, err error) {
 		}
 	}
 	return s.Item, nil
+}
+
+// sendMoment sends the moment that keepMoment kept at path for the run s in dir, and removes the file once it is sent. When the tracker
+// does not take the update, the file holds the update itself after that (keep).
+func (c *command) sendMoment(s *run.State, dir string, code int, path string) error {
+	place, err := placeOf(dir)
+	if err != nil {
+		return &keptError{kind: errKind(err), path: path}
+	}
+	m := momentOfRun(s, code)
+	if m != nil && m.sent != s.ItemSent {
+		t, err := c.trackerOf(&run.Run{Project: place.Dir, Operator: place.Project, State: s})
+		if err != nil {
+			return &keptError{kind: errKind(err), path: path}
+		}
+		if err := t.tell(c.ctx, c.err, m.name, m.stage, m.sent, m.lines, dir); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		return &keptError{kind: errKind(err), path: path}
+	}
+	return nil
 }

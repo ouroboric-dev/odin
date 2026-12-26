@@ -20,6 +20,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/budget"
 	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/delivery"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -44,7 +45,7 @@ const usage = `usage:
   ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
   ygg project    guardrails [--project <dir>]
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
-  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
+  ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
@@ -132,7 +133,9 @@ type command struct {
 	warned    map[string]bool // the warnings of projectRuns that were printed: one that every project shares is printed once
 	noFolders bool            // ygg view status leaves the project and the folder out: a person pastes the text
 
-	beforeLock, beforeDelivery func() // tests only: called by resumeDelivery between its two looks, and with the lock held
+	beforeLock, beforeDelivery func()    // tests only: called by resumeDelivery between its two looks, and with the lock held
+	ownProject                 bool      // ygg bridge: runStart's project was made for the run, which works in it as in a disposable clone
+	hooks                      run.Hooks // tests only: parts of a run that is started, resumed, approved or rejected
 }
 
 // flags holds every flag; each command reads the ones it defines.
@@ -154,7 +157,8 @@ type flags struct {
 	libraries                              map[string]string // run: every --library given, by name
 	workspace                              string            // run: --workspace, the run dashboard's workspace of the run
 	yes                                    bool              // backlog delete: --yes
-	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run
+	disposable                             bool              // run: --disposable-clone, the run's project is a clone made for the run, which works in it
+	from                                   string            // run: --from, the commit that the run starts from
 	item                                   string            // run: --item, the tracker item key
 	place                                  runcopy.Place     // a command with a run id: where the run is (findRun)
 	command                                string            // the command with its positional arguments (commandLine)
@@ -236,7 +240,8 @@ func (c *command) runStart(args []string) int {
 		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it; in any other, each website is then checked against its own design/ at the commit that its branch starts from")
 		fs.StringVar(&f.resources, "resources", "", "the operator's resource files: a folder whose resources.yaml lists each file with one line on what it is")
 		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg dashboard workspace list; default the config's workspace:")
-		fs.BoolVar(&f.disposable, "disposable-clone", false, "mark the run's project as a clone made for this run, which the dashboard's delete may remove with the run")
+		fs.BoolVar(&f.disposable, "disposable-clone", false, "the project is a clone made for this run: work in it, in place, make no copy and deliver nothing; the dashboard's delete may remove it with the run")
+		fs.StringVar(&f.from, "from", "", "the `commit` of the project that the run starts from: an id, a branch or a tag (default the head of the project's default branch)")
 		fs.Func("set", "a library graph: `name=value`, a value of one of the graph's parameters; repeat it for more", func(v string) error {
 			f.sets = append(f.sets, v)
 			return nil
@@ -266,6 +271,12 @@ func (c *command) runStart(args []string) int {
 	if f.graph == "" {
 		return c.refuse(errors.New("run needs --graph"))
 	}
+	if f.disposable && f.set["from"] {
+		return c.refuse(errors.New("give --from or --disposable-clone, not both: a run in a disposable clone starts from what is checked out there"))
+	}
+	if f.set["from"] && f.from == "" {
+		return c.refuse(errors.New("--from needs a commit: an id, a branch or a tag"))
+	}
 	mode, ok := c.mode(f)
 	if !ok {
 		return ExitRefused
@@ -293,23 +304,21 @@ func (c *command) runStart(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	if c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
-		read := f.config
-		if abs, err := filepath.Abs(read); err == nil {
-			read = abs
-		}
-		fmt.Fprintf(c.out, "project: %s\nconfig: %s\n", f.project, read)
+	inPlace := f.disposable || c.ownProject
+	if inPlace && c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
+		fmt.Fprintf(c.out, "project: %s\nconfig: %s\n", f.project, absolute(f.config))
 	}
 	o := run.Options{Project: f.project, Config: f.config, Graph: f.graph, Brief: f.brief, Design: f.design, Resources: f.resources, Mode: mode,
-		CommandProject: f.named(), Set: f.sets, Libraries: f.libraries, Credentials: holder}
+		CommandProject: f.named(), Set: f.sets, Libraries: f.libraries, Credentials: holder, Hooks: c.hooks}
 	var tracker *itemTracker
 	refused := errors.New("the item is refused") // readItem has said why
 	if f.set["item"] {
 		if f.item == "" {
 			return c.refuse(errors.New("--item needs a tracker item key"))
 		}
+		asked := *f // the tracker is that of the operator's project, and not of the copy
 		o.ReadItem = func(context.Context) (*run.Item, error) {
-			it, t, _ := c.readItem(f)
+			it, t, _ := c.readItem(&asked)
 			if it == nil {
 				return nil, refused
 			}
@@ -317,11 +326,31 @@ func (c *command) runStart(args []string) int {
 			return it, nil
 		}
 	}
+	undo, root := func() {}, ""
+	if !inPlace {
+		b, err := c.beginCopy(o, f.from)
+		if err != nil {
+			return c.refuse(err)
+		}
+		for _, w := range b.warnings {
+			fmt.Fprintf(c.err, "ygg: warning: %s\n", w)
+		}
+		o, undo, root = b.options, b.undo, filepath.Dir(b.place.Dir)
+		f.place, f.project = b.place, b.place.Dir // from here on, what is read and said of the run is in its copy
+	}
 	r, err := run.Start(c.ctx, o)
+	var failed *run.Failed
+	if err != nil && r != nil { // its last write of run.json did not work; the first one did
+		failed = &run.Failed{ID: r.State.ID, Err: err}
+		r.Close()
+		err = failed
+	}
+	if err != nil {
+		undo()
+	}
 	if errors.Is(err, refused) {
 		return ExitRefused
 	}
-	var failed *run.Failed
 	if errors.As(err, &failed) { // it started, so run.json records it: fix the cause, then resume
 		c.indexFailedStart(ws, f, failed.ID)
 		if tracker != nil {
@@ -331,11 +360,16 @@ func (c *command) runStart(args []string) int {
 				tracker.once(c.ctx, c.err, itemNeedsYou, nil, fmt.Sprintf("%s failed %d", itemNeedsYou, st.Position), nil, run.Dir(f.project, failed.ID))
 			}
 		}
-		fmt.Fprintf(c.err, "Run %s failed: %v\n%s", failed.ID, failed.Err, resumeHint(run.Command(f.named(), "run resume", failed.ID), failed.ID))
+		sandboxed := c.learnt[f.config] != nil && c.learnt[f.config].Sandbox != nil
+		why := failed.Err
+		if c.ctx.Err() != nil && f.place.InCopy() {
+			why = errors.New("it was interrupted while it began")
+		}
+		fmt.Fprintf(c.err, "Run %s failed: %v\n%s%s", failed.ID, why, inItsCopy(f.place), resumeHint(run.Command(f.named(), "run resume", failed.ID), failed.ID, sandboxed))
 		return ExitFailed
 	}
 	if err != nil {
-		return c.refuse(err)
+		return c.refuse(c.interrupted(root, err))
 	}
 	defer r.Close()
 	if tracker != nil {
@@ -344,16 +378,47 @@ func (c *command) runStart(args []string) int {
 	}
 	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves, f.disposable)
 	fmt.Fprintf(c.out, "Run %s started in %s mode.\n", r.State.ID, r.State.Mode)
+	if f.place.InCopy() {
+		fmt.Fprintf(c.out, "It works in a copy of the project: %s\n", f.place.Dir)
+	}
 	for _, n := range r.Notes {
 		fmt.Fprintln(c.out, n)
 	}
 	return c.advance(r)
 }
 
-// resumeHint tells the operator how to go on after a failure, and what a resume does to the leaves.
-func resumeHint(resume, id string) string {
+// resumeHint tells the operator how to go on after a failure, and what a resume does to the leaves. In a run with a sandbox no scan
+// has seen the files of a session that was cut off, so they are not saved (run.DiscardWork).
+func resumeHint(resume, id string, sandboxed bool) string {
+	what := "changes made since are saved under refs/ygg/%s/discarded/"
+	if sandboxed {
+		what = "commits made since are kept under refs/ygg/%s/discarded/, and files that are not committed are discarded and not saved, since no scan has seen them"
+	}
 	return fmt.Sprintf("Fix the cause, then run: %s\n"+
-		"A resume puts each leaf back to its last checkpoint; changes made since are saved under refs/ygg/%s/discarded/.\n", resume, id)
+		"A resume puts each leaf back to its last checkpoint; "+what+".\n", resume, id)
+}
+
+// inItsCopy says where the work of a run that is not done is, "" for a run in place.
+func inItsCopy(place runcopy.Place) string {
+	if !place.InCopy() {
+		return ""
+	}
+	return fmt.Sprintf("The run's work is in its copy, %s. It comes to your repositories when the run is done.\n", shown(place.Dir))
+}
+
+// placeOfRun is the place of a run that this command works on. When the note of its copy cannot be read any more, its folders are
+// known all the same, and err says why.
+func placeOfRun(r *run.Run) (place runcopy.Place, err error) {
+	if r.Operator == "" {
+		return runcopy.Place{Dir: r.Project, Project: r.Project}, nil
+	}
+	if place, err = placeOf(r.Dir); err == nil && !place.InCopy() {
+		err = fmt.Errorf("%s is no longer the copy that ygg made", r.Project)
+	}
+	if err != nil {
+		place = runcopy.Place{Dir: r.Project, Project: r.Operator}
+	}
+	return place, err
 }
 
 // continuedConfigFlag adds the --config of a command that goes on with a run.
@@ -371,7 +436,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if err != nil {
 		return nil, c.refuse(err)
 	}
-	r, err := run.Open(c.ctx, f.project, id, mode, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
+	r, err := run.OpenWith(c.ctx, f.project, id, mode, c.hooks, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -603,11 +668,12 @@ func (c *command) retry(args []string) int {
 func (c *command) advance(r *run.Run) int {
 	out, err := engine.Advance(c.ctx, r)
 	if err != nil {
-		fmt.Fprintf(c.err, "ygg: run %s: %v\n", r.State.ID, err)
+		place, _ := placeOfRun(r)
+		fmt.Fprintf(c.err, "ygg: run %s: %v\n%s", r.State.ID, err, inItsCopy(place))
 		return ExitFailed
 	}
 	code := c.reportAdvance(r, out)
-	c.itemMoment(r, code, out)
+	c.itemMoment(r, code)
 	return code
 }
 
@@ -620,9 +686,14 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	if out.Status != run.StatusStopped {
 		c.indexEnd(r)
 	}
+	place, err := placeOfRun(r)
 	switch out.Status {
 	case run.StatusDone:
-		return c.reportDone(r.State, runcopy.Place{}, nil, nil)
+		var d *schema.Delivery
+		if err == nil {
+			d, err = delivery.Deliver(c.ctx, place, r.State, r.Dir)
+		}
+		return c.reportDone(r.State, place, d, err)
 	case run.StatusStopped:
 		approve, reject := engine.Approvable(r), engine.Rejectable(r)
 		gates := filepath.Join(r.Dir, "gates")
@@ -643,17 +714,18 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 				"  %s [--note \"...\" | --decisions <file>]\nA hard stop takes no rejection: to drop the work, start a new run.\n",
 				id, r.State.PendingGate, gates, approval)
 		}
+		fmt.Fprint(c.out, inItsCopy(place))
 		return ExitStopped
 	case run.StatusPaused:
 		fmt.Fprintf(c.err, "Run %s paused: %v\nNothing is lost. Once the provider takes requests again, run: %s\n"+
-			"A resume starts the node again from its last checkpoint.\n", id, metrics.Clean(fmt.Sprint(out.Err)), r.State.Command("run resume"))
+			"A resume starts the node again from its last checkpoint.\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), r.State.Command("run resume"), inItsCopy(place))
 		return ExitPaused
 	default:
-		hint := resumeHint(r.State.Command("run resume"), id)
+		hint := resumeHint(r.State.Command("run resume"), id, r.Sandbox != nil)
 		if engine.NoResumeHint(out.Err) { // the message says itself what to do
 			hint = ""
 		}
-		fmt.Fprintf(c.err, "Run %s failed: %s\n%s", id, metrics.Clean(fmt.Sprint(out.Err)), hint)
+		fmt.Fprintf(c.err, "Run %s failed: %s\n%s%s", id, metrics.Clean(fmt.Sprint(out.Err)), inItsCopy(place), hint)
 		return ExitFailed
 	}
 }

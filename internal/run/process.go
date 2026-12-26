@@ -346,6 +346,69 @@ func (s *Setup) writeProcessRecord(rec schema.Process) error {
 	return nil
 }
 
+// CheckGraph refuses for a new run what its graph and the roles of its config alone tell: a graph that is not there or does not
+// resolve, and a role that a node names and the config does not define. ygg run asks it before it copies the project; Prepare
+// refuses the same later. u is the project file of the commit that the run starts from, which pins the libraries.
+func CheckGraph(o Options, u *schema.Umbrella) error {
+	cfg, _, lib, err := libraryRun(o)
+	if err != nil {
+		return err
+	}
+	name, graph := o.Graph, (*schema.Graph)(nil)
+	if lib {
+		rv, err := resolveProcess(o, cfg, u)
+		if err != nil {
+			return err
+		}
+		graph = rv.res.Flat
+	} else {
+		if cfg, _, err = readFactory(o.Config); err != nil {
+			return err
+		}
+		var graphs *realm.Store
+		if cfg.Graphs != nil {
+			graphs = &realm.Store{Dir: cfg.Graphs.Dir, Kind: "graph"}
+		}
+		dir, _, err := realm.Resolve(o.Graph, graphs, "graph")
+		if err != nil {
+			return err
+		}
+		pack, err := realm.Load(dir)
+		if err != nil {
+			return err
+		}
+		if pack.Pack.Graph == "" {
+			return noGraph(pack)
+		}
+		name = filepath.Join(pack.Dir, pack.Pack.Graph)
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if graph, err = schema.ParseGraph(name, data); err != nil {
+			return err
+		}
+	}
+	for _, n := range graph.All() {
+		if n.Kind != schema.KindAgent && n.Kind != schema.KindLoop {
+			continue
+		}
+		if err := checkRole(name, n.ID, n.Role, cfg, o.Config); err != nil {
+			return err
+		}
+		for _, rv := range n.Reviewers {
+			if err := checkRole(name, n.SessionKey(rv), rv.Role, cfg, o.Config); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func noGraph(pack *realm.Realm) error {
+	return fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", pack.Name)
+}
+
 // startProcess starts a run of a library graph (spec §3.9): it resolves the graph, writes the process pack in the
 // new run's folder, and prepares the run on that pack. A refusal removes the run's folder.
 func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData []byte) (*Setup, string, error) {

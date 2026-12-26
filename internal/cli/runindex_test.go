@@ -332,8 +332,12 @@ func TestIndexEndChecksTheConfigsWorkspace(t *testing.T) {
 // serial: sets YGG_HOME.
 func TestRunDisposableClone(t *testing.T) {
 	for _, flag := range []bool{true, false} {
-		cfg := t.TempDir()
+		cfg, work := t.TempDir(), t.TempDir()
 		t.Setenv("YGG_HOME", filepath.Join(cfg, "ygg"))
+		if err := os.Mkdir(filepath.Join(cfg, "ygg"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(cfg, "ygg", "config.yaml"), "folder: "+work+"\n")
 		dir, config := project(t, "script.yaml", "mode: unattended\ngates: { design: auto }\n")
 		args := []string{"run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "unattended"}
 		if flag {
@@ -342,7 +346,13 @@ func TestRunDisposableClone(t *testing.T) {
 		if code, out, errOut := ygg(t, args...); code != ExitDone {
 			t.Fatalf("flag %v: exit %d:\n%s%s", flag, code, out, errOut)
 		}
-		ls := indexLines(t, cfg, runID(t, dir))
+		id := ""
+		if flag {
+			id = runID(t, dir)
+		} else {
+			_, id = onlyRun(t, work)
+		}
+		ls := indexLines(t, cfg, id)
 		if indexEvents(ls) != "start,end" {
 			t.Fatalf("flag %v: lines %+v", flag, ls)
 		}

@@ -15,12 +15,17 @@ import (
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
 
-// TestMain lets a test run this binary as ygg: YGG_E2E_MAIN=1 <test binary> <ygg args>.
+// TestMain lets a test run this binary as ygg: YGG_E2E_MAIN=1 <test binary> <ygg args>. With YGG_E2E_MAIN=sandbox a stand-in takes
+// the place of the sandbox (yggWith).
 func TestMain(m *testing.M) {
 	if os.Getenv("YGG_E2E_MAIN") == "1" {
 		os.Exit(Main(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+	}
+	if os.Getenv("YGG_E2E_MAIN") == "sandbox" {
+		os.Exit((&command{ctx: context.Background(), out: os.Stdout, err: os.Stderr, hooks: fakeSandbox(&sandboxfake.Sandbox{})}).runGroup(os.Args[2:]))
 	}
 	os.Exit(withStateFolder(m))
 }

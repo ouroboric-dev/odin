@@ -1,0 +1,84 @@
+{
+  "schema": "ygg.run/v3",
+  "id": "<from the run>",
+  "status": "stopped",
+  "mode": "step-by-step",
+  "graph": "toy",
+  "graph_version": "0.3.0",
+  "graph_dir": "<from the run>",
+  "graph_pack_sha256": "<from the run>",
+  "graph_sha256": "<from the run>",
+  "realms": {
+    "toy": {
+      "version": "0.3.0",
+      "dir": "<from the run>",
+      "sha256": "<from the run>"
+    }
+  },
+  "factory": "<from the run>",
+  "config_path": "<from the run>",
+  "config_sha256": "<from the run>",
+  "roles": {
+    "implementer": {
+      "agent": "scripted",
+      "model": "none"
+    },
+    "planner": {
+      "agent": "scripted",
+      "model": "none"
+    }
+  },
+  "root": "<from the run>",
+  "project": "",
+  "leaves": {
+    "repos/app": {
+      "branch": "<from the run>",
+      "base": "<from the run>",
+      "checkpoint": "<from the run>",
+      "realm": "toy",
+      "realm_version": "0.3.0"
+    }
+  },
+  "position": 1,
+  "attempts": {
+    "design": 1,
+    "design-gate": 1
+  },
+  "pending": "design-gate",
+  "pending_gate": "design",
+  "summaries": {
+    "design": "wrote design.md"
+  },
+  "skills": {
+    "hash": "<from the run>",
+    "skills": null
+  },
+  "prompt_sha256": {
+    "prompts/build.md": "<from the run>",
+    "prompts/design.md": "<from the run>",
+    "prompts/plan.md": "<from the run>",
+    "prompts/spec.md": "<from the run>"
+  },
+  "usage": {
+    "in_tok": 1000,
+    "out_tok": 100,
+    "cache_tok": 0,
+    "turns": 2,
+    "cost_usd": 0,
+    "cost_estimated": false
+  },
+  "outputs": {
+    "design": {
+      "contract": "ygg.implement/v1",
+      "path": "outputs/design.json",
+      "sha256": "d67891667d29c3006498063c5545b1d55433846dd24c39ab24ccb017f2c90127",
+      "attempt": 1
+    }
+  },
+  "ledger": {
+    "seq": 5,
+    "hash": "<from the run>"
+  },
+  "created": "<from the run>",
+  "updated": "<from the run>"
+}

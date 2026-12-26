@@ -23,7 +23,7 @@ ygg project    sync [--project <dir>] [--depth <n>] [--dry-run]
 ygg project    deps bump <package> <version> --canary <leaf> [--rollout <leaf>]... [--host] [--project <dir>] [--config <factory.yaml>]
 ygg project    guardrails [--project <dir>]
 ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
-ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--disposable-clone]
+ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
 ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
 ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
 ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
@@ -277,7 +277,8 @@ and its parent umbrella's git `origin` (each empty when it cannot be read) and t
 works in a copy, `project` names your project, and these names are read there. The
 workspace of a run is `--workspace <name>`, else the config's `workspace:`, else none; a name that is not in
 `ygg dashboard workspace list`, or `unassigned`, is refused (exit 2) before the run starts. `--disposable-clone` says the run's
-project is a clone made for the run (a script that makes one passes it): the lines of the run carry `"disposable": true`, and
+project is a clone made for the run (a script that makes one passes it): the run then works in that clone, in place, with no copy
+and no delivery, and the lines of the run carry `"disposable": true`, and
 `ygg dashboard workspace reindex` never writes it. A line that cannot be written, or whose lock another process holds for more than 2 seconds,
 is a warning on standard error and changes no exit code. `ygg dashboard workspace reindex <name> [--root <dir>]` scans the folder (default the
 workspace's) to a depth of 4 for `.factory/runs/<id>/run.json` and adds a start line, in that workspace, for each run
@@ -388,7 +389,8 @@ Upper and lower case do not count in these names.
 `ygg run` takes the nearest folder, at or above the current one, that holds a project file, `umbrella.yaml`: from a
 product in a company's tree it takes the product, not the company. `--project` names the project's own folder, and one
 that holds no project file is refused. A project file that is there and cannot be read is refused by its name, and no
-folder above it is tried. Before the run starts it prints which project it took, `project: <path>`. With no `--config` it reads `factory.yaml` in the current folder, else the one in
+folder above it is tried. Before anything else happens it prints which project it took, `project: <path>`, the branch and the
+commit that the run starts from, `branch: <name>` and `start: <commit>`, and the config. With no `--config` it reads `factory.yaml` in the current folder, else the one in
 the work folder that `config.yaml` names, and it prints which file it read, `config: <path>`. A `factory.yaml` in the
 current folder that cannot be read or is not valid is refused, and the other is not tried; with neither file, the
 refusal names both paths. A `--config` that is given is the only file tried. A `factory.yaml` that is found
@@ -402,11 +404,26 @@ that the run recorded. When that file lies in a project and has changed since, t
 anything: put the file back, or name it with `--config`, and the run records the file you name. The other commands still take the
 current folder for `--project`, unless they say otherwise, and `factory.yaml` in it for `--config`.
 
+`ygg run` works in a copy of its own, `runs/<run-id>/` in the work folder that `config.yaml` names. Your checkout stays as it is: no
+branch of it is switched, no file of it changes, and no container is given it. The run starts from the head of the project's default
+branch, or from the commit, branch or tag that `--from` names, with each leaf at its pin there. What that leaves out, such as files
+that you have not committed, is said in a warning before the first session. A graph that is not there or a role that the config lacks is
+refused before the copy is made, and a start that is refused or interrupted later removes the copy again. When the run is done, its work is on the branch
+`ygg/<run-id>` in each of your repositories that it changed. When one of them cannot take it, `ygg` exits with 1, the work stays in the copy, and
+`ygg run resume <run-id>` delivers it. A run that stopped, paused or failed delivers nothing, and `ygg` says where its copy is.
+
+After `ygg` was killed, what the session wrote is in the copy until `ygg run resume <run-id>`. In a run with a sandbox the resume
+discards the files that were not committed and does not save them, since no scan has seen them, and keeps the commits under
+`refs/ygg/<run-id>/discarded/` in the copy. In a run with no sandbox the files are kept there too. The text after a failure says which holds.
+
+Two runs of one project can go on at once, each in its own copy. They share the caps of a day: near a cap, the sessions that already
+run can pass it together, by at most what one session of each may still cost.
+
 A command that takes one run id works from any folder: `ygg run resume`, `approve`, `reject`, `retry`, `review`, `grade`,
 `score`, `record` and `report`, `ygg view status` and `metrics`, `ygg graph --run`, and the rename. It looks for a copy of
 the run in `runs/<run-id>/` of the work folder first, then for a run in place in a project at or above the
 current folder. A run can write a project and a run of its own into its leaf, so when two projects there hold the id, none is
-taken: the refusal names both, and gives the command with `--project` for each. No command makes such a copy yet; a work folder with a `%`, a `$` or a `:` in its path is refused for one, since Docker Compose does not take it for a name, and so is one that is not there. A copy whose run never began is named by `resume`, `status` and `rm`, with its folder, which may be deleted.
+taken: the refusal names both, and gives the command with `--project` for each. A work folder with a `%`, a `$` or a `:` in its path is refused, since Docker Compose does not take it for a name, and so is one that is not there. A copy whose run never began is named by `resume`, `status` and `rm`, with its folder, which may be deleted when it holds no work and nothing in it changed in the last hour.
 The commands that take a project's runs together (`ygg view metrics <first>..<last>`,
 `ygg view board`, `ygg run clean` and `ygg run rm` with `--project`, `ygg run report --redact` with no id, `ygg graph` and `ygg doctor`)
 read those in place and those of every copy of the project, in the order of their ids; a `copy.json` that cannot be read is
@@ -414,12 +431,12 @@ a warning with its path, and hides no other run. When an id is in place and in a
 whose project it is; a copy of another project is refused, with the project it is of. A run in neither place is refused
 with both. With no `config.yaml` only the run in place is looked for. The rename finds a run that is in neither place through the run index, and says when the index does not hold the run it renamed.
 When `--project` named a run in place, the commands that `ygg` prints for it, also in its gate files, have `--project` too.
-A run in a copy that is done and whose work is not in your repositories yet is finished with `ygg run resume <run-id>`. That puts the
+A run that is done and whose work is not in your repositories yet is finished with `ygg run resume <run-id>`. That puts the
 work on the branch `ygg/<run-id>` in each of them and starts no session. It needs the copy and your repositories alone, so it works when the
 config, the graph or a realm changed or is gone. It prints a line for each repository, those that did not get the work first, with the
 reason: put that right and run the command again. The work stays in the copy meanwhile, and `ygg` says that nothing is lost when it
 could read all of it there. A repository that has the work from an earlier delivery, and whose branch you removed or built on since, is
-`delivered before … not touched now`. It sends no update of the tracker that is kept, and names the command that does. `ygg view status` says
+`delivered before … not touched now`. It sends no update of the tracker, since it reads no config: it keeps the one that says `delivered`, and names the command that sends it, `ygg run report <run-id>`. `ygg view status` says
 `done, not delivered (ygg run resume <run-id>)` for such a run, with a line `delivery:` for each reason, `ygg doctor` warns of it, and
 the list of the page shows it under "Needs you" with the command (`undelivered` in the data). A run that is done and delivered has nothing to resume.
 `ygg view status` prints the operator's project (`project:`) and the folder of the run's records (`folder:`), which

@@ -17,15 +17,15 @@ import (
 
 // started is run.Start on what beginCopy gives, as ygg run is to call the two.
 func started(c *command, o run.Options) (*run.Run, []string, error) {
-	o, warnings, undo, err := c.beginCopy(o, "")
+	b, err := c.beginCopy(o, "")
 	if err != nil {
 		return nil, nil, err
 	}
-	r, err := run.Start(c.ctx, o)
+	r, err := run.Start(c.ctx, b.options)
 	if err != nil {
-		undo()
+		b.undo()
 	}
-	return r, warnings, err
+	return r, b.warnings, err
 }
 
 func quietCommand(ctx context.Context) *command {
@@ -282,7 +282,7 @@ func TestNothingIsLeftOfARefusedStart(t *testing.T) {
 			cancel()
 		}()
 		_, _, err := started(quietCommand(ctx), run.Options{Project: dir, Config: config, Graph: toyRealm(t)})
-		if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		if err == nil || err.Error() != "the run was interrupted before it began, and nothing is left of its copy" {
 			t.Fatalf("started: %v", err)
 		}
 		if n := <-seen; n != 1 {
@@ -297,10 +297,11 @@ func TestNothingIsLeftOfARefusedStart(t *testing.T) {
 		workFolder(t)
 		dir, config := project(t, "script.yaml", "")
 		c := quietCommand(t.Context())
-		o, _, undo, err := c.beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "")
+		b, err := c.beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
+		o, undo := b.options, b.undo
 		if err := os.Chmod(o.Project, 0o500); err != nil {
 			t.Fatal(err)
 		}
@@ -314,16 +315,16 @@ func TestNothingIsLeftOfARefusedStart(t *testing.T) {
 	t.Run("a run with records keeps its copy", func(t *testing.T) {
 		workFolder(t)
 		dir, config := project(t, "script.yaml", "")
-		o, _, undo, err := quietCommand(t.Context()).beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "")
+		b, err := quietCommand(t.Context()).beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := run.Start(t.Context(), o)
+		r, err := run.Start(t.Context(), b.options)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r.Close()
-		undo()
+		b.undo()
 		if _, err := os.Lstat(filepath.Join(r.Dir, "run.json")); err != nil || r.Project == dir {
 			t.Errorf("the run in %s lost its records: %v", r.Project, err)
 		}

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	runs "github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree"
@@ -24,6 +25,14 @@ const File = "copy.json"
 // Spec says what to copy: the project at the commit that From names (see Start), for the run Run, into the work folder.
 type Spec struct {
 	Work, Run, Project, From string
+	// Begin, when it is set, is told what the run starts from, before Make makes anything. Its error is Make's, as it is.
+	Begin func(Begin) error
+}
+
+// Begin is what a run starts from: the commit, its branch, "" when a commit was named, and the project file there.
+type Begin struct {
+	Branch, Commit string
+	Umbrella       *schema.Umbrella
 }
 
 // Copy is copy.json, version 1.
@@ -97,6 +106,11 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 		return nil, nil, err
 	}
 
+	if s.Begin != nil {
+		if err := s.Begin(Begin{Branch: src.branch, Commit: src.commit, Umbrella: src.umbrella}); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil { //nolint:gosec // a sandbox's user goes through it
 		return nil, nil, err
 	}
