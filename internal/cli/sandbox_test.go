@@ -185,6 +185,11 @@ func leftoverJSON(run, leaf, project string) string {
 	return `[{"Id":"c1c1c1c1c1c1c1","State":"running","Labels":{"dev.ouroboric.ygg.run":"` + run + `","dev.ouroboric.ygg.leaf":"` + leaf + `","com.docker.compose.project":"` + project + `"}}]`
 }
 
+// graderJSON is the engine's list of one grader container of run.
+func graderJSON(run string) string {
+	return `[{"Id":"d2d2d2d2d2d2d2","State":"running","Labels":{"` + sandbox.LabelGrader + `":"` + run + `"}}]`
+}
+
 // serial: uses a helper that changes the process environment or a package variable.
 func TestDoctorChecksTheEngineAndStopsLeftoverSandboxes(t *testing.T) {
 	log := stubEngine(t)

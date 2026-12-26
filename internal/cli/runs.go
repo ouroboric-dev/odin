@@ -505,7 +505,7 @@ func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here 
 
 // containersOf names the containers on the engine of f of the runs of project that going names, and those of its bumps:
 // every one, whoever holds the run and whether a sweep would take it. It names those of the runs that unknown names too, with
-// the run. Any fault of the engine is an error.
+// the run, and says of a gateway that ygg run clean leaves how it goes. Any fault of the engine is an error.
 func (c *command) containersOf(project string, f *schema.Factory, going, unknown func(id string) bool) ([]string, error) {
 	fault := errors.New("the engine cannot be asked")
 	d, done, ok := c.engine(f, func(level, _, msg string) {
@@ -545,7 +545,11 @@ func (c *command) containersOf(project string, f *schema.Factory, going, unknown
 		add(l.Run, fmt.Sprintf("%.12s", l.Container), "a grader")
 	}
 	for _, l := range gateways {
-		add(l.Run, l.Name, "a gateway")
+		what := "a gateway"
+		if !l.Named() && !unknown(l.Run) {
+			what += " with a name that ygg does not give, so ygg run clean leaves it: look what it is, and remove it with podman"
+		}
+		add(l.Run, l.Name, what)
 	}
 	return out, nil
 }
