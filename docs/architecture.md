@@ -89,9 +89,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   folder. `runcopy.Address` takes the password out of an address, and the user part unless it goes over ssh; one that a
   `delivery.json` could not hold is left out. What is refused, a run's folder inside the project or another working tree
   of its repository too, is refused before a folder is made, but for a leaf that cannot be cloned from its address; an
-  error or an interrupt after that removes the copy. A project that lists a child of the kind `umbrella` is
-  refused, since that child's own leaves would be missing: the run starts in the child's folder. The project's copy is
+  error or an interrupt after that removes the copy. The project's copy is
   the root of its tree because `copy.json` names it (`internal/tree`), whatever `root` says and whatever lies above.
+  A child of the kind `umbrella` is a project below. `Make` copies one, with what it lists and at any depth, when its caller sets
+  `Spec.Nested`; `ygg run` does not yet, so it refuses such a project, and the run starts in the child's folder. In the copy a project
+  below has its git folder as a real folder `.git` in its own folder, and its leaves theirs in `modules/<name>` of that one
+  (`Copy.GitDirIn`). `tree.Resolve` takes such a `.git` only for an umbrella and only in a run's copy: in a checkout, and for a leaf, the git
+  folder is the one in `modules/` of the umbrella above, whatever stands at `.git`. In a copy a link or a file in place of
+  a folder on the way to such a `.git` is an error, and nothing that is missing is fetched. `copy.json` lists every repository by its path from the
+  project, with its `kind` when it is an umbrella and the `umbrella` that lists it when that is not the project itself. A project below
+  must be checked out, since what it lists is checked before anything is made.
 - Finds a run by its id (`runcopy.FindRun`; `findRun` in `internal/cli`, which every command with a run id but `ygg run rm`
   asks before it reads the run). A `Place` is the folder that holds the run's `.factory/`, the operator's project and, for a run in a copy, its
   `copy.json`. With no `--project` the copy in `<work>/runs/<run-id>/` comes first, then a run in place in a project at or above the
@@ -150,6 +157,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   So `delivered` says that the branch was put there once, not that the commits are still there. `Undelivered` says what is left to deliver and starts no
   program: it reads `delivery.json`, the checkpoints of `run.json`, and, for the project itself, whether the copy's `main` is still
   the commit that `refs/ygg/<run-id>/delivered` names, which `Deliver` sets at its end.
+- Delivers a part of a run while the run goes on (`deliverParts` in `internal/engine`, `delivery.DeliverPart`; change changes-across-repositories). In a plan of several
+  repositories a part is the tasks of one of them. Between two tasks the engine delivers each part whose tasks are all done or given up,
+  except the last one: that and the project's own branch are delivered at the end. A part with a task that was given up stays in the
+  copy while another part needs it, and is delivered with what landed when none does. `delivery.json` then has the entries of the
+  parts alone, and the end adds the rest. An entry that stays `pending` gives its reason, stops nothing and is tried again after the next task.
+  The ledger gets `part_delivered` once the branch is there and before the entry says `delivered`, so after a kill the line can be there twice
+  and is never missing. `spec.md` beside `delivery.json` is the published delta, or the proposal of a graph that has no delta.
 - Finishes a delivery with `ygg run resume` (`internal/cli/deliver.go`). The command looks at `run.json` and `delivery.Undelivered` before
   it reads a config, sends a tracker update that waits or opens the run, so nothing but the copy and the operator's repositories
   can stop it. It takes the run's lock, looks again, calls `Deliver` alone, and gives the run an end line in the index when its last

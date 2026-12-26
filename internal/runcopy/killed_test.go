@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
 const (
@@ -33,20 +36,12 @@ func anHourAgo(t *testing.T, dir string) {
 func TestAKilledCopyMayBeDeletedUnlessAPersonWorkedThere(t *testing.T) {
 	if at := os.Getenv(killedMake); at != "" {
 		work, project, _ := strings.Cut(at, "\n")
-		if _, _, err := Make(t.Context(), Spec{Work: work, Run: killedRun, Project: project}); err != nil {
+		if _, _, err := Make(t.Context(), Spec{Work: work, Run: killedRun, Project: project, Nested: true}); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
 	home(t)
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := checkedOut(t, "engine/a")
 	commit(t, dir, "docs/one.md", "one\n")
 	commit(t, dir, ".gitattributes", "*.crlf text eol=crlf\n")
@@ -58,7 +53,33 @@ func TestAKilledCopyMayBeDeletedUnlessAPersonWorkedThere(t *testing.T) {
 	run(t, dir, "commit", "-q", "-m", "a link")
 	run(t, dir, "checkout", "-q", "-b", "wip", "HEAD~3") // the clone has this branch first
 	commit(t, dir, "docs/one.md", "another\n")
+	killedAnywhere(t, dir, ".git", ".git/modules/engine/a")
+}
 
+// The same for a project that lists one, which has a git folder of its own in the copy.
+//
+// serial: sets HOME.
+func TestAKilledNestedCopyMayBeDeleted(t *testing.T) {
+	home(t)
+	leaf := treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Leaf: true}
+	dir := treetest.Build(t, treetest.Node{Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{
+		"products/shop": {Owner: "example-studio", Visibility: gungnir.VisibilityPrivate, Children: map[string]treetest.Node{"repos/api": leaf}}}})
+	run(t, dir, "submodule", "update", "-q", "--init", "--recursive")
+	killedAnywhere(t, dir, ".git", "products/shop/.git", "products/shop/.git/modules/repos/api")
+}
+
+// killedAnywhere kills a ygg at each git command of its copy of the project at dir, and looks at what is left. gitDirs is the git folders
+// of the copy.
+func killedAnywhere(t *testing.T, dir string, gitDirs ...string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	seen, cut := map[string]int{}, map[int]bool{} // cut is the commands that can be cut off halfway
 	for _, how := range []string{"before", "halfway"} {
 		for n := 1; ; n++ {
@@ -136,7 +157,8 @@ kill -9 $PPID
 				t.Fatal(err)
 			}
 			// What a person staged or committed is kept by git alone.
-			for _, g := range []string{filepath.Join(copied[0], ".git"), filepath.Join(copied[0], ".git", "modules", "engine", "a")} {
+			for _, in := range gitDirs {
+				g := filepath.Join(copied[0], in)
 				if _, err := os.Stat(filepath.Join(g, "HEAD")); err != nil {
 					continue
 				}
@@ -152,7 +174,7 @@ kill -9 $PPID
 			}
 		}
 	}
-	if seen["clone"] < 2 || seen["checkout"] < 2 {
+	if seen["clone"] < len(gitDirs) || seen["checkout"] < len(gitDirs) {
 		t.Errorf("the test cut off %v; want each clone and each first checkout", seen)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -38,6 +39,7 @@ type realmsSetup struct {
 	built                              func(project string) // when set, called with the project before the run starts
 	project                            *string              // when set, tryRealms stores the project's folder here, so a test can look at it after a refused Start
 	sandbox                            *sandboxfake.Sandbox // when set, the config has a sandbox section and the fake runs the leaves' commands
+	work                               string               // when set, the run works in a copy of the project in this work folder, as ygg run does
 }
 
 const defaultRoles = "roles:\n  planner: { agent: scripted, model: none, options: { script: script.yaml } }\n  implementer: { agent: scripted, model: none, options: { script: script.yaml } }\n  reviewer: { agent: scripted, model: none, options: { script: script.yaml } }\n"
@@ -135,8 +137,19 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 			t.Fatal(err)
 		}
 	}
-	r, err := run.Start(context.Background(), run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: lead.name, Design: o.design, Hooks: o.hooks,
-		Credentials: madeUpCredentials(t)})
+	opts := run.Options{Project: project, Config: filepath.Join(cfg, "factory.yaml"), Graph: lead.name, Design: o.design, Hooks: o.hooks, Credentials: madeUpCredentials(t)}
+	if o.work != "" {
+		id, err := run.NewIDNow()
+		if err != nil {
+			t.Fatal(err)
+		}
+		made, _, err := runcopy.Make(t.Context(), runcopy.Spec{Work: o.work, Run: id, Project: project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.ID, opts.Project, opts.Operator = id, filepath.Join(runcopy.Root(o.work, id), made.Name), made.Project
+	}
+	r, err := run.Start(context.Background(), opts)
 	if err != nil {
 		return nil, err
 	}

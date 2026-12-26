@@ -32,6 +32,9 @@ type Spec struct {
 	Work, Run, Project, From string
 	// Begin, when it is set, is told what the run starts from, before Make makes anything. Its error is Make's, as it is.
 	Begin func(Begin) error
+	// Nested says that the run can work in a project that lists projects. The copy then has those too, each with what it lists.
+	// Without it Make refuses such a project.
+	Nested bool
 }
 
 // Begin is what a run starts from: the commit, its branch, "" when a commit was named, and the project file there.
@@ -50,12 +53,15 @@ type Copy struct {
 	Tips    []string        `json:"tips"`   // the commits that the refs of the copy named when it was made, each once
 	Branch  string          `json:"branch"` // that Start is the head of; "" when a commit was named
 	Name    string          `json:"name"`   // the folder of the project's copy, beside copy.json
-	Leaves  map[string]Leaf `json:"leaves"` // by path from the project
+	Leaves  map[string]Leaf `json:"leaves"` // by path from the project: every other repository, also a project that one lists
 }
 
-// Leaf is a leaf of a copy.
+// Leaf is a repository of a copy beside the project. One that the project lists has no Umbrella, and one with no Kind is a leaf.
 type Leaf struct {
-	Name   string   `json:"name"` // the submodule's name
+	Kind     schema.ChildKind `json:"kind,omitempty"`     // schema.ChildUmbrella for a project
+	Umbrella string           `json:"umbrella,omitempty"` // the path from the project of the one that lists it
+
+	Name   string   `json:"name"` // the submodule's name, in the project that lists it
 	Start  string   `json:"start"`
 	Tips   []string `json:"tips"`
 	GitDir string   `json:"git_dir"` // the operator's; "" when it is not checked out
@@ -66,6 +72,30 @@ func Copies(work string) string { return filepath.Join(work, "runs") }
 
 // Root is the folder of a run's copy, which holds copy.json and the project's copy.
 func Root(work, run string) string { return filepath.Join(Copies(work), run) }
+
+// GitDirIn is the git folder of the repository at path in the project's copy at dir: <its umbrella>/.git/modules/<name> for a leaf,
+// and a real folder .git of its own for a project. A symbolic link on the way there is an error. The folder need not be there.
+func (c *Copy) GitDirIn(dir, path string) (string, error) {
+	l, ok := c.Leaves[path]
+	if !ok {
+		return "", fmt.Errorf("the run's copy has no repository at %q", path)
+	}
+	in, name := l.Umbrella, l.Name
+	if l.Kind == schema.ChildUmbrella {
+		in, name = path, ""
+	}
+	at := dir
+	if in != "" {
+		var err error
+		if at, err = under(dir, in); err != nil {
+			return "", err
+		}
+	}
+	if name == "" {
+		return filepath.Join(at, ".git"), nil
+	}
+	return GitDirOf(filepath.Join(at, ".git"), name)
+}
 
 // Make makes the copy of s.Project for a run, and returns it with the notes on what it leaves out. The copy shares
 // nothing with the operator's repositories, which are only read, and its git folders name none of them. The project and
@@ -86,7 +116,7 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	if err := checkPath(work); err != nil {
 		return nil, nil, err
 	}
-	src, err := openSource(ctx, s.Project, s.From)
+	src, err := openSource(ctx, s.Project, s.From, s.Nested)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,7 +135,14 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 
 	c := &Copy{Version: 1, Run: s.Run, Project: src.dir, GitDir: src.common, Start: src.commit, Branch: src.branch, Name: name, Leaves: map[string]Leaf{}}
 	for _, l := range src.leaves {
-		c.Leaves[l.path] = Leaf{Name: l.name, Start: l.pin, GitDir: l.gitDir}
+		of := Leaf{Name: l.name, Start: l.pin, GitDir: l.gitDir}
+		if l.below != nil {
+			of.Kind = schema.ChildUmbrella
+		}
+		if l.in.entry != nil {
+			of.Umbrella = l.in.entry.path
+		}
+		c.Leaves[l.path] = of
 	}
 	note, err := c.encode()
 	if err != nil {
@@ -147,13 +184,16 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	if err := setOrigin(ctx, project, origin); err != nil {
 		return nil, nil, err
 	}
-	for i := range src.leaves {
-		l := &src.leaves[i]
-		if err := src.copyLeaf(ctx, project, l); err != nil {
-			return nil, nil, fmt.Errorf("the leaf %s: %w", l.path, err)
+	for _, l := range src.leaves { // a project before what it lists
+		holder := project
+		if l.in.entry != nil {
+			holder = l.in.entry.repo
+		}
+		if err := l.in.copyLeaf(ctx, holder, l); err != nil {
+			return nil, nil, fmt.Errorf("the %s %s: %w", called(l.below != nil), l.path, err)
 		}
 		done := c.Leaves[l.path]
-		if done.Tips, err = tipsOf(ctx, l.copied); err != nil {
+		if done.Tips, err = tipsOf(ctx, l.repo.GitDir); err != nil {
 			return nil, nil, err
 		}
 		c.Leaves[l.path] = done
@@ -351,15 +391,18 @@ func join(ctx context.Context, r git.Repo) error {
 	return quietly(ctx, r, "config", "core.worktree", toWorkTree)
 }
 
-// copyLeaf copies l into project, the project's copy, and gives project its address.
+// copyLeaf copies l into project, the copy of the project s that lists it, and gives project its address.
 func (s *source) copyLeaf(ctx context.Context, project git.Repo, l *leaf) error {
 	var to git.Repo
 	var err error
-	if to.WorkTree, err = under(project.WorkTree, l.path); err != nil {
+	if to.WorkTree, err = under(project.WorkTree, l.at); err != nil {
 		return err
 	}
 	if to.GitDir, err = GitDirOf(project.GitDir, l.name); err != nil {
 		return err
+	}
+	if l.below != nil {
+		to.GitDir = filepath.Join(to.WorkTree, ".git")
 	}
 	address, err := setSubmodule(ctx, project, l)
 	if err != nil {
@@ -388,7 +431,7 @@ func (s *source) copyLeaf(ctx context.Context, project git.Repo, l *leaf) error 
 	} else if err != nil {
 		return err
 	}
-	l.copied = to.GitDir
+	l.repo = to
 	if l.objects == "" {
 		l.objects = to.GitDir
 	}
@@ -403,7 +446,7 @@ func setSubmodule(ctx context.Context, project git.Repo, l *leaf) (string, error
 		return "", err
 	}
 	if l.relative() {
-		if _, err := project.Run(ctx, "submodule", "--quiet", "init", "--", l.path); err != nil {
+		if _, err := project.Run(ctx, "submodule", "--quiet", "init", "--", l.at); err != nil {
 			return "", err
 		}
 		return project.Run(ctx, "config", "--get", key+".url")

@@ -16,23 +16,36 @@ import (
 	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
-// source is a project at its start commit, with the leaves that it lists there: what a copy is made from.
+// source is a project at its start commit, with the repositories that it lists there: what a copy is made from. A project that
+// another one lists is such a source too, at its pin.
 type source struct {
 	*project
 	branch, commit string
 	origin         string // the address of the project's origin, "" for none; it can hold a password
 	umbrella       *schema.Umbrella
-	leaves         []leaf // in the order of their paths
+	leaves         []*leaf // in the order of their paths, and those of a project below after it; of the source of a run alone
+	entry          *leaf   // what it is in the project that lists it; nil for the project of the run
 }
 
-// leaf is a child of the project at the start commit.
+// name is how a message names s.
+func (s *source) name() string {
+	if s.entry == nil {
+		return "the project"
+	}
+	return s.entry.path
+}
+
+// leaf is a child of a project at the project's commit: a leaf, or a project of its own.
 type leaf struct {
-	path      string // from the project
-	submodule        // as .gitmodules of the start commit has it
-	pin       string // the commit that the start commit has for it
-	gitDir    string // the operator's; "" when it is not checked out
-	objects   string // the git folder to read the pin from: gitDir, or the copy's once it is made
-	copied    string // its git folder in the copy, once it is made
+	in        *source  // the project that lists it
+	below     *source  // what it is when it is a project; nil for a leaf
+	path      string   // from the project of the run
+	at        string   // from the project that lists it
+	submodule          // as .gitmodules there has it
+	pin       string   // the commit that the project's commit has for it
+	gitDir    string   // the operator's; "" when it is not checked out
+	objects   string   // the git folder to read the pin from: gitDir, or the copy's once it is made
+	repo      git.Repo // its repository in the copy, once it is made
 }
 
 // submodule is an entry of .gitmodules.
@@ -50,7 +63,9 @@ func (m submodule) relative() bool {
 // openSource reads the project at its start commit and refuses, before anything is made, what no copy can be made of: a
 // name or a path that is not plain, a partial clone, a branch ygg, a pin that its repository lacks, and an address with a
 // password or a token that a leaf would have to be cloned from.
-func openSource(ctx context.Context, dir, from string) (*source, error) {
+//
+// With nested, the repositories of a project that it lists are in it too, at any depth. Without, such a project is refused.
+func openSource(ctx context.Context, dir, from string, nested bool) (*source, error) {
 	p, err := openProject(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -62,36 +77,62 @@ func openSource(ctx context.Context, dir, from string) (*source, error) {
 	if s.branch, s.commit, err = p.start(ctx, from); err != nil {
 		return nil, err
 	}
-	if s.origin, err = originOf(ctx, p.own); err != nil {
-		return nil, err
+	return s, s.open(ctx, s, nested)
+}
+
+// open reads s at its commit and adds what it lists to the leaves of the source of the run, top.
+func (s *source) open(ctx context.Context, top *source, nested bool) (err error) {
+	if s.origin, err = originOf(ctx, s.own); err != nil {
+		return err
 	}
-	data, err := at(p.own).Output(ctx, "cat-file", "blob", s.commit+":"+schema.UmbrellaFile)
+	data, err := at(s.own).Output(ctx, "cat-file", "blob", s.commit+":"+schema.UmbrellaFile)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if s.umbrella, err = schema.ParseUmbrella(schema.UmbrellaFile+" of the commit "+s.commit, data); err != nil {
-		return nil, err
+		return err
 	}
-	modules, err := submodules(ctx, p.own, s.commit)
+	modules, err := submodules(ctx, s.own, s.commit)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, path := range s.umbrella.Paths() {
-		if s.umbrella.Children[path].Kind == schema.ChildUmbrella { // its own leaves would not be in the copy
-			return nil, fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and a run's copy does not hold the leaves of such a one: start the run in %s", path, filepath.Join(s.dir, path))
+		l := &leaf{in: s, path: path, at: path, submodule: modules[path]}
+		if s.entry != nil {
+			l.path = s.entry.path + "/" + path
 		}
-		l := leaf{path: path, submodule: modules[path]}
-		if err := s.find(ctx, &l); err != nil {
-			return nil, fmt.Errorf("the leaf %s: %w", path, err)
+		isProject := s.umbrella.Children[path].Kind == schema.ChildUmbrella
+		if isProject && !nested {
+			return fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and a run's copy does not hold the leaves of such a one: start the run in %s", path, filepath.Join(s.dir, path))
 		}
-		s.leaves = append(s.leaves, l)
+		if err := s.find(ctx, l); err != nil {
+			return fmt.Errorf("the %s %s: %w", called(isProject), l.path, err)
+		}
+		top.leaves = append(top.leaves, l)
+		if !isProject {
+			continue
+		}
+		if l.gitDir == "" { // what it lists is checked before anything is made, and only its repository says that
+			return fmt.Errorf("the project %s: it is not checked out, so nobody can say which repositories it lists: %s", l.path, s.checkOut(l))
+		}
+		l.below = &source{project: &project{dir: filepath.Join(s.dir, path), own: l.gitDir, common: l.gitDir}, commit: l.pin, entry: l}
+		if err := l.below.open(ctx, top, nested); err != nil {
+			return fmt.Errorf("the project %s: %w", l.path, err)
+		}
 	}
-	return s, nil
+	return nil
+}
+
+func called(isProject bool) string {
+	if isProject {
+		return "project"
+	}
+	return "leaf"
 }
 
 // find fills in l's pin and git folder, and checks them.
 func (s *source) find(ctx context.Context, l *leaf) error {
-	if err := checkPlain(l.path); err != nil {
+	if err := checkPlain(l.at); err != nil {
 		return err
 	}
 	if l.name == "" {
@@ -106,7 +147,7 @@ func (s *source) find(ctx context.Context, l *leaf) error {
 		return errors.New("its update setting in .gitmodules is a command, which git refuses there")
 	}
 	var err error
-	if l.pin, err = pinOf(ctx, s.own, s.commit, l.path); err != nil {
+	if l.pin, err = pinOf(ctx, s.own, s.commit, l.at); err != nil {
 		return err
 	}
 	if l.pin == "" {
@@ -129,8 +170,8 @@ func (s *source) find(ctx context.Context, l *leaf) error {
 	if ok, err := has(ctx, l.gitDir, l.pin+"^{commit}"); err != nil {
 		return err
 	} else if !ok {
-		return fmt.Errorf("its repository lacks the commit %s, which the project pins: run %s, then start again",
-			l.pin, shell.Line("git", "-C", filepath.Join(s.dir, l.path), "fetch"))
+		return fmt.Errorf("its repository lacks the commit %s, which %s pins: run %s, then start again",
+			l.pin, s.name(), shell.Line("git", "-C", filepath.Join(s.dir, l.at), "fetch"))
 	}
 	return nil
 }
@@ -156,7 +197,7 @@ func (s *source) checkAddress(l *leaf) error {
 
 // checkOut says how a person checks l out, for the end of a refusal.
 func (s *source) checkOut(l *leaf) string {
-	return "run " + shell.Line("git", "-C", s.dir, "submodule", "update", "--init", "--", l.path) + ", then start again"
+	return "run " + shell.Line("git", "-C", s.dir, "submodule", "update", "--init", "--", l.at) + ", then start again"
 }
 
 // gitDirOf is the git folder of l's repository in the operator's project, "" when l is not checked out: the one that the
@@ -172,7 +213,7 @@ func (s *source) gitDirOf(l *leaf) (string, error) {
 			return dir, err
 		}
 	}
-	work, err := under(s.dir, l.path)
+	work, err := under(s.dir, l.at)
 	if err != nil {
 		return "", err
 	}

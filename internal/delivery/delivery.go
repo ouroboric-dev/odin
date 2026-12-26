@@ -58,20 +58,8 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 	if !p.InCopy() || s.Status != run.StatusDone {
 		return nil, nil
 	}
-	if p.Copy.Run != s.ID || filepath.Base(p.Dir) != p.Copy.Name || runDir != run.Dir(p.Dir, s.ID) {
-		return nil, fmt.Errorf("%s is not the folder of run %s in its copy", runDir, s.ID)
-	}
-	before, err := read(runDir, s.ID)
+	d, before, err := open(ctx, p, s, runDir)
 	if err != nil {
-		return nil, err
-	}
-	d := &delivery{id: s.ID, copy: p.Copy, own: filepath.Join(p.Dir, ".git"), branch: "refs/heads/" + run.Branch(s.ID)}
-	if info, err := os.Lstat(d.own); err != nil {
-		return nil, err
-	} else if !info.IsDir() {
-		return nil, fmt.Errorf("%s is not a folder, and ygg made one", d.own)
-	}
-	if d.head, err = commitOf(ctx, d.own, mainRef); err != nil {
 		return nil, err
 	}
 	if err := d.collect(ctx, before); err != nil {
@@ -86,17 +74,11 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 			continue
 		}
 		switch {
-		case e.refused != "":
-			e.Reason = e.refused
-		case e.Kind == umbrella && missing != "":
+		case e.refused == "" && e.Kind == umbrella && missing != "":
 			e.Reason = "the created repository " + missing + " is not delivered, and the branch would point at its commit"
 		default:
-			err := d.deliver(ctx, e)
-			if ctx.Err() != nil {
-				return nil, ctx.Err() // delivery.json says pending
-			}
-			if e.State, e.Reason = stateDelivered, e.note; err != nil {
-				e.State, e.Reason = statePending, text(err)
+			if err := d.put(ctx, e); err != nil {
+				return nil, err // delivery.json says pending
 			}
 		}
 		if e.Created && e.State != stateDelivered {
@@ -111,6 +93,41 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 		return nil, err
 	}
 	return d.file(), nil
+}
+
+// open is the delivery of the run of s in its copy p, with no entry yet, and the delivery.json of an earlier try, nil for none.
+func open(ctx context.Context, p runcopy.Place, s *run.State, runDir string) (*delivery, *schema.Delivery, error) {
+	if p.Copy.Run != s.ID || filepath.Base(p.Dir) != p.Copy.Name || runDir != run.Dir(p.Dir, s.ID) {
+		return nil, nil, fmt.Errorf("%s is not the folder of run %s in its copy", runDir, s.ID)
+	}
+	before, err := read(runDir, s.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := &delivery{id: s.ID, copy: p.Copy, own: filepath.Join(p.Dir, ".git"), branch: "refs/heads/" + run.Branch(s.ID)}
+	if info, err := os.Lstat(d.own); err != nil {
+		return nil, nil, err
+	} else if !info.IsDir() {
+		return nil, nil, fmt.Errorf("%s is not a folder, and ygg made one", d.own)
+	}
+	d.head, err = commitOf(ctx, d.own, mainRef)
+	return d, before, err
+}
+
+// put delivers the pending entry e and says in it what became of that. Its error is only that of a ctx that ended.
+func (d *delivery) put(ctx context.Context, e *entry) error {
+	if e.refused != "" {
+		e.Reason = e.refused
+		return nil
+	}
+	err := d.deliver(ctx, e)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if e.State, e.Reason = stateDelivered, e.note; err != nil {
+		e.State, e.Reason = statePending, text(err)
+	}
+	return nil
 }
 
 // lookedAt is the ref in the project's copy that names the commit of its main which the last whole delivery was made from.
@@ -224,12 +241,17 @@ func (d *delivery) collect(ctx context.Context, before *schema.Delivery) error {
 		d.entries = append(d.entries, e)
 	}
 	for _, e := range d.entries {
-		// Nothing landed there since it was delivered: a branch that the person removed or built on stays as it is.
-		if was := earlier[e.Path]; e.refused == "" && e.State == statePending && was.State == stateDelivered && was.Landed == e.Landed {
-			e.State, e.Previous, e.Reason = stateDelivered, was.Previous, was.Reason
-		}
+		e.keep(earlier[e.Path])
 	}
 	return err
+}
+
+// keep takes over was, what an earlier try recorded of e, when nothing landed there since it was delivered: a branch that the person
+// removed or built on stays as it is.
+func (e *entry) keep(was schema.DeliveredRepo) {
+	if e.refused == "" && e.State == statePending && was.State == stateDelivered && was.Landed == e.Landed {
+		e.State, e.Previous, e.Reason = stateDelivered, was.Previous, was.Reason
+	}
 }
 
 // byPath is the entries of f by their path, none when f is nil.
@@ -620,13 +642,18 @@ func (d *delivery) file() *schema.Delivery {
 	return f
 }
 
-// write replaces delivery.json as a whole, on the disk when it returns.
+// write replaces delivery.json.
 func (d *delivery) write(runDir string) error {
 	data, err := d.file().Encode()
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(runDir, schema.DeliveryFile+".tmp-*")
+	return replace(runDir, schema.DeliveryFile, data)
+}
+
+// replace makes data the file name in runDir as a whole, on the disk when it returns.
+func replace(runDir, name string, data []byte) error {
+	f, err := os.CreateTemp(runDir, name+".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -635,7 +662,7 @@ func (d *delivery) write(runDir string) error {
 	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), filepath.Join(runDir, schema.DeliveryFile)); err != nil {
+	if err := os.Rename(f.Name(), filepath.Join(runDir, name)); err != nil {
 		return err
 	}
 	dir, err := os.Open(runDir) //nolint:gosec // the run's own folder
@@ -646,7 +673,7 @@ func (d *delivery) write(runDir string) error {
 	if err := dir.Sync(); err != nil {
 		return err
 	}
-	step("wrote " + schema.DeliveryFile)
+	step("wrote " + name)
 	return nil
 }
 

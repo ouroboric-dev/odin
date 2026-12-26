@@ -887,11 +887,11 @@ func TestAgain(t *testing.T) {
 // killed is the exit code of a child that TestAKillAtEachStep stopped.
 const killed = 77
 
-// TestDeliverInAChild is no test: it is the ygg that TestAKillAtEachStep ends at a step, with no chance to tidy up.
+// TestDeliverInAChild is no test: it is the ygg that TestAKillAtEachStep and TestAKillInTheSecondPart end at a step, with no chance to tidy up.
 func TestDeliverInAChild(t *testing.T) {
 	base, last := os.Getenv("DELIVERY_TEST_BASE"), os.Getenv("DELIVERY_TEST_STEP")
 	if base == "" {
-		t.Skip("only TestAKillAtEachStep starts it")
+		t.Skip("only the tests of a kill start it")
 	}
 	n, err := strconv.Atoi(last)
 	if err != nil {
@@ -903,7 +903,12 @@ func TestDeliverInAChild(t *testing.T) {
 		}
 	}
 	r := opened(t, base)
-	_, err = Deliver(t.Context(), r.place, r.state, r.runDir)
+	if path := os.Getenv("DELIVERY_TEST_PART"); path != "" {
+		r.state.Status = run.StatusRunning
+		err = DeliverPart(t.Context(), r.place, r.state, r.runDir, path, func(schema.DeliveredRepo) error { return nil })
+	} else {
+		_, err = Deliver(t.Context(), r.place, r.state, r.runDir)
+	}
 	t.Fatalf("it was not stopped: %v", err)
 }
 
