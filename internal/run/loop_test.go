@@ -8,6 +8,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/skills"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/skillfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -200,13 +201,13 @@ func TestTheLoopSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 	if err := os.WriteFile(cfg, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke, Credentials: madeUpCredentials(t)})
+	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke, Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	n := s.Graph.Nodes[0]
 	if n.Kind != "loop" || s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" ||
-		strings.Join(s.Sandbox.Hosts, ",") != "api.anthropic.com,openrouter.ai" || len(n.Reviewers) != 1 || n.Attempts != 2 {
+		strings.Join(s.Sandbox.Hosts, ",") != "openrouter.ai" || len(n.Reviewers) != 1 || n.Attempts != 2 {
 		t.Errorf("node %+v, agents %v, scratch egress %v (want the adapters' model APIs only)", n, s.Agents, s.Sandbox.Hosts)
 	}
 }

@@ -393,8 +393,10 @@ func TestBridgeCleansTheAdaptersSelfCheckDetail(t *testing.T) {
 }
 
 // The run of the bridge has a holder of its own: a signal must not leave its credential's command running.
+//
+// serial: puts a stand-in for the engine's client on PATH.
 func TestNoCredentialCommandOutlivesYggBridge(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 	_, config := project(t, "script.yaml", "mode: unattended\ngates:\n  design: auto\n")
 	marks := t.TempDir()
 	self, started, tool := filepath.Join(marks, "self"), filepath.Join(marks, "started"), filepath.Join(marks, "secret-tool.sh")

@@ -1487,8 +1487,17 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 ## Gateway
 
 The package `internal/gateway` runs the gateway of a run (change credential-gateway-claude-code): the container of
-Gleipnir's `gateway` that holds Claude Code's token outside the sandboxes. No run starts one yet, since no adapter
-names a need for it.
+Gleipnir's `gateway` that holds Claude Code's token outside the sandboxes. A run whose graph has a `claude-code` role
+has one: its sessions get the gateway's address and a placeholder, never the token, and their sandboxes open no host of
+the provider.
+
+- **Who gets it.** The sandboxes that can hold a session: a leaf's, a reviewer's and a scratch one. A snapshot and a
+  drawing get none.
+- **Refused before a session starts,** and before the credential's command runs: a role whose model the gateway's lists
+  lack (the message names the role and the known models), a realm or role that opens `api.anthropic.com` to a sandbox, a
+  model server or a service named `ygg-gateway`, no sandbox section, and an engine without the gateway's image (the
+  message names `ygg sandbox build`). `ygg doctor` reports each role with a model that the lists lack. A paused run goes
+  on after the model is changed in `factory.yaml`, since a resume takes a changed config.
 
 - **One for each `ygg` that works on the run, and only when a role needs it.** Without such a role nothing is looked up
   and the engine is not asked.
@@ -1549,7 +1558,7 @@ names a need for it.
 - **`ygg sandbox build`** builds the gateway's image, once for all realms, and prints its tag. It builds it after the
   stacks and the services, so a failure takes none of them, and leaves an image that is there.
 - **`ygg doctor`** says, when a role needs a gateway, whether the engine has that image, and else the command that builds
-  it. Once an adapter has a gateway, it names each role whose session is still given a credential that its agent can read,
+  it. It names each role whose session is still given a credential that its agent can read,
   such as `opencode` on OpenRouter. It names the gateway containers and networks that are left, found by the label
   `dev.ouroboric.ygg.gateway`. The label alone does not decide: the run is a run id, and the names are
   `ygg-gateway-<run>-…` and `ygg-gw-<run>`. A label's text is printed with no control character.
@@ -1599,8 +1608,9 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 - **The silence limit** is read from the words of Gleipnir's runner, the one place where words decide; a test runs
   that runner and pins them. They count only at the end of the error, since the error of another failure ends with what
   the program wrote on standard error.
-- **Who gives the gateway.** The engine asks the run's `Gateway` for each try and ends it afterwards. No run has one
-  yet.
+- **Who gives the gateway.** `run` opens it before the first sandbox that gets it, on a resume too, and closes it with
+  the run. A gateway that did not start fails the node with that reason, and this `ygg` does not try again. The engine
+  asks the run's `Gateway` for each try and ends it afterwards.
 
 ## Metrics
 

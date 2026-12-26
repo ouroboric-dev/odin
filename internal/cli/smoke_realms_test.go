@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -111,11 +112,11 @@ func TestTheSmokeRealmsPrepareWithTheRealAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := run.Prepare(ctx, run.Options{Project: treetest.Project(t), Config: cfg, Graph: "smoke-lead",
-		Credentials: madeUpCredentials(t)})
+		Credentials: madeUpCredentials(t), Hooks: run.Hooks{Gateways: &gatewayfake.Engines{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Agents["planner"].Name() != "claude-code" || s.Agents["implementer"].Name() != "claude-code" || strings.Join(s.Sandbox.Hosts, ",") != "api.anthropic.com" {
+	if s.Agents["planner"].Name() != "claude-code" || s.Agents["implementer"].Name() != "claude-code" || strings.Join(s.Sandbox.Hosts, ",") != "" { // Claude Code reaches the run's gateway, and no host
 		t.Errorf("agents %v, hosts %v", s.Agents, s.Sandbox.Hosts)
 	}
 	if got := strings.Join(s.Realms.Names(), ","); got != "smoke-lead" {

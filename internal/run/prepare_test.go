@@ -8,6 +8,7 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gleipnir/skills"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/skillfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -40,7 +41,7 @@ func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
 	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := sandboxConfig(t, "{ agent: claude-code, model: sonnet }", "")
-	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t), Credentials: madeUpCredentials(t)})
+	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t), Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,12 +49,12 @@ func TestPrepareSetsUpTheSandboxFromTheConfigAndThePack(t *testing.T) {
 		s.Sandbox.Config.Images != sandbox.FactoryImages() || s.Sandbox.Config.Mounts[0].Engine != "/mnt/wsl/ygg-bind" {
 		t.Errorf("Sandbox = %+v", s.Sandbox)
 	}
-	// The scripted planner needs no host; the claude-code implementer needs api.anthropic.com. That is all a
-	// scratch session opens; a leaf's sandbox adds its realm's registries, once each, sorted.
-	if got := strings.Join(s.Sandbox.Hosts, ","); got != "api.anthropic.com" {
+	// The scripted planner needs no host, and the claude-code implementer reaches the run's gateway and none, so a
+	// scratch session opens nothing; a leaf's sandbox adds its realm's registries, once each, sorted.
+	if got := strings.Join(s.Sandbox.Hosts, ","); got != "" {
 		t.Errorf("hosts = %s", got)
 	}
-	if _, egress, _, err := s.SandboxFor("repos/app"); err != nil || strings.Join(egress, ",") != "api.anthropic.com,proxy.golang.org,sum.golang.org" {
+	if _, egress, _, err := s.SandboxFor("repos/app"); err != nil || strings.Join(egress, ",") != "proxy.golang.org,sum.golang.org" {
 		t.Errorf("the leaf's egress = %v, %v", egress, err)
 	}
 	if s.Agents["implementer"].Name() != "claude-code" {
@@ -193,12 +194,12 @@ func TestTheSmokeRealmPreparesWithBothRealAdapters(t *testing.T) {
 	if err := os.WriteFile(cfg, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke, Credentials: madeUpCredentials(t)})
+	s, err := Prepare(ctx, Options{Project: treetest.Project(t), Config: cfg, Graph: smoke, Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Agents["implementer"].Name() != "claude-code" || s.Agents["reviewer"].Name() != "opencode" ||
-		strings.Join(s.Sandbox.Hosts, ",") != "api.anthropic.com,openrouter.ai" {
+		strings.Join(s.Sandbox.Hosts, ",") != "openrouter.ai" {
 		t.Errorf("agents %v, scratch egress %v (want the adapters' model APIs only)", s.Agents, s.Sandbox.Hosts)
 	}
 }
@@ -209,7 +210,7 @@ func TestALeafWhoseRealmHasASandboxBlockButNoStackIsRefused(t *testing.T) {
 	t.Parallel()
 	project := treetest.Project(t, "repos/app")
 	cfg := sandboxConfig(t, "{ agent: claude-code, model: sonnet }", "")
-	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t), Credentials: madeUpCredentials(t)})
+	s, err := Prepare(ctx, Options{Project: project, Config: cfg, Graph: toySandbox(t), Hooks: Hooks{Gateways: &gatewayfake.Engines{}}, Credentials: madeUpCredentials(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -61,8 +61,12 @@ func (r *Run) Runner(ctx context.Context, repo string) (gungnir.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
+	gw, err := r.sessionGateway(ctx, egress, services)
+	if err != nil {
+		return nil, err
+	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: repo, Parent: parent.Dir, Leaf: leaf.Dir,
-		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Models: r.Setup.Sandbox.Models})
+		GitDir: leaf.GitDir, Egress: egress, Stack: stack, Services: services, Models: r.Setup.Sandbox.Models, Gateway: gw})
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +108,9 @@ func (r *Run) ReviewRunner(ctx context.Context, repo, reviewer string, wait func
 	parent, leaf := nodes[len(nodes)-2], nodes[len(nodes)-1]
 	spec := gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: parent.Dir, Leaf: leaf.Dir, GitDir: leaf.GitDir,
 		ReadOnly: true, Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models}
+	if spec.Gateway, err = r.sessionGateway(ctx, spec.Egress, nil); err != nil {
+		return nil, err
+	}
 	var env gungnir.Env
 	up := func() { env, err = r.Sandbox.Up(ctx, spec) }
 	if wait == nil {
@@ -156,8 +163,12 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
+	gw, err := r.sessionGateway(ctx, r.Setup.Sandbox.Hosts, nil)
+	if err != nil {
+		return nil, err
+	}
 	env, err := r.Sandbox.Up(ctx, gungnir.SandboxSpec{Run: r.State.ID, Name: key, Parent: r.Dir, Leaf: dir, Scratch: true,
-		Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models})
+		Egress: r.Setup.Sandbox.Hosts, Models: r.Setup.Sandbox.Models, Gateway: gw})
 	if err != nil {
 		return nil, err
 	}

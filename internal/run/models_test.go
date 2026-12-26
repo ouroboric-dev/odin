@@ -11,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gatewayfake"
 	"github.com/ouroboric-dev/odin/internal/models"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -71,6 +72,7 @@ func newLocalSetup(t *testing.T, names ...string) *localSetup {
 	l.hooks = Hooks{
 		NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return l.fake, nil },
 		NewModels:  func(*schema.ModelList) models.Server { return l.server },
+		Gateways:   &gatewayfake.Engines{},
 	}
 	return l
 }

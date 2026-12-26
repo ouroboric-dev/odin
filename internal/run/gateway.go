@@ -2,13 +2,26 @@ package run
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 
+	"github.com/ouroboric-dev/gleipnir/adapters"
+	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/agent"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/services"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // Gateway is the run's gateway as the sessions know it (change credential-gateway-claude-code, R18). A run with none,
-// which is every run until the adapter takes a placeholder (T015), judges its sessions by the adapters alone.
+// which is a run with no role that needs one, judges its sessions by the adapters alone.
 type Gateway interface {
 	// Begin starts one try of the session key, which role plays. It returns nil and no error for a role that needs no
 	// gateway.
@@ -20,9 +33,172 @@ type Gateway interface {
 }
 
 // GatewaySession is one try of a session at the gateway.
-type GatewaySession interface {
-	// Gateway is what the session is given.
-	Gateway() *gungnir.SessionGateway
-	// Finish ends the try and returns what the gateway said of it.
-	Finish(ctx context.Context) gateway.Report
+type GatewaySession = gateway.Try
+
+// gatewayNeed is what the adapter of the role needs the gateway for, or nil.
+func (s *Setup) gatewayNeed(role string) (*agent.GatewayNeed, error) {
+	return adapters.All.Gateway(s.Config.Roles[role])
+}
+
+// checkGateway makes the refusals of R18, for a run that goes on to start sessions: before the credential's command
+// runs, so that nobody is asked to unlock a tool for a run that is refused. It also says whether the run needs a
+// gateway, and if it does sets the core limit of this process to 0 before anything is asked for its token: the
+// command of the credential inherits the limit.
+func (s *Setup) checkGateway(ctx context.Context) error {
+	for _, role := range slices.Sorted(maps.Keys(s.Agents)) {
+		need, err := s.gatewayNeed(role)
+		if err != nil {
+			return fmt.Errorf("role %s: %w", role, err)
+		}
+		s.needsGateway = s.needsGateway || need != nil
+	}
+	if !s.needsGateway {
+		return nil
+	}
+	if s.Sandbox == nil {
+		return errors.New("a role needs the gateway, and the config has no sandbox section")
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Realms.Realms)) {
+		if p := s.Realms.Realms[name].Pack.Sandbox; p != nil {
+			if err := noProvider("the realm "+name, p.Egress); err != nil {
+				return err
+			}
+		}
+	}
+	if err := noProvider("a role of the graph", s.Sandbox.Hosts); err != nil {
+		return err
+	}
+	if m := s.Sandbox.Models; m != nil && strings.EqualFold(m.Name, gateway.Host) {
+		return fmt.Errorf("the model server of the model list is named %s, the name of the gateway: give it another", m.Name)
+	}
+	leaves := sortedUnique(slices.Concat(s.projectLeaves(), s.Create))
+	svcs, err := services.For(s.Project.Umbrella, leaves, setupLoader{s})
+	var unmet *services.Unmet // a need that init is still to meet: the sandbox's own check sees its service
+	if err != nil && !errors.As(err, &unmet) {
+		return err
+	}
+	if err := noGatewayName(svcs); err != nil {
+		return err
+	}
+	has, err := s.gateways.HasImage(ctx, s.Sandbox.Engine, s.Sandbox.Config)
+	if err != nil {
+		return fmt.Errorf("cannot tell whether the gateway's image %s is there: %w", gleipnir.Image(), err)
+	}
+	if !has {
+		var build string
+		if s.Config.Realms != nil {
+			build = shell.Line("ygg", "sandbox", "build", "--all", "--config", s.ConfigPath)
+		} else {
+			build = shell.Line("ygg", "sandbox", "build") + " --realm <realm> " + shell.Line("--config", s.ConfigPath)
+		}
+		return fmt.Errorf("the gateway's image %s is not there; build it: %s", gleipnir.Image(), build)
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
+		return fmt.Errorf("the core limit cannot be set to 0, so no token is asked for: %w", err)
+	}
+	return nil
+}
+
+// noProvider refuses hosts that name the gateway's provider: a sandbox reaches it through the gateway alone.
+func noProvider(whose string, hosts []string) error {
+	for _, h := range hosts {
+		if strings.EqualFold(strings.TrimSuffix(h, "."), gateway.Provider) {
+			return fmt.Errorf("%s opens %s to a sandbox, which a run with a gateway reaches through the gateway alone: take the host out",
+				whose, gateway.Provider)
+		}
+	}
+	return nil
+}
+
+func noGatewayName(svcs []gungnir.Service) error {
+	for _, v := range svcs {
+		if strings.EqualFold(v.Name, gateway.Host) {
+			return fmt.Errorf("a service is named %s, the name of the gateway: give it another", v.Name)
+		}
+	}
+	return nil
+}
+
+// sessionsAtOnce is the most sessions that the graph may run at once: the screens of a fanout, or the reviewers of
+// an attempt, side by side.
+func sessionsAtOnce(nodes []schema.Node) int {
+	most := 1
+	for _, n := range nodes {
+		most = max(most, n.Parallel, len(n.Reviewers))
+	}
+	return most
+}
+
+// sessionGateway is what a sandbox that can hold a session is told of the run's gateway, which it opens the first
+// time: before the first such sandbox, after those that an earlier ygg left were stopped. It is nil for a run with no
+// role that needs one. The hosts and the services are the sandbox's: a realm that was added since the start is
+// held to the same rules. A gateway that could not be opened is not tried again by this ygg.
+func (r *Run) sessionGateway(ctx context.Context, hosts []string, svcs []gungnir.Service) (*gungnir.Gateway, error) {
+	s := r.Setup
+	if !s.needsGateway {
+		return nil, nil //nolint:nilnil // no role needs one
+	}
+	if err := errors.Join(noProvider("this sandbox's realm", hosts), noGatewayName(svcs)); err != nil {
+		return nil, err
+	}
+	if r.gateway == nil {
+		if r.gatewayErr != nil {
+			return nil, r.gatewayErr
+		}
+		g, err := s.gateways.Open(ctx, s.Sandbox.Engine, s.Sandbox.Config, filepath.Join(r.Dir, "gateway"), gateway.Options{
+			Run: r.State.ID, Sessions: sessionsAtOnce(s.Graph.All()), Needed: true, Token: s.gatewayToken,
+			Say: r.say, Log: filepath.Join(r.Dir, "gateway.jsonl"), Resume: r.State.Command("run resume"),
+		})
+		if err != nil {
+			err = &GatewayStartError{err}
+			if ctx.Err() == nil {
+				r.gatewayErr = err
+			}
+			return nil, err
+		}
+		r.gateway, r.Gateway = g, &sessions{g, s}
+	}
+	return r.gateway.Sandbox(), nil
+}
+
+// say shows one line of the gateway on the terminal.
+func (r *Run) say(line string) {
+	if r.Say != nil {
+		r.Say(line)
+	}
+}
+
+// gatewayToken gives the gateway the token, as the holder has it at that moment. Its error holds nothing that the
+// holder, or the credential's command, wrote.
+func (s *Setup) gatewayToken(ctx context.Context) (string, error) {
+	token, err := s.credentials.Get(ctx, schema.CredentialClaude)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("the credential %s could not be had from its command or its variable", schema.CredentialClaude)
+	}
+	return token, nil
+}
+
+// GatewayStartError is the gateway of a run that did not start: no sandbox of a session starts without it.
+type GatewayStartError struct{ Err error }
+
+func (e *GatewayStartError) Error() string {
+	return "the run's gateway did not start: " + e.Err.Error()
+}
+func (e *GatewayStartError) Unwrap() error { return e.Err }
+
+// sessions is the gateway of a run as the engine asks it, by role.
+type sessions struct {
+	gateway.Running
+	setup *Setup
+}
+
+func (g *sessions) Begin(ctx context.Context, _, role string) (GatewaySession, error) {
+	need, err := g.setup.gatewayNeed(role)
+	if err != nil || need == nil {
+		return nil, err
+	}
+	return g.Running.Begin(ctx, need.Models)
 }

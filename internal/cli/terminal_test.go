@@ -53,8 +53,9 @@ func TestAPseudoTerminalIsATerminal(t *testing.T) {
 	}
 }
 
+// serial: puts a stand-in for the engine's client on PATH.
 func TestADetachedRunIsToldToUnlockTheSecretTool(t *testing.T) {
-	t.Parallel()
+	engineWithImages(t)
 	dir, config := project(t, "script.yaml", "")
 	tool := filepath.Join(t.TempDir(), "secret-tool.sh")
 	if err := os.WriteFile(tool, []byte("exit 1\n"), 0o600); err != nil {

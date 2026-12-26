@@ -79,6 +79,8 @@ func TestDoctorNamesEachSource(t *testing.T) {
 		"WARN  credentials.openrouter: OPENROUTER_API_KEY is not set",
 		"OK    credentials.trackers.acme/api: from the command " + token,
 		"OK    credentials.trackers.acme/shop: from the environment (SHOP_TOKEN" + weakest,
+		// Claude Code reaches its provider through the gateway: the other adapter's session is still given its key.
+		"WARN  credentials.openrouter: the session of the role triager is given this credential, and its agent can read it",
 	}
 	if got := credentialLines(out); !slices.Equal(got, want) {
 		t.Errorf("lines\n%s\nwant\n%s\nin\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), out)
@@ -115,8 +117,9 @@ func TestDoctorRunsNoCommand(t *testing.T) {
 
 	out := doctorWith(t, nil, "--project", dir, "--config", config)
 
-	if got := credentialLines(out); len(got) != 3 {
-		t.Errorf("want a line for each of the three commands, got %q in\n%s", got, out)
+	// And one for the role whose session is still given a credential.
+	if got := credentialLines(out); len(got) != 4 {
+		t.Errorf("want a line for each of the three commands and one for the given credential, got %q in\n%s", got, out)
 	}
 	for _, mark := range []string{claudeMark, openrouterMark, tokenMark} {
 		if _, err := os.Stat(mark); err == nil {

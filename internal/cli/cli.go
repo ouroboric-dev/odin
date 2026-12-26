@@ -410,6 +410,7 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(c.interrupted(root, err))
 	}
 	defer r.Close()
+	r.Say = c.sayOfGateway
 	if tracker != nil {
 		tracker.takes(r.Project, r.State)
 		tracker.started(c.ctx, c.err)
@@ -484,8 +485,12 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	for _, line := range r.Moved {
 		shell.Tell(c.out, "%s\n", oneLine(line))
 	}
+	r.Say = c.sayOfGateway
 	return r, ExitDone
 }
+
+// sayOfGateway shows one line of the run's gateway, such as that of a restart.
+func (c *command) sayOfGateway(line string) { shell.Tell(c.err, "%s\n", line) }
 
 func (c *command) resume(args []string) int {
 	f, pos, ok := c.parse("run resume", args, 1, continuedConfigFlag)
@@ -769,6 +774,7 @@ func (c *command) retry(args []string) int {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}
 	defer r.Close()
+	r.Say = c.sayOfGateway
 	for _, saved := range r.Saved {
 		shell.Tell(c.err, "ygg: %s\n", saved)
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/budget"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/leaf"
 	"github.com/ouroboric-dev/odin/internal/ledger"
@@ -90,6 +91,7 @@ type Hooks struct {
 	Backoff    *jormungandr.Backoff
 	Sleep      func(ctx context.Context, d time.Duration) error
 	NewModels  NewModels
+	Gateways   gateway.Engines // the engine of a run's gateway; nil is the one factory.yaml names
 }
 
 // Setup is everything a run needs, loaded and checked.
@@ -116,6 +118,8 @@ type Setup struct {
 	Skills       skills.Record            // every skill the graph names, with the set's hash
 	Sandbox      *SandboxSetup            // nil: no sandbox section, so leaf commands run on the host
 	newSandbox   NewSandbox
+	gateways     gateway.Engines
+	needsGateway bool // a role of the graph needs a gateway, and the run goes on to start sessions
 	newGrader    NewGrader
 	newModels    NewModels
 	releaser     Releaser
@@ -320,6 +324,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		return nil, err
 	}
 	s.newSandbox, s.newGrader, s.releaser, s.newModels = o.Hooks.NewSandbox, o.Hooks.NewGrader, o.Hooks.Releaser, o.Hooks.NewModels
+	if s.gateways = o.Hooks.Gateways; s.gateways == nil {
+		s.gateways = gateway.Podman{}
+	}
 	if err := s.prepareSandbox(s.initAhead(o.Resume)); err != nil {
 		return nil, err
 	}
@@ -339,6 +346,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	// Last, so that nobody is asked to unlock a secret tool for a run that is refused, and before any session and
 	// anything a command records: Start writes the run, and Open its changes, only after this.
 	if !o.noSessions {
+		if err := s.checkGateway(ctx); err != nil {
+			return nil, err
+		}
 		if err := s.needCredentials(ctx, o); err != nil {
 			return nil, err
 		}
@@ -1078,7 +1088,8 @@ type Run struct {
 	changes  []gungnir.Event // a mode or config switch Open found, not yet in the ledger
 	Saved    []string        // one note per leaf whose discarded changes Open saved to a ref, or discarded unsaved, before resetting it
 	SetAside []string        // the notes of Saved from the set-aside of a session whose spend the journal couldn't take, for its gate (review I4)
-	Gateway  Gateway         // nil for a run with none
+	Gateway  Gateway         // nil for a run with none, and until its first sandbox that can hold a session
+	Say      func(string)    // shows one line of the gateway on the terminal; nil shows none
 	Warn     []string        // what this process could not do and the operator can, each with its next step; the engine's Advance hands them on
 	Sandbox  gungnir.Sandbox // runs the leaves' commands; nil when the config has no sandbox section
 	Grader   Grader          // runs the hidden suite; nil unless the config has a grader and a sandbox section
@@ -1087,6 +1098,9 @@ type Run struct {
 	Starts   []string        // what this process says of each part that it started, which Advance hands on
 	Moved    []string        // what Open says of each realm, skill and graph that the run goes on with although its source is another now
 	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder, what the run cannot do with a website's design
+
+	gateway    gateway.Running // the gateway that this process opened, which Close ends
+	gatewayErr error           // why it could not be opened
 }
 
 // Nodes returns the nodes the run walks, in order: the graph's, with each foreach node that has been
@@ -1339,12 +1353,20 @@ func (r *Run) Save() error {
 	return r.State.Save(r.Dir)
 }
 
-// Close closes the ledger and releases the locks.
+// Close ends the run's gateway, closes the ledger and releases the locks. The caller closes it once its sandboxes
+// are stopped, since one of them holds the gateway's network, and also when it is interrupted or a panic ends it.
 func (r *Run) Close() error {
+	var errg error
+	if r.gateway != nil {
+		if errg = r.gateway.Close(); errg != nil {
+			r.say("ygg: ending the gateway: " + errg.Error())
+		}
+		r.gateway, r.Gateway = nil, nil
+	}
 	if r.Setup != nil && r.Setup.ownsHolder {
 		r.Setup.credentials.Close()
 	}
-	err := r.Ledger.Close()
+	err := errors.Join(errg, r.Ledger.Close())
 	r.unlock()
 	return err
 }
