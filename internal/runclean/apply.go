@@ -106,8 +106,9 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 		}
 		byProject[d.Project] = append(byProject[d.Project], d)
 	}
+	look := newLook(len(todo))
 	for _, project := range projects {
-		gone, err := applyProject(project, byProject[project], ix, probe, doctor, p)
+		gone, err := applyProject(project, byProject[project], ix, probe, doctor, p, look)
 		removed = append(removed, gone...)
 		if err != nil {
 			return removed, err
@@ -117,7 +118,7 @@ func Apply(p *Plan, ix *runindex.Index, probe Probe, doctor Doctor) (removed []s
 }
 
 // applyProject removes the runs ds of project, and at level clone the clone, as Apply says.
-func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe, doctor Doctor, p *Plan) (gone []string, err error) {
+func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe, doctor Doctor, p *Plan, look *Look) (gone []string, err error) {
 	marks := map[string]mark{}
 	for _, d := range ds {
 		marks[d.Dir] = markOf(d.Dir)
@@ -142,7 +143,7 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 			return nil, err
 		}
 		if !p.discard && d.Copy != "" {
-			if reason, _ := onlyCopy(p.work, runindex.Ref{Run: d.Run, Dir: d.Dir}, probe); reason != "" {
+			if reason, _ := onlyCopy(p.work, runindex.Ref{Run: d.Run, Dir: d.Dir}, probe, look); reason != "" {
 				return nil, fmt.Errorf("%s. Nothing of %s was removed", reason, project)
 			}
 		}

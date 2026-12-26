@@ -190,7 +190,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   A commit that is in none of these is held all the same when it was squash-merged (`internal/runclean/squash.go`): `git merge-tree
   --write-tree` of the operator's default branch (`runcopy.DefaultRefs`: the local branch and the one last fetched) and the commit
   ends clean and gives the very tree of that branch. When one of the two is an ancestor of the other, the newer alone is asked,
-  since it knows of a revert; when they have diverged, both must hold it, and the message says to merge or rebase. No file
+  since it knows of a revert; when they have diverged, both must hold it, and the message says to merge or rebase. When a branch does not
+  hold it as it stands, its earlier commits are asked in the same way (`merger.heldOnce`): the newest 1000 since the merge base, along the first parents, that touch a path of the
+  work, from the newest back. The first that holds it is named in `Decision.Notes`, unless the work was taken back after it (`merger.tookBack`): in any commit since, those of side
+  branches too, a file of the work got a content or a mode again that it had between the merge base and that commit, or was deleted, or a merge
+  took it as it is in a parent that does not have that commit, and not as in one that has it (`merger.mergedAway`). The files go by the run's
+  names: one that the branch had renamed by then is not followed, and the answer is no. By decision a part that was taken back
+  inside a file counts as a later edit, and so does a commit that takes a file back and edits it, or a squash of an older side branch that brings that branch's file: it is in the history of the branch. These looks have 10 seconds for all the
+  runs of a plan (`Look`), and as much when it is applied; when they are over, `ygg` cannot tell, and the copy stays. The commit of the branch, its folders and the files of the work are read in the operator's repository alone,
+  without the objects of the copy (`merger.readable`). No file
   may be lost on the way: one that a commit of the run added and a later one took away, with a content that is in no file of the run's
   last commit or of the merge base, is in no main; the message names it. An
   earlier version of a file that is changed or taken back later goes with the commits. A

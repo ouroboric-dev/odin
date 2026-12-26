@@ -31,11 +31,11 @@ const copyMain = "refs/heads/main"
 // push holds, the documents and pins of the project, and files that are changed or not tracked. What cannot be told is a
 // line too, so that the copy stays. It changes nothing, neither in the copy nor in the operator's repositories, and runs no
 // program that the copy names. notes is a line for each repository with commits that are nowhere else and count as held, since they
-// were squash-merged (squash.go).
-func (probe) Only(p runcopy.Place, id string) (found, notes []string) {
+// were squash-merged (squash.go). look is the time that the looks into the history of a main still have, and it goes down.
+func (probe) Only(p runcopy.Place, id string, look *Look) (found, notes []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), onlyWait)
 	defer cancel()
-	o := &only{place: p, id: id, own: filepath.Join(p.Dir, ".git"), dirs: map[string]bool{}}
+	o := &only{place: p, id: id, look: look, own: filepath.Join(p.Dir, ".git"), dirs: map[string]bool{}}
 	runDir := run.Dir(p.Dir, id)
 	if s, err := run.LoadStateToRead(runDir); err != nil {
 		o.unsure("the run", err)
@@ -75,6 +75,7 @@ type only struct {
 	found    []string
 	notes    []string
 	squash   squashed // the last look for squash merges
+	look     *Look
 }
 
 func (o *only) add(line string) { o.found = append(o.found, line) }

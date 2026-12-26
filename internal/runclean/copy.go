@@ -121,7 +121,7 @@ func copyHolds(project, id string, probe Probe, busy bool) string {
 
 // onlyCopy is why the copy of ref does not go without DiscardUnpushed, or "": all that it holds and nothing else does. notes is
 // what goes with it all the same.
-func onlyCopy(work string, ref runindex.Ref, probe Probe) (reason string, notes []string) {
+func onlyCopy(work string, ref runindex.Ref, probe Probe, look *Look) (reason string, notes []string) {
 	place, err := runcopy.At(work, ref.Dir)
 	var found []string
 	switch {
@@ -130,7 +130,7 @@ func onlyCopy(work string, ref runindex.Ref, probe Probe) (reason string, notes 
 	case !place.InCopy():
 		found = []string{"ygg cannot tell which copy it is"}
 	default:
-		lines, merged := probe.Only(place, ref.Run)
+		lines, merged := probe.Only(place, ref.Run, look)
 		for _, line := range lines {
 			found = append(found, quote(line))
 		}
