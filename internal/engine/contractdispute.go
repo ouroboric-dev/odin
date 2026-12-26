@@ -149,12 +149,12 @@ func rejectRuling(r *run.Run, where, reason string) error {
 // again: the tasks node's own reading of the plan (readPlan), with the same options; "" when the plan fits, or the
 // graph has no tasks node.
 // What it cannot read fails the node it stands at.
-func rulingReadiness(r *run.Run) (string, error) {
+func rulingReadiness(ctx context.Context, r *run.Run) (string, error) {
 	i := slices.IndexFunc(r.Nodes(), func(m schema.Node) bool { return m.Kind == schema.KindTasks })
 	if i < 0 {
 		return "", nil
 	}
-	_, _, _, _, refusal, err := readPlan(r, r.Nodes()[i])
+	_, _, _, _, refusal, err := readPlan(ctx, r, r.Nodes()[i])
 	var nf *nodeFailure
 	var hs *hardStop
 	if err != nil && !errors.As(err, &nf) && !errors.As(err, &hs) {
@@ -276,7 +276,7 @@ func ruleStep(ctx context.Context, r *run.Run, nodes []schema.Node) (*Outcome, b
 	case s.Position > last && rulingGate(r):
 		return nil, true, finishRuling(ctx, r, nodes)
 	case s.Position > last:
-		out, err := stopForRuling(r, nodes)
+		out, err := stopForRuling(ctx, r, nodes)
 		return &out, false, err
 	case ruled[nodes[s.Position].ID]:
 		return nil, false, nil
@@ -302,7 +302,7 @@ func disputeNode(r *run.Run, nodes []schema.Node) schema.Node {
 // readiness finds wrong with the kept plan against it. It stops in every mode, unattended with escalation: stop
 // included, as a person's stop: an approval applies the ruling, refused while readiness finds problems; a rejection
 // is another ruling.
-func stopForRuling(r *run.Run, nodes []schema.Node) (Outcome, error) {
+func stopForRuling(ctx context.Context, r *run.Run, nodes []schema.Node) (Outcome, error) {
 	s, d := r.State, r.State.Dispute
 	i := indexOf(nodes, d.Loop)
 	if i < 0 {
@@ -310,7 +310,7 @@ func stopForRuling(r *run.Run, nodes []schema.Node) (Outcome, error) {
 	}
 	n := nodes[i]
 	s.Position = i
-	unready, err := rulingReadiness(r)
+	unready, err := rulingReadiness(ctx, r)
 	if err != nil {
 		return Outcome{}, err
 	}

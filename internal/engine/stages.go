@@ -36,7 +36,7 @@ func runTasks(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err := r.Log(gungnir.Event{Name: gungnir.EventNodeStarted, Node: n.ID, Attempt: attempt}); err != nil {
 		return err
 	}
-	fs, source, sum, spec, refusal, err := readPlan(r, n)
+	fs, source, sum, spec, refusal, err := readPlan(ctx, r, n)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func runTasks(ctx context.Context, r *run.Run, n schema.Node) error {
 // refusal, in words for the planner; a blocked plan is a *hardStop at external-input, with the planner's reason; err
 // is otherwise Odin's own failure. source is the kept output's path in the project and sum its SHA-256; spec is the
 // leaves file the node points at, parsed, and nil when it points at none.
-func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum string, spec *schema.Leaves, refusal string, err error) {
+func readPlan(ctx context.Context, r *run.Run, n schema.Node) (fs []schema.Feature, source, sum string, spec *schema.Leaves, refusal string, err error) {
 	p, err := loadOutput[schema.Plan](r, n.From)
 	if err != nil {
 		return nil, "", "", nil, "", &nodeFailure{fmt.Errorf("the plan can't be read: %w", err)}
@@ -85,8 +85,8 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 	if len(p.Parts) > 0 && !n.Parts {
 		return nil, "", "", nil, "this graph asks for no parts: leave parts out of the plan", nil
 	}
-	if len(p.Parts) > 0 {
-		return nil, "", "", nil, "", &nodeFailure{errors.New("the plan has parts, and this ygg does not build in parts yet")}
+	if n.Parts && severalRepositories(p) {
+		return nil, "", "", nil, "", &nodeFailure{errSeveralRepositories}
 	}
 	ref := r.State.Outputs[n.From]
 	if source, err = filepath.Rel(r.Project, filepath.Join(r.Dir, filepath.FromSlash(ref.Path))); err != nil {
@@ -152,6 +152,11 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 	}
 	if fs, err = schema.ReadyOrder(fs); err != nil {
 		return nil, "", "", nil, err.Error(), nil
+	}
+	if n.Parts {
+		if fs, refusal, err = inParts(ctx, r, p, fs); err != nil || refusal != "" {
+			return nil, "", "", nil, refusal, err
+		}
 	}
 	return fs, filepath.ToSlash(source), ref.SHA256, spec, "", nil
 }

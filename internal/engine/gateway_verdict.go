@@ -32,7 +32,7 @@ func (f *GatewayFault) Error() string { return f.Msg }
 // NoResumeHint says that the hint to fix the cause and resume is not to be printed under err.
 func NoResumeHint(err error) bool {
 	var f *GatewayFault
-	return errors.As(err, &f) && f.NoHint
+	return errors.As(err, &f) && f.NoHint || errors.Is(err, errSeveralRepositories)
 }
 
 const (

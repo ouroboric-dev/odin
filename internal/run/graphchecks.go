@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
 )
@@ -15,7 +16,7 @@ import (
 //
 // They are, in Prepare's order: for every node, that it names a repo when it works in one, and, for an agent, a
 // loop and each reviewer, that the graph pack holds its prompt file and factory.yaml defines its role; a grade
-// node's need of the sandbox section; checkEarlierUI; checkPublish; checkScenarios; and that the libraries hold every skill the
+// node's need of the sandbox section; checkEarlierUI; checkPublish; checkPartsGate; checkScenarios; and that the libraries hold every skill the
 // graph names. A node of the realm "leaf" takes its prompt from the realm of the task's leaf, so no file is
 // looked for here: RealmChecks holds it to a realm. What Prepare checks beyond these needs a project or a run:
 // that the repo a node names is one of the project's, and the making of an agent from its role (agents.New),
@@ -70,6 +71,9 @@ func GraphChecks(cfg *schema.Factory, cfgPath string, pack *realm.Realm, g *sche
 		return err
 	}
 	if err := checkPublish(graphPath, g.Nodes, map[string]schema.Node{}); err != nil {
+		return err
+	}
+	if err := checkPartsGate(graphPath, g.Nodes); err != nil {
 		return err
 	}
 	if err := checkScenarios(graphPath, g.All()); err != nil {
@@ -128,6 +132,32 @@ func bodySessionKey(fe, loop schema.Node, rv schema.Reviewer) string {
 func checkGrade(graphPath string, n schema.Node, cfg *schema.Factory, cfgPath string) error {
 	if cfg.Grader != nil && cfg.Sandbox == nil {
 		return fmt.Errorf("%s: node %s grades the run with the grader of %s, which needs the sandbox section: it names the engine the grader runs on", graphPath, n.ID, cfgPath)
+	}
+	return nil
+}
+
+// checkPartsGate refuses a graph that asks for the parts of a plan and has no plan gate before the tasks are built: a person
+// confirms the parts there, and without the gate nobody would. In such a graph every tasks node asks for them, or a plan
+// of several repositories could go by one that does not, and by no gate.
+func checkPartsGate(graphPath string, nodes []schema.Node) error {
+	readsPlan := func(parts bool) int {
+		return slices.IndexFunc(nodes, func(n schema.Node) bool { return n.Kind == schema.KindTasks && n.Parts == parts })
+	}
+	if with, without := readsPlan(true), readsPlan(false); with >= 0 && without >= 0 {
+		return fmt.Errorf("%s: node %s asks for the parts of a plan, and node %s, which reads a plan too, does not: set parts: true on both, or on neither",
+			graphPath, nodes[with].ID, nodes[without].ID)
+	}
+	asks := ""
+	for _, n := range nodes {
+		switch {
+		case n.Kind == schema.KindTasks && n.Parts:
+			asks = n.ID
+		case n.Kind == schema.KindGate && n.Gate == gungnir.GatePlan:
+			asks = ""
+		case n.Kind == schema.KindForeach && asks != "":
+			return fmt.Errorf("%s: node %s asks for the parts of a plan, and no plan gate stands between it and %s, which builds the tasks: add a node of kind gate with gate: plan after %s, where a person confirms the parts",
+				graphPath, asks, n.ID, asks)
+		}
 	}
 	return nil
 }

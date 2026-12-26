@@ -1,0 +1,102 @@
+package runcopy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/ouroboric-dev/odin/internal/git"
+)
+
+// Pin is the commit that a project has for one of its leaves, and how the operator's repository of that leaf stands to it.
+type Pin struct {
+	Commit string
+	GitDir string // the operator's repository; "" when it is not checked out
+	Behind int    // how many commits its default branch, as last fetched, has that Commit lacks
+	Lacks  string // why no work can start from that branch, to follow the name of the repository; "" when it holds Commit
+	Fetch  string // the arguments of a git fetch that can mend that; "" when none can
+}
+
+// PinOf is the pin of the leaf at path in the HEAD of the project of the git folder own, which can be a run's copy.
+// operator is the folder of the operator's project, and the leaf's repository is looked for there. PinOf fetches nothing.
+func PinOf(ctx context.Context, own, operator, path string) (Pin, error) {
+	var pin Pin
+	var err error
+	if pin.Commit, err = pinOf(ctx, own, "HEAD", path); err != nil {
+		return pin, err
+	} else if pin.Commit == "" {
+		return pin, fmt.Errorf("the project has no commit of %q", path)
+	}
+	modules, err := submodules(ctx, own, "HEAD")
+	if err != nil {
+		return pin, err
+	}
+	p, err := openProject(ctx, operator)
+	if err != nil {
+		return pin, err
+	}
+	if pin.GitDir, err = (&source{project: p}).gitDirOf(&leaf{path: path, submodule: modules[path]}); err != nil || pin.GitDir == "" {
+		return pin, err
+	}
+	err = pin.compare(ctx)
+	return pin, err
+}
+
+// compare fills in how the default branch, as last fetched, stands to the commit.
+func (p *Pin) compare(ctx context.Context) error {
+	d, err := fetchedDefault(ctx, p.GitDir)
+	if err != nil {
+		return err
+	}
+	if d.missing != "" {
+		p.Lacks = d.missing
+		return nil
+	}
+	holds, err := has(ctx, p.GitDir, p.Commit+"^{commit}")
+	if err != nil {
+		return err
+	}
+	if holds {
+		if _, err = read(ctx, p.GitDir, "merge-base", "--is-ancestor", p.Commit, d.head); err == nil {
+			p.Behind, err = count(ctx, p.GitDir, d.head, "--not", p.Commit)
+			return err
+		} else if !saidNo(ctx, err) {
+			return err
+		}
+	}
+	p.Lacks = fmt.Sprintf("does not have the commit %.12s, which the project pins, in %s", p.Commit, strings.TrimPrefix(d.refs+d.name, "refs/"))
+	if d.refs != originRefs {
+		return nil
+	}
+	p.Lacks += " as last fetched"
+	p.Fetch = "fetch origin"
+	if shallow, err := read(ctx, p.GitDir, "rev-parse", "--is-shallow-repository"); err != nil {
+		return err
+	} else if shallow == "true" { // the history that would show the commit can be cut off
+		p.Fetch = "fetch --unshallow origin"
+	}
+	return nil
+}
+
+// FileAt is the regular file at path in the commit of the repository, nil when it has none there.
+func (p Pin) FileAt(ctx context.Context, path string) ([]byte, error) {
+	out, err := read(ctx, p.GitDir, "--literal-pathspecs", "ls-tree", "-z", p.Commit, "--", filepath.ToSlash(path))
+	if err != nil {
+		return nil, err
+	}
+	meta, _, _ := strings.Cut(out, "\t")
+	if f := strings.Fields(meta); len(f) == 3 && f[1] == "blob" && strings.HasPrefix(f[0], "100") {
+		data, err := at(p.GitDir).Output(ctx, "cat-file", "blob", f[2])
+		var partial *git.PartialCloneError
+		if err != nil && ctx.Err() == nil {
+			if _, why := git.OpenForeign(ctx, p.GitDir, p.GitDir); errors.As(why, &partial) {
+				return nil, fmt.Errorf("the repository %q is a partial clone (its config sets %s), which lacks the file: run git fetch --refetch --no-filter origin in it: %w",
+					p.GitDir, partial.Key, err)
+			}
+		}
+		return data, err
+	}
+	return nil, nil
+}

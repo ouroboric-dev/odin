@@ -213,6 +213,15 @@ func (w *wiring) read(rel string) []byte {
 	return b
 }
 
+// GoRequires is the module of a go.mod, "" for none, and the modules that it requires directly.
+func GoRequires(b []byte) (module string, required []string) {
+	module, req := goMod(b)
+	for _, r := range req {
+		required = append(required, r[0])
+	}
+	return module, required
+}
+
 // goMod parses what go.mod says: the module and its direct requirements.
 func goMod(b []byte) (module string, req [][2]string) {
 	inBlock := false

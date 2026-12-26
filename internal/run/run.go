@@ -241,6 +241,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 	if err := checkPublish(graphPath, s.Graph.Nodes, map[string]schema.Node{}); err != nil {
 		return nil, err
 	}
+	if err := checkPartsGate(graphPath, s.Graph.Nodes); err != nil {
+		return nil, err
+	}
 	// The merge of a part is found with git merge-tree, long after the first sessions, so an old git is refused here.
 	if i := slices.IndexFunc(s.Graph.Nodes, func(n schema.Node) bool { return n.Parts }); i >= 0 {
 		if err := git.CheckMergeTree(ctx); err != nil {

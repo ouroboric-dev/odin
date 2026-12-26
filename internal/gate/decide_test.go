@@ -47,6 +47,21 @@ func TestModeTimesApprovalPointTable(t *testing.T) {
 	}
 }
 
+// A plan of several parts asks a person in every mode, whatever the config says: they confirm the order, and what has to be
+// live. No other gate knows of parts.
+func TestAPlanWithPartsStops(t *testing.T) {
+	for _, mode := range []gungnir.Mode{gungnir.ModeStepByStep, gungnir.ModeKeyPoints, gungnir.ModeUnattended} {
+		for _, over := range []map[gungnir.Gate]string{nil, {"plan": "auto"}, {"plan": "stop"}} {
+			if got := Decide(mode, gungnir.GatePlan, over, Facts{Parts: true}); got != Stop {
+				t.Errorf("%s, %v: a plan of several parts gives %s, want a stop", mode, over, got)
+			}
+		}
+	}
+	if got := Decide(gungnir.ModeUnattended, gungnir.GatePlan, nil, Facts{}); got != Auto {
+		t.Errorf("a plan of one part gives %s, want it to pass", got)
+	}
+}
+
 func TestDecideFactsAndOverrides(t *testing.T) {
 	cases := []struct {
 		name string

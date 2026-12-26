@@ -111,25 +111,41 @@ func defaultName(ctx context.Context, gitDir string) (branch string, remote bool
 // of branch, "" when origin has no such branch there. A local branch of either name is not read, for it can be ahead. In
 // a repository with no remote they are its own main and its own branch. Fetched fetches nothing.
 func Fetched(ctx context.Context, gitDir, branch string) (head, tip string, err error) {
-	name, remote, missing, err := defaultName(ctx, gitDir)
+	d, err := fetchedDefault(ctx, gitDir)
 	if err != nil {
 		return "", "", err
 	}
-	refs := localRefs
+	if d.missing != "" {
+		return "", "", fmt.Errorf("the repository %s %s", gitDir, d.missing)
+	}
+	tip, err = resolve(ctx, gitDir, d.refs+branch)
+	return d.head, tip, err
+}
+
+// fetched is the default branch of a repository as it last fetched it.
+type fetched struct {
+	refs    string // where its branches are: those of origin, or its own in a repository with no remote
+	name    string
+	head    string
+	missing string // why there is none, to follow the name of the repository; then head is ""
+}
+
+func fetchedDefault(ctx context.Context, gitDir string) (fetched, error) {
+	d := fetched{refs: localRefs}
+	name, remote, missing, err := defaultName(ctx, gitDir)
+	if err != nil {
+		return d, err
+	}
+	d.name, d.missing = name, missing
 	if remote {
-		refs = originRefs
+		d.refs = originRefs
 	}
 	if missing == "" {
-		if head, err = resolve(ctx, gitDir, refs+name); err != nil {
-			return "", "", err
+		if d.head, err = resolve(ctx, gitDir, d.refs+name); err == nil && d.head == "" {
+			d.missing = "has no " + strings.TrimPrefix(d.refs+name, "refs/")
 		}
-		missing = "has no " + strings.TrimPrefix(refs+name, "refs/")
 	}
-	if head == "" {
-		return "", "", fmt.Errorf("the repository %s %s", gitDir, missing)
-	}
-	tip, err = resolve(ctx, gitDir, refs+branch)
-	return head, tip, err
+	return d, err
 }
 
 // named is the commit that from names, and the local branch when from is the name of one.
