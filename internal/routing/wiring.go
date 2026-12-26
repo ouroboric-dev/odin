@@ -222,6 +222,30 @@ func GoRequires(b []byte) (module string, required []string) {
 	return module, required
 }
 
+// GoVersionOf is the version at which a go.mod requires module directly. It is "" for none, and when a replace names the module.
+func GoVersionOf(b []byte, module string) string {
+	inBlock := false
+	for line := range strings.Lines(string(b)) {
+		line, _, _ = strings.Cut(line, "//")
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 2 && f[0] == "replace" && f[1] == "(":
+			inBlock = true
+		case len(f) == 1 && f[0] == ")":
+			inBlock = false
+		case len(f) > 1 && f[0] == "replace" && f[1] == module, inBlock && len(f) > 0 && f[0] == module:
+			return ""
+		}
+	}
+	_, req := goMod(b)
+	for _, r := range req {
+		if r[0] == module {
+			return r[1]
+		}
+	}
+	return ""
+}
+
 // goMod parses what go.mod says: the module and its direct requirements.
 func goMod(b []byte) (module string, req [][2]string) {
 	inBlock := false

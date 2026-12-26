@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -80,21 +81,101 @@ func FindMerge(ctx context.Context, gitDir, base, landed, branch string) (Merge,
 }
 
 func findMerge(ctx context.Context, gitDir, base, landed, branch string) (Merge, error) {
-	head, tip, err := runcopy.Fetched(ctx, gitDir, branch)
+	f, remove, err := newFinder(ctx, gitDir, base, landed, branch)
 	if err != nil {
 		return Merge{}, err
+	}
+	defer remove()
+	return f.find(ctx)
+}
+
+// newFinder looks at the default branch of gitDir from an empty repository of its own, which remove removes.
+func newFinder(ctx context.Context, gitDir, base, landed, branch string) (f *finder, remove func(), err error) {
+	head, tip, err := runcopy.Fetched(ctx, gitDir, branch)
+	if err != nil {
+		return nil, nil, err
 	}
 	dir, err := os.MkdirTemp("", "ygg-merge-")
 	if err != nil {
-		return Merge{}, err
+		return nil, nil, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	remove = func() { _ = os.RemoveAll(dir) }
 	repo, err := borrow(ctx, gitDir, dir)
 	if err != nil {
-		return Merge{}, err
+		remove()
+		return nil, nil, err
 	}
-	f := &finder{repo: repo, gitDir: gitDir, base: base, landed: landed, head: head, tip: tip}
-	return f.find(ctx)
+	return &finder{repo: repo, gitDir: gitDir, base: base, landed: landed, head: head, tip: tip}, remove, nil
+}
+
+// changed is the files that differ from one commit to the other.
+func (f *finder) changed(ctx context.Context, from, to string) ([]string, error) {
+	out, err := f.repo.Output(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", from, to)
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), err
+}
+
+// Since is the commits of the default branch after merge, as last fetched, that change a file of the change base..landed, the oldest
+// first. It looks at the newest maxLine commits. Like FindMerge it fetches nothing and changes nothing there.
+func Since(ctx context.Context, gitDir, base, landed, merge, branch string) ([]string, error) {
+	f, remove, err := newFinder(ctx, gitDir, base, landed, branch)
+	if err != nil {
+		return nil, err
+	}
+	defer remove()
+	if f.files, err = f.changed(ctx, base, landed); err != nil {
+		return nil, err
+	}
+	line, err := f.log(ctx, "--first-parent", fmt.Sprintf("--max-count=%d", maxLine), merge+".."+f.head)
+	if err != nil {
+		return nil, err
+	}
+	return ids(slices.DeleteFunc(line, func(c commit) bool { return !f.touches(c) })), nil
+}
+
+// IsBefore reports whether commit is another one than later, and in its history, in the repository of gitDir.
+func IsBefore(ctx context.Context, gitDir, commit, later string) (bool, error) {
+	if commit == later {
+		return false, nil
+	}
+	out, err := git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: git.NoFetchEnv}.Run(ctx, "rev-list", "--max-count=1", commit, "^"+later)
+	return err == nil && out == "", err
+}
+
+// namedCommit is what a person gives of a commit's id: enough of it to be no word and no other commit.
+var namedCommit = regexp.MustCompile("^[0-9a-f]{7,64}$")
+
+// IsCommitID reports whether name can name a commit by its id. Nothing else names one: a branch can move.
+func IsCommitID(name string) bool { return namedCommit.MatchString(name) }
+
+// NamedMerge is the commit that a person named as the last one of the change base..landed, by its id or the start of it. It must be on the
+// first-parent line of the default branch after base, in the repository of gitDir as it was last fetched. changes reports whether a file
+// of the change is another one there than at base. Like FindMerge it fetches nothing and changes nothing there.
+func NamedMerge(ctx context.Context, gitDir, base, landed, name, branch string) (id string, changes bool, err error) {
+	if !IsCommitID(name) {
+		return "", false, fmt.Errorf("%q is no commit id: give the whole id, or at least its first 7 characters, in small letters", name)
+	}
+	f, remove, err := newFinder(ctx, gitDir, base, landed, branch)
+	if err != nil {
+		return "", false, err
+	}
+	defer remove()
+	out, err := f.repo.Run(ctx, "rev-list", "--first-parent", base+".."+f.head)
+	if err != nil {
+		return "", false, err
+	}
+	found := slices.DeleteFunc(strings.Fields(out), func(id string) bool { return !strings.HasPrefix(id, name) })
+	switch len(found) {
+	case 0:
+		return "", false, fmt.Errorf("no commit %s is on the first-parent line of the default branch, as last fetched, after %.12s, where the part began", name, base)
+	case 1:
+	default:
+		return "", false, fmt.Errorf("%s is the start of %d commits there: give more of the id", name, len(found))
+	}
+	if f.files, err = f.changed(ctx, base, landed); err != nil {
+		return "", false, err
+	}
+	there, err := f.changed(ctx, base, found[0])
+	return found[0], f.touches(commit{files: there}), err
 }
 
 // borrow makes an empty bare repository in dir that reads the objects of gitDir's. No command in either may use the
@@ -176,11 +257,9 @@ func (f *finder) find(ctx context.Context) (Merge, error) {
 	if more {
 		f.line = f.line[1:]
 	}
-	out, err := f.repo.Output(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", f.base, f.landed)
-	if err != nil {
+	if f.files, err = f.changed(ctx, f.base, f.landed); err != nil {
 		return Merge{}, err
 	}
-	f.files = strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 })
 	if len(f.files) == 0 {
 		return Merge{}, fmt.Errorf("the delivered commits up to %s change no file of their base %s, so no merge of them can be told", f.landed, f.base)
 	}

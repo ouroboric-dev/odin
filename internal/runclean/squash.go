@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -38,15 +37,10 @@ func newMerger(ctx context.Context, r repoIn, dir string) (*merger, error) {
 	if err != nil || len(refs) == 0 {
 		return &merger{}, err
 	}
-	format, err := read(ctx, r, nil, "rev-parse", "--show-object-format")
-	if err != nil {
+	m := &merger{operator: r.operator}
+	if m.repo, err = borrowing(ctx, r, dir); err != nil {
 		return nil, err
 	}
-	if _, err := git.OutputEnv(ctx, dir, git.NoFetchEnv, "init", "-q", "--bare", "--template=", "--object-format="+format, "--", dir); err != nil {
-		return nil, err
-	}
-	m := &merger{operator: r.operator, repo: git.Repo{GitDir: dir, WorkTree: dir, Env: append(slices.Clone(git.NoFetchEnv),
-		"GIT_ATTR_NOSYSTEM=1", git.BorrowFrom(filepath.Join(r.operator, "objects"), filepath.Join(r.gitDir, "objects")))}}
 	for _, name := range slices.Sorted(maps.Keys(refs)) {
 		tree, err := m.run(ctx, "rev-parse", "--verify", refs[name]+"^{tree}")
 		if err != nil {

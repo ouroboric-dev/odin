@@ -49,7 +49,7 @@ const usage = `usage:
   ygg library    pin <library> [<commit>] [--project <dir>] [--config <factory.yaml>]
   ygg run        [start] --graph <name|dir> [--project <dir>] [--config <factory.yaml>] [--brief <file>] [--item <key>] [--design <dir>] [--resources <dir>] [--mode <mode>] [--workspace <name>] [--from <commit> | --disposable-clone]
   ygg run        resume  <run-id> [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
-  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
+  ygg run        approve <run-id> <gate> [--decisions <file> | --note <text>] [--live <repository>]... [--merged <repository>=<commit>]... [--part <repository>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        reject  <run-id> <gate> (--decisions <file> | --reason <text> [--overrule <finding>[,<finding>]]) [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        retry   <run-id> <task> [--reason <text>] [--project <dir>] [--config <factory.yaml>] [--mode <mode>]
   ygg run        review  <run-id> <gate> [--port <port> | --export <file>] [--project <dir>]
@@ -143,16 +143,17 @@ type command struct {
 // flags holds every flag; each command reads the ones it defines.
 type flags struct {
 	project, config, graph, realm, brief, mode, note, reason, decisions, root, task, canary, design, resources string
-	expectStop                                                                                                 string          // approve, reject: --expect-stop, the stop that the answer is to
-	overrule                                                                                                   string          // reject: --overrule
-	ledger                                                                                                     string          // metrics: --ledger
-	realms, rollout                                                                                            []string        // sandbox build: every --realm given; deps bump: every --rollout given
-	all, host, gpu, models, json                                                                               bool            // sandbox build: --all; deps bump: --host; metrics: --json
-	repairPath                                                                                                 bool            // metrics: --repair-path
-	replace, dryRun                                                                                            bool            // starter: --replace, --dry-run
-	score                                                                                                      int             // score: --score
-	well, wrong                                                                                                string          // score: --well, --wrong
-	set                                                                                                        map[string]bool // the flags given
+	expectStop                                                                                                 string            // approve, reject: --expect-stop, the stop that the answer is to
+	overrule                                                                                                   string            // reject: --overrule
+	part                                                                                                       engine.PartAnswer // approve: --live and --merged
+	ledger                                                                                                     string            // metrics: --ledger
+	realms, rollout                                                                                            []string          // sandbox build: every --realm given; deps bump: every --rollout given
+	all, host, gpu, models, json                                                                               bool              // sandbox build: --all; deps bump: --host; metrics: --json
+	repairPath                                                                                                 bool              // metrics: --repair-path
+	replace, dryRun                                                                                            bool              // starter: --replace, --dry-run
+	score                                                                                                      int               // score: --score
+	well, wrong                                                                                                string            // score: --well, --wrong
+	set                                                                                                        map[string]bool   // the flags given
 
 	stages                                 []string          // backlog list: every --stage given
 	title, bodyFile, comment, state, stage string            // backlog add and update
@@ -513,6 +514,25 @@ func (c *command) decide(name string, args []string) int {
 		if name == "approve" {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: decisions under ids of your own, and answers to the design's open questions by their ids; not with --note")
 			fs.StringVar(&f.note, "note", "", "shorthand for a decisions file with one decision, whose `text` is this one line, under the next free id: note-<gate>, then note-<gate>-2, …")
+			fs.Func("live", "only at part-done: what the plan asks of this `repository` is live, for the part that waits; repeat it for more", func(v string) error {
+				f.part.Live = append(f.part.Live, v)
+				return nil
+			})
+			fs.StringVar(&f.part.Part, "part", "", "only at part-done: the `repository` of the part that waits, for which the answer is; it is refused at the stop of another part")
+			fs.Func("merged", "only at part-done: `repository=commit`, the last commit of the part as it was merged, when ygg can't tell; it says too that the plan still holds; repeat it for more", func(v string) error {
+				i := strings.LastIndex(v, "=")
+				if i < 1 || i == len(v)-1 {
+					return errors.New("want <repository>=<commit>")
+				}
+				if _, twice := f.part.Merged[v[:i]]; twice {
+					return fmt.Errorf("%q is named twice", v[:i])
+				}
+				if f.part.Merged == nil {
+					f.part.Merged = map[string]string{}
+				}
+				f.part.Merged[v[:i]] = v[i+1:]
+				return nil
+			})
 		} else {
 			fs.StringVar(&f.decisions, "decisions", "", "a ygg.decisions/v1 `file`: the reason, which a rejection needs, and decisions and answers as for approve; not with --reason")
 			fs.StringVar(&f.reason, "reason", "", "shorthand for a decisions file with only the reason, this one line of `text`: why the work goes back")
@@ -529,6 +549,10 @@ func (c *command) decide(name string, args []string) int {
 		if expect, err = parseExpectedStop(f.expectStop); err != nil {
 			return c.refuse(err)
 		}
+	}
+	atPart := pos[1] == string(gungnir.GatePartDone)
+	if (f.set["live"] || f.set["merged"] || f.set["part"]) && !atPart {
+		return c.refuse(fmt.Errorf("--live, --merged and --part answer the approval point %s, and no other", gungnir.GatePartDone))
 	}
 	if err := c.findRun(f, pos[0]); err != nil {
 		return c.refuse(err)
@@ -587,13 +611,27 @@ func (c *command) decide(name string, args []string) int {
 	case name == "approve" && !f.set["decisions"]:
 		d = engine.Note(r, pos[1], f.note) // its id is the next one free in the run (ruling R47)
 	}
-	if name == "approve" {
+	var taken, warnings []string
+	switch {
+	case name == "approve" && atPart:
+		f.part.Login = run.CurrentUser()
+		taken, warnings, err = engine.ApprovePart(c.ctx, r, d, f.part)
+	case name == "approve":
 		err = engine.Approve(c.ctx, r, pos[1], d)
-	} else {
+	default:
 		err = engine.RejectOverruling(c.ctx, r, pos[1], d, overrule)
 	}
 	if err != nil {
 		return c.refuse(err)
+	}
+	for _, w := range taken { // before the run goes on, which can take hours
+		fmt.Fprintln(c.out, w)
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(c.out, "Warning: %s.\n", w)
+	}
+	if name == "approve" && atPart && r.State.PendingGate == gungnir.GatePartDone && len(d.Decisions) > 0 {
+		fmt.Fprintln(c.out, "Your note was kept with this approval. The run still waits.")
 	}
 	return c.advance(r)
 }
@@ -881,7 +919,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 	}
 	if s.Pending != "" {
 		if at := s.WaitsAt(); at != s.Pending { // no node of the graph has that name
-			fmt.Fprintf(c.out, "waiting:  %s, before %s\n", at, s.Pending)
+			fmt.Fprintf(c.out, "waiting:  %s (before %s)\n", at, s.Pending)
 		} else {
 			fmt.Fprintf(c.out, "waiting:  %s (%s)\n", at, s.PendingGate)
 		}
