@@ -53,7 +53,11 @@ func operator(t *testing.T, leaves []string, out ...string) (work, project strin
 			gitIn(t, project, "submodule", "update", "-q", "--init", "--", l)
 		}
 	}
-	return filepath.Join(base, "work"), project
+	work = filepath.Join(t.TempDir(), `a "b"`, "work") // a : is refused in it
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return work, project
 }
 
 func copied(t *testing.T, work, project string) world {

@@ -361,7 +361,7 @@ func startProcess(ctx context.Context, o Options, cfg *schema.Factory, cfgData [
 	if err != nil {
 		return nil, "", err
 	}
-	id, err := newDir(where.Project.Dir, o.ID)
+	id, err := newDir(ctx, where.Project, o.ID)
 	if err != nil {
 		return nil, "", err
 	}

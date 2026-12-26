@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	runs "github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -68,7 +69,7 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := checkPercent(work); err != nil {
+	if err := checkPath(work); err != nil {
 		return nil, nil, err
 	}
 	src, err := openSource(ctx, s.Project, s.From)
@@ -77,6 +78,9 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	}
 	root := Root(work, s.Run)
 	if err := src.checkOutside(ctx, root); err != nil {
+		return nil, nil, err
+	}
+	if err := runs.CheckRecords(ctx, src.own, src.commit); err != nil {
 		return nil, nil, err
 	}
 	origin := Address(src.origin)
@@ -143,22 +147,27 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	return c, notes, nil
 }
 
-// checkPercent refuses a work folder with a % in its path, as it is given or with its links resolved. The name of the project's copy
-// has none (copyName).
-func checkPercent(work string) error {
+// notInCompose is what no path of a sandbox's mount may hold: Docker Compose takes % for an escape and $ for a variable, and : ends
+// a path.
+const notInCompose = "%$:"
+
+// checkPath refuses a work folder with one of notInCompose in its path, as it is given or with its links resolved. The name of the
+// project's copy has none (copyName).
+func checkPath(work string) error {
 	at, err := resolved(work)
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(work+at, "%") {
+	i := strings.IndexAny(work+at, notInCompose)
+	if i < 0 {
 		return nil
 	}
 	leads := ""
 	if at != work {
 		leads = " (it leads to " + at + ")"
 	}
-	return fmt.Errorf("the work folder %s%s has a %% in its path, and Docker Compose, which starts the sandboxes of a run, "+
-		"takes that for an escape and refuses the folder: name another work folder in config.yaml", work, leads)
+	return fmt.Errorf("the work folder %s%s has a %c in its path, and Docker Compose, which starts the sandboxes of a run, "+
+		"does not take that for a part of a name: name another work folder in config.yaml", work, leads, (work + at)[i])
 }
 
 // checkOutside refuses a folder of a run that lies in the project or one of its git folders, or in another working tree
@@ -213,13 +222,18 @@ func resolved(path string) (string, error) {
 }
 
 // copyName is the name of the project's copy: the last part of its origin's address, or the project's folder when the
-// copy has no origin. A % becomes _, since Docker Compose refuses a folder with one that begins no escape.
+// copy has no origin. Each of notInCompose becomes _.
 func copyName(origin, project string) (string, error) {
 	name, from := filepath.Base(project), "its folder"
 	if origin != "" {
 		name, from = lastPart(origin), "the address of its origin"
 	}
-	name = strings.ReplaceAll(name, "%", "_")
+	name = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(notInCompose, r) {
+			return '_'
+		}
+		return r
+	}, name)
 	err := checkPlain(name)
 	if err == nil && strings.EqualFold(name, File) {
 		err = fmt.Errorf("the name %q is refused: Odin's own note stands there", name)

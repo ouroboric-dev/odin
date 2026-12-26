@@ -39,7 +39,9 @@ func TestFindRun(t *testing.T) {
 		inPlace(t, p, id)
 	}
 	put(t, filepath.Join(Root(work, left), "root", "file"), "")
-	put(t, filepath.Join(Root(work, half), "root", "file"), "")
+	if err := os.MkdirAll(filepath.Join(Root(work, half), "root"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	thawed := filepath.Join(t.TempDir(), "thawed")
 	if err := os.CopyFS(thawed, os.DirFS(Root(work, runID))); err != nil {
 		t.Fatal(err)
@@ -72,7 +74,7 @@ func TestFindRun(t *testing.T) {
 		"a copy outside the work folder":           {work: work, project: thawedCopy, named: true, id: runID, dir: thawedCopy, of: thawedCopy},
 		"an unknown run":                           {work: work, project: p, id: unknown, words: []string{unknown, p, filepath.Join(work, "runs")}},
 		"an unknown run of a project":              {work: work, project: p, named: true, id: unknown, words: []string{unknown, p, filepath.Join(work, "runs")}},
-		"a copy never finished, and none in place": {work: work, project: p, id: half, words: []string{half, p, Root(work, half), File}},
+		"a copy never finished, and none in place": {work: work, project: p, id: half, words: []string{half, p, Root(work, half), "try again later"}},
 		"a path for an id":                         {work: work, project: p, id: "../" + runID, words: []string{"is not a run id"}},
 	} {
 		t.Run(name, func(t *testing.T) {

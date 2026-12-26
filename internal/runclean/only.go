@@ -1,7 +1,6 @@
 package runclean
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -223,7 +221,7 @@ func (o *only) repository(ctx context.Context, r repoIn) {
 	} else if len(changed) > 0 {
 		o.add(fmt.Sprintf("%s: %d file(s) changed or not in git: %s", what, len(changed), firstOf(changed)))
 	}
-	hidden, others, err := o.index(ctx, r)
+	hidden, others, err := runcopy.Hidden(ctx, reader(r, nil), o.dirs)
 	if err != nil {
 		o.unsure(what, err)
 	}
@@ -532,91 +530,18 @@ func (o *only) alone(ctx context.Context, r repoIn, tips []string) (map[string]b
 	return all, err
 }
 
-// files is the files of r's working tree that are changed or not tracked. The files that git ignores, the records of the run
-// and the lock files of ygg do not count.
+// files is the files of r's working tree that are changed or not tracked (runcopy.Changed). The records of the run and the lock files of
+// ygg do not count.
 func (o *only) files(ctx context.Context, r repoIn) ([]string, error) {
-	// git status starts the filters that the repository's config names. An empty one is none.
-	names, err := no(read(ctx, r, nil, "config", "--null", "--name-only", "--get-regexp", `^filter\.`))
-	if err != nil {
-		return nil, err
-	}
-	g := reader(r, nil)
-	n := 0
-	set := func(key, value string) {
-		g.Env = append(g.Env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", n, key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, value))
-		n++
-	}
-	drivers := map[string]bool{}
-	for key := range strings.SplitSeq(names, "\x00") {
-		if i := strings.LastIndex(key, "."); i > len("filter") {
-			drivers[key[:i]] = true
-		}
-	}
-	for _, d := range slices.Sorted(maps.Keys(drivers)) {
-		set(d+".clean", "") // git 2.56 runs no clean beside a process that is set, also to nothing: this line does not lean on it
-		set(d+".process", "")
-		set(d+".required", "false")
-	}
-	g.Env = append(g.Env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n))
-	out, err := g.Output(ctx, git.NoFetchArgs("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")...)
+	all, err := runcopy.Changed(ctx, reader(r, nil))
 	if err != nil {
 		return nil, err
 	}
 	records := run.Dir("", o.id) + "/"
 	locks := filepath.Join(".factory", "locks") + "/"
-	var changed []string
-	for entry := range bytes.SplitSeq(out, []byte{0}) {
-		if len(entry) < 4 {
-			continue
-		}
-		path := string(entry[3:])
-		if r.path == "." && (strings.HasPrefix(path, records) || strings.HasPrefix(path, locks) && strings.HasSuffix(path, ".lock")) {
-			continue
-		}
-		changed = append(changed, path)
-	}
-	return changed, nil
-}
-
-// index is what git status does not say of r's working tree, by the index: the files on the disk that a flag of the index hides
-// from it, and the folders with files that the index has as a repository, and that are none of those that are looked at.
-func (o *only) index(ctx context.Context, r repoIn) (hidden, others []string, err error) {
-	out, err := reader(r, nil).Output(ctx, git.NoFetchArgs("ls-files", "-v", "--stage", "-z")...)
-	if err != nil {
-		return nil, nil, err
-	}
-	for entry := range strings.SplitSeq(string(out), "\x00") {
-		about, path, ok := strings.Cut(entry, "\t") // <flag> <mode> <object> <stage>
-		if !ok {
-			continue
-		}
-		at := filepath.Join(r.dir, path)
-		repository := strings.Contains(about, " 160000 ")
-		if flag := about[0]; !repository && flag != 'S' && (flag < 'a' || flag > 'z') || repository && o.dirs[at] {
-			continue
-		}
-		info, err := os.Lstat(at)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			continue
-		} else if err != nil {
-			return hidden, others, err
-		}
-		if !repository {
-			hidden = append(hidden, path)
-			continue
-		}
-		if info.IsDir() {
-			inside, err := os.ReadDir(at)
-			if err != nil {
-				return hidden, others, err
-			}
-			if len(inside) == 0 {
-				continue
-			}
-		}
-		others = append(others, path)
-	}
-	return hidden, others, nil
+	return slices.DeleteFunc(all, func(path string) bool {
+		return r.path == "." && (strings.HasPrefix(path, records) || strings.HasPrefix(path, locks) && strings.HasSuffix(path, ".lock"))
+	}), nil
 }
 
 // reader is the repository r for git commands that only read, with the objects in the folders borrow beside its own.

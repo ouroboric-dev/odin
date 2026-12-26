@@ -52,6 +52,11 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 	}
 	work, why := copiesFolder()
 	place, err := runcopy.FindRun(work, project, named, id)
+	if err == nil && place.InCopy() {
+		if why := runcopy.NoRun(work, id); why != "" {
+			return runcopy.Place{}, errors.New(why)
+		}
+	}
 	if why != nil && errors.Is(err, runcopy.ErrNoRun) {
 		err = fmt.Errorf("%w; %w", err, why)
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
@@ -43,6 +44,79 @@ func TestStartTakesAnID(t *testing.T) {
 		if want := run.Dir(o.Project, id); r.State.ID != id || r.Dir != want || !strings.HasPrefix(r.Dir, runcopy.Root(work, id)) {
 			t.Errorf("the run is %s in %s, want %s in %s", r.State.ID, r.Dir, id, want)
 		}
+	})
+	t.Run("in place, where the commit has a link for the records", func(t *testing.T) {
+		t.Parallel()
+		project := treetest.Project(t, "repos/app")
+		if err := os.Symlink("repos/app", filepath.Join(project, ".factory")); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"add", "-f", ".factory"}, {"commit", "-q", "-m", "plant"}} {
+			if _, err := git.Run(t.Context(), project, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := run.Start(t.Context(), options(t, project, ""))
+		if err == nil {
+			r.Close()
+			t.Fatal("the run started")
+		}
+		if !strings.Contains(err.Error(), ".factory") || !strings.Contains(err.Error(), "git rm .factory)") {
+			t.Errorf("refused with %v", err)
+		}
+		if left, _ := os.ReadDir(filepath.Join(project, "repos", "app", "runs")); len(left) != 0 {
+			t.Errorf("records are in the leaf: %v", left)
+		}
+	})
+	t.Run("in place, with a link that git does not have", func(t *testing.T) {
+		t.Parallel()
+		away := t.TempDir()
+		for name, c := range map[string]struct {
+			at, to string
+			ok     bool
+		}{
+			"into the leaf":               {".factory", "repos/app", false},
+			"into the project, by a path": {".factory", "", false},
+			"a part of it":                {".factory/runs", "../repos", false},
+			"the locks":                   {".factory/locks", "../repos", false},
+			"out of the project":          {".factory", away, true},
+		} {
+			project := treetest.Project(t, "repos/app")
+			if _, err := git.Run(t.Context(), project, "submodule", "update", "-q", "--init"); err != nil {
+				t.Fatal(err)
+			}
+			if c.to == "" {
+				c.to = filepath.Join(project, "repos")
+			}
+			at := filepath.Join(project, c.at)
+			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(c.to, at); err != nil {
+				t.Fatal(err)
+			}
+			r, err := run.Start(t.Context(), options(t, project, ""))
+			if err == nil {
+				r.Close()
+			}
+			if c.ok != (err == nil) || !c.ok && (!strings.Contains(err.Error(), at) || !strings.Contains(err.Error(), "is a link")) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+	t.Run("in place, in a project with no commit yet", func(t *testing.T) {
+		t.Parallel()
+		project := treetest.Project(t, "repos/app")
+		for _, args := range [][]string{{"submodule", "update", "-q", "--init"}, {"checkout", "-q", "--orphan", "new"}} {
+			if _, err := git.Run(t.Context(), project, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := run.Start(t.Context(), options(t, project, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Close()
 	})
 	t.Run("none", func(t *testing.T) {
 		t.Parallel()

@@ -166,7 +166,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 		refs = append(refs, ref)
 	}
 	for _, id := range req.IDs {
-		ref, d := byID(all, id)
+		ref, d := byID(all, req.Work, id)
 		key := "id " + id
 		if ref != nil {
 			key = ref.Dir
@@ -174,7 +174,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 		add(key, ref, d)
 	}
 	for _, dir := range req.Dirs {
-		ref, d := byDir(all, dir)
+		ref, d := byDir(all, req.Work, dir)
 		key := "dir " + dir
 		if ref != nil {
 			key = ref.Dir
@@ -205,7 +205,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 
 // byID is the ref of id, or a refused decision when the index holds no run of it, or runs of it in more than one
 // folder.
-func byID(all []runindex.Ref, id string) (*runindex.Ref, Decision) {
+func byID(all []runindex.Ref, work, id string) (*runindex.Ref, Decision) {
 	if !run.ValidID(id) {
 		return nil, Decision{Run: id, Refused: true, Reason: fmt.Sprintf("%q is not a run id", id)}
 	}
@@ -217,7 +217,7 @@ func byID(all []runindex.Ref, id string) (*runindex.Ref, Decision) {
 	}
 	switch len(found) {
 	case 0:
-		return nil, Decision{Run: id, Refused: true, Reason: unknown(id)}
+		return nil, Decision{Run: id, Refused: true, Reason: unknown(work, id, id)}
 	case 1:
 		return &found[0], Decision{Run: id}
 	}
@@ -230,16 +230,20 @@ func byID(all []runindex.Ref, id string) (*runindex.Ref, Decision) {
 }
 
 // byDir is the ref whose folder is dir, or a refused decision when the index holds none.
-func byDir(all []runindex.Ref, dir string) (*runindex.Ref, Decision) {
+func byDir(all []runindex.Ref, work, dir string) (*runindex.Ref, Decision) {
 	for i := range all {
 		if filepath.IsAbs(dir) && all[i].Dir == filepath.Clean(dir) {
 			return &all[i], Decision{Run: all[i].Run}
 		}
 	}
-	return nil, Decision{Run: filepath.Base(dir), Refused: true, Reason: unknown(dir)}
+	return nil, Decision{Run: filepath.Base(dir), Refused: true, Reason: unknown(work, filepath.Base(dir), dir)}
 }
 
-func unknown(what string) string {
+// unknown is why the run id, which was named as what, is not in the index.
+func unknown(work, id, what string) string {
+	if never := runcopy.NoRun(work, id); never != "" {
+		return never
+	}
 	return fmt.Sprintf("%s is not in the index: ygg dashboard workspace reindex adds the runs of a folder", what)
 }
 

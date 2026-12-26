@@ -1302,7 +1302,7 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 		return nil, err
 	}
 	if !lib {
-		if id, err = newDir(project, o.ID); err != nil {
+		if id, err = newDir(ctx, setup.Project, o.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -1388,14 +1388,17 @@ func Start(ctx context.Context, o Options) (*Run, error) {
 
 // newDir makes the folder of a new run of project, and returns the run's id: id, or a new one for "". A folder that is there is
 // another run's, and is refused.
-func newDir(project, id string) (string, error) {
+func newDir(ctx context.Context, project tree.Node, id string) (string, error) {
+	if err := checkRecordsHere(ctx, project); err != nil {
+		return "", err
+	}
 	if id == "" {
 		var err error
 		if id, err = NewIDNow(); err != nil {
 			return "", err
 		}
 	}
-	dir := Dir(project, id)
+	dir := Dir(project.Dir, id)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", err
 	}

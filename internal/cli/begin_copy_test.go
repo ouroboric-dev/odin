@@ -109,6 +109,27 @@ func TestRefusedBeforeACopy(t *testing.T) {
 			useWork(t, work)
 			return work, []string{work, "Docker Compose"}
 		},
+		"a dollar, which Docker Compose replaces": func(t *testing.T, _, _, _ string) (string, []string) {
+			work := madeDir(t, filepath.Join(t.TempDir(), "a$b"))
+			useWork(t, work)
+			return work, []string{work, "$", "Docker Compose", "config.yaml"}
+		},
+		"a colon, which ends a path of a volume": func(t *testing.T, _, _, _ string) (string, []string) {
+			work := madeDir(t, filepath.Join(t.TempDir(), "a:b"))
+			useWork(t, work)
+			return work, []string{work, ":", "Docker Compose", "config.yaml"}
+		},
+		"a work folder that is not there": func(t *testing.T, _, _, _ string) (string, []string) {
+			work := filepath.Join(t.TempDir(), "disk", "work")
+			useWork(t, work)
+			return work, []string{work, "is not there", "config.yaml", "ygg init"}
+		},
+		"a work folder that is a file": func(t *testing.T, _, _, _ string) (string, []string) {
+			work := filepath.Join(t.TempDir(), "work")
+			put(t, work, "")
+			useWork(t, work)
+			return work, []string{work, "is no folder: name another one there"}
+		},
 		"a link to such a folder": func(t *testing.T, _, _, _ string) (string, []string) {
 			base := t.TempDir()
 			real, link := madeDir(t, filepath.Join(base, "100% real")), filepath.Join(base, "work")
@@ -131,7 +152,17 @@ func TestRefusedBeforeACopy(t *testing.T) {
 		},
 		"mounts that lack the copy": func(t *testing.T, work, _, config string) (string, []string) {
 			put(t, config, read(t, config)+"sandbox:\n  engine: unix:///nowhere/podman.sock\n  mounts:\n    - { host: /elsewhere, engine: /mnt/elsewhere }\n")
-			return work, []string{runcopy.Copies(work), "sandbox.mounts"}
+			return work, []string{"see " + runcopy.Copies(work) + ":", "sandbox.mounts"}
+		},
+		"mounts that have the folder that a link leads to": func(t *testing.T, _, _, config string) (string, []string) {
+			base := t.TempDir()
+			real, link := madeDir(t, filepath.Join(base, "real")), filepath.Join(base, "work")
+			if err := os.Symlink(real, link); err != nil {
+				t.Fatal(err)
+			}
+			useWork(t, link)
+			put(t, config, read(t, config)+"sandbox:\n  engine: unix:///nowhere/podman.sock\n  mounts:\n    - { host: "+real+", engine: /mnt/work }\n")
+			return real, []string{"see " + runcopy.Copies(link) + ":", "sandbox.mounts", link + " leads to " + real, "the first path"}
 		},
 		"a partial clone": func(t *testing.T, work, dir, _ string) (string, []string) {
 			gitIn(t, dir, "config", "remote.origin.promisor", "true")
@@ -166,6 +197,11 @@ func TestRefusedBeforeACopy(t *testing.T) {
 			}
 			if _, err := os.Lstat(runcopy.Copies(work)); err == nil {
 				t.Errorf("%s was made", runcopy.Copies(work))
+			}
+			if name == "a work folder that is not there" {
+				if _, err := os.Lstat(filepath.Dir(work)); err == nil {
+					t.Error("the folder was made")
+				}
 			}
 			nothingMade(t, work, dir)
 		})
@@ -253,6 +289,26 @@ func TestNothingIsLeftOfARefusedStart(t *testing.T) {
 			t.Errorf("%d copies were begun", n)
 		}
 		nothingMade(t, work, dir)
+	})
+	t.Run("a copy that cannot be removed", func(t *testing.T) {
+		if os.Getuid() == 0 {
+			t.Skip("root removes it")
+		}
+		workFolder(t)
+		dir, config := project(t, "script.yaml", "")
+		c := quietCommand(t.Context())
+		o, _, undo, err := c.beginCopy(run.Options{Project: dir, Config: config, Graph: toyRealm(t)}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(o.Project, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(o.Project, 0o700) }) //nolint:gosec // the test's own folder
+		undo()
+		if said := c.err.(*bytes.Buffer).String(); !strings.Contains(said, "Delete it by hand") || !strings.Contains(said, filepath.Dir(o.Project)) {
+			t.Errorf("the warning is %q", said)
+		}
 	})
 	// Its records say why it failed, and a resume takes it up.
 	t.Run("a run with records keeps its copy", func(t *testing.T) {

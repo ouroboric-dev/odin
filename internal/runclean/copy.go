@@ -37,6 +37,9 @@ func copyOf(work string, ref runindex.Ref) (root, reason string) {
 		return "", fmt.Sprintf("%s has the place of a copy that a run works in, in another work folder than %s, which config.yaml names: "+
 			"ygg removes a copy of its own work folder alone%s", quote(root), quote(work), forget)
 	}
+	if info, err := os.Lstat(project); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return "", fmt.Sprintf("%s is a symlink, and ygg made a folder: put the folder back%s", quote(project), forget)
+	}
 	for _, dir := range []string{copies, root, project} {
 		if reason := realDir(dir); reason != "" {
 			if strings.HasSuffix(reason, "is gone") {
@@ -47,7 +50,7 @@ func copyOf(work string, ref runindex.Ref) (root, reason string) {
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "", fmt.Sprintf("%s holds no %s, so it is not certain that it is the copy of run %s: look into it, and remove it by hand%s",
+		return "", fmt.Sprintf("%s holds no %s, so it is not certain that it is the copy of run %s: look into it first, since it can hold work that is nowhere else%s",
 			quote(root), runcopy.File, ref.Run, forget)
 	case err != nil:
 		return "", fmt.Sprintf("cannot read %s: %s", quote(note), quote(err.Error()))

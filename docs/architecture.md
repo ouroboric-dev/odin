@@ -64,7 +64,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   In a repository with `core.splitIndex` git still gives the shared index file a new time; its bytes stay.
   Of the operator's git settings only their ignore file counts.
   `runcopy.Make` copies the project and each child that it lists into `<work>/runs/<run-id>/`. The project's copy has the name
-  of its repository, with `_` for each `%`, since Docker Compose refuses such a folder, and a work folder with one in its path is refused; `copy.json` stands beside it, is
+  of its repository, with `_` for each `%`, `$` and `:`, which Docker Compose does not take for a part of a path, and a work folder with one in its path is refused; `copy.json` stands beside it, is
   written last, and holds what no sandbox may see: the operator's paths and git folders, the start commits, and the
   commits that the refs of the copy named. Each repository is cloned through git's transport, so it shares no file and
   borrows no object, and a commit that no branch holds is fetched by its id. A leaf comes from the git folder that the
@@ -88,6 +88,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   is refused. `--project` may also be the project's copy itself, as the dashboard gives it. With no `config.yaml`, or one that cannot be
   read, no copy is looked for, and a refusal says why. A folder with a `copy.json` beside it is then refused, since it may be a copy
   and would pass for a project of its own (`maybeCopy`).
+  A folder whose run has no records is told apart by `runcopy.NoRun`, for the commands with a run id, `run rm` too: a run that never
+  began, whose folder may be deleted; one that a ygg may be starting now, when something changed there in the last hour; and a
+  damaged one. It is damaged when it can hold work: a line of a ledger, a ref of the run, a commit that `copy.json` does not know, a
+  file that git does not have as it is, a linked working tree, anything beside the copy, or a repository that is gone or cannot be read. A
+  run's first branch comes after its `run.json`. `ygg doctor --host` gives no `rm -r` for a damaged one either. Not seen: a commit of a person in
+  a copy that lost its `copy.json`, when git kept no log of its refs there.
   A link to a copy is that copy (`runcopy.Beside`). A folder with no `copy.json` is a copy that was never finished and is passed
   over; a `copy.json` that is not a regular file of at most 16 MB (`tree.ReadNote`, which never waits), does not parse, has
   another version, or names another run or a name that is not plain, is
@@ -221,6 +227,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `runcopy.Make` refuses it too, before it makes a folder. A graph with such a node is refused as well, here and in the
   check of a graph alone, when no plan gate stands between it and the `foreach` that builds the tasks, or when another
   `tasks` node has no `parts: true` (`checkPartsGate`).
+- Keeps the records of a run in the project that it works in: a commit that holds `.factory` as anything but a folder, or a link or a
+  repository in it, is refused (`run.CheckRecords`), the start commit before a copy is made and `HEAD` for a run in place. In place, a link that git
+  does not have may lead out of the project, and not to another place in it.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

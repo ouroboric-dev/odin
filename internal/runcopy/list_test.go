@@ -134,8 +134,10 @@ func TestSurveyOfAWorkFolder(t *testing.T) {
 	if err := os.Symlink("/etc", filepath.Join(copied, "link")); err != nil {
 		t.Fatal(err)
 	}
-	put(t, filepath.Join(Root(work, half), "studio", "file"), "")
-	put(t, filepath.Join(noted(t, work, "/p", unbegun), "file"), "")
+	if err := os.MkdirAll(filepath.Join(Root(work, half), "studio"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, Root(work, half), "init", "-q", noted(t, work, "/p", unbegun))
 	inPlace(t, filepath.Join(Root(work, damaged), "studio"), damaged)
 	inPlace(t, filepath.Join(Root(work, unread), "studio"), unread)
 	put(t, filepath.Join(Root(work, unread), File), "{")
@@ -190,10 +192,10 @@ func TestSurveyOfAWorkFolder(t *testing.T) {
 	}
 
 	// One new file deep in an old folder says that something goes on there.
-	aged(t, Root(work, half), now.Add(-48*time.Hour))
-	put(t, filepath.Join(Root(work, half), "studio", "file"), "again")
-	if s := see(); len(s.Left) != 0 {
-		t.Errorf("a folder that changed now is named: %q", s.Left)
+	aged(t, Root(work, unbegun), now.Add(-48*time.Hour))
+	put(t, filepath.Join(Root(work, unbegun), "studio", ".git", "objects", "pack", "new"), "")
+	if s := see(); len(s.Left) != 0 || !slices.Equal(s.Damaged, dirs) {
+		t.Errorf("a folder that changed now is named: %q, damaged %q", s.Left, s.Damaged)
 	}
 	if s, err := Look(t.Context(), t.TempDir(), now); err != nil || s.Copies != 0 || s.Left != nil || s.Damaged != nil {
 		t.Errorf("an empty work folder: %+v, %v", s, err)

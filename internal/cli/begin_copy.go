@@ -25,6 +25,13 @@ func (c *command) beginCopy(o run.Options, from string) (_ run.Options, warnings
 	if work == "" {
 		return refuse(errors.New("a run works in a copy of the project, which goes into the work folder, and there is none yet: run ygg init"))
 	}
+	if info, err := os.Stat(work); errors.Is(err, fs.ErrNotExist) {
+		return refuse(fmt.Errorf("the work folder %s, which config.yaml names, is not there: if it is on a disk that is not mounted, mount it; else run ygg init", work))
+	} else if err != nil {
+		return refuse(fmt.Errorf("the work folder that config.yaml names: %w", err))
+	} else if !info.IsDir() {
+		return refuse(fmt.Errorf("the work folder %s, which config.yaml names, is no folder: name another one there", work))
+	}
 	cfg, err := loadFactory(o.Config)
 	if err != nil {
 		return refuse(err)
@@ -39,8 +46,12 @@ func (c *command) beginCopy(o run.Options, from string) (_ run.Options, warnings
 		for _, m := range cfg.Sandbox.Mounts {
 			sc.Mounts = append(sc.Mounts, sandbox.PathMap{Host: m.Host, Engine: m.Engine})
 		}
-		if _, err := sc.MapPath(root); err != nil {
-			return refuse(fmt.Errorf("the run's copy: %w", err))
+		if _, err := sc.MapPath(runcopy.Copies(work)); err != nil {
+			why := "the runs' copies go there"
+			if at, lerr := filepath.EvalSymlinks(work); lerr == nil && at != work {
+				why += fmt.Sprintf(", and %s leads to %s: a run uses the first path", work, at)
+			}
+			return refuse(fmt.Errorf("%w (%s)", err, why))
 		}
 	}
 	made, warnings, err := runcopy.Make(c.ctx, runcopy.Spec{Work: work, Run: id, Project: o.Project, From: from})
@@ -57,7 +68,7 @@ func (c *command) beginCopy(o run.Options, from string) (_ run.Options, warnings
 			return
 		}
 		if err := os.RemoveAll(root); err != nil {
-			fmt.Fprintf(c.err, "ygg: warning: the copy of the run that did not start, %s, could not be removed: %v\n", shown(root), err)
+			fmt.Fprintf(c.err, "ygg: warning: the copy of the run that did not start, %s, could not be removed whole: %v. Delete it by hand\n", shown(root), err)
 		}
 	}, nil
 }

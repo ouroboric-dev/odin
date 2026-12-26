@@ -1,6 +1,7 @@
 package runcopy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	projects "github.com/ouroboric-dev/odin/internal/project"
 	runs "github.com/ouroboric-dev/odin/internal/run"
@@ -179,15 +181,54 @@ func Unfinished(work, id string) string {
 	return root
 }
 
+// noRunWait bounds the look into one folder for work: its repositories are asked.
+const noRunWait = time.Minute
+
+// startAfter is how long nothing changed in a folder with no records before no ygg can be at the start of a run in it.
+const startAfter = time.Hour
+
+// NoRun says why the folder of run id in the work folder holds no run that a command can use, "" when it holds one, when it is not
+// there and when its copy.json cannot be read, which CopyOf says. The folder may be deleted only when the run never began, which is so
+// when nothing in it can be work (recordsIn) and no ygg can be at work between the copy and the run's records.
+func NoRun(work, id string) string {
+	root := Root(work, id)
+	if info, err := os.Lstat(root); work == "" || !runs.ValidID(id) || err != nil || !info.IsDir() {
+		return ""
+	}
+	c, err := readCopy(root, id)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), noRunWait)
+	defer cancel()
+	switch began, work, err := recordsIn(ctx, root, c); {
+	case began:
+		return ""
+	case work || err != nil:
+		why := ""
+		if err != nil {
+			why = fmt.Sprintf(" (%v)", err)
+		}
+		return fmt.Sprintf("the folder of run %s, %s, is damaged: its %s or the run's records are missing or cannot be read%s: look into it first, since it can hold work that is nowhere else",
+			id, root, File, why)
+	case !still(ctx, root, time.Now(), startAfter):
+		return fmt.Sprintf("run %s has no records in its folder %s, and something there changed in the last hour: a ygg may be starting it now: try again later", id, root)
+	}
+	return fmt.Sprintf("run %s never began, and its folder %s holds no work of it. The folder may be deleted; then start the run again, as a new one", id, root)
+}
+
 // nowhere is the refusal of a run that is not where (" in <folder>") nor in a copy.
 func nowhere(work, id, where string) error {
 	err := fmt.Errorf("%w %s%s", ErrNoRun, id, where)
 	if work == "" {
 		return err
 	}
+	if why := NoRun(work, id); why != "" {
+		return fmt.Errorf("%w: %s", err, why)
+	}
 	root := Root(work, id)
 	if _, look := os.Lstat(root); look == nil {
-		return fmt.Errorf("%w, and %s is a copy that was never finished: it holds no %s. If the run never started there, start the run again, as a new one", err, root, File)
+		return fmt.Errorf("%w, and %s is no folder of a copy: look into it first", err, root)
 	}
 	return fmt.Errorf("%w, and no copy of it in %s", err, filepath.Dir(root))
 }

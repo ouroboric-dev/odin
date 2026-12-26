@@ -19,6 +19,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	runs "github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -260,6 +261,8 @@ func TestTheNameOfACopy(t *testing.T) {
 		{"https://host.example/a%b.git", "/x/dir", "a_b"},
 		{"https://host.example/%.git", "/x/dir", "_"},
 		{"", "/x/100% real", "100_ real"},
+		{"https://host.example/a:b$c.git", "/x/dir", "a_b_c"},
+		{"", "/x/a:b$c", "a_b_c"},
 		{"https://host.example/..", "/x/dir", ""},
 		{"/srv/copy.json", "/x/dir", ""},
 		{"/srv/copy.json.git", "/x/dir", ""},
@@ -875,6 +878,57 @@ func TestMakeIgnoresAHostileLeaf(t *testing.T) {
 	if _, err := os.Stat(mark); err != nil {
 		t.Errorf("a plain git status leaves no mark, so the plant does not work: %v", err)
 	}
+}
+
+// The records of a run would lie where the start commit says, and not in the copy.
+func TestMakeRefusesAFactoryFolderThatLeadsAway(t *testing.T) {
+	home(t)
+	link := func(at string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, at)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("engine/a", filepath.Join(dir, at)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		plant func(*testing.T, string)
+		at    string
+	}{
+		"a link in capitals":   {link(".Factory"), ".Factory"},
+		"a file for the runs":  {func(t *testing.T, dir string) { t.Helper(); put(t, filepath.Join(dir, ".factory", "runs"), "x\n") }, ".factory/runs"},
+		"a file for the locks": {func(t *testing.T, dir string) { t.Helper(); put(t, filepath.Join(dir, ".factory", "Locks"), "x\n") }, ".factory/Locks"},
+		"a link":               {link(".factory"), ".factory"},
+		"a link in it":         {link(".factory/runs"), ".factory/runs"},
+		"one lower":            {link(".factory/locks/a b"), ".factory/locks/a b"},
+		"a file":               {func(t *testing.T, dir string) { t.Helper(); put(t, filepath.Join(dir, ".factory"), "x\n") }, ".factory"},
+		"a repository": {func(t *testing.T, dir string) {
+			t.Helper()
+			run(t, dir, "clone", "-q", filepath.Join(dir, "engine", "a"), filepath.Join(dir, ".factory"))
+		}, ".factory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := checkedOut(t, "engine/a")
+			c.plant(t, dir)
+			run(t, dir, "add", "-f", "--", strings.Split(c.at, "/")[0])
+			run(t, dir, "commit", "-q", "-m", "plant")
+			way := "(git rm " + runs.ShellWord(c.at) + ")" // it goes from the disk too, where the next run would follow it
+			if name == "a repository" {
+				way = "(git rm --cached .factory)"
+			}
+			notMade(t, dir, run(t, dir, "rev-parse", "HEAD"), c.at, way)
+		})
+	}
+	t.Run("a folder with a file is none", func(t *testing.T) {
+		dir := checkedOut(t, "engine/a")
+		put(t, filepath.Join(dir, ".factory", "notes", "a.md"), "x\n")
+		run(t, dir, "add", "-f", "--", ".factory")
+		run(t, dir, "commit", "-q", "-m", "plant")
+		made(t, dir, "")
+	})
 }
 
 func TestMakeRefusesAPartialClone(t *testing.T) {
