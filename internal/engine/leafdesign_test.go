@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -582,6 +583,45 @@ func TestALandingStopsForAPersonWhoChangedTheDesignOnMain(t *testing.T) {
 	}
 }
 
+// A person takes back the copy of the design input that init made, so main is where it was before the run: the landing stops
+// for them all the same.
+func TestALandingStopsForAPersonWhoTookTheCopyBack(t *testing.T) {
+	t.Parallel()
+	input, _ := designFixture(t)
+	o := websitesSetup(t, initNode+loopOf("one")+gatedLanding, builds("one", "a.txt", "a"), input, map[string]map[string]string{"repos/web": {}})
+	o.mode, o.roles = "key-points", defaultRoles+"gates:\n  merge: stop\n"
+	r := startRealms(t, o)
+	if err := os.MkdirAll(filepath.Join(r.Project, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Project, "docs", "leaves.yaml"), []byte("leaves:\n  repos/web:\n    realm: web-toy\n    realm_version: 0.1.0\n    description: The website.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Advance(bg, r); err != nil || out.Gate != "one-gate" {
+		t.Fatalf("Advance() = %+v, %v, want a stop at one-gate\n%s", out, err, ledgerText(t, r))
+	}
+	main := changesMain(t, r, "repos/web", func(dir string) {
+		if _, err := git.Run(bg, dir, "rm", "-q", "-r", "design"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	sessions := len(eventsNamed(t, r, gungnir.EventNodeStarted))
+	out := approved(t, r, "one-gate")
+	if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), main[:12]) {
+		t.Fatalf("Advance() = %+v, want a stop that names %.12s\n%s", out, main, ledgerText(t, r))
+	}
+	for _, want := range []string{"checks the website against its design input", "with that design as --design", "without --design"} {
+		if !strings.Contains(out.Err.Error(), want) {
+			t.Errorf("the stop does not say %q: %v", want, out.Err)
+		}
+	}
+	for _, e := range eventsNamed(t, r, gungnir.EventNodeStarted)[sessions:] {
+		if e.Node != "one-merge" {
+			t.Errorf("%s ran after the stop", e.Node)
+		}
+	}
+}
+
 // A task whose branch starts from a person's design, as after a task that was given up, stops for a person at its first
 // attempt: no session is told to put a design back.
 func TestATaskThatStartsFromAPersonsDesignStops(t *testing.T) {
@@ -647,15 +687,70 @@ func TestAPointerMoveStopsForAPersonWhoChangedTheDesignOnMain(t *testing.T) {
 			if got := len(eventsNamed(t, r, gungnir.EventNodeReturned)); got != c.back {
 				t.Errorf("the task went back %d times, want %d\n%s", got, c.back, ledgerText(t, r))
 			}
-			if c.back == 0 && (out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), main[:12]) || !strings.Contains(out.Err.Error(), "pointer")) {
-				t.Errorf("Advance() = %+v, want a stop that names %.12s", out, main)
+			if c.back > 0 {
+				return
+			}
+			landed := r.State.Leaves["repos/web"].Landed
+			if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), main[:12]) || !strings.Contains(out.Err.Error(), "pointer") ||
+				!strings.Contains(out.Err.Error(), "git branch -f main "+landed) {
+				t.Errorf("Advance() = %+v, want a stop that names %.12s, and the whole id of the landed commit, %s", out, main, landed)
 			}
 		})
 	}
 }
 
-// A second task that starts after main got another design is given the recorded hash all the same.
-func TestATaskThatStartsAfterMainChangedIsGivenTheRecordedHash(t *testing.T) {
+// What the stop at the pointer move says works: with main put back to the landed commit, a resume moves the pointer.
+func TestAPointerMovesOnceMainIsPutBack(t *testing.T) {
+	t.Parallel()
+	for name, moved := range map[string]bool{"main alone": false, "the leaf too": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files, _ := ownDesign(t, "")
+			nodes := loopOf("one") + "  - { id: one-merge, kind: merge, repo: repos/web, checks: [gate] }\n" +
+				"  - { id: one-gate, kind: gate, gate: merge }\n  - { id: one-move, kind: pointer, repo: repos/web, checks: [stays], back_to: one, returns: 1 }\n"
+			o := websitesSetup(t, nodes, builds("one", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files})
+			o.realms[0].pack = strings.Replace(o.realms[0].pack, "  gate: [", "  stays: [\"sh\", \"-c\", \"! grep -q person "+page+"\"]\n  gate: [", 1)
+			o.mode, o.roles = "key-points", defaultRoles+"gates:\n  merge: stop\n"
+			r := startRealms(t, o)
+			if out, err := Advance(bg, r); err != nil || out.Gate != "one-gate" {
+				t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+			}
+			dir := r.RepoDir("repos/web")
+			changesMain(t, r, "repos/web", putFile(t, page, "a person's\n"))
+			if moved {
+				if _, err := git.Run(bg, dir, "merge", "-q", "--ff-only", "main"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := approved(t, r, "one-gate")
+			if out.Status != run.StatusFailed {
+				t.Fatalf("Advance() = %+v, want a stop\n%s", out, ledgerText(t, r))
+			}
+			_, commit, ok := strings.Cut(out.Err.Error(), "git branch -f main ")
+			if !ok || len(commit) < 40 {
+				t.Fatalf("the stop names no commit to put main back to: %v", out.Err)
+			}
+			if _, err := git.Run(bg, dir, "branch", "-f", "main", commit[:40]); err != nil {
+				t.Fatal(err)
+			}
+			id, project := r.State.ID, r.Project
+			r.Close()
+			r, err := openWithFake(project, id, o.sandbox)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { r.Close() })
+			toTheEnd(t, r)
+			if len(eventsNamed(t, r, gungnir.EventPointerMoved)) != 1 {
+				t.Errorf("the pointer did not move\n%s", ledgerText(t, r))
+			}
+		})
+	}
+}
+
+// A task does not start when a person changed the design on main: nobody pays for work that cannot land. It starts once the
+// change is taken back, and is given the recorded hash.
+func TestATaskDoesNotStartOnAPersonsDesign(t *testing.T) {
 	t.Parallel()
 	files, hash := ownDesign(t, "")
 	shape := strings.Replace(taskShape, "      - { id: move, kind: pointer, realm: leaf }\n", "", 1)
@@ -666,12 +761,24 @@ func TestATaskThatStartsAfterMainChangedIsGivenTheRecordedHash(t *testing.T) {
 	steps := "  plan:\n    - result: { status: ok, summary: planned, output: " + plan + " }\n" +
 		builds("p-t001-implement", "a.txt", "a") + builds("p-t002-implement", "b.txt", "b")
 	r, fake := stoppedBefore(t, "p-t001-feature-gate", shape, steps, "", map[string]map[string]string{"repos/web": files})
-	main := changesMain(t, r, "repos/web", putFile(t, page, "a person's\n"))
+	was := changesMain(t, r, "repos/web", putFile(t, page, "a person's\n"))
 	out := approved(t, r, "p-t001-feature-gate")
-	wantHashes(t, r, fake, "repos/web", hash, hash)
-	if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), main[:12]) {
-		t.Errorf("Advance() = %+v, want the landing of the second task to stop at the person's change", out)
+	if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), was[:12]) || !strings.Contains(out.Err.Error(), "the task did not start") {
+		t.Fatalf("Advance() = %+v, want the second task to stop at the person's change\n%s", out, ledgerText(t, r))
 	}
+	for _, f := range r.State.Features {
+		if want := map[string]schema.TaskStatus{"p-T001": schema.TaskDone, "p-T002": schema.TaskTodo}[f.ID]; f.Status != want {
+			t.Errorf("%s is %s, want %s", f.ID, f.Status, want)
+		}
+	}
+	wantHashes(t, r, fake, "repos/web", hash)
+	changesMain(t, r, "repos/web", putFile(t, page, files[page]))
+	// The landing runs the check again, since main moved. This realm's check fails there, with no file for its result, and
+	// is not in the list; what counts here is that the task was built, and the hash.
+	if _, err := Advance(bg, r); err != nil || len(eventsNamed(t, r, gungnir.EventTaskStarted)) != 2 {
+		t.Fatalf("Advance() = %v, want the second task started\n%s", err, ledgerText(t, r))
+	}
+	wantHashes(t, r, fake, "repos/web", hash, hash)
 }
 
 // A website whose .gitattributes changes what git stores cannot hold the design input: init stops there.

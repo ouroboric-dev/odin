@@ -136,6 +136,10 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 			continue
 		}
 		if err := startTask(ctx, r, nodes); err != nil {
+			var nf *nodeFailure
+			if errors.As(err, &nf) {
+				return fail(r, nodes[s.Position], nf.err)
+			}
 			return Outcome{}, err
 		}
 		if s.Position >= len(nodes) {

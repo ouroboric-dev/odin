@@ -54,8 +54,8 @@ type designMoved struct{ msg string }
 
 func (d *designMoved) Error() string { return d.msg }
 
-// personsDesign is a *designMoved when design/ changed on main, the commit of main of n's leaf, since the run took the leaf
-// or last landed there (run.DesignMoved). not says what the node did not do.
+// personsDesign is a *designMoved when design/ changed on main, the commit of main of n's leaf, since the run last left it
+// (run.DesignMoved). not says what the node did not do.
 func personsDesign(ctx context.Context, r *run.Run, n schema.Node, main, not string) error {
 	rl, err := r.Setup.NodeRealm(n)
 	if err != nil {
@@ -65,8 +65,17 @@ func personsDesign(ctx context.Context, r *run.Run, n schema.Node, main, not str
 	if err != nil || commit == "" {
 		return err
 	}
-	return &designMoved{fmt.Sprintf("a person changed design/ on main of %s during the run (commit %.12s): %s, and main keeps that design. "+
-		"This run checks the website against the design that it started with. Start a new run, which takes the new design, or take the change back on main and resume this one.", n.Repo, commit, not)}
+	keep := "This run checks the website against the design that it started with. To keep the person's design, start a new run, which takes it."
+	if r.State.DesignSHA256 != "" {
+		keep = "This run checks the website against its design input. To keep the person's design, start a new run with that design as --design, or without --design where the graph allows it."
+	}
+	back := "take the change back on main and resume it."
+	if n.Kind == schema.KindPointer {
+		// The move takes main as it is, and the leaf stands at the landed commit: a revert on main is one commit too many.
+		back = "keep that commit on a branch of its own, put main of the website back to the landed commit, and resume it: git branch -f main " + r.State.Leaves[n.Repo].LeftMain()
+	}
+	return &designMoved{fmt.Sprintf("a person changed design/ on main of %s during the run (commit %.12s): %s, and main keeps that design. %s To go on with this run, %s",
+		n.Repo, commit, not, keep, back)}
 }
 
 // landsDesign is commitDesign for the landing of merge node n: a *checkFailed, with its log and its line in the ledger,

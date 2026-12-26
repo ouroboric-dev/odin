@@ -274,9 +274,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   attempt that breaks the rule fails with a finding that says so, and nothing lands. `init` asks it of its copy of the
   design input too, and stops when a `.gitattributes` of the website makes git store something else.
   The run never undoes a person's change of `design/` on `main`. When `design/` of `main` changed since the run took the
-  leaf, or since its last landing there (`run.DesignMoved`), a landing stops before any check, and so does a pointer move
-  that failed or an attempt that breaks the rule above. The node fails for a person, the task does not go back, and `main`
-  keeps the person's design. A new run takes it; once the person takes the change back, a resume goes on.
+  leaf, since `init` copied the design input there, or since its last landing there (`run.DesignMoved`), a landing stops
+  before any check, and so does a pointer move that failed or an attempt that breaks the rule above. A task does not start
+  there at all. The node fails for a person, the task does not go back, and `main` keeps the person's design. A new run
+  takes it: with that design as `--design`, when this one has a design input. Once the person takes the change back, a
+  resume goes on. After a stop at a pointer move, `main` must be put back to the landed commit itself, which the message
+  names, since the move takes `main` as it is and the leaf stands at that commit.
   A leaf whose `design/` git cannot read stops the run where the leaf joins it, before its branch is made, so a resume
   goes on once it can be read. A kill between the branch and its record is mended too: a branch of the run that stands at
   the leaf's `main` and has no record is taken. The start of a run without `--design` says that the run cannot change the `design/` of a

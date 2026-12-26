@@ -139,8 +139,12 @@ func (r *Run) DesignProblem(ctx context.Context, rl *realm.Realm, repo, commit s
 	return why, nil
 }
 
-// DesignMoved is the commit that changed design/ on main, the commit of main of the leaf at repo, since the run took the
-// leaf or last landed work there, or "" when none did. That is a person's change, which the run must not undo: Odin's
+// LeftMain is the commit where the run last left the leaf's main: its last landing, else init's copy of the design input,
+// else where the run took the leaf.
+func (l LeafRecord) LeftMain() string { return cmp.Or(l.Landed, l.DesignCopied, l.Base) }
+
+// DesignMoved is the commit that changed design/ on main, the commit of main of the leaf at repo, since the run last left
+// it (LeafRecord.LeftMain), or "" when none did. That is a person's change, which the run must not undo: Odin's
 // own copy of the design input, and any change to the design that the leaf is judged by, is none.
 func (r *Run) DesignMoved(ctx context.Context, rl *realm.Realm, repo, main string) (string, error) {
 	rec, ok := r.State.Leaves[repo]
@@ -151,7 +155,7 @@ func (r *Run) DesignMoved(ctx context.Context, rl *realm.Realm, repo, main strin
 	if err != nil {
 		return "", err
 	}
-	was := cmp.Or(rec.Landed, rec.Base)
+	was := rec.LeftMain()
 	before, err := l.Git(ctx, "ls-tree", was, "--", leafDesignDir)
 	if err != nil {
 		return "", err

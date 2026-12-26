@@ -299,6 +299,10 @@ type LeafRecord struct {
 	// realm with leaf.ui, in a run with no design input, when design/ is a sound one there; else empty. It is taken once,
 	// with Base, so nothing that a session commits changes it.
 	DesignSHA256 string `json:"design_sha256,omitempty"`
+	// DesignCopied is the commit that holds init's copy of the run's design input, for a leaf of a realm with leaf.ui:
+	// DesignMoved compares design/ of main with that one, since Base is from before the copy. A run saved before the
+	// field has none.
+	DesignCopied string `json:"design_copied,omitempty"`
 	// TaskBase is the leaf's main when the task working in it now started: a task given up after its
 	// merge landed puts main back there (spec §7.3).
 	TaskBase string `json:"task_base,omitempty"`

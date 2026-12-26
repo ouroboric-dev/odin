@@ -274,6 +274,8 @@ func finishTask(r *run.Run, nodes []schema.Node) error {
 	return nil
 }
 
+// startTask is described at finishTask. A task does not start on a website whose design/ a person changed on main: its
+// work could not land, so that is a *nodeFailure before any session, and the task is still to do.
 func startTask(ctx context.Context, r *run.Run, nodes []schema.Node) error {
 	s := r.State
 	if s.Position >= len(nodes) || nodes[s.Position].Task == "" {
@@ -289,6 +291,12 @@ func startTask(ctx context.Context, r *run.Run, nodes []schema.Node) error {
 			return err
 		}
 		if rec.TaskBase, err = l.Rev(ctx, "main"); err != nil {
+			return err
+		}
+		var dm *designMoved
+		if err := personsDesign(ctx, r, n, rec.TaskBase, "the task did not start"); errors.As(err, &dm) {
+			return &nodeFailure{err}
+		} else if err != nil {
 			return err
 		}
 		s.Leaves[n.Repo] = rec
