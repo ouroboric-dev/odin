@@ -137,16 +137,16 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusUnprocessableEntity, err)
 		return
 	case st.Pending == "":
-		fail(w, http.StatusConflict, fmt.Errorf("run %s isn't waiting at an approval point", id))
+		anotherStop(w, fmt.Errorf("run %s isn't waiting at an approval point", id))
 		return
 	case st.Pending != b.Gate:
-		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s, not %s", id, st.Pending, b.Gate))
+		anotherStop(w, fmt.Errorf("run %s is waiting at %s, not %s", id, st.Pending, b.Gate))
 		return
 	case string(st.PendingGate) != b.Stop && b.Stop == "":
 		fail(w, http.StatusConflict, errors.New("the answer does not say which approval point it is for. Load the page again"))
 		return
 	case string(st.PendingGate) != b.Stop:
-		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s for %s, and the answer is to %s. Load the page again", id, st.Pending, st.PendingGate, b.Stop))
+		anotherStop(w, fmt.Errorf("run %s is waiting at %s for %s, and the answer is to %s. Load the page again", id, st.Pending, st.PendingGate, b.Stop))
 		return
 	}
 	since, err := s.runs.PendingSince(dir, st.Pending)
@@ -155,7 +155,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		return
 	}
 	if !since.Equal(b.Since) {
-		fail(w, http.StatusConflict, fmt.Errorf("the answer is not to the stop that run %s waits at now, at %s for %s. Load the page again", id, st.Pending, st.PendingGate))
+		anotherStop(w, fmt.Errorf("the answer is not to the stop that run %s waits at now, at %s for %s. Load the page again", id, st.Pending, st.PendingGate))
 		return
 	}
 	if !s.reserve(dir) {
@@ -211,6 +211,12 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		s.release(dir)
 	}()
 	answer(w, http.StatusAccepted, map[string]any{"run": id, "gate": b.Gate, "started": true})
+}
+
+// anotherStop refuses (409) an answer to a stop that the run does not wait at now. earlier_stop tells the page so, which has words of
+// its own for a person who sees the new stop already.
+func anotherStop(w http.ResponseWriter, err error) {
+	answer(w, http.StatusConflict, map[string]any{"error": err.Error(), "earlier_stop": true})
 }
 
 // sameOrigin refuses (403) an answer that another origin or site could have sent: an Origin that is not this server's,

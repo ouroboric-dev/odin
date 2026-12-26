@@ -442,3 +442,16 @@ func TestRunPageOverviewFitsItsSpace(t *testing.T) {
 		}
 	}
 }
+
+// The focus ring stands outside its control, on the page's ground, so it has the colour for that ground on each control.
+func TestRunPageFocusRingShowsOnTheGround(t *testing.T) {
+	for _, name := range []string{"runpage/page.css", "dashboardpage/page.css"} {
+		css, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(css), "--focus-color-on-accent") {
+			t.Errorf("%s draws a focus ring in the colour for an orange ground", name)
+		}
+	}
+}

@@ -82,16 +82,16 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
     assert.strictEqual(page.dialog().open, true, "a poll closes no dialog");
     assert.strictEqual(page.notice().hidden, false, "the dialog says that the run left the stop");
     assert.strictEqual(page.reason().value, "the contract is wrong");
-    page.answer = { status: 409, json: { error: "Load the page again" } };
+    page.answer = { status: 409, json: { error: "Load the page again", earlier_stop: true } };
     page.confirm();
     await settle();
     assert.deepStrictEqual(page.posts, [{ url: "api/reject?run=r1", body: names(first, { reason: "the contract is wrong" }) }]);
     assert.strictEqual(page.reason().value, "the contract is wrong", "a refused answer keeps the person's text");
     assert.strictEqual(page.dialog().open, true, "and the dialog, so that the person can copy it");
-    assert.ok(page.notice().textContent.includes("Load the page again"), "with what the server says");
+    assert.ok(page.notice().textContent === "Your answer did not count: it was for an earlier stop.", "with what became of the answer");
     page.dialog().close();
     if (!next) continue;
-    assert.ok(page.has("Load the page again"), "the box says why");
+    assert.ok(page.has("Your answer did not count: it was for an earlier stop."), "the box says why");
     // Opened again, it is for the stop that the run waits at now.
     page.answer = { status: 202, json: {} };
     page.press("Reject");
@@ -167,6 +167,18 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
   again.press("Approve");
   await settle();
   assert.deepStrictEqual(again.posts[0].body, names(second));
+
+  // An answer that did not count has the page read the run at once, and its words stay in the box of the stop that came.
+  const late = boot();
+  late.waiting = first;
+  await late.detail.open("r1");
+  late.waiting = second;
+  late.answer = { status: 409, json: { error: "Load the page again", earlier_stop: true } };
+  late.press("Approve");
+  await settle();
+  assert.ok(late.has("this is a new stop") && late.has("Your answer did not count: it was for an earlier stop."));
+  await late.detail.refresh();
+  assert.ok(late.has("Your answer did not count"));
 
   // A text that the person changed while the answer was on its way stays, and so does the dialog that they opened.
   const typed = boot();

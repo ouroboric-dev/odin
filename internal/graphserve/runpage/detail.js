@@ -23,6 +23,7 @@
   var anew = null;       // the stop that came into an open box in place of another: { waiting, until }, until when Approve takes no click
   var drawnAnew = null;  // anew, at the last draw: the focus stays on a button of the box, but not from one stop to the next
   var NEW_STOP = 1000;
+  var saidEarlier = false; // said is of an answer that did not count, to a stop that the page had not seen left
   var sending = null;    // the answer on its way: a second press waits
   var prevStamps = null; // what each row and each loop of the map depended on at the last read of this run: null before the first
   var turning = [];      // the keys whose ring turns in the draw of the read that just came; empty in any other draw
@@ -198,8 +199,9 @@
       return res;
     }
     said = res.words;
+    saidEarlier = !!res.earlier && YggRun.sameStop(stop.waiting, doc && doc.waiting);
     draw();
-    if (res.sent) load();
+    if (res.sent || res.earlier) load();
     return res;
   }
 
@@ -581,7 +583,8 @@
     doc = run.json;
     if (!YggRun.sameStop(before, doc.waiting)) {
       anew = before && doc.waiting ? { waiting: doc.waiting, until: Date.now() + NEW_STOP } : null;
-      if (before) said = ''; // it was said of the stop before
+      if (before && !saidEarlier) said = ''; // it was said of the stop before
+      saidEarlier = false;
     }
     if (lastSent && lastSent.run === id && !YggRun.sameStop(lastSent.waiting, doc.waiting)) lastSent = null;
     // The stages come from the graph the run pinned; when it does not come, the table has no stages.

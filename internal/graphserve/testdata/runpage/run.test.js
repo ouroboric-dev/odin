@@ -252,6 +252,8 @@ assert.strictEqual(R.stopWords(""), "");
   // A refusal shows the server's words; with no words, its status; a failed request says so.
   res = await R.send(fake(409, { error: "run r1 is waiting at other-gate, not design-gate" }), "r1", "approve", w);
   assert.deepStrictEqual(plain(res), { sent: false, words: "run r1 is waiting at other-gate, not design-gate" });
+  res = await R.send(fake(409, { error: "Load the page again", earlier_stop: true }), "r1", "approve", w);
+  assert.deepStrictEqual(plain(res), { sent: false, words: "Your answer did not count: it was for an earlier stop.", earlier: true });
   res = await R.send(fake(500), "r1", "approve", w);
   assert.deepStrictEqual(plain(res), { sent: false, words: "The server answered 500." });
   res = await R.send(async () => { throw new Error("offline"); }, "r1", "approve", w);
@@ -261,10 +263,18 @@ assert.strictEqual(R.stopWords(""), "");
   const ans = (gate, verb, state, text) => ({ gate, verb, state, since: "2026-12-18T11:59:00Z", text });
   deep(R.answerLines({ waiting: w, answers: [ans("design-gate", "approve", "running", "approving\nline 2")] }, NOW),
     ["Approve of design-gate is running · 1m ago", "approving\nline 2"]);
-  deep(R.answerLines({ waiting: w, answers: [ans("design-gate", "reject", "ended", "no good <b>x</b>")] }, NOW),
+  deep(R.answerLines({ waiting: { ...w, since: new Date(NOW - 90000).toISOString() }, answers: [ans("design-gate", "reject", "ended", "no good <b>x</b>")] }, NOW),
     ["Reject of design-gate ended, and the gate still waits · 1m ago", "no good <b>x</b>"]);
   deep(R.answerLines({ waiting: w, answers: [ans("other-gate", "approve", "ended", "done")] }, NOW), []);
   deep(R.answerLines({ waiting: w, answers: [{ gate: "design-gate", verb: "approve", state: "running" }] }, NOW), ["Approve of design-gate is running"]);
+  // An answer to the stop before: that it was given, and nothing of what it printed, which is about that stop.
+  const next = (since) => ({ ...w, since });
+  const took = (verb) => R.answerLines({ waiting: next("2026-12-20T10:00:05.5Z"), answers: [{ gate: "design-gate", verb, state: "ended", since: "2026-12-20T10:00:04Z", text: "ygg run approve r1" }] }, NOW);
+  deep(took("reject"), ["Your rejection of design-gate ended. The run stopped again since then."]);
+  deep(took("approve"), ["Your approval of design-gate ended. The run stopped again since then."]);
+  // The log has the time of an answer in whole seconds: an answer in the second of its stop is to that stop.
+  deep(R.answerLines({ waiting: next("2026-12-20T10:00:04.9Z"), answers: [{ gate: "design-gate", verb: "reject", state: "ended", since: "2026-12-20T10:00:04Z", text: "refused" }] }, Date.parse("2026-12-20T10:00:09Z")),
+    ["Reject of design-gate ended, and the gate still waits · 5 s ago", "refused"]);
   deep(R.answerLines({ waiting: w }, NOW), []);
   deep(R.answerLines({ waiting: w, answers: [] }, NOW), []);
 })().then(() => {}, (e) => { console.error(e); process.exit(1); });

@@ -207,7 +207,7 @@ func TestAnAnswerToAnEarlierStopOfTheNode(t *testing.T) {
 		pending(second)
 		for _, verb := range []string{"approve", "reject"} {
 			for _, at := range []time.Time{first, {}} {
-				if w := post(s, verb, id, body(verb, at), nil); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Load the page again") {
+				if w := post(s, verb, id, body(verb, at), nil); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Load the page again") || !strings.Contains(w.Body.String(), `"earlier_stop":true`) {
 					t.Errorf("%s of %s at %s = %d: %s; want 409", verb, kind, at, w.Code, w.Body)
 				}
 			}
