@@ -44,6 +44,10 @@ var ErrNoReport = errors.New("the gateway did not report the session's end in ti
 // gateway and the network of every run.
 var runID = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$`)
 
+// ErrGivenUp is wrapped by the error of a gateway that cannot be started again (R21). Nothing returns it yet: the
+// restarts and their limit are credential-gateway-claude-code-T021.
+var ErrGivenUp = errors.New("the gateway cannot be started again")
+
 var errClosed = errors.New("the gateway is closed")
 
 // Options say which gateway a run needs.
@@ -119,6 +123,9 @@ type Gateway struct {
 	dead  chan struct{} // closed when the gateway ended; why is set before
 	why   error
 
+	rejected     chan struct{} // closed when the gateway reported the token rejected
+	rejectedOnce sync.Once
+
 	stop    chan struct{} // closed by Close
 	working sync.WaitGroup
 
@@ -173,7 +180,7 @@ func Open(ctx context.Context, o Options) (*Gateway, error) {
 	}
 
 	g := &Gateway{o: o, network: "ygg-gw-" + o.Run, ready: make(chan struct{}), dead: make(chan struct{}),
-		stop: make(chan struct{}), sessions: map[string]*Session{}}
+		rejected: make(chan struct{}), stop: make(chan struct{}), sessions: map[string]*Session{}}
 	if _, err := o.podman(ctx, "network", "create", "--internal", "--label", gleipnir.Label+"="+o.Run, g.network); err != nil {
 		if ctx.Err() != nil {
 			// The engine may have made the network although the call was cancelled.
@@ -327,6 +334,7 @@ func (g *Gateway) read() {
 		if g.o.Observe != nil {
 			g.o.Observe(l)
 		}
+		g.keep(l)
 		switch {
 		case l.Ready != nil && !ready:
 			ready = true
@@ -387,6 +395,7 @@ type Session struct {
 	begunOnce          sync.Once
 	ended              chan *Ended
 	unauthorized, over atomic.Bool
+	seen               Report // what the lines said of it, under g.mu
 }
 
 // Begin gives a session a name and a placeholder of its own, tells the gateway, and returns once the gateway accepts
@@ -520,4 +529,113 @@ func (g *Gateway) Close() error {
 		g.closeErr = errors.Join(append(errs, err)...)
 	})
 	return g.closeErr
+}
+
+// Rejected is closed when the gateway reports that the provider rejected the token (R12).
+func (g *Gateway) Rejected() <-chan struct{} { return g.rejected }
+
+// Report is all that the gateway said of one session, which is what it is judged by (R19).
+type Report struct {
+	Ended       *Ended   // the gateway's own report; nil when none came
+	Last        *Answer  // the last answer: of Ended, and of the lines when there is no report
+	Refused     []Answer // the refusals of the session's requests
+	CountFailed []Answer // the requests to count tokens that the provider did not answer well
+	// The refusals and failed counts past the 200 of each that are kept.
+	RefusedLeft, CountFailedLeft int
+	Asked                        bool  // the session sent a request, HEAD /api/hello aside
+	Cut                          bool  // a connection to the provider broke, and no later answer of the session followed
+	Stranger                     bool  // a request with no live placeholder came while the session ran
+	Rejected                     bool  // the token was rejected
+	NoReport                     bool  // the gateway lives, and its report did not come in time
+	Gone                         error // why the gateway ended or does not know the session
+}
+
+// The paths that are never the last answer of a session (R19).
+const (
+	countPath = "/v1/messages/count_tokens"
+	helloPath = "/api/hello"
+)
+
+// reportKept is how many refusals, and how many failed counts, a session's report keeps.
+const reportKept = 200
+
+func bounded(kept []Answer, left int, a Answer) ([]Answer, int) {
+	if len(kept) >= reportKept {
+		return kept, left + 1
+	}
+	return append(kept, a), left
+}
+
+// keep takes what a line says of the sessions.
+func (g *Gateway) keep(l Line) {
+	if l.Rejected != nil {
+		g.rejectedOnce.Do(func() { close(g.rejected) })
+		return
+	}
+	a, refused, cut := l.Answered, false, false
+	switch {
+	case l.Refused != nil:
+		a, refused = l.Refused, true
+	case l.Cut != nil:
+		a, cut = l.Cut, true
+	}
+	if a == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if a.Name == "" {
+		for _, s := range g.sessions {
+			s.seen.Stranger = true
+		}
+		return
+	}
+	s := g.sessions[a.Name]
+	if s == nil || a.Path == helloPath {
+		return
+	}
+	s.seen.Asked = true
+	if refused {
+		s.seen.Refused, s.seen.RefusedLeft = bounded(s.seen.Refused, s.seen.RefusedLeft, *a)
+	}
+	if a.Path == countPath {
+		if !refused && !cut && a.Status >= 400 {
+			s.seen.CountFailed, s.seen.CountFailedLeft = bounded(s.seen.CountFailed, s.seen.CountFailedLeft, *a)
+		}
+		return
+	}
+	s.seen.Cut = cut
+	if !cut {
+		last := *a
+		s.seen.Last = &last
+	}
+}
+
+// Finish ends the session, as End does, and returns all that the gateway said of it.
+func (s *Session) Finish(ctx context.Context) Report {
+	g := s.g
+	ended, err := s.End(ctx)
+	g.mu.Lock()
+	r := s.seen
+	g.mu.Unlock()
+	select {
+	case <-g.rejected:
+		r.Rejected = true
+	default:
+	}
+	switch {
+	case errors.Is(err, ErrNoReport):
+		r.NoReport = true
+	case err != nil:
+		r.Gone = err
+	case ended.Unknown:
+		r.Gone = errors.New("the gateway does not know the session")
+	default:
+		r.Ended = ended
+		r.Last = ended.Last
+		for _, c := range ended.Counts {
+			r.Asked = r.Asked || c.Path != helloPath
+		}
+	}
+	return r
 }
