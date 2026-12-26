@@ -25,6 +25,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/merge"
 	"github.com/ouroboric-dev/odin/internal/pointer"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/shrink"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
@@ -92,31 +93,28 @@ func (g *shownGuard) shows() string {
 		return fmt.Sprintf("The approval covers the change of the paths above from %s to %s, and nothing else in a guarded path. "+
 			"There is no command here that shows it: the name of the project's folder holds a character that a shell may read as more than a name.\n", g.base, g.to)
 	}
-	text, words := "The approval covers what this command shows, and nothing else in a guarded path:", ""
+	text, paths := "The approval covers what this command shows, and nothing else in a guarded path:", g.paths
 	for _, p := range g.paths {
 		if !plainWord(p) {
 			text = "The approval covers the change of the paths above, and nothing else in a guarded path. This command shows the whole change, " +
 				"since the name of a guarded path holds a character that a shell may read as more than a name:"
-			words = ""
+			paths = nil
 			break
 		}
-		words += " " + shellWord(p)
 	}
-	return text + "\n\n    git --no-replace-objects -c core.fsmonitor=false --literal-pathspecs -C " + shellWord(g.dir) +
-		" diff --text --no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none --submodule=short " +
-		g.base + " " + g.to + " --" + words + " | less -+R -+r -U\n"
+	command := append([]string{"git", "--no-replace-objects", "-c", "core.fsmonitor=false", "--literal-pathspecs", "-C", g.dir,
+		"diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--submodule=short",
+		g.base, g.to, "--"}, paths...)
+	return text + "\n\n    " + shell.Line(command...) + " | less -+R -+r -U\n"
 }
 
-// plainWord says whether bash, zsh and fish all read shellWord(s) as s: letters, digits, and the marks that mean nothing
-// between single quotes in any of them. fish reads a backslash there, and an interactive shell may read a !.
+// plainWord says whether s is letters, digits, and the marks that mean nothing between single quotes in bash, zsh and fish. It is
+// narrower than what shell.Line can hold: a name in the command that an approval rests on takes no other mark.
 func plainWord(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" '._-/+,=@%:;()[]{}<>~*?#$&|^", r)
 	})
 }
-
-// shellWord is s, a plainWord, as one word of a shell command.
-func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // guardedChange identifies what base..head does to paths, the guarded ones: the paths, and the mode and content of each on
 // both sides, as one hash.
