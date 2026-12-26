@@ -316,7 +316,7 @@ func writeStarter(ctx context.Context, r *run.Run, n schema.Node, runtime *realm
 			added[f.Path] = f.Data
 		}
 	}
-	if err := guardFiles(ctx, r, n, added, nil); err != nil {
+	if err := guardFiles(ctx, r, n, "", added, nil); err != nil {
 		return err
 	}
 	if _, err := starter.Write(ctx, r.Project, root, starter.Options{}); err != nil {
@@ -609,7 +609,7 @@ func initLeaf(ctx context.Context, r *run.Run, n schema.Node, p string, l schema
 			files[f], named[path.Join(p, f)] = b, b
 		}
 		// The leaf has no repository to show the change in yet: the project's git shows its files at their place.
-		if err := guardFiles(ctx, r, n, named, nil); err != nil {
+		if err := guardFiles(ctx, r, n, p, named, nil); err != nil {
 			return false, err
 		}
 		r.State.NewLeaves[p] = true
@@ -684,8 +684,8 @@ func templateToMain(ctx context.Context, r *run.Run, n schema.Node, lf *leaf.Lea
 }
 
 // recordOnMain moves the leaf's main to head, a commit of init's that what names, and records it in the leaf's
-// parent umbrella, as templateToMain describes. A commit that changes a factory.yaml stops init at guardrail-change
-// before main moves; the commit is the leaf's checkpoint, so init finishes from it once a person has approved.
+// parent umbrella, as templateToMain describes. A commit that changes what ygg guards by itself stops init at
+// guardrail-change before main moves; the commit is the leaf's checkpoint, so init finishes from it once a person has approved.
 func recordOnMain(ctx context.Context, r *run.Run, n schema.Node, lf *leaf.Leaf, repo, head, what string) error {
 	if main, err := lf.Rev(ctx, "main"); err != nil {
 		return err

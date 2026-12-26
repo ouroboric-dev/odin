@@ -59,8 +59,8 @@ func (c *command) projectGuardrails(args []string) int {
 	return code
 }
 
-// repoGuardrails prints one repository's guarded paths, the built-in entry last, and reports whether all of them are
-// sound. The built-in entry matches no file in most repositories, and that is sound.
+// repoGuardrails prints one repository's guarded paths, the built-in entries last, and reports whether all of them are
+// sound. A built-in entry matches no file in most repositories, and that is sound.
 func (c *command) repoGuardrails(dir string) bool {
 	g, err := schema.LoadGuardrails(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -108,6 +108,8 @@ func (c *command) repoGuardrails(dir string) bool {
 	for _, e := range g.Suite {
 		line("suite "+e.Path, e.Tests, glob(e.Path), true)
 	}
-	line(guardrail.FactoryPattern, guardrail.BuiltIn(guardrail.FactoryPattern), func(p string) bool { return guardrail.BuiltIn(p) != "" }, false)
+	for _, e := range guardrail.BuiltIn(guardrail.InLayers(tracked)) {
+		line(e.Pattern, e.Why, e.Matches, false)
+	}
 	return sound
 }

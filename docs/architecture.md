@@ -43,6 +43,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   publication or a change of init that touches one stops at `guardrail-change`, for a person to approve that change alone: the
   stop shows it and the approval is tied to it as at a land (`guard_shown`). What a publication or init is about to write
   to the project is judged and shown as the tree it would make, built in an index of its own, before anything is written.
+- Guards in the same way, in each repository of a run and with no list to name them, any path at or below `.ygg/guardrails`, and a path `.ygg`
+  that is no folder: they say where the repository sits in the layers, and what guards it. In a repository that holds
+  `.ygg/guardrails/hierarchy.yaml` before the change, `.pre-commit-config.yaml` at its top is guarded too, because its hook checks the layers. When git cannot
+  say whether that file is there, the change does not pass. Upper and lower case do not count in these names. No entry of a
+  `guardrails.yaml` takes one of them off; an entry that names the path adds its own reason. A repository that has none of these files is guarded as before.
+  An approval to take the hierarchy file away releases the lint config too, for each change after that one.
+  A repository that a run creates stops too when its first commit or the rest of its template holds such a path.
 - Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; no command makes one yet). `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts

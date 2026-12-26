@@ -21,8 +21,14 @@ func factoryScript(path string) string {
 	return strings.Replace(okScript, "actions: [ ", "actions: [ { write: { path: "+path+", content: \"mode: unattended\\n\" } }, ", 1)
 }
 
-// wantFactoryStop advances r, which must stop at node, in a guardrail-change whose gate file names path and says why.
+// wantFactoryStop is wantGuardStop for a factory.yaml.
 func wantFactoryStop(t *testing.T, r *run.Run, node, path string) {
+	t.Helper()
+	wantGuardStop(t, r, node, path, "the roles, the caps and the sandbox")
+}
+
+// wantGuardStop advances r, which must stop at node, in a guardrail-change whose gate file names path and says why.
+func wantGuardStop(t *testing.T, r *run.Run, node, path, why string) {
 	t.Helper()
 	out, err := Advance(bg, r)
 	if err != nil || out.Status != run.StatusStopped || out.Gate != node || r.State.PendingGate != gungnir.GateGuardrailChange {
@@ -33,8 +39,8 @@ func wantFactoryStop(t *testing.T, r *run.Run, node, path string) {
 		t.Fatal("the stop left no gate file")
 	}
 	b, err := os.ReadFile(files[len(files)-1])
-	if err != nil || !strings.Contains(string(b), path) || !strings.Contains(string(b), "the roles, the caps and the sandbox") {
-		t.Errorf("gate file = %s, %v; want %s and what the file does", b, err, path)
+	if err != nil || !strings.Contains(string(b), path) || !strings.Contains(string(b), why) {
+		t.Errorf("gate file = %s, %v; want %s and %q", b, err, path, why)
 	}
 	if strings.Contains(string(b), "generated files") {
 		t.Errorf("the gate file speaks of the shrink guard:\n%s", b)
@@ -307,11 +313,11 @@ func TestAnExecutableFactoryFileThatStaysTheSameIsNoChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	git1(t, r.Project, "commit", "-q", "-a", "-m", "executable")
-	if err := guardFiles(bg, r, n, write, nil); err != nil {
+	if err := guardFiles(bg, r, n, "", write, nil); err != nil {
 		t.Errorf("guardFiles() = %v for a file that stays as it is", err)
 	}
 	write[file] = []byte("mode: unattended\n")
-	if err := guardFiles(bg, r, n, write, nil); err == nil {
+	if err := guardFiles(bg, r, n, "", write, nil); err == nil {
 		t.Error("guardFiles() takes a change of the file")
 	}
 }

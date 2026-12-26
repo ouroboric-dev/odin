@@ -82,7 +82,7 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	for _, d := range docs {
 		write[d.path] = d.data
 	}
-	if err := guardFiles(ctx, r, n, write, stale); err != nil {
+	if err := guardFiles(ctx, r, n, "", write, stale); err != nil {
 		return err
 	}
 	for _, d := range docs {
