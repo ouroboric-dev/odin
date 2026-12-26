@@ -109,7 +109,8 @@
   function command(cls, name, words, onclick) {
     var b = make('button', 'cmd ' + cls);
     b.type = 'button';
-    b.append(icon(name), document.createTextNode(words));
+    if (name !== '') b.append(icon(name));
+    b.append(document.createTextNode(words));
     b.addEventListener('click', onclick);
     return b;
   }
@@ -245,6 +246,7 @@
           row.append(b);
         }
         li.append(row);
+        if (s.note !== '') li.append(make('p', 'put', s.note));
       }
       list.append(li);
     });
@@ -308,7 +310,8 @@
       part.notes.forEach(function (words) { box.append(make('p', 'answer', words)); });
     }
     var actions = make('div', 'actions');
-    var approve = command('go', 'check', part ? part.button : 'Approve', function () { if (!fresh || Date.now() >= fresh.until) answer('approve', stop); });
+    var way = !part || part.go; // it brings the run forward; else a command does, and the button is a quiet one
+    var approve = command(way ? 'go' : '', way ? 'check' : '', part ? part.button : 'Approve', function () { if (!fresh || Date.now() >= fresh.until) answer('approve', stop); });
     var wait = fresh ? fresh.until - Date.now() : 0;
     if (wait > 0) { // a press that was on its way to the stop before must not land on this one
       approve.setAttribute('aria-disabled', 'true');

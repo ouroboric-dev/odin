@@ -799,7 +799,8 @@ Quiet and outlined. A button looks like a control because of its edge, not becau
   (The delete), and Approve for one second after another stop came into an open box (The decide box), which keeps its
   place and its focus by `aria-disabled`. The last two are drawn `muted` on `bg` with a `border` edge.)
 - On the page Approve, Reject, Cancel and the other commands are this button (32 px, higher where its words need two lines, `0 8px`, an icon beside the
-  label); Approve is filled with `accent` and Reject turned over (The decide box).
+  label); Approve is filled with `accent` and Reject turned over (The decide box). A box has one button
+  filled with `accent` at most: the one that brings the run forward, and none where only a command in the terminal does.
 
 ### Value buttons
 
@@ -945,11 +946,14 @@ merged an earlier one. The decide box then says other things, in the order in wh
    long command wraps, but not inside an option. Beside it is **Copy** (the quiet button, words alone: the brand has no
    icon for it), which says "Copied" until another command is copied or the run leaves the stop. Where the browser gives no
    clipboard, it selects the command. A click on a command selects it whole, and it stays selected when the panel is drawn anew.
-   A phrase that stands for a command that nobody can type has no Copy.
+   A phrase that stands for a command that nobody can type has no Copy. Under a command with `<commit>` in it stands, in Body, "Put
+   the commit in the place of `<commit>`.", unless the line says it.
 3. One sentence for each thing that the button does not do here. The page gives no word that something is live, or which commit was
-   merged: such an answer is given in the terminal, with the command that is there. It says too when the button does not fetch.
-4. The button in the place of Approve, with the same look, that says what it does here: "Look again and go on", or "Look again"
-   when the run cannot go on without a command in the terminal. It sends the same answer to `api/approve`. There is no Reject.
+   merged: such an answer is given in the terminal, with the command that is there. The box says so for what is live. It says too when
+   the button does not fetch, and when it only looks again.
+4. The button in the place of Approve, that says what it does here. "Look again and go on" has the look of Approve. "Look again",
+   when the run cannot go on without a command in the terminal, is the quiet button, words alone as Copy: the command is the way on.
+   The box then has no filled button, and only its `accent` edge says that the run waits. Each sends the same answer to `api/approve`. There is no Reject.
 
 What the answer printed shows without the lines that the box has already.
 

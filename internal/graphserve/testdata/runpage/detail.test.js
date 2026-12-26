@@ -282,6 +282,14 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
   assert.deepStrictEqual(between.posts[0], { url: "api/approve?run=r1", body: names(between.waiting) });
   assert.ok(between.has("Sent. The run looks again.") && !between.has("sent to build"));
 
+  assert.strictEqual(between.button("Look again and go on").className, "cmd go");
+
+  // Where the command brings the run forward, and not the button, the button is a quiet one.
+  between.parts = [{ repository: "repos/api", state: "delivered" }, { repository: "repos/web", state: "waiting", lines: ['"repos/api": the task T1 was given up. To go on, run: ygg run retry r1 T1', '"repos/api": you did merge it. Then run: ygg run approve r1 part-done --merged \'repos/api=<commit>\''] }];
+  await between.detail.refresh();
+  assert.strictEqual(between.drawn(between.button("Look again")), "<button.cmd ><#text>Look again");
+  assert.deepStrictEqual(between.find("what-to-do")[0].children.map((li) => li.children.map((e) => e.className)), [["says", "does"], ["says", "does", "put"]]);
+
   // A run that goes on has its parts, and no box.
   between.waiting = null;
   between.parts = [{ repository: "repos/api", state: "merged" }, { repository: "repos/web", state: "building" }];

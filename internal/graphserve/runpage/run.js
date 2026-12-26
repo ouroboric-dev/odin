@@ -11,7 +11,7 @@
 //   YggRun.mark(state)                ->  the serpent ring of a state: { color, closed }, as the run list has it
 //   YggRun.allShut(rows, folds)       ->  whether every fold is closed: the one button then expands, else it collapses
 //   YggRun.canReject(reason), send(fetch, id, verb, waiting, text), answerLines(doc, now), fileText(waiting)   ->  the decision
-//   YggRun.waitOf(doc)                ->  { ask, steps, notes, button } of a stop between two parts of a plan; null at any other
+//   YggRun.waitOf(doc)                ->  { ask, steps, notes, button, go } of a stop between two parts of a plan; null at any other
 //   YggRun.partsOf(doc)               ->  the parts of the plan in build order: { repository, words, mark }
 //   YggRun.stages(view)               ->  the stages of the view, by the rule below
 //
@@ -429,13 +429,20 @@ var YggRun = (function () {
   // bare is a command without its quoted words, in which a name can hold anything.
   function bare(command) { return command.replace(/\\.|'[^']*'/g, "''"); }
 
+  // toPut is what a person puts in a command before it runs, '' where there is nothing or the line says it in words of its own.
+  function toPut(s) {
+    const says = s.text.replace(new RegExp(QUOTED, 'g'), '""');
+    return s.command.includes('=<commit>') && !says.includes('<commit>') ? 'Put the commit in the place of <commit>.' : '';
+  }
+
   // waitOf is what a person needs at a stop between two parts of a plan: which part waits and for which, what to do, and what the
-  // button does here. Approve gives no word that something is live or was merged: such a command is run in the terminal.
+  // button does here; go is whether the run can go on with it. Approve gives no word that something is live or was merged: such a
+  // command is run in the terminal.
   function waitOf(doc) {
     if (!doc.waiting || doc.waiting.gate !== 'part-done') return null;
     const part = (doc.parts || []).find((p) => p.state === 'waiting');
-    if (!part) return { ask: 'The next part of the plan waits for you', steps: [], button: 'Look again', notes: ["What to do is in the gate's file."] };
-    const steps = (part.lines || []).map(step);
+    if (!part) return { ask: 'The next part of the plan waits for you', steps: [], button: 'Look again', go: false, notes: ["What to do is in the gate's file."] };
+    const steps = (part.lines || []).map((l) => { const s = step(l); return Object.assign(s, { note: toPut(s) }); });
     const on = steps.map((s) => s.repository).filter((name, i, all) => name !== '' && name !== part.repository && all.indexOf(name) === i);
     const ask = part.repository + (on.length > 0 ? ' waits for ' + and(on) : steps.some((s) => s.command !== '') ? ' cannot start yet' : ' waits for you');
     const commands = steps.map((s) => bare(s.command)).filter((c) => c !== '');
@@ -445,7 +452,6 @@ var YggRun = (function () {
     const enough = answers.filter((c) => !has(c, '--live') && !has(c, '--merged')); // what the button does, too
     const notes = [];
     if (live) notes.push('Only you can say that something is live. You say it in the terminal, with the command that has --live.');
-    if (merged) notes.push((enough.length > 0 ? "If ygg can't tell which commit was merged, you" : 'You') + ' name the merged commit in the terminal, with the command that has --merged. Put the commit in the place of <commit>.');
     if (enough.length > 0) {
       if (enough.some((c) => has(c, 'fetch'))) notes.push('The button below does not fetch. Run git fetch first, or run the whole command in the terminal instead.');
     } else if (live || merged) {
@@ -453,7 +459,7 @@ var YggRun = (function () {
     } else if (commands.length > 0) {
       notes.push('The run goes on with the command, in the terminal. The button below only looks again.');
     }
-    return { ask: ask, steps: steps, button: enough.length > 0 ? 'Look again and go on' : 'Look again', notes: notes };
+    return { ask: ask, steps: steps, button: enough.length > 0 ? 'Look again and go on' : 'Look again', go: enough.length > 0, notes: notes };
   }
 
   // unsaid is what an answer printed without the lines of the wait, which the box shows.

@@ -393,17 +393,27 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   assert.ok(live.notes.length === 2 && /in the terminal/.test(live.notes[0]) && /--live/.test(live.notes[0]));
   const either = R.waitOf(doc([line("repos/api", "merge it. Then run: " + approve), line("repos/api", "if you did merge it. Then run: " + approve + " --merged 'repos/api=<commit>'")]));
   assert.strictEqual(either.button, "Look again and go on");
-  assert.ok(either.notes.length === 1 && /in the terminal/.test(either.notes[0]) && /--merged/.test(either.notes[0]) && /<commit>/.test(either.notes[0]));
+  // What to put in a command stands under that command alone, and not where its line says it.
+  deep(either.steps.map((s) => s.note), ["", "Put the commit in the place of <commit>."]);
+  deep(either.notes, []);
+  const told = R.waitOf(doc([line("repos/api", "merge it, and give the last commit of it as <commit>. Then run: " + approve + " --merged 'repos/api=<commit>'")]));
+  assert.strictEqual(told.steps[0].note, "");
+  const quoted = R.waitOf(doc([line("repos/api", 'its files: "<commit>". Then run: ' + approve + " --merged 'repos/api=<commit>'")]));
+  assert.strictEqual(quoted.steps[0].note, "Put the commit in the place of <commit>.", "a word of the plan says nothing of the command");
+  // The button is the way on only where the run can go on with it.
+  deep([plain, withFetch, live, either].map((w) => w.go), [true, true, false, true]);
   const named = R.waitOf(doc([line("repos/api", "name it. Then run: " + approve + " --merged 'repos/api=<commit>'")]));
   assert.strictEqual(named.button, "Look again");
+  assert.strictEqual(named.go, false);
   const given = R.waitOf(doc([line("repos/api", "the task T1 was given up. To take it up again and go on, run: ygg run retry r1 T1")]));
   assert.strictEqual(given.button, "Look again");
+  assert.strictEqual(given.go, false);
   assert.ok(given.notes.length === 1 && /in the terminal/.test(given.notes[0]));
   // An option is one of the command, and not a word of a folder's name or of the plan.
   const folder = R.waitOf(doc([line("repos/api", "\"needs --live \". Then run: git -C '/work/a --live b' fetch origin && " + approve)]));
   assert.strictEqual(folder.button, "Look again and go on");
   // The parts can't be told: the page still names no node.
-  deep(R.waitOf({ run: {}, waiting: { node: "tasks", gate: "part-done" } }), { ask: "The next part of the plan waits for you", steps: [], button: "Look again", notes: ["What to do is in the gate's file."] });
+  deep(R.waitOf({ run: {}, waiting: { node: "tasks", gate: "part-done" } }), { ask: "The next part of the plan waits for you", steps: [], button: "Look again", go: false, notes: ["What to do is in the gate's file."] });
   // Another stop, also of a run with parts, is as it was.
   assert.strictEqual(R.waitOf(doc([line("a", "x")], "design")), null);
   assert.strictEqual(R.waitOf({ run: {}, waiting: null, parts: [part("a", "building")] }), null);
