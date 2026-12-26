@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -233,6 +235,7 @@ func TestAnUmbrellaBelowThatIsNotCheckedOut(t *testing.T) {
 var readsChildren = map[string]string{
 	"internal/run/umbrella.go":           "the one helper",
 	"internal/run/prepare.go":            "CheckNewLeaves: the leaves that init is about to make",
+	"internal/run/newrun.go":             "what each umbrella of the tree pins now, umbrella by umbrella",
 	"internal/run/committed.go":          "the version of a realm that each umbrella of the tree commits, umbrella by umbrella",
 	"internal/engine/init.go":            "it makes a new project",
 	"internal/services/services.go":      "it is given the umbrella",
@@ -278,5 +281,70 @@ func TestNobodyReadsTheProjectsChildren(t *testing.T) {
 		if !found[f] {
 			t.Errorf("%s reads no children any more: take it out of readsChildren", f)
 		}
+	}
+}
+
+// What an umbrella below pins is compared too, at the commit that the one above pins, and named with its own file.
+func TestWhatAnUmbrellaBelowPinsNow(t *testing.T) {
+	t.Parallel()
+	const shop = "products/shop"
+	file := filepath.Join(shop, schema.UmbrellaFile)
+	for name, c := range map[string]struct {
+		was, now string
+		pointer  bool // the company pins the new commit of the shop
+		own      bool // so does the run
+		gone     bool // the operator's shop lacks the commit
+		want     string
+	}{
+		"another realm":                    {"realm: api", "realm: other", true, false, false, "in what guards: products/shop: children.repos/api.realm (was api, is other) ("},
+		"a runtime":                        {"runtime: local", "runtime: cloud", true, false, false, "in what guards: products/shop: runtime (was local, is cloud) ("},
+		"the company does not pin it yet":  {"realm: api", "realm: other", false, false, false, ""},
+		"the run has it too":               {"realm: api", "realm: other", true, true, false, ""},
+		"another version":                  {"realm: api\n    realm_version: 0.1.0", "realm: api\n    realm_version: 0.2.0", true, false, false, ""},
+		"a graph, which no run here takes": {"runtime: local", "graph: softy\ngraph_version: 0.1.0\nruntime: local", true, false, false, ""},
+		"a commit that is not there":       {"realm: api", "realm: other", true, false, true, "If the commit is not there yet, run: git -C "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			project := cloned(t, exampleStudio()) // the run's copy
+			operator := filepath.Join(t.TempDir(), "operator")
+			lgit(t, project, "clone", "-q", "--recurse-submodules", lgit(t, project, "remote", "get-url", "origin"), operator)
+			from := madeFrom(t, operator, lgit(t, project, "rev-parse", "HEAD"))
+			edit(t, filepath.Join(operator, file), c.was, c.now)
+			lgit(t, filepath.Join(operator, shop), "commit", "-q", "-am", "pin")
+			if c.pointer {
+				lgit(t, operator, "commit", "-q", "-am", "the shop moves")
+			}
+			if c.own {
+				edit(t, filepath.Join(project, file), c.was, c.now)
+			}
+			if c.gone {
+				lgit(t, operator, "update-index", "--cacheinfo", "160000,"+strings.Repeat("a", 40)+","+shop)
+				lgit(t, operator, "commit", "-q", "-m", "the shop moves on")
+			}
+			_, err := newRun{operator: from}.pins(ctx, &State{}, project)
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), filepath.Join(operator, file))) {
+				t.Errorf("pins() = %v, want %q with the shop's file", err, c.want)
+			}
+		})
+	}
+}
+
+// A run that keeps its realms names the umbrella whose pin moved.
+func TestAKeptPinOfAnUmbrellaBelow(t *testing.T) {
+	t.Parallel()
+	project := cloned(t, exampleStudio())
+	hooks := Hooks{NewSandbox: func(*SandboxSetup, string) (gungnir.Sandbox, error) { return &sandboxfake.Sandbox{}, nil }}
+	r, err := Start(ctx, Options{Project: project, Config: studioStore(t), Graph: "softy", Hooks: hooks})
+	if err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	id := r.State.ID
+	r.Close()
+	file := filepath.Join(project, "products", "shop", schema.UmbrellaFile)
+	edit(t, file, "realm: api\n    realm_version: 0.1.0", "realm: api\n    realm_version: 0.2.0")
+	_, err = OpenWith(ctx, project, id, "", hooks)
+	if want := "the project now pins 0.2.0 for products/shop/repos/api (" + file + ")"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Open() = %v, want %q", err, want)
 	}
 }

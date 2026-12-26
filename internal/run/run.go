@@ -720,9 +720,6 @@ func (s *Setup) agentOptions() agents.Options {
 	return agents.Options{Privacy: s.Config.Privacy, Models: s.Models, Getenv: s.credentials.Getenv}
 }
 
-// projectPins returns the realm pins of the project's leaves, and the pin of its runtime realm: of every umbrella of its tree.
-func (s *Setup) projectPins() []schema.Pin { return s.leafPins() }
-
 // checkGraphPin checks the graph the run was given against the project's graph pin, by name or by path,
 // name and version, before any realm is collected or anything is created. A project that pins no graph
 // is pinned by its first run when the graph was named in the store (byName); a graph given as a path is a
@@ -835,7 +832,7 @@ func (s *Setup) collectRealms(extra []schema.Pin) (*realm.Set, *realm.Realm, err
 // now, and says how it goes on. A run that runs no stage any more keeps its own.
 func (s *Setup) keptPins() ([]schema.Pin, error) {
 	pins := s.projectPins()
-	for i, p := range pins {
+	for i, p := range s.treePins() { // in the same order
 		dir, ok := s.recorded[p.Realm]
 		if !ok {
 			continue
@@ -855,7 +852,7 @@ func (s *Setup) keptPins() ([]schema.Pin, error) {
 			pins[i].Version = x.Version
 		} else if x.Version != p.Version {
 			return nil, fmt.Errorf("this run keeps %s %s, which it took from %s, and the project now pins %s for %s (%s). %s", p.Realm, x.Version, dir, p.Version, p.Where,
-				filepath.Join(s.Project.Dir, schema.UmbrellaFile), newRun{}.wayOut("Pin "+x.Version+" there again", ""))
+				filepath.Join(s.Project.Dir, p.file), newRun{}.wayOut("Pin "+x.Version+" there again", ""))
 		}
 	}
 	return pins, nil

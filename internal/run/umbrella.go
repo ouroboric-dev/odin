@@ -119,27 +119,42 @@ func (s *Setup) runtimeOf(u umbrella) *realm.Realm {
 	return nil
 }
 
-// leafPins are the pins of the leaves of every umbrella of the project's tree, and the pins of their runtime realms. The project's own
-// runtime pin alone has Where schema.RuntimeWhere. In a tree of several umbrellas, each other one names the file that has it.
-func (s *Setup) leafPins() []schema.Pin {
-	var pins []schema.Pin
+// A treePin is a pin of a leaf, or of a runtime realm, and the file that has it, as a path from the project.
+type treePin struct {
+	schema.Pin
+	file string
+}
+
+// treePins are the pins of the leaves of every umbrella of the project's tree, and the pins of their runtime realms. The project's own
+// runtime pin alone has Where schema.RuntimeWhere.
+func (s *Setup) treePins() []treePin {
+	var pins []treePin
 	for _, u := range s.umbrellas() {
-		file := ""
-		if len(s.below) > 0 {
-			file = " (" + u.from(schema.UmbrellaFile) + ")"
-		}
+		file := u.from(schema.UmbrellaFile)
 		for _, p := range u.node.Umbrella.Pins() {
 			if u.node.Umbrella.Children[p.Where].Kind == schema.ChildLeaf {
-				p.Where = u.from(p.Where) + file
-				pins = append(pins, p)
+				p.Where = u.from(p.Where)
+				pins = append(pins, treePin{p, file})
 			}
 		}
 		if p, ok := u.node.Umbrella.RuntimePin(); ok {
 			if u.at != "" {
-				p.Where += " of " + u.at + file
+				p.Where += " of " + u.at
 			}
-			pins = append(pins, p)
+			pins = append(pins, treePin{p, file})
 		}
+	}
+	return pins
+}
+
+// projectPins are treePins. In a tree of several umbrellas, each names the file that has it, but the project's own runtime pin.
+func (s *Setup) projectPins() []schema.Pin {
+	var pins []schema.Pin
+	for _, p := range s.treePins() {
+		if len(s.below) > 0 && p.Where != schema.RuntimeWhere {
+			p.Where += " (" + p.file + ")"
+		}
+		pins = append(pins, p.Pin)
 	}
 	return pins
 }
