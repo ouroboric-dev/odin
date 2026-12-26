@@ -97,6 +97,8 @@ func findFrom(work, dir, id string) (Place, error) {
 	where := " in " + strings.Join(above, " or ")
 	if here, err := filepath.Abs(dir); err != nil {
 		unsure, where = nil, fmt.Sprintf(": the current folder cannot be told (%v), so name the run's project with --project", err)
+	} else if len(above) == 0 && unsure != nil { // a folder above it that cannot be searched may be a project
+		above, where = []string{here}, fmt.Sprintf(" in %s (name the run's project with --project)", here)
 	} else if len(above) == 0 {
 		above, where = []string{here}, fmt.Sprintf(" in %s (%s is in no project: name the run's project with --project)", here, here)
 	}
@@ -138,7 +140,14 @@ func CopyOf(work, id string) (at Place, found bool, err error) {
 		return Place{}, false, nil
 	}
 	if err != nil {
-		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: %w: mend that file", id, err)
+		var path *fs.PathError
+		way := "mend that file"
+		if errors.Is(err, errNewerCopy) {
+			way = "use a newer ygg"
+		} else if errors.As(err, &path) {
+			way = "make that file readable"
+		}
+		return Place{}, false, fmt.Errorf("the copy of run %s cannot be used: %w: %s", id, err, way)
 	}
 	dir := filepath.Join(root, c.Name)
 	switch info, err := os.Lstat(dir); {
@@ -212,6 +221,9 @@ func holdsRun(dir, id string) (bool, error) {
 	return err == nil && (info.IsDir() || info.Mode()&fs.ModeSymlink != 0), err
 }
 
+// errNewerCopy is wrapped by readCopy's refusal of a version that this build does not know.
+var errNewerCopy = errors.New("a newer ygg wrote it")
+
 // readCopy is the copy.json in root, the folder of run id. One that is not there is an error that wraps fs.ErrNotExist.
 func readCopy(root, id string) (*Copy, error) {
 	file := filepath.Join(root, File)
@@ -224,6 +236,8 @@ func readCopy(root, id string) (*Copy, error) {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	switch {
+	case c.Version > 1:
+		return nil, fmt.Errorf("%s has version %d, and this ygg reads version 1: %w", file, c.Version, errNewerCopy)
 	case c.Version != 1:
 		return nil, fmt.Errorf("%s has version %d, and this ygg reads version 1", file, c.Version)
 	case c.Run != id:
