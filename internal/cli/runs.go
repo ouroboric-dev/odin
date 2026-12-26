@@ -174,7 +174,7 @@ func (c *command) runsRm(args []string) int {
 		fs.StringVar(&o.olderThan, "older-than", "", "select the runs whose last update is older than this `duration` (such as 36h or 7d)")
 		fs.StringVar(&o.state, "state", "", "select the runs in this `state` of the run list: "+strings.Join(listStates, ", "))
 		fs.StringVar(&o.workspace, "workspace", "", "select the runs of this `workspace`; unassigned for the runs of none")
-		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the runs' containers: the config each run recorded must name the same engine")
+		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config whose sandbox engine holds the runs' containers, by default the one that the runs recorded, then factory.yaml here: the config each run recorded must name the same engine")
 		fs.BoolVar(&o.dryRun, "dry-run", false, "print the plan and change nothing")
 		fs.BoolVar(&o.apply, "apply", false, "clean: without it the command prints the plan and changes nothing")
 		fs.BoolVar(&o.skipRefused, "skip-refused", false, "clean the runs that may go when others are refused")
@@ -265,13 +265,19 @@ func (c *command) runsRm(args []string) int {
 
 	var factory *schema.Factory
 	if level != runclean.Forget {
-		var note string
-		if factory, note, err = runsConfig(f.config, f.set["config"], o.noContainers); err != nil {
-			return c.refuse(err)
+		var note, why string
+		config, done := f.config, func() {}
+		if !f.set["config"] && !o.noContainers {
+			config, done, why = c.recordedConfig(all, req, f.config)
+		}
+		factory, note, err = runsConfig(config, f.set["config"], o.noContainers)
+		done()
+		if err != nil {
+			return c.refuse(fmt.Errorf("%w%s", err, why))
 		}
 		fmt.Fprintln(c.out, note)
 		if factory != nil {
-			req.Config = f.config
+			req.Config = config
 			req.Engine = factory.Sandbox.Engine // each run's recorded config must name it (runclean)
 		}
 	}
@@ -434,6 +440,38 @@ func parseAge(s string) (time.Duration, error) {
 		return 0, fmt.Errorf("--older-than %q is no time: give one above nothing, such as 36h or 7d", s)
 	}
 	return d, nil
+}
+
+// recordedConfig is the config that a run of req recorded, the first that loads with a sandbox engine, as ygg run approve
+// and resume find it: any other run must have run on the same engine (runclean). A config inside a project counts as
+// run.EngineConfig says; done ends that check, once the config is loaded. When there is none it is here, the file of the
+// current folder, and why says what is wrong with the first that was recorded.
+func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here string) (config string, done func(), why string) {
+	for _, ref := range all {
+		if !slices.Contains(req.IDs, ref.Run) && !slices.Contains(req.Dirs, ref.Dir) {
+			continue
+		}
+		s, err := run.LoadStateToRead(ref.Dir)
+		if err != nil || s.ConfigPath == "" {
+			continue
+		}
+		path := filepath.Clean(s.ConfigPath)
+		done, err := run.EngineConfig(c.ctx, s)
+		if err == nil {
+			f, lerr := loadFactory(path)
+			if lerr == nil && f.Sandbox != nil {
+				return path, done, ""
+			}
+			done()
+			if err = lerr; err == nil {
+				err = errors.New("it has no sandbox section")
+			}
+		}
+		if why == "" {
+			why = fmt.Sprintf("; the config that run %s recorded, %s, cannot be used: %s", ref.Run, shown(path), shown(err.Error()))
+		}
+	}
+	return here, func() {}, why
 }
 
 // runsConfig loads the config whose sandbox engine holds the runs' containers, and returns the line that says what is

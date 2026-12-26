@@ -336,7 +336,7 @@ that holds a run not named, a `clone` whose leaves `ygg-run-prs.sh` pushed (`prs
 opened the umbrella's pull request from the clone's documents (`umbrella-pr.txt` missing or empty; unless
 `--discard-unpushed`), and an id the index does not hold are refused with the way out, and nothing is removed while one
 is, unless `--skip-refused`. At levels `run` and `clone` the containers are stopped through the sandbox engine of
-`--config` (default `factory.yaml`), as ygg run clean --apply stops them, before the folder goes, since the folder is what ties a container to its run. That sweep is the one ygg run clean uses: it stops the leftover containers of every stopped run of the
+`--config`, as ygg run clean --apply stops them, before the folder goes, since the folder is what ties a container to its run. That sweep is the one ygg run clean uses: it stops the leftover containers of every stopped run of the
 project, not only those of the runs named. It finds a run's containers by the run's id alone, so a run whose id another
 run folder of the index holds too, in any project (an experiment's cells keep the frozen run's id), could have its
 containers stopped by a clean of the other: until the sandbox's labels name the project, levels `run` and `clone`
@@ -344,7 +344,8 @@ refuse a project that holds a run of such an id (stopping the other run lifts no
 forget the other folder first with `ygg run rm <id> --project <its project> --level forget`), and a run whose lock
 cannot be read (no `/proc/locks`: the sweep cannot tell a live run from a stopped one). On a filesystem whose device numbers in `/proc/locks` differ from those stat gives, such as a btrfs subvolume, ygg finds the lock's holder by the lock file, which names the process that took the lock last and when that process started, or else through the process that has the lock file open. The config each run recorded (`config_path` of its `run.json`) must name
 the same sandbox engine as `--config`, by another path too; a run whose recorded config is not known, does not load or
-names another engine is refused, naming `--config <the recorded config>`. A recorded config inside a project counts only with the bytes that the run recorded or when it is committed, and a `--config` file with the recorded bytes stands for it. A config that is not there, does not load or
+names another engine is refused, naming `--config <the recorded config>`. Without `--config` it is the config that the runs recorded, the first
+that can be used, so the command works from any folder, and `factory.yaml` of the current folder when none can. A recorded config inside a project counts only with the bytes that the run recorded or when it is committed, and a `--config` file with the recorded bytes stands for it. A config that is not there, does not load or
 has no `sandbox:` section is refused (exit 2), with the ways out: `--config` naming one with a sandbox engine, or
 `--no-containers`, which removes the folders and leaves their containers (the plan says so), and lifts the check of a
 twin id and of the engine, not that of a lock that cannot be read; `--level forget` needs neither. Every id and path it prints with a control character in it is quoted. It never follows a

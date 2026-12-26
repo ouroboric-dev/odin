@@ -652,6 +652,74 @@ func TestRunsRmNeedsASandboxConfigOrNoContainers(t *testing.T) {
 	}
 }
 
+// Without --config the config that the run recorded names the engine, as for ygg run approve and resume, from any folder.
+// serial: sets YGG_HOME and PATH, and changes the process's folder.
+func TestRunsRmFindsTheConfigOfTheRun(t *testing.T) {
+	log := stubEngine(t)
+	w := newRmWorld(t)
+	_, plain := project(t, "script.yaml", "")
+	config := withSandbox(t, plain)
+	project := rmProject(t, "slotbook")
+	dir := w.add(t, project, rmRun{id: rmA, ws: "es", config: config})
+	other := sandboxConfig(t, "unix:///run/other.sock")
+	w.add(t, project, rmRun{id: rmB, ws: "es", config: other})
+	lost := filepath.Join(t.TempDir(), "factory.yaml")
+	w.add(t, project, rmRun{id: rmC, ws: "es", config: lost})
+
+	here := t.TempDir()
+	t.Chdir(here)
+	before := rmTree(t, project, w.cfg)
+	for name, c := range map[string]struct {
+		args  []string
+		code  int
+		words []string
+	}{
+		"by its id":                {[]string{rmA}, ExitDone, []string{config}},
+		"with its project":         {[]string{rmA, "--project", project}, ExitDone, []string{config}},
+		"selected":                 {[]string{"--project", project, "--skip-refused"}, ExitDone, []string{"run " + rmA, "run " + rmB}},
+		"one of another engine":    {[]string{rmA, rmB}, ExitRefused, []string{config, "unix:///run/other.sock", "--config " + other}},
+		"one whose config is gone": {[]string{rmC}, ExitRefused, []string{lost, "no factory.yaml here", "--no-containers"}},
+		"with --no-containers":     {[]string{rmC, "--no-containers"}, ExitDone, []string{"not cleaned"}},
+	} {
+		code, out, errOut := ygg(t, append([]string{"run", "rm", "--dry-run"}, c.args...)...)
+		if code != c.code {
+			t.Errorf("%s: exit %d, want %d:\n%s%s", name, code, c.code, out, errOut)
+		}
+		wants(t, name, out+errOut, c.words...)
+	}
+	rmSame(t, "a dry run", before, rmTree(t, project, w.cfg))
+
+	rmWrite(t, filepath.Join(here, "factory.yaml"), "roles: [ this is not a factory\n") // the run's own comes first
+	stubSays(t, log, "left", leftoverJSON(rmA, "repos/app", "ygg-p1"))
+	code, out, errOut := ygg(t, "run", "rm", rmA, "--apply")
+	if code != ExitDone || !gone(t, dir) {
+		t.Fatalf("exit %d, gone %v:\n%s%s", code, gone(t, dir), out, errOut)
+	}
+	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "podman rm -f -t 2 --depend c1") {
+		t.Errorf("the run's leftover container was not stopped:\n%s", got)
+	}
+}
+
+// A config inside a project is taken only as the run knew it: a session of a run may have changed it.
+// serial: sets YGG_HOME, and changes the process's folder.
+func TestRunsRmTakesNoChangedConfigOfAProject(t *testing.T) {
+	w := newRmWorld(t)
+	t.Chdir(t.TempDir())
+	project := rmClone(t, "")
+	config := filepath.Join(project, "factory.yaml")
+	b, err := os.ReadFile(sandboxConfig(t, "unix:///run/es.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rmWrite(t, config, string(b))
+	w.add(t, project, rmRun{id: rmA, ws: "es", config: config}) // no hash recorded, so its bytes are not known to be the run's
+	code, out, errOut := ygg(t, "run", "rm", rmA, "--dry-run")
+	if code != ExitRefused {
+		t.Errorf("exit %d, want 2:\n%s%s", code, out, errOut)
+	}
+	wants(t, "the refusal", errOut, config, "--config", "--no-containers")
+}
+
 // serial: sets YGG_HOME and the command's clock.
 func TestRunsRmOlderThanIsStrictlyOlder(t *testing.T) {
 	w := newRmWorld(t)

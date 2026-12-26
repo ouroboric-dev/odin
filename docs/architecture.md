@@ -34,7 +34,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
   A config outside every project may change between commands, and is logged. What asks only the engine that the config
   names (`run rm`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
-  a `--config` file with the recorded bytes. `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
+  a `--config` file with the recorded bytes. With no `--config`, `run rm` asks the engine of the first config that the runs recorded and that can be used, then of `factory.yaml` in the current folder. `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
   and `run report --redact` hides the values of all of them: it is refused when the current one lies inside a project and changed or is
   gone, unless `--config` names a copy of it, and it warns when any other changed or is gone, or when the run recorded none.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
