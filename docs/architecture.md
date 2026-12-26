@@ -262,11 +262,17 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `YGG_DESIGN_SHA256` (`internal/engine/designcheck.go`), from `run.json`: a UI realm's design-copy check compares
   the leaf's `design/` with it (spec §9.5).
   Without `--design` (a graph with no `design_input`) each leaf of a realm with `leaf.ui` has a hash of its own: the one
-  of its `design/` at the commit that its `main` had when the run took the leaf, by the rules of `design.Load`, read from
-  git and kept in the leaf's record in `run.json` (`run.State.DesignHash`). It is taken once, so a session that changes
-  `design/` changes neither its own checks nor those of a later task. A `design/` that is missing or that `design.Load`
-  would refuse gives no hash, and the realm's check fails. `--design` counts for every leaf. A record of a passed check
-  holds the hash that the check was given, and the land uses the check again only when it is the leaf's.
+  of its `design/` at the commit that its branch starts from, by the rules of `design.Load`, read from git and kept in
+  the leaf's record in `run.json` (`run.State.DesignHash`). In a graph whose tasks a plan names, such as `change`, that is
+  the leaf's `main` after the plan's approval. It is taken once, so a session that changes `design/` changes neither its
+  own checks nor those of a later task. A `design/` that is missing or that `design.Load` would refuse gives no hash, and
+  the realm's check fails. The hash is of the files as git holds them, so a `.gitattributes` that rewrites a file of
+  `design/` at checkout, such as its line ends, makes the check fail. `--design` counts for every leaf. A record of a
+  passed check holds the hash that the check was given, and the land uses the check again only when it is the leaf's.
+  A leaf whose `design/` git cannot read stops the run where the leaf joins it, before its branch is made, so a resume
+  goes on once it can be read. The start of a run without `--design` says that the run cannot change the `design/` of a
+  website, and names each website of the project whose `design/` is not sound, cannot be read or is not checked out
+  (`Setup.designNotes`); it stops for none of them.
 - Takes a run's resource files: `ygg run --resources DIR` names a folder of reference files with a `resources.yaml`
   that has one key, `files`, a list of entries with a `path` (relative, sub-folders allowed) and a one-line `about`.
   `resources.yaml` is never given to a session. The checks name every problem and exit 2: every file is listed and

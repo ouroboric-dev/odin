@@ -34,6 +34,7 @@ type realmsSetup struct {
 	runtime                            string                       // the realm the project pins as its runtime realm, at its version; "" pins none
 	design                             string                       // the run's design input folder; "" gives none
 	hooks                              run.Hooks
+	built                              func(project string) // when set, called with the project before the run starts
 	project                            *string              // when set, tryRealms stores the project's folder here, so a test can look at it after a refused Start
 	sandbox                            *sandboxfake.Sandbox // when set, the config has a sandbox section and the fake runs the leaves' commands
 }
@@ -102,6 +103,9 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 	project := treetest.Build(t, root)
 	if o.project != nil {
 		*o.project = project
+	}
+	if o.built != nil {
+		o.built(project)
 	}
 	if o.mode == "" {
 		o.mode = "key-points"

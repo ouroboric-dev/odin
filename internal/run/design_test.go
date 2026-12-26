@@ -193,10 +193,11 @@ func TestTheHashOfALeafsOwnDesign(t *testing.T) {
 			}
 			put(t, dir, "later.txt", "not in the commit\n")
 			n := tree.Node{Dir: dir, GitDir: filepath.Join(dir, ".git")}
-			if got, err := ownDesign(ctx, n, commit); err != nil || got != c.want {
-				t.Errorf("ownDesign() = %q, %v; want %q", got, err, c.want)
+			got, why, err := ownDesign(ctx, n, commit)
+			if err != nil || got != c.want || (why == "") != (got != "") || strings.Contains(why, "\n") {
+				t.Errorf("ownDesign() = %q, %q, %v; want %q, and one line that says why when it is none", got, why, err, c.want)
 			}
-			if got, err := ownDesign(ctx, n, strings.Repeat("1", len(commit))); err == nil {
+			if got, _, err := ownDesign(ctx, n, strings.Repeat("1", len(commit))); err == nil {
 				t.Errorf("a commit that is not there gives %q and no error", got)
 			}
 		})

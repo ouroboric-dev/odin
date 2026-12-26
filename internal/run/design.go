@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/design"
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -59,22 +61,71 @@ func (s *State) DesignHash(repo string) string {
 	return s.Leaves[repo].DesignSHA256
 }
 
+// isWebsite says whether the leaves of the realm rl have a user interface, and so a design/.
+func isWebsite(rl *realm.Realm) bool { return rl.Pack.Leaf != nil && rl.Pack.Leaf.UI }
+
+// designNotes is what the start of a run with no design input says, on one line each: that it cannot change the design/ of
+// a website of the project, and which of these it cannot check, with the reason. A task may never touch such a website, so
+// none of it stops the start: a website that cannot be read stops the run when it joins (leafRecord). It checks out
+// nothing.
+func (s *Setup) designNotes(ctx context.Context) []string {
+	var notes []string
+	sites := 0
+	for _, p := range s.projectLeaves() {
+		if slices.Contains(s.Create, p) {
+			continue
+		}
+		rl, err := s.RealmOf(p)
+		if err != nil || !isWebsite(rl) {
+			continue // Prepare refused a leaf with no realm
+		}
+		sites++
+		n, err := tree.Locate(ctx, s.Root, filepath.Join(s.ProjectPath, p))
+		if err == nil && !n.Present {
+			notes = append(notes, fmt.Sprintf("The website %s is not checked out, so nobody has looked at its design/ yet: the run does when a task works there.", p))
+			continue
+		}
+		var hash, why string
+		if err == nil {
+			hash, why, err = ownDesign(ctx, n, "main")
+		}
+		switch {
+		case err != nil:
+			notes = append(notes, fmt.Sprintf("The design/ of the website %s cannot be read, and the run stops if a task works there: %s", p, oneLine(err)))
+		case hash == "":
+			notes = append(notes, fmt.Sprintf("The website %s has no sound design/ on main, so each task there fails its design check: %s. Commit a whole design input at design/ to main, then start a new run.", p, why))
+		}
+	}
+	if sites == 0 {
+		return nil
+	}
+	return append([]string{"This run has no design input, so it cannot change design/ of a website: each is checked against the design/ of the commit that its branch starts from. To change one, change it on main yourself first, then start a new run."}, notes...)
+}
+
+// oneLine is the text of err on one line.
+func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
+
 // ownDesign is the hash of the design/ that the leaf n has at commit, as design.Load gives it for a folder with these
-// files, or "" when it has none that Load would take. It is an error when git cannot read the commit.
-func ownDesign(ctx context.Context, n tree.Node, commit string) (string, error) {
+// files. When it has none that Load would take, the hash is "" and why says on one line what is wrong, with the file. It is
+// an error when git cannot read the commit.
+func ownDesign(ctx context.Context, n tree.Node, commit string) (hash, why string, err error) {
 	repo, err := git.OpenForeign(ctx, n.GitDir, n.Dir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	entries, err := repo.Tree(ctx, commit, leafDesignDir, git.Limits{Files: design.MaxFiles, Bytes: design.MaxBytes})
 	var mode *git.ModeError
 	var name *git.PathError
 	var limit *git.LimitError
-	if errors.As(err, &mode) || errors.As(err, &name) || errors.As(err, &limit) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
+	switch {
+	case errors.As(err, &mode) || errors.As(err, &name) || errors.As(err, &limit):
+		return "", oneLine(err), nil
+	case err != nil:
+		return "", "", err
+	case len(entries) == 0:
+		return "", "there is no design/", nil
+	case entries[0].Name == leafDesignDir:
+		return "", "design is a file, not a folder", nil
 	}
 	files := map[string][]byte{}
 	err = repo.ReadBlobs(ctx, entries, func(e git.Entry, data []byte) error {
@@ -82,11 +133,11 @@ func ownDesign(ctx context.Context, n tree.Node, commit string) (string, error) 
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	in, err := design.FromFiles(leafDesignDir, files)
 	if err != nil {
-		return "", nil // the realm's check says that there is no hash, and fails
+		return "", oneLine(err), nil
 	}
-	return in.SHA256, nil
+	return in.SHA256, "", nil
 }

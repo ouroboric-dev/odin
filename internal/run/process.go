@@ -392,7 +392,7 @@ func prepareProcess(ctx context.Context, o Options, dir string, rv *resolved) (*
 	if err := setup.writeProcessRecord(rv.res.Record); err != nil {
 		return nil, err
 	}
-	setup.pinLibs, setup.notes = rv.pin, rv.notes
+	setup.pinLibs, setup.notes = rv.pin, slices.Concat(rv.notes, setup.notes)
 	return setup, nil
 }
 

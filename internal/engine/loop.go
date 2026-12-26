@@ -370,8 +370,8 @@ func (l *loopSteps) judge(ctx context.Context, rl *realm.Realm, attempt int, nam
 
 // recordCheck keeps, in the leaf's run record, a record of check name when it passed, and drops the check's record
 // when it did not or its service did not answer (change checks-run-once). The record holds what the check read
-// besides the commit: the leaf's main, the realm's hash, the run's design hash and the commit the project records for
-// the consumed contract. A passed check whose main or contract can't be read gets no record, and the record it had
+// besides the commit: the leaf's main, the realm's hash, the leaf's design hash (run.State.DesignHash) and the commit the
+// project records for the consumed contract. A passed check whose main or contract can't be read gets no record, and the record it had
 // goes: a missing record only means its checks run again. A leaf the run does not track has no records. The ladder
 // saves run.json with each rung.
 func (l *loopSteps) recordCheck(ctx context.Context, rl *realm.Realm, attempt int, name string, passed bool, form string) {

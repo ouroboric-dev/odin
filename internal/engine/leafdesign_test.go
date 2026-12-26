@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
 )
@@ -66,6 +68,12 @@ func builds(id, file, content string) string {
 // websites is a run of the tasks nodes on the websites of leaves, whose realm says that its leaf has a user interface.
 func websites(t *testing.T, nodes, steps, designDir string, leaves map[string]map[string]string) (*run.Run, *sandboxfake.Sandbox) {
 	t.Helper()
+	o := websitesSetup(t, nodes, steps, designDir, leaves)
+	return startRealms(t, o), o.sandbox
+}
+
+func websitesSetup(t *testing.T, nodes, steps, designDir string, leaves map[string]map[string]string) realmsSetup {
+	t.Helper()
 	web := acceptanceRealm("web-toy", "", false, "registry.npmjs.org", "")
 	web.pack = "leaf:\n  ui: true\n  description: A website\n  template: templates/leaf\n  first_commit: [LICENSE]\n  implementer: p.md\n  checks: [unit]\nchecks:\n" + typedCheck(t, "unit", nil, nil) + "  gate: [\"true\"]\n" + toySandboxBlock(false, "registry.npmjs.org")
 	web.files["templates/leaf/LICENSE"] = "licence\n"
@@ -73,10 +81,128 @@ func websites(t *testing.T, nodes, steps, designDir string, leaves map[string]ma
 	for p := range leaves {
 		realms[p] = "web-toy"
 	}
-	fake := &sandboxfake.Sandbox{}
-	r := startRealms(t, realmsSetup{mode: "unattended", nodes: nodes, script: "steps:\n" + steps, realms: []realmFiles{web},
-		leaves: realms, leafFiles: leaves, design: designDir, sandbox: fake})
-	return r, fake
+	return realmsSetup{mode: "unattended", nodes: nodes, script: "steps:\n" + steps, realms: []realmFiles{web},
+		leaves: realms, leafFiles: leaves, design: designDir, sandbox: &sandboxfake.Sandbox{}}
+}
+
+// unreadable has Odin refuse to read the leaf at repo of project, as a partial clone; readable takes that back.
+func unreadable(t *testing.T, project, repo string) { promisorOf(t, project, repo, "true") }
+func readable(t *testing.T, project, repo string)   { promisorOf(t, project, repo, "false") }
+
+func promisorOf(t *testing.T, project, repo, promisor string) {
+	t.Helper()
+	withLeaves(t, project, repo)
+	if _, err := git.Run(bg, filepath.Join(project, repo), "config", "remote.origin.promisor", promisor); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func withLeaves(t *testing.T, project string, repos ...string) {
+	t.Helper()
+	if _, err := git.Run(bg, project, append([]string{"submodule", "update", "--init", "--"}, repos...)...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func openWithFake(project, id string, fake *sandboxfake.Sandbox) (*run.Run, error) {
+	return run.OpenWith(bg, project, id, "", run.Hooks{NewSandbox: func(*run.SandboxSetup, string) (gungnir.Sandbox, error) { return fake, nil }})
+}
+
+// A website that cannot be read when the run takes it stops the run, and leaves nothing behind: the run goes on once it
+// can be read. Here at the start, and at a resume that starts one website and stops at the next.
+func TestAStartThatCannotReadADesignGoesOnOnceItCan(t *testing.T) {
+	t.Parallel()
+	shop, shopHash := ownDesign(t, "")
+	site, siteHash := ownDesign(t, "/* the site */\n")
+	o := websitesSetup(t, websiteNodes("shop", "repos/shop")+websiteNodes("site", "repos/site"),
+		builds("shop", "a.txt", "a")+builds("site", "a.txt", "a"), "", map[string]map[string]string{"repos/shop": shop, "repos/site": site})
+	var project string
+	o.built = func(p string) {
+		project = p
+		unreadable(t, p, "repos/shop")
+	}
+	_, err := tryRealms(t, o)
+	var failed *run.Failed
+	if !errors.As(err, &failed) || !strings.Contains(err.Error(), "repos/shop") {
+		t.Fatalf("Start() = %v, want a run that failed on repos/shop", err)
+	}
+	readable(t, project, "repos/shop")
+	unreadable(t, project, "repos/site")
+	if _, err := openWithFake(project, failed.ID, o.sandbox); err == nil || !strings.Contains(err.Error(), "repos/site") {
+		t.Fatalf("the first resume = %v, want a refusal on repos/site", err)
+	}
+	readable(t, project, "repos/site")
+	r, err := openWithFake(project, failed.ID, o.sandbox)
+	if err != nil {
+		t.Fatalf("the second resume = %v", err)
+	}
+	t.Cleanup(func() { r.Close() })
+	toTheEnd(t, r)
+	wantHashes(t, r, o.sandbox, "repos/shop", shopHash, shopHash)
+	wantHashes(t, r, o.sandbox, "repos/site", siteHash, siteHash)
+}
+
+// The same for a website that joins a run that is under way.
+func TestAWebsiteThatJoinsAndCannotBeReadJoinsOnceItCan(t *testing.T) {
+	t.Parallel()
+	shop, _ := ownDesign(t, "")
+	site, hash := ownDesign(t, "/* the site */\n")
+	r, _ := websites(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), "", map[string]map[string]string{"repos/shop": shop, "repos/site": site})
+	unreadable(t, r.Project, "repos/site")
+	if err := r.AddLeaf(bg, "repos/site"); err == nil || !strings.Contains(err.Error(), "repos/site") {
+		t.Fatalf("AddLeaf() = %v, want an error that names the website", err)
+	}
+	if _, ok := r.State.Leaves["repos/site"]; ok {
+		t.Error("the website has a record")
+	}
+	readable(t, r.Project, "repos/site")
+	if err := r.AddLeaf(bg, "repos/site"); err != nil {
+		t.Fatalf("the second AddLeaf() = %v", err)
+	}
+	if got := r.State.Leaves["repos/site"].DesignSHA256; got != hash {
+		t.Errorf("the website has the hash %q, want %s", got, hash)
+	}
+}
+
+// A run with no design input says at its start that it cannot change the design/ of a website, and names each website
+// whose design/ is not sound, also one that no task may ever touch, which never stops the start.
+func TestAStartSaysWhatItCannotDoWithTheDesigns(t *testing.T) {
+	t.Parallel()
+	sound, _ := ownDesign(t, "")
+	unsound, _ := ownDesign(t, "")
+	unsound["design/logo/.gitignore"] = "*.png\n"
+	broken, _ := ownDesign(t, "")
+	delete(broken, "design/tokens.json")
+	leaves := map[string]map[string]string{"repos/shop": sound, "repos/dotgit": unsound, "repos/half": broken, "repos/none": {}, "repos/shut": sound, "repos/away": unsound}
+	o := websitesSetup(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), "", leaves)
+	o.built = func(p string) {
+		withLeaves(t, p, "repos/dotgit", "repos/half", "repos/none")
+		unreadable(t, p, "repos/shut")
+	}
+	r := startRealms(t, o)
+	if len(r.Notes) != 6 {
+		t.Fatalf("the start says %d things, want 6:\n%s", len(r.Notes), strings.Join(r.Notes, "\n"))
+	}
+	for i, want := range [][]string{
+		{"cannot change design/ of a website", "on main yourself first"},
+		{"repos/away", "not checked out"},
+		{"repos/dotgit", "logo/.gitignore", "git file"},
+		{"repos/half", "tokens.json"},
+		{"repos/none", "there is no design/"},
+		{"repos/shut", "cannot be read", "partial clone"},
+	} {
+		for _, w := range want {
+			if !strings.Contains(r.Notes[i], w) || strings.Contains(r.Notes[i], "\n") {
+				t.Errorf("the note %q lacks %q, or is more than one line", r.Notes[i], w)
+			}
+		}
+	}
+	toTheEnd(t, r)
+
+	dir, _ := designFixture(t)
+	if r, _ := websites(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), dir, leaves); len(r.Notes) != 0 {
+		t.Errorf("a run with a design input says %q", r.Notes)
+	}
 }
 
 func toTheEnd(t *testing.T, r *run.Run) {
@@ -109,7 +235,7 @@ func wantHashes(t *testing.T, r *run.Run, fake *sandboxfake.Sandbox, repo string
 	}
 }
 
-// Without a design input for the run, each website is checked against its own design/, as it was when the run started.
+// Without a design input for the run, each website is checked against its own design/, as its branch started from it.
 func TestEachWebsiteIsGivenTheHashOfItsOwnDesign(t *testing.T) {
 	t.Parallel()
 	shop, shopHash := ownDesign(t, "")
