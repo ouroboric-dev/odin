@@ -45,7 +45,7 @@
   var cleanLogs = {};    // run id -> the log of its last delete, which ended with the run still listed, or did not end well
   var cleanTimer = 0;
   var del = null;        // the parts of the delete's dialog, made at the first press of a delete
-  var target = { id: '', level: '', asked: 0, plan: null, seen: false, phase: '' }; // what the dialog is for, and where it is
+  var target = { id: '', level: '', asked: 0, plan: null, seen: false, copy: false, phase: '' }; // what the dialog is for, and where it is
 
   function byId(id) { return document.getElementById(id); }
   function make(tag, cls, text) {
@@ -336,7 +336,8 @@
     d.box.type = 'checkbox';
     d.box.id = 'clean-discard';
     d.box.addEventListener('change', readPlan);
-    d.boxWrap.append(d.box, make('span', '', 'Discard work no pull request holds'));
+    d.boxWords = make('span');
+    d.boxWrap.append(d.box, d.boxWords);
     d.log = make('pre', 'file clean-log');
     d.log.id = 'clean-log';
     d.cancel = command('', 'close', 'Cancel', function () { d.dialog.close(); });
@@ -377,6 +378,8 @@
     // Once it is confirmed, the level is no longer a choice: only the level chosen stays on view, so it reads plainly.
     del.radios.forEach(function (r, i) { r.disabled = busy; del.rows[i].hidden = busy && !r.checked; });
     var o = YggClean.offer(target.plan, del.box.checked, target.seen);
+    if (YggClean.inCopy(target.plan)) target.copy = true; // kept while the plan is read again
+    del.boxWords.textContent = YggClean.boxWords(target.copy);
     del.box.disabled = busy;
     del.boxWrap.hidden = busy || !o.box;
     del.confirm.hidden = busy || o.confirm === 'hidden';
@@ -392,7 +395,7 @@
 
   function openDelete(id) {
     if (!del) del = makeDelete();
-    target = { id: id, level: '', asked: target.asked + 1, plan: null, seen: false, phase: cleaning[id] ? 'cleaning' : '' };
+    target = { id: id, level: '', asked: target.asked + 1, plan: null, seen: false, copy: false, phase: cleaning[id] ? 'cleaning' : '' };
     if (cleanNote.id === id) { cleanNote = { id: '', text: '', gone: false }; note(''); } // its words are in the dialog now
     del.radios.forEach(function (r) { r.checked = r.value === cleaning[id]; }); // none, unless it is being deleted
     del.box.checked = false; // never ticked for the person

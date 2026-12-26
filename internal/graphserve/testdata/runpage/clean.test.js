@@ -688,6 +688,32 @@ async function pageFlows() {
   page.confirm().click();
   await settle();
   assert.strictEqual(page.posts().length, 1, "one POST for two presses");
+  // The box says what a tick lets go: of a run in a copy, all that is nowhere else. It says so while the plan is read again
+  // too, and for the next run it is as before.
+  page = boot();
+  await settle();
+  await page.openDelete("r1");
+  const boxWords = () => byId(page, "clean-discard-wrap").textContent;
+  page.state.plan = async () => reply(200, { decision: "refused", reason: COPY, bytes: 0, level: "run" });
+  page.choose("run");
+  await settle();
+  assert.strictEqual(byId(page, "clean-discard-wrap").hidden, false);
+  assert.strictEqual(boxWords(), "Discard work that is nowhere else");
+  const ticked = [];
+  page.state.plan = () => new Promise((resolve) => ticked.push(resolve));
+  page.tick(true);
+  await settle();
+  assert.strictEqual(boxWords(), "Discard work that is nowhere else", "while the plan is read");
+  ticked.shift()(reply(200, { decision: "ok", reason: "", bytes: 4096, level: "run", copy: "/w/runs/r1" }));
+  await settle();
+  assert.strictEqual(boxWords(), "Discard work that is nowhere else", "and once it is read");
+  page.dialog().close();
+  await page.openDelete("r2");
+  page.state.plan = async () => reply(200, { decision: "refused", reason: UNPUSHED, bytes: 0, level: "run" });
+  page.choose("run");
+  await settle();
+  assert.strictEqual(boxWords(), "Discard work no pull request holds", "a run in place");
+
   // M4: a new level forgets the unpushed refusal of the old one: no box, no confirm while its plan is read.
   page = boot();
   await settle();
