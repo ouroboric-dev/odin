@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -62,6 +65,41 @@ func TestReportRedactHidesSecrets(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(run.Dir(dir, id), "report.md")); err == nil {
 		t.Error("--redact wrote report.md")
+	}
+}
+
+// The login name of the person who answered stays in the ledger: no event that may hold it is evidence.
+func TestReportRedactLeavesTheLoginNameOut(t *testing.T) {
+	t.Parallel()
+	dir, config := project(t, "script.yaml", "mode: key-points\n")
+	id, _ := walk(t, dir, config)
+	s, err := run.LoadState(run.Dir(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := ledger.Open(filepath.Join(run.Dir(dir, id), "ledger.jsonl"), s.Ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := 0
+	for _, name := range gungnir.Events() { // each event of the schema that may hold the name
+		e := gungnir.Event{Name: name, Run: id, Repository: "repos/api", Login: "sam-the-approver", Time: time.Now().UTC()}
+		if l.Append(e) == nil {
+			named++
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if named < 3 {
+		t.Fatalf("%d events hold the name, want gate_approved, part_merged and part_live at least", named)
+	}
+	code, out, errOut := ygg(t, "run", "report", id, "--redact", "--project", dir)
+	if code != ExitDone || !strings.Contains(out, `"event":"run_started"`) {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if strings.Contains(out+errOut, "sam-the-approver") {
+		t.Errorf("the evidence names the person who answered:\n%s%s", out, errOut)
 	}
 }
 

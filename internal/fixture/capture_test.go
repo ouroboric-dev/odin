@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/ledger"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -306,6 +307,43 @@ func TestCaptureTimes(t *testing.T) {
 	}
 	if want := "proj/.factory/runs/" + tinyRun + "/gate.yaml:2"; !strings.Contains(warnings.String(), want) {
 		t.Errorf("the warnings do not name %s:\n%s", want, warnings.String())
+	}
+}
+
+// TestCaptureDropsTheLoginName adds the events that name the person who answered to the run's ledger: the fixture, which
+// is public, has the events and not the name.
+func TestCaptureDropsTheLoginName(t *testing.T) {
+	out := generated(t)
+	dir := run.Dir(filepath.Join(out, "proj"), tinyRun)
+	s, err := run.LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := ledger.Open(filepath.Join(dir, "ledger.jsonl"), s.Ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []gungnir.EventName{gungnir.EventGateApproved, gungnir.EventPartMerged, gungnir.EventPartLive}
+	for _, name := range names {
+		e := gungnir.Event{Name: name, Run: tinyRun, Repository: "repos/tiny", Commit: strings.Repeat("a", 40), Login: "sam-the-approver", Time: clock.UTC()}
+		if err := l.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files := fixtureFiles(t, capture(t, out, filepath.Join(out, "store"), tinyOptions(t)))
+	for p, text := range files {
+		if strings.Contains(text, "sam-the-approver") || strings.Contains(text, "ygg.person.login") {
+			t.Errorf("%s holds the login name", p)
+		}
+	}
+	led := files["template/proj/.factory/runs/"+tinyRun+"/ledger.jsonl"]
+	for _, name := range names {
+		if !strings.Contains(led, `"event":"`+string(name)+`"`) {
+			t.Errorf("the captured ledger has no %s", name)
+		}
 	}
 }
 

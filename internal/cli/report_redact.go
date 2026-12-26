@@ -19,7 +19,8 @@ import (
 
 const redacted = "[REDACTED]"
 
-// evidenceEvents are the ledger events ygg run report --redact keeps.
+// evidenceEvents are the ledger events ygg run report --redact keeps, whole. None may hold the login name of a person who
+// answered: gate_approved, part_merged and part_live do.
 var evidenceEvents = map[string]bool{
 	"run_started": true, "run_resumed": true, "run_finished": true, "run_failed": true, "run_paused": true,
 	"node_finished": true, "node_failed": true, "loop_attempt": true, "finding_raised": true,

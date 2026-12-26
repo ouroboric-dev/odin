@@ -271,8 +271,8 @@ func retroNote(c transcriptCopy) string {
 
 // copyLedger copies the ledger at src to dst, a new file. The lines of the grade nodes (grades) lose their result
 // and note, the grade's own words, such as a refusal that names the suite's scenarios; the grade_* events carry
-// totals only and are copied as they are. The operator's judged lines, which hold a score, are left out. The copy is
-// for reading: its hash chain does not hold.
+// totals only and are copied as they are. The operator's judged lines, which hold a score, are left out, and so is the
+// login name of a person who answered. The copy is for reading: its hash chain does not hold.
 func copyLedger(src, dst string, grades []string) error {
 	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -312,24 +312,29 @@ func copyLedger(src, dst string, grades []string) error {
 // ledgerLine is one line of the ledger as the retrospective's copy holds it; nil leaves it out.
 func ledgerLine(line []byte, grades []string) ([]byte, error) {
 	var head struct {
-		Node string            `json:"ygg.node.id"`
-		Name gungnir.EventName `json:"event"`
+		Node  string            `json:"ygg.node.id"`
+		Name  gungnir.EventName `json:"event"`
+		Login string            `json:"ygg.person.login"`
 	}
 	if err := json.Unmarshal(line, &head); err != nil {
 		return nil, err
 	}
+	grade := slices.Contains(grades, head.Node)
 	switch {
 	case head.Name == gungnir.EventJudged:
 		return nil, nil
-	case !slices.Contains(grades, head.Node):
+	case !grade && head.Login == "":
 		return line, nil
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(line, &fields); err != nil {
 		return nil, err
 	}
-	delete(fields, "ygg.result")
-	delete(fields, "ygg.note")
+	delete(fields, "ygg.person.login")
+	if grade {
+		delete(fields, "ygg.result")
+		delete(fields, "ygg.note")
+	}
 	return json.Marshal(fields)
 }
 
