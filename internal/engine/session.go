@@ -167,7 +167,7 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 			task.Gateway = gs.Gateway()
 		}
 		if r.Gateway != nil { // a rejected token ends every live session, also one of a role that needs no gateway
-			actx, live = untilRejected(actx, r.Gateway)
+			actx, live = untilLost(actx, r.Gateway, gs != nil)
 		}
 		began := time.Now()
 		var res gungnir.Result

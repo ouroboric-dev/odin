@@ -32,6 +32,9 @@ type world struct {
 	engine  []string // the calls on the engine, and "start"
 	wrote   []string // the lines that ygg wrote
 	starts  []gleipnir.Spec
+	per     [][]string          // the lines that ygg wrote to each start
+	dying   []func(int, string) // ends each start
+	starter func(n int) error   // run at each start, the first is 1; an error fails it
 	lookups int
 
 	internal, ipv6 bool
@@ -184,9 +187,20 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 	w.mu.Lock()
 	name := "ygg-gateway-" + spec.Run + "-" + strconv.Itoa(len(w.starts))
 	w.starts = append(w.starts, spec)
+	n := len(w.starts)
+	w.per = append(w.per, nil)
 	w.running[name] = true
-	reply := w.reply
+	reply, starter := w.reply, w.starter
 	w.mu.Unlock()
+	if starter != nil {
+		if err := starter(n); err != nil {
+			w.mu.Lock()
+			delete(w.running, name)
+			w.dying = append(w.dying, nil)
+			w.mu.Unlock()
+			return nil, err
+		}
+	}
 	if reply == nil {
 		reply = good
 	}
@@ -211,6 +225,7 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 	}
 	w.mu.Lock()
 	w.say, w.die = say, die
+	w.dying = append(w.dying, die)
 	w.mu.Unlock()
 	go func() {
 		for s := bufio.NewScanner(inR); ; {
@@ -227,6 +242,7 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 			_ = json.Unmarshal(s.Bytes(), &m)
 			w.mu.Lock()
 			w.wrote = append(w.wrote, s.Text())
+			w.per[n-1] = append(w.per[n-1], s.Text())
 			w.mu.Unlock()
 			for k, v := range m {
 				value, _ := v.(map[string]any)
@@ -236,7 +252,8 @@ func (w *world) start(_ context.Context, _ gleipnir.Engine, spec gleipnir.Spec) 
 		die(gleipnir.ExitClosed, "standard input closed")
 	}()
 	return &process{name: name, stdin: inW, stdout: outR,
-		wait: func() (int, string) { <-end; return code, reason },
+		wait:    func() (int, string) { <-end; return code, reason },
+		address: func(context.Context) (string, error) { return "10.89.0.2", nil },
 		remove: func(context.Context) error {
 			_ = inW.Close()
 			w.note("remove " + name)
@@ -432,7 +449,7 @@ func TestTheNetworkIsCheckedFirst(t *testing.T) {
 		"a container there": {func(w *world) { w.containers = []string{"another"} }, "another", false},
 		"a container that comes": {func(w *world) {
 			w.reply = func(w *world, key string, value map[string]any, say func(string)) {
-				if key == "token" {
+				if key == "beat" { // before the ready that good says at the first one
 					w.mu.Lock()
 					w.containers = []string{"came-later"}
 					w.mu.Unlock()
@@ -709,6 +726,8 @@ func TestNothingHoldsTheToken(t *testing.T) {
 	var mu sync.Mutex
 	o := w.options()
 	o.Observe = func(l Line) { mu.Lock(); seen = append(seen, l); mu.Unlock() }
+	var shown []string
+	o.Say = func(l string) { mu.Lock(); shown = append(shown, l); mu.Unlock() }
 	g := open(t, o)
 	s := begin(t, g)
 	placeholder = s.Gateway().Placeholder
@@ -716,11 +735,13 @@ func TestNothingHoldsTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.say(`{"x":"` + madeUp + `"}`) // a line that ygg does not know ends the gateway, and is not quoted
-	waitFor(t, "the end", func() bool { _, err := g.Begin(t.Context(), []string{"m"}); return err != nil })
-	_, err := g.Begin(t.Context(), []string{"m"})
+	w.up(t, 2)
 	mu.Lock()
 	defer mu.Unlock()
-	said := strings.Join(w.calls(), "\n") + err.Error() + quote(seen) + quote(w.starts)
+	if len(shown) != 1 {
+		t.Errorf("the terminal got %q", shown)
+	}
+	said := strings.Join(w.calls(), "\n") + strings.Join(shown, "\n") + quote(seen) + quote(w.starts)
 	for _, secret := range []string{madeUp, placeholder} {
 		if strings.Contains(said, secret) {
 			t.Errorf("the token or a placeholder is in: %s", said)

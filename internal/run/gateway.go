@@ -15,6 +15,8 @@ type Gateway interface {
 	Begin(ctx context.Context, key, role string) (GatewaySession, error)
 	// Rejected is closed when the provider has rejected the token.
 	Rejected() <-chan struct{}
+	// GivenUp is closed when the gateway cannot be started again: its live sessions then end.
+	GivenUp() <-chan struct{}
 }
 
 // GatewaySession is one try of a session at the gateway.

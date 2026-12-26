@@ -1179,12 +1179,27 @@ names a need for it.
   a session has a name and a placeholder of 128 random bits of its own. It starts after the gateway said `begun` for it,
   and `ygg` sends `end` when it is over. The report `ended` is waited for 10 seconds, and 20 seconds for a session that
   had a 401. A line that `ygg` does not know, or one that it cannot read, ends the gateway.
+- **Memory and sessions.** The gateway's container gets 128 MiB, and 128 MiB more for each session that the graph may
+  run at once. No more than that number are live at the gateway: one more waits until one has ended.
 - **Nothing blocks for ever.** A write that the gateway does not take for 10 seconds closes its input, and the gateway's
   end says that it took none. A `begun` is
   waited for 30 seconds. A session with no model is not begun, since the gateway would end for every session.
 - **The engine's client** runs in a process group of its own, so an interrupt of the terminal does not end a removal.
-- **The end.** The container and the network are removed when the run ends, is interrupted or panics. A gateway that
-  ends by itself is not started again yet.
+- **A gateway that ends** while its `ygg` lives is started again at the same address, so the firewall's rules stay
+  right. Its first lines are the token, the addresses and a `begin` for each live session, and only then a beat, since it
+  listens at the first beat. `ygg` keeps the token in its memory for this, so the credential's command runs once. A
+  session that begins while it is down waits for it. A session that ends then has no report. Each restart is one line in
+  the terminal and in the log. A session that was live has met the gateway's end unless an answer of it follows.
+- **When `ygg` gives up:** at the fourth end within ten minutes, at the tenth end of the gateway's life, and after three
+  first starts that fail. A start that is not ready within a minute is ended and counts. The live sessions end, and the
+  run stops with `the gateway ended N times in M minutes (last: <reason>). This is a fault of the factory, and no attempt
+  was spent. Run: ygg doctor. Then: ygg run resume <run-id>`, with no other hint under it.
+- **The end.** The container and the network are removed when the run ends, is interrupted or panics.
+- **The log** `gateway.jsonl`, in the run's folder, holds one JSON object a line: a session's counts by path, model and
+  status, its refusals, the value of `anthropic-ratelimit-unified-status` of a 429, and each restart. A session has at
+  most 200 lines, and then one that says how many were left out. Of the refusals with no live placeholder the first 100
+  are written, and then lines that count the rest, at most one a minute and one when the gateway ends. The token and the
+  placeholders are taken out of every value.
 - **The token** is in no file, argument, variable, message or log of `ygg`, and neither is a placeholder.
 
 ### How a failed session is judged
@@ -1224,8 +1239,7 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
   that runner and pins them. They count only at the end of the error, since the error of another failure ends with what
   the program wrote on standard error.
 - **Who gives the gateway.** The engine asks the run's `Gateway` for each try and ends it afterwards. No run has one
-  yet. The restarts, the limit on them and the error that says the gateway cannot be started again come with
-  credential-gateway-claude-code-T021.
+  yet.
 
 ## Metrics
 

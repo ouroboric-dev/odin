@@ -101,6 +101,8 @@ func TestAWriteThatBlocks(t *testing.T) {
 	w := newWorld()
 	o := w.options()
 	o.writeWait, o.beginWait = 200*time.Millisecond, time.Second
+	said := make(chan string, 1)
+	o.Say = func(l string) { said <- l }
 	g := open(t, o)
 	resume := make(chan struct{})
 	w.mu.Lock()
@@ -122,12 +124,15 @@ func TestAWriteThatBlocks(t *testing.T) {
 	}
 	close(resume) // the gateway reads again, and finds its input closed
 	select {
-	case <-g.dead:
+	case line := <-said:
+		if !strings.Contains(line, "the gateway took no input for 200ms") {
+			t.Errorf("the restart says %q", line)
+		}
 	case <-time.After(5 * time.Second):
-		t.Error("the input was not closed")
+		t.Fatal("the input was not closed, or the gateway not started again")
 	}
-	if _, err := g.Begin(context.Background(), []string{"claude-sonnet-5"}); err == nil ||
-		!strings.Contains(err.Error(), "the gateway took no input for 200ms") {
+	w.up(t, 2)
+	if _, err := g.Begin(context.Background(), []string{"claude-sonnet-5"}); err != nil {
 		t.Errorf("Begin() after it = %v", err)
 	}
 }

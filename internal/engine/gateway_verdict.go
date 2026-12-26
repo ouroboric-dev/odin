@@ -120,9 +120,11 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 	}
 	switch {
 	case errors.Is(rep.Gone, gateway.ErrGivenUp):
-		return factory(rep.Gone.Error() + ".")
+		return as(gungnir.FailureInfra, givenUpMessage(rep.Gone), true)
 	case rep.Gone != nil:
 		return transient("the gateway ended while the session ran: " + rep.Gone.Error() + ".")
+	case rep.Died != nil: // it was started again, and no answer of the session followed
+		return transient("the gateway ended while the session ran: " + rep.Died.Error() + ".")
 	case rep.Cut:
 		return transient("the connection to the provider broke, and no answer followed.")
 	case rep.NoReport:
@@ -133,6 +135,10 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 	}
 	return res, err
 }
+
+// givenUpMessage is the message of a gateway that cannot be started again. It says itself what to do, so no hint
+// follows it.
+func givenUpMessage(err error) string { return err.Error() + "." + held }
 
 // rejectedMessage is the proposal's message of the first row, the only one that says to replace the token. It names
 // where the token comes from: the config's command, or else the variable. also is said before the command to run, which
@@ -220,17 +226,27 @@ func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.Gatewa
 		if ctx.Err() != nil {
 			return nil, ctx.Err() // the operator's interrupt, which is no fault of the factory
 		}
+		if errors.Is(err, gateway.ErrGivenUp) {
+			return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{givenUpMessage(err), true}}
+		}
 		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{Msg: err.Error() + "." + noSpend}}
 	}
 	return s, nil
 }
 
-// untilRejected ends the session's context when the provider rejects the token: every live session stops at once.
-func untilRejected(ctx context.Context, g run.Gateway) (context.Context, context.CancelFunc) {
+// untilLost ends the session's context when the provider rejects the token: every live session stops at once. One that
+// holds a placeholder (holds) also ends when the gateway cannot be started again.
+func untilLost(ctx context.Context, g run.Gateway, holds bool) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
+	var givenUp <-chan struct{}
+	if holds {
+		givenUp = g.GivenUp()
+	}
 	go func() {
 		select {
 		case <-g.Rejected():
+			cancel()
+		case <-givenUp:
 			cancel()
 		case <-ctx.Done():
 		}
