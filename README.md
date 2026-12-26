@@ -309,10 +309,14 @@ of your repositories and no recorded push holds (with the refs of the copy that 
 are changed or not in git, files in the folder of a submodule that `ygg` did not check out, and linked working trees. Files that git
 ignores and the run's own records do not count. A commit that only a detached `HEAD`, a stash, a bisect or a reflog of yours holds
 counts as nowhere else. One whose branch you deleted after a squash merge is held when a merge of it into your default branch, the local one
-or what you last fetched from `origin`, has no conflict and changes nothing. The plan then says that the commits themselves go. It is
+or what you last fetched from `origin`, has no conflict and changes nothing. The newer of the two is asked, and both when they have diverged: `git pull`
+brings them together. The plan then says that the commits themselves go. It is
 not held when the change was reverted there, when only a part of it was merged, when the same lines changed since, when a commit of
-the run took back a file that an earlier one had changed, or when `ygg` cannot tell; the message then says that the branch is gone.
-A commit that only a reflog of the copy holds is not looked for. What `ygg` cannot tell keeps the copy too. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
+the run added a file that a later one took away and its content is in no file any more, or when `ygg` cannot tell; the message then says that
+the branch is gone and what to do. A repository that the run created has no default branch that `ygg` knows of once it has an address, until a push is recorded or
+`git remote set-head origin --auto` asks for it. A rebase or a merge in the copy that has not ended keeps the copy.
+`ygg` does not name a commit that only a reflog of the copy holds, a repository inside the copy that git ignores, a file of your own under
+`.factory/`, or a changed file mode where `core.fileMode` is off: take out what you want of these first. What `ygg` cannot tell keeps the copy too. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
 of `config.yaml`, when a link stands in place of it, `runs/`, the project's copy or `copy.json`, or when the copy holds
 another run or a bump, or a `ygg` works in it, or when anything but the project's copy and `copy.json` lies in `<work>/runs/<id>`. A removal of a copy that stops halfway
 says what to do: the same command with `--discard-unpushed` then ends it. No folder that something is mounted in is removed at any level: unmount it first. A run those flags cannot judge, whose `run.json` cannot be read or has no last

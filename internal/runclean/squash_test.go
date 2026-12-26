@@ -29,6 +29,15 @@ func change(t *testing.T, dir, file, body string) string {
 	return gitIn(t, dir, "rev-parse", "HEAD")
 }
 
+// fork moves origin/main of the repository at dir to what make adds to main, which stays where it is.
+func fork(t *testing.T, dir string, make func()) {
+	t.Helper()
+	at := gitIn(t, dir, "rev-parse", "HEAD")
+	make()
+	gitIn(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	gitIn(t, dir, "reset", "-q", "--hard", at)
+}
+
 // Work that was squash-merged is in the operator's main, and the copy goes with its commits.
 func TestASquashMergeHoldsTheWork(t *testing.T) {
 	t.Parallel()
@@ -77,8 +86,53 @@ func TestASquashMergeHoldsTheWork(t *testing.T) {
 		"a commit that changes nothing": {func(t *testing.T, w world) {
 			gitIn(t, w.leaf("engine/a"), "commit", "-q", "--allow-empty", "-m", "nothing")
 			w.deliver(t)
+			gitIn(t, w.theirs("engine/a"), "branch", "-q", "-D", "ygg/"+idA)
+		}, []string{"1 commit(s) of engine/a change nothing in the end, and go"}},
+		"on both of two mains that differ": {func(t *testing.T, w world) {
+			twice(t, w)
+			dir := w.theirs("engine/a")
+			squash(t, dir)
+			fork(t, dir, func() { change(t, dir, "b.txt", "theirs\n") })
+			change(t, dir, "c.txt", "mine\n")
+		}, []string{strings.Replace(note, "in main", "in main and origin/main", 1)}},
+		"reverted on an older main alone": {func(t *testing.T, w world) {
+			twice(t, w)
+			dir := w.theirs("engine/a")
+			squash(t, dir)
+			gitIn(t, dir, "revert", "--no-edit", "HEAD")
+			gitIn(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+			gitIn(t, dir, "revert", "--no-edit", "HEAD")
+		}, []string{note}},
+		"files that the run took back": {func(t *testing.T, w world) {
+			leaf := w.leaf("engine/a")
+			change(t, leaf, "old name.txt", "one\n")
+			change(t, leaf, ".keep", "")
+			change(t, leaf, "README.md", "on the way\n")
+			gitIn(t, leaf, "mv", "old name.txt", "new.txt")
+			gitIn(t, leaf, "rm", "-q", ".keep")
+			gitIn(t, leaf, "commit", "-q", "-m", "a new name")
+			gitIn(t, leaf, "checkout", "-q", w.base["engine/a"], "--", "README.md")
+			gitIn(t, leaf, "commit", "-q", "-m", "back")
+			w.deliver(t)
 			squash(t, w.theirs("engine/a"))
-		}, []string{strings.Replace(note, "2 ", "1 ", 1)}},
+		}, []string{strings.Replace(note, "2 ", "5 ", 1)}},
+		"files that went and lost nothing": {func(t *testing.T, w world) {
+			leaf := w.leaf("engine/a")
+			readme, err := os.ReadFile(filepath.Join(leaf, "README.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(t, leaf, "copy.txt", string(readme))
+			gitIn(t, leaf, "rm", "-q", "copy.txt")
+			change(t, leaf, "README.md", "on the way\n")
+			gitIn(t, leaf, "rm", "-q", "README.md")
+			change(t, leaf, "a.txt", "one\n")
+			gitIn(t, leaf, "rm", "-q", "a.txt")
+			gitIn(t, leaf, "commit", "-q", "-m", "without a")
+			change(t, leaf, "a.txt", "two\n")
+			w.deliver(t)
+			squash(t, w.theirs("engine/a"))
+		}, []string{strings.Replace(note, "2 ", "5 ", 1)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -98,7 +152,8 @@ func TestASquashMergeHoldsTheWork(t *testing.T) {
 // What a merge into main would change, or ygg cannot tell, is not held.
 func TestWhatNoSquashMergeHolds(t *testing.T) {
 	t.Parallel()
-	const gone = "that branch is gone. If it was squash-merged"
+	const gone = "that branch is gone. ygg did not find all its changes in your main"
+	const apart = ", and the two have diverged: bring them together (git pull) and try again"
 	for name, c := range map[string]struct {
 		make  func(t *testing.T, w world, dir string)
 		words []string
@@ -140,12 +195,74 @@ func TestWhatNoSquashMergeHolds(t *testing.T) {
 			w.deliver(t)
 			squash(t, dir)
 		}, []string{"engine/a: 1 commit(s), at refs/ygg/" + idA + "/discarded/1"}, []string{gone, "refs/heads/main"}},
+		"reverted on the main that was fetched": {func(t *testing.T, w world, dir string) {
+			change(t, w.leaf("engine/a"), "a.txt", "one\n")
+			w.deliver(t)
+			squash(t, dir)
+			fork(t, dir, func() { gitIn(t, dir, "revert", "--no-edit", "HEAD") })
+		}, []string{"engine/a: 1 commit(s)", gone + " (as last fetched)"}, []string{apart}},
+		"reverted on the local main": {func(t *testing.T, w world, dir string) {
+			change(t, w.leaf("engine/a"), "a.txt", "one\n")
+			w.deliver(t)
+			squash(t, dir)
+			gitIn(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+			gitIn(t, dir, "revert", "--no-edit", "HEAD")
+		}, []string{"engine/a: 1 commit(s)", gone + " (as last fetched)"}, []string{apart}},
+		"on one of two mains that differ": {func(t *testing.T, w world, dir string) {
+			change(t, w.leaf("engine/a"), "a.txt", "one\n")
+			w.deliver(t)
+			fork(t, dir, func() { change(t, dir, "b.txt", "theirs\n") })
+			squash(t, dir)
+		}, []string{"engine/a: 1 commit(s)", "that branch is gone. Changes of it are in main and not in origin/main" + apart}, []string{gone}},
+		"on the other of two mains that differ": {func(t *testing.T, w world, dir string) {
+			change(t, w.leaf("engine/a"), "a.txt", "one\n")
+			w.deliver(t)
+			start := gitIn(t, dir, "rev-parse", "HEAD")
+			squash(t, dir)
+			gitIn(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+			gitIn(t, dir, "reset", "-q", "--hard", start)
+			change(t, dir, "b.txt", "mine\n")
+		}, []string{"engine/a: 1 commit(s)", "Changes of it are in origin/main and not in main" + apart}, []string{gone}},
+		"a file that a merge of the run dropped": {func(t *testing.T, w world, dir string) {
+			leaf := w.leaf("engine/a")
+			change(t, leaf, "a.txt", "one\n")
+			gitIn(t, leaf, "checkout", "-q", "-b", "side", w.base["engine/a"])
+			change(t, leaf, "b.txt", "two\n")
+			gitIn(t, leaf, "checkout", "-q", "main")
+			gitIn(t, leaf, "merge", "-q", "--no-commit", "side")
+			gitIn(t, leaf, "rm", "-q", "-f", "b.txt")
+			gitIn(t, leaf, "commit", "-q", "-m", "without b")
+			gitIn(t, leaf, "branch", "-q", "-D", "side")
+			w.deliver(t)
+			squash(t, dir)
+		}, []string{"engine/a: 3 commit(s)", gone}, nil},
+		"more than one merge base": {func(t *testing.T, w world, dir string) {
+			leaf := w.leaf("engine/a")
+			gitIn(t, dir, "config", "maintenance.auto", "false")
+			gitIn(t, dir, "checkout", "-q", "-B", "main")
+			first := change(t, leaf, "a.txt", "one\n")
+			theirs := change(t, dir, "b.txt", "theirs\n")
+			gitIn(t, leaf, "fetch", "-q", "--no-tags", dir, theirs)
+			gitIn(t, leaf, "merge", "-q", "-m", "take theirs", theirs)
+			change(t, leaf, "c.txt", "two\n")
+			gitIn(t, dir, "fetch", "-q", "--no-tags", leaf, first)
+			gitIn(t, dir, "merge", "-q", "-m", "take one", first)
+			w.deliver(t)
+			squash(t, dir)
+		}, []string{"engine/a: 2 commit(s)", gone}, nil},
+		"it was reverted, with no remote": {func(t *testing.T, w world, dir string) {
+			change(t, w.leaf("engine/a"), "a.txt", "one\n")
+			w.deliver(t)
+			squash(t, dir)
+			gitIn(t, dir, "revert", "--no-edit", "HEAD")
+			gitIn(t, dir, "remote", "remove", "origin")
+		}, []string{"engine/a: 1 commit(s)", gone + ". They may have been changed or taken back since. Keep what"}, []string{"git fetch"}},
 		"no default branch that can be told": {func(t *testing.T, w world, dir string) {
 			change(t, w.leaf("engine/a"), "a.txt", "one\n")
 			w.deliver(t)
 			squash(t, dir)
 			gitIn(t, dir, "remote", "set-head", "origin", "--delete")
-		}, []string{"engine/a: 1 commit(s)", gone}, []string{"cannot tell"}},
+		}, []string{"engine/a: 1 commit(s)", "that branch is gone. ygg does not know your default branch, so it did not look for its changes there"}, []string{"cannot tell", gone}},
 		"a file changed since": {func(t *testing.T, w world, dir string) {
 			change(t, w.leaf("engine/a"), "a.txt", "one\n")
 			w.deliver(t)
@@ -195,5 +312,20 @@ func TestNoMergeDriverSaysThatWorkIsHeld(t *testing.T) {
 	w.stays(t, "engine/a: 2 commit(s)")
 	if b, err := os.ReadFile(mark); err == nil {
 		t.Errorf("the driver ran: %s", b)
+	}
+}
+
+// The machine's own attributes, which no test can write, would name a driver too.
+func TestAMergeReadsNoAttributesOfTheMachine(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "engine/a")
+	r := repoIn{path: "engine/a", operator: w.place.Copy.Leaves["engine/a"].GitDir}
+	r.gitDir = filepath.Join(w.place.Dir, ".git", "modules", "engine", "a")
+	m, err := newMerger(t.Context(), r, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(m.repo.Env, "GIT_ATTR_NOSYSTEM=1") {
+		t.Errorf("git runs with %q", m.repo.Env)
 	}
 }

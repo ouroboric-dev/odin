@@ -76,6 +76,7 @@ type only struct {
 	dirs     map[string]bool // the working trees of the repositories that are looked at, but for the project's own
 	found    []string
 	notes    []string
+	squash   squashed // the last look for squash merges
 }
 
 func (o *only) add(line string) { o.found = append(o.found, line) }
@@ -197,15 +198,19 @@ func (o *only) repository(ctx context.Context, r repoIn) {
 	if line, alone, err := o.commits(ctx, r); err != nil {
 		o.unsure(what, err)
 	} else if line != "" {
-		if was := o.recorded[r.path]; alone[was.Landed] {
-			line += o.branchGone(ctx, r)
-		}
-		o.add(what + ": " + line)
+		o.add(what + ": " + line + o.whyAlone(ctx, r, alone[o.recorded[r.path].Landed]))
 	}
 	if trees, err := linked(r.gitDir); err != nil {
 		o.unsure(what, err)
 	} else if len(trees) > 0 {
 		o.add(fmt.Sprintf("%s: %d linked working tree(s), which ygg does not look into: %s", what, len(trees), firstOf(trees)))
+	}
+	aside, err := setAside(r.gitDir)
+	if err != nil {
+		o.unsure(what, err)
+	}
+	for _, line := range aside {
+		o.add(what + ": " + line)
 	}
 	if r.dir == "" {
 		return
@@ -226,7 +231,7 @@ func (o *only) repository(ctx context.Context, r repoIn) {
 		o.add(fmt.Sprintf("%s: ygg cannot tell: %d file(s) are hidden from git status: %s", what, len(hidden), firstOf(hidden)))
 	}
 	if len(others) > 0 {
-		o.add(fmt.Sprintf("%s: files in %s, which git has as a repository of its own", what, firstOf(others)))
+		o.add(fmt.Sprintf("%s: files in %s, which git has as a repository of its own and which ygg does not look into", what, firstOf(others)))
 	}
 }
 
@@ -239,17 +244,41 @@ func firstOf(names []string) string {
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
 }
 
-// branchGone is what a person is told of work in r that was delivered once and whose branch is not in the operator's repository
-// any more, "" when it is there.
-func (o *only) branchGone(ctx context.Context, r repoIn) string {
-	branch := run.Branch(o.id)
+// whyAlone is what a person is told of commits of r that are nowhere else: with landed, when the work that landed is one of them, that
+// it was delivered once and its branch is gone, and what the look for a squash merge found.
+func (o *only) whyAlone(ctx context.Context, r repoIn, landed bool) string {
+	said := ""
+	if landed && o.branchGone(ctx, r) {
+		said = fmt.Sprintf(", delivered as %s, and that branch is gone", run.Branch(o.id))
+	}
+	switch {
+	case o.squash.apart != "":
+		said += ". " + o.squash.apart
+	case said != "" && o.squash.why != "":
+		said += ". " + o.squash.why
+	}
+	return said
+}
+
+// branchGone reports whether the work in r was delivered and its branch is not in the operator's repository any more.
+func (o *only) branchGone(ctx context.Context, r repoIn) bool {
 	if is, err := runcopy.IsGitDir(r.operator); o.recorded[r.path].State != "delivered" || r.operator == "" || err != nil || !is {
-		return ""
+		return false
 	}
-	if at, err := no(read(ctx, repoIn{gitDir: r.operator}, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)); err != nil || at != "" {
-		return ""
+	at, err := no(read(ctx, repoIn{gitDir: r.operator}, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+run.Branch(o.id)))
+	return err == nil && at == ""
+}
+
+// setAside is a line for each command of git in the repository of gitDir that has not ended and that may hold changes of its own.
+func setAside(gitDir string) (lines []string, err error) {
+	for _, x := range [][2]string{{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_AUTOSTASH", "merge"}} {
+		if _, serr := os.Lstat(filepath.Join(gitDir, x[0])); serr == nil {
+			lines = append(lines, fmt.Sprintf("a %s that has not ended (%s), and ygg does not look into what git set aside for it", x[1], x[0]))
+		} else if !errors.Is(serr, fs.ErrNotExist) {
+			err = errors.Join(err, serr)
+		}
 	}
-	return fmt.Sprintf(", delivered as %s, and that branch is gone. If it was squash-merged, its changes are in your main, and only these commits are not", branch)
+	return lines, err
 }
 
 // linked is the working trees that were linked to the repository of gitDir, by their folders. Such a tree has a HEAD and files of
@@ -291,11 +320,7 @@ func (o *only) project(ctx context.Context) {
 	case why != "":
 		o.add("the project's documents and pins: " + why)
 	case at != "":
-		line := "the project: documents or pins at " + at
-		if at == o.recorded["."].Landed {
-			line += o.branchGone(ctx, r)
-		}
-		o.add(line)
+		o.add("the project: documents or pins at " + at + o.whyAlone(ctx, r, at == o.recorded["."].Landed))
 	}
 	o.repository(ctx, r)
 }
@@ -326,8 +351,9 @@ func (o *only) documents(ctx context.Context, r repoIn) (at, why string, err err
 			if err != nil || len(alone) == 0 {
 				return "", "", err
 			}
-			if held, into := o.merged(ctx, r, []string{landed}); len(held) > 0 {
-				o.noteMerged("the project", len(alone), into)
+			o.squash = o.merged(ctx, r, []string{landed})
+			if len(o.squash.held)+len(o.squash.empty) > 0 {
+				o.noteMerged("the project", len(alone), 0, o.squash.into) // it has documents or pins, so it is not empty
 				return "", "", nil
 			}
 			return landed, "", nil
@@ -416,6 +442,7 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 		}
 		return all, nil
 	}
+	o.squash = squashed{}
 	alone, err := count(nil)
 	if err != nil {
 		return "", nil, err
@@ -427,13 +454,20 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 				ends = append(ends, x.commit)
 			}
 		}
-		if held, into := o.merged(ctx, r, ends); len(held) > 0 {
-			all := len(alone)
-			if alone, err = count(held); err != nil {
+		o.squash = o.merged(ctx, r, ends)
+		all, merged := len(alone), 0
+		if len(o.squash.held) > 0 {
+			if alone, err = count(o.squash.held); err != nil {
 				return "", nil, err
 			}
-			o.noteMerged(r.name(), all-len(alone), into)
+			merged = all - len(alone)
 		}
+		if len(o.squash.empty) > 0 {
+			if alone, err = count(slices.Concat(o.squash.held, o.squash.empty)); err != nil {
+				return "", nil, err
+			}
+		}
+		o.noteMerged(r.name(), merged, all-merged-len(alone), o.squash.into)
 	}
 	var at []string
 	for _, x := range refs {

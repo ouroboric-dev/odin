@@ -18,7 +18,9 @@ import (
 // So git writes nothing elsewhere, and no setting, attribute, merge driver or graft of either counts.
 type merger struct {
 	repo  git.Repo
-	mains []main
+	mains []main // the default branch: one commit, or two when the local one and the one last fetched have diverged
+	// fetched says that a remote has the branch.
+	fetched bool
 }
 
 // main is a commit of the operator's default branch, with the name of its ref.
@@ -45,89 +47,176 @@ func newMerger(ctx context.Context, r repoIn, dir string) (*merger, error) {
 			return nil, err
 		}
 		m.mains = append(m.mains, main{name, refs[name], tree})
+		m.fetched = m.fetched || strings.HasPrefix(name, "origin/")
+	}
+	if len(m.mains) < 2 {
+		return m, nil
+	}
+	// The newer of the two says what became of the work, such as that it was reverted.
+	a, b := m.mains[0], m.mains[1]
+	switch base, err := no(m.run(ctx, "merge-base", "--all", a.commit, b.commit)); {
+	case err != nil:
+		return nil, err
+	case base == b.commit:
+		m.mains = m.mains[:1]
+	case base == a.commit:
+		m.mains = m.mains[1:]
 	}
 	return m, nil
 }
 
 func (m *merger) run(ctx context.Context, args ...string) (string, error) {
-	out, err := m.repo.Run(ctx, git.NoFetchArgs(append([]string{"-c", "core.commitGraph=false"}, args...)...)...)
-	return out, err
+	return m.repo.Run(ctx, git.NoFetchArgs(append([]string{"-c", "core.commitGraph=false"}, args...)...)...)
 }
 
-// holds is the name of the default branch that has all the changes of commit, "" for none. It has them when a merge of commit
-// into it has no conflict and changes nothing. What git cannot say is no.
-func (m *merger) holds(ctx context.Context, commit string) string {
-	for _, b := range m.mains {
-		// 1 is a conflict, and more is an error, as when the two have no commit in common.
-		got, err := m.run(ctx, "merge-tree", "--write-tree", "--no-messages", b.commit, commit)
-		if err != nil || got != b.tree {
-			continue
-		}
-		if whole, err := m.whole(ctx, b.commit, commit); err == nil && whole {
-			return b.name
-		}
+// holds reports whether the main b has all the changes of commit. It has them when a merge of commit into it has no conflict and
+// changes nothing. What git cannot say is no. nothing says that commit has no changes, whatever b has.
+func (m *merger) holds(ctx context.Context, b main, commit string) (held, nothing bool) {
+	// 1 is a conflict, and more is an error, as when the two have no commit in common.
+	got, err := m.run(ctx, "merge-tree", "--write-tree", "--no-messages", b.commit, commit)
+	if err != nil || got != b.tree {
+		return false, false
 	}
-	return ""
+	base, err := m.run(ctx, "merge-base", "--all", b.commit, commit)
+	if err != nil || base == "" || strings.Contains(base, "\n") {
+		return false, false
+	}
+	if lost, err := m.dropped(ctx, base, commit); err != nil || lost {
+		return false, false
+	}
+	was, err := m.run(ctx, "rev-parse", "--verify", base+"^{tree}")
+	if err != nil {
+		return false, false
+	}
+	is, err := m.run(ctx, "rev-parse", "--verify", commit+"^{tree}")
+	return err == nil, is == was
 }
 
-// whole reports whether the merge of commit into base says something of every file that its commits changed. It says nothing of
-// a file that one of them added and a later one took back: what was in it is in no main.
-func (m *merger) whole(ctx context.Context, base, commit string) (bool, error) {
-	from, err := m.run(ctx, "merge-base", "--all", base, commit)
-	if err != nil || from == "" || strings.Contains(from, "\n") {
-		return false, err
-	}
-	names := func(args ...string) (map[string]bool, error) {
-		out, err := m.run(ctx, append(args, "-z", "--name-only", "--no-renames")...)
-		all := map[string]bool{}
-		for name := range strings.SplitSeq(out, "\x00") {
-			all[strings.TrimPrefix(name, "\n")] = true
-		}
-		return all, err
-	}
-	left, err := names("diff-tree", "-r", from, commit)
+// dropped reports whether a commit since base added a file that a later one, up to commit, took away, and whose last content is in no
+// file of commit. A merge says nothing of it, and no main has it. An empty file has no content, and what base has is not lost.
+func (m *merger) dropped(ctx context.Context, base, commit string) (bool, error) {
+	// A merge is compared with each of its parents: it can take away what one of them has.
+	out, err := m.run(ctx, "log", "--format=", "-m", "--raw", "-z", "--no-abbrev", "--no-renames", base+".."+commit)
 	if err != nil {
 		return false, err
 	}
-	touched, err := names("log", "--format=", "-c", from+".."+commit)
+	added, last := map[string]bool{}, map[string][]string{} // by path; what it held each time it went
+	fields := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 { // :<mode> <mode> <object> <object> <status>, then the path
+		about := strings.Fields(fields[i])
+		if len(about) != 5 {
+			return false, fmt.Errorf("git log says %q", fields[i])
+		}
+		switch path := fields[i+1]; about[4] {
+		case "A":
+			added[path] = true
+		case "D":
+			last[path] = append(last[path], about[2])
+		}
+	}
+	if len(last) == 0 {
+		return false, nil
+	}
+	empty, err := m.run(ctx, "hash-object", "-t", "blob", "--no-filters", "--", os.DevNull)
 	if err != nil {
 		return false, err
 	}
-	for name := range touched {
-		if name != "" && !left[name] {
-			return false, nil
+	paths, contents := map[string]bool{}, map[string]bool{empty: true}
+	for _, at := range []string{base, commit} {
+		out, err := m.run(ctx, "ls-tree", "-r", "-z", at)
+		if err != nil {
+			return false, err
+		}
+		for entry := range strings.SplitSeq(out, "\x00") {
+			about, path, ok := strings.Cut(entry, "\t") // <mode> <type> <object>
+			if !ok {
+				continue
+			}
+			contents[about[strings.LastIndex(about, " ")+1:]] = true
+			if at == commit {
+				paths[path] = true
+			}
 		}
 	}
-	return true, nil
+	for path, objects := range last {
+		if added[path] && !paths[path] && slices.ContainsFunc(objects, func(o string) bool { return !contents[o] }) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
-// merged is those of commits that were squash-merged into the operator's repository of r, and the names of the branches that
-// have their changes. An error is none.
-func (o *only) merged(ctx context.Context, r repoIn, commits []string) (held, into []string) {
+// squashed is what a look for squash merges found of the commits of one repository.
+type squashed struct {
+	held  []string // their changes are in the operator's default branch
+	empty []string // they have no changes
+	into  []string // the names of that branch
+	apart string   // why a commit is not held that one of two mains has
+	why   string   // what else a person is told of a commit that is not held
+}
+
+// merged looks for those of commits that were squash-merged into the operator's repository of r. An error is none.
+func (o *only) merged(ctx context.Context, r repoIn, commits []string) (s squashed) {
 	if is, err := runcopy.IsGitDir(r.operator); r.operator == "" || err != nil || !is {
-		return nil, nil
+		return s
 	}
+	s.why = "ygg could not look for its changes in your main"
 	dir, err := os.MkdirTemp("", "ygg-rm-*")
 	if err != nil {
-		return nil, nil
+		return s
 	}
 	defer os.RemoveAll(dir)
 	m, err := newMerger(ctx, r, dir)
 	if err != nil {
-		return nil, nil
+		return s
+	}
+	if len(m.mains) == 0 {
+		s.why = "ygg does not know your default branch, so it did not look for its changes there"
+		return s
+	}
+	s.why = notFound(m.mains[0].name, m.fetched)
+	for _, b := range m.mains {
+		s.into = append(s.into, b.name)
 	}
 	for _, c := range commits {
-		if name := m.holds(ctx, c); name != "" {
-			held = append(held, c)
-			if !slices.Contains(into, name) {
-				into = append(into, name)
+		var in, out []string
+		nothing := false
+		for _, b := range m.mains {
+			held, no := m.holds(ctx, b, c)
+			if nothing = nothing || no; held {
+				in = append(in, b.name)
+			} else {
+				out = append(out, b.name)
 			}
 		}
+		switch {
+		case len(out) == 0 && nothing:
+			s.empty = append(s.empty, c)
+		case len(out) == 0:
+			s.held = append(s.held, c)
+		case len(in) > 0:
+			s.apart = fmt.Sprintf("Changes of it are in %s and not in %s, and the two have diverged: bring them together (git pull) and try again", in[0], out[0])
+		}
 	}
-	return held, into
+	return s
 }
 
-// noteMerged says that n commits of what go although their changes alone are held.
-func (o *only) noteMerged(what string, n int, into []string) {
-	o.notes = append(o.notes, fmt.Sprintf("%d commit(s) of %s were squash-merged: their changes are in %s, and the commits themselves go", n, what, strings.Join(into, " and ")))
+// notFound is what a person is told when the default branch does not have all the changes of a commit. name is that of its ref, and
+// fetched whether a remote has the branch.
+func notFound(name string, fetched bool) string {
+	const fate = "ygg did not find all its changes in your %s%s. They may have been changed or taken back since%s"
+	if name = strings.TrimPrefix(name, "origin/"); fetched {
+		return fmt.Sprintf(fate, name, " (as last fetched)", ", or not fetched: run git fetch and try again")
+	}
+	return fmt.Sprintf(fate, name, "", "")
+}
+
+// noteMerged says that n commits of what go although their changes alone are held, and that empty ones go that have none.
+func (o *only) noteMerged(what string, n, empty int, into []string) {
+	if n > 0 {
+		o.notes = append(o.notes, fmt.Sprintf("%d commit(s) of %s were squash-merged: their changes are in %s, and the commits themselves go", n, what, strings.Join(into, " and ")))
+	}
+	if empty > 0 {
+		o.notes = append(o.notes, fmt.Sprintf("%d commit(s) of %s change nothing in the end, and go", empty, what))
+	}
 }
