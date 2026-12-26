@@ -106,7 +106,14 @@ func (c *command) workspaceReindex(cfg string, list *workspace.List, args []stri
 	} else if !filepath.IsAbs(root) {
 		return c.refuse(fmt.Errorf("--root %q is not an absolute path", root))
 	}
-	added, err := runindex.Open(cfg).Reindex(e.Name, filepath.Clean(root))
+	work, err := copiesFolder()
+	if err != nil { // a line that named a copy as the project would stay
+		return c.refuse(err)
+	}
+	added, unread, err := runindex.Open(cfg).ReindexWith(e.Name, filepath.Clean(root), work)
+	for _, u := range unread {
+		fmt.Fprintf(c.err, "ygg: warning: a run is not added: %s\n", shown(u.Error()))
+	}
 	if err != nil {
 		return c.refuse(err)
 	}

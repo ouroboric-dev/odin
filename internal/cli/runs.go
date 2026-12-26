@@ -557,7 +557,10 @@ func (c *command) unfinishedItems(plan *runclean.Plan) []unfinishedRun {
 			continue
 		}
 		u := unfinishedRun{dir: d.Dir, state: s, unsent: unsent}
-		u.tracker, u.err = c.trackerOf(&run.Run{Project: project, State: s})
+		var place runcopy.Place
+		if place, u.err = placeOf(d.Dir); u.err == nil {
+			u.tracker, u.err = c.trackerOf(&run.Run{Project: project, Operator: place.Project, State: s})
+		}
 		out = append(out, u)
 	}
 	return out

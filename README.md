@@ -272,14 +272,16 @@ standard error and exits 0: the lines stay, and no page shows them while the lis
 fails after it started, never when it is refused) and one when it ends done, failed or paused by the quota (never at a
 stop at an approval point; the command that takes it on from there adds the end line). Each line names the run, its
 folder, its workspace, its graph, the first line of its brief, the project's `owner`, the base names of the project's
-and its parent umbrella's git `origin` (each empty when it cannot be read) and the one leaf the run changed. The
+and its parent umbrella's git `origin` (each empty when it cannot be read) and the one leaf the run changed. For a run that
+works in a copy, `project` names your project, and these names are read there. The
 workspace of a run is `--workspace <name>`, else the config's `workspace:`, else none; a name that is not in
 `ygg dashboard workspace list`, or `unassigned`, is refused (exit 2) before the run starts. `--disposable-clone` says the run's
 project is a clone made for the run (a script that makes one passes it): the lines of the run carry `"disposable": true`, and
 `ygg dashboard workspace reindex` never writes it. A line that cannot be written, or whose lock another process holds for more than 2 seconds,
 is a warning on standard error and changes no exit code. `ygg dashboard workspace reindex <name> [--root <dir>]` scans the folder (default the
 workspace's) to a depth of 4 for `.factory/runs/<id>/run.json` and adds a start line, in that workspace, for each run
-the index does not hold; it deletes and marks nothing, and prints how many it added.
+the index does not hold; it deletes and marks nothing, and prints how many it added. A run in a copy whose `copy.json` cannot be
+read is a warning, and gets no line. With a `config.yaml` that cannot be read, the command is refused.
 
 ygg dashboard serve serves the run dashboard on 127.0.0.1, port 8787 by default (`--port 0` takes a free one), until it is
 interrupted, and prints its address once it serves: `http://127.0.0.1:<port>/g/<key>/`. The key is

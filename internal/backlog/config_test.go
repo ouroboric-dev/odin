@@ -360,3 +360,20 @@ func TestResolveHandsTheEngineToAContainerEntry(t *testing.T) {
 		})
 	}
 }
+
+// A relative path is taken from the current folder, as the config is read, and never as one that has nothing to do with the other.
+func TestCheckOutsideTakesRelativePaths(t *testing.T) { // serial: t.Chdir changes the process's folder
+	base := t.TempDir()
+	inside, outside := filepath.Join(base, "studio", "factory.yaml"), filepath.Join(base, "factory.yaml")
+	write(t, inside, "")
+	write(t, outside, "")
+	t.Chdir(base)
+	for _, c := range [][2]string{{"studio", inside}, {filepath.Join(base, "studio"), "studio/factory.yaml"}, {"studio", "studio/factory.yaml"}} {
+		wantRefusal(t, CheckOutside("the project", c[0], c[1]), "a run could change a factory.yaml inside the project")
+	}
+	for _, c := range [][2]string{{"studio", outside}, {filepath.Join(base, "studio"), "factory.yaml"}} {
+		if err := CheckOutside("the project", c[0], c[1]); err != nil {
+			t.Errorf("%q: %v", c, err)
+		}
+	}
+}

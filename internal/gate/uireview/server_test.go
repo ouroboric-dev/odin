@@ -296,6 +296,14 @@ func TestASaveIsRefusedUnlessThePageSendsIt(t *testing.T) {
 	if got.Command != "ygg run approve 20261205-100000-a1b2c3 ui-gate" || len(got.Decisions.Decisions) != 2 || got.Path == "" {
 		t.Errorf("save answers %s", w.Body)
 	}
+	// The command of a review that was opened with --project names it, so that it answers the same run.
+	s.review.Project = "/srv/example studio"
+	if err := json.Unmarshal(ask(s, "POST", save, approval, good(s)).Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Command != "ygg run approve 20261205-100000-a1b2c3 ui-gate --project '/srv/example studio'" {
+		t.Errorf("with a project, save answers the command %q", got.Command)
+	}
 }
 
 // ygg run review listens on the loopback address alone, and stops when its context ends.

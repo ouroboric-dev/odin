@@ -76,7 +76,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   current folder (`project.Above`, by the way the folder is named and by its real place); with
   `--project` a run in place there comes first, then a copy whose project it is, links resolved, and a copy of another project
   is refused. `--project` may also be the project's copy itself, as the dashboard gives it. With no `config.yaml`, or one that cannot be
-  read, no copy is looked for, and a refusal says why. A folder with no `copy.json` is a copy that was never finished and is passed
+  read, no copy is looked for, and a refusal says why. A folder with a `copy.json` beside it is then refused, since it may be a copy
+  and would pass for a project of its own (`maybeCopy`). A folder with no `copy.json` is a copy that was never finished and is passed
   over; a `copy.json` that is not a regular file of at most 16 MB (`tree.ReadNote`, which never waits), does not parse, has
   another version, or names another run or a name that is not plain, is
   refused. A whole copy anywhere else than in its place in the work folder, such as a thawed one, is a run in place.
@@ -99,6 +100,14 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   of the project of that copy, and of each folder that the run index holds for the id (`lockedElsewhere` in `internal/cli`). A
   copy or an index that cannot be read counts as one that may be live. A run in place in another project that the index does not
   hold cannot be found, so its containers are not protected.
+- Names the operator's project, and never the copy, in what outlives a run. A line of the run index (`internal/runindex`) has
+  `project` for a run in a copy, beside `dir`, and its organisation, umbrella and product are read in that project; a line with
+  no `project` is of a run in place (`Ref.OperatorProject`), while `ProjectOf(dir)` stays the folder that holds the records.
+  `dashboard workspace reindex` takes it from `copy.json` (`runcopy.At`), and adds no line for a copy whose `copy.json` cannot
+  be read, or that is not known for one because the work folder is not (`maybeCopy`), since a line stays once it is there. The spend journal has the project too (`run.Options.Operator`,
+  `run.WithOperator`). The tracker's entry and its token are those of the project, also when the entry names its folder; an update
+  that is kept lies in the run's folder. A config anywhere in `<work>/runs/` is refused for the tracker, as one inside the project is. A link there to a config outside is
+  judged by the file it leads to, and taken.
 - Removes a run in a copy with its whole copy (`internal/runclean/copy.go`), and only one that is certainly the run's:
   `<work>/runs/<run-id>` of the work folder of `config.yaml`, each folder from `runs/` to the project's copy a real one, and a
   `copy.json` of that run and name. The plan checks it, and the removal does twice more, the last time with the run's lock and the
@@ -906,7 +915,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   no graph is a realm and is not an error. It warns when `factory.yaml` has no `graphs`
   section, since a project can then not pin a graph.
 - Counts every session's usage, a failed one's too, in the run and in a daily spend journal outside
-  any project, and stops the run at the hard approval point `budget-cap` before a session would start
+  any project, under the operator's project for a run in a copy, and stops the run at the hard approval point `budget-cap` before a session would start
   over a cap (spec §7.4). Pauses the run when the provider's quota is used up (spec §12).
 - Grades a build (spec §11, change benchmark-split). The `grade` node is the last node of a graph but the
   retrospective. With no `grader` section in `factory.yaml` it is skipped: the node finishes with the result

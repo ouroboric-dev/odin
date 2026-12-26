@@ -5,6 +5,7 @@ package runindex
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
 // Events of a line.
@@ -41,10 +43,11 @@ type Line struct {
 	Run       string    `json:"run"`
 	Workspace string    `json:"workspace"`
 	Dir       string    `json:"dir"`
+	Project   string    `json:"project,omitempty"` // the operator's, of a run in a copy; "" is the one that Dir lies in
 	Time      time.Time `json:"time"`
 	Graph     string    `json:"graph"`
 	Brief     string    `json:"brief"`
-	Org       string    `json:"org"`
+	Org       string    `json:"org"` // with Umbrella and Product, read in the operator's project
 	Umbrella  string    `json:"umbrella"`
 	Product   string    `json:"product"`
 	Leaf      string    `json:"leaf"`
@@ -60,9 +63,14 @@ type Line struct {
 // Ref is the folded view of one run folder: its last line, and whether that line is an end.
 type Ref struct {
 	Run, Workspace, Dir, Graph, Brief, Org, Umbrella, Product, Leaf string
+	Project                                                         string // the line's: "" for a run in place
 	Reference, Title, Name                                          string
 	Ended, Disposable                                               bool
 }
+
+// OperatorProject is the project that the run is of. The folder that holds its records is ProjectOf(Dir), which for a run in
+// a copy is the copy.
+func (r Ref) OperatorProject() string { return cmp.Or(r.Project, ProjectOf(r.Dir)) }
 
 // Index is the file index.jsonl of a config folder.
 type Index struct {
@@ -240,7 +248,7 @@ func (i *Index) refs(keep func(Line) bool) ([]Ref, error) {
 	var out []Ref
 	for _, l := range fold(ls) {
 		if keep(l) {
-			out = append(out, Ref{Run: l.Run, Workspace: l.Workspace, Dir: l.Dir, Graph: l.Graph, Brief: l.Brief,
+			out = append(out, Ref{Run: l.Run, Workspace: l.Workspace, Dir: l.Dir, Project: l.Project, Graph: l.Graph, Brief: l.Brief,
 				Org: l.Org, Umbrella: l.Umbrella, Product: l.Product, Leaf: l.Leaf, Ended: l.Event == EventEnd, Disposable: l.Disposable,
 				Reference: l.Reference, Title: l.Title, Name: l.Name})
 		}
@@ -340,16 +348,23 @@ const maxDepth = 4
 // workspace, for each run folder the index does not hold yet (under any workspace). It writes nothing under root,
 // deletes nothing and marks nothing. It returns how many lines it added.
 func (i *Index) Reindex(workspace, root string) (int, error) {
-	root, err := filepath.Abs(root) // the lines hold absolute folders
+	added, _, err := i.ReindexWith(workspace, root, "")
+	return added, err
+}
+
+// ReindexWith is Reindex with the operator's work folder: the line of a run in a copy there names the operator's project. unread
+// is why each run whose copy.json cannot be read got no line: one that named the copy as the project would stay.
+func (i *Index) ReindexWith(workspace, root, work string) (added int, unread []error, err error) {
+	root, err = filepath.Abs(root) // the lines hold absolute folders
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	st, err := os.Stat(root)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if !st.IsDir() {
-		return 0, fmt.Errorf("%s is not a folder", root)
+		return 0, nil, fmt.Errorf("%s is not a folder", root)
 	}
 	var found []string // run folders
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -377,13 +392,13 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	sort.Strings(found)
 	// The scan, the reads of each run.json and the git calls of each project's chain hold no lock, as they may be
 	// long and an Append gives up after lockWait; what the index holds is read, and the lines appended, under one
 	// lock, so a line another process appends in between is seen and never followed by one of another workspace.
-	candidates := i.linesOf(workspace, found)
+	candidates, unread := i.linesOf(workspace, work, found)
 	infos := make([]os.FileInfo, len(candidates)) // the identity of each candidate's folder, nil when it cannot be read
 	for n, l := range candidates {
 		if st, err := os.Stat(l.Dir); err == nil {
@@ -394,37 +409,44 @@ func (i *Index) Reindex(workspace, root string) (int, error) {
 		i.afterScan()
 	}
 	if err := os.MkdirAll(i.dir, 0o700); err != nil {
-		return 0, err
+		return 0, unread, err
 	}
 	f, err := openLocked(i.path)
 	if err != nil {
-		return 0, err
+		return 0, unread, err
 	}
-	added, err := appendMissing(f, candidates, infos)
-	return added, errors.Join(err, unlock(f))
+	added, err = appendMissing(f, candidates, infos)
+	return added, unread, errors.Join(err, unlock(f))
 }
 
-// linesOf is the start line of each run folder of found, with the chain of each project looked up once.
-func (i *Index) linesOf(workspace string, found []string) []Line {
+// linesOf is the start line of each run folder of found, with the chain of each project looked up once, but for those in
+// unread, whose copy.json in the work folder work cannot be read.
+func (i *Index) linesOf(workspace, work string, found []string) (out []Line, unread []error) {
 	chain := i.chain
 	if chain == nil {
 		chain = Chain
 	}
 	type names struct{ org, umbrella, product string }
 	chains := map[string]names{}
-	out := make([]Line, 0, len(found))
 	for _, dir := range found {
-		project := ProjectOf(dir)
-		n, ok := chains[project]
+		place, err := runcopy.At(work, dir)
+		if err != nil {
+			unread = append(unread, err)
+			continue
+		}
+		n, ok := chains[place.Project]
 		if !ok {
-			n.org, n.umbrella, n.product = chain(project)
-			chains[project] = n
+			n.org, n.umbrella, n.product = chain(place.Project)
+			chains[place.Project] = n
 		}
 		l := lineOf(workspace, dir, filepath.Base(dir))
+		if place.InCopy() {
+			l.Project = place.Project
+		}
 		l.Org, l.Umbrella, l.Product = n.org, n.umbrella, n.product
 		out = append(out, l)
 	}
-	return out
+	return out, unread
 }
 
 // maxSameFileHeld is how many held folders appendMissing stats, under the lock, to find the candidates that are held
@@ -516,7 +538,8 @@ func IDTime(id string) time.Time {
 	return t.UTC()
 }
 
-// ProjectOf is the project of a run folder: three levels above it (<project>/.factory/runs/<id>).
+// ProjectOf is the folder that holds the records of a run folder, three levels above it (<project>/.factory/runs/<id>): the
+// project, or for a run in a copy the copy. Ref.OperatorProject is the project of both.
 func ProjectOf(runDir string) string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(runDir)))
 }

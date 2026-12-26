@@ -48,11 +48,9 @@ func RunsOf(work, project string) (list []Run, unread []Unread, err error) {
 		if !e.IsDir() || !runs.ValidID(id) {
 			continue
 		}
-		place := Place{Dir: project, Project: project}
-		if work != "" && same(filepath.Dir(project), Root(work, id)) { // project is the folder of a copy
-			if c, err := readCopy(Root(work, id), id); err == nil && c.Name == filepath.Base(project) {
-				place.Project, place.Copy = c.Project, c
-			}
+		place, err := At(work, runs.Dir(project, id)) // project may be the folder of a copy
+		if err != nil {
+			place = Place{Dir: project, Project: project}
 		}
 		list = append(list, Run{id, place})
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/backlog"
 	"github.com/ouroboric-dev/odin/internal/engine"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runname"
 )
 
@@ -27,7 +29,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 		fmt.Fprintf(c.err, "ygg run: "+format+"\n", a...)
 		return nil, nil, ExitRefused
 	}
-	cfg, err := backlog.Resolve(c.ctx, f.project, f.config, c.env(), loadFactory, c.trackerToken(f.config))
+	cfg, err := c.trackerConfig(f.project, f.project, f.config)
 	if err != nil {
 		return refuse("%v", err)
 	}
@@ -58,7 +60,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 		return refuse("item %s: %v", key, err)
 	}
 	return &run.Item{Key: it.Key, Title: spaced(it.Title), State: it.State, Body: ans.Item.Body, Revision: gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body),
-		JSON: append(b, '\n')}, &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(f.project), project: f.project}, ExitDone
+		JSON: append(b, '\n')}, &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(f.project), folder: f.project}, ExitDone
 }
 
 // itemTracker is what a run started with --item needs to tell the tracker about it.
@@ -68,9 +70,31 @@ type itemTracker struct {
 	public  string              // describe's public: yes, no or unknown
 	moves   bool                // the umbrella's tracker block says moves: true
 	private bool                // the umbrella or a child says visibility: private
-	project string
+	folder  string              // holds the run's records: the project, which cfg names, or the run's copy of it
 	state   *run.State
 	gone    bool // the run's folder is removed: nothing is saved or kept in it
+}
+
+// takes gives the tracker the run it is of: its state, and the folder that holds its records.
+func (t *itemTracker) takes(folder string, s *run.State) { t.folder, t.state = folder, s }
+
+// trackerConfig is backlog.Resolve for a run of the operator's project, with the config at path. folder is where the run
+// works, the project or a copy of it: a config in any copy, which a run could change, is refused as one in the project is.
+func (c *command) trackerConfig(project, folder, path string) (*backlog.Config, error) {
+	if folder != project {
+		if err := backlog.CheckOutside("the project", folder, path); err != nil {
+			return nil, err
+		}
+	}
+	if work, err := copiesFolder(); err == nil && work != "" {
+		copies := runcopy.Copies(work)
+		if _, err := os.Stat(copies); err == nil {
+			if err := backlog.CheckOutside("the folder of the runs' copies", copies, path); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return backlog.Resolve(c.ctx, project, path, c.env(), loadFactory, c.trackerToken(path))
 }
 
 // privateProject says whether the umbrella of project or any of its children is private. An umbrella that cannot be read counts as private.
@@ -136,7 +160,7 @@ func (t *itemTracker) send(ctx context.Context, w io.Writer, moment string, stag
 	if err == nil {
 		if canMove && !t.gone {
 			s.ItemState = to
-			return s.Save(run.Dir(t.project, s.ID))
+			return s.Save(run.Dir(t.folder, s.ID))
 		}
 		return nil
 	}
@@ -281,7 +305,8 @@ func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
 		return nil, err
 	}
 	defer done()
-	cfg, err := backlog.Resolve(c.ctx, r.Project, r.State.ConfigPath, c.env(), loadFactory, c.trackerToken(r.State.ConfigPath))
+	project := cmp.Or(r.Operator, r.Project)
+	cfg, err := c.trackerConfig(project, r.Project, r.State.ConfigPath)
 	if err != nil {
 		return nil, err
 	}
@@ -289,8 +314,8 @@ func (c *command) trackerOf(r *run.Run) (*itemTracker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(r.Project),
-		project: r.Project, state: r.State}, nil
+	return &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(project) || privateProject(r.Project),
+		folder: r.Project, state: r.State}, nil
 }
 
 // env is the environment the adapter runs with.
@@ -354,7 +379,7 @@ func errKind(err error) string {
 // keep writes req, which failed with err, into the run's tracker-pending.json, in place of the request that was there. The
 // old request's State and Expected stay when req has none. The file holds neither the version, the target nor a credential.
 func (t *itemTracker) keep(req gungnir.TrackerRequest, err error) error {
-	dir := run.Dir(t.project, t.state.ID)
+	dir := run.Dir(t.folder, t.state.ID)
 	path := filepath.Join(dir, pendingFile)
 	if old, rerr := readPending(path); rerr == nil && req.State == "" && old.State != "" && old.Expected != "" {
 		req.State, req.Expected = old.State, old.Expected
@@ -423,7 +448,7 @@ func (c *command) checkThenSendPending(f *flags, id string, goesOn bool) (done f
 	}
 	holder, err := c.holderFor(f.config)
 	if err == nil {
-		err = run.CheckCredentials(c.ctx, f.project, id, goesOn, run.WithCredentials(holder), run.WithConfig(f.config))
+		err = run.CheckCredentials(c.ctx, f.project, id, goesOn, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config))
 	}
 	if err != nil {
 		done()
@@ -469,7 +494,11 @@ func (c *command) sendKept(project, id string) (item string, err error) {
 		return kept(err)
 	}
 	defer done()
-	cfg, err := backlog.Resolve(c.ctx, project, s.ConfigPath, c.env(), loadFactory, c.trackerToken(s.ConfigPath))
+	place, err := placeOf(dir)
+	if err != nil {
+		return kept(err)
+	}
+	cfg, err := c.trackerConfig(place.Project, place.Dir, s.ConfigPath)
 	if err != nil {
 		return kept(err)
 	}

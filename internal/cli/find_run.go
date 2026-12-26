@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/engineenv"
@@ -41,9 +42,10 @@ func (c *command) findRun(f *flags, id string) (err error) {
 }
 
 // runPlace is the place of run id (runcopy.FindRun): project is what --project names, or its default, the current folder,
-// when named is false. When more than one project holds the run, the refusal gives line with each. A config.yaml that is missing or cannot be read hides no run in place: the
-// refusal of a run that is found nowhere says why the work folder was not looked into. A run in place that is taken for the
-// current folder while the work folder gives no answer is said in one line, since a session may have written it.
+// when named is false. When more than one project holds the run, the refusal gives line with each. A config.yaml that is
+// missing or cannot be read hides no run in place, but for one that may be in a copy (maybeCopy): the refusal of a run that
+// is found nowhere says why the work folder was not looked into. A run in place that is taken for the current folder while
+// the work folder gives no answer is said in one line, since a session may have written it.
 func (c *command) runPlace(line, project string, named bool, id string) (runcopy.Place, error) {
 	if !run.ValidID(id) {
 		return runcopy.Place{Dir: project, Project: project}, nil
@@ -61,6 +63,11 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 		}
 		err = fmt.Errorf("%w. With the other flags that you gave:%s", err, again)
 	}
+	if err == nil && !place.InCopy() {
+		if err := maybeCopy(place.Dir); err != nil {
+			return runcopy.Place{}, err
+		}
+	}
 	if err == nil && !named && !place.InCopy() {
 		reason := ""
 		if work == "" {
@@ -75,6 +82,21 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 		}
 	}
 	return place, err
+}
+
+// maybeCopy refuses the folder dir, which holds a run's records, when a copy.json stands beside it and the work folder is not
+// known: it may be a copy, whose project cannot be told, and it must not pass for a project of its own.
+func maybeCopy(dir string) error {
+	_, unknown := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
+	if unknown == nil {
+		return nil
+	}
+	note := filepath.Join(filepath.Dir(dir), runcopy.File)
+	if _, err := os.Lstat(note); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("%s may be a run's copy of a project, since %s is beside it, and which project cannot be told, since the work folder is not known (%v): "+
+		"give config.yaml a line folder: with the work folder", dir, note, unknown)
 }
 
 // copiesFolder is the operator's work folder, whose runs/ holds the copies that runs work in, "" when no config.yaml names

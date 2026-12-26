@@ -46,16 +46,8 @@ func Resolve(ctx context.Context, projectDir, configPath string, environ []strin
 	if err != nil {
 		return nil, err
 	}
-	realProject, err := filepath.EvalSymlinks(project)
-	if err != nil {
-		return nil, refuse("%s: %v", project, err)
-	}
-	realConfig, err := filepath.EvalSymlinks(config)
-	if err != nil {
-		return nil, refuse("%s: %v", config, err)
-	}
-	if rel, err := filepath.Rel(realProject, realConfig); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, refuse("%s: a run could change a factory.yaml inside the project %s; it must lie outside the project", config, project)
+	if err := CheckOutside("the project", project, config); err != nil {
+		return nil, err
 	}
 
 	u, err := schema.LoadUmbrella(project)
@@ -121,6 +113,35 @@ func Resolve(ctx context.Context, projectDir, configPath string, environ []strin
 		c.Env = append(c.Env, gungnir.TrackerTokenEnv+"="+value)
 	}
 	return c, nil
+}
+
+// CheckOutside refuses the config when it lies in folder, links resolved, where a run works and could change it. what says in
+// the refusal what folder is. Both may be relative to the current folder.
+func CheckOutside(what, folder, config string) error {
+	folder, err := filepath.Abs(folder)
+	if err != nil {
+		return err
+	}
+	config, err = filepath.Abs(config)
+	if err != nil {
+		return err
+	}
+	realFolder, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return refuse("%s: %v", folder, err)
+	}
+	realConfig, err := filepath.EvalSymlinks(config)
+	if err != nil {
+		return refuse("%s: %v", config, err)
+	}
+	rel, err := filepath.Rel(realFolder, realConfig)
+	if err != nil {
+		return refuse("%s: %v", config, err)
+	}
+	if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return refuse("%s: a run could change a factory.yaml inside %s %s; it must lie outside %s", config, what, folder, what)
+	}
+	return nil
 }
 
 // lookup finds name in KEY=VALUE strings; the last one wins, as in a process environment.

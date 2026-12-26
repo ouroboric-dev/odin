@@ -7,9 +7,11 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -186,8 +188,15 @@ func TestAPrintedCommandActsOnTheSameRun(t *testing.T) {
 // that stands anywhere else would leave the project out.
 func TestPrintedCommandsAreMadeInOnePlace(t *testing.T) {
 	t.Parallel()
-	command := regexp.MustCompile(`ygg (?:run|runs|view) [a-z]+ (?:%s|$)[^\n]*`)
-	seen := 0
+	command := regexp.MustCompile(`ygg (?:(?:run|runs|view) (?:[a-z]+ )?)?(?:%s|$)[^\n]*`)
+	// These are no command for a run. Each is the whole of a string.
+	others := map[string]bool{
+		"ygg ": true, "usage of ygg %s: %s\n": true, "ygg %s: want %d argument(s), got %d\n%s": true, "ygg %s: unknown subcommand %q\n": true, // the command that was given
+		"could not start ygg run %s: %w": true, // the verb
+		"ygg run ":                       true, // the tracker's note of a run
+		"ygg run retry ":                 true, // the ledger's note of a retry: a task stands there
+	}
+	seen, unseen := 0, maps.Clone(others)
 	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
@@ -207,7 +216,8 @@ func TestPrintedCommandsAreMadeInOnePlace(t *testing.T) {
 				t.Errorf("%s: %v", files.Position(lit.Pos()), err)
 			}
 			for _, cmd := range command.FindAllString(text, -1) {
-				if text == "ygg run retry " { // the ledger's note of a retry: a task stands there, and no run
+				if others[text] {
+					delete(unseen, text)
 					continue
 				}
 				seen++
@@ -221,6 +231,9 @@ func TestPrintedCommandsAreMadeInOnePlace(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(unseen) > 0 {
+		t.Errorf("no string is %v any more: take it off the list", slices.Collect(maps.Keys(unseen)))
 	}
 	if seen < 3 {
 		t.Errorf("%d commands seen: the test no longer sees those that name their project themselves", seen)
@@ -464,6 +477,18 @@ func TestARefusalOfTheFinderSaysWhatToDo(t *testing.T) {
 	t.Chdir(other)
 	put(t, note, "{")
 	refusal([]string{note, "mend that file"}, id)
+	put(t, note, strings.Replace(good, `"version": 1`, `"version": 2`, 1))
+	refusal([]string{note, "a newer ygg wrote it: use a newer ygg"}, id)
+	if os.Getuid() != 0 {
+		if err := os.Chmod(note, 0); err != nil {
+			t.Fatal(err)
+		}
+		refusal([]string{note, "make that file readable"}, id)
+		if err := os.Chmod(note, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, note, "{")
 	if err := os.CopyFS(run.Dir(other, id), os.DirFS(run.Dir(copied, id))); err != nil {
 		t.Fatal(err)
 	}
@@ -486,6 +511,23 @@ func TestARefusalOfTheFinderSaysWhatToDo(t *testing.T) {
 
 	t.Chdir("/")
 	refusal([]string{"no run " + unknown + " in /", "/ is in no project", "name the run's project with --project"}, unknown)
+
+	if os.Getuid() != 0 { // what is above cannot be searched, so nobody can say that no project is there
+		shut := filepath.Join(t.TempDir(), "shut")
+		if err := os.MkdirAll(filepath.Join(shut, "in"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(filepath.Join(shut, "in"))
+		if err := os.Chmod(shut, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, errOut := ygg(t, "view", "status", unknown); strings.Contains(errOut, "is in no project") || !strings.Contains(errOut, "permission denied") || !strings.Contains(errOut, "--project") {
+			t.Errorf("below a folder that cannot be searched: %s", errOut)
+		}
+		if err := os.Chmod(shut, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	t.Chdir(other)
 	refusal([]string{"of the project " + dir + ", not of " + other}, id, "--project", other)

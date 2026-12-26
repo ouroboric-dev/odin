@@ -24,7 +24,7 @@ func defineBacklog(fs *flag.FlagSet, f *flags) {
 
 // backlogConfig resolves the project's tracker setup; a refusal comes before any adapter runs.
 func (c *command) backlogConfig(f *flags) (*backlog.Config, int) {
-	cfg, err := backlog.Resolve(c.ctx, f.project, f.config, c.env(), loadFactory, c.trackerToken(f.config))
+	cfg, err := c.trackerConfig(f.project, f.project, f.config)
 	if err != nil {
 		return nil, c.backlogFail(err)
 	}

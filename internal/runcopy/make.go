@@ -46,8 +46,11 @@ type Leaf struct {
 	GitDir string   `json:"git_dir"` // the operator's; "" when it is not checked out
 }
 
+// Copies is the folder that holds the copies of all runs, and nothing else.
+func Copies(work string) string { return filepath.Join(work, "runs") }
+
 // Root is the folder of a run's copy, which holds copy.json and the project's copy.
-func Root(work, run string) string { return filepath.Join(work, "runs", run) }
+func Root(work, run string) string { return filepath.Join(Copies(work), run) }
 
 // Make makes the copy of s.Project for a run, and returns it with the notes on what it leaves out. The copy shares
 // nothing with the operator's repositories, which are only read, and its git folders name none of them. The project and

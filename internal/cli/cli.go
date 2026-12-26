@@ -158,6 +158,14 @@ type flags struct {
 	command                                string            // the command with its positional arguments (commandLine)
 }
 
+// operator is the operator's project of a run that works in a copy, "" for one in place.
+func (f *flags) operator() string {
+	if !f.place.InCopy() {
+		return ""
+	}
+	return f.place.Project
+}
+
 // parse parses flags that may come before, between or after the positional arguments, and
 // checks that there are exactly want of those.
 func (c *command) parse(name string, args []string, want int, define func(*flag.FlagSet, *flags)) (*flags, []string, bool) {
@@ -316,7 +324,7 @@ func (c *command) runStart(args []string) int {
 		c.indexFailedStart(ws, f, failed.ID)
 		if tracker != nil {
 			if st, lerr := run.LoadState(run.Dir(f.project, failed.ID)); lerr == nil {
-				tracker.state = st
+				tracker.takes(f.project, st)
 				tracker.started(c.ctx, c.err)
 				tracker.once(c.ctx, c.err, itemNeedsYou, nil, fmt.Sprintf("%s failed %d", itemNeedsYou, st.Position), nil, run.Dir(f.project, failed.ID))
 			}
@@ -329,7 +337,7 @@ func (c *command) runStart(args []string) int {
 	}
 	defer r.Close()
 	if tracker != nil {
-		tracker.state = r.State
+		tracker.takes(r.Project, r.State)
 		tracker.started(c.ctx, c.err)
 	}
 	c.indexStart(ws, r.Dir, r.State.Graph, f.brief, r.State.Leaves, f.disposable)
@@ -361,7 +369,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	if err != nil {
 		return nil, c.refuse(err)
 	}
-	r, err := run.Open(c.ctx, f.project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
+	r, err := run.Open(c.ctx, f.project, id, mode, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
 	if err != nil {
 		return nil, c.refuse(err)
 	}
@@ -562,7 +570,7 @@ func (c *command) retry(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
-	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
+	r, err := run.OpenForRetry(c.ctx, project, id, mode, run.WithOperator(f.operator()), run.WithCredentials(holder), run.WithConfig(f.config), run.WithCommandProject(f.named()))
 	if err != nil {
 		return c.refuse(fmt.Errorf("run %s can't be resumed, so no task of it can be taken up again: %w", id, err))
 	}
