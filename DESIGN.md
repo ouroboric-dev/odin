@@ -867,11 +867,13 @@ that failed is asked again with the next list). It opens a modal dialog
 containers.") and **The whole clone** ("Delete the whole clone made for this run."), each a 1 px `muted` edge that
 turns `text` when chosen. Only a chosen level reads `GET api/clean-plan?id=<id>&level=<level>`; the list never reads a
 plan, since the plan walks folders and may run git. Under the levels a status line says the plan: an ok plan in UI with
-the size as `ygg run rm` prints it ("Deletes the run's folder, 1.5 KiB, and stops its containers."), then the
+the size as `ygg run rm` prints it ("Deletes the run's folder, 1.5 KiB, and stops its containers."; for a run in a copy,
+at either level, "Deletes the run's whole copy, with all work in it, 1.5 KiB, and stops the run's containers.", and under
+it the folder, and that nobody checked whether its work is anywhere else), then the
 buttons Cancel and **Delete** (`trash`, turned over); a plan that could not be read, or a Delete the server did not
 start (not a refusal), says so with a **Read again** button (no icon) that reads the plan of the same level again; a
 refusal in `crit`, in the page's words (the run is running,
-work no pull request holds, the config of the run, a clone not marked disposable, another run needs the clone), with
+work no pull request holds, a run in a copy, a mount in the folder, the config of the run, a clone not marked disposable, another run needs the clone), with
 the server's reason under it in Caption `muted`, and no Delete. A refusal for unpushed work also shows the checkbox
 "Discard work no pull request holds", never ticked for the person; a tick reads the plan again with
 `discard_unpushed=true`, and Delete shows disabled until that plan came back ok with the box still ticked. Delete sends

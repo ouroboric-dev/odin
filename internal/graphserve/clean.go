@@ -154,7 +154,11 @@ func (d *Dashboard) serveCleanPlan(w http.ResponseWriter, r *http.Request, ws wo
 	if dec.Refused {
 		decision = "refused"
 	}
-	answer(w, http.StatusOK, map[string]any{"decision": decision, "reason": dec.Reason, "bytes": dec.Bytes, "level": level.String()})
+	said := map[string]any{"decision": decision, "reason": dec.Reason, "bytes": dec.Bytes, "level": level.String()}
+	if dec.Copy != "" {
+		said["copy"] = dec.Copy // the folder that goes whole
+	}
+	answer(w, http.StatusOK, said)
 }
 
 // serveClean answers POST api/clean with a body of exactly {id, level, discard_unpushed}. The order of the refusals is
@@ -281,7 +285,12 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level ru
 	}
 	// The engine checks that the config the run recorded names the engine of the one the process gets; the
 	// dashboard's own check, the same file, is stricter, and when it refuses its reason is the one to give.
-	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard, Engine: engine}, d.cleanProbe)
+	// The process it starts reads the same config.yaml. With none that can be read, a run in a copy is refused.
+	work := ""
+	if d.config != "" {
+		work, _ = workspace.ReadFolder(d.config)
+	}
+	p, err := runclean.Make(all, runclean.Request{Dirs: []string{ref.Dir}, Level: level, DiscardUnpushed: discard, Engine: engine, Work: work}, d.cleanProbe)
 	if err != nil {
 		return runclean.Decision{}, "", err
 	}

@@ -118,6 +118,7 @@ type planAnswer struct {
 	Reason   string `json:"reason"`
 	Bytes    int64  `json:"bytes"`
 	Level    string `json:"level"`
+	Copy     string `json:"copy"`
 }
 
 // getPlan asks for the plan of id at level through workspace ws; more is added to the query as it is.

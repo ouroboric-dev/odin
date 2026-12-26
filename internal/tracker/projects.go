@@ -70,14 +70,14 @@ func LoadProjects(path string) ([]string, error) {
 }
 
 // WriteAll writes one board after another, each under its project.
-func WriteAll(w io.Writer, boards []gungnir.Board) { WriteAllNames(w, boards, nil) }
+func WriteAll(w io.Writer, boards []gungnir.Board) { WriteAllNames(w, boards, nil, nil) }
 
-// WriteAllNames is WriteAll with the run names of each project (by project, then run id).
-func WriteAllNames(w io.Writer, boards []gungnir.Board, names map[string]map[string]string) {
+// WriteAllNames is WriteAll with the run names of each project (by project, then run id) and its Local.Folders.
+func WriteAllNames(w io.Writer, boards []gungnir.Board, names map[string]map[string]string, folders map[string][]string) {
 	for i, b := range boards {
 		if i > 0 {
 			fmt.Fprintln(w, strings.Repeat("-", 40))
 		}
-		WriteBoardNames(w, b, names[b.Project])
+		WriteBoardNames(w, b, names[b.Project], folders[b.Project]...)
 	}
 }

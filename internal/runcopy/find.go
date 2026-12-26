@@ -12,6 +12,7 @@ import (
 
 	projects "github.com/ouroboric-dev/odin/internal/project"
 	runs "github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
 // ErrNoRun is wrapped by FindRun's refusal of a run that is in none of the places it looked in.
@@ -72,7 +73,7 @@ func FindRun(work, project string, named bool, id string) (Place, error) {
 	if there && (work == "" || !same(filepath.Dir(project), Root(work, id))) {
 		return Place{Dir: project, Project: project}, nil
 	}
-	at, found, err := findCopy(work, id)
+	at, found, err := CopyOf(work, id)
 	switch {
 	case err != nil:
 		return Place{}, err
@@ -107,7 +108,7 @@ func findFrom(work, dir, id string) (Place, error) {
 			holders = append(holders, p)
 		}
 	}
-	at, found, err := findCopy(work, id)
+	at, found, err := CopyOf(work, id)
 	switch {
 	case err != nil && len(holders) == 1 && unsure == nil:
 		return Place{}, fmt.Errorf("%w; the run is in %s too, which may have been written by a run: look at it, and --project %s takes it there", err, holders[0], runs.ShellWord(holders[0]))
@@ -125,8 +126,9 @@ func findFrom(work, dir, id string) (Place, error) {
 	return Place{}, nowhere(work, id, where)
 }
 
-// findCopy is the place of run id in its copy in the work folder; found is false when no finished copy is there.
-func findCopy(work, id string) (at Place, found bool, err error) {
+// CopyOf is the place of run id in its copy in the work folder, whichever project it is of; found is false when no
+// finished copy is there.
+func CopyOf(work, id string) (at Place, found bool, err error) {
 	if work == "" {
 		return Place{}, false, nil
 	}
@@ -194,7 +196,7 @@ func holdsRun(dir, id string) (bool, error) {
 // readCopy is the copy.json in root, the folder of run id. One that is not there is an error that wraps fs.ErrNotExist.
 func readCopy(root, id string) (*Copy, error) {
 	file := filepath.Join(root, File)
-	data, err := os.ReadFile(file) //nolint:gosec // Odin's own note, in the work folder
+	data, err := tree.ReadNote(file)
 	if err != nil {
 		return nil, err
 	}

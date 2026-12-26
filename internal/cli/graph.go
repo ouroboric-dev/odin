@@ -6,6 +6,7 @@ import (
 	iofs "io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -13,6 +14,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/graphserve"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
 // graph serves the graph editor (graph editor spec §3.1): a page that shows a graph pack as a map with the verdict
@@ -70,7 +72,7 @@ func (c *command) graph(args []string) int {
 	open := ""
 	if len(pos) == 0 {
 		// The page needs something to show: the packs of graphs.dir, or the runs of the project.
-		if cfg.Graphs == nil && !folderOrLink(filepath.Join(project, ".factory", "runs")) {
+		if cfg.Graphs == nil && !folderOrLink(filepath.Join(project, ".factory", "runs")) && !hasRuns(project) {
 			return c.refuse(fmt.Errorf("ygg graph needs a graph or a run: name a pack folder, add a graphs section to %s, "+
 				"or start it in a project with runs", config))
 		}
@@ -102,6 +104,7 @@ func (c *command) graph(args []string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
+	c.sayShared(project)
 	server, err := graphserve.NewServer(options)
 	if err != nil {
 		return c.refuse(err)
@@ -124,8 +127,34 @@ func (c *command) graph(args []string) int {
 // graphOptions is what ygg graph serves with: the holder of config, for the environment that a ygg it starts gets.
 func (c *command) graphOptions(cfg *schema.Factory, config, open, project string) (graphserve.Options, error) {
 	holder, err := c.holderFor(config)
-	return graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, Output: graphserve.AnswerLog,
+	work, hidden := copiesFolder()
+	if hidden != nil {
+		fmt.Fprintf(c.err, "ygg: warning: %s, so the page shows no run in a copy\n", shown(hidden.Error()))
+	}
+	return graphserve.Options{Config: cfg, ConfigPath: config, Open: open, Project: project, Work: work, Output: graphserve.AnswerLog,
 		Credentials: holder}, err
+}
+
+// sayShared says of each id that a run of the project has in place and another in a copy which of the two the page shows.
+func (c *command) sayShared(project string) {
+	runs, _, err := runsOf(project)
+	if err != nil {
+		return // the page says it
+	}
+	for _, r := range runs {
+		if !r.InCopy() {
+			continue
+		}
+		if i := slices.IndexFunc(runs, func(o runcopy.Run) bool { return o.ID == r.ID && !o.InCopy() }); i >= 0 {
+			fmt.Fprintf(c.err, "ygg: run %s is in place in %s and in the copy %s: the page shows the one in place\n", r.ID, shown(runs[i].Dir), shown(r.Dir))
+		}
+	}
+}
+
+// hasRuns says that the project has a run, in place or in a copy.
+func hasRuns(project string) bool {
+	runs, _, err := runsOf(project)
+	return err == nil && len(runs) > 0
 }
 
 // folderOrLink says that path is a folder, or a symbolic link, which it does not follow: the server refuses a link on a

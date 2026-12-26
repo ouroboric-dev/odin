@@ -48,14 +48,7 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 	if !run.ValidID(id) {
 		return runcopy.Place{Dir: project, Project: project}, nil
 	}
-	var why error
-	work, unknown := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
-	if unknown != nil {
-		work = ""
-		if !errors.Is(unknown, fs.ErrNotExist) {
-			why = fmt.Errorf("the work folder is not known: %w", unknown)
-		}
-	}
+	work, why := copiesFolder()
 	place, err := runcopy.FindRun(work, project, named, id)
 	if why != nil && errors.Is(err, runcopy.ErrNoRun) {
 		err = fmt.Errorf("%w; %w", err, why)
@@ -70,8 +63,9 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 	}
 	if err == nil && !named && !place.InCopy() {
 		reason := ""
-		if unknown != nil {
-			reason = fmt.Sprintf("the work folder was not looked into for a copy of it (%s)", shown(unknown.Error()))
+		if work == "" {
+			_, unknown := engineenv.WorkFolder(os.Getenv, os.UserHomeDir) // a missing config.yaml too
+			reason = fmt.Sprintf("the work folder was not looked into for a copy of it (%s)", shown(fmt.Sprint(unknown)))
 		} else if root := runcopy.Unfinished(work, id); root != "" {
 			reason = fmt.Sprintf("%s holds an unfinished copy of it, with no %s", shown(root), runcopy.File)
 		}
@@ -81,4 +75,47 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 		}
 	}
 	return place, err
+}
+
+// copiesFolder is the operator's work folder, whose runs/ holds the copies that runs work in, "" when no config.yaml names
+// one. One that cannot be read is an error, with "" too.
+func copiesFolder() (string, error) {
+	work, err := engineenv.WorkFolder(os.Getenv, os.UserHomeDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("the work folder is not known: %w", err)
+	}
+	return work, nil
+}
+
+// runsOf is the runs of the project at that folder, in place and in copies (runcopy.RunsOf), and what may hide others: a
+// config.yaml or a copy.json that cannot be read.
+func runsOf(project string) (runs []runcopy.Run, hidden []error, err error) {
+	work, err := copiesFolder()
+	if err != nil {
+		hidden = append(hidden, err)
+	}
+	runs, unread, err := runcopy.RunsOf(work, project)
+	for _, u := range unread {
+		hidden = append(hidden, u.Err)
+	}
+	return runs, hidden, err
+}
+
+// projectRuns is runsOf, with one warning for each thing that may hide a run, however many projects the command reads.
+func (c *command) projectRuns(project string) ([]runcopy.Run, error) {
+	runs, hidden, err := runsOf(project)
+	for _, h := range hidden {
+		if c.warned[h.Error()] {
+			continue
+		}
+		if c.warned == nil {
+			c.warned = map[string]bool{}
+		}
+		c.warned[h.Error()] = true
+		fmt.Fprintf(c.err, "ygg: warning: a run may be missing here: %s\n", shown(h.Error()))
+	}
+	return runs, err
 }

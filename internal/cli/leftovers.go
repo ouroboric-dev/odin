@@ -10,7 +10,9 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 )
 
 // The kinds of leftover a ygg that was killed leaves behind.
@@ -71,9 +73,10 @@ func (l leftover) advice(project string) string {
 
 // findLeftovers lists what the project's runs and bumps left in the engine, when no live ygg holds it: the containers
 // of their sandboxes, their empty pods and, with a grader, its containers. It stops and removes nothing. A thing of
-// another project, or of a run or bump that may be live (mayBeLive), is reported, not listed. settled is true when no
+// another project, or of a run or bump that may be live (mayBeLive), is reported, not listed. runs is the project's runs:
+// those in copies count when it holds them. settled is true when no
 // container of a bump is listed.
-func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Factory, report func(level, what, msg string)) (left []leftover, settled bool) {
+func (c *command) findLeftovers(d *sandbox.Driver, project string, runs []runcopy.Run, f *schema.Factory, report func(level, what, msg string)) (left []leftover, settled bool) {
 	listed, err := d.Leftovers(c.ctx)
 	if err != nil {
 		report("ERROR", "sandboxes", err.Error())
@@ -82,7 +85,6 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Fac
 	settled = true // no container of a bump is listed
 	seen := map[string]bool{}
 	for _, l := range listed {
-		dir := run.Dir(project, l.Run)
 		if isBump(project, l.Run) { // a bump names its sandbox by its own id; a live bump holds the runs lock
 			settled = false
 			if seen[l.Project] {
@@ -97,14 +99,13 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Fac
 				apply: func(ctx context.Context) error { return d.StopLeftover(ctx, l) }})
 			continue
 		}
-		switch _, err := os.Stat(dir); {
-		case err != nil:
+		switch dirs := dirsOf(project, runs, l.Run); {
+		case len(dirs) == 0:
 			report("WARN", "sandboxes", fmt.Sprintf("container %.12s of run %s belongs to another project; ygg run clean in that project removes it", l.Container, l.Run))
 		case seen[l.Project]:
 		default:
 			seen[l.Project] = true
-			held, known := runLocked(dir)
-			if mayBeLive("sandboxes", "run "+l.Run, "sandbox of "+l.Leaf, held, known, report) {
+			if idMayBeLive("sandboxes", l.Run, "sandbox of "+l.Leaf, dirs, report) {
 				continue
 			}
 			left = append(left, leftover{kind: leftSandbox, id: l.Run, thing: l.Leaf, state: l.State, verb: "stop", node: l.Project,
@@ -112,11 +113,97 @@ func (c *command) findLeftovers(d *sandbox.Driver, project string, f *schema.Fac
 		}
 	}
 	report("OK", "sandboxes", fmt.Sprintf("%d container(s) of ygg runs", len(listed)))
-	left = append(left, c.findPods(d, project, report)...)
+	left = append(left, c.findPods(d, project, runs, report)...)
 	if f.Grader != nil {
-		left = append(left, c.findGraders(d, project, report)...)
+		left = append(left, c.findGraders(d, project, runs, report)...)
 	}
 	return left, settled
+}
+
+// dirsOf is the folders that hold the records of run id: the one in place in project, and those in runs, more than one
+// when a copy has the id of a run in place.
+func dirsOf(project string, runs []runcopy.Run, id string) (dirs []string) {
+	if dir := run.Dir(project, id); run.ValidID(id) {
+		if _, err := os.Stat(dir); err == nil {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, r := range runs {
+		if dir := r.Records(); r.ID == id && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// anyLocked is runLocked of the run folders dirs of one id: held when a ygg holds one of them, for the engine's labels
+// name the id alone, and known when that is so or all of them could be told.
+func anyLocked(dirs []string) (held, known bool) {
+	known = true
+	for _, dir := range dirs {
+		h, k := runLocked(dir)
+		held, known = held || h, known && k
+	}
+	return held, known || held
+}
+
+// lockedElsewhere is anyLocked of the places of run id that dirs, its run folders, lack: its copy in the work folder,
+// whichever project it is of, for a copy the operator's project, and each folder that the run index holds for the id. A ygg
+// that works in the copy holds the copy's runs lock too. The engine's labels name the id alone, so what is live there may own
+// what looks left here. known is false for a copy or an index that cannot be read, and why says so. A run in place that
+// the index lacks is not found.
+func lockedElsewhere(id string, dirs []string) (held, known bool, why error) {
+	ix, err := index()
+	if err != nil {
+		return false, false, err
+	}
+	all, err := ix.All()
+	if err != nil {
+		return false, false, err
+	}
+	var others []string
+	add := func(dir string) {
+		if !slices.Contains(dirs, dir) && !slices.Contains(others, dir) {
+			others = append(others, dir)
+		}
+	}
+	for _, r := range all {
+		if r.Run == id {
+			add(filepath.Clean(r.Dir))
+		}
+	}
+	copied := ""
+	if work, err := copiesFolder(); err == nil { // else no command finds a run in a copy, and each says so
+		at, found, err := runcopy.CopyOf(work, id)
+		if err != nil {
+			return false, false, err
+		}
+		if found {
+			copied = at.Dir
+			add(run.Dir(at.Dir, id))
+			add(run.Dir(at.Project, id))
+		}
+	}
+	held, known = anyLocked(others)
+	if copied != "" && !slices.Contains(dirs, run.Dir(copied, id)) && !held {
+		busy, sure := lock.HeldOrUnknown(run.RunsLock(copied))
+		held, known = busy, busy || known && sure
+	}
+	return held, known, nil
+}
+
+// idMayBeLive is mayBeLive of the run id, whose run folders in the project that is looked at are dirs. A run that is live
+// in another place of that id is said, since the project itself shows no live run.
+func idMayBeLive(what, id, thing string, dirs []string, report func(level, what, msg string)) bool {
+	held, known := anyLocked(dirs)
+	if mayBeLive(what, "run "+id, thing, held, known, report) {
+		return true
+	}
+	held, known, _ = lockedElsewhere(id, dirs)
+	if held {
+		report("WARN", what, fmt.Sprintf("run %s is live in another place of that id, so its %s is left alone", id, thing))
+	}
+	return mayBeLive(what, "run "+id, thing, held, known, report)
 }
 
 // mayBeLive reports whether a ygg works on owner, a run or a bump whose lock says held and known, or may. What the
@@ -132,7 +219,7 @@ func mayBeLive(what, owner, thing string, held, known bool, report func(level, w
 // has no label, so it is tied to a run by its project name starting with the run's prefix: a pod of a run or bump
 // that a live ygg holds is left, since a sandbox that is still starting has an empty pod for a moment. Nothing is
 // said when there is no empty pod.
-func (c *command) findPods(d *sandbox.Driver, project string, report func(level, what, msg string)) (left []leftover) {
+func (c *command) findPods(d *sandbox.Driver, project string, runs []runcopy.Run, report func(level, what, msg string)) (left []leftover) {
 	pods, err := d.PodLeftovers(c.ctx)
 	if err != nil {
 		report("ERROR", "pods", err.Error())
@@ -142,6 +229,9 @@ func (c *command) findPods(d *sandbox.Driver, project string, report func(level,
 		return nil
 	}
 	ids := slices.Concat(dirNames(filepath.Join(project, ".factory", "runs")), dirNames(filepath.Join(project, ".factory", "deps")))
+	for _, r := range runs {
+		ids = append(ids, r.ID)
+	}
 	for _, l := range pods {
 		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(l.Project, sandbox.RunPrefix(id)) })
 		if i < 0 {
@@ -149,13 +239,12 @@ func (c *command) findPods(d *sandbox.Driver, project string, report func(level,
 			continue
 		}
 		id := ids[i]
-		owner := "run " + id
-		held, known := runLocked(run.Dir(project, id))
 		if isBump(project, id) {
-			owner = "bump " + id
-			held, known = bumpLocked(project)
-		}
-		if mayBeLive("pods", owner, "empty pod "+l.Pod, held, known, report) {
+			held, known := bumpLocked(project)
+			if mayBeLive("pods", "bump "+id, "empty pod "+l.Pod, held, known, report) {
+				continue
+			}
+		} else if idMayBeLive("pods", id, "empty pod "+l.Pod, dirsOf(project, runs, id), report) {
 			continue
 		}
 		left = append(left, leftover{kind: leftPod, id: id, thing: l.Pod, state: l.State, verb: "remove",
@@ -167,7 +256,7 @@ func (c *command) findPods(d *sandbox.Driver, project string, report func(level,
 
 // findGraders lists the grader containers a killed ygg left, by their label, that no live run holds: a container of
 // the grader is removed by Grade itself, so one that is left means ygg died while it ran.
-func (c *command) findGraders(d *sandbox.Driver, project string, report func(level, what, msg string)) (left []leftover) {
+func (c *command) findGraders(d *sandbox.Driver, project string, runs []runcopy.Run, report func(level, what, msg string)) (left []leftover) {
 	graders, err := d.GraderLeftovers(c.ctx)
 	if err != nil {
 		report("ERROR", "graders", err.Error())
@@ -175,13 +264,11 @@ func (c *command) findGraders(d *sandbox.Driver, project string, report func(lev
 	}
 	for _, l := range graders {
 		short := l.Container[:min(12, len(l.Container))]
-		dir := run.Dir(project, l.Run)
-		switch _, err := os.Stat(dir); {
-		case !run.ValidID(l.Run) || err != nil:
+		switch dirs := dirsOf(project, runs, l.Run); {
+		case len(dirs) == 0:
 			report("WARN", "graders", fmt.Sprintf("container %s of run %s belongs to another project; ygg run clean in that project removes it", short, l.Run))
 		default:
-			held, known := runLocked(dir)
-			if mayBeLive("graders", "run "+l.Run, "grader container "+short, held, known, report) {
+			if idMayBeLive("graders", l.Run, "grader container "+short, dirs, report) {
 				continue // it may be grading
 			}
 			left = append(left, leftover{kind: leftGrader, id: l.Run, thing: l.Container, state: l.State, verb: "remove",

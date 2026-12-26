@@ -165,11 +165,12 @@ type rmOptions struct {
 // --state and --workspace (together, an intersection), at --level (default run). It prints the plan, one line a run,
 // before it does anything; a plan that refuses a run removes nothing unless --skip-refused; --dry-run stops there, and
 // so does a command with no --apply, which exits 3. Only --apply removes. No run's path comes from an argument: an id is
-// looked up in the index, and --project only picks, of the folders the index holds, the one in that project.
+// looked up in the index, and --project only picks, of the folders the index holds, those of that project, in place and in
+// copies. A run in a copy goes with its whole copy, and only with --discard-unpushed (runclean).
 func (c *command) runsRm(args []string) int {
 	var o rmOptions
 	f, ids, ok := c.parse("run rm", args, -1, func(fs *flag.FlagSet, f *flags) {
-		fs.StringVar(&o.level, "level", "run", "how much goes: forget (the run's lines of the index), run (and its folder and containers) or clone (and its disposable clone)")
+		fs.StringVar(&o.level, "level", "run", "how much goes: forget (the run's lines of the index), run (and its folder and containers; a run in a copy goes with its whole copy) or clone (and its disposable clone)")
 		fs.StringVar(&o.olderThan, "older-than", "", "select the runs whose last update is older than this `duration` (such as 36h or 7d)")
 		fs.StringVar(&o.state, "state", "", "select the runs in this `state` of the run list: "+strings.Join(listStates, ", "))
 		fs.StringVar(&o.workspace, "workspace", "", "select the runs of this `workspace`; unassigned for the runs of none")
@@ -177,7 +178,7 @@ func (c *command) runsRm(args []string) int {
 		fs.BoolVar(&o.dryRun, "dry-run", false, "print the plan and change nothing")
 		fs.BoolVar(&o.apply, "apply", false, "clean: without it the command prints the plan and changes nothing")
 		fs.BoolVar(&o.skipRefused, "skip-refused", false, "clean the runs that may go when others are refused")
-		fs.BoolVar(&o.discardUnpushed, "discard-unpushed", false, "let a run go whose landed commits no pull request holds")
+		fs.BoolVar(&o.discardUnpushed, "discard-unpushed", false, "let a run go whose landed commits no pull request holds, or that works in a copy, whose work may be nowhere else")
 		fs.BoolVar(&o.noContainers, "no-containers", false, "remove the run folders with no sandbox config: their containers are left, and no doctor can tie them to a run after")
 	})
 	if !ok {
@@ -227,13 +228,23 @@ func (c *command) runsRm(args []string) int {
 		return c.refuse(fmt.Errorf("the run index: %w", err))
 	}
 
-	req := runclean.Request{Level: level, DiscardUnpushed: o.discardUnpushed, SkipRefused: o.skipRefused, NoContainers: o.noContainers}
+	var placed []runcopy.Run // the runs of --project, in place and in copies
+	if project != "" {
+		if placed, err = c.projectRuns(project); err != nil {
+			return c.refuse(err)
+		}
+	}
+	work, err := copiesFolder()
+	if err != nil && project == "" { // else projectRuns said so
+		fmt.Fprintf(c.err, "ygg: warning: %s, so no run in a copy can go\n", shown(err.Error()))
+	}
+	req := runclean.Request{Level: level, DiscardUnpushed: o.discardUnpushed, SkipRefused: o.skipRefused, NoContainers: o.noContainers, Work: work}
 	var ambiguous []string // the ids of runs in more than one project, which --project tells apart
 	if len(ids) > 0 {
 		for _, id := range ids {
 			switch {
 			case project != "" && run.ValidID(id):
-				req.Dirs = append(req.Dirs, run.Dir(project, id)) // a folder the index does not hold is refused as unknown
+				req.Dirs = append(req.Dirs, indexed(all, placed, project, id)) // a folder the index does not hold is refused as unknown
 			default:
 				req.IDs = append(req.IDs, id)
 				if n := countRuns(all, id); n > 1 && !slices.Contains(ambiguous, id) {
@@ -242,7 +253,7 @@ func (c *command) runsRm(args []string) int {
 			}
 		}
 	} else {
-		dirs, skipped := c.selectRuns(all, o, f.set, age, project)
+		dirs, skipped := c.selectRuns(all, o, f.set, age, project, placed)
 		for _, s := range skipped {
 			fmt.Fprintln(c.out, s)
 		}
@@ -302,7 +313,11 @@ func (c *command) runsRm(args []string) int {
 		verb = "forgot run"
 	}
 	for _, dir := range removed {
-		fmt.Fprintf(c.out, "%s %s (%s)\n", verb, shown(filepath.Base(dir)), shown(runindex.ProjectOf(dir)))
+		what := runindex.ProjectOf(dir)
+		if i := slices.IndexFunc(plan.Decisions, func(d runclean.Decision) bool { return d.Dir == dir }); i >= 0 && plan.Decisions[i].Copy != "" {
+			what = "with its copy " + plan.Decisions[i].Copy
+		}
+		fmt.Fprintf(c.out, "%s %s (%s)\n", verb, shown(filepath.Base(dir)), shown(what))
 	}
 	if err != nil {
 		fmt.Fprintf(c.err, "ygg: %s\n", shown(err.Error()))
@@ -311,7 +326,7 @@ func (c *command) runsRm(args []string) int {
 	if level == runclean.Clone {
 		var clones []string
 		for _, d := range plan.Decisions {
-			if !d.Refused && !slices.Contains(clones, d.Project) {
+			if !d.Refused && d.Copy == "" && !slices.Contains(clones, d.Project) {
 				clones = append(clones, d.Project)
 				fmt.Fprintf(c.out, "removed the clone %s\n", shown(d.Project))
 			}
@@ -323,15 +338,19 @@ func (c *command) runsRm(args []string) int {
 // selectRuns is the folders of the index's runs that the flags select, each condition an intersection, and a line for
 // each run --older-than or --state could not judge: one whose run.json the list cannot read, or that has no last
 // update. Such a run is not selected.
-func (c *command) selectRuns(all []runindex.Ref, o rmOptions, set map[string]bool, age time.Duration, project string) (dirs, skipped []string) {
+func (c *command) selectRuns(all []runindex.Ref, o rmOptions, set map[string]bool, age time.Duration, project string, placed []runcopy.Run) (dirs, skipped []string) {
 	ws := o.workspace
 	if ws == unassigned {
 		ws = ""
 	}
 	reader := runview.NewReader(1)
 	now := runsNow()
+	of := func(ref runindex.Ref) bool {
+		return project == "" || runindex.ProjectOf(ref.Dir) == project ||
+			slices.ContainsFunc(placed, func(r runcopy.Run) bool { return r.Records() == ref.Dir })
+	}
 	for _, ref := range all {
-		if set["workspace"] && ref.Workspace != ws || project != "" && runindex.ProjectOf(ref.Dir) != project {
+		if set["workspace"] && ref.Workspace != ws || !of(ref) {
 			continue
 		}
 		if set["older-than"] || set["state"] {
@@ -360,6 +379,24 @@ func (c *command) selectRuns(all []runindex.Ref, o rmOptions, set map[string]boo
 		dirs = append(dirs, ref.Dir)
 	}
 	return dirs, skipped
+}
+
+// indexed is the folder of run id of project that the index holds: the one in place, else the one in a copy, which is in
+// placed; the one in place when it holds neither.
+func indexed(all []runindex.Ref, placed []runcopy.Run, project, id string) string {
+	own := run.Dir(project, id)
+	dirs := []string{own}
+	for _, r := range placed {
+		if r.ID == id {
+			dirs = append(dirs, r.Records())
+		}
+	}
+	for _, dir := range dirs {
+		if slices.ContainsFunc(all, func(ref runindex.Ref) bool { return ref.Dir == dir }) {
+			return dir
+		}
+	}
+	return own
 }
 
 // countRuns is how many run folders of the index hold a run of id.
@@ -451,7 +488,11 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 		}
 		ok++
 		bytes += d.Bytes
-		fmt.Fprintf(c.out, "run %s%s (%s), level %s: ok, %s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes))
+		what := ""
+		if d.Copy != "" {
+			what = fmt.Sprintf(": removes %s with everything in it", shown(d.Copy))
+		}
+		fmt.Fprintf(c.out, "run %s%s (%s), level %s: ok, %s%s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes), what)
 	}
 	fmt.Fprintf(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
 	return ok, refused

@@ -12,6 +12,8 @@ import (
 
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -51,7 +53,7 @@ func orDefault(v, def string) string {
 
 // checkHost checks what the host must give the factory before a project does: a rootless engine, the devcontainer
 // CLI ygg init installed, subordinate ids, delegated cgroup controllers and, when the config names models, a CDI
-// spec for the GPU. It needs no project, never starts or stops the engine, and writes nothing but what
+// spec for the GPU; then the copies in the work folder. It needs no project, never starts or stops the engine, and writes nothing but what
 // engineenv.Env makes. After each ERROR or WARN line it reports a line of level "fix" that says what to do.
 func (c *command) checkHost(configFlag string, configGiven bool, read configReader, report func(level, what, msg string)) {
 	fail := func(level, what, msg, fix string) {
@@ -89,6 +91,7 @@ func (c *command) checkHost(configFlag string, configGiven bool, read configRead
 			env = os.Environ()
 		}
 		c.checkHostDevcontainer(work, env, fail, report)
+		c.checkHostCopies(work, fail, report)
 	}
 	c.checkHostSubuid(fail, report)
 	c.checkHostCgroups(fail, report)
@@ -233,3 +236,37 @@ func (c *command) checkHostGPUSpec(fail func(level, what, msg, fix string), repo
 	}
 	fail("ERROR", what, "no non-empty nvidia.yaml in "+strings.Join(c.host.cdiFolders(), " or "), "ygg models setup")
 }
+
+// checkHostCopies says how many copies of projects the work folder holds and their size, and names what a killed ygg left
+// behind there, with the command that removes it, and each folder that can hold work and that no command can use, with
+// none. It removes nothing.
+func (c *command) checkHostCopies(work string, fail func(level, what, msg, fix string), report func(level, what, msg string)) {
+	const what = "host copies"
+	s, err := runcopy.Look(c.ctx, work, time.Now())
+	if err != nil {
+		fail("ERROR", what, err.Error(), "make the folder readable")
+		return
+	}
+	if s.Copies > 0 {
+		least := ""
+		if s.AtLeast {
+			least = "at least "
+		}
+		report("OK", what, fmt.Sprintf("%d, %s%s; ygg run rm <run-id> plans the removal of one", s.Copies, least, megabytes(s.Bytes)))
+	}
+	for _, dir := range s.Left {
+		fail("WARN", what, shown(dir)+" was left behind by a ygg that was killed: it holds no run, and nothing changed in it for a day",
+			"rm -r "+run.ShellWord(dir))
+	}
+	for _, dir := range s.Pushes {
+		fail("WARN", what, shown(dir)+" may have been left behind by a ygg that was killed: nothing changed in it for a day",
+			"look into it first: ygg cannot tell whether it made it")
+	}
+	for _, dir := range s.Damaged {
+		fail("WARN", what, fmt.Sprintf("%s is damaged: its %s is missing, cannot be read or is not that of its records, so no command finds a run in it",
+			shown(dir), runcopy.File), "look into it first: it can hold work that is nowhere else")
+	}
+}
+
+// megabytes is n bytes in megabytes, with one decimal.
+func megabytes(n int64) string { return fmt.Sprintf("%.1f MB", float64(n)/1e6) }

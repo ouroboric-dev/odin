@@ -19,7 +19,7 @@ func (c *command) report(args []string) int {
 	var commit, redactIt bool
 	var output string
 	f, pos, ok := c.parse("run report", args, -1, func(fs *flag.FlagSet, f *flags) {
-		fs.BoolVar(&commit, "commit", false, "also commit a copy as docs/runs/<run-id>.md")
+		fs.BoolVar(&commit, "commit", false, "also commit a copy as docs/runs/<run-id>.md (not for a run that works in a copy)")
 		fs.BoolVar(&redactIt, "redact", false, "print the run's evidence with secrets redacted, and write no file")
 		fs.StringVar(&output, "output", "", "with --redact, a run's output file whose last 80 lines are added")
 		fs.StringVar(&f.config, "config", "", "with --redact, a factory config: add what ygg doctor prints")
@@ -42,6 +42,11 @@ func (c *command) report(args []string) int {
 			return c.refuse(err)
 		}
 	}
+	if commit && f.place.InCopy() {
+		// The commit would be one of the copy, which no branch of the operator's gets.
+		return c.refuse(fmt.Errorf("run %s works in a copy, and --commit would commit the report there: run %s, then copy %s to %s and commit it",
+			pos[0], run.Command("", "run report", pos[0]), filepath.Join(run.Dir(f.place.Dir, pos[0]), "report.md"), filepath.Join(f.place.Project, "docs", "runs", pos[0]+".md")))
+	}
 	if !redactIt { // reportRedact learns every config of the run before a kept update asks for a token
 		c.sendPending(f.project, pos[0])
 	}
@@ -56,14 +61,10 @@ func (c *command) report(args []string) int {
 		}
 		return c.reportRedact(project, id, f.config, output)
 	}
-	ids, err := runIDs(project, pos[0])
-	if err != nil || len(ids) != 1 || ids[0] != pos[0] {
-		if err == nil {
-			err = errNotOneRun(pos[0])
-		}
+	dir, err := oneRun(project, pos[0])
+	if err != nil {
 		return c.refuse(err)
 	}
-	dir := run.Dir(project, pos[0])
 	m, err := metrics.Collect(dir)
 	if err != nil {
 		return c.refuse(err)

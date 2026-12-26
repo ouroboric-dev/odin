@@ -1,8 +1,8 @@
 // Package runclean cleans old runs at three levels (spec run-cleaning §3): forget a run's lines of the index, remove
-// its folder and its containers, or remove the disposable clone that holds it. Make decides, for each run of a
+// its folder and its containers (for a run in a copy, the whole copy), or remove the disposable clone that holds it. Make decides, for each run of a
 // request, whether it may go and what would go; Apply removes it, looking at every run again first. No path comes from
 // a request: a run is named by its id, or by the folder the index holds for it, and every folder Apply removes is one
-// of the index's run folders or, at level clone, the project above it.
+// of the index's run folders or, at level clone, the project above it, or the copy that is certainly the run's (copyOf).
 package runclean
 
 import (
@@ -66,6 +66,9 @@ type Request struct {
 	Engine string
 	// Config is the file that names Engine, or "".
 	Config string
+	// Work is the operator's work folder, whose runs/ holds the copies that runs work in, or "" when it is not known. A
+	// run in a copy goes at levels run and clone with its whole copy, and only one of this work folder does.
+	Work string
 }
 
 // Decision is what the plan says of one run.
@@ -81,6 +84,8 @@ type Decision struct {
 	// Bytes is what would go: the regular files of the run's folder, or at level clone of the project and of the work
 	// folder when it goes. Two runs of one clone count the clone once, on the first of them.
 	Bytes int64
+	// Copy is the folder <work>/runs/<run id> that goes whole, "" for a run in place and at level forget.
+	Copy string
 }
 
 // Plan is the decisions of a request, in the order it named the runs.
@@ -91,6 +96,7 @@ type Plan struct {
 	// keeps to.
 	made, skipRefused, discard, noContainers bool
 	engine                                   string
+	work                                     string // the request's Work
 	config                                   string // the file that names engine, or ""
 }
 
@@ -127,6 +133,8 @@ type Probe interface {
 	// has no sandbox section.
 	// named is the file that the operator names for it, or "": one with the bytes that the run recorded stands for it.
 	Engine(runDir, named string) (config, engine string, err error)
+	// Mounts is the mount points that this process sees, as absolute paths with no link in them.
+	Mounts() ([]string, error)
 }
 
 // Make decides each run of req. all is the index's runs. It fails only on a request that names no run or no level; a
@@ -138,7 +146,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine, config: req.Config}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine, config: req.Config, work: req.Work}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -249,7 +257,17 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 	if req.Level == Forget {
 		return ""
 	}
+	root, reason := copyOf(req.Work, ref)
+	if reason != "" {
+		return reason
+	}
 	if reason := runFolder(d.Project, ref.Dir); reason != "" {
+		if root != "" && strings.HasSuffix(reason, forgetLines) {
+			reason += leftCopy
+		}
+		return reason
+	}
+	if reason := mounted(ref.Dir, probe); reason != "" {
 		return reason
 	}
 	bytes, link, err := scan(ref.Dir)
@@ -260,6 +278,20 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		return symlink(ref.Dir, link)
 	}
 	d.Bytes = bytes
+	level := req.Level
+	if root != "" {
+		if reason := copyHolds(d.Project, ref.Run, probe, true); reason != "" {
+			return reason
+		}
+		if !req.DiscardUnpushed {
+			return onlyCopy(ref.Run, root)
+		}
+		if d.Bytes, _, err = scanAll(root); err != nil {
+			return fmt.Sprintf("cannot read %s: %v", root, err)
+		}
+		// The levels run and clone are one for a copy.
+		d.Copy, d.Level, level = root, Run, Run
+	}
 	if !req.DiscardUnpushed {
 		if reason := unpushed(ref, probe); reason != "" {
 			return reason
@@ -279,7 +311,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		d.ByEngine = reason != ""
 		return reason
 	}
-	if req.Level != Clone {
+	if level != Clone {
 		return engine()
 	}
 	if !ref.Disposable {
@@ -401,13 +433,20 @@ func sameEngine(dir, engine, named string, probe Probe) string {
 	return ""
 }
 
-// runFolder is why the folders from project down to the run folder dir are not each a real folder, or "".
+// The ways on from a run folder that is gone, and from what is left of a copy.
+const (
+	forgetLines = ": --level forget removes its lines"
+	leftCopy    = ", and ygg doctor --host names a folder that is left"
+)
+
+// runFolder is why the folders from project down to the run folder dir are not each a real folder, or "". A project that
+// is there with no such folder may be what a killed removal left.
 func runFolder(project, dir string) string {
 	factory := filepath.Join(project, ".factory")
 	for _, p := range []string{project, factory, filepath.Join(factory, "runs"), dir} {
 		if reason := realDir(p); reason != "" {
-			if p == dir && strings.HasSuffix(reason, "is gone") {
-				return reason + ": --level forget removes its lines"
+			if p != project && strings.HasSuffix(reason, "is gone") {
+				return reason + forgetLines
 			}
 			return reason
 		}
@@ -439,14 +478,23 @@ func symlink(dir, link string) string {
 }
 
 // scan is the bytes of the regular files under dir, and the first symlink at or under it, which it never follows.
-func scan(dir string) (bytes int64, link string, err error) {
+func scan(dir string) (bytes int64, link string, err error) { return walk(dir, true) }
+
+// scanAll is scan of a folder that may hold symlinks: it goes on past the first.
+func scanAll(dir string) (bytes int64, link string, err error) { return walk(dir, false) }
+
+func walk(dir string, stop bool) (bytes int64, link string, err error) {
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			link = p
-			return filepath.SkipAll
+			if link == "" {
+				link = p
+			}
+			if stop {
+				return filepath.SkipAll
+			}
 		}
 		if d.Type().IsRegular() {
 			info, err := d.Info()
@@ -529,10 +577,13 @@ func cloneShape(project string) string {
 }
 
 // cloneHolds is why the clone project cannot go with the runs that going says go, or "": it is not of the shape
-// <work>/project, it holds a run that is not going or that is running, a bump, or, when busy is set, a ygg advances
+// <work>/project, something is mounted in it, it holds a run that is not going or that is running, a bump, or, when busy is set, a ygg advances
 // a run of it or its runs lock cannot be read. Apply, which holds that lock itself, does not ask.
 func cloneHolds(project string, going func(dir string) bool, probe Probe, busy bool) string {
 	if reason := cloneShape(project); reason != "" {
+		return reason
+	}
+	if reason := mounted(project, probe); reason != "" {
 		return reason
 	}
 	runs := filepath.Join(project, ".factory", "runs")

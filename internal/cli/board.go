@@ -10,8 +10,8 @@ import (
 	"github.com/ouroboric-dev/odin/internal/tracker"
 )
 
-// board runs ygg view board: the project's tasks by column (spec §10.3), read from features.json and the run it
-// names. With --all it shows the board of every project in the operator's local list, and it shows nothing if
+// board runs ygg view board: the project's tasks by column (spec §10.3): those of its newest run, and of each older
+// one that is not done, in place or in a copy. With --all it shows the board of every project in the operator's local list, and it shows nothing if
 // any path of the list is not a project. It writes nothing.
 func (c *command) board(args []string) int {
 	var all bool
@@ -42,26 +42,40 @@ func (c *command) board(args []string) int {
 			return c.refuse(err)
 		}
 		var boards []gungnir.Board
-		names := map[string]map[string]string{}
+		names, folders := map[string]map[string]string{}, map[string][]string{}
 		for _, p := range projects {
-			b, err := tracker.Local{Project: p}.Board(c.ctx)
+			local, err := c.local(p)
+			if err != nil {
+				return c.refuse(fmt.Errorf("%q: %s", p, metrics.Clean(err.Error())))
+			}
+			b, err := local.Board(c.ctx)
 			if err != nil {
 				return c.refuse(fmt.Errorf("%q: %s", p, metrics.Clean(err.Error())))
 			}
 			boards = append(boards, b)
-			names[p] = tracker.Local{Project: p}.RunNames()
+			names[p], folders[p] = local.RunNames(), local.Folders()
 		}
-		tracker.WriteAllNames(c.out, boards, names)
+		tracker.WriteAllNames(c.out, boards, names, folders)
 		return ExitDone
 	}
 	project, err := filepath.Abs(f.project)
 	if err != nil {
 		return c.refuse(err)
 	}
-	b, err := tracker.Local{Project: project}.Board(c.ctx)
+	local, err := c.local(project)
 	if err != nil {
 		return c.refuse(err)
 	}
-	tracker.WriteBoardNames(c.out, b, tracker.Local{Project: project}.RunNames())
+	b, err := local.Board(c.ctx)
+	if err != nil {
+		return c.refuse(err)
+	}
+	tracker.WriteBoardNames(c.out, b, local.RunNames(), local.Folders()...)
 	return ExitDone
+}
+
+// local is the local tracker of project, over its runs in place and in copies.
+func (c *command) local(project string) (tracker.Local, error) {
+	runs, err := c.projectRuns(project)
+	return tracker.Local{Project: project, Runs: runs}, err
 }
