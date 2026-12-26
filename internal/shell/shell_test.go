@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // The test binary is the command that the shells start: it prints its arguments, each with a NUL after it.
@@ -101,9 +103,7 @@ func TestNoShellRunsThePhrase(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
 	for _, name := range []string{"by", "hand", "hand:", "a", "command", "since", "ygg", "ygg,", "podman", "podman,", "with", "started"} {
-		if err := os.WriteFile(bin+"/"+name, []byte("#!/bin/sh\n: >\"$STARTED\"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		programtest.Write(t, bin+"/"+name, "#!/bin/sh\n: >\"$STARTED\"\n")
 	}
 	const tail = "; started; $(started) `started` & started | started > file ' ; started ' \\' ; started #"
 	for _, w := range append([]string{"a\n" + tail, "a\nstarted\n", "a\x1b) ; started ; (a", "a\x1b'" + tail}, unseen...) {

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/lock"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
@@ -33,9 +34,7 @@ func typed(t *testing.T, command string) []string {
 	t.Helper()
 	bin := t.TempDir()
 	for _, program := range []string{"podman", "ygg"} {
-		if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\nprintf '%s\\0' "+program+" \"$@\" >> \"$GOT\"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		programtest.Write(t, filepath.Join(bin, program), "#!/bin/sh\nprintf '%s\\0' "+program+" \"$@\" >> \"$GOT\"\n")
 	}
 	var first []string
 	for _, shell := range [][]string{{"sh"}, {"zsh", "-f"}, {"fish", "--no-config"}} {
