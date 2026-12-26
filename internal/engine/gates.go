@@ -73,15 +73,28 @@ func reachGate(ctx context.Context, r *run.Run, n schema.Node) (bool, error) {
 		return false, &nodeFailure{err}
 	}
 	facts.Uncited = len(missing) > 0
+	// A plan of several parts waits for a person. One that cannot be read may be such a plan, so the gate fails.
+	var plan *schema.Plan
+	if n.Gate == gungnir.GatePlan {
+		if plan, err = planOfParts(r); err != nil {
+			return false, &nodeFailure{err}
+		}
+		facts.Parts = plan != nil
+	}
 	action := gate.Decide(s.Mode, n.Gate, r.Setup.Config.Gates, facts)
 	if n.Gate == gungnir.GateScenarios && s.Dispute != nil {
 		// A ruling wrote the contract and the scenarios again, not the plan: a plan they no longer fit stops the gate
 		// for a person in every mode (contractdispute.go).
-		if s.Dispute.Unready, err = rulingReadiness(r); err != nil {
+		if s.Dispute.Unready, err = rulingReadiness(ctx, r); err != nil {
 			return false, err // a *nodeFailure, or a blocked plan's *hardStop
 		}
 		if s.Dispute.Unready != "" {
 			action = gate.Stop
+		}
+	}
+	if plan != nil {
+		if evidence, err = partsSection(ctx, r, *plan); err != nil {
+			return false, &nodeFailure{err}
 		}
 	}
 	file, err := writeGateFile(r, n, attempt, action, verdict, evidence)

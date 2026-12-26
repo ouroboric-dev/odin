@@ -129,44 +129,26 @@ func TestARefusalGoesBackOnlyAsOftenAsTheNodeAllows(t *testing.T) {
 	}
 }
 
-// A plan with parts says what waits for a merge. No run waits for one yet, so none is built from such a plan.
+// A plan with parts says what waits for a merge, so a graph that does not ask for them takes none.
 func TestAPlanWithPartsIsRefused(t *testing.T) {
 	t.Parallel()
-	tasks := []schema.PlanTask{taskOf("p-T001", "repos/app", "S")}
-	raw, err := json.Marshal(schema.Plan{Title: "Plan", Slug: "plan", Goal: "The plan of the test.", Decisions: []schema.Decided{}, Risks: []string{}, Tasks: tasks,
-		Parts: []schema.Part{{Repository: "repos/app", Alone: "It adds a file.", Needs: []schema.Need{}}}})
-	if err != nil {
-		t.Fatal(err)
+	p := planInParts(partOf("repos/app"))
+	r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan, back_to: plan }\n", planScript(scripted(t, p), planOf(p.Tasks...)))
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
 	}
-	parts, none := "'"+string(raw)+"'", planOf(tasks...)
-	t.Run("in a graph that does not ask for them it goes back to the planner", func(t *testing.T) {
-		t.Parallel()
-		r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan, back_to: plan }\n", planScript(parts, none))
-		if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
-			t.Fatalf("Advance() = %+v, %v", out, err)
-		}
-		if want := "this graph asks for no parts: leave parts out of the plan"; r.State.Returns["ready"] != 1 || !strings.Contains(promptOf(t, r, "plan-2"), want) {
-			t.Errorf("the plan went back %d times, want 1, with %q", r.State.Returns["ready"], want)
-		}
-	})
-	t.Run("in a graph that asks for them it stops the run", func(t *testing.T) {
-		t.Parallel()
-		r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan, back_to: plan, parts: true }\n", planScript(parts, none))
-		out, err := Advance(bg, r)
-		if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "this ygg does not build in parts yet") {
-			t.Fatalf("Advance() = %+v, %v", out, err)
-		}
-		if r.State.Attempts["plan"] != 1 {
-			t.Errorf("the planner ran %d times; no other plan of its own would do", r.State.Attempts["plan"])
-		}
-	})
-	t.Run("a plan with none is taken in a graph that asks for them", func(t *testing.T) {
-		t.Parallel()
-		r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan, parts: true }\n", planScript(none))
-		if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
-			t.Fatalf("Advance() = %+v, %v", out, err)
-		}
-	})
+	if want := "this graph asks for no parts: leave parts out of the plan"; r.State.Returns["ready"] != 1 || !strings.Contains(promptOf(t, r, "plan-2"), want) {
+		t.Errorf("the plan went back %d times, want 1, with %q", r.State.Returns["ready"], want)
+	}
+}
+
+// One repository needs no parts, also in a graph that asks for them.
+func TestAPlanOfOneRepositoryNeedsNoParts(t *testing.T) {
+	t.Parallel()
+	r := start(t, "key-points", "", planNodes+"  - { id: ready, kind: tasks, from: plan, parts: true }\n", planScript(planOf(taskOf("p-T001", "repos/app", "S"))))
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v, %v", out, err)
+	}
 }
 
 func TestAPlanWithNoBackToFailsTheNode(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
+	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/task/tasktest"
@@ -109,6 +110,13 @@ func TestGraphChecksSameWords(t *testing.T) {
 			cfg:  writeConfig(t, t.TempDir(), scriptedRoles+fullCaps),
 			says: "node tasks-implement-quality: stat ",
 		},
+		"parts, and no plan gate before the tasks": {
+			pack: leadPack(t, func(g string) string {
+				return strings.Replace(strings.Replace(g, "kind: tasks,", "kind: tasks, parts: true,", 1), "gate: plan,", "gate: feature,", 1)
+			}),
+			cfg:  writeConfig(t, t.TempDir(), scriptedRoles+fullCaps),
+			says: "asks for the parts of a plan, and no plan gate stands between it and tasks",
+		},
 		"a node that names no repo": {
 			pack: leadPack(t, func(g string) string { return g + "  - { id: stray, kind: exec, run: [echo] }\n" }),
 			cfg:  writeConfig(t, t.TempDir(), scriptedRoles+fullCaps),
@@ -199,5 +207,31 @@ func TestRealmChecksImplementerPrompt(t *testing.T) {
 	}
 	if err := RealmChecks(g, rl); err == nil || err.Error() != want.Error() {
 		t.Errorf("RealmChecks() = %v, want %q", err, want)
+	}
+}
+
+// The plan gate counts only between the node that asks for parts and the tasks. A graph that builds no tasks needs none.
+func TestAGraphWithPartsNeedsAPlanGate(t *testing.T) {
+	t.Parallel()
+	asks := schema.Node{ID: "ready", Kind: schema.KindTasks, Parts: true}
+	gate := schema.Node{ID: "plan-gate", Kind: schema.KindGate, Gate: gungnir.GatePlan}
+	other := schema.Node{ID: "spec-gate", Kind: schema.KindGate, Gate: gungnir.GateSpec}
+	tasks := schema.Node{ID: "tasks", Kind: schema.KindForeach}
+	plain := schema.Node{ID: "ready", Kind: schema.KindTasks}
+	for name, c := range map[string]struct {
+		nodes   []schema.Node
+		refused bool
+	}{
+		"a gate between":      {[]schema.Node{asks, other, gate, tasks}, false},
+		"no gate":             {[]schema.Node{asks, tasks}, true},
+		"another gate":        {[]schema.Node{asks, other, tasks}, true},
+		"a gate before":       {[]schema.Node{gate, asks, tasks}, true},
+		"a gate after":        {[]schema.Node{asks, tasks, gate}, true},
+		"it builds no tasks":  {[]schema.Node{asks}, false},
+		"it asks for no part": {[]schema.Node{plain, tasks}, false},
+	} {
+		if err := checkPartsGate("graph.yaml", c.nodes); (err != nil) != c.refused {
+			t.Errorf("%s: checkPartsGate() = %v, want refused: %v", name, err, c.refused)
+		}
 	}
 }

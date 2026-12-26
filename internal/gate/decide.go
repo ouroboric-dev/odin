@@ -26,6 +26,10 @@ type Facts struct {
 	// Uncited: a spec since the last gate still does not cite every owner decision after Odin sent it back once
 	// (typed-T19), so a person decides in every mode.
 	Uncited bool
+
+	// Parts: plan: the plan changes several repositories. A person confirms their order, and what has to be live before
+	// the next one, so they decide in every mode (change changes-across-repositories, R5).
+	Parts bool
 }
 
 // Decide applies the mode × approval-point table of spec §7.1, then the config's overrides.
@@ -35,7 +39,7 @@ func Decide(mode gungnir.Mode, g gungnir.Gate, overrides map[gungnir.Gate]string
 	if !g.Known() || g.Hard() || mode == gungnir.ModeStepByStep || overrides[g] == "stop" {
 		return Stop
 	}
-	if f.Uncited {
+	if f.Uncited || g == gungnir.GatePlan && f.Parts {
 		return Stop
 	}
 	if g == gungnir.GateEscalation {
