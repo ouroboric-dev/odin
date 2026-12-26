@@ -756,7 +756,7 @@ func TestTheRejectedTokensMessageNamesTheProgramAlone(t *testing.T) {
 	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
 	r.Setup.Config.Credentials = map[string]schema.CredentialSource{
 		schema.CredentialClaude: {Command: []string{"/opt/made-up/secret-tool", "lookup", "made-up-item"}}}
-	msg := rejectedMessage(r)
+	msg := rejectedMessage(r, "")
 	if !strings.Contains(msg, "the command secret-tool gets it") || strings.Contains(msg, "made-up") {
 		t.Errorf("rejectedMessage() = %s", msg)
 	}
@@ -820,5 +820,23 @@ func TestAStopPrintsNoWarningOfTheGateway(t *testing.T) {
 	out, err := Advance(context.Background(), r)
 	if err != nil || out.Status != run.StatusFailed || len(out.Warn) != 0 {
 		t.Errorf("Advance() = %+v, %v; want no warning", out, err)
+	}
+}
+
+// The command in the message is the one that finds this run, and nothing is stuck to the end of its project's path.
+func TestTheRejectedTokensCommandFindsTheRun(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	r.State.CommandProject = "/made/up"
+	want := "then run: " + r.State.Command("run resume")
+	for _, between := range []string{"", held} {
+		if msg := rejectedMessage(r, between); !strings.HasSuffix(msg, want) || !strings.Contains(msg, "--project /made/up") ||
+			!strings.Contains(msg, between) {
+			t.Errorf("rejectedMessage() = %s", msg)
+		}
+	}
+	r.State.CommandProject = ""
+	if msg := rejectedMessage(r, held); !strings.HasSuffix(msg, "then run: ygg run resume "+r.State.ID+".") {
+		t.Errorf("rejectedMessage() = %s", msg)
 	}
 }

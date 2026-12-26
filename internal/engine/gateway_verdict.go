@@ -77,7 +77,7 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 	factory := func(msg string) (gungnir.Result, error) { return as(gungnir.FailureInfra, msg+fault, false) }
 
 	if rep.Rejected {
-		return as(gungnir.FailureInfra, rejectedMessage(r)+held, true)
+		return as(gungnir.FailureInfra, rejectedMessage(r, held), true)
 	}
 	if capped {
 		return res, err
@@ -135,13 +135,19 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 }
 
 // rejectedMessage is the proposal's message of the first row, the only one that says to replace the token. It names
-// where the token comes from: the config's command, or else the variable.
-func rejectedMessage(r *run.Run) string {
+// where the token comes from: the config's command, or else the variable. also is said before the command to run, which
+// ends the message: a full stop after it follows the run's id alone, never the path of --project.
+func rejectedMessage(r *run.Run, also string) string {
 	from := "in the variable " + credentials.EnvVar(schema.CredentialClaude)
 	if c := r.Setup.Config.Credentials[schema.CredentialClaude].Command; len(c) > 0 {
 		from = "where the command " + filepath.Base(c[0]) + " gets it"
 	}
-	return "credentials.claude: the provider rejected the token (401), twice. Replace it " + from + ", then run: ygg run resume " + r.State.ID + "."
+	msg := "credentials.claude: the provider rejected the token (401), twice." + also + " Replace it " + from + ", then run: " +
+		r.State.Command("run resume")
+	if r.State.CommandProject == "" {
+		msg += "."
+	}
+	return msg
 }
 
 func inBrackets(s string) string {
@@ -206,7 +212,7 @@ func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.Gatewa
 	}
 	select {
 	case <-r.Gateway.Rejected():
-		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{rejectedMessage(r), true}}
+		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{rejectedMessage(r, ""), true}}
 	default:
 	}
 	s, err := r.Gateway.Begin(ctx, sp.key, sp.role)
