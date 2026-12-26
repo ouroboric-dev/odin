@@ -361,3 +361,46 @@ func TestATrackersConfigLiesOutsideTheCopies(t *testing.T) {
 		}
 	}
 }
+
+// A link to the copy itself leads to the copy, whose project is the operator's, and passes for no project of its own.
+//
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestALinkToACopyIsNoProject(t *testing.T) {
+	work := workFolder(t)
+	dir, id := runAtAGate(t)
+	copied := intoItsCopy(t, work, dir, id)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(copied, link); err != nil {
+		t.Fatal(err)
+	}
+	ways := map[string]func(t *testing.T) (string, bool){
+		"named":       func(*testing.T) (string, bool) { return link, true },
+		"from inside": func(t *testing.T) (string, bool) { t.Chdir(link); return ".", false },
+	}
+	place := func(project string, named bool) (runcopy.Place, string, error) {
+		var errOut bytes.Buffer
+		c := &command{ctx: context.Background(), out: &bytes.Buffer{}, err: &errOut}
+		at, err := c.runPlace("ygg view status "+id, project, named, id)
+		return at, errOut.String(), err
+	}
+	for way, stand := range ways {
+		t.Run(way, func(t *testing.T) {
+			project, named := stand(t)
+			if at, said, err := place(project, named); err != nil || !at.InCopy() || at.Project != dir || said != "" {
+				t.Errorf("the place is %+v, %v; said %q; want the copy of %s", at, err, said, dir)
+			}
+		})
+		for name, spoil := range noWorkFolder {
+			t.Run(way+" "+name, func(t *testing.T) {
+				project, named := stand(t)
+				defer spoil(t)()
+				if at, _, err := place(project, named); err == nil || !strings.Contains(err.Error(), "config.yaml") || !strings.Contains(err.Error(), filepath.Join(runcopy.Root(work, id), runcopy.File)) {
+					t.Errorf("the place is %+v, %v; want a refusal that names config.yaml", at, err)
+				}
+			})
+		}
+	}
+	if at, err := runcopy.At(work, run.Dir(link, id)); err != nil || !at.InCopy() || at.Project != dir {
+		t.Errorf("runcopy.At gives %+v, %v", at, err)
+	}
+}

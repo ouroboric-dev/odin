@@ -70,7 +70,7 @@ func FindRun(work, project string, named bool, id string) (Place, error) {
 	if err != nil {
 		return Place{}, err
 	}
-	if there && (work == "" || !same(filepath.Dir(project), Root(work, id))) {
+	if there && (work == "" || !same(Beside(project), Root(work, id))) {
 		return Place{Dir: project, Project: project}, nil
 	}
 	at, found, err := CopyOf(work, id)
@@ -198,14 +198,14 @@ func nowhere(work, id, where string) error {
 func At(work, records string) (Place, error) {
 	id, dir := filepath.Base(records), filepath.Dir(filepath.Dir(filepath.Dir(records)))
 	place := Place{Dir: dir, Project: dir}
-	if work == "" || !runs.ValidID(id) || !same(filepath.Dir(dir), Root(work, id)) {
+	if work == "" || !runs.ValidID(id) || !same(Beside(dir), Root(work, id)) {
 		return place, nil
 	}
 	c, err := readCopy(Root(work, id), id)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Place{}, err
 	}
-	if err == nil && c.Name == filepath.Base(dir) {
+	if err == nil && same(filepath.Join(Root(work, id), c.Name), dir) {
 		place.Project, place.Copy = c.Project, c
 	}
 	return place, nil
@@ -251,6 +251,15 @@ func readCopy(root, id string) (*Copy, error) {
 		return nil, fmt.Errorf("%s: %q is not the name of one folder", file, c.Name)
 	}
 	return &c, nil
+}
+
+// Beside is the folder in which a copy.json would stand if dir were the project's copy: the one above the folder that dir
+// leads to, since a link to a copy is that copy.
+func Beside(dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	return filepath.Dir(dir)
 }
 
 // same reports whether a and b are one folder, by whichever links they are named. Neither need be there.

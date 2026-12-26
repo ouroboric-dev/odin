@@ -77,7 +77,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `--project` a run in place there comes first, then a copy whose project it is, links resolved, and a copy of another project
   is refused. `--project` may also be the project's copy itself, as the dashboard gives it. With no `config.yaml`, or one that cannot be
   read, no copy is looked for, and a refusal says why. A folder with a `copy.json` beside it is then refused, since it may be a copy
-  and would pass for a project of its own (`maybeCopy`). A folder with no `copy.json` is a copy that was never finished and is passed
+  and would pass for a project of its own (`maybeCopy`).
+  A link to a copy is that copy (`runcopy.Beside`). A folder with no `copy.json` is a copy that was never finished and is passed
   over; a `copy.json` that is not a regular file of at most 16 MB (`tree.ReadNote`, which never waits), does not parse, has
   another version, or names another run or a name that is not plain, is
   refused. A whole copy anywhere else than in its place in the work folder, such as a thawed one, is a run in place.
