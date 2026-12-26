@@ -11,6 +11,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
+	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/routing"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -18,6 +19,9 @@ import (
 
 // A plan that changes several repositories has a part for each (change changes-across-repositories). This file checks the
 // parts, puts them in order, and says at the plan gate what a person confirms.
+
+// errSeveralRepositories is the failure of the node that reads a plan of several repositories, until runs build in parts.
+var errSeveralRepositories = errors.New("the plan changes several repositories: this ygg does not build a change of several repositories yet; no other plan would help, so do not resume it with this ygg")
 
 // severalRepositories reports whether p changes more than one repository.
 func severalRepositories(p schema.Plan) bool {
@@ -193,10 +197,16 @@ func planOfParts(r *run.Run) (*schema.Plan, error) {
 	return nil, nil
 }
 
-// partsSection is the part of the gate file on the parts of p. What the planner wrote reads as its text, and each path is
-// quoted.
+// partItem starts a line of the n-th part, as far in as the text after its number, so that it stays in its item.
+func partItem(n int) string { return strings.Repeat(" ", len(fmt.Sprintf("%d. ", n))) + "- " }
+
+// partsSection is the part of the gate file on the parts of p. What the planner wrote stays on one line, after words of
+// Odin's own, with no character that nobody sees or that turns the text. Each path is quoted.
 func partsSection(ctx context.Context, r *run.Run, p schema.Plan) (string, error) {
 	u := r.Setup.Project.Umbrella
+	if len(p.Parts) == 0 {
+		return "", errors.New("the plan changes several repositories and has no parts, so there is nothing to confirm")
+	}
 	var b strings.Builder
 	b.WriteString("## The parts, in their order\n\nEach part is one repository, and is merged on its own. Approving confirms this order, and answers each question here with yes.\n\n")
 	for i, part := range orderParts(u, p.Parts) {
@@ -205,7 +215,9 @@ func partsSection(ctx context.Context, r *run.Run, p schema.Plan) (string, error
 			return "", err
 		}
 		fmt.Fprintf(&b, "%d. %q\n", i+1, part.Repository)
-		item := func(prefix, text string) { b.WriteString("   - " + mdsafe.Item(mdsafe.After(prefix, text), 5) + "\n") }
+		item := func(prefix, text string) {
+			b.WriteString(partItem(i+1) + prefix + mdsafe.Line(metrics.Clean(text)) + "\n")
+		}
 		item("Safe to merge alone: ", part.Alone)
 		if pin.Behind > 0 {
 			things := "commits"

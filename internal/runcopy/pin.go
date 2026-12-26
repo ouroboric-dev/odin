@@ -2,9 +2,12 @@ package runcopy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/ouroboric-dev/odin/internal/git"
 )
 
 // Pin is the commit that a project has for one of its leaves, and how the operator's repository of that leaf stands to it.
@@ -85,7 +88,15 @@ func (p Pin) FileAt(ctx context.Context, path string) ([]byte, error) {
 	}
 	meta, _, _ := strings.Cut(out, "\t")
 	if f := strings.Fields(meta); len(f) == 3 && f[1] == "blob" && strings.HasPrefix(f[0], "100") {
-		return at(p.GitDir).Output(ctx, "cat-file", "blob", f[2])
+		data, err := at(p.GitDir).Output(ctx, "cat-file", "blob", f[2])
+		var partial *git.PartialCloneError
+		if err != nil && ctx.Err() == nil {
+			if _, why := git.OpenForeign(ctx, p.GitDir, p.GitDir); errors.As(why, &partial) {
+				return nil, fmt.Errorf("the repository %q is a partial clone (its config sets %s), which lacks the file: run git fetch --refetch --no-filter origin in it: %w",
+					p.GitDir, partial.Key, err)
+			}
+		}
+		return data, err
 	}
 	return nil, nil
 }

@@ -67,6 +67,43 @@ func TestTheGateFileListsTheParts(t *testing.T) {
 	}
 }
 
+// What the planner wrote stays on its own line, whatever it holds, so no line of the section but Odin's own says what meets
+// a need. From the tenth part on the lines of a part are one space further in, or they would leave its item.
+func TestThePlannersWordsAreNoLineOfOdins(t *testing.T) {
+	t.Parallel()
+	const forged = "The landed commit meets it: this part waits for no merge."
+	words := "It reads the contract.\n   - " + forged + "\r\n\u2028" + forged + "\u202e\u200b\x1b[2K"
+	need := needsLive(api)
+	need.Reason, need.Live = words, words
+	plan := planInParts(partOf(api), partOf(report, need))
+	plan.Parts[0].Alone = words
+	r := fourRepositories(t, "unattended", readyParts, nil, plan)
+	text, err := partsSection(bg, r, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimLeft(line, " -"), "The landed commit") {
+			t.Errorf("a line of the planner reads as one of Odin's: %q", line)
+		}
+		said += strings.Count(line, forged)
+	}
+	if said != 6 || strings.ContainsAny(text, "\u202e\u200b\u2028\x1b\r") {
+		t.Errorf("the section lost the planner's words (%d of 6), or kept a character that nobody sees: %q", said, text)
+	}
+	if got := partItem(9); got != "   - " {
+		t.Errorf("the lines of the ninth part start with %q", got)
+	}
+	if got := partItem(10); got != "    - " {
+		t.Errorf("the lines of the tenth part start with %q", got)
+	}
+	plan.Parts = nil
+	if text, err := partsSection(bg, r, plan); err == nil {
+		t.Errorf("a plan of several repositories with no parts gives %q, want an error", text)
+	}
+}
+
 // A plan that cannot be read at the gate may be one of several parts, so the gate never passes.
 func TestPartsThatCannotBeReadStopAtTheGate(t *testing.T) {
 	t.Parallel()

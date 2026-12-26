@@ -218,8 +218,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   repository, but for the time of an object that git would have written and finds there. They may not use the
   network (`git.NoFetchEnv`). `git merge-tree --write-tree` came with git 2.38: `ygg doctor --host` is an ERROR with an older one
   (`git.CheckMergeTree`), and a run of a graph whose `tasks` node has `parts: true` is refused with it (exit code 2).
-  `runcopy.Make` refuses it too, before it makes a folder. A graph with such a node and no plan gate between it and the
-  `foreach` that builds the tasks is refused as well (`checkPartsGate`), here and in the check of a graph alone.
+  `runcopy.Make` refuses it too, before it makes a folder. A graph with such a node is refused as well, here and in the
+  check of a graph alone, when no plan gate stands between it and the `foreach` that builds the tasks, or when another
+  `tasks` node has no `parts: true` (`checkPartsGate`).
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
@@ -368,12 +369,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   applies the Definition of Ready and writes `features.json` with every field of each task. A task that is not ready,
   such as one whose text or contract is over its bound or whose contract is not OpenAPI, goes back to the planner as
   its `refusal`, and so does a plan with `parts` in a graph whose `tasks` node has no `parts: true`. In a graph that has
-  it, a plan of one repository goes on as in any other, and one of several fails the node, with no return to the planner: no
+  it, a plan of one repository goes on as in any other, and one of several fails the node, with no return to the planner and no hint to resume: no
   run builds a change of several repositories yet. The checks for such a plan are there (`inParts`, change
   changes-across-repositories): it must have parts; a need is met by the landed commit when the repository `consumes` the
   other one and the need has no `live`, else by the merge; a need that waits for a merge names `files` or `live`; two
-  repositories joined by `consumes`, or by a direct requirement in a `go.mod`, have a need between them. The planner mends
-  these. The operator's repository of each part must be checked out, and its default branch as last fetched must hold the pin
+  repositories joined by `consumes`, or by a direct requirement in a `go.mod`, have a need between the two of them, in either
+  direction; one that goes through a third repository does not count. A direct requirement is one with no `// indirect`, in
+  the `go.mod` at the top of the repository. The planner mends
+  these. The operator's repository of each part must be checked out, which means that they have a git folder for it (a leaf
+  after `git submodule deinit` still has one), and its default branch as last fetched must hold the pin
   (`runcopy.PinOf`), or the node fails with the command to run; a run with no sandbox takes no such plan. The tasks follow the
   parts: each part after what it needs, one that waits for no merge before one that waits, then the plan's own order. The plan
   gate stops for a plan of several parts in every mode, whatever the config says (`gate.Facts.Parts`), and its file lists the

@@ -229,6 +229,9 @@ func TestAGraphWithPartsNeedsAPlanGate(t *testing.T) {
 		"a gate after":        {[]schema.Node{asks, tasks, gate}, true},
 		"it builds no tasks":  {[]schema.Node{asks}, false},
 		"it asks for no part": {[]schema.Node{plain, tasks}, false},
+		"a second plan with no parts after the gate": {[]schema.Node{asks, gate, plain, tasks}, true},
+		"a first plan with no parts":                 {[]schema.Node{plain, asks, gate, tasks}, true},
+		"two plans with parts, each with its gate":   {[]schema.Node{asks, gate, tasks, asks, gate, tasks}, false},
 	} {
 		if err := checkPartsGate("graph.yaml", c.nodes); (err != nil) != c.refused {
 			t.Errorf("%s: checkPartsGate() = %v, want refused: %v", name, err, c.refused)

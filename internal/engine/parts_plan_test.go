@@ -172,8 +172,8 @@ func TestPartsOnlyWhereTheGraphAsks(t *testing.T) {
 			t.Parallel()
 			r := fourRepositories(t, "unattended", readyParts+planGate, nil, p)
 			out, err := Advance(bg, r)
-			if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "does not build a change of several repositories yet") ||
-				!strings.Contains(out.Err.Error(), "nothing is wrong with the plan") {
+			if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "this ygg does not build a change of several repositories yet; no other plan would help, so do not resume it with this ygg") ||
+				!NoResumeHint(out.Err) {
 				t.Fatalf("Advance() = %+v, %v", out, err)
 			}
 			if r.State.Attempts["plan"] != 1 || r.State.Returns["ready"] != 0 {

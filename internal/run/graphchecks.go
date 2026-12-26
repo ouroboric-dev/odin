@@ -137,8 +137,16 @@ func checkGrade(graphPath string, n schema.Node, cfg *schema.Factory, cfgPath st
 }
 
 // checkPartsGate refuses a graph that asks for the parts of a plan and has no plan gate before the tasks are built: a person
-// confirms the parts there, and without the gate nobody would.
+// confirms the parts there, and without the gate nobody would. In such a graph every tasks node asks for them, or a plan
+// of several repositories could go by one that does not, and by no gate.
 func checkPartsGate(graphPath string, nodes []schema.Node) error {
+	readsPlan := func(parts bool) int {
+		return slices.IndexFunc(nodes, func(n schema.Node) bool { return n.Kind == schema.KindTasks && n.Parts == parts })
+	}
+	if with, without := readsPlan(true), readsPlan(false); with >= 0 && without >= 0 {
+		return fmt.Errorf("%s: node %s asks for the parts of a plan, and node %s, which reads a plan too, does not: set parts: true on both, or on neither",
+			graphPath, nodes[with].ID, nodes[without].ID)
+	}
 	asks := ""
 	for _, n := range nodes {
 		switch {

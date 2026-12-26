@@ -86,7 +86,7 @@ func readPlan(ctx context.Context, r *run.Run, n schema.Node) (fs []schema.Featu
 		return nil, "", "", nil, "this graph asks for no parts: leave parts out of the plan", nil
 	}
 	if n.Parts && severalRepositories(p) {
-		return nil, "", "", nil, "", &nodeFailure{errors.New("the plan changes several repositories: this ygg does not build a change of several repositories yet, and nothing is wrong with the plan")}
+		return nil, "", "", nil, "", &nodeFailure{errSeveralRepositories}
 	}
 	ref := r.State.Outputs[n.From]
 	if source, err = filepath.Rel(r.Project, filepath.Join(r.Dir, filepath.FromSlash(ref.Path))); err != nil {
