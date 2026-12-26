@@ -32,6 +32,25 @@ type harbor struct {
 	stderr   string
 }
 
+// lockedBuffer is the bridge's standard error in a test. The run and the spend report write it at the same time, which
+// the standard error of the process allows (an os.File writes one call at a time) and a strings.Builder does not.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func runBridge(t *testing.T, start string, args ...string) *harbor {
 	t.Helper()
 	return runBridgeWithDetail(t, "PASS port 3000 answered", start, args...)
@@ -43,7 +62,7 @@ func runBridgeWithDetail(t *testing.T, detail, start string, args ...string) *ha
 	h := &harbor{uploaded: t.TempDir()}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	var errBuf strings.Builder
+	var errBuf lockedBuffer
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -211,11 +230,11 @@ func TestBridgeRefusesProject(t *testing.T) {
 }
 
 // bridgeAlone runs ygg bridge with the pipes in the test's hands and returns the exit code once it ends.
-func bridgeAlone(t *testing.T, ctx context.Context, work string, args ...string) (inW *io.PipeWriter, outR *bufio.Reader, code chan int, stderr *strings.Builder) {
+func bridgeAlone(t *testing.T, ctx context.Context, work string, args ...string) (inW *io.PipeWriter, outR *bufio.Reader, code chan int, stderr *lockedBuffer) {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outPR, outW := io.Pipe()
-	stderr = &strings.Builder{}
+	stderr = &lockedBuffer{}
 	code = make(chan int, 1)
 	go func() { code <- MainWithInput(ctx, append([]string{"bridge"}, args...), inR, outW, stderr) }()
 	t.Cleanup(func() { inW.Close(); outPR.Close() })
