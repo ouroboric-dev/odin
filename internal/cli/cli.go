@@ -131,6 +131,8 @@ type command struct {
 
 	warned    map[string]bool // the warnings of projectRuns that were printed: one that every project shares is printed once
 	noFolders bool            // ygg view status leaves the project and the folder out: a person pastes the text
+
+	beforeLock, beforeDelivery func() // tests only: called by resumeDelivery between its two looks, and with the lock held
 }
 
 // flags holds every flag; each command reads the ones it defines.

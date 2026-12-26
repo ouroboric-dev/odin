@@ -138,6 +138,7 @@ func onlyCopy(work string, ref runindex.Ref, probe Probe) (reason string, notes 
 	if len(found) == 0 {
 		return "", notes
 	}
+	// The page knows a refused run in a copy by the words "works in a copy" (inCopy in graphserve/runpage/clean.js).
 	return fmt.Sprintf("run %s works in a copy, %s, which holds what is nowhere else: %s. Keep what you want of it, then pass --discard-unpushed, "+
 		"which lets all of it go; --level forget leaves the folder", ref.Run, quote(runcopy.Root(work, ref.Run)), strings.Join(found, "; ")), nil
 }

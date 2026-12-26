@@ -2,10 +2,13 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -29,9 +32,13 @@ func (c *command) resumeDelivery(place runcopy.Place, id string) (code int, ok b
 	if err := s.Newer(dir); err != nil {
 		return c.refuse(err), true
 	}
+	if _, err := os.Lstat(filepath.Join(dir, pendingFile)); err == nil {
+		fmt.Fprintf(c.err, "ygg: an update of the tracker is kept, and this command sends it: %s\n", run.Command("", "run report", id))
+	}
 	if open, _ := delivery.Undelivered(place, s, dir); !open {
 		return c.refuse(nothingToResume(id)), true
 	}
+	call(c.beforeLock)
 	unlock, err := run.Lock(dir)
 	if err != nil {
 		return c.refuse(err), true
@@ -44,9 +51,17 @@ func (c *command) resumeDelivery(place runcopy.Place, id string) (code int, ok b
 	if open, _ := delivery.Undelivered(place, s, dir); !open {
 		return c.refuse(fmt.Errorf("another ygg worked on run %s meanwhile: %s shows it", id, run.Command("", "view status", id))), true
 	}
+	call(c.beforeDelivery)
 	d, err := delivery.Deliver(c.ctx, place, s, dir)
 	c.indexEnded(dir, s)
 	return c.reportDone(s, place, d, err), true
+}
+
+// call calls hook, which only a test sets.
+func call(hook func()) {
+	if hook != nil {
+		hook()
+	}
 }
 
 func nothingToResume(id string) error {
@@ -55,6 +70,9 @@ func nothingToResume(id string) error {
 
 // maxPlain is the most repositories that need nothing of the person and are listed one by one.
 const maxPlain = 10
+
+// copyWait bounds the look at the whole copy after a delivery that failed.
+const copyWait = 30 * time.Second
 
 // reportDone says that run s is done, with the tasks that it gave up first, and what became of its work, and returns the exit
 // code. d and failed are what delivery.Deliver gave: both nil for a run in place.
@@ -78,7 +96,7 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 			fmt.Fprintf(c.out, "%s, but %s", first, text)
 		}
 	}
-	var pending, look, kept, plain []string
+	var l deliveryLines
 	switch {
 	case failed != nil:
 		say(false, "the delivery of its work did not end: %s\n", sentence(failed.Error()))
@@ -91,58 +109,75 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 		say(true, "it changed nothing in your repositories.\n")
 		return code
 	default:
-		pending, look, kept, plain = deliveryLines(place, d)
-		arrived := len(look) + len(plain)
+		l = linesOf(place, s.ID, d)
 		switch {
-		case len(pending) > 0:
-			say(false, "%d of %d repositories did not get its work:\n", len(pending), len(pending)+arrived)
-		case arrived > 0:
+		case len(l.pending) > 0:
+			say(false, "%d of %d repositories did not get its work:\n", len(l.pending), len(d.Repositories)-len(l.kept))
+		case l.arrived:
 			say(true, "its work is on the branch %s in your repositories:\n", run.Branch(s.ID))
 		default:
 			say(true, "no branch and no file of yours changed:\n")
 		}
 		more := ""
-		if len(plain) > maxPlain {
-			more = fmt.Sprintf("  and %d more\n", len(plain)-maxPlain)
-			plain = plain[:maxPlain]
+		if len(l.plain) > maxPlain {
+			more = fmt.Sprintf("  and %d more\n", len(l.plain)-maxPlain)
+			l.plain = l.plain[:maxPlain]
 		}
-		fmt.Fprint(c.out, strings.Join(slices.Concat(pending, look, kept, plain), "")+more)
-		if len(pending) == 0 {
-			if arrived > 0 {
+		fmt.Fprint(c.out, strings.Join(slices.Concat(l.pending, l.look, l.kept, l.before, l.plain), "")+more)
+		if len(l.pending) == 0 {
+			if l.arrived {
 				fmt.Fprintln(c.out, "No other branch and no file of yours changed.")
 			}
 			return code
 		}
 	}
-	fmt.Fprintf(c.out, "Nothing is lost: the work is in the run's copy, %s.\nOnce that is put right, run:\n%s\n", shown(place.Dir), run.Command("", "run resume", s.ID))
+	// The reason can lie in the copy, and a delivery that was interrupted does not say.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), copyWait)
+	defer cancel()
+	if delivery.CheckCopy(ctx, place) == nil {
+		fmt.Fprintf(c.out, "Nothing is lost: the work is in the run's copy, %s.\n", shown(place.Dir))
+	}
+	fmt.Fprintf(c.out, "Once that is put right, run:\n%s\n", run.Command("", "run resume", s.ID))
 	return ExitFailed
 }
 
-// deliveryLines is a line for each repository of d: those that did not get the work, those that the person must look at first,
-// those whose work stays in the copy, and the others.
-func deliveryLines(place runcopy.Place, d *schema.Delivery) (pending, look, kept, plain []string) {
+// deliveryLines is a line for each repository of a delivery: those that did not get the work, those that the person must look at
+// first, those whose work stays in the copy, those that have it from an earlier delivery and whose branch is gone or was built on
+// since, and the others. arrived says that the run's branch stands in one of them.
+type deliveryLines struct {
+	pending, look, kept, before, plain []string
+	arrived                            bool
+}
+
+func linesOf(place runcopy.Place, id string, d *schema.Delivery) (l deliveryLines) {
 	width := 0
 	for _, r := range d.Repositories {
 		width = max(width, utf8.RuneCountInString(repositoryName(r.Path)))
 	}
 	for _, r := range d.Repositories {
-		at := fmt.Sprintf("at %.7s", r.Landed)
+		at, there := fmt.Sprintf("at %.7s", r.Landed), r.State == "delivered" && delivery.OnBranch(r, id)
+		l.arrived = l.arrived || there
 		if r.Path == "." {
 			at += " (documents and pins)"
+		}
+		if !there {
+			at = "delivered before " + at + ", not touched now"
 		}
 		line := func(text string) string { return fmt.Sprintf("  %-*s    %s\n", width, repositoryName(r.Path), text) }
 		switch {
 		case r.State == "pending":
-			pending = append(pending, line("NOT DELIVERED: "+sentence(cmp.Or(r.Reason, "the delivery was stopped"))))
+			l.pending = append(l.pending, line("NOT DELIVERED: "+sentence(cmp.Or(r.Reason, "the delivery was stopped"))))
 		case r.State == "kept":
-			kept = append(kept, line(fmt.Sprintf("stays in the run's copy, %s: it is not checked out in the project", shown(filepath.Join(place.Dir, r.Path)))))
+			l.kept = append(l.kept, line(fmt.Sprintf("stays in the run's copy, %s: it is not checked out in the project", shown(filepath.Join(place.Dir, r.Path)))))
 		case r.Reason != "":
-			look = append(look, line(at+". Look first: "+sentence(r.Reason)))
+			l.look = append(l.look, line(at+". Look first: "+sentence(r.Reason)))
+		case !there:
+			l.before = append(l.before, line(at))
 		default:
-			plain = append(plain, line(at))
+			l.plain = append(l.plain, line(at))
 		}
 	}
-	return pending, look, kept, plain
+	return l
 }
 
 // repositoryName is what a person reads for the path of a repository of a run.

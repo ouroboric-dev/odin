@@ -409,7 +409,9 @@ When `--project` named a run in place, the commands that `ygg` prints for it, al
 A run in a copy that is done and whose work is not in your repositories yet is finished with `ygg run resume <run-id>`. That puts the
 work on the branch `ygg/<run-id>` in each of them and starts no session. It needs the copy and your repositories alone, so it works when the
 config, the graph or a realm changed or is gone. It prints a line for each repository, those that did not get the work first, with the
-reason: put that right and run the command again. Nothing is lost meanwhile, since the work stays in the copy. `ygg view status` says
+reason: put that right and run the command again. The work stays in the copy meanwhile, and `ygg` says that nothing is lost when it
+could read all of it there. A repository that has the work from an earlier delivery, and whose branch you removed or built on since, is
+`delivered before … not touched now`. It sends no update of the tracker that is kept, and names the command that does. `ygg view status` says
 `done, not delivered (ygg run resume <run-id>)` for such a run, with a line `delivery:` for each reason, `ygg doctor` warns of it, and
 the list of the page shows it under "Needs you" with the command (`undelivered` in the data). A run that is done and delivered has nothing to resume.
 `ygg view status` prints the operator's project (`project:`) and the folder of the run's records (`folder:`), which

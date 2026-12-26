@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/delivery"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -294,14 +295,24 @@ func TestTheReportOfADelivery(t *testing.T) {
 	const id = "20261225-120000-aaaaaa"
 	commit := strings.Repeat("0123456789", 4)
 	place := runcopy.Place{Dir: "/w/runs/" + id + "/studio", Project: "/srv/studio", Copy: &runcopy.Copy{}}
+	there, gone := t.TempDir(), t.TempDir() // the git folders of a repository with the run's branch, and of one without it
+	if err := os.MkdirAll(filepath.Join(there, "refs", "heads", "ygg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(there, "refs", "heads", "ygg", id), commit+"\n")
 	entry := func(path, state, reason string) schema.DeliveredRepo {
-		return schema.DeliveredRepo{Path: path, State: state, Reason: reason, Landed: commit}
+		return schema.DeliveredRepo{Path: path, State: state, Reason: reason, Landed: commit, GitDir: there}
+	}
+	before := func(path, reason string) schema.DeliveredRepo {
+		r := entry(path, "delivered", reason)
+		r.GitDir = gone
+		return r
 	}
 	var many []schema.DeliveredRepo
 	for i := range 12 {
 		many = append(many, entry(fmt.Sprintf("engine/l%02d", i), "delivered", ""))
 	}
-	const end = "Nothing is lost: the work is in the run's copy, /w/runs/" + id + "/studio.\nOnce that is put right, run:\nygg run resume " + id + "\n"
+	const end = "Once that is put right, run:\nygg run resume " + id + "\n" // the copy cannot be read, so nothing is said of it
 	for _, c := range []struct {
 		name string
 		d    *schema.Delivery
@@ -332,6 +343,15 @@ func TestTheReportOfADelivery(t *testing.T) {
 				}
 				return l
 			}(), "") + "  and 2 more\nNo other branch and no file of yours changed.\n"},
+		{"delivered before", &schema.Delivery{Repositories: []schema.DeliveredRepo{
+			before("engine/a", ""), before("engine/b", "The branch moved"), entry("engine/c", "delivered", ""), entry(".", "pending", "no"),
+		}}, nil, ExitFailed, "Run " + id + " is done, but 1 of 4 repositories did not get its work:\n" +
+			"  the project    NOT DELIVERED: no.\n" +
+			"  engine/b       delivered before at 0123456, not touched now. Look first: The branch moved.\n" +
+			"  engine/a       delivered before at 0123456, not touched now\n" +
+			"  engine/c       at 0123456\n" + end},
+		{"all delivered before", &schema.Delivery{Repositories: []schema.DeliveredRepo{before("engine/a", "")}}, nil, ExitDone,
+			"Run " + id + " is done. No branch and no file of yours changed:\n  engine/a    delivered before at 0123456, not touched now\n"},
 		{"only kept", &schema.Delivery{Repositories: []schema.DeliveredRepo{entry("tools/kept", "kept", "")}}, nil, ExitDone,
 			"Run " + id + " is done. No branch and no file of yours changed:\n  tools/kept    stays in the run's copy, /w/runs/" + id +
 				"/studio/tools/kept: it is not checked out in the project\n"},
@@ -344,6 +364,139 @@ func TestTheReportOfADelivery(t *testing.T) {
 			code := cmd.reportDone(&run.State{ID: id, Status: run.StatusDone}, place, c.d, c.err)
 			if code != c.code || out.String() != c.out {
 				t.Errorf("exit %d, want %d:\n%s\nwant\n%s", code, c.code, out.String(), c.out)
+			}
+		})
+	}
+}
+
+// Between the first look and the lock another ygg can deliver the run, or take a task of it up again.
+//
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestAResumeLooksAgainUnderTheLock(t *testing.T) {
+	for name, meanwhile := range map[string]func(t *testing.T, place runcopy.Place, records string, s *run.State){
+		"it was delivered": func(t *testing.T, place runcopy.Place, records string, s *run.State) {
+			if _, err := delivery.Deliver(t.Context(), place, s, records); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a task was taken up again": func(t *testing.T, _ runcopy.Place, records string, s *run.State) {
+			s.Status = run.StatusStopped
+			if err := s.Save(records); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			work := workFolder(t)
+			dir, copied, id := doneToy(t, work)
+			records := run.Dir(copied, id)
+			t.Chdir(t.TempDir())
+			place, err := placeOf(records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut strings.Builder
+			after := ""
+			c := &command{ctx: t.Context(), out: &out, err: &errOut}
+			c.beforeLock = func() {
+				s, err := run.LoadState(records)
+				if err != nil {
+					t.Fatal(err)
+				}
+				meanwhile(t, place, records, s)
+				after = branches(t, dir)
+			}
+			code, ok := c.resumeDelivery(place, id)
+			if !ok || code != ExitRefused || out.String() != "" || !strings.Contains(errOut.String(), "another ygg worked on run "+id+" meanwhile: ygg view status "+id) {
+				t.Errorf("exit %d, %v:\n%s%s", code, ok, out.String(), errOut.String())
+			}
+			if got := branches(t, dir); got != after {
+				t.Errorf("the refused resume moved a branch:\n%s\nwas\n%s", got, after)
+			}
+		})
+	}
+}
+
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestAResumeHoldsTheLockUntilTheWorkIsDelivered(t *testing.T) {
+	work := workFolder(t)
+	_, copied, id := doneToy(t, work)
+	records := run.Dir(copied, id)
+	t.Chdir(t.TempDir())
+	place, err := placeOf(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &command{ctx: t.Context(), out: io.Discard, err: io.Discard}
+	asked := false
+	c.beforeDelivery = func() {
+		asked = true
+		if unlock, err := run.Lock(records); !errors.Is(err, run.ErrInUse) {
+			t.Errorf("the lock is free while the work is delivered: %v", err)
+			if err == nil {
+				unlock()
+			}
+		}
+	}
+	if code, ok := c.resumeDelivery(place, id); !ok || code != ExitDone || !asked {
+		t.Errorf("exit %d, %v, %v", code, ok, asked)
+	}
+	if unlock, err := run.Lock(records); err != nil {
+		t.Errorf("the lock is held after it: %v", err)
+	} else {
+		unlock()
+	}
+}
+
+// A resume of a done run asks for no credential, so an update of the tracker that is kept needs another command.
+//
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestAResumeNamesTheCommandThatSendsAKeptUpdate(t *testing.T) {
+	work := workFolder(t)
+	_, copied, id := doneToy(t, work)
+	kept := filepath.Join(run.Dir(copied, id), pendingFile)
+	put(t, kept, "{}")
+	t.Chdir(t.TempDir())
+	code, _, errOut := ygg(t, "run", "resume", id)
+	if want := "ygg: an update of the tracker is kept, and this command sends it: ygg run report " + id + "\n"; code != ExitDone || errOut != want {
+		t.Errorf("exit %d:\n%s\nwant\n%s", code, errOut, want)
+	}
+	if code, _, errOut := ygg(t, "run", "resume", id); code != ExitRefused || !strings.Contains(errOut, "ygg run report "+id+"\n") || !strings.Contains(errOut, "there is nothing to resume") {
+		t.Errorf("of a run that is delivered: exit %d:\n%s", code, errOut)
+	}
+	if _, err := os.Lstat(kept); err != nil {
+		t.Errorf("the resume sent it: %v", err)
+	}
+}
+
+// What is damaged in the copy may be the only one of its kind.
+//
+// serial: sets HOME and YGG_HOME, and t.Chdir changes the process's folder.
+func TestNothingIsLostIsSaidOfAWholeCopyAlone(t *testing.T) {
+	const safe = "Nothing is lost"
+	for name, spoil := range map[string]func(t *testing.T, dir, copied, id string) (said bool){
+		"a branch of a person": func(t *testing.T, dir, _, id string) bool { gitIn(t, dir, "branch", "ygg/"+id); return true },
+		"a commit of the leaf": func(t *testing.T, _, copied, _ string) bool {
+			gitDir := gitIn(t, filepath.Join(copied, "repos/app"), "rev-parse", "--absolute-git-dir")
+			tree := gitIn(t, filepath.Join(copied, "repos/app"), "rev-parse", "HEAD^{tree}")
+			if err := os.Remove(filepath.Join(gitDir, "objects", tree[:2], tree[2:])); err != nil {
+				t.Fatal(err)
+			}
+			return false
+		},
+		"the project's main": func(t *testing.T, _, copied, _ string) bool {
+			put(t, filepath.Join(copied, ".git", "refs", "heads", "main"), "nothing\n")
+			return false
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			work := workFolder(t)
+			dir, copied, id := doneToy(t, work)
+			said := spoil(t, dir, copied, id)
+			t.Chdir(t.TempDir())
+			code, out, errOut := ygg(t, "run", "resume", id)
+			if code != ExitFailed || strings.Contains(out, safe) != said || !strings.HasSuffix(out, "Once that is put right, run:\nygg run resume "+id+"\n") {
+				t.Errorf("exit %d, want 1 and %q said: %v:\n%s%s", code, safe, said, out, errOut)
 			}
 		})
 	}

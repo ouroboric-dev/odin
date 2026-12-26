@@ -116,7 +116,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Finishes a delivery with `ygg run resume` (`internal/cli/deliver.go`). The command looks at `run.json` and `delivery.Undelivered` before
   it reads a config, sends a tracker update that waits or opens the run, so nothing but the copy and the operator's repositories
   can stop it. It takes the run's lock, looks again, calls `Deliver` alone, and gives the run an end line in the index when its last
-  line there is none. `reportDone` prints what became of the work, and is the one place that gives the exit code of a delivery. The status,
+  line there is none. It names `ygg run report` for a tracker update that is kept, since sending one needs the config and a credential.
+  After a delivery that failed, `delivery.CheckCopy` reads all objects that the run added, and only then `ygg` says that nothing is lost.
+  `delivery.OnBranch` tells an entry of an earlier delivery whose branch is gone or was built on. `reportDone` prints what became of the work, and is the one place that gives the exit code of a delivery. The status,
   `doctor` and the lists (`runview.Reader.Work` is the work folder that they look for copies in) ask `Undelivered` too, and
   say nothing while a ygg holds the run's lock, since that one may be delivering. The status of `run report --redact` leaves the reasons
   out: they name folders.
