@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/delivery"
@@ -87,6 +88,14 @@ func (c *command) runPush(args []string) int {
 	}
 	if s.Status != run.StatusDone {
 		shell.Tell(c.out, "Run %s is not done: what it lands from here on needs another push. This says where it stands: %s\n", id, run.Command("", "view status", id))
+	}
+	if parts, err := delivery.Parts(dir, s); err == nil { // the status says why it can't be told
+		for _, part := range parts {
+			if len(part.MergeFirst) > 0 {
+				on := strings.Join(part.MergeFirst, " and ")
+				shell.Tell(c.out, "%s was built on %s, so merge %s first.\n", part.Repository, on, on)
+			}
+		}
 	}
 	if !all {
 		return ExitFailed
