@@ -1,6 +1,7 @@
 package runclean
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -150,7 +151,7 @@ func applyProject(project string, ds []Decision, ix *runindex.Index, probe Probe
 			}
 			// Phase 1 of ygg-run-prs.sh may have pushed while the doctor ran.
 			if d.Level == Clone {
-				if reason := umbrellaWaits(project); reason != "" {
+				if reason := cmp.Or(umbrellaWaits(project), givenUp(project, d.Run)); reason != "" {
 					return nil, fmt.Errorf("%s: nothing of %s removed", reason, project)
 				}
 			}

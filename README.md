@@ -302,7 +302,9 @@ index, `run` (the default) also stops the containers its sandbox left and remove
 is refused until `--project <dir>` names the one. Or they are selected by `--older-than` (the last update in the run's
 `run.json`, such as `36h` or `7d`), `--state` (a state word of the run list: `running`, `interrupted`, `unknown`,
 `stopped`, `failed`, `paused` or `done`), `--workspace` (`unassigned` for the runs of none) and `--project`; together
-they select the runs that match each. `--project` takes the project's runs in place and those in copies. A run in a copy goes
+they select the runs that match each. Level `clone` is refused while a leaf of the clone keeps work that a task gave up (`refs/ygg/<run>/blocked/`,
+`refs/ygg/<run>/disputed/`) and that is not on its `origin/main`, or while the
+clone's tree cannot be read; at level `run` those refs stay in the project. `--project` takes the project's runs in place and those in copies. A run in a copy goes
 at levels `run` and `clone` with its whole copy, `<work>/runs/<id>`, and everything in it, as the plan says. It is
 refused without `--discard-unpushed` when the copy holds what is nowhere else, and the message lists all of it by
 repository: work that was not delivered (`ygg run resume <run-id>` delivers it), commits that no branch, tag or remote-tracking ref

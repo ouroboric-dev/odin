@@ -10,6 +10,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runindex"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -182,5 +183,82 @@ func TestRealProbeEngineRefusesACredentialCommandInsideARepository(t *testing.T)
 	_, engine, err := NewProbe().Engine(dir, "")
 	if engine != "" || err == nil || !strings.Contains(err.Error(), "a credential's command may only be named") {
 		t.Errorf("Engine = %q, %v; want the refusal", engine, err)
+	}
+}
+
+// Work that a task gave up is kept on a ref of the leaf, which goes with a disposable clone: the plan and Apply name it.
+func TestACloneThatKeepsGivenUpWork(t *testing.T) {
+	t.Parallel()
+	project := filepath.Join(t.TempDir(), "w", "project")
+	write(t, filepath.Join(filepath.Dir(project), "brief.md"), "brief\n")
+	gitIn(t, filepath.Dir(project), "clone", "-q", treetest.Project(t, "repos/app", "repos/web"), project)
+	gitIn(t, project, "submodule", "update", "--init", "-q", "--", "repos/app", "repos/web")
+	a := addRun(t, project, idA, true)
+	clone, level := Request{IDs: []string{idA}, Level: Clone}, Request{IDs: []string{idA}, Level: Run}
+	before := mustMake(t, []runindex.Ref{a}, clone, newProbe())
+	app, web := filepath.Join(project, "repos", "app"), filepath.Join(project, "repos", "web")
+	gitIn(t, web, "update-ref", "refs/ygg/"+idA+"/blocked/a-t002", "HEAD") // on origin/main
+	if reason := givenUp(project, idA); reason != "" {
+		t.Errorf("a ref with nothing of its own: %s", reason)
+	}
+	gitIn(t, app, "commit", "-q", "--allow-empty", "-m", "given up")
+	for _, why := range []string{"blocked", "disputed"} {
+		gitIn(t, app, "update-ref", "refs/ygg/"+idA+"/"+why+"/a-t001", "HEAD")
+	}
+	gitIn(t, app, "update-ref", "refs/ygg/"+idB+"/blocked/a-t001", "HEAD") // of another run
+	gitIn(t, app, "reset", "-q", "--hard", "HEAD~1")
+	reason := givenUp(project, idA)
+	for _, want := range []string{"refs/ygg/" + idA + "/blocked/a-t001 in repos/app", "refs/ygg/" + idA + "/disputed/a-t001 in repos/app", "--discard-unpushed"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("the refusal says %q; want %q", reason, want)
+		}
+	}
+	if strings.Contains(reason, idB) || strings.Contains(reason, "repos/web") {
+		t.Errorf("the refusal says %q", reason)
+	}
+	refused(t, one(t, []runindex.Ref{a}, clone, newProbe()), "a-t001")
+	if d := one(t, []runindex.Ref{a}, level, newProbe()); d.Refused {
+		t.Errorf("level run is refused: %s; the refs stay in the project", d.Reason)
+	}
+	var doc doctor
+	if _, err := Apply(before, index(t, a), newProbe(), doc.run); err == nil || !strings.Contains(err.Error(), "a-t001") {
+		t.Errorf("Apply() = %v, want a refusal that names the refs", err)
+	}
+}
+
+// A clone whose tree cannot be read, all of it or a part, may hold given-up work that nobody sees: it is refused.
+func TestACloneWhoseTreeCannotBeRead(t *testing.T) {
+	t.Parallel()
+	for name, breakIt := range map[string]func(t *testing.T, project string){
+		"umbrella.yaml is missing": func(t *testing.T, project string) {
+			if err := os.Remove(filepath.Join(project, "umbrella.yaml")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"umbrella.yaml is no YAML": func(t *testing.T, project string) {
+			write(t, filepath.Join(project, "umbrella.yaml"), "children: [\n")
+		},
+		"the walk stops early": func(t *testing.T, project string) {
+			gitIn(t, project, "config", "-f", ".gitmodules", "--remove-section", "submodule.repos/web")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			project := filepath.Join(t.TempDir(), "w", "project")
+			write(t, filepath.Join(filepath.Dir(project), "brief.md"), "brief\n")
+			gitIn(t, filepath.Dir(project), "clone", "-q", treetest.Project(t, "repos/app", "repos/web"), project)
+			gitIn(t, project, "submodule", "update", "--init", "-q", "--", "repos/app", "repos/web")
+			a := addRun(t, project, idA, true)
+			if reason := givenUp(project, idA); reason != "" {
+				t.Fatalf("a whole tree is refused: %s", reason)
+			}
+			breakIt(t, project)
+			clone := Request{IDs: []string{idA}, Level: Clone}
+			refused(t, one(t, []runindex.Ref{a}, clone, newProbe()), "cannot tell whether")
+			clone.DiscardUnpushed = true
+			if d := one(t, []runindex.Ref{a}, clone, newProbe()); d.Refused {
+				t.Errorf("--discard-unpushed is refused: %s", d.Reason)
+			}
+		})
 	}
 }

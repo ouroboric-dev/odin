@@ -189,7 +189,7 @@ func TestBytes(t *testing.T) {
 		t.Errorf("run: %d bytes, want %d", d.Bytes, runBytes)
 	}
 	workBytes := int64(len("brief.md\n") + len("run.txt\n") + len("prs.txt\n") + len("pr-app.md\n") + len("umbrella-pr.txt\n"))
-	cloneBytes := runBytes + int64(len("Example Studio\n")) + workBytes
+	cloneBytes := runBytes + int64(len("Example Studio\n")+len(umbrellaFile)+len(gitHead)) + workBytes
 	if d := one(t, []runindex.Ref{a}, Request{IDs: []string{idA}, Level: Clone}, newProbe()); d.Bytes != cloneBytes {
 		t.Errorf("clone: %d bytes, want %d", d.Bytes, cloneBytes)
 	}

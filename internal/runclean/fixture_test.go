@@ -21,6 +21,9 @@ const (
 	idC = "20261220-090200-0a0b0c"
 
 	commit1 = "1111111111111111111111111111111111111111"
+
+	umbrellaFile = "root: true\nowner: acme\nvisibility: private\nchildren: {}\n" // of the project that work makes
+	gitHead      = "ref: refs/heads/main\n"
 )
 
 // fakeProbe answers from maps keyed by run folder; a run it does not name is not running and landed nothing.
@@ -118,6 +121,13 @@ func work(t *testing.T, name string) string {
 	w := filepath.Join(t.TempDir(), name)
 	project := filepath.Join(w, "project")
 	write(t, filepath.Join(project, "README.md"), "Example Studio\n")
+	write(t, filepath.Join(project, "umbrella.yaml"), umbrellaFile)
+	write(t, filepath.Join(project, ".git", "HEAD"), gitHead) // the least that git takes for a repository
+	for _, d := range []string{"objects", "refs"} {
+		if err := os.MkdirAll(filepath.Join(project, ".git", d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, f := range []string{"brief.md", "run.txt", "prs.txt", "pr-app.md", "umbrella-pr.txt"} {
 		write(t, filepath.Join(w, f), f+"\n")
 	}
