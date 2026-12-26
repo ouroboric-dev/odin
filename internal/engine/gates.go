@@ -352,8 +352,8 @@ func pending(r *run.Run, gateID string) error {
 	if r.State.Pending == "" {
 		return fmt.Errorf("run %s isn't waiting at an approval point", r.State.ID)
 	}
-	if r.State.Pending != gateID {
-		return fmt.Errorf("run %s is waiting at %s, not %s", r.State.ID, r.State.Pending, gateID)
+	if at := r.State.WaitsAt(); at != gateID {
+		return fmt.Errorf("run %s is waiting at %s, not %s", r.State.ID, at, gateID)
 	}
 	return nil
 }
@@ -371,6 +371,9 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 		return err
 	}
 	s := r.State
+	if s.PendingGate == gungnir.GatePartDone {
+		return approvePart(ctx, r, d)
+	}
 	n := r.Nodes()[s.Position]
 	if takesNoNote(r, n) && (len(d.Decisions) > 0 || len(d.Answers) > 0) {
 		return fmt.Errorf("gate %s: nothing after it reads decisions, so a note or decisions given with an approval change nothing, "+
@@ -494,7 +497,7 @@ func Approve(ctx context.Context, r *run.Run, gateID string, d schema.Decisions)
 // loop that gave up. A hard stop that a node raised takes approve only, or a new run (spec §7.2).
 func Rejectable(r *run.Run) bool {
 	s := r.State
-	if s.Pending == "" || s.Position >= len(r.Nodes()) {
+	if s.Pending == "" || s.Position >= len(r.Nodes()) || s.PendingGate == gungnir.GatePartDone {
 		return false
 	}
 	n := r.Nodes()[s.Position]
