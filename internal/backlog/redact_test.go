@@ -73,7 +73,7 @@ func TestEveryTextOfAnItemIsRedacted(t *testing.T) {
 					answer = `{"version":1,"op":"list","items":[` + string(raw) + `]}`
 				}
 				c, _ := opAdapter(t, describeOne, answer)
-				ans, err := doRetry(c, context.Background(), gungnir.TrackerRequest{Op: op, Key: "K-1"})
+				ans, err := c.Do(context.Background(), gungnir.TrackerRequest{Op: op, Key: "K-1"})
 				if err != nil {
 					t.Fatal(err)
 				}

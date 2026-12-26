@@ -48,7 +48,7 @@ func TestASchemaFaultHoldsNoTextThatRedactionTakesOut(t *testing.T) {
 			t.Run(name+" in "+where, func(t *testing.T) {
 				t.Parallel()
 				c, _ := opAdapter(t, describeBoth, answer)
-				_, err := doRetry(c, t.Context(), getRequest())
+				_, err := c.Do(t.Context(), getRequest())
 				if err == nil {
 					t.Fatal("no error")
 				}
@@ -87,7 +87,7 @@ func TestARefusedAnswerSaysWhatTheAdaptersAuthorCanActOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, _ := opAdapter(t, describeBoth, tc.answer)
-			_, err := doRetry(c, t.Context(), getRequest())
+			_, err := c.Do(t.Context(), getRequest())
 			if err == nil {
 				t.Fatal("no error")
 			}

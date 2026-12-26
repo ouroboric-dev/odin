@@ -14,6 +14,7 @@ import (
 	"time"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
+	"github.com/ouroboric-dev/odin/internal/programtest"
 )
 
 // refusedOpen opens with o, which must be refused, and returns the message.
@@ -213,9 +214,7 @@ func TestASandboxStillOnTheNetwork(t *testing.T) {
 func TestTheEnginesClientHasAGroupOfItsOwn(t *testing.T) {
 	t.Parallel()
 	script := filepath.Join(t.TempDir(), "podman")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nread -r _ _ _ _ group _ < /proc/$$/stat\necho $group\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	programtest.Write(t, script, "#!/bin/sh\nread -r _ _ _ _ group _ < /proc/$$/stat\necho $group\n")
 	group, err := runner(gleipnir.Engine{Podman: script})(t.Context(), "ps")
 	if err != nil || group == "" || group == strconv.Itoa(syscall.Getpgrp()) {
 		t.Errorf("the client's group is %q, this one %d: %v", group, syscall.Getpgrp(), err)
