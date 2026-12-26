@@ -266,7 +266,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   starts. `tasks` reads the plan node's kept output (`ygg.plan/v1`, as Odin validated it; nothing reads a `tasks.md`),
   applies the Definition of Ready and writes `features.json` with every field of each task. A task that is not ready,
   such as one whose text or contract is over its bound or whose contract is not OpenAPI, goes back to the planner as
-  its `refusal`; a blocked plan stops the run at `external-input` for a person, as at a publish, and what they give
+  its `refusal`, and so does a plan with `parts` in a graph whose `tasks` node has no `parts: true`. In a graph that has
+  it, such a plan fails the node: no run builds in parts yet. A blocked plan stops the run at `external-input` for a person, as at a publish, and what they give
   at approval goes to the planner as its `rejection` (a second line, for a graph that reads the plan before publishing
   it; R44). The `task` input of every session of a task holds its title, layer, criteria, named
   test and dependencies, then its text under "What the plan says" and its contract under "The contract", in a
