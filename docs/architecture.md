@@ -180,7 +180,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `go.mod` of the waiting repository says that the pin is to be moved there first. `ygg run approve` answers it
   (next item). `ygg run reject` is refused (`rejectPart`): it says what the run waits for, where the delivered and the undelivered work is, and names
   `ygg run rm`. So no run ends with a part that is held back: it stops before the first part that needs it. A part in which nothing
-  landed has nothing to merge. No plan of several parts starts yet.
+  landed has nothing to merge.
+- Starts a part of the plan (`startPart` in `internal/engine/parts_start.go`; change changes-across-repositories, R12). Once a part waits
+  for nothing, and before its first task, its leaf in the copy moves to the head of the default branch of the operator's repository, as last
+  fetched: Odin fetches that commit by path, writes the leaf's record (base, checkpoint, and the hash of a website's own `design/` there), and moves
+  `main` and the run's branch. This holds for the first part too, whose pin can be behind. A run of one part starts at the pin. Then
+  Odin looks once more at all that the part waits for, with the `go.mod` of that same commit, and only then writes `start` in `run.json`, with the commits at which the
+  part reads its files (`reads`). A start that was stopped has no `start` and is made again, from what is fetched by then. A copy in which the run already has
+  a commit or a change of its own is refused, never overwritten. The first `task_started` of the part and the output name the commit and
+  say "as last fetched", since Odin fetches nothing from an origin and the first part has no stop that asks for it. A part whose own repository cannot give
+  a commit, because it is not checked out or its default branch lacks the pin, waits at `part-done` with the command. A part is delivered on top of its start, and one with no
+  `start` delivers nothing. The pointer in the copy follows at the first landing. A run that works in the project itself takes no plan of several parts.
+- Gives a session `merged_files` (`withMergedFiles`; R13): the `files` that the part of its task needs, as they were at the merged commit, whatever
+  came after it. They are in `.ygg-inputs/merged_files/<repository>/<path>`, each once, with the repository and the commit in the prompt, and go after the
+  session as `api_contract` does. A part that needs none gets that word. Before the part starts each must be a regular file at that commit, and all of them at most 4 MiB together,
+  else the run waits at `part-done` with the path. A later commit that mends it is given with `--merged`.
 - Takes a person's answer at `part-done` (`engine.ApprovePart`; change changes-across-repositories, R9). It takes a note, and refuses
   decisions and answers, which no stage would read. It reads the plan through the check of its hash and
   refuses when `run.json` has other parts. It tries a failed delivery again, and looks for each merge that the waiting part needs with
@@ -469,9 +483,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   applies the Definition of Ready and writes `features.json` with every field of each task. A task that is not ready,
   such as one whose text or contract is over its bound or whose contract is not OpenAPI, goes back to the planner as
   its `refusal`, and so does a plan with `parts` in a graph whose `tasks` node has no `parts: true`. In a graph that has
-  it, a plan of one repository goes on as in any other, and one of several fails the node, with no return to the planner and no hint to resume: no
-  run builds a change of several repositories yet. The checks for such a plan are there (`inParts`, change
-  changes-across-repositories): it must have parts; a need is met by the landed commit when the repository `consumes` the
+  it, a plan of one repository goes on as in any other. One of several is checked (`inParts`, change changes-across-repositories), but in a run that works in the
+  project itself it fails the node, with no return to the planner and no hint to resume. It must have parts; a need is met by the landed commit when the repository `consumes` the
   other one and the need has no `live`, else by the merge; a need that waits for a merge names `files` or `live`; two
   repositories joined by `consumes`, or by a direct requirement in a `go.mod`, have a need between the two of them, in either
   direction; one that goes through a third repository does not count. A direct requirement is one with no `// indirect`, in

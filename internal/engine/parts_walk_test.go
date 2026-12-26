@@ -311,7 +311,7 @@ func TestTheLinesOfTheGate(t *testing.T) {
 		return map[string]string{"go.mod": "module example.com/" + name + "\n\ngo 1.26\n" + more}
 	}
 	r := runInParts(t, "unattended", p, buildSteps(p), func(o *realmsSetup) {
-		o.leafFiles = map[string]map[string]string{lib: mod("lib", ""), report: mod("report", "\nrequire example.com/lib v1.2.3\n")}
+		o.leafFiles[lib], o.leafFiles[report] = mod("lib", ""), mod("report", "\nrequire example.com/lib v1.2.3\n")
 	})
 	standsAt(t, r, report, api, lib)
 	id, branch := r.State.ID, run.Branch(r.State.ID)
@@ -477,7 +477,17 @@ func TestWalkInAChild(t *testing.T) {
 	}
 	defer r.Close()
 	r.Operator = os.Getenv("WALK_TEST_OPERATOR")
+	revert, only := os.Getenv("WALK_TEST_REVERT"), os.Getenv("WALK_TEST_ONLY")
 	stepped = func(step string) {
+		if revert != "" { // no kill: the merge there is gone once the branch of the part has moved
+			if step == "start: the branch moved" {
+				gitOut(t, filepath.Join(r.Operator, revert), "update-ref", "refs/remotes/origin/main", "refs/remotes/origin/main~1")
+			}
+			return
+		}
+		if !strings.HasPrefix(step, only) {
+			return
+		}
 		step += "@" + strconv.Itoa(r.State.Position) + "\n"
 		done, err := os.ReadFile(file)
 		if err != nil {
@@ -611,23 +621,4 @@ func waitingAt(t *testing.T, r *run.Run) Outcome {
 		t.Fatalf("the run stands at %+v, %v (%s)", out, err, r.State.Error)
 	}
 	return out
-}
-
-// A plan of several repositories does not start yet, so no run comes to a part that waits, and nothing of it is delivered.
-func TestNoRealRunHasPartsYet(t *testing.T) {
-	t.Parallel()
-	p := fourInOrder()
-	r := fourRepositories(t, "unattended", readyParts+planGate+partNodes, nil, p)
-	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusFailed || !errors.Is(out.Err, errSeveralRepositories) {
-		t.Fatalf("Advance() = %+v, %v", out, err)
-	}
-	if len(r.State.Features) != 0 || len(r.State.Parts) != 0 {
-		t.Errorf("run.json has the tasks %+v and the parts %+v", r.State.Features, r.State.Parts)
-	}
-	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusFailed {
-		t.Errorf("a resume: Advance() = %+v, %v", out, err)
-	}
-	if entries, err := os.ReadDir(r.Dir); err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == schema.DeliveryFile }) {
-		t.Errorf("the run folder holds %v, %v", entries, err)
-	}
 }

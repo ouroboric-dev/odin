@@ -79,11 +79,21 @@ func waitsFor(ctx context.Context, r *run.Run, nodes []schema.Node) ([]Wait, err
 		return nil, nil
 	}
 	part := r.State.Parts[at]
-	var waits []Wait
+	own, err := operatorsPin(ctx, r, part.Repository)
+	if err != nil {
+		return nil, err
+	}
+	waits, _, err := waitsOf(ctx, r, part, own)
+	return waits, err
+}
+
+// waitsOf is what part waits for, when own is how its own repository stands, and where the files of its needs are read. A part that has
+// begun has them on record. The go.mod that is looked at is the one of the commit that the part would start from.
+func waitsOf(ctx context.Context, r *run.Run, part run.PartRecord, own runcopy.Pin) (waits []Wait, reads []run.PartRead, err error) {
 	for _, repository := range neededRepositories(part) {
-		more, err := waitFor(ctx, r, part, repository)
+		more, err := waitFor(ctx, r, part, own, repository)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, w := range more {
 			if !slices.Contains(waits, w) { // two needs can lead to one thing to do
@@ -91,7 +101,16 @@ func waitsFor(ctx context.Context, r *run.Run, nodes []schema.Node) ([]Wait, err
 			}
 		}
 	}
-	return waits, nil
+	if hasBegun(r.State, part) {
+		return waits, part.Reads, nil
+	}
+	if !slices.ContainsFunc(waits, func(w Wait) bool { return w.Repository == part.Repository }) {
+		waits = append(waits, cannotStart(r, part.Repository, own)...)
+	}
+	if len(waits) > 0 {
+		return waits, nil, nil
+	}
+	return filesOf(ctx, r, part)
 }
 
 // neededRepositories are the repositories that part needs, each once, in the order of its needs.
@@ -215,7 +234,7 @@ func lookForMerge(ctx context.Context, r *run.Run, pin runcopy.Pin, leaf run.Lea
 // waitFor is what part waits for in the part of repository, nothing when each of its needs there is met. Each line has one command
 // at most, at its end. What has to be put right first comes first. After an approval that found something missing it looks for the
 // merge, and has a second line for one that git cannot tell.
-func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository string) ([]Wait, error) {
+func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, next runcopy.Pin, repository string) ([]Wait, error) {
 	s := r.State
 	st, err := standingOf(ctx, r, part, repository)
 	if err != nil {
@@ -236,10 +255,6 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 	}
 	approve := s.Command("run approve", answer...)
 	leaf, theirs, branch := s.Leaves[repository], st.theirs, run.Branch(s.ID)
-	next, err := operatorsPin(ctx, r, part.Repository)
-	if err != nil {
-		return nil, err
-	}
 	module, version, replaced, err := requiresModuleOf(ctx, next, theirs)
 	if err != nil {
 		return nil, err
@@ -620,7 +635,7 @@ func reached(step string) {
 	}
 }
 
-// betweenParts delivers what is ready, and then says what the part of the next task waits for.
+// betweenParts delivers what is ready, says what the part of the next task waits for, and starts that part when it waits for nothing.
 func betweenParts(ctx context.Context, r *run.Run, nodes []schema.Node) ([]Wait, error) {
 	if err := deliverParts(ctx, r); err != nil {
 		return nil, err
@@ -628,6 +643,14 @@ func betweenParts(ctx context.Context, r *run.Run, nodes []schema.Node) ([]Wait,
 	waits, err := waitsFor(ctx, r, nodes)
 	if err != nil && ctx.Err() == nil {
 		return nil, &nodeFailure{fmt.Errorf("what the next part waits for: %w", err)}
+	}
+	at := partToStart(r.State, nodes)
+	if err != nil || len(waits) > 0 || at < 0 || hasBegun(r.State, r.State.Parts[at]) {
+		return waits, err
+	}
+	waits, err = startPart(ctx, r, at)
+	if err != nil && ctx.Err() == nil {
+		return nil, &nodeFailure{fmt.Errorf("the start of the part %q: %w", r.State.Parts[at].Repository, err)}
 	}
 	return waits, err
 }

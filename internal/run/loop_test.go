@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/gleipnir/skills"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/skillfake"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
@@ -127,6 +128,31 @@ func TestDiscardWorkPutsALeafBackToItsCheckpointAndSavesWhatItRemoved(t *testing
 	// Nothing changed since: nothing to save.
 	if err := r.DiscardWork(ctx, "repos/app"); err != nil || len(r.Saved) != 1 {
 		t.Errorf("DiscardWork() of a clean leaf: %v, saved %v", err, r.Saved)
+	}
+}
+
+// Only the start of a part that was stopped is undone without a look at what a session left there.
+func TestDiscardWorkLooksAtALeafWhosePartHasStarted(t *testing.T) {
+	t.Parallel()
+	r, err := Start(ctx, Options{Project: treetest.Project(t, "repos/app"), Config: loopConfig(t, loopRoles), Graph: loopRealm(t, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := r.RepoDir("repos/app")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "planted", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	r.State.Parts = []PartRecord{{Part: schema.Part{Repository: "repos/app"}}}
+	if err := r.DiscardWork(ctx, "repos/app"); err != nil {
+		t.Errorf("a part that has not started: %v", err)
+	}
+	r.State.Parts[0].Start = r.State.Leaves["repos/app"].Base
+	if err := r.DiscardWork(ctx, "repos/app"); err == nil {
+		t.Error("the repository that a session planted was not seen")
 	}
 }
 

@@ -38,9 +38,9 @@ func brokenSteps(node string) string {
 	return "  " + node + ":\n" + strings.Repeat("    - actions: [ "+write("broken.txt", "x")+" ]\n      result: { status: ok, summary: wrote it, output: '{\"summary\": \"wrote it\"}' }\n", 3)
 }
 
-// runInParts is a run of p in a copy of a project with the repositories of fourRepositories, at the first task of the plan. Until runs
-// build in parts, the node that reads such a plan fails, and the test takes that step for it. more changes the setup.
-func runInParts(t *testing.T, mode string, p schema.Plan, steps string, more ...func(*realmsSetup)) *run.Run {
+// partsSetup is a run of p in a copy of a project with the repositories of fourRepositories, and no sandbox. The files that
+// one part needs of another are there from the start, but for the one that each task writes. more changes the setup.
+func partsSetup(t *testing.T, mode string, p schema.Plan, steps string, more ...func(*realmsSetup)) realmsSetup {
 	t.Helper()
 	delta := "  proposal:\n    - result: { status: ok, summary: wrote the proposal, output: '" + strings.ReplaceAll(proposalDoc, "repos/app", api) + "' }\n" +
 		"  spec:\n    - result: { status: ok, summary: wrote the delta, output: '" + deltaWith("The home page shows the opening hours.", `"`+api+`"`) + "' }\n"
@@ -48,17 +48,40 @@ func runInParts(t *testing.T, mode string, p schema.Plan, steps string, more ...
 	o := realmsSetup{mode: mode, nodes: deltaNodes + planScratch + readyParts + planGate + partNodes, script: withPlan(scripted(t, p), "steps:\n"+delta+steps),
 		realms: []realmFiles{recipeRealm("go", "0.1.0", "built.txt && ! test -f broken.txt", "Build it.")}, leaves: realms, consumes: map[string][]string{web: {api}},
 		work: t.TempDir(), built: func(project string) { withLeaves(t, project, api, web, lib, report) }}
+	o.leafFiles = map[string]map[string]string{}
+	for _, part := range p.Parts {
+		for _, n := range part.Needs {
+			for _, f := range n.Files {
+				if o.leafFiles[n.Repository] == nil {
+					o.leafFiles[n.Repository] = map[string]string{}
+				}
+				if f != "built.txt" {
+					o.leafFiles[n.Repository][f] = "from before\n"
+				}
+			}
+		}
+	}
 	for _, change := range more {
 		change(&o)
 	}
-	r := startRealms(t, o)
+	return o
+}
+
+// runInParts is that run at the first task of the plan. The node that reads such a plan refuses a run with no sandbox, so the test
+// takes that step for it.
+func runInParts(t *testing.T, mode string, p schema.Plan, steps string, more ...func(*realmsSetup)) *run.Run {
+	t.Helper()
+	r := startRealms(t, partsSetup(t, mode, p, steps, more...))
 	if !severalRepositories(p) {
 		return r
 	}
+	was := r.Sandbox
+	r.Sandbox = nil
 	out, err := Advance(bg, r)
-	if err != nil || !errors.Is(out.Err, errSeveralRepositories) {
+	if err != nil || out.Err == nil || !strings.Contains(out.Err.Error(), "a run with no sandbox pushes nothing") {
 		t.Fatalf("Advance() = %+v, %v", out, err)
 	}
+	r.Sandbox = was
 	ordered := order(orderParts(r.Setup.Project.Umbrella, p.Parts))
 	fs := schema.FeaturesFromPlan(p)
 	slices.SortStableFunc(fs, func(a, b schema.Feature) int {

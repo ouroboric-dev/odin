@@ -169,15 +169,14 @@ func TestPartsOnlyWhereTheGraphAsks(t *testing.T) {
 		}
 	})
 	for name, p := range map[string]schema.Plan{"two parts": two, "two repositories and no parts": without} {
-		t.Run(name+" are not built yet", func(t *testing.T) {
+		t.Run(name+" are not built in the project itself", func(t *testing.T) {
 			t.Parallel()
 			r := fourRepositories(t, "unattended", readyParts+planGate, nil, p)
 			out, err := Advance(bg, r)
-			if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "this ygg does not build a change of several repositories yet; no other plan would help, so do not resume it with this ygg") ||
-				!NoResumeHint(out.Err) {
+			if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "start a new run without --disposable-clone") || !NoResumeHint(out.Err) {
 				t.Fatalf("Advance() = %+v, %v", out, err)
 			}
-			if r.State.Attempts["plan"] != 1 || r.State.Returns["ready"] != 0 {
+			if r.State.Attempts["plan"] != 1 || r.State.Returns["ready"] != 0 || len(r.State.Parts) != 0 {
 				t.Errorf("the planner ran %d times: it has nothing to mend", r.State.Attempts["plan"])
 			}
 		})

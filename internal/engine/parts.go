@@ -21,8 +21,8 @@ import (
 // A plan that changes several repositories has a part for each (change changes-across-repositories). This file checks the
 // parts, puts them in order, and says at the plan gate what a person confirms.
 
-// errSeveralRepositories is the failure of the node that reads a plan of several repositories, until runs build in parts.
-var errSeveralRepositories = errors.New("the plan changes several repositories: this ygg does not build a change of several repositories yet; no other plan would help, so do not resume it with this ygg")
+// errPartsInPlace is the failure of the node that reads a plan of several repositories in a run with no copy of its own.
+var errPartsInPlace = errors.New("the plan changes several repositories, and this run works in the project itself and delivers nothing, so its parts could never be merged one after the other. No other plan would help: start a new run without --disposable-clone")
 
 // severalRepositories reports whether p changes more than one repository.
 func severalRepositories(p schema.Plan) bool {

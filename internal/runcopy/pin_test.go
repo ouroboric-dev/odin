@@ -1,6 +1,7 @@
 package runcopy
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,19 @@ func TestFileAt(t *testing.T) {
 	}
 	if got, err := pin.FileAt(t.Context(), "none"); err != nil || got != nil {
 		t.Errorf("FileAt(none) = %q, %v; want nothing", got, err)
+	}
+
+	size := int64(len(files[0].want))
+	if got, err := pin.FileWithin(t.Context(), pin.Commit, "go.mod", size); err != nil || string(got) != files[0].want {
+		t.Errorf("FileWithin(go.mod) = %q, %v", got, err)
+	}
+	if _, err := pin.FileWithin(t.Context(), pin.Commit, "go.mod", size-1); !errors.Is(err, ErrFileTooLarge) {
+		t.Errorf("FileWithin(go.mod) of one byte too many = %v", err)
+	}
+	for _, name := range []string{"none", "link", "folder"} {
+		if _, err := pin.FileWithin(t.Context(), pin.Commit, name, 100); !errors.Is(err, ErrNoFile) {
+			t.Errorf("FileWithin(%s) = %v", name, err)
+		}
 	}
 
 	blob := run("rev-parse", "HEAD:go.mod")

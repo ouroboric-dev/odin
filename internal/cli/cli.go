@@ -781,6 +781,9 @@ func (c *command) reportAdvance(r *run.Run, out engine.Outcome) int {
 	for _, w := range out.Warn { // each warning ends with its own next step
 		fmt.Fprintf(c.err, "ygg: warning: %s.\n", w)
 	}
+	for _, s := range out.Starts {
+		fmt.Fprintf(c.out, "In run %s %s.\n", id, s)
+	}
 	if out.Status != run.StatusStopped {
 		c.indexEnd(r)
 	}

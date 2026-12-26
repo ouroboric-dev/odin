@@ -93,8 +93,8 @@ func readPlan(ctx context.Context, r *run.Run, n schema.Node) (fs []schema.Featu
 	if len(p.Parts) > 0 && !n.Parts {
 		return nil, "", "", nil, "this graph asks for no parts: leave parts out of the plan", nil
 	}
-	if n.Parts && severalRepositories(p) {
-		return nil, "", "", nil, "", &nodeFailure{errSeveralRepositories}
+	if n.Parts && severalRepositories(p) && r.Operator == "" {
+		return nil, "", "", nil, "", &nodeFailure{errPartsInPlace}
 	}
 	ref := r.State.Outputs[n.From]
 	if source, err = filepath.Rel(r.Project, filepath.Join(r.Dir, filepath.FromSlash(ref.Path))); err != nil {
@@ -281,7 +281,7 @@ func finishTask(r *run.Run, nodes []schema.Node) error {
 	s := r.State
 	if s.Position > 0 && s.Position <= len(nodes) {
 		if prev := nodes[s.Position-1]; prev.Task != "" && (s.Position == len(nodes) || nodes[s.Position].Task != prev.Task) {
-			return setTask(r, prev.Task, schema.TaskDone, gungnir.EventTaskDone)
+			return setTask(r, prev.Task, schema.TaskDone, gungnir.Event{Name: gungnir.EventTaskDone})
 		}
 	}
 	return nil
@@ -316,13 +316,19 @@ func startTask(ctx context.Context, r *run.Run, nodes []schema.Node) error {
 		rec.TaskLands, rec.LandedBefore = nil, &before
 		s.Leaves[n.Repo] = rec
 	}
-	return setTask(r, n.Task, schema.TaskDoing, gungnir.EventTaskStarted)
+	event := gungnir.Event{Name: gungnir.EventTaskStarted}
+	if i >= 0 && s.Features[i].Status == schema.TaskTodo {
+		if part := startOf(s, s.Features[i].Layer); part != nil {
+			event.Repository, event.Commit, event.Result = part.Repository, part.Start, startSaid(*part)
+		}
+	}
+	return setTask(r, n.Task, schema.TaskDoing, event)
 }
 
 // setTask moves the task with the node id slug to status, if that moves it forward: todo to doing, and
 // doing to done. A task that is already done, or blocked, stays as it is, and so does a task that is to do
 // when the walk leaves its nodes: it was taken up again (Retry) and has not been built yet.
-func setTask(r *run.Run, slug string, to schema.TaskStatus, event gungnir.EventName) error {
+func setTask(r *run.Run, slug string, to schema.TaskStatus, event gungnir.Event) error {
 	s := r.State
 	i := slices.IndexFunc(s.Features, func(f schema.FeatureRecord) bool { return f.Slug() == slug })
 	if i < 0 {
@@ -337,7 +343,8 @@ func setTask(r *run.Run, slug string, to schema.TaskStatus, event gungnir.EventN
 	if err := writeFeatures(r); err != nil {
 		return err
 	}
-	if err := r.Log(gungnir.Event{Name: event, Task: slug, Note: s.Features[i].ID}); err != nil {
+	event.Task, event.Note = slug, s.Features[i].ID
+	if err := r.Log(event); err != nil {
 		return err
 	}
 	return r.Save()

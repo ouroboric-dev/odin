@@ -3,6 +3,7 @@ package runcopy
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/ouroboric-dev/odin/internal/git"
 )
@@ -11,8 +12,18 @@ import (
 // and no FETCH_HEAD there. The working tree that source belongs to need not be there. No setting of to runs a program or turns
 // source into an address: only the file protocol is open.
 func Fetch(ctx context.Context, source, commit, to string) error {
-	_, err := git.RunAloneEnv(ctx, to, []string{"GIT_ALLOW_PROTOCOL=file"}, "--git-dir="+to, "--work-tree="+to, "-c", "core.alternateRefsCommand=true", "fetch", "-q", uploadPack, "--no-tags",
-		"--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--", source, commit)
+	return fetch(ctx, source, commit, to)
+}
+
+// FetchIntoCopy is Fetch into a repository of a run's copy. It takes where the history of a shallow source ends too, which git else leaves
+// out without an error.
+func FetchIntoCopy(ctx context.Context, source, commit, to string) error {
+	return fetch(ctx, source, commit, to, "--update-shallow")
+}
+
+func fetch(ctx context.Context, source, commit, to string, more ...string) error {
+	_, err := git.RunAloneEnv(ctx, to, []string{"GIT_ALLOW_PROTOCOL=file"}, slices.Concat([]string{"--git-dir=" + to, "--work-tree=" + to, "-c", "core.alternateRefsCommand=true", "fetch", "-q", uploadPack, "--no-tags",
+		"--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance"}, more, []string{"--", source, commit})...)
 	return err
 }
 

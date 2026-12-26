@@ -33,6 +33,14 @@ func TestAPauseSaysThatTheProviderTakesNoMoreRequests(t *testing.T) {
 	}
 }
 
+func TestTheOutputSaysWhereAPartStarted(t *testing.T) {
+	t.Parallel()
+	text, _ := reported(t, engine.Outcome{Status: run.StatusFailed, Err: errors.New("no"), Starts: []string{`the part "repos/api" started from abc, as last fetched`}})
+	if !strings.Contains(text, `In run 20261225-000000-abcdef the part "repos/api" started from abc, as last fetched.`+"\n") {
+		t.Errorf("the output is\n%s", text)
+	}
+}
+
 func TestNoHintToResumeUnderARefusalThatWouldComeAgain(t *testing.T) {
 	t.Parallel()
 	hint := "Fix the cause, then run: ygg run resume"

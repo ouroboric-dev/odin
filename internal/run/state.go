@@ -166,9 +166,17 @@ type State struct {
 type PartRecord struct {
 	schema.Part
 	Start  string     `json:"start,omitempty"`      // the commit it started from; empty before it began
+	Reads  []PartRead `json:"reads,omitempty"`      // where the files of its needs are read; written with Start
 	Merged string     `json:"merged,omitempty"`     // the merged commit, found or named
 	Words  []LiveWord `json:"live_words,omitempty"` // what a person said is live of the parts that this one needs
 	Tries  []PartTry  `json:"tries,omitempty"`      // the approvals that left the run at the stop, when they say something new
+}
+
+// PartRead is the commit at which a part reads the files that it needs of a repository. It does not change once the part has started,
+// whatever becomes of the merge.
+type PartRead struct {
+	Repository string `json:"repository"`
+	Commit     string `json:"commit"`
 }
 
 // LiveWord is a person's word on what one need asks to be live. It answers that need, and no need of another part.
