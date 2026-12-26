@@ -191,6 +191,7 @@ func partsOf(t *testing.T, r *run.Run) string {
 	t.Helper()
 	parts := slices.Clone(r.State.Parts)
 	for i := range parts {
+		parts[i].Waits = nil // what the gate file has
 		parts[i].Words, parts[i].Tries = slices.Clone(parts[i].Words), slices.Clone(parts[i].Tries)
 		for j := range parts[i].Words {
 			parts[i].Words[j].At = time.Time{}
@@ -905,6 +906,9 @@ func TestARefusedAnswerWritesTheGateFileAgain(t *testing.T) {
 	was := partsOf(t, r)
 	if _, _, err := ApprovePart(bg, r, schema.Decisions{}, PartAnswer{Live: []string{api}}); err == nil || !strings.Contains(err.Error(), "nothing of your answer was recorded") || partsOf(t, r) != was {
 		t.Errorf("the refusal is %v, and run.json has %s", err, partsOf(t, r))
+	}
+	if saved, err := run.LoadState(r.Dir); err != nil || strings.Contains(saved.Parts[1].Waits[0].Do, "its work is not on the branch") {
+		t.Errorf("run.json still has the old line (%v)", err)
 	}
 	if text := partFile(t, r, "part-done-2.md"); strings.Contains(text, "its work is not on the branch") || !strings.Contains(text, "open a pull request there and merge it") {
 		t.Errorf("the gate file is\n%s", text)

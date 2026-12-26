@@ -950,6 +950,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 			shell.Tell(c.out, "waiting:  %s (%s)\n", shown(at), shown(string(s.PendingGate)))
 		}
 	}
+	c.printParts(dir, s)
 	for _, why := range owed {
 		shell.Tell(c.out, "delivery: %s\n", why)
 	}
@@ -1012,6 +1013,42 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		c.bumpLines(project, "")
 	}
 	return s, ExitDone
+}
+
+// printParts prints how far each part of the run in dir is, and what a person does before the next one: first the shortest form, for one who
+// does not know the plan, and then the lines of the gate, whole. Those name folders.
+func (c *command) printParts(dir string, s *run.State) {
+	parts, err := delivery.Parts(dir, s)
+	if err != nil {
+		shell.Tell(c.out, "parts:    can't be told: %s\n", oneLine(err.Error()))
+		return
+	}
+	for i, p := range parts {
+		shell.Tell(c.out, "part:     %s: %s", p.Repository, p.State)
+		if len(p.MergeFirst) > 0 {
+			shell.Tell(c.out, ". It was built on %s, so merge that first.", strings.Join(p.MergeFirst, " and "))
+		}
+		fmt.Fprintln(c.out)
+		if p.State != schema.PartWaiting || c.noFolders {
+			continue
+		}
+		var short []string
+		for _, w := range s.Parts[i].Waits {
+			inShort := func(o run.PartWait) bool { return o.Repository == w.Repository && o.Short != "" }
+			if w.Short != "" || !slices.ContainsFunc(s.Parts[i].Waits, inShort) {
+				short = append(short, w.ShortLine())
+			}
+		}
+		for _, line := range short {
+			shell.Tell(c.out, "to do:    %s\n", line)
+		}
+		if !slices.Equal(short, p.Lines) {
+			fmt.Fprintln(c.out, "in full:")
+			for _, line := range p.Lines {
+				shell.Tell(c.out, "  - %s\n", line)
+			}
+		}
+	}
 }
 
 // oneLine makes agent text safe to print: its first line only, with no control character (as tracker's oneLine).

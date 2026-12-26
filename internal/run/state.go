@@ -4,6 +4,7 @@ package run
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -169,6 +170,8 @@ type PartRecord struct {
 	Reads  []PartRead `json:"reads,omitempty"`      // where the files of its needs are read; written with Start
 	Merged string     `json:"merged,omitempty"`     // the merged commit, found or named
 	Words  []LiveWord `json:"live_words,omitempty"` // what a person said is live of the parts that this one needs
+	On     []string   `json:"on,omitempty"`         // the parts on whose landed commit it was built; written with Start
+	Waits  []PartWait `json:"waits,omitempty"`      // what it waits for, as last looked at, while the run stands before it
 	Tries  []PartTry  `json:"tries,omitempty"`      // the approvals that left the run at the stop, when they say something new
 }
 
@@ -177,6 +180,22 @@ type PartRecord struct {
 type PartRead struct {
 	Repository string `json:"repository"`
 	Commit     string `json:"commit"`
+}
+
+// PartWait is one thing that a person does in a repository before the next part starts. Do is the whole of it, and Short the shortest form
+// with the same command, "" when there is none that is shorter.
+type PartWait struct {
+	Repository string `json:"repository"`
+	Do         string `json:"do"`
+	Short      string `json:"short,omitempty"`
+}
+
+// Line is the wait on one line, whole: the gate file, the terminal and the views all have it so.
+func (w PartWait) Line() string { return fmt.Sprintf("%q: %s", w.Repository, w.Do) }
+
+// ShortLine is its shortest form.
+func (w PartWait) ShortLine() string {
+	return fmt.Sprintf("%q: %s", w.Repository, cmp.Or(w.Short, w.Do))
 }
 
 // LiveWord is a person's word on what one need asks to be live. It answers that need, and no need of another part.

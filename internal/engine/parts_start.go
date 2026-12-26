@@ -47,13 +47,24 @@ func startPart(ctx context.Context, r *run.Run, at int) ([]Wait, error) {
 	if err != nil || len(waits) > 0 {
 		return waits, err
 	}
-	part.Start, part.Reads = own.Head, reads
+	part.Start, part.Reads, part.On, part.Waits = own.Head, reads, builtOnLanded(r, *part), nil
 	if err := r.Save(); err != nil {
 		return nil, err
 	}
 	reached("start: the state is written")
 	r.Starts = append(r.Starts, startSaid(*part))
 	return nil, nil
+}
+
+// builtOnLanded are the parts whose landed commit is enough for part, and that are to be merged before it.
+func builtOnLanded(r *run.Run, part run.PartRecord) []string {
+	var out []string
+	for _, n := range part.Needs {
+		if !waitsForMerge(r.Setup.Project.Umbrella, part.Repository, n) && !slices.Contains(out, n.Repository) {
+			out = append(out, n.Repository)
+		}
+	}
+	return out
 }
 
 // moveLeaf puts main and the run's branch of the leaf of repository at the head of own, which it fetches from the operator's repository.
@@ -118,7 +129,7 @@ func moveLeaf(ctx context.Context, r *run.Run, repository string, own runcopy.Pi
 func cannotStart(r *run.Run, repository string, own runcopy.Pin) []Wait {
 	approve := r.State.Command("run approve", string(gungnir.GatePartDone))
 	line := func(why string, commands ...string) []Wait {
-		return []Wait{{repository, why + " Then run: " + inOrder(append(commands, approve))}}
+		return []Wait{{Repository: repository, Do: why + " Then run: " + inOrder(append(commands, approve))}}
 	}
 	switch {
 	case own.GitDir == "":
@@ -177,7 +188,7 @@ func filesOf(ctx context.Context, r *run.Run, part run.PartRecord) (waits []Wait
 			return nil, nil, err
 		}
 		if why != "" {
-			waits = append(waits, Wait{repository, noFile(r, part, repository, commit, why, merge, pin)})
+			waits = append(waits, Wait{Repository: repository, Do: noFile(r, part, repository, commit, why, merge, pin)})
 			continue
 		}
 		reads = append(reads, run.PartRead{Repository: repository, Commit: commit})

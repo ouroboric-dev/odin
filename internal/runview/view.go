@@ -52,6 +52,7 @@ type input struct {
 	lock   string             // held, free or unknown
 	pack   schema.RunViewPack // its state and error
 	graph  *schema.Graph      // the pinned pack's graph; nil when the pack is missing or refused
+	parts  []schema.RunViewPart
 }
 
 // view makes the run's view from what the Reader read. It reads nothing.
@@ -113,6 +114,7 @@ func makeView(in input) (*schema.RunView, *builder) {
 	}
 	v.Sessions = b.sessions()
 	v.Waiting = b.waiting()
+	v.Parts = in.parts
 	v.Unplaced = b.unplaced()
 	b.unplacedUse = b.unplacedUsage()
 	return v, b

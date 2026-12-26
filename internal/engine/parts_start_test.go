@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +58,9 @@ func TestAPartStartsFromTheDefaultBranch(t *testing.T) {
 	startsAt(t, r, web, gitOut(t, filepath.Join(r.Operator, web), "rev-parse", "refs/remotes/origin/main"))
 	if e, _, _ := entries(t, r); e[api].Base != first || e[api].Landed != r.State.Leaves[api].Landed || branchIn(t, r, api) != e[api].Landed {
 		t.Errorf("api was delivered as %+v, want it on top of %s", e[api], first)
+	}
+	if on := partRecord(r, web).On; !slices.Equal(on, []string{api}) || partRecord(r, api).On != nil {
+		t.Errorf("run.json says that web was built on %q", on)
 	}
 	// It is said, with the word that nothing was fetched for it.
 	said := strings.Join(out.Starts, "\n")

@@ -19,6 +19,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/delivery"
 	"github.com/ouroboric-dev/odin/internal/graphmap"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
@@ -81,6 +82,9 @@ func (r *Reader) View(dir string) (*schema.RunView, error) {
 		in.lock = "held"
 	} else if known {
 		in.lock = "free"
+	}
+	if in.parts, err = delivery.Parts(at.dir, st); err != nil {
+		return nil, err
 	}
 	v := view(in)
 	if w := v.Waiting; w != nil && w.File != "" {

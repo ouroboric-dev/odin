@@ -202,6 +202,11 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   say "as last fetched", since Odin fetches nothing from an origin and the first part has no stop that asks for it. A part whose own repository cannot give
   a commit, because it is not checked out or its default branch lacks the pin, waits at `part-done` with the command. A part is delivered on top of its start, and one with no
   `start` delivers nothing. The pointer in the copy follows at the first landing. A run that works in the project itself takes no plan of several parts.
+- Shows the parts (`delivery.Parts`; R14): to do, waiting, building, delivered or merged, in the order in which they are built. `ygg view status` and
+  `ygg.run-view/v1` (`parts`) both take it, and it asks no repository. The lines of the gate stand in `run.json` (`waits` of the part that waits), as last looked at, and
+  go when the wait ends. The status prints the shortest form of each first, what to merge and the command, and then the lines whole; the text of
+  `run report --redact` has the states alone, since the lines name folders. A part that was built on the landed commit of another (`on`, written with its start) names
+  that one as the first to merge, until it is merged. The check of the view refuses a part that waits with no line.
 - Gives a session `merged_files` (`withMergedFiles`; R13): the `files` that the part of its task needs, as they were at the merged commit, whatever
   came after it. They are in `.ygg-inputs/merged_files/<repository>/<path>`, each once, with the repository and the commit in the prompt, and go after the
   session as `api_contract` does. A part that needs none gets that word. Before the part starts each must be a regular file at that commit, and all of them at most 4 MiB together,

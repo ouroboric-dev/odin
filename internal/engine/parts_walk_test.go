@@ -38,6 +38,12 @@ func standsAt(t *testing.T, r *run.Run, part string, on ...string) Outcome {
 	t.Helper()
 	out, err := Advance(bg, r)
 	var got []string
+	for _, w := range out.Waits { // the shortest form is one line with the command of the whole one
+		command := w.Do[strings.LastIndex(w.Do, "un: ")+1:]
+		if strings.Contains(w.Short, "\n") || w.Short != "" && !strings.HasSuffix(w.Short, command) || len(w.Short) > len(w.Do) {
+			t.Errorf("the short form %q is not that of %q", w.Short, w.Do)
+		}
+	}
 	for _, w := range out.Waits {
 		got = append(got, w.Repository)
 	}
@@ -339,6 +345,18 @@ func TestTheLinesOfTheGate(t *testing.T) {
 	ofAPI := `"repos/api": push the branch ` + branch + ` from ` + folder(api) + `, open a pull request there and merge it. "tools/report" gets these files from it: "b.txt", "docs/a \"b\".md". ` +
 		`Wait until this is live: "The new endpoint answers." Then run: ` + fetch(api) + "ygg run approve " + id + " part-done --live repos/api --part tools/report"
 	lines("a merge that has to be live, and a pin", ofAPI, ofLib)
+	saved, err := run.LoadState(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var short []string
+	for _, w := range saved.Parts[2].Waits {
+		short = append(short, w.ShortLine())
+	}
+	if want := []string{`"repos/api": merge its branch ` + branch + `. Wait until this is live: "The new endpoint answers." Then run: ` + fetch(api) + "ygg run approve " + id + " part-done --live repos/api --part tools/report",
+		`"repos/lib": merge its branch ` + branch + `. Then move its version in the go.mod of "tools/report" to that merge, and merge that. Then run: ` + fetch(lib) + fetch(report) + "ygg run approve " + id + " part-done"}; !slices.Equal(short, want) {
+		t.Errorf("the short lines are\n%s\nwant\n%s", strings.Join(short, "\n"), strings.Join(want, "\n"))
+	}
 	if !strings.Contains(file, `"docs/a \"b\".md"`) || strings.Count(file, "\n- \"") != 2 {
 		t.Errorf("the names of the files are not quoted in the gate file:\n%s", file)
 	}

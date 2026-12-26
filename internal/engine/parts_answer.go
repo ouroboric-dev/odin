@@ -76,15 +76,18 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 	if err := deliverParts(ctx, r); err != nil {
 		return nil, nil, err
 	}
-	defer func() { // a refusal after a delivery that changed something leaves a gate file that says so
-		if err == nil || ctx.Err() != nil {
+	recording := false // from then on an error is no refusal
+	defer func() {     // a refusal after a delivery that changed something leaves a gate file that says so
+		if err == nil || recording || ctx.Err() != nil {
 			return
 		}
 		is, lerr := delivery.Recorded(r.Dir, s.ID)
 		if lerr == nil && !reflect.DeepEqual(was, is) {
 			var waits []Wait
 			if waits, lerr = waitsFor(ctx, r, nodes); lerr == nil && len(waits) > 0 {
-				_, lerr = writePartFile(r, nodes, waits)
+				if _, lerr = writePartFile(r, nodes, waits); lerr == nil {
+					lerr = r.Save()
+				}
 			}
 		}
 		err = errors.Join(err, lerr)
@@ -189,6 +192,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 		}
 	}
 
+	recording = true
 	record := func(repository, commit string) {
 		p := &s.Parts[slices.IndexFunc(s.Parts, func(p run.PartRecord) bool { return p.Repository == repository })]
 		if p.Merged != "" && p.Merged != commit { // what was live went with the merge
