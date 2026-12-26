@@ -132,7 +132,7 @@ type State struct {
 	PlanSHA256      string                   `json:"plan_sha256,omitempty"`   // that output's SHA-256, as Odin kept it
 	Expanded        map[string]bool          `json:"expanded,omitempty"`      // foreach node ids already expanded into the nodes of each task
 	NewLeaves       map[string]bool          `json:"new_leaves,omitempty"`    // leaf paths this run's init creates: only these get the realm's template
-	Returns         map[string]int           `json:"returns,omitempty"`       // node id: how many times its refusal went back into an earlier node; a spec node: how many times the owner-decision check sent it back
+	Returns         map[string]int           `json:"returns,omitempty"`       // node id: how many times its refusal went back into an earlier node; a spec node: how many times Odin's checks sent it back
 	Refusals        map[string]string        `json:"refusals,omitempty"`      // node id: what a later step refused, for the node's next attempt
 	Decisions       []GateDecisions          `json:"decisions,omitempty"`     // what people gave at the gates, in the order given: every later session reads it
 	Outputs         map[string]OutputRef     `json:"outputs"`                 // session key: its last typed output, kept in outputs/ (change typed-boundaries)

@@ -647,6 +647,7 @@ func TestInitRefusesARealmWhoseImplementerPromptNamesAnInputTheLoopDoesNotDeclar
 	if err := os.WriteFile(filepath.Join(r.Project, "docs", "leaves.yaml"), []byte(galleryLeaves), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	specFirst(t, r)
 	err := runInit(context.Background(), r, schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"})
 	var nf *nodeFailure
 	if !errors.As(err, &nf) || !strings.Contains(err.Error(), "helheim-go") || !strings.Contains(err.Error(), "names the input brief") {

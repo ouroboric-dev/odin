@@ -27,6 +27,7 @@ type realmFiles struct {
 // nodes; leaves maps each leaf of the project to the realm it is pinned to ("" pins none).
 type realmsSetup struct {
 	mode, nodes, script, roles, budget string
+	noSpec                             bool // the nodes are used as they are, also when they create repositories and have no spec stage
 	realms                             []realmFiles
 	leaves                             map[string]string
 	consumes                           map[string][]string          // the leaves each leaf of the project consumes
@@ -65,11 +66,15 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 	t.Helper()
 	store, cfg := t.TempDir(), t.TempDir()
 	lead := o.realms[0]
+	if !o.noSpec {
+		o.nodes, o.script = withSpecStage(o.nodes, o.script)
+	}
 	for i, r := range o.realms {
 		dir := filepath.Join(store, r.name)
 		files := map[string]string{"pack.yaml": "name: " + r.name + "\nversion: " + r.version + "\n" + r.pack}
 		if i == 0 {
 			files["pack.yaml"] += "graph: graph.yaml\n"
+			files["spec-stage.md"] = "Write the spec.\n"
 			files["graph.yaml"] = "name: " + r.name + "\nversion: 1.0.0\nschema: 2\nnodes:\n" + o.nodes
 		}
 		for f, body := range r.files {
@@ -142,6 +147,26 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 // planStep is the session of the scratch planner that a task shape starts with, for a test whose tasks do not
 // matter to it: planDone, one task in repos/app. A test that needs its own tasks gives the planner's step (withPlan).
 const planStep = "  plan:\n    - result: { status: ok, summary: planned, output: '" + planDone + "' }\n"
+
+// withSpecStage puts a spec stage before the nodes of a test that creates repositories and has none, since a graph needs
+// one. Its spec names each repository that such a test writes into the leaves file by hand.
+func withSpecStage(nodes, script string) (string, string) {
+	if !strings.Contains(nodes, "creates: true") || strings.Contains(nodes, "output: ygg.spec/v1") {
+		return nodes, script
+	}
+	answer := "    - result: { status: ok, summary: wrote the spec, output: '" + specOf("repos/api", "repos/web", "repos/a-web", "repos/z-api", "apps/site", "apps/web", "services/api", "tools/a") + "' }\n"
+	step := "  spec-stage:\n" + strings.Repeat(answer, 3) // a test may walk the run from its start again
+	return "  - { id: spec-stage, kind: agent, role: planner, prompt: spec-stage.md, scratch: true, input: [decisions, rejection, refusal], output: ygg.spec/v1 }\n" + nodes,
+		"steps:\n" + step + strings.TrimPrefix(strings.TrimPrefix(script, "steps: {}\n"), "steps:\n")
+}
+
+// specFirst runs the spec stage of withSpecStage, for a test that then calls runInit itself.
+func specFirst(t *testing.T, r *run.Run) {
+	t.Helper()
+	if err := runScratch(bg, r, r.Nodes()[0]); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // withPlanStep adds planStep to script when the nodes start with the scratch planner and the script has no
 // step of its own for it.

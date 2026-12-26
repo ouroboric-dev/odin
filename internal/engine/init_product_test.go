@@ -139,8 +139,9 @@ func TestInitWritesProductStart(t *testing.T) {
 func productRun(t *testing.T) (*run.Run, schema.Node) {
 	t.Helper()
 	realms := append(galleryRealms(), withProduct(runtimeFiles("niflheim-local", "0.1.0", "postgres", "s3"), realmStart))
-	return initRun(t, runtimeLine("niflheim-local", "0.1.0")+galleryLeaves, realms...),
-		schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}
+	r := initRun(t, runtimeLine("niflheim-local", "0.1.0")+galleryLeaves, realms...)
+	specFirst(t, r)
+	return r, schema.Node{ID: "leaves", Kind: schema.KindInit, Creates: true, From: "docs/leaves.yaml"}
 }
 
 func TestInitRefusesAStartShWithUncommittedChanges(t *testing.T) {

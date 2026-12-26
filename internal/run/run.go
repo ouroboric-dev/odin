@@ -72,6 +72,8 @@ type Options struct {
 	Credentials *credentials.Holder
 	noSessions  bool   // the run is opened to run no session, so no credential is asked for
 	process     bool   // Graph is a run's process pack, read as a plain folder (realm.LoadPlain)
+	graphRef    string // with process: the library graph that the pack was made from, <library>/<graph>
+	localLibs   bool   // with process: a library was read from its folder as it is
 	configData  []byte // a new library run: factory.yaml's bytes, as the resolver read them; nil reads Config
 }
 
@@ -125,6 +127,9 @@ type Setup struct {
 	store        *realm.Store                                     // where a realm is found by name; nil without factory.yaml's realms section
 	recorded     map[string]string                                // a resume: the folder of each realm the run recorded
 	process      bool                                             // the graph pack is a library run's process pack
+	graphRef     string                                           // a library run: its graph, <library>/<graph>
+	localLibs    bool                                             // a library run: one of its libraries was read from its folder as it is
+	older        bool                                             // the run is taken up again, and an older ygg may have started it (maybeOlder)
 	procSHA256   string                                           // a new library run: the hash of its process.json
 	fingerprint  string                                           // a new library run: the fingerprint of its process
 	pinLibs      map[string]string                                // a new library run: the libraries Start pins, at their commits
@@ -144,7 +149,8 @@ type Setup struct {
 // the paths to the project and its repos. Incomplete caps give a *schema.CapsError (change
 // require-budget-caps).
 func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
-	s := &Setup{Agents: map[string]gungnir.Agent{}, Repos: map[string]tree.Node{}}
+	s := &Setup{Agents: map[string]gungnir.Agent{}, Repos: map[string]tree.Node{}, graphRef: o.graphRef, localLibs: o.localLibs,
+		older: o.Resume != nil && maybeOlder(o.Resume.Factory, version.Factory())}
 	if s.ConfigPath, err = filepath.Abs(o.Config); err != nil {
 		return nil, err
 	}
@@ -237,8 +243,10 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 			return nil, err
 		}
 	}
-	if err := s.checkCreates(graphPath); err != nil {
-		return nil, err
+	if !o.noSessions { // what only reads a run creates nothing
+		if err := s.checkCreates(); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkEarlierUI(graphPath, s.Graph.All()); err != nil {
 		return nil, err
@@ -405,18 +413,57 @@ func (s *Setup) findProject(ctx context.Context, project string) error {
 	return nil
 }
 
-// CreatesHelp is what a person does about a graph that creates no repository and is asked for one.
-const CreatesHelp = "a graph creates repositories only when its init node has creates: true. " +
-	"Move the graph library to its main, or name a graph that builds new software"
+// olderRun is what a person does with a run that an older ygg started.
+const olderRun = "finish it with the ygg program from before your last build, or start a new run. " +
+	"Do not run ygg library pin for it: that does not change this run."
 
-// checkCreates refuses a graph whose init node creates no repository in a project that has none: the run would come to init
-// only after its spec was written, and end there.
-func (s *Setup) checkCreates(graphPath string) error {
-	i := slices.IndexFunc(s.Graph.Nodes, func(n schema.Node) bool { return n.Kind == schema.KindInit })
-	if i < 0 || s.Graph.Nodes[i].Creates || len(s.projectLeaves()) > 0 || len(s.Create) > 0 {
+// maybeOlder reports whether a ygg older than own may have started the run that recorded names (version.Factory). The
+// order of two builds is not known, so each other build counts, and so does one with no commit or with changes.
+func maybeOlder(recorded, own string) bool {
+	return recorded != own || strings.Contains(own, "unknown") || strings.Contains(own, "+dirty")
+}
+
+// checkCreates refuses a graph that creates repositories with no spec stage before that, since a run creates only what its
+// spec names. It also refuses one that creates none in a project that has none: the run would come to init only after its
+// spec was written, and end there. This ygg starts no such run, so one of another build is an older ygg's.
+func (s *Setup) checkCreates() error {
+	inits, creates := false, false
+	for i, n := range s.Graph.Nodes {
+		if n.Kind != schema.KindInit {
+			continue
+		}
+		inits, creates = true, creates || n.Creates
+		if n.Creates && !slices.ContainsFunc(s.Graph.Nodes[:i], func(m schema.Node) bool { return schema.Contract(m.Output) == schema.ContractSpec }) {
+			return errors.New("the graph " + s.graphName() + " creates repositories, and no stage before that writes a spec that names them: add one, or run a graph such as voluspa/software")
+		}
+	}
+	if !inits || creates || len(s.projectLeaves()) > 0 || len(s.Create) > 0 {
 		return nil
 	}
-	return fmt.Errorf("%s: node %s creates no repository, and the project %s has no repository: %s", graphPath, s.Graph.Nodes[i].ID, s.ProjectPath, CreatesHelp)
+	if s.older {
+		return errors.New("this run started with an older ygg. Nothing is lost: " + olderRun)
+	}
+	return errors.New(s.NoNewRepository("the project " + s.Project.Dir + " has none"))
+}
+
+// MaybeOlder reports whether an older ygg may have started the run, which is taken up again.
+func (s *Setup) MaybeOlder() bool { return s.older }
+
+// graphName is the run's graph as a person names it: <library>/<graph>, or the graph pack's name.
+func (s *Setup) graphName() string { return cmp.Or(s.graphRef, s.GraphPack.Name) }
+
+// NoNewRepository tells a person that the run's graph creates no repository though why, a clause, asks for one, and what
+// to do. An older ygg may have started a run that is taken up, and its graph could not say that it creates them.
+func (s *Setup) NoNewRepository(why string) string {
+	text := "the graph " + s.graphName() + " changes existing software, so it creates no repository, and " + why +
+		". To build new software, run a graph such as voluspa/software."
+	if lib, _, ok := strings.Cut(s.graphRef, "/"); ok && !s.localLibs {
+		text += " If this is one already, its library is older than this ygg: run ygg library pin " + lib + "."
+	}
+	if s.older {
+		text = "If this run started with an older ygg, nothing is lost: " + olderRun + " If not, " + text
+	}
+	return text
 }
 
 // checkNode checks that node n can run in this project: its repo, its role and prompt, its checks.
@@ -1743,13 +1790,15 @@ func prepareResumed(ctx context.Context, project string, s *State, mode gungnir.
 	}
 	// A library run resumes from its process pack, as it started: the libraries are not read again (spec §3.9).
 	process := s.ProcessSHA256 != ""
+	var record schema.Process
 	if process {
-		if err := s.checkProcessPack(); err != nil {
+		var err error
+		if record, err = s.checkProcessPack(); err != nil {
 			return nil, err
 		}
 	}
 	return Prepare(ctx, Options{Project: project, Operator: opened.operator, Config: cmp.Or(opened.config, s.ConfigPath), Graph: s.GraphDir, Realms: dirs, Leaves: slices.Sorted(maps.Keys(s.Leaves)),
-		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process,
+		Brief: s.Brief, Mode: mode, Resume: s, Hooks: h, process: process, graphRef: record.Graph, localLibs: record.Local,
 		Credentials: opened.credentials, noSessions: noSessions})
 }
 

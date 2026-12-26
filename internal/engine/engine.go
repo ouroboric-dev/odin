@@ -108,6 +108,9 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 	if err := r.Save(); err != nil {
 		return Outcome{}, err
 	}
+	if n, err := checkOlderSpecs(r, r.Nodes()); err != nil {
+		return fail(r, *n, err)
+	}
 	for {
 		nodes := r.Nodes()
 		// A ruling on a disputed contract runs a few nodes before the tasks again, then the task (contractdispute.go).
@@ -161,7 +164,7 @@ func advance(ctx context.Context, r *run.Run) (Outcome, error) {
 				err = runAgent(ctx, r, n)
 			}
 			if err == nil {
-				err = ownerCheck(r, n) // a spec must cite every owner decision (ownercheck.go)
+				err = specCheck(r, n) // a spec must cite every owner decision, and name no repository the run may not create (ownercheck.go)
 			}
 			if err == nil {
 				// The session's work stands: its rejection and refusal are used. A spec the check sends back keeps them,

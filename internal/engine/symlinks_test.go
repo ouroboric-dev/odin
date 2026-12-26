@@ -58,7 +58,7 @@ func TestALeavesFileReachedThroughASymlinkIsNotRead(t *testing.T) {
 	t.Parallel()
 	outside := outsideDir(t)
 	os.WriteFile(filepath.Join(outside, "leaves.yaml"), []byte("leaves: {}\n"), 0o644)
-	for _, node := range []string{planScratch + "  - { id: ready, kind: tasks, from: plan, leaves: leaves.yaml }\n", "  - { id: leaves, kind: init, from: leaves.yaml, creates: true }\n"} {
+	for _, node := range []string{planScratch + "  - { id: ready, kind: tasks, from: plan, leaves: leaves.yaml }\n", "  - { id: leaves, kind: init, from: leaves.yaml }\n"} {
 		r2 := start(t, "key-points", "", node, "steps:\n  plan:\n    - result: { status: ok, output: '"+planDone+"' }\n")
 		os.Symlink(filepath.Join(outside, "leaves.yaml"), filepath.Join(r2.Project, "leaves.yaml"))
 		out, err := Advance(bg, r2)

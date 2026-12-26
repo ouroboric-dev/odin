@@ -50,11 +50,20 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `guardrails.yaml` takes one of them off; an entry that names the path adds its own reason. A repository that has none of these files is guarded as before.
   An approval to take the hierarchy file away releases the lint config too, for each change after that one.
   A repository that a run creates stops too when its first commit or the rest of its template holds such a path.
-- Creates a repository in a run only at an `init` node with `creates: true`, which a graph that builds new software has, and there only the
-  leaves that the spec names. Another `init` node refuses a leaves file that names a repository that the project lacks,
-  before anything is created; in a project with no repository its run does not start. One is also created for a node of a graph whose
-  own `pack.yaml` holds a recipe for it. It is made on this machine, inside the project, with no remote: Odin creates
-  none on GitHub or any other host. A graph with no `init` node and no such recipe creates none.
+- Creates a repository in a run only at an `init` node with `creates: true`, which a graph that builds new software
+  has, and there only the leaves that the spec names: a new leaf of the leaves file that the run's spec does not name
+  is refused; only its path is compared. A graph that has such a node and no spec stage before it is refused at the
+  start. An `init` node without the key creates none. In a project with no repository its run does not start. When no
+  `init` node of the graph has the key, a spec that names a repository that the project lacks goes back to its node
+  once, with the reason; the next time the run fails there, before a gate or a plan. So a spec goes back twice at
+  most: once for an owner decision, once for a repository. `init` refuses such a leaves file too, before it creates
+  more. That message names the graph and, for a library graph with a pin, the command that moves it. A run that an
+  older `ygg` started, whose graph has no such key, does not go on without it: in a project with no repository it is
+  not opened, except to export it. When its spec names a new repository, the run fails before the plan, and nothing is
+  sent back, so the older program goes on as if it had not stopped; after that `init` refuses it. The message says to
+  finish it with the program from before the last build or to start a new run. One is also created for a node of a
+  graph whose own `pack.yaml` holds a recipe for it. It is made on this machine, inside the project, with no remote:
+  Odin creates none on GitHub or any other host. A graph with no `init` node and no such recipe creates none.
 - Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; `command.beginCopy` of the CLI calls it before `run.Start`, and no command does yet). `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts

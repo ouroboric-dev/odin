@@ -524,9 +524,16 @@ func checkLeaves(r *run.Run, n schema.Node, set *realm.Set, spec *schema.Leaves)
 	var problems, missing []string
 	u := r.Setup.Project.Umbrella
 	have := u.Children
+	named, err := namedBySpecs(r)
+	if err != nil {
+		return err
+	}
 	for _, p := range spec.Paths() {
 		if _, ok := have[p]; !ok {
 			missing = append(missing, p)
+			if n.Creates && !named[p] {
+				problems = append(problems, fmt.Sprintf("%s: the run's spec does not name it: take it out of %s, or start a run whose spec names it", p, n.From))
+			}
 			for _, q := range u.Paths() {
 				if strings.HasPrefix(p, q+"/") || strings.HasPrefix(q, p+"/") {
 					problems = append(problems, fmt.Sprintf("%s: it would be inside %s or hold it, and a child of the project is never inside another", p, q))
@@ -564,12 +571,34 @@ func checkLeaves(r *run.Run, n schema.Node, set *realm.Set, spec *schema.Leaves)
 		}
 	}
 	if len(missing) > 0 && !n.Creates {
-		problems = append(problems, fmt.Sprintf("%s: not in the project, and node %s creates no repository: %s", strings.Join(missing, ", "), n.ID, run.CreatesHelp))
+		problems = append(problems, r.Setup.NoNewRepository("the spec names "+strings.Join(missing, ", ")+", which the project lacks"))
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("the leaves file can't be made real, so nothing was created:\n  %s", strings.Join(problems, "\n  "))
+		nothing := "nothing"
+		if len(missing) < len(spec.Leaves) {
+			nothing = "nothing more" // an earlier attempt, or an earlier run, made the others
+		}
+		return fmt.Errorf("the leaves file can't be made real, so %s was created:\n  %s", nothing, strings.Join(problems, "\n  "))
 	}
 	return nil
+}
+
+// namedBySpecs are the leaves that the run's kept specs name.
+func namedBySpecs(r *run.Run) (map[string]bool, error) {
+	named := map[string]bool{}
+	for id, out := range r.State.Outputs {
+		if schema.Contract(out.Contract) != schema.ContractSpec {
+			continue
+		}
+		spec, err := loadOutput[schema.Spec](r, id)
+		if err != nil {
+			return nil, err
+		}
+		for p := range spec.Leaves.Leaves {
+			named[p] = true
+		}
+	}
+	return named, nil
 }
 
 // initOrder puts the leaves a leaf consumes before it, since a remote records a leaf's consumers only if
