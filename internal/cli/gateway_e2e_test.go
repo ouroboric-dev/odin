@@ -373,7 +373,7 @@ func TestARunThroughTheGatewayOnARealEngine(t *testing.T) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, ygg, "run", "--project", project, "--config", config, "--graph", realm)
+	cmd := exec.CommandContext(ctx, ygg, "run", "--project", project, "--config", config, "--graph", realm, "--disposable-clone")
 	cmd.Env = []string{"HOME=" + home, "YGG_HOME=" + filepath.Join(home, ".ygg"), "XDG_STATE_HOME=" + filepath.Join(home, "state"), "TMPDIR=" + tree,
 		"PATH=" + bin + ":" + filepath.Dir(devcontainer) + ":" + os.Getenv("PATH"), "CLAUDE_CODE_OAUTH_TOKEN=" + token}
 	var output bytes.Buffer
