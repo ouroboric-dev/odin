@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir"
@@ -87,6 +88,24 @@ func (r *Reader) View(dir string) (*schema.RunView, error) {
 	}
 	v.Answers = answers(at, in.lock != "free")
 	return v, nil
+}
+
+// PendingSince is the time of the stop of the run in dir at the node, as the view gives it (waiting.since): the zero time
+// when no line of the ledger names it.
+func (r *Reader) PendingSince(dir, node string) (time.Time, error) {
+	at, err := locate(dir)
+	if err != nil {
+		return time.Time{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := r.keep(at.dir)
+	if err := k.readLedger(at); err != nil {
+		delete(r.runs, at.dir)
+		return time.Time{}, err
+	}
+	e, _ := lastPending(k.events, node)
+	return e.Time, nil
 }
 
 // PackDir gives the folder of the pack the run in dir pinned, checked as spec §3.7 says: absolute, not a symbolic

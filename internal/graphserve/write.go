@@ -78,12 +78,14 @@ func environOf(h *credentials.Holder) []string {
 const maxAnswerBody = 64 << 10
 
 // answerBody is the body of both routes: Gate is the node that waits, and Stop the approval point there that the page showed, since a
-// stop and a loop of one node have the same name. Note is the approver's, Reason the rejecter's.
+// stop and a loop of one node have the same name. Since is the time of that stop as the page has it (waiting.since), since a node
+// can stop again for the same thing. Note is the approver's, Reason the rejecter's.
 type answerBody struct {
-	Gate   string `json:"gate"`
-	Stop   string `json:"stop"`
-	Note   string `json:"note"`
-	Reason string `json:"reason"`
+	Gate   string    `json:"gate"`
+	Stop   string    `json:"stop"`
+	Since  time.Time `json:"since"`
+	Note   string    `json:"note"`
+	Reason string    `json:"reason"`
 }
 
 // serveAnswer answers a POST of approve or reject. The order of the refusals is the order of the cost: the request's
@@ -102,7 +104,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxAnswerBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil {
-		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, stop, note} or {gate, stop, reason}: %w", err))
+		fail(w, http.StatusBadRequest, fmt.Errorf("the body is {gate, stop, since, note} or {gate, stop, since, reason}: %w", err))
 		return
 	}
 	if b.Gate == "" {
@@ -147,6 +149,15 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is waiting at %s for %s, and the answer is to %s. Load the page again", id, st.Pending, st.PendingGate, b.Stop))
 		return
 	}
+	since, err := s.runs.PendingSince(dir, st.Pending)
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	if !since.Equal(b.Since) {
+		fail(w, http.StatusConflict, fmt.Errorf("the answer is not to the stop that run %s waits at now, at %s for %s. Load the page again", id, st.Pending, st.PendingGate))
+		return
+	}
 	if !s.reserve(dir) {
 		fail(w, http.StatusConflict, fmt.Errorf("run %s is being answered", id))
 		return
@@ -177,7 +188,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 			return
 		}
 	}
-	args := []string{"run", verb, id, b.Gate, "--project", project}
+	args := []string{"run", verb, id, b.Gate, "--project", project, "--expect-stop", b.Stop + "@" + since.Format(time.RFC3339Nano)}
 	if text != "" {
 		args = append(args, "--"+field, text)
 	}

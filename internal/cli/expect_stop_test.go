@@ -1,0 +1,57 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runview"
+)
+
+// The command that the run page starts acts on the stop that it names, and on no later one.
+func TestAnAnswerActsOnTheStopThatItExpects(t *testing.T) {
+	t.Parallel()
+	dir, id := runAtAGate(t)
+	if code, out, errOut := ygg(t, "run", "approve", id, "design-gate", "--project", dir); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	stop := func() string {
+		t.Helper()
+		v, err := runview.Build(run.Dir(dir, id))
+		if err != nil || v.Waiting == nil {
+			t.Fatalf("the run waits at no stop: %v", err)
+		}
+		return v.Waiting.Gate + "@" + v.Waiting.Since.Format(time.RFC3339Nano)
+	}
+	first := stop()
+	if code, out, errOut := ygg(t, "run", "reject", id, "spec-gate", "--project", dir, "--expect-stop", first, "--reason", "again"); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	second := stop()
+	if first == second {
+		t.Fatalf("the run did not stop again: %s", second)
+	}
+	_, since, _ := strings.Cut(second, "@")
+	for _, expect := range []string{first, "escalation@" + since, "spec", "spec@noon", ""} {
+		for verb, more := range map[string][]string{"approve": nil, "reject": {"--reason", "no"}} {
+			before := runFiles(t, run.Dir(dir, id))
+			code, out, errOut := ygg(t, append([]string{"run", verb, id, "spec-gate", "--project", dir, "--expect-stop", expect}, more...)...)
+			if code != ExitRefused || !strings.Contains(errOut, "stop") {
+				t.Errorf("%s of %q: exit %d:\n%s%s", verb, expect, code, out, errOut)
+			}
+			if runFiles(t, run.Dir(dir, id)) != before {
+				t.Errorf("%s of %q changed the run", verb, expect)
+			}
+		}
+	}
+	if code, out, errOut := ygg(t, "run", "approve", id, "spec-gate", "--project", dir, "--expect-stop", second); code != ExitStopped {
+		t.Errorf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if now := stop(); now == second {
+		t.Errorf("the run still waits at %s", now)
+	}
+	if _, _, errOut := ygg(t, "run", "approve", "--help"); strings.Contains(errOut, "expect-stop") || !strings.Contains(errOut, "-decisions") {
+		t.Errorf("the help of approve:\n%s", errOut)
+	}
+}

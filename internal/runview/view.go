@@ -640,12 +640,8 @@ func (b *builder) waiting() *schema.RunViewWaiting {
 	}
 	p := b.m.Place(st.Pending)
 	w := &schema.RunViewWaiting{Node: metrics.Clean(st.Pending), Box: p.Box(), Task: p.Task, Gate: string(st.PendingGate)}
-	found := false
-	for _, e := range b.events {
-		if e.Name == gungnir.EventGatePending && e.Node == st.Pending && st.Pending != "" {
-			w.Since, w.File, found = e.Time, e.GateFile, true
-		}
-	}
+	e, found := lastPending(b.events, st.Pending)
+	w.Since, w.File = e.Time, e.GateFile
 	switch {
 	case !found:
 		w.Error = "no line of the ledger names the gate the run waits at"
@@ -653,6 +649,17 @@ func (b *builder) waiting() *schema.RunViewWaiting {
 		w.Error = "the gate's line names no gate file"
 	}
 	return w
+}
+
+// lastPending is the last gate_pending of the node in events: the time of it tells one stop of a node from another. With no
+// such line it is the zero event, and false.
+func lastPending(events []gungnir.Event, node string) (last gungnir.Event, found bool) {
+	for _, e := range events {
+		if e.Name == gungnir.EventGatePending && e.Node == node && node != "" {
+			last, found = e, true
+		}
+	}
+	return last, found
 }
 
 // unplaced lists each name that runmap places nowhere, with its first lines.

@@ -222,19 +222,19 @@ assert.strictEqual(R.canReject("the contract is wrong"), true);
 (async () => {
   const calls = [];
   const fake = (status, json) => async (url, init) => { calls.push([url, init]); return { status, json: async () => { if (json === undefined) throw new Error("no body"); return json; } }; };
-  const w = { node: "design-gate", gate: "design" };
-  // Approve: POST api/approve?run=<id>, JSON, {gate, stop}; a 202 is sent.
+  const w = { node: "design-gate", gate: "design", since: "2026-12-20T10:00:00.123456789Z" };
+  // Approve: POST api/approve?run=<id>, JSON, {gate, stop, since}; a 202 is sent.
   let res = await R.send(fake(202, { run: "r 1", gate: "design-gate", started: true }), "r 1", "approve", w);
   assert.deepStrictEqual(plain(res), { sent: true, words: "Approve sent to design-gate." });
   assert.strictEqual(calls[0][0], "api/approve?run=r%201");
   assert.strictEqual(calls[0][1].method, "POST");
   assert.strictEqual(calls[0][1].headers["Content-Type"], "application/json");
-  assert.deepStrictEqual(JSON.parse(calls[0][1].body), { gate: "design-gate", stop: "design" });
-  // Reject: {gate, stop, reason}, the reason as the person wrote it, trimmed.
+  assert.deepStrictEqual(JSON.parse(calls[0][1].body), { gate: "design-gate", stop: "design", since: w.since });
+  // Reject: {gate, stop, since, reason}, the reason as the person wrote it, trimmed.
   res = await R.send(fake(202, {}), "r1", "reject", w, "  the contract is wrong \n");
   assert.strictEqual(res.sent, true);
   assert.strictEqual(calls[1][0], "api/reject?run=r1");
-  assert.deepStrictEqual(JSON.parse(calls[1][1].body), { gate: "design-gate", stop: "design", reason: "the contract is wrong" });
+  assert.deepStrictEqual(JSON.parse(calls[1][1].body), { gate: "design-gate", stop: "design", since: w.since, reason: "the contract is wrong" });
   // A reject with a blank reason sends nothing.
   const before = calls.length;
   for (const bad of ["", "  \n", undefined]) {

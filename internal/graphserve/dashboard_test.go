@@ -133,7 +133,7 @@ func (x *dashboard) runs(ws string) string { return x.root() + ws + "/runs/" }
 // dask makes one request of the dashboard's handler in memory. target is the path and the query as a client writes
 // them, escapes included: %2F in target reaches the handler as a client's would.
 func dask(d *Dashboard, method, target string, header map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "http://"+host+"/", strings.NewReader(`{"gate":"design-gate","stop":"design"}`))
+	req := httptest.NewRequest(method, "http://"+host+"/", asked(`{"gate":"design-gate","stop":"design"}`))
 	u, err := url.Parse(target)
 	if err != nil {
 		panic(err)
@@ -167,7 +167,7 @@ func dget(t *testing.T, d *Dashboard, target string) *httptest.ResponseRecorder 
 
 // dpost asks for an answer of the run id through workspace ws.
 func dpost(x *dashboard, ws, verb, id, body string, header map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "http://"+host+x.runs(ws)+"api/"+verb+"?run="+url.QueryEscape(id), strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "http://"+host+x.runs(ws)+"api/"+verb+"?run="+url.QueryEscape(id), asked(body))
 	req.Host = host
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range header {
@@ -591,8 +591,8 @@ func TestDashboardApproveUsesTheRunsProject(t *testing.T) {
 		t.Fatalf("started %d processes, want 2", x.start.count())
 	}
 	want := [][]string{
-		{"run", "approve", x.gate, "design-gate", "--project", x.a, "--note", "Looks right."},
-		{"run", "reject", x.otherGate, "design-gate", "--project", x.b, "--reason", "Not yet."},
+		{"run", "approve", x.gate, "design-gate", "--project", x.a, "--expect-stop", "design@" + gateSince(), "--note", "Looks right."},
+		{"run", "reject", x.otherGate, "design-gate", "--project", x.b, "--expect-stop", "design@" + gateSince(), "--reason", "Not yet."},
 	}
 	for i, w := range want {
 		if g := x.start.started[i].Args; !slices.Equal(g, w) {
@@ -749,7 +749,7 @@ func TestDashboardTheSameIDInTwoWorkspaces(t *testing.T) {
 		t.Fatalf("started %d processes, want 2", x.start.count())
 	}
 	for i, project := range []string{cellA, cellB} {
-		if g := x.start.started[i].Args; !slices.Equal(g, []string{"run", "approve", twin, "design-gate", "--project", project}) {
+		if g := x.start.started[i].Args; !slices.Equal(g, []string{"run", "approve", twin, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince()}) {
 			t.Errorf("args %q, want the project %s", g, project)
 		}
 	}

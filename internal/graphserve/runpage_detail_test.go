@@ -23,6 +23,17 @@ func TestRunPageRulesOfTheRun(t *testing.T) {
 	}
 }
 
+// An answer names the stop for which its box or its dialog was made, with the page's own scripts.
+func TestRunPageAnswersTheStopThatThePersonSaw(t *testing.T) {
+	args := []string{"testdata/runpage/detail.test.js"}
+	for _, name := range []string{"run.js", "layout.js", "map.js", "mapview.js", "motion.js", "detail.js"} {
+		args = append(args, "runpage/"+name)
+	}
+	if out, err := exec.Command(nodeOrSkip(t), args...).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
 // The rules hold to what the server really gives for a run of each fixture that has a graph: api/run and api/view?run=.
 func TestRunPageRulesHoldToRealRuns(t *testing.T) {
 	node := nodeOrSkip(t)

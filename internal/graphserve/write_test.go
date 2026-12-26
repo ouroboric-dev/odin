@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runview"
 )
 
 // fakeStarter records each command it is given and never starts a process. A process "ends" when its release is
@@ -64,12 +66,35 @@ func writeServer(t *testing.T) (*Server, *fakeStarter, string, string) {
 	return s, f, project, id
 }
 
+// gateSince is the time of the stop at which each run that is copied from the Gate fixture waits, as the page has it.
+func gateSince() string {
+	fixturesMu.Lock()
+	f := fixtures["Gate"]
+	fixturesMu.Unlock()
+	if f == nil || !f.ok {
+		return ""
+	}
+	v, err := runview.Build(f.f.Dir)
+	if err != nil || v.Waiting == nil {
+		return ""
+	}
+	return v.Waiting.Since.Format(time.RFC3339Nano)
+}
+
+// asked is body as the page sends it: an answer that names a stop has the time of it too.
+func asked(body string) *strings.Reader {
+	if since := gateSince(); since != "" && !strings.Contains(body, `"since"`) {
+		body = strings.Replace(body, `"stop":`, `"since":"`+since+`","stop":`, 1)
+	}
+	return strings.NewReader(body)
+}
+
 func post(s *Server, route, runID, body string, header map[string]string) *httptest.ResponseRecorder {
 	target := base(s) + "api/" + route
 	if runID != "" {
 		target += "?run=" + url.QueryEscape(runID)
 	}
-	req := httptest.NewRequest(http.MethodPost, "http://"+host+target, strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "http://"+host+target, asked(body))
 	req.Host = host
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range header {
@@ -97,7 +122,7 @@ func TestApproveStartsOneProcess(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("started %d processes, want 1", f.count())
 	}
-	want := []string{"run", "approve", id, "design-gate", "--project", project, "--note", "Looks right."}
+	want := []string{"run", "approve", id, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince(), "--note", "Looks right."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -125,7 +150,7 @@ func TestRejectArgs(t *testing.T) {
 	if w := post(s, "reject", id, `{"gate":"design-gate","stop":"design","reason":"Name the users."}`, nil); w.Code != http.StatusAccepted {
 		t.Fatalf("= %d: %s", w.Code, w.Body)
 	}
-	want := []string{"run", "reject", id, "design-gate", "--project", project, "--reason", "Name the users."}
+	want := []string{"run", "reject", id, "design-gate", "--project", project, "--expect-stop", "design@" + gateSince(), "--reason", "Name the users."}
 	if g := f.started[0].Args; strings.Join(g, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args %q, want %q", g, want)
 	}
@@ -152,6 +177,64 @@ func TestAnAnswerToAnotherStopOfTheNode(t *testing.T) {
 	}
 	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"shrink-guard"}`, nil); w.Code != http.StatusAccepted {
 		t.Errorf("the answer to this stop = %d: %s", w.Code, w.Body)
+	}
+}
+
+// An answer counts for the very stop that the page showed: a node can stop again for the same thing.
+func TestAnAnswerToAnEarlierStopOfTheNode(t *testing.T) {
+	s, f, project, _ := writeServer(t)
+	first, second := time.Date(2026, 12, 20, 10, 0, 0, 123456789, time.UTC), time.Date(2026, 12, 20, 11, 0, 0, 5, time.UTC)
+	for i, kind := range []gungnir.Gate{gungnir.GateGuardrailChange, gungnir.GateEscalation} {
+		id := runID(910 + i)
+		dir := copyRun(t, fixture(t, "Gate"), project, id, func(st *run.State) { st.PendingGate = kind })
+		pending := func(at time.Time) {
+			t.Helper()
+			line, err := json.Marshal(gungnir.Event{Name: gungnir.EventGatePending, Time: at, Run: id, Node: "design-gate", Gate: "design-gate"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "ledger.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTo(t, filepath.Join(dir, "ledger.jsonl"), string(b)+string(line)+"\n")
+		}
+		body := func(verb string, at time.Time) string {
+			reason := map[string]string{"reject": `,"reason":"No."`}[verb]
+			return `{"gate":"design-gate","stop":"` + string(kind) + `","since":"` + at.Format(time.RFC3339Nano) + `"` + reason + `}`
+		}
+		pending(first)
+		pending(second)
+		for _, verb := range []string{"approve", "reject"} {
+			for _, at := range []time.Time{first, {}} {
+				if w := post(s, verb, id, body(verb, at), nil); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Load the page again") {
+					t.Errorf("%s of %s at %s = %d: %s; want 409", verb, kind, at, w.Code, w.Body)
+				}
+			}
+		}
+		if f.count() != i {
+			t.Fatalf("%d processes were started", f.count())
+		}
+		if w := post(s, "approve", id, body("approve", second), nil); w.Code != http.StatusAccepted {
+			t.Fatalf("the answer to this stop = %d: %s", w.Code, w.Body)
+		}
+		if got, want := f.started[i].Args, string(kind)+"@"+second.Format(time.RFC3339Nano); !slices.Contains(got, want) {
+			t.Errorf("args %q, want %q among them", got, want)
+		}
+	}
+}
+
+// With no line of the stop in the ledger, the time that the page has is the zero time.
+func TestAnAnswerToAStopWithNoLine(t *testing.T) {
+	s, _, project, _ := writeServer(t)
+	id := runID(920)
+	dir := copyRun(t, fixture(t, "Gate"), project, id, nil)
+	writeTo(t, filepath.Join(dir, "ledger.jsonl"), "")
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design","since":"2026-12-20T10:00:00Z"}`, nil); w.Code != http.StatusConflict {
+		t.Errorf("a time that no line has = %d: %s; want 409", w.Code, w.Body)
+	}
+	if w := post(s, "approve", id, `{"gate":"design-gate","stop":"design","since":"0001-01-01T00:00:00Z"}`, nil); w.Code != http.StatusAccepted {
+		t.Errorf("the zero time = %d: %s; want 202", w.Code, w.Body)
 	}
 }
 

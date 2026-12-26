@@ -908,11 +908,14 @@ colours turned over: `bg` on a `text` fill, never orange) and a tool button "Rea
 one line.", a one-line field (placeholder "What should change?", Mono, `bg`, a 1 px `muted` edge, 4 px corners; Enter
 confirms), and the buttons Cancel and "Reject with this reason", which stays hidden until the reason has a letter in it.
 The reason is one line because the server, like `ygg run reject --reason`, refuses a line break.
+When the run leaves the stop for which the dialog was opened, the dialog stays open and keeps the reason, and a second help
+line above the field says that an answer to that stop does not count. A refusal then shows in that line.
 **Read the gate's file** opens a wide dialog (880 px at most) with the file's text, as it is, in Mono on `surface`, or the
 words that say why there is none.
 
 Approve and the confirmed Reject send the answer: `POST api/approve?run=<id>` or `POST api/reject?run=<id>`, as
-`application/json`, with `{gate}` or `{gate, reason}`, where `gate` is the node the box names. A reason with no letter in it
+`application/json`, with `{gate, stop, since}` or `{gate, stop, since, reason}`: the node, the
+approval point and the time of the stop for which the box or the dialog was made. A reason with no letter in it
 is not sent. The server answers 202 when it started the answer; the page then reads the run again as it does while it
 waits. A refusal (a gate that is no longer the one waiting, a run another process holds) shows the server's own words in the
 status line of the box, and nothing else changes. Under that line the box shows, as plain text in the same style and never as
