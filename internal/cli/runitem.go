@@ -47,7 +47,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 	}
 	it, err := cfg.Tracker.Stages.Apply(*ans.Item)
 	if err != nil {
-		return refuse("item %s is in the state %s, which the stage map does not name", key, ans.Item.State)
+		return refuse("item %s is in the state %s, which the stage map does not name", key, backlog.Tame(ans.Item.State))
 	}
 	if it.Stage != gungnir.TrackerStageReady {
 		return refuse("item %s is in stage %s, not ready: a run takes only a ready item", key, it.Stage)
@@ -59,7 +59,7 @@ func (c *command) readItem(f *flags) (*run.Item, *itemTracker, int) {
 	if err != nil {
 		return refuse("item %s: %v", key, err)
 	}
-	return &run.Item{Key: it.Key, Title: spaced(it.Title), State: it.State, Body: ans.Item.Body, Revision: gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body),
+	return &run.Item{Key: it.Key, Title: backlog.Tame(it.Title), State: it.State, Body: ans.Item.Body, Revision: gungnir.TrackerRevision(ans.Item.Title, ans.Item.Body),
 		JSON: append(b, '\n')}, &itemTracker{cfg: cfg, can: desc.Can, public: desc.Public, moves: cfg.Tracker.Moves, private: privateProject(f.project), folder: f.project}, ExitDone
 }
 

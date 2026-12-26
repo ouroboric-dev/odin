@@ -1216,7 +1216,8 @@ func (s *Setup) readyModel(ctx context.Context) error {
 }
 
 // Item is the ready tracker item a run starts from. JSON is what ygg backlog get --json prints for it, kept in the
-// run's folder as item.json; Title has every line break and control character made a space.
+// run's folder as item.json; Title is cleaned as backlog.Tame
+// does it.
 type Item struct {
 	Key, Title, State, Revision string
 	Body                        string

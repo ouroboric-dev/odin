@@ -111,7 +111,7 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 	}
 	// Every rule of the protocol on an answer holds here, those on the news and on the version among them.
 	if err := schema.ValidateTrackerAnswer(data); err != nil {
-		return gungnir.TrackerAnswer{}, bad(faults(err))
+		return gungnir.TrackerAnswer{}, bad(shownFaults(data, c.Token, err))
 	}
 	var ans gungnir.TrackerAnswer
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -182,6 +182,47 @@ func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 	}
 }
 
+// shownFaults is faults for an answer the schema refused. A fault quotes names and values of the answer, in a form in
+// which redact may not know the token again, so the faults are those of the answer with its texts redacted first.
+func shownFaults(data []byte, token string, err error) string {
+	if token == "" {
+		return faults(err)
+	}
+	var doc any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if derr := dec.Decode(&doc); derr != nil {
+		return derr.Error() // it quotes one character at most
+	}
+	redacted, merr := json.Marshal(redactAll(doc, token))
+	if merr != nil {
+		return merr.Error()
+	}
+	if rerr := schema.ValidateTrackerAnswer(redacted); rerr != nil {
+		return faults(rerr)
+	}
+	return "it breaks the tracker protocol"
+}
+
+// redactAll is v, a decoded JSON value, with every name and text in it redacted.
+func redactAll(v any, token string) any {
+	switch v := v.(type) {
+	case string:
+		return redact(v, token)
+	case []any:
+		for i := range v {
+			v[i] = redactAll(v[i], token)
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for name, x := range v {
+			out[redact(name, token)] = redactAll(x, token)
+		}
+		return out
+	}
+	return v
+}
+
 // faults is the text of a failed check of an answer. The faults at a field come first: the protocol is one schema of
 // every operation's answer, so the others are long, and the line is cut.
 func faults(err error) string {
@@ -203,15 +244,15 @@ func faults(err error) string {
 // lineLimit is the most characters of a line that ygg prints from an adapter's news.
 const lineLimit = 500
 
-// Tame makes s fit to print on a terminal as one line: every line break and control character is a space, a character
-// that changes the direction of text is gone, and no more than 500 characters are left.
+// Tame makes a text of a tracker or of an adapter one line a person can be shown: a line break or another control
+// character is a space, a character that is not seen is dropped (see unseen), and it is cut at lineLimit characters.
 func Tame(s string) string {
 	out := make([]rune, 0, lineLimit)
 	for _, r := range s {
-		switch {
-		case turnsText(r):
+		if unseen(r) {
 			continue
-		case unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+		}
+		if breaksOrActs(r) {
 			r = ' '
 		}
 		if out = append(out, r); len(out) == lineLimit {
@@ -219,6 +260,30 @@ func Tame(s string) string {
 		}
 	}
 	return string(out)
+}
+
+// TameLines is Tame for a text of several lines, such as a body: it keeps the line breaks and the tabs, and is not cut.
+func TameLines(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unseen(r):
+			return -1
+		case r == '\n' || r == '\t' || !breaksOrActs(r):
+			return r
+		}
+		return ' '
+	}, strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
+func breaksOrActs(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+}
+
+// unseen says that r is a format character with no use in a title or a line: one that changes the direction of text,
+// or takes no room. The two joiners, which words and emoji need, and the signs that are written before a number are
+// kept.
+func unseen(r rune) bool {
+	return unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && !unicode.Is(unicode.Prepended_Concatenation_Mark, r)
 }
 
 // News returns the lines a person should see about the tracker's copy, or nil. now is the time the age is counted to.
@@ -280,11 +345,6 @@ func bare(s string) (string, []int) {
 		i += size
 	}
 	return string(out), at
-}
-
-// turnsText says that r changes the direction of text.
-func turnsText(r rune) bool {
-	return r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
 }
 
 // Describe asks the adapter what it is and what it can do, and checks it serves the umbrella's tracker type.
