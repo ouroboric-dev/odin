@@ -357,7 +357,7 @@ func keptChecks(ctx context.Context, r *run.Run, n schema.Node, records []run.Ch
 			return nil, false
 		}
 		c := records[i]
-		if c.Commit != head || c.Main != base || c.RealmSHA256 != rl.Hash || c.DesignSHA256 != r.State.DesignSHA256 ||
+		if c.Commit != head || c.Main != base || c.RealmSHA256 != rl.Hash || c.DesignSHA256 != r.State.DesignHash(n.Repo) ||
 			c.Contract != contract.Commit || c.Bound != boundKey(bound) || c.Ended.IsZero() || c.Ended.After(now) || now.Sub(c.Ended) >= recheckBound {
 			return nil, false
 		}

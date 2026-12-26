@@ -2,6 +2,7 @@ package run
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/odin/internal/design"
+	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -127,5 +130,75 @@ func TestARunCopiesItsDesignInputIntoTheProjectAndRecordsItsHash(t *testing.T) {
 	}
 	if _, err := Open(ctx, project, r.State.ID, ""); err == nil || !strings.Contains(err.Error(), "the design input changed") {
 		t.Errorf("Open() = %v, want a refusal because the project's copy changed", err)
+	}
+}
+
+// The hash of a leaf's own design is the one of its folder at the commit, by the rules of design.Load.
+func TestTheHashOfALeafsOwnDesign(t *testing.T) {
+	t.Parallel()
+	in, err := design.Load("../../testdata/design-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(t *testing.T, dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		change func(t *testing.T, leaf string)
+		want   string
+	}{
+		"a sound one": {func(*testing.T, string) {}, in.SHA256},
+		"none":        {func(t *testing.T, leaf string) { os.RemoveAll(filepath.Join(leaf, "design")) }, ""},
+		"a file in its place": {func(t *testing.T, leaf string) {
+			os.RemoveAll(filepath.Join(leaf, "design"))
+			put(t, leaf, "design", "none\n")
+		}, ""},
+		"a link in its place": {func(t *testing.T, leaf string) {
+			if err := errors.Join(os.Rename(filepath.Join(leaf, "design"), filepath.Join(leaf, "real")), os.Symlink("real", filepath.Join(leaf, "design"))); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		"a link in it": {func(t *testing.T, leaf string) {
+			if err := os.Symlink("logo.svg", filepath.Join(leaf, "design", "logo", "other.svg")); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		"a git file": {func(t *testing.T, leaf string) { put(t, leaf, "design/logo/.gitattributes", "* text\n") }, ""},
+		"not whole":  {func(t *testing.T, leaf string) { os.Remove(filepath.Join(leaf, "design", "tokens.json")) }, ""},
+		"too many files": {func(t *testing.T, leaf string) {
+			for i := range design.MaxFiles {
+				put(t, leaf, fmt.Sprintf("design/f%d", i), "x")
+			}
+		}, ""},
+		"too many bytes": {func(t *testing.T, leaf string) { put(t, leaf, "design/big", strings.Repeat("x", design.MaxBytes)) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.CopyFS(filepath.Join(dir, "design"), os.DirFS("../../testdata/design-input")); err != nil {
+				t.Fatal(err)
+			}
+			c.change(t, dir)
+			for _, args := range [][]string{{"init", "-q"}, {"add", "-A", "-f"}, {"commit", "-q", "--allow-empty", "-m", "a leaf"}} {
+				if _, err := git.Run(ctx, dir, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commit, err := git.Run(ctx, dir, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			put(t, dir, "later.txt", "not in the commit\n")
+			n := tree.Node{Dir: dir, GitDir: filepath.Join(dir, ".git")}
+			if got, err := ownDesign(ctx, n, commit); err != nil || got != c.want {
+				t.Errorf("ownDesign() = %q, %v; want %q", got, err, c.want)
+			}
+			if got, err := ownDesign(ctx, n, strings.Repeat("1", len(commit))); err == nil {
+				t.Errorf("a commit that is not there gives %q and no error", got)
+			}
+		})
 	}
 }

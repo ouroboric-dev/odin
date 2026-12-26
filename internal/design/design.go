@@ -27,8 +27,8 @@ import (
 
 // A design input is tokens, a few fonts, a logo and a reference. More than this is a folder that is not one.
 const (
-	maxFiles = 500
-	maxBytes = 32 << 20
+	MaxFiles = 500
+	MaxBytes = 32 << 20
 )
 
 // Input is a design input that passed the checks.
@@ -56,8 +56,19 @@ func Load(dir string) (*Input, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the design input %s: %w", dir, err)
 	}
+	return FromFiles(dir, files)
+}
+
+// FromFiles is Load of files that were read already, by their slash path. The caller took regular files only, and held
+// them to MaxFiles and MaxBytes. name says in an error which design input it is.
+func FromFiles(name string, files map[string][]byte) (*Input, error) {
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		if slices.ContainsFunc(strings.Split(p, "/"), isGit) {
+			return nil, fmt.Errorf("the design input %s: %w", name, gitFileError(p))
+		}
+	}
 	if problems := check(files); len(problems) > 0 {
-		return nil, fmt.Errorf("the design input %s fails the token contract:\n  %s", dir, strings.Join(problems, "\n  "))
+		return nil, fmt.Errorf("the design input %s fails the token contract:\n  %s", name, strings.Join(problems, "\n  "))
 	}
 	sheets, _ := manifest(files)
 	h := sha256.New()
@@ -66,6 +77,12 @@ func Load(dir string) (*Input, error) {
 		h.Write(files[name])
 	}
 	return &Input{SHA256: hex.EncodeToString(h.Sum(nil)), files: files, sheets: sheets}, nil
+}
+
+func isGit(name string) bool { return strings.HasPrefix(name, ".git") }
+
+func gitFileError(p string) error {
+	return fmt.Errorf("%s: a design input holds no git file, which would change what the copy commits", p)
 }
 
 // read returns every file of dir by its slash path.
@@ -85,8 +102,8 @@ func read(dir string) (map[string][]byte, error) {
 		if err != nil || p == "." {
 			return err
 		}
-		if strings.HasPrefix(d.Name(), ".git") {
-			return fmt.Errorf("%s: a design input holds no git file, which would change what the copy commits", p)
+		if isGit(d.Name()) {
+			return gitFileError(p)
 		}
 		if d.IsDir() {
 			return nil
@@ -99,8 +116,8 @@ func read(dir string) (map[string][]byte, error) {
 			return err
 		}
 		size += info.Size()
-		if len(files) == maxFiles || size > maxBytes {
-			return fmt.Errorf("it holds more than %d files or %d bytes, so it is not an identity folder", maxFiles, maxBytes)
+		if len(files) == MaxFiles || size > MaxBytes {
+			return fmt.Errorf("it holds more than %d files or %d bytes, so it is not an identity folder", MaxFiles, MaxBytes)
 		}
 		files[p], err = fs.ReadFile(root.FS(), p)
 		return err

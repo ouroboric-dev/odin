@@ -404,7 +404,7 @@ func orDefault(timeout time.Duration) time.Duration {
 }
 
 // runCheck runs one command through the check runner: in repo's sandbox when it has one, on the host
-// otherwise. In a sandbox, a run with a design input names its hash to the command (DesignEnv), and a run with a
+// otherwise. In a sandbox, the command is told the design hash of the leaf (DesignEnv), and in a run with a
 // binding contract its hash and the operations built (withBound). A typed check
 // (spec.Typed) is typed in a sandbox only: the host runner takes no environment, and its /tmp is shared, so a
 // command on the host runs as it is and writes no typed result. A failure of the sandbox, or of the log, fails
@@ -429,8 +429,8 @@ func runCheckEnv(ctx context.Context, r *run.Run, node, repo, dir string, spec c
 	switch {
 	case runner == nil:
 		runner, spec.Typed = hostRunner{r: r, node: node, dir: dir}, false
-	case r.State.DesignSHA256 != "":
-		runner = designRunner{runner, r.State.DesignSHA256}
+	case r.State.DesignHash(repo) != "":
+		runner = designRunner{runner, r.State.DesignHash(repo)}
 	}
 	if runner, err = withBound(r, node, runner); err != nil {
 		return checks.Result{}, err

@@ -404,7 +404,7 @@ func (l *loopSteps) passedRecord(ctx context.Context, rl *realm.Realm, attempt i
 	if err != nil {
 		return run.CheckRecord{}, false
 	}
-	c := run.CheckRecord{Check: name, RealmSHA256: rl.Hash, DesignSHA256: r.State.DesignSHA256, Loop: n.ID, Attempt: attempt, Form: form}
+	c := run.CheckRecord{Check: name, RealmSHA256: rl.Hash, DesignSHA256: r.State.DesignHash(n.Repo), Loop: n.ID, Attempt: attempt, Form: form}
 	if c.Commit, err = lf.Head(ctx); err != nil {
 		return run.CheckRecord{}, false
 	}

@@ -861,7 +861,7 @@ func (r *Run) AddLeaf(ctx context.Context, repo string) error {
 	if err != nil {
 		return err
 	}
-	rec, err := r.leafRecord(repo, head)
+	rec, err := r.leafRecord(ctx, repo, head)
 	if err != nil {
 		return err
 	}
@@ -869,13 +869,20 @@ func (r *Run) AddLeaf(ctx context.Context, repo string) error {
 	return r.Save()
 }
 
-// leafRecord is the record of a leaf that joins the run at head: its branch, and the realm that provides it.
-func (r *Run) leafRecord(repo, head string) (LeafRecord, error) {
+// leafRecord is the record of a leaf that joins the run at head: its branch, the realm that provides it and, in a run
+// with no design input, the hash of its own design.
+func (r *Run) leafRecord(ctx context.Context, repo, head string) (LeafRecord, error) {
 	rl, err := r.Setup.RealmOf(repo)
 	if err != nil {
 		return LeafRecord{}, err
 	}
-	return LeafRecord{Branch: Branch(r.State.ID), Base: head, Checkpoint: head, Realm: rl.Name, RealmVersion: rl.Version}, nil
+	rec := LeafRecord{Branch: Branch(r.State.ID), Base: head, Checkpoint: head, Realm: rl.Name, RealmVersion: rl.Version}
+	if r.State.DesignSHA256 == "" && rl.Pack.Leaf != nil && rl.Pack.Leaf.UI {
+		if rec.DesignSHA256, err = ownDesign(ctx, r.Setup.Repos[repo], head); err != nil {
+			return LeafRecord{}, fmt.Errorf("%s: its design/ at %s cannot be read: %w", repo, head, err)
+		}
+	}
+	return rec, nil
 }
 
 // Leaves returns the paths of the leaves the graph works in, sorted.
@@ -1493,7 +1500,7 @@ func (r *Run) begin(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		rec, err := r.leafRecord(p, head)
+		rec, err := r.leafRecord(ctx, p, head)
 		if err != nil {
 			return err
 		}

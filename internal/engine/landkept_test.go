@@ -210,6 +210,11 @@ func TestLandRunsEveryCheckWhenOneConditionIsBroken(t *testing.T) {
 		{"a different design hash", passedOnce, func(t *testing.T, r *run.Run) {
 			editRecord(r, func(c *run.CheckRecord) { c.DesignSHA256 = strings.Repeat("0", 64) })
 		}},
+		{"a different hash of the leaf's own design", passedOnce, func(t *testing.T, r *run.Run) {
+			rec := r.State.Leaves["repos/app"]
+			rec.DesignSHA256 = strings.Repeat("0", 64)
+			r.State.Leaves["repos/app"] = rec
+		}},
 		{"a different consumed contract", passedOnce, func(t *testing.T, r *run.Run) {
 			editRecord(r, func(c *run.CheckRecord) { c.Contract = strings.Repeat("a", 40) })
 		}},

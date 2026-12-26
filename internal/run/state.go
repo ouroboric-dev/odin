@@ -295,6 +295,10 @@ type LeafRecord struct {
 	Branch     string `json:"branch"`     // the run's branch: ygg/<run id>
 	Base       string `json:"base"`       // the leaf's main when the run started
 	Checkpoint string `json:"checkpoint"` // the last checkpoint commit; resume resets the leaf to it
+	// DesignSHA256 is the hash of the leaf's own design/ at Base, which its checks compare design/ with: of a leaf of a
+	// realm with leaf.ui, in a run with no design input, when design/ is a sound one there; else empty. It is taken once,
+	// with Base, so nothing that a session commits changes it.
+	DesignSHA256 string `json:"design_sha256,omitempty"`
 	// TaskBase is the leaf's main when the task working in it now started: a task given up after its
 	// merge landed puts main back there (spec §7.3).
 	TaskBase string `json:"task_base,omitempty"`
@@ -322,7 +326,7 @@ type CheckRecord struct {
 	Commit       string    `json:"commit"`                  // the leaf commit it ran on
 	Main         string    `json:"main"`                    // the commit of the leaf's main when it ran
 	RealmSHA256  string    `json:"realm_sha256"`            // the realm's files, as the run loaded it (RealmRecord.SHA256)
-	DesignSHA256 string    `json:"design_sha256,omitempty"` // the run's design input (State.DesignSHA256), which every check in a sandbox is given; none without one
+	DesignSHA256 string    `json:"design_sha256,omitempty"` // the design hash that the check was given (State.DesignHash); none without one
 	Contract     string    `json:"contract,omitempty"`      // the commit the project records for the API leaf whose contract the leaf's copy follows; none when there is none
 	Bound        string    `json:"bound,omitempty"`         // the binding contract's hash and the operations the check was given, as "<hash> <ids>"; none in a run with none
 	Loop         string    `json:"loop"`                    // the loop node whose ladder ran it
