@@ -261,6 +261,31 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   no design input. Every command of a check or an `exec` node in a leaf's sandbox is told the hash as
   `YGG_DESIGN_SHA256` (`internal/engine/designcheck.go`), from `run.json`: a UI realm's design-copy check compares
   the leaf's `design/` with it (spec §9.5).
+  Without `--design` (a graph with no `design_input`) each leaf of a realm with `leaf.ui` has a hash of its own: the one
+  of its `design/` at the commit that its branch starts from, by the rules of `design.Load`, read from git and kept in
+  the leaf's record in `run.json` (`run.State.DesignHash`). In a graph whose tasks a plan names, such as `change`, that is
+  the leaf's `main` after the plan's approval. It is taken once, so a session that changes `design/` changes neither its
+  own checks nor those of a later task. A `design/` that is missing or that `design.Load` would refuse gives no hash, and
+  the realm's check fails. The hash is of the files as git holds them, so a `.gitattributes` that rewrites a file of
+  `design/` at checkout, such as its line ends, makes the check fail. `--design` counts for every leaf. A record of a
+  passed check holds the hash that the check was given, and the land uses the check again only when it is the leaf's.
+  The commit holds the same design: before each check of a loop's attempt, and at the landing, Odin compares `design/` of
+  the commit itself with the hash the leaf is judged by, on the host, from git (`commitDesign`), with `--design` too. An
+  attempt that breaks the rule fails with a finding that says so, and nothing lands. `init` asks it of its copy of the
+  design input too, and stops when a `.gitattributes` of the website makes git store something else.
+  The run never undoes a person's change of `design/` on `main`. When `design/` of `main` changed since the run took the
+  leaf, since `init` copied the design input there, or since its last landing there (`run.DesignMoved`), a landing stops
+  before any check, and so does a pointer move that failed or an attempt that breaks the rule above. A task does not start
+  there at all. The node fails for a person, the task does not go back, and `main` keeps the person's design. A new run
+  takes it: with that design as `--design`, when this one has a design input. Once the person takes the change back, a
+  resume goes on. After a stop at a pointer move, `main` must be put back to the landed commit itself, which the message
+  names, since the move takes `main` as it is and the leaf stands at that commit.
+  A leaf whose `design/` git cannot read stops the run where the leaf joins it, before its branch is made, so a resume
+  goes on once it can be read. A kill between the branch and its record is mended too: a branch of the run that stands at
+  the leaf's `main` and has no record is taken. The start of a run without `--design` says that the run cannot change the `design/` of a
+  website, and names the websites of the project whose `design/` is not sound, is missing, cannot be read or is not checked out
+  (`Setup.designNotes`); it stops for none of them. With `--design` it names those that cannot be read, which stop the run
+  at their first check.
 - Takes a run's resource files: `ygg run --resources DIR` names a folder of reference files with a `resources.yaml`
   that has one key, `files`, a list of entries with a `path` (relative, sub-folders allowed) and a one-line `about`.
   `resources.yaml` is never given to a session. The checks name every problem and exit 2: every file is listed and

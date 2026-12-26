@@ -62,6 +62,22 @@ func copyDesign(ctx context.Context, r *run.Run, n schema.Node) error {
 		if err := commitCopy(ctx, r, n, lf, p, []string{designCopy}, message, "design input"); err != nil {
 			return err
 		}
+		head, err := lf.Head(ctx)
+		if err != nil {
+			return err
+		}
+		if why, err := r.DesignProblem(ctx, rl, p, head); err != nil {
+			return err
+		} else if why != "" {
+			return &nodeFailure{fmt.Errorf("git does not store the design input as it is in %s (%s), so every check there would fail: a .gitattributes of the website changes what git stores. "+
+				"Have it leave design/ alone (design/** -text -filter) on main, then start a new run", p, why)}
+		}
+		rec := r.State.Leaves[p]
+		rec.DesignCopied = head
+		r.State.Leaves[p] = rec
+		if err := r.Save(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

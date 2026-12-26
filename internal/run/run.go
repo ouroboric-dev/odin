@@ -126,7 +126,7 @@ type Setup struct {
 	procSHA256   string                                           // a new library run: the hash of its process.json
 	fingerprint  string                                           // a new library run: the fingerprint of its process
 	pinLibs      map[string]string                                // a new library run: the libraries Start pins, at their commits
-	notes        []string                                         // a new library run: what Start says on one line each
+	notes        []string                                         // a new run: what Start says on one line each
 	credentials  *credentials.Holder                              // what the agents read their credentials from
 	ownsHolder   bool                                             // Prepare made the holder, so the run closes it
 
@@ -269,6 +269,9 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		if _, err := s.RealmOf(p); err != nil {
 			return nil, err
 		}
+	}
+	if o.Resume == nil {
+		s.notes = s.designNotes(ctx)
 	}
 	// Acceptance and the needs are decided here only when no init node is still ahead: otherwise init counts
 	// the leaves it is about to create, and the runtime realm it is about to pin, and refuses before it makes
@@ -857,11 +860,7 @@ func (r *Run) AddLeaf(ctx context.Context, repo string) error {
 	if err != nil {
 		return err
 	}
-	head, err := l.StartBranch(ctx, Branch(r.State.ID), "main")
-	if err != nil {
-		return err
-	}
-	rec, err := r.leafRecord(repo, head)
+	rec, err := r.startLeaf(ctx, l, repo)
 	if err != nil {
 		return err
 	}
@@ -869,13 +868,55 @@ func (r *Run) AddLeaf(ctx context.Context, repo string) error {
 	return r.Save()
 }
 
-// leafRecord is the record of a leaf that joins the run at head: its branch, and the realm that provides it.
-func (r *Run) leafRecord(repo, head string) (LeafRecord, error) {
+// startLeaf starts the run's branch in the leaf l at repo, from the commit of its main, and returns its record. The record
+// is made first: when that fails, the leaf has no branch that would stop the next try.
+func (r *Run) startLeaf(ctx context.Context, l *leaf.Leaf, repo string) (LeafRecord, error) {
+	base, err := l.Rev(ctx, "main")
+	if err != nil {
+		return LeafRecord{}, err
+	}
+	rec, err := r.leafRecord(ctx, repo, base)
+	if err != nil {
+		return LeafRecord{}, err
+	}
+	if at, err := l.Rev(ctx, "refs/heads/"+rec.Branch); err == nil && at == base {
+		return rec, takeBranch(ctx, l, rec.Branch)
+	}
+	if _, err := l.StartBranch(ctx, rec.Branch, base); err != nil {
+		return LeafRecord{}, err
+	}
+	return rec, nil
+}
+
+// takeBranch checks out the run's own branch, which stands where it started and has no record: a kill came between the
+// two. A leaf with uncommitted changes is refused, as when a branch starts.
+func takeBranch(ctx context.Context, l *leaf.Leaf, branch string) error {
+	if err := l.Guard(); err != nil {
+		return err
+	}
+	if st, err := l.Git(ctx, "status", "--porcelain"); err != nil {
+		return err
+	} else if st != "" {
+		return fmt.Errorf("the leaf %s has uncommitted changes; commit or remove them first:\n%s", l.Dir(), st)
+	}
+	_, err := l.Git(ctx, "switch", "-q", branch)
+	return err
+}
+
+// leafRecord is the record of a leaf that joins the run at head: its branch, the realm that provides it and, in a run
+// with no design input, the hash of its own design.
+func (r *Run) leafRecord(ctx context.Context, repo, head string) (LeafRecord, error) {
 	rl, err := r.Setup.RealmOf(repo)
 	if err != nil {
 		return LeafRecord{}, err
 	}
-	return LeafRecord{Branch: Branch(r.State.ID), Base: head, Checkpoint: head, Realm: rl.Name, RealmVersion: rl.Version}, nil
+	rec := LeafRecord{Branch: Branch(r.State.ID), Base: head, Checkpoint: head, Realm: rl.Name, RealmVersion: rl.Version}
+	if r.State.DesignSHA256 == "" && isWebsite(rl) {
+		if rec.DesignSHA256, _, err = ownDesign(ctx, r.Setup.Repos[repo], head); err != nil {
+			return LeafRecord{}, fmt.Errorf("%s: its design/ at %s cannot be read: %w", repo, head, err)
+		}
+	}
+	return rec, nil
 }
 
 // Leaves returns the paths of the leaves the graph works in, sorted.
@@ -908,7 +949,7 @@ type Run struct {
 	Grader   Grader          // runs the hidden suite; nil unless the config has a grader and a sandbox section
 	Releaser Releaser        // builds the releases of the export; nil adds none
 	nodes    []schema.Node   // the nodes of the run, with foreach nodes expanded; see Nodes
-	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder
+	Notes    []string        // what Start says on one line each: a library read at HEAD with changes in its folder, what the run cannot do with a website's design
 }
 
 // Nodes returns the nodes the run walks, in order: the graph's, with each foreach node that has been
@@ -1489,15 +1530,14 @@ func (r *Run) begin(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		head, err := l.StartBranch(ctx, Branch(r.State.ID), "main")
-		if err != nil {
-			return err
-		}
-		rec, err := r.leafRecord(p, head)
+		rec, err := r.startLeaf(ctx, l, p)
 		if err != nil {
 			return err
 		}
 		r.State.Leaves[p] = rec
+		if err := r.Save(); err != nil { // a stop at the next leaf must not lose that this one has its branch
+			return err
+		}
 	}
 	return nil
 }

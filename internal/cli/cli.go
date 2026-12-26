@@ -231,7 +231,7 @@ func (c *command) runStart(args []string) int {
 		fs.StringVar(&f.realm, "realm", "", "no longer a flag of a run: a leaf's realm is pinned in the project (use --graph)")
 		fs.StringVar(&f.brief, "brief", "", "the brief")
 		fs.StringVar(&f.item, "item", "", "start the run from this ready tracker item: its `key`; the run keeps a copy of the item as item.json")
-		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it")
+		fs.StringVar(&f.design, "design", "", "the design input: the folder of the company's identity; a graph that declares it needs one is refused without it; in any other, each website is then checked against its own design/ at the commit that its branch starts from")
 		fs.StringVar(&f.resources, "resources", "", "the operator's resource files: a folder whose resources.yaml lists each file with one line on what it is")
 		fs.StringVar(&f.workspace, "workspace", "", "the run dashboard's `workspace` of the run, one of ygg dashboard workspace list; default the config's workspace:")
 		fs.BoolVar(&f.disposable, "disposable-clone", false, "mark the run's project as a clone made for this run, which the dashboard's delete may remove with the run")
