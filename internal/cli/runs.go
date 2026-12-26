@@ -166,7 +166,7 @@ type rmOptions struct {
 // before it does anything; a plan that refuses a run removes nothing unless --skip-refused; --dry-run stops there, and
 // so does a command with no --apply, which exits 3. Only --apply removes. No run's path comes from an argument: an id is
 // looked up in the index, and --project only picks, of the folders the index holds, those of that project, in place and in
-// copies. A run in a copy goes with its whole copy, and only with --discard-unpushed (runclean).
+// copies. A run in a copy goes with its whole copy, unless the copy holds what is nowhere else (runclean).
 func (c *command) runsRm(args []string) int {
 	var o rmOptions
 	f, ids, ok := c.parse("run rm", args, -1, func(fs *flag.FlagSet, f *flags) {
@@ -178,7 +178,7 @@ func (c *command) runsRm(args []string) int {
 		fs.BoolVar(&o.dryRun, "dry-run", false, "print the plan and change nothing")
 		fs.BoolVar(&o.apply, "apply", false, "clean: without it the command prints the plan and changes nothing")
 		fs.BoolVar(&o.skipRefused, "skip-refused", false, "clean the runs that may go when others are refused")
-		fs.BoolVar(&o.discardUnpushed, "discard-unpushed", false, "let a run go whose landed commits no pull request holds, or that works in a copy, whose work may be nowhere else")
+		fs.BoolVar(&o.discardUnpushed, "discard-unpushed", false, "let a run go whose landed commits no pull request holds, or whose copy holds work that is nowhere else; files that git ignores and the run's own records do not count as work")
 		fs.BoolVar(&o.noContainers, "no-containers", false, "remove the run folders with no sandbox config: their containers are left, and no doctor can tie them to a run after")
 	})
 	if !ok {
@@ -500,6 +500,9 @@ func (c *command) printPlan(p *runclean.Plan) (ok, refused int) {
 			what = fmt.Sprintf(": removes %s with everything in it", shown(d.Copy))
 		}
 		fmt.Fprintf(c.out, "run %s%s (%s), level %s: ok, %s%s\n", shown(d.Run), planName(d), shown(d.Project), d.Level, size(d.Bytes), what)
+		for _, n := range d.Notes {
+			fmt.Fprintf(c.out, "  %s\n", shown(n))
+		}
 	}
 	fmt.Fprintf(c.out, "%d run(s) may go, %s in all; %d refused.\n", ok, size(bytes), refused)
 	return ok, refused

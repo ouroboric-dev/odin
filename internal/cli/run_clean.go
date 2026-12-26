@@ -24,8 +24,9 @@ type cleanProject struct {
 	dir, config string
 	factory     *schema.Factory
 	skip        string        // why the project is left alone, "" when it is cleaned
-	runs        []runcopy.Run // with --project, those in copies too
+	runs        []runcopy.Run // in place and in copies
 	live        []string
+	left        []string // why a run that the index names is left alone
 }
 
 // cleanItem is a leftover that the plan holds.
@@ -99,6 +100,9 @@ func (c *command) runClean(args []string) int {
 		if p.skip != "" {
 			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), p.skip)
 			continue
+		}
+		for _, why := range p.left {
+			fmt.Fprintf(c.out, "skipped: %s: %s\n", shown(p.dir), why)
 		}
 		for _, id := range p.live {
 			fmt.Fprintf(c.out, "skipped: %s: run %s is live\n", shown(p.dir), shown(id))
@@ -177,9 +181,15 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the run index: %w", err)
 	}
-	newest := map[string]runindex.Ref{}
+	var out []*cleanProject
+	newest, of := map[string]runindex.Ref{}, map[string][]runindex.Ref{}
 	for _, r := range refs {
-		dir := runindex.ProjectOf(r.Dir)
+		dir, err := projectOfRef(r)
+		if err != nil {
+			out = append(out, &cleanProject{dir: runindex.ProjectOf(r.Dir), skip: "run " + shown(r.Run) + " is left alone: " + shown(err.Error())})
+			continue
+		}
+		of[dir] = append(of[dir], r)
 		if o, ok := newest[dir]; !ok || r.Run > o.Run {
 			newest[dir] = r
 		}
@@ -189,11 +199,16 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		dirs = append(dirs, d)
 	}
 	slices.Sort(dirs)
-	var out []*cleanProject
 	for _, d := range dirs {
 		p := &cleanProject{dir: d}
-		if p.runs, _, err = runcopy.RunsOf("", d); err != nil { // the index names each copy as a project of its own
+		if p.runs, err = c.projectRuns(d); err != nil {
 			return nil, err
+		}
+		for _, r := range of[d] {
+			if r.Project == "" || missing(r.Dir) || slices.ContainsFunc(p.runs, func(o runcopy.Run) bool { return o.ID == r.Run && sameDir(o.Records(), r.Dir) }) {
+				continue
+			}
+			p.left = append(p.left, fmt.Sprintf("run %s is left alone: its copy %s is not one of this project in the work folder", shown(r.Run), shown(runindex.ProjectOf(r.Dir))))
 		}
 		if s, err := run.LoadStateToRead(newest[d].Dir); err == nil && s.ConfigPath != "" {
 			p.config = filepath.Clean(s.ConfigPath)
@@ -232,6 +247,29 @@ func (c *command) cleanProjects(f *flags) ([]*cleanProject, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// sameDir reports whether a and b are one folder, whatever links lead there.
+func sameDir(a, b string) bool {
+	one, errA := os.Stat(a)
+	other, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(one, other)
+}
+
+// projectOfRef is the operator's project that the run of r is of, or why it cannot be told.
+func projectOfRef(r runindex.Ref) (string, error) {
+	if r.Project != "" {
+		return r.Project, nil
+	}
+	place, err := placeOf(r.Dir)
+	if err != nil || place.InCopy() {
+		return place.Project, err
+	}
+	note := filepath.Join(runcopy.Beside(place.Dir), runcopy.File)
+	if _, err := os.Lstat(note); !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s is beside it, so it may be the copy of a project, and it is not in the work folder", note)
+	}
+	return place.Project, nil
 }
 
 // named is the command that cleans the project with its config as it is: --workspace takes no --config.

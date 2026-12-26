@@ -14,7 +14,9 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
 // copyWorld is an rmWorld with a work folder, and two projects: P has the run rmB in place and rmA and rmC in copies, Q
@@ -56,6 +58,14 @@ func (w *copyWorld) sees(t *testing.T, what, text string) {
 	a, b, c := strings.Index(text, rmA), strings.Index(text, rmB), strings.Index(text, rmC)
 	if a < 0 || b < a || c < b || strings.Contains(text, rmD) {
 		t.Errorf("%s does not name %s, %s and %s in this order, without %s:\n%s", what, rmA, rmB, rmC, rmD, text)
+	}
+}
+
+// names fails when text names the folder of a copy.
+func (w *copyWorld) names(t *testing.T, what, text string) {
+	t.Helper()
+	if strings.Contains(text, w.work) {
+		t.Errorf("%s names a copy:\n%s", what, text)
 	}
 }
 
@@ -120,6 +130,30 @@ func TestViewsReadRunsInCopies(t *testing.T) {
 		}
 		defer release()
 		wants(t, "the plan", view(t, ExitStopped, "run", "clean", "--project", w.p, "--config", w.config), "run "+rmC+" is live", "plan: 2 to stop")
+	})
+	t.Run("run clean --workspace", func(t *testing.T) {
+		out := view(t, ExitStopped, "run", "clean", "--workspace", "unassigned")
+		w.names(t, "the plan", out)
+		wants(t, "the plan", out, "run "+rmA, "run "+rmB, "run "+rmC, "run "+rmD, "plan: 4 to stop, 1 to remove")
+
+		// Each project is named, and never the copy that a run of it works in.
+		release, err := lock.Take(filepath.Join(w.dirs[rmC], "lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		out = view(t, ExitStopped, "run", "clean", "--workspace", "unassigned")
+		w.names(t, "the plan", out)
+		wants(t, "the plan", out, "skipped: "+w.p+": run "+rmC+" is live", "plan: 3 to stop, 0 to remove")
+	})
+	t.Run("run clean --workspace, with a ygg that works in the project", func(t *testing.T) {
+		release, err := lock.Take(run.RunsLock(w.p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		out := view(t, ExitStopped, "run", "clean", "--workspace", "unassigned")
+		wants(t, "the plan", out, "skipped: "+w.p+": a run or bump is live", "run "+rmD, "plan: 1 to stop")
 	})
 	t.Run("run report --redact", func(t *testing.T) {
 		now := time.Now()
@@ -252,5 +286,41 @@ func TestReportCommitOfARunInACopy(t *testing.T) {
 	rmSame(t, "a refused report", before, rmTree(t, w.work, w.p))
 	if code, out, errOut := ygg(t, "run", "report", rmA); code != ExitDone {
 		t.Errorf("without --commit: exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// A copy that the index names and that is not in the work folder of config.yaml is not cleaned unseen. The config that the
+// runs of a project name is the newest's, wherever that run worked.
+// serial: sets YGG_HOME and PATH.
+func TestRunCleanWorkspaceSaysWhatItLeaves(t *testing.T) {
+	log := stubEngine(t)
+	w := newCopyWorld(t)
+	if err := w.ix.Append(runindex.Line{Event: runindex.EventEnd, Run: rmC, Dir: w.dirs[rmC], Project: w.p, Time: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	stubSays(t, log, "left", leftoverJSON(rmA, "repos/app", "ygg-p1"))
+	rmWrite(t, filepath.Join(os.Getenv("YGG_HOME"), "config.yaml"), "folder: "+t.TempDir()+"\n")
+	code, out, errOut := ygg(t, "run", "clean", "--workspace", "unassigned", "--apply")
+	if code != ExitDone {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	for _, id := range []string{rmA, rmC, rmD} {
+		if !strings.Contains(out, "skipped: ") || !strings.Contains(out, "run "+id+" is left alone") {
+			t.Errorf("run %s is not said to be left:\n%s", id, out)
+		}
+	}
+	if calls := engineCalls(t, log); calls != "" {
+		t.Errorf("the clean reached a run that it could not place:\n%s", calls)
+	}
+}
+
+func TestThePlanNamesTheCommitsThatWereSquashMerged(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	c := &command{out: &out}
+	c.printPlan(&runclean.Plan{Decisions: []runclean.Decision{{Run: "r1", Project: "/w/runs/r1/p", Level: runclean.Run, Copy: "/w/runs/r1",
+		Notes: []string{"2 commit(s) of engine/a were squash-merged"}}}})
+	if !strings.Contains(out.String(), " with everything in it\n  2 commit(s) of engine/a were squash-merged\n1 run(s) may go") {
+		t.Errorf("the plan is:\n%s", out.String())
 	}
 }

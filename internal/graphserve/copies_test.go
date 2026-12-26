@@ -10,6 +10,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
@@ -96,5 +97,16 @@ func TestTheDashboardsPlanOfARunInACopy(t *testing.T) {
 	// The answer for a run in place does not name one.
 	if p := getPlan(t, x, "example-studio", x.done, "forget"); p.Copy != "" {
 		t.Errorf("a run in place has the copy %s", p.Copy)
+	}
+}
+
+func TestThePlanNamesTheCommitsThatGo(t *testing.T) {
+	notes := []string{"2 commit(s) of engine/a were squash-merged"}
+	said := planSaid(runclean.Decision{Copy: "/w/runs/r1", Notes: notes}, "ok", runclean.Run)
+	if got, ok := said["notes"].([]string); !ok || !slices.Equal(got, notes) {
+		t.Errorf("the plan says %v", said)
+	}
+	if _, ok := planSaid(runclean.Decision{}, "ok", runclean.Run)["notes"]; ok {
+		t.Error("a plan with no notes has a field for them")
 	}
 }

@@ -27,6 +27,29 @@ func SubmoduleNames(ctx context.Context, gitDir, commit string) (map[string]stri
 	return names, err
 }
 
+// DefaultRefs is the commits of the default branch of the repository of gitDir by the short names of the refs that are there: the
+// local branch, and what was last fetched from origin. It is empty when the default branch cannot be told.
+func DefaultRefs(ctx context.Context, gitDir string) (map[string]string, error) {
+	name, remote, missing, err := defaultName(ctx, gitDir)
+	if err != nil || missing != "" {
+		return nil, err
+	}
+	refs := map[string]string{name: localRefs + name}
+	if remote {
+		refs["origin/"+name] = originRefs + name
+	}
+	for short, ref := range refs {
+		commit, err := resolve(ctx, gitDir, ref)
+		if err != nil {
+			return nil, err
+		}
+		if refs[short] = commit; commit == "" {
+			delete(refs, short)
+		}
+	}
+	return refs, nil
+}
+
 // OriginAddress is the address of the origin of the repository of gitDir, as Address has it: "" for none.
 func OriginAddress(ctx context.Context, gitDir string) (string, error) {
 	raw, err := originOf(ctx, gitDir)

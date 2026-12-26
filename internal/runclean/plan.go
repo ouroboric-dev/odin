@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
@@ -86,6 +87,8 @@ type Decision struct {
 	Bytes int64
 	// Copy is the folder <work>/runs/<run id> that goes whole, "" for a run in place and at level forget.
 	Copy string
+	// Notes is what goes with the copy although nothing of its changes is lost: commits that were squash-merged.
+	Notes []string
 }
 
 // Plan is the decisions of a request, in the order it named the runs.
@@ -133,6 +136,9 @@ type Probe interface {
 	// has no sandbox section.
 	// named is the file that the operator names for it, or "": one with the bytes that the run recorded stands for it.
 	Engine(runDir, named string) (config, engine string, err error)
+	// Only is what the copy at p holds of run id that is nowhere else, or that cannot be told, one line for each; and notes, a line
+	// for each repository with commits that are nowhere else and whose changes were squash-merged.
+	Only(p runcopy.Place, id string) (found, notes []string)
 	// Mounts is the mount points that this process sees, as absolute paths with no link in them.
 	Mounts() ([]string, error)
 }
@@ -284,7 +290,11 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 			return reason
 		}
 		if !req.DiscardUnpushed {
-			return onlyCopy(ref.Run, root)
+			reason, notes := onlyCopy(req.Work, ref, probe)
+			if reason != "" {
+				return reason
+			}
+			d.Notes = notes
 		}
 		if d.Bytes, _, err = scanAll(root); err != nil {
 			return fmt.Sprintf("cannot read %s: %v", root, err)
@@ -292,7 +302,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		// The levels run and clone are one for a copy.
 		d.Copy, d.Level, level = root, Run, Run
 	}
-	if !req.DiscardUnpushed {
+	if !req.DiscardUnpushed && root == "" {
 		if reason := unpushed(ref, probe); reason != "" {
 			return reason
 		}

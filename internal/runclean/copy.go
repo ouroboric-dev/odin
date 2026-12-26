@@ -116,11 +116,59 @@ func copyHolds(project, id string, probe Probe, busy bool) string {
 	return ""
 }
 
-// onlyCopy is why the copy at root does not go without DiscardUnpushed: what it holds may be nowhere else, and ygg does
-// not look yet (change run-copy-and-single-repository, T013).
-func onlyCopy(id, root string) string {
-	return fmt.Sprintf("run %s works in a copy, and all of %s goes with it: commits and files that are nowhere else too, which ygg cannot tell yet. "+
-		"Push or copy what you want to keep, then pass --discard-unpushed; --level forget leaves the folder", id, quote(root))
+// onlyCopy is why the copy of ref does not go without DiscardUnpushed, or "": all that it holds and nothing else does. notes is
+// what goes with it all the same.
+func onlyCopy(work string, ref runindex.Ref, probe Probe) (reason string, notes []string) {
+	place, err := runcopy.At(work, ref.Dir)
+	var found []string
+	switch {
+	case err != nil:
+		found = []string{quote(err.Error())}
+	case !place.InCopy():
+		found = []string{"ygg cannot tell which copy it is"}
+	default:
+		lines, merged := probe.Only(place, ref.Run)
+		for _, line := range lines {
+			found = append(found, quote(line))
+		}
+		for _, line := range merged {
+			notes = append(notes, quote(line))
+		}
+	}
+	if len(found) == 0 {
+		return "", notes
+	}
+	return fmt.Sprintf("run %s works in a copy, %s, which holds what is nowhere else: %s. Keep what you want of it, then pass --discard-unpushed, "+
+		"which lets all of it go; --level forget leaves the folder", ref.Run, quote(runcopy.Root(work, ref.Run)), strings.Join(found, "; ")), nil
+}
+
+// restOf removes what a killed delivery of run id left in the operator's git folder: ygg-<id>, and nothing else there. It
+// follows no link. A git folder that is gone holds no rest.
+func restOf(work string, d Decision, probe Probe) error {
+	place, err := runcopy.At(work, d.Dir)
+	if err != nil || !place.InCopy() {
+		return err
+	}
+	gitDir, name := place.Copy.GitDir, "ygg-"+d.Run
+	if is, err := runcopy.IsGitDir(gitDir); err != nil || !is {
+		return nil //nolint:nilerr // what cannot be read there is left there
+	}
+	rest := filepath.Join(gitDir, name)
+	if _, err := os.Lstat(rest); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if reason := mounted(rest, probe); reason != "" {
+		return errors.New(reason)
+	}
+	r, err := os.OpenRoot(gitDir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if err := r.RemoveAll(name); err != nil {
+		return removeError(rest, err)
+	}
+	return nil
 }
 
 // checkCopy is why the copy d goes with is not what the plan saw, or nil.
@@ -155,7 +203,7 @@ func removeCopy(root, name, id string) error {
 	}
 	defer sub.Close()
 	if err := emptyBut(sub, root, name, ".factory", "runs", id, "run.json"); err != nil {
-		return fmt.Errorf("%w; then run the same command again", err)
+		return fmt.Errorf("%w; then run the same command again, with --discard-unpushed: what is left of the copy cannot be judged any more", err)
 	}
 	if err := sub.RemoveAll(name); err != nil {
 		return removeError(filepath.Join(root, name), err)

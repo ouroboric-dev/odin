@@ -118,7 +118,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be
   read, or a link in place of a copy, is one warning with its path. An id that is in place and in a copy is there twice:
   the range and the board then show the folder of each, and `graph` says that its page shows the one in place. `run clean --workspace`
-  and the sweep of `run rm` read one folder's own runs, since the index names each copy's folder.
+  reads it for each project of the index, the operator's for a run in a copy, and says which indexed run it leaves alone because
+  its copy is not in the work folder. The sweep of `run rm` reads one folder's own runs, since the index names each copy's folder.
 - Leaves what the engine holds of an id alone when any run of that id is live: a container's labels name the id and no
   project. Besides the runs of the project it asks the locks of the copy `<work>/runs/<run-id>`, whichever project that is of,
   of the project of that copy, and of each folder that the run index holds for the id (`lockedElsewhere` in `internal/cli`). A
@@ -137,8 +138,35 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `copy.json` of that run and name. The plan checks it, and the removal does twice more, the last time with the run's lock and the
   copy's runs lock held. Anything else beside the project's copy and `copy.json` refuses it. A project folder in `runs/<run-id>/` of
   another work folder, or with no work folder known, is refused too, with or without a `copy.json`. The removal goes through an `os.Root` of `runs/`, so a link in the copy goes and is never followed,
-  and in an order that lets the same command end a removal that stopped halfway: the project's files, `.factory` but for the
-  run's `run.json`, that, and `copy.json`. Whether the work is anywhere else is not looked at yet, so `--discard-unpushed` is needed always.
+  and in an order that lets the same command, with `--discard-unpushed`, end a removal that stopped halfway: the project's files, `.factory` but for the
+  run's `run.json`, that, and `copy.json`. Before it, `ygg-<run-id>` goes from the operator's git folder, the rest of a killed delivery.
+- Keeps a copy that holds what is nowhere else, unless `--discard-unpushed` is given (`internal/runclean/only.go`), looked at in the
+  plan and again with the locks held. In each repository of the copy, those that the run made and the leaves of a leaf too, every ref
+  and `HEAD` is counted against the start and tips of `copy.json`, the branches, tags and remote-tracking refs of the operator's
+  repository (its objects borrowed for that one command) and the recorded push. The commits of the project's own `main` mix documents
+  with moves of pointers, so the tree that its branch would get (`delivery.UmbrellaTree`) is compared with that of the start and of
+  the delivered commit; a ref behind that `main` is counted as if `main` did not have it, since a later commit may have removed its files.
+  A commit that is in none of these is held all the same when it was squash-merged (`internal/runclean/squash.go`): `git merge-tree
+  --write-tree` of the operator's default branch (`runcopy.DefaultRefs`: the local branch and the one last fetched) and the commit
+  ends clean and gives the very tree of that branch. When one of the two is an ancestor of the other, the newer alone is asked,
+  since it knows of a revert; when they have diverged, both must hold it, and the message says to merge or rebase. No file
+  may be lost on the way: one that a commit of the run added and a later one took away, with a content that is in no file of the run's
+  last commit or of the merge base, is in no main; the message names it. An
+  earlier version of a file that is changed or taken back later goes with the commits. A
+  conflict, another tree, no commit in common, more than one merge base, an error and a default branch that cannot be told are all no.
+  It runs in an empty repository in a temporary folder that borrows the objects of both, so no config, attribute or merge driver of
+  either counts. The commits themselves go, and `Decision.Notes` says so in the plan and on the page. Commits that change nothing in the
+  end go too, and are not called squash-merged.
+  Then come the files that `git status` names, and what it does not say: files that a flag of the index hides from it, files in the
+  folder of a submodule that is no repository the look knows, a `.git` that is a folder, linked working trees, and a rebase or a merge that has not ended, for which git may have set changes aside. Last,
+  what `delivery.Undelivered` says. All of it is one refusal, and what cannot be told is a line of it. The look
+  writes in a temporary folder alone, and runs no filter, hook or monitor that the copy's config names.
+  It has limits. A change that the operator's branch holds by chance, or through other commits, passes for a squash merge. It does not name a commit that only a reflog holds, the message of an annotated tag whose commit is held, or a file
+  that git ignores, by `info/exclude` of the copy too: a repository inside the copy that git ignores, and a person's own file under
+  `.factory/`, are such files. A changed file mode is not seen where `core.fileMode` is off. A repository that the run created gets an
+  `origin` with the address and no `origin/HEAD`, so its default branch is not known and no squash merge is found there; a recorded push holds the work. A repository of the operator that is shallow may lack the history of a
+  commit that it holds. A push that `delivery.json` records is believed, and the remote is not asked. An editor that writes
+  into the copy after the second look loses what it wrote.
 - Removes no folder with a mount in it (`internal/runclean/mounts.go`), of a run in place, a copy or a clone: the files behind a
   bind mount lie elsewhere and would go too. The kernel's list of mounts tells, in the plan and again with the locks held; one
   that cannot be read refuses the removal.
@@ -171,6 +199,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   repository, but for the time of an object that git would have written and finds there. They may not use the
   network (`git.NoFetchEnv`). `git merge-tree --write-tree` came with git 2.38: `ygg doctor --host` is an ERROR with an older one
   (`git.CheckMergeTree`), and a run of a graph whose `tasks` node has `parts: true` is refused with it (exit code 2).
+  `runcopy.Make` refuses it too, before it makes a folder.
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A

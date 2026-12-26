@@ -177,6 +177,19 @@ type delivery struct {
 	head    string // the commit of its main
 	branch  string // the full name of the run's branch
 	entries []*entry
+	// scratch is a folder that gets the objects and the index in place of the copy's git folder, which is then only read. It
+	// is "" for a delivery.
+	scratch string
+}
+
+// mine is the copy's repository, for a command that may write an object.
+func (d *delivery) mine() git.Repo {
+	r := repo(d.own)
+	if d.scratch != "" {
+		r.Env = append(r.Env, "GIT_OBJECT_DIRECTORY="+filepath.Join(d.scratch, "objects"),
+			git.BorrowFrom(filepath.Join(d.own, "objects")))
+	}
+	return r
 }
 
 // entry is one repository: what delivery.json says of it, and what the delivery needs besides.
@@ -190,34 +203,10 @@ type entry struct {
 // collect fills in the entries, each pending or kept, in the order in which they are delivered: created repositories, leaves, the
 // umbrella. before is the delivery.json of an earlier try, nil for none. It makes the umbrella's commit.
 func (d *delivery) collect(ctx context.Context, before *schema.Delivery) error {
-	earlier := map[string]schema.DeliveredRepo{}
-	if before != nil {
-		for _, r := range before.Repositories {
-			earlier[r.Path] = r
-		}
-	}
-	start, err := pins(ctx, d.own, d.copy.Start)
+	earlier := byPath(before)
+	start, now, created, err := d.pointers(ctx, earlier)
 	if err != nil {
 		return err
-	}
-	now, err := pins(ctx, d.own, d.head)
-	if err != nil {
-		return err
-	}
-	names, badNames := runcopy.SubmoduleNames(ctx, d.own, mainRef)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	var created []*entry
-	for _, path := range slices.Sorted(maps.Keys(now)) {
-		if start[path] != "" {
-			continue
-		}
-		e, err := d.created(ctx, path, names[path], badNames, now[path], earlier[path])
-		if err != nil {
-			return err
-		}
-		created = append(created, e)
 	}
 	d.entries = slices.Clone(created)
 	for _, path := range slices.Sorted(maps.Keys(d.copy.Leaves)) {
@@ -240,6 +229,42 @@ func (d *delivery) collect(ctx context.Context, before *schema.Delivery) error {
 		}
 	}
 	return err
+}
+
+// byPath is the entries of f by their path, none when f is nil.
+func byPath(f *schema.Delivery) map[string]schema.DeliveredRepo {
+	all := map[string]schema.DeliveredRepo{}
+	if f != nil {
+		for _, r := range f.Repositories {
+			all[r.Path] = r
+		}
+	}
+	return all
+}
+
+// pointers is the pins of the start commit and of the copy's main, and an entry for each repository that the run created.
+func (d *delivery) pointers(ctx context.Context, earlier map[string]schema.DeliveredRepo) (start, now map[string]string, created []*entry, err error) {
+	if start, err = pins(ctx, d.own, d.copy.Start); err != nil {
+		return nil, nil, nil, err
+	}
+	if now, err = pins(ctx, d.own, d.head); err != nil {
+		return nil, nil, nil, err
+	}
+	names, badNames := runcopy.SubmoduleNames(ctx, d.own, mainRef)
+	if ctx.Err() != nil {
+		return nil, nil, nil, ctx.Err()
+	}
+	for _, path := range slices.Sorted(maps.Keys(now)) {
+		if start[path] != "" {
+			continue
+		}
+		e, err := d.created(ctx, path, names[path], badNames, now[path], earlier[path])
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		created = append(created, e)
+	}
+	return start, now, created, nil
 }
 
 // entry is the pending entry of path, with what an earlier try recorded of it that still holds. git_dir must be the
@@ -680,6 +705,12 @@ func readRef(gitDir, ref string) (string, error) {
 
 // text is err as a reason of delivery.json, which holds only UTF-8.
 func text(err error) string { return strings.ToValidUTF8(err.Error(), "\uFFFD") }
+
+// Recorded is the entries of the delivery.json of run id in runDir by their path, none when there is no file.
+func Recorded(runDir, id string) (map[string]schema.DeliveredRepo, error) {
+	f, err := read(runDir, id)
+	return byPath(f), err
+}
 
 // repo is the repository of gitDir with no working tree named.
 func repo(gitDir string) git.Repo {
