@@ -55,8 +55,9 @@ ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.ya
 ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
 ```
 
-Exit codes: 0 done, 1 a node failed, 2 refused, 3 stopped at an approval point, 4 paused (the provider takes
-no more requests for now), 5 done with tasks given up (unattended).
+Exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refused, 3 stopped at an approval point, 4 paused (the
+provider takes no more requests for now), 5 done with tasks given up (unattended). A run that gave up tasks and could not deliver a
+branch gives 1, and the list of the tasks is printed all the same.
 
 `ygg run reject <run-id> <gate> --reason <text> --overrule <finding>[,<finding>]` sends the work back and overrules the
 named findings with the reason. Each is an open finding of a reviewer in the loop the work goes back to: the loop
@@ -405,6 +406,12 @@ a warning with its path, and hides no other run. When an id is in place and in a
 whose project it is; a copy of another project is refused, with the project it is of. A run in neither place is refused
 with both. With no `config.yaml` only the run in place is looked for. The rename finds a run that is in neither place through the run index, and says when the index does not hold the run it renamed.
 When `--project` named a run in place, the commands that `ygg` prints for it, also in its gate files, have `--project` too.
+A run in a copy that is done and whose work is not in your repositories yet is finished with `ygg run resume <run-id>`. That puts the
+work on the branch `ygg/<run-id>` in each of them and starts no session. It needs the copy and your repositories alone, so it works when the
+config, the graph or a realm changed or is gone. It prints a line for each repository, those that did not get the work first, with the
+reason: put that right and run the command again. Nothing is lost meanwhile, since the work stays in the copy. `ygg view status` says
+`done, not delivered (ygg run resume <run-id>)` for such a run, with a line `delivery:` for each reason, `ygg doctor` warns of it, and
+the list of the page shows it under "Needs you" with the command (`undelivered` in the data). A run that is done and delivered has nothing to resume.
 `ygg view status` prints the operator's project (`project:`) and the folder of the run's records (`folder:`), which
 `ygg run report --redact` leaves out.
 

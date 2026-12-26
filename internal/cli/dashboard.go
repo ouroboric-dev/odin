@@ -92,7 +92,12 @@ func (c *command) dashboardOptions(cfg, key string) graphserve.DashboardOptions 
 	if c.holder == nil {
 		c.holder = c.newHolder(nil)
 	}
+	work, hidden := copiesFolder()
+	if hidden != nil {
+		fmt.Fprintf(c.err, "ygg: warning: %s, so the page does not say which run in a copy is not delivered\n", shown(hidden.Error()))
+	}
 	return graphserve.DashboardOptions{
+		Work:   work,
 		Source: dashboardSource{list: workspace.OpenList(cfg), index: runindex.Open(cfg)},
 		Key:    key, Output: graphserve.AnswerLog, ConfigDir: cfg, Credentials: c.holder,
 	}

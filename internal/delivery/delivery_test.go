@@ -798,7 +798,7 @@ func TestAgain(t *testing.T) {
 		gitIn(t, r.project, "worktree", "add", "-q", aside, "ygg/"+runID)
 		d := r.deliver(t)
 		wantStates(t, d, "engine/a pending, . pending")
-		holds(t, "the reason", of(t, d, "engine/a").Reason, "checked out")
+		holds(t, "the reason", of(t, d, "engine/a").Reason, "the branch ygg/"+runID+" is checked out in "+filepath.Join(r.project, "engine/a")+", so it was not moved. Switch to another branch there")
 		same(t, "the branch", at(t, r.modules("engine/a")), of(t, first, "engine/a").Landed)
 		same(t, "the status", gitIn(t, leafDir, "status", "--porcelain")+gitIn(t, aside, "status", "--porcelain"), "")
 		gitIn(t, leafDir, "checkout", "-q", "--detach")

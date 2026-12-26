@@ -17,8 +17,8 @@
 //                                     its `updated`
 //   YggRuns.mark(entry)           ->  the serpent ring of a row: { color, closed }, color a token name (accent, crit,
 //                                     text, muted, ok), closed when the run is done
-//   YggRuns.watchKey(entry)       ->  what the panel of a run depends on, as text: `updated`, state and live. A run that
-//                                     dies is freed of its lock with no write, so its state moves while `updated` does not
+//   YggRuns.watchKey(entry)       ->  what the panel of a run depends on, as text: `updated`, state, live and undelivered. A run
+//                                     that dies is freed of its lock with no write, so its state moves while `updated` does not
 //   YggRuns.needsRead(kept, entries, id) -> the key to read the panel of run `id` for, when the list says it changed
 //                                     since `kept` (the key of the last good read, "" if none); else null. Only the
 //                                     run picked counts; a run not in the list, or none picked, gives null
@@ -31,7 +31,8 @@
 //
 // A run of the list (ygg.run-list/v1) has a state: running, stopped (at a gate: waiting for a person), paused,
 // interrupted, unknown, failed or done. A folder the list could not read has an error and no state. A run that waits at
-// a gate needs the person; one that failed, was interrupted, or cannot be read needs a look, so it is with the failed;
+// a gate needs the person, and so does one that is done and whose work is not delivered (undelivered, the command that
+// does it); one that failed, was interrupted, or cannot be read needs a look, so it is with the failed;
 // one that is paused is neither running nor in need of a person, so it has a group of its own.
 var YggRuns = (function () {
   'use strict';
@@ -49,6 +50,7 @@ var YggRuns = (function () {
 
   function groupOf(entry) {
     if (entry.error) return 'failed';
+    if (entry.undelivered) return 'need';
     return OF[entry.state] || 'failed';
   }
 
@@ -105,7 +107,7 @@ var YggRuns = (function () {
 
   function words(entry, now, from) {
     if (entry.error) return entry.error;
-    const word = WORDS[entry.state] || String(entry.state);
+    const word = entry.undelivered ? 'done, not delivered: ' + entry.undelivered : WORDS[entry.state] || String(entry.state);
     const when = typeof from === 'number' ? from : entry.updated ? at(entry.updated) : NaN;
     if (Number.isNaN(when)) return word;
     return word + ' · ' + span(Number(now) - when) + ' ago';
@@ -123,7 +125,7 @@ var YggRuns = (function () {
 
   function watchKey(entry) {
     if (entry.error) return 'error:' + entry.error;
-    return [entry.updated, entry.state, entry.live].join('|');
+    return [entry.updated, entry.state, entry.live, entry.undelivered].join('|');
   }
 
   function needsRead(kept, entries, id) {
@@ -136,7 +138,7 @@ var YggRuns = (function () {
 
   function mark(entry) {
     const key = groupOf(entry);
-    return { color: COLOR[key], closed: key === 'done' };
+    return { color: COLOR[key], closed: entry.state === 'done' };
   }
 
   // turned compares each running run's `updated` with the one the last list gave. The list has no ledger line of its own,

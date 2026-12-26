@@ -455,7 +455,7 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 	if trees, err := d.checkedOut(ctx, e.GitDir); err != nil {
 		return err
 	} else if len(trees) > 0 {
-		return fmt.Errorf("the branch %s is checked out in a working tree of %s, so it is not moved: switch to another branch there", e.Branch, e.GitDir)
+		return fmt.Errorf("the branch %s is checked out in %s, so it was not moved. Switch to another branch there", e.Branch, strings.Join(trees, " and "))
 	}
 	if busy, err := d.inUse(e.GitDir); err != nil {
 		return err

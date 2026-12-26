@@ -224,14 +224,18 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 			report("WARN", "runs", e.Name()+" is not a run")
 			continue
 		}
-		c.checkRun(project, named, dir, report)
+		place, err := placeOf(dir) // project may be the folder of a copy
+		if err != nil {
+			place = runcopy.Place{Dir: project, Project: project}
+		}
+		c.checkRun(project, named, dir, place, report)
 	}
 	for _, h := range hidden {
 		report("WARN", "copies", "a run may be missing here: "+h.Error())
 	}
 	for _, r := range all {
 		if r.Dir != project {
-			c.checkRun(project, "", r.Records(), report)
+			c.checkRun(project, "", r.Records(), r.Place, report)
 		}
 	}
 	ids, msgs, err := c.unfinishedBumps(project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: ygg doctor --project "+project)
@@ -244,8 +248,9 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 }
 
 // checkRun checks the records of the run in dir, in place in project or in a copy of it: the ledger, a process that it left,
-// and whether it can go on. named is the project that a printed command names (run.State.CommandProject).
-func (c *command) checkRun(project, named, dir string, report func(level, what, msg string)) {
+// whether it can go on, and whether its work is delivered. place is where it works. named is the project that a printed command
+// names (run.State.CommandProject).
+func (c *command) checkRun(project, named, dir string, place runcopy.Place, report func(level, what, msg string)) {
 	if exec, ok := run.BeforeGraphs(dir); ok {
 		c.checkRunBeforeGraphs(project, dir, exec, report)
 		return
@@ -280,6 +285,10 @@ func (c *command) checkRun(project, named, dir string, report func(level, what, 
 			report("WARN", "run "+s.ID, "interrupted at node position "+fmt.Sprint(s.Position)+"; "+run.Command(named, "run resume", s.ID))
 			return
 		}
+	}
+	if owed := c.owed(place, s, dir); len(owed) > 0 {
+		report("WARN", "run "+s.ID, notDelivered(s.ID)+": "+strings.Join(owed, "; "))
+		return
 	}
 	report("OK", "run "+s.ID, string(s.Status))
 }

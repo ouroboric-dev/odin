@@ -113,23 +113,39 @@ func (c *command) indexFailedStart(ws string, f *flags, id string) {
 // run changed; another project's run of the same id is another folder. A run the index does not hold yet gets the
 // config's workspace, when it is a name a workspace may have, else none.
 func (c *command) indexEnd(r *run.Run) {
+	ws := ""
+	if r.Setup != nil && r.Setup.Config != nil && workspace.CheckName(r.Setup.Config.Workspace) == nil {
+		ws = r.Setup.Config.Workspace
+	}
+	c.appendEnd(r.Dir, r.State, ws)
+}
+
+// indexEnded gives the done run s in dir an end line when a kill left it without one. A run that the index does not hold gets one
+// of no workspace, since nothing but its config names it.
+func (c *command) indexEnded(dir string, s *run.State) {
+	if idx, err := index(); err == nil {
+		if l, ok := idx.Last(dir); ok && l.Event == runindex.EventEnd {
+			return
+		}
+	}
+	c.appendEnd(dir, s, "")
+}
+
+// appendEnd appends the end line of run s, whose folder is dir. ws is the workspace of a run that the index does not hold yet.
+func (c *command) appendEnd(dir string, s *run.State, ws string) {
 	idx, err := index()
 	if err != nil {
 		c.indexWarn(err)
 		return
 	}
-	dir := r.Dir
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
 	l, ok := idx.Last(dir)
 	if !ok {
-		l = runindex.Line{Run: r.State.ID, Graph: r.State.Graph}
-		if r.Setup != nil && r.Setup.Config != nil && workspace.CheckName(r.Setup.Config.Workspace) == nil {
-			l.Workspace = r.Setup.Config.Workspace
-		}
-		if r.State.Brief != "" {
-			l.Brief = runindex.BriefLine(r.State.Brief)
+		l = runindex.Line{Run: s.ID, Graph: s.Graph, Workspace: ws}
+		if s.Brief != "" {
+			l.Brief = runindex.BriefLine(s.Brief)
 		}
 	}
 	switch place, err := placeOf(dir); {
@@ -142,7 +158,7 @@ func (c *command) indexEnd(r *run.Run) {
 	if s, err := run.LoadStateToRead(dir); err == nil {
 		l.Reference, l.Title, l.Name = s.Reference, s.Title, s.Name
 	}
-	l.Event, l.Dir, l.Time, l.Leaf = runindex.EventEnd, dir, time.Now().UTC(), runindex.OneLeaf(r.State.Leaves)
+	l.Event, l.Dir, l.Time, l.Leaf = runindex.EventEnd, dir, time.Now().UTC(), runindex.OneLeaf(s.Leaves)
 	if err := idx.Append(l); err != nil {
 		c.indexWarn(err)
 	}

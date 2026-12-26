@@ -66,6 +66,8 @@ type DashboardOptions struct {
 	// ConfigDir is the operator's config folder: the logs of the dashboard's cleans are in its clean-logs/, outside
 	// anything a clean removes. "": the dashboard starts no clean.
 	ConfigDir string
+	// Work is as Options.Work: the list says of a run in a copy there that its work is not delivered.
+	Work string
 }
 
 // Dashboard serves the run dashboard. Every run route is answered by a Server of the run's project, made for the
@@ -101,7 +103,7 @@ func NewDashboard(o DashboardOptions) (*Dashboard, error) {
 	if !dashboardKey.MatchString(key) {
 		return nil, errors.New("the dashboard's key is 32 lower case hex characters")
 	}
-	d := &Dashboard{src: o.Source, key: key, runs: runview.NewReader(16), start: o.Start, output: o.Output,
+	d := &Dashboard{src: o.Source, key: key, runs: newReader(o.Work), start: o.Start, output: o.Output,
 		answers: &answers{running: map[string]bool{}}, probe: o.Probe, holder: o.Credentials, cleanProbe: runclean.NewProbe(),
 		config: o.ConfigDir}
 	if d.probe == nil {

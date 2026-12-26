@@ -27,6 +27,10 @@ import (
 // that are new. It also keeps the pinned pack's answer while the pack's files have not changed, and what List read
 // of each run.json. It is safe for use by several requests at once; it serves one at a time.
 type Reader struct {
+	// Work is the operator's work folder, whose runs/ holds the copies that runs work in. With "" no run of a list is in one.
+	// It is set before the Reader is used.
+	Work string
+
 	mu     sync.Mutex
 	max    int
 	tick   uint64

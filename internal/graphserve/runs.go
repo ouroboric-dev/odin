@@ -23,6 +23,13 @@ import (
 // errNoProject answers a run route of a server started with no project.
 var errNoProject = errors.New("the graph editor was started with no project, so it has no runs")
 
+// newReader is the reader of a server whose operator has the work folder work.
+func newReader(work string) *runview.Reader {
+	r := runview.NewReader(16)
+	r.Work = work
+	return r
+}
+
 // serveRuns gives the list of the project's runs, those in copies among them. A copy whose note cannot be read is an
 // entry with an error, and so is one that has no records that can be read. An id names one run here (runDir), so a copy
 // with the id of a run in place is left out.

@@ -55,6 +55,16 @@ assert.strictEqual(R.words(e("a", "stopped", { updated: ago(12 * 60000) }), NOW)
 assert.strictEqual(R.words(e("a", "running", { updated: ago(8000) }), NOW), "running · 8 s ago");
 assert.strictEqual(R.words(e("a", "failed", { updated: ago(3 * 3600000 + 5 * 60000) }), NOW), "failed · 3h 5m ago");
 assert.strictEqual(R.words(e("a", "done", { updated: ago(2 * 86400000) }), NOW), "done · 2d 0h ago");
+// A done run whose work is not delivered needs the person, and its row names the command. Its ring is closed: the run is done.
+{
+  const owed = e("a", "done", { undelivered: "ygg run resume a" });
+  assert.strictEqual(R.groupOf(owed), "need");
+  assert.strictEqual(R.words(owed, NOW), "done, not delivered: ygg run resume a · 1m ago");
+  deep(R.mark(owed), { color: "accent", closed: true });
+  assert.strictEqual(R.dot([owed], null), "waiting");
+  assert.strictEqual(R.counts(R.group([owed])), "1 needs you");
+  assert.notStrictEqual(R.watchKey(owed), R.watchKey(e("a", "done")));
+}
 assert.strictEqual(R.words(e("a", "paused"), NOW), "paused · 1m ago");
 assert.strictEqual(R.words(e("a", "done", { updated: undefined }), NOW), "done");
 assert.strictEqual(R.words({ id: "a", error: "cannot read" }, NOW), "cannot read");
