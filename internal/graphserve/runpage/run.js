@@ -11,6 +11,8 @@
 //   YggRun.mark(state)                ->  the serpent ring of a state: { color, closed }, as the run list has it
 //   YggRun.allShut(rows, folds)       ->  whether every fold is closed: the one button then expands, else it collapses
 //   YggRun.canReject(reason), send(fetch, id, verb, waiting, text), answerLines(doc, now), fileText(waiting)   ->  the decision
+//   YggRun.waitOf(doc)                ->  { ask, steps, notes, button } of a stop between two parts of a plan; null at any other
+//   YggRun.partsOf(doc)               ->  the parts of the plan in build order: { repository, words, mark }
 //   YggRun.stages(view)               ->  the stages of the view, by the rule below
 //
 // doc is api/run (ygg.run-view/v1) and view is api/view?run= (ygg.graph-view/v1), which gives the order of the top
@@ -389,6 +391,78 @@ var YggRun = (function () {
     return !!node && (node.kind === 'gate' || (node.kind === 'loop' && doc.waiting.gate === 'escalation'));
   }
 
+  // ---- The parts of a plan
+
+  const PART = {
+    todo: { words: 'to do', color: 'muted', closed: false }, waiting: { words: 'waiting', color: 'accent', closed: false }, building: { words: 'building', color: 'text', closed: false },
+    delivered: { words: 'delivered', color: 'ok', closed: false }, merged: { words: 'merged', color: 'ok', closed: true },
+  };
+
+  // and joins names as a sentence does.
+  function and(names) { return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]; }
+
+  function partsOf(doc) {
+    return (doc.parts || []).map((p) => {
+      const of = PART[p.state] || { words: String(p.state), color: 'muted', closed: false };
+      const first = p.merge_first || [];
+      return { repository: p.repository, words: of.words + (first.length === 0 ? '' : p.state === 'building' ? ' on ' + and(first) : ', merge ' + and(first) + ' first'), mark: { color: of.color, closed: of.closed } };
+    });
+  }
+
+  const QUOTED = '"(?:[^"\\\\]|\\\\.)*"'; // a text between quote marks, as Go writes it
+
+  // step takes a line of a wait apart: the repository that it is about, what it says, and the command at its end ('' for none). The
+  // engine puts what a plan or a program said between quote marks, so the first "run:" outside them comes before the command. shell is
+  // false for a phrase that says what to do by hand where there is no command (shell.Line): it has a bracket outside its quoted words.
+  function step(line) {
+    const head = new RegExp('^(' + QUOTED + '): ').exec(line);
+    let repository = '', rest = line;
+    if (head) {
+      try { repository = JSON.parse(head[1]); } catch (e) { repository = head[1]; }
+      rest = line.slice(head[0].length);
+    }
+    const at = new RegExp('^(?:' + QUOTED + '|[^"])*?\\b[Rr]un: ').exec(rest);
+    const text = at ? at[0].trimEnd() : rest, command = at ? rest.slice(at[0].length) : '';
+    return { repository: repository, text: text.charAt(0).toUpperCase() + text.slice(1), command: command, shell: command !== '' && !bare(command).includes('(') };
+  }
+
+  // bare is a command without its quoted words, in which a name can hold anything.
+  function bare(command) { return command.replace(/\\.|'[^']*'/g, "''"); }
+
+  // waitOf is what a person needs at a stop between two parts of a plan: which part waits and for which, what to do, and what the
+  // button does here. Approve gives no word that something is live or was merged: such a command is run in the terminal.
+  function waitOf(doc) {
+    if (!doc.waiting || doc.waiting.gate !== 'part-done') return null;
+    const part = (doc.parts || []).find((p) => p.state === 'waiting');
+    if (!part) return { ask: 'The next part of the plan waits for you', steps: [], button: 'Look again', notes: ["What to do is in the gate's file."] };
+    const steps = (part.lines || []).map(step);
+    const on = steps.map((s) => s.repository).filter((name, i, all) => name !== '' && name !== part.repository && all.indexOf(name) === i);
+    const ask = part.repository + (on.length > 0 ? ' waits for ' + and(on) : steps.some((s) => s.command !== '') ? ' cannot start yet' : ' waits for you');
+    const commands = steps.map((s) => bare(s.command)).filter((c) => c !== '');
+    const has = (c, option) => c.includes(' ' + option + ' ');
+    const answers = commands.filter((c) => has(c, 'approve'));
+    const live = answers.some((c) => has(c, '--live')), merged = answers.some((c) => has(c, '--merged'));
+    const enough = answers.filter((c) => !has(c, '--live') && !has(c, '--merged')); // what the button does, too
+    const notes = [];
+    if (live) notes.push('Only you can say that something is live. You say it in the terminal, with the command that has --live.');
+    if (merged) notes.push((enough.length > 0 ? "If ygg can't tell which commit was merged, you" : 'You') + ' name the merged commit in the terminal, with the command that has --merged. Put the commit in the place of <commit>.');
+    if (enough.length > 0) {
+      if (enough.some((c) => has(c, 'fetch'))) notes.push('The button below does not fetch. Run git fetch first, or run the whole command in the terminal instead.');
+    } else if (live || merged) {
+      notes.push('The button below only looks again.');
+    } else if (commands.length > 0) {
+      notes.push('The run goes on with the command, in the terminal. The button below only looks again.');
+    }
+    return { ask: ask, steps: steps, button: enough.length > 0 ? 'Look again and go on' : 'Look again', notes: notes };
+  }
+
+  // unsaid is what an answer printed without the lines of the wait, which the box shows.
+  function unsaid(text, doc) {
+    const shown = new Set([].concat(...(doc.parts || []).map((p) => p.lines || [])).map((l) => '- ' + l));
+    const left = String(text || '').split('\n').filter((l) => !shown.has(l));
+    return left.filter((l, i) => !(l.endsWith(' What to do:') && !(left[i + 1] || '').startsWith('- '))).join('\n').trim();
+  }
+
   function canReject(reason) { return typeof reason === 'string' && reason.trim() !== ''; }
 
   // send gives the server the person's answer: POST api/approve?run=<id> or api/reject?run=<id>, as JSON,
@@ -408,7 +482,7 @@ var YggRun = (function () {
     }
     let json = null;
     try { json = await res.json(); } catch (e) { json = null; }
-    if (res.status === 202) return { sent: true, words: (verb === 'approve' ? 'Approve' : 'Reject') + ' sent to ' + waiting.node + '.' };
+    if (res.status === 202) return { sent: true, words: waiting.gate === 'part-done' ? 'Sent. The run looks again.' : (verb === 'approve' ? 'Approve' : 'Reject') + ' sent to ' + waiting.node + '.' };
     if (json && json.earlier_stop) return { sent: false, words: 'Your answer did not count: it was for an earlier stop.', earlier: true };
     return { sent: false, words: json && json.error ? String(json.error) : 'The server answered ' + res.status + '.' };
   }
@@ -419,6 +493,7 @@ var YggRun = (function () {
   function answerLines(doc, now) {
     const out = [];
     const gate = doc.waiting && doc.waiting.node;
+    const between = !!doc.waiting && doc.waiting.gate === 'part-done'; // two parts of a plan: the node is not named
     for (const a of doc.answers || []) {
       const running = a.state === 'running';
       if (!running && !(a.state === 'ended' && gate && a.gate === gate)) continue;
@@ -426,13 +501,14 @@ var YggRun = (function () {
       const from = a.since ? at(a.since) : NaN;
       // The answer's time is in whole seconds, so the stop's is cut to them.
       if (!running && Math.floor(at(doc.waiting.since) / 1000) * 1000 > from) {
-        out.push('Your ' + (verb.toLowerCase() === 'reject' ? 'rejection' : 'approval') + ' of ' + a.gate + ' ended. The run stopped again since then.');
+        out.push(between ? 'Your last answer ended. The run stopped again since then.' : 'Your ' + (verb.toLowerCase() === 'reject' ? 'rejection' : 'approval') + ' of ' + a.gate + ' ended. The run stopped again since then.');
         continue;
       }
-      let head = verb + ' of ' + a.gate + (running ? ' is running' : ' ended, and the gate still waits');
+      let head = between ? (running ? 'The run is looking again' : 'The last look ended, and the run still waits') : verb + ' of ' + a.gate + (running ? ' is running' : ' ended, and the gate still waits');
       if (!Number.isNaN(from)) head += ' · ' + span(Math.max(Number(now) - from, 0)) + ' ago';
       out.push(head);
-      if (a.text) out.push(a.text);
+      const text = between ? unsaid(a.text, doc) : a.text;
+      if (text) out.push(text);
     }
     return out;
   }
@@ -444,5 +520,5 @@ var YggRun = (function () {
     return 'The file ' + waiting.file + ' has no text.';
   }
 
-  return { stopWords: stopWords, sameStop: sameStop, rejectable: rejectable, stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
+  return { partsOf: partsOf, step: step, waitOf: waitOf, stopWords: stopWords, sameStop: sameStop, rejectable: rejectable, stateWord: stateWord, line: line, rows: rows, visible: visible, isOpen: isOpen, setAll: setAll, allShut: allShut, mark: mark, stamps: stamps, changed: changed, ringShown: ringShown, canReject: canReject, send: send, answerLines: answerLines, fileText: fileText, stages: stages, span: span, clock: clock, money: money, stateWords: stateWords, aggregate: aggregate };
 })();

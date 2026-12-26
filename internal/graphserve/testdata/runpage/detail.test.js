@@ -18,7 +18,7 @@ function boot() {
     click() { (this.listeners.click || []).forEach((f) => f({ target: this })); }
     enter(text) { this.value = text; (this.listeners.input || []).forEach((f) => f({ target: this })); }
     focus() { ctx.document.activeElement = this; }
-    contains(el) { return this.children.some((c) => c === el || c.contains(el)); }
+    contains(el) { return this === el || this.children.some((c) => c.contains(el)); }
     removeAttribute(k) { delete this.attrs[k]; }
     getBoundingClientRect() { return { width: 0, height: 0, left: 0, top: 0 }; }
     get firstChild() { return this.children[0]; }
@@ -26,7 +26,7 @@ function boot() {
     close() { this.open = false; }
     all() { return this.children.flatMap((c) => [c, ...c.all()]); }
     querySelector(q) { const m = /^\[data-(\w+)="(.*)"\]$/.exec(q); return this.all().find((e) => (m ? e.dataset[m[1]] === m[2] : q === "#" + e.id && e.id)) || null; }
-    querySelectorAll() { return []; }
+    querySelectorAll(q) { return q === ".shell" ? this.all().filter((e) => e.className === "shell") : []; }
   }
   let clock = Date.parse("2026-12-20T12:00:00Z");
   let timers = [];
@@ -35,12 +35,12 @@ function boot() {
   const page = { posts, waiting: null, answer: { status: 202, json: {} }, hold: null, answers: [] };
   const fetch = async (url, init) => {
     if (init && init.method === "POST") { posts.push({ url, body: JSON.parse(init.body) }); if (page.hold) await page.hold; return { status: page.answer.status, json: async () => page.answer.json }; }
-    if (url.startsWith("api/run?")) return { status: 200, json: async () => ({ run: { id: url.slice("api/run?id=".length), state: "stopped", status: "stopped", usage: {}, current: { id: "build", top: "build" } }, nodes: [], tasks: [], answers: page.answers, waiting: page.waiting, }) };
+    if (url.startsWith("api/run?")) return { status: 200, json: async () => ({ run: { id: url.slice("api/run?id=".length), state: "stopped", status: "stopped", usage: {}, current: { id: "build", top: "build" } }, nodes: [], tasks: [], answers: page.answers, waiting: page.waiting, parts: page.parts, }) };
     if (url.startsWith("api/view?")) return { status: 200, json: async () => ({ nodes: [{ id: "build", kind: page.kind || "gate" }], refs: [] }) };
     return { status: 404, json: async () => null };
   };
   const ctx = {
-    console, fetch, SERPENT: { open: "", closed: "" }, Date: FakeDate, setTimeout: (f, ms) => { timers.push({ f, at: clock + ms }); return timers.length; }, clearTimeout() {}, CSS: { escape: (s) => s }, localStorage: { getItem: () => null, setItem() {} }, addEventListener() {}, removeEventListener() {},
+    console, fetch, SERPENT: { open: "", closed: "" }, Date: FakeDate, setTimeout: (f, ms) => { timers.push({ f, at: clock + ms }); return timers.length; }, clearTimeout() {}, CSS: { escape: (s) => s }, navigator: { clipboard: { writeText: async (t) => { if (page.noClipboard) throw new Error("no"); page.copied = t; } } }, getSelection: () => ({ anchorNode: page.anchor || null, isCollapsed: !page.anchor, selectAllChildren: (el) => { page.anchor = el; page.selected = el.textContent; } }), localStorage: { getItem: () => null, setItem() {} }, addEventListener() {}, removeEventListener() {},
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     document: { createElement: (t) => new El(t), createElementNS: (n, t) => new El(t), createTextNode: (t) => { const n = new El("#text"); n._text = String(t); return n; },
       getElementById: (id) => (id === "detail" ? panel : null), documentElement: new El("html"), querySelectorAll: () => [], addEventListener() {}, activeElement: null, body },
@@ -51,6 +51,9 @@ function boot() {
   const button = (root, words) => { const b = root.all().find((e) => e.tagName === "button" && e.textContent === words); assert.ok(b, "no button " + words); return b; };
   return Object.assign(page, {
     detail: ctx.YggDetail,
+    find: (cls) => panel.all().filter((e) => e.className.split(" ").includes(cls)),
+    order: () => panel.children.map((e) => e.className),
+    drawn: (el) => { const say = (e) => "<" + e.tagName + (e.className ? "." + e.className : "") + (e.hidden ? " hidden" : "") + ">" + e._text + e.children.map(say).join(""); return say(el); },
     press: (words) => button(panel, words).click(),
     later: (ms) => { clock += ms; const due = timers.filter((t) => t.at <= clock); timers = timers.filter((t) => t.at > clock); due.forEach((t) => t.f()); },
     button: (words) => panel.all().find((e) => e.tagName === "button" && e.textContent === words),
@@ -224,5 +227,65 @@ const names = (w, more) => ({ gate: w.node, stop: w.gate, since: w.since, ...mor
     assert.strictEqual(!!p.button("Reject"), there, kind + " " + gate);
     assert.ok(p.button("Approve"));
   }
+
+  // The page of a run without parts is as it was.
+  const none = boot();
+  none.waiting = { ...first, gate: "design" };
+  await none.detail.open("r1");
+  assert.deepStrictEqual(none.order(), ["top", "decide", "rule", "halves"]);
+  const glyph = "<svg>";
+  assert.strictEqual(none.drawn(none.find("decide")[0]), "<section.decide><p.ask>build waits for you: the design · 1h 59m ago<div.actions><button.cmd go>" + glyph + "<#text>Approve<button.cmd invert>" + glyph + "<#text>Reject<button.tool>" + glyph + "<p.answer hidden>");
+
+  // A stop between two parts: which one waits, what to do with each command alone, then the button, and no Reject.
+  const between = boot();
+  between.waiting = { ...first, gate: "part-done" };
+  const push = "ygg run push r1 --project '/work/<b>my</b> folder'", go = "git -C '/work/<b>my</b> folder/repos/api' fetch origin && ygg run approve r1 part-done";
+  between.parts = [{ repository: "repos/api", state: "delivered" }, { repository: "repos/web", state: "waiting", lines: ['"repos/api": push it. Run: ' + push, '"repos/api": merge "<img src=x>" it. Then run: ' + go] }];
+  await between.detail.open("r1");
+  assert.deepStrictEqual(between.order(), ["top", "decide at-part", "parts", "rule", "halves"]);
+  const box = between.find("decide")[0];
+  assert.ok(!box.textContent.includes("build") && box.textContent.startsWith("repos/web waits for repos/api · "), box.textContent);
+  assert.deepStrictEqual(between.find("shell").map((e) => e.textContent), [push, go], "each command is alone, as text");
+  const places = ["repos/web waits", push, go, "does not fetch", "Look again and go on"].map((x) => box.textContent.indexOf(x));
+  assert.ok(places.every((at, i) => at >= 0 && (i === 0 || at > places[i - 1])), "in this order: " + places);
+  assert.ok(!between.button("Reject") && !between.button("Approve"));
+  assert.strictEqual(between.find("parts")[0].textContent, "Partsrepos/apideliveredrepos/webwaiting");
+
+  // Copy takes the command and says so; it keeps the focus and its words through a poll, and where nothing can be copied it is selected.
+  const copies = () => between.find("copy");
+  copies()[1].focus();
+  copies()[1].click();
+  await settle();
+  assert.strictEqual(between.copied, go);
+  assert.deepStrictEqual(copies().map((b) => b.textContent), ["Copy", "Copied"]);
+  assert.strictEqual(between.active(), copies()[1]);
+  await between.detail.refresh();
+  assert.strictEqual(between.active(), copies()[1]);
+  between.noClipboard = true;
+  copies()[0].click();
+  await settle();
+  assert.strictEqual(between.selected, push);
+  assert.deepStrictEqual(copies().map((b) => b.textContent), ["Copy", "Copy"]);
+  // A poll that draws the panel anew keeps the command selected, and selects no other in its place.
+  between.selected = "";
+  await between.detail.refresh();
+  assert.strictEqual(between.selected, push);
+  assert.strictEqual(between.anchor, between.find("shell")[0]);
+  between.selected = "";
+  between.parts[1].lines[0] += " --other";
+  await between.detail.refresh();
+  assert.strictEqual(between.selected, "");
+  between.anchor = null;
+
+  between.press("Look again and go on");
+  await settle();
+  assert.deepStrictEqual(between.posts[0], { url: "api/approve?run=r1", body: names(between.waiting) });
+  assert.ok(between.has("Sent. The run looks again.") && !between.has("sent to build"));
+
+  // A run that goes on has its parts, and no box.
+  between.waiting = null;
+  between.parts = [{ repository: "repos/api", state: "merged" }, { repository: "repos/web", state: "building" }];
+  await between.detail.refresh();
+  assert.deepStrictEqual(between.order(), ["top", "parts", "rule", "halves"]);
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

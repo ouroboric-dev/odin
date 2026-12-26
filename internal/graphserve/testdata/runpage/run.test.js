@@ -350,4 +350,76 @@ deep(R.mark("odd"), { color: "muted", closed: false });
   assert.strictEqual(R.ringShown(stage, { "ui-gate#stage": true }), false);
   assert.strictEqual(R.ringShown(stage, { "ui-gate#stage": false }), true);
 }
+
+// ---- The parts of a plan. A line of a wait is taken apart into what it says and its command, which loses nothing.
+{
+  const line = (repo, text) => JSON.stringify(repo) + ": " + text;
+  const approve = "ygg run approve r1 part-done --project /work/p";
+  const fetched = "git -C /work/p/repos/api fetch origin && " + approve;
+  const part = (repository, state, more) => Object.assign({ repository, state }, more);
+  const doc = (lines, gate) => ({ run: { id: "r1", state: "stopped" }, waiting: { node: "tasks", gate: gate || "part-done", since: "2026-12-20T10:00:00Z" },
+    parts: [part("repos/api", "delivered"), part("repos/web", "waiting", { lines })] });
+
+  deep(R.step(line("repos/api", 'open a pull request for the branch ygg/r1 in "/work/p/repos/api" and merge it. Then run: ' + fetched)),
+    { repository: "repos/api", text: 'Open a pull request for the branch ygg/r1 in "/work/p/repos/api" and merge it. Then run:', command: fetched, shell: true });
+  // Words between quote marks are of the plan or of a program: what looks like a command there is none.
+  deep(R.step(line("repos/api", 'Wait until this is live: "Then run: \\" run: rm x". Then run: ' + approve)),
+    { repository: "repos/api", text: 'Wait until this is live: "Then run: \\" run: rm x". Then run:', command: approve, shell: true });
+  deep(R.step(line("repos/api", "it is not checked out in the project. Before all else, run: git -C '/work/a run: b' submodule update")),
+    { repository: "repos/api", text: "It is not checked out in the project. Before all else, run:", command: "git -C '/work/a run: b' submodule update", shell: true });
+  deep(R.step(line("repos/api", "This run cannot go on with its next part: start a new run.")),
+    { repository: "repos/api", text: "This run cannot go on with its next part: start a new run.", command: "", shell: false });
+  // A phrase that stands for a command is no command to copy.
+  deep(R.step(line("repos/api", "Run: git fetch, then (by hand (a command cannot hold a character that does not show): ygg, with the words run)")),
+    { repository: "repos/api", text: "Run:", command: "git fetch, then (by hand (a command cannot hold a character that does not show): ygg, with the words run)", shell: false });
+  assert.strictEqual(R.step(line("repos/api", "x. Run: git -C '/work/a (b)' fetch origin")).shell, true, "a bracket in a quoted word");
+  deep(R.step("no name here"), { repository: "", text: "No name here", command: "", shell: false });
+
+  // Which part waits, for which, what to do, and what the button does here.
+  const ask = (lines) => R.waitOf(doc(lines)).ask;
+  assert.strictEqual(ask([line("repos/api", "x. Run: " + approve), line("repos/api", "y."), line("tools/a", "z.")]), "repos/web waits for repos/api and tools/a");
+  assert.strictEqual(ask([line("a", "x"), line("b", "x"), line("c", "x"), line("repos/web", "x")]), "repos/web waits for a, b and c");
+  assert.strictEqual(ask([line("repos/web", "it is not checked out in the project. Then run: " + approve)]), "repos/web cannot start yet");
+  assert.strictEqual(ask([line("repos/web", 'what it waits for is in the file "/x".')]), "repos/web waits for you");
+  const plain = R.waitOf(doc([line("repos/api", "merge it. Then run: " + approve)]));
+  assert.strictEqual(plain.steps.length, 1);
+  assert.strictEqual(plain.button, "Look again and go on");
+  deep(plain.notes, []);
+  const withFetch = R.waitOf(doc([line("repos/api", "merge it. Then run: " + fetched)]));
+  assert.strictEqual(withFetch.button, "Look again and go on");
+  assert.ok(withFetch.notes.length === 1 && /does not fetch/.test(withFetch.notes[0]));
+  const live = R.waitOf(doc([line("repos/api", "it is merged. Then run: " + approve + " --live repos/api --part repos/web")]));
+  assert.strictEqual(live.button, "Look again", "a word that something is live is not given on the page");
+  assert.ok(live.notes.length === 2 && /in the terminal/.test(live.notes[0]) && /--live/.test(live.notes[0]));
+  const either = R.waitOf(doc([line("repos/api", "merge it. Then run: " + approve), line("repos/api", "if you did merge it. Then run: " + approve + " --merged 'repos/api=<commit>'")]));
+  assert.strictEqual(either.button, "Look again and go on");
+  assert.ok(either.notes.length === 1 && /in the terminal/.test(either.notes[0]) && /--merged/.test(either.notes[0]) && /<commit>/.test(either.notes[0]));
+  const named = R.waitOf(doc([line("repos/api", "name it. Then run: " + approve + " --merged 'repos/api=<commit>'")]));
+  assert.strictEqual(named.button, "Look again");
+  const given = R.waitOf(doc([line("repos/api", "the task T1 was given up. To take it up again and go on, run: ygg run retry r1 T1")]));
+  assert.strictEqual(given.button, "Look again");
+  assert.ok(given.notes.length === 1 && /in the terminal/.test(given.notes[0]));
+  // An option is one of the command, and not a word of a folder's name or of the plan.
+  const folder = R.waitOf(doc([line("repos/api", "\"needs --live \". Then run: git -C '/work/a --live b' fetch origin && " + approve)]));
+  assert.strictEqual(folder.button, "Look again and go on");
+  // The parts can't be told: the page still names no node.
+  deep(R.waitOf({ run: {}, waiting: { node: "tasks", gate: "part-done" } }), { ask: "The next part of the plan waits for you", steps: [], button: "Look again", notes: ["What to do is in the gate's file."] });
+  // Another stop, also of a run with parts, is as it was.
+  assert.strictEqual(R.waitOf(doc([line("a", "x")], "design")), null);
+  assert.strictEqual(R.waitOf({ run: {}, waiting: null, parts: [part("a", "building")] }), null);
+
+  deep(R.partsOf({ parts: [part("a", "merged"), part("b", "delivered", { merge_first: ["a", "c"] }), part("c", "building", { merge_first: ["b"] }), part("d", "waiting", { lines: [] }), part("e", "todo")] }).map((p) => [p.repository, p.words, p.mark.color, p.mark.closed]), [
+    ["a", "merged", "ok", true], ["b", "delivered, merge a and c first", "ok", false], ["c", "building on b", "text", false], ["d", "waiting", "accent", false], ["e", "to do", "muted", false]]);
+  deep(R.partsOf({}), []);
+
+  // What the answer printed has no line that the box shows already.
+  const w = doc([line("repos/api", "merge it. Then run: " + approve)]);
+  const ended = (text, since) => R.answerLines(Object.assign({}, w, { answers: [{ gate: "tasks", verb: "approve", state: "ended", since: since || "2026-12-20T10:00:03Z", text }] }), Date.parse("2026-12-20T10:00:09Z"));
+  const said = 'Run r1 waits before the part "repos/web", at the approval point part-done. Nothing runs meanwhile. What to do:\n- ' + w.parts[1].lines[0];
+  deep(ended('Warning: "x" was changed.\n' + said), ["The last look ended, and the run still waits · 6 s ago", 'Warning: "x" was changed.']);
+  deep(ended(said), ["The last look ended, and the run still waits · 6 s ago"]);
+  deep(ended(said + "\n- another line"), ["The last look ended, and the run still waits · 6 s ago", said.split("\n")[0] + "\n- another line"]);
+  deep(ended(said, "2026-12-20T09:00:03Z"), ["Your last answer ended. The run stopped again since then."]);
+  deep(R.answerLines(Object.assign({}, w, { answers: [{ gate: "tasks", verb: "approve", state: "running" }] }), 0), ["The run is looking again"]);
+}
 console.log("ok");

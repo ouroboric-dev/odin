@@ -253,6 +253,24 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .cmd.invert { background: var(--color-text); border-color: var(--color-text); color: var(--color-bg); }
 .cmd.go[aria-disabled="true"] { background: var(--color-bg); color: var(--color-muted); border-color: var(--color-border); cursor: default; --on: var(--color-bg); }
 
+/* A stop between two parts of a plan: what to do, line by line, each command alone in its own row, then the button. */
+.at-part > .ask, .at-part > .help, .what-to-do { flex: 1 1 100%; }
+.what-to-do { min-width: 0; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.says .repo { margin-right: var(--space-1); }
+.says { font: var(--weight-body) var(--text-small)/var(--leading-body) var(--font-body); overflow-wrap: anywhere; }
+.repo { font: var(--weight-ui-strong) 12px/1.4 var(--font-mono); overflow-wrap: anywhere; }
+.option { white-space: nowrap; }
+.does { display: flex; align-items: flex-start; gap: var(--space-1); margin-top: var(--space-1); }
+.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-1) var(--space-2); border-radius: var(--radius-button); background: var(--color-surface); font: var(--weight-mono) 12px/1.4 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; --on: var(--color-surface); }
+.copy { flex: none; justify-content: center; min-width: calc(6ch + 2 * var(--space-2) + 2px); } /* as wide as "Copied" */
+
+/* The parts of a plan, in the order in which they are built: the serpent ring, the repository and the word of its state. */
+.parts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: 0 var(--space-4) var(--space-3); }
+.parts h2 { font: var(--weight-ui-strong) var(--text-small) var(--font-ui); }
+.parts ol { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.parts li { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.parts .words { font: var(--weight-mono) 12px/1.4 var(--font-mono); color: var(--color-muted); }
+
 .rule { border: 0; border-top: 1px solid var(--color-border); }
 
 /* The lower part: two halves under a vertical rule. A half hides to its own edge and the other takes all the width; the
