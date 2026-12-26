@@ -552,6 +552,12 @@ func landedNote(rec run.LeafRecord) string {
 	return note
 }
 
+// The folders of a website and of the API it consumes, from the top of the snapshot, for its acceptance check.
+const (
+	WebDirEnv = "YGG_WEB_DIR"
+	APIDirEnv = "YGG_API_DIR"
+)
+
 // runAcceptance runs a pointer node's acceptance checks (change voluspa): for each check the node names, the
 // check of each realm of the project's leaves that defines it, in realm-name order, the first failure being
 // the move's. In a run with a sandbox, each realm's check runs in a sandbox of its own that holds a snapshot of
@@ -559,13 +565,17 @@ func landedNote(rec run.LeafRecord) string {
 // at the commit it moves to; nothing of a leaf's working copy or git dir is in it, and what the check writes
 // stays in the snapshot. With no sandbox, the same checks run on the host in the project, as before. No
 // realm having the check is a failure, never a pass: Prepare refuses such a project, and this is the second line.
+//
+// In such a sandbox the check of a realm of websites runs once for each of them, at every move (run.AcceptanceRuns), with
+// the command of its shape and its folders in WebDirEnv and APIDirEnv. When the project has several, each has a snapshot of
+// its own, whose sandbox is stopped before the next starts, and a failure names the website and says how many were left.
 func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, parentRepo, parentDir, leafRepo, to string) error {
 	for _, c := range n.Acceptance {
-		realms, err := r.Setup.AcceptanceRealms(c)
+		runs, err := r.Setup.AcceptanceRuns(c)
 		if err != nil {
 			return &nodeFailure{err}
 		}
-		if len(realms) == 0 {
+		if len(runs) == 0 {
 			return &nodeFailure{fmt.Errorf("node %s runs the acceptance check %s, and no realm of this project has an acceptance check %s", n.ID, c, c)}
 		}
 		// The scenarios check runs the scenarios that are due at the move, in the snapshot, within the scenarios' own time
@@ -584,7 +594,25 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 			}
 			timeout, env = limit, map[string]string{ScenariosEnv: scenariosFolder(r), ScenarioTagsEnv: scenarioTags(due)}
 		}
-		for _, rl := range realms {
+		left := 0 // websites still to check
+		for _, one := range runs {
+			if one.Leaf != "" {
+				left++
+			}
+		}
+		several := left > 1
+		for _, one := range runs {
+			rl, about, env := one.Realm, &acceptance{}, env
+			if one.Leaf != "" {
+				left--
+				env = map[string]string{WebDirEnv: one.Leaf}
+				if one.API != "" {
+					env[APIDirEnv] = one.API
+				}
+				if several {
+					about = &acceptance{website: one.Leaf, left: left}
+				}
+			}
 			exec := func(argv []string, logPath string) (error, error) {
 				return command(ctx, r, n.ID, "", parentDir, argv, time.Duration(n.Timeout), logPath)
 			}
@@ -592,7 +620,7 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 				if parentRepo != "." {
 					return &nodeFailure{fmt.Errorf("node %s runs acceptance checks in the umbrella %s; the snapshot sandbox holds the project, so they run where the leaf's parent is the project", n.ID, parentRepo)}
 				}
-				runner, err := r.SnapshotRunner(ctx, n.ID, rl, map[string]string{leafRepo: to})
+				runner, err := r.WebsiteRunner(ctx, n.ID, rl, about.website, map[string]string{leafRepo: to})
 				var se *run.SnapshotError
 				if errors.As(err, &se) {
 					return &nodeFailure{err}
@@ -609,7 +637,13 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 					return commandOn(ctx, runner, n.ID, argv, timeout, logPath)
 				}
 			}
-			if err := runChecksWith(ctx, r, n, attempt, []string{c}, rl, true, exec); err != nil {
+			err := runChecksWith(ctx, r, n, attempt, []string{c}, rl, about, exec)
+			if about.website != "" { // each has the services of the whole product, so one is up at a time
+				if down := r.DownSandbox(context.WithoutCancel(ctx), run.SnapshotKey(n.ID, rl, about.website)); down != nil {
+					err = errors.Join(err, down)
+				}
+			}
+			if err != nil {
 				return err
 			}
 		}

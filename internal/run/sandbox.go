@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -177,16 +178,31 @@ func (r *Run) ScratchRunner(ctx context.Context, node string) (gungnir.Runner, e
 // is started the first time, on rl's acceptance stack with the services of every leaf's realm, and is recorded under its own name (snapshot/<node>/<realm>)
 // so that Advance, a resume and doctor stop it like a leaf's (change realm-content).
 func (r *Run) SnapshotRunner(ctx context.Context, node string, rl *realm.Realm, revs map[string]string) (gungnir.Runner, error) {
-	return r.snapshotRunner(ctx, node, rl, revs, true)
+	return r.snapshotRunner(ctx, SnapshotKey(node, rl, ""), rl, revs, true)
+}
+
+// SnapshotKey is the name of the snapshot sandbox of realm rl for node, and with its slashes the path of its folder in the
+// run: snapshot/<node>/<realm>, or snapshot/<node>/sites/<leaf> for the check of one website of several, beside the first and
+// never in it: the scenarios check has that one. The engine's names hold the key, so it is short.
+func SnapshotKey(node string, rl *realm.Realm, leaf string) string {
+	if leaf == "" {
+		return path.Join("snapshot", node, rl.Name)
+	}
+	return path.Join("snapshot", node, "sites", filepath.ToSlash(leaf))
+}
+
+// WebsiteRunner is SnapshotRunner with a snapshot and a sandbox that only the check of the website leaf uses.
+func (r *Run) WebsiteRunner(ctx context.Context, node string, rl *realm.Realm, leaf string, revs map[string]string) (gungnir.Runner, error) {
+	return r.snapshotRunner(ctx, SnapshotKey(node, rl, leaf), rl, revs, true)
 }
 
 // snapshotRunner is SnapshotRunner; withServices false starts the sandbox with no service, for a snapshot
 // whose commands run no part of the product (the release's build).
-func (r *Run) snapshotRunner(ctx context.Context, node string, rl *realm.Realm, revs map[string]string, withServices bool) (gungnir.Runner, error) {
+func (r *Run) snapshotRunner(ctx context.Context, key string, rl *realm.Realm, revs map[string]string, withServices bool) (gungnir.Runner, error) {
 	if r.Sandbox == nil {
 		return nil, nil
 	}
-	key, dir := "snapshot/"+node+"/"+rl.Name, filepath.Join(r.Dir, "snapshot", node, rl.Name)
+	dir := filepath.Join(r.Dir, filepath.FromSlash(key))
 	sources, err := r.snapshotSources(ctx, revs)
 	if err != nil {
 		return nil, &SnapshotError{err}

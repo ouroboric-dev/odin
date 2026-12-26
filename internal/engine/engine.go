@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -488,26 +489,30 @@ func runChecks(ctx context.Context, r *run.Run, n schema.Node, attempt int, name
 	if err != nil {
 		return &nodeFailure{err}
 	}
-	return runChecksWith(ctx, r, n, attempt, names, rl, false, func(argv []string, logPath string) (error, error) {
+	return runChecksWith(ctx, r, n, attempt, names, rl, nil, func(argv []string, logPath string) (error, error) {
 		return command(ctx, r, n.ID, repo, dir, argv, time.Duration(n.Timeout), logPath)
 	})
 }
 
 // runChecksWith is runChecks with the checks of realm rl, each run by exec, which returns the command's
-// failure and, apart from it, Odin's own. An acceptance check (acceptance) is one of several realms': its log
-// and its check_result line name the realm.
-func runChecksWith(ctx context.Context, r *run.Run, n schema.Node, attempt int, names []string, rl *realm.Realm, acceptance bool, exec func(argv []string, logPath string) (cmdErr, err error)) error {
+// failure and, apart from it, Odin's own. An acceptance check (accept) is one of several realms': its log
+// and its check_result line name the realm, and those of one website of several the website too.
+func runChecksWith(ctx context.Context, r *run.Run, n schema.Node, attempt int, names []string, rl *realm.Realm, accept *acceptance, exec func(argv []string, logPath string) (cmdErr, err error)) error {
 	for _, c := range names {
 		argv := rl.Pack.Checks[c]
-		if acceptance && c == ScenariosRung && rl.Pack.Scenarios != nil { // the realm's scenarios block defines it (run.DefinesAcceptance)
+		if accept != nil && c == ScenariosRung && rl.Pack.Scenarios != nil { // the realm's scenarios block defines it (run.DefinesAcceptance)
 			argv = rl.Pack.Scenarios.Check
 		}
 		if len(argv) == 0 {
 			return &nodeFailure{fmt.Errorf("the realm %s defines no check %s", rl.Name, c)}
 		}
-		logName, realmName := fmt.Sprintf("%s-%d-%s.log", n.ID, attempt, c), ""
-		if acceptance {
+		logName, realmName, website, note, rest := fmt.Sprintf("%s-%d-%s.log", n.ID, attempt, c), "", "", "", ""
+		if accept != nil {
 			logName, realmName = fmt.Sprintf("%s-%d-%s-%s.log", n.ID, attempt, c, rl.Name), rl.Name
+			if website = accept.website; website != "" {
+				logName = fmt.Sprintf("%s-%d-%s-%s-%s.log", n.ID, attempt, c, rl.Name, url.PathEscape(website))
+				note, rest = "the website "+website, accept.rest()
+			}
 		}
 		logPath := filepath.Join(r.Dir, "logs", logName)
 		cmdErr, err := exec(argv, logPath)
@@ -518,14 +523,31 @@ func runChecksWith(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 		if cmdErr != nil {
 			result = c + ": " + cmdErr.Error()
 		}
-		if err := r.Log(gungnir.Event{Name: gungnir.EventCheckResult, Node: n.ID, Attempt: attempt, Result: result, Realm: realmName}); err != nil {
+		if err := r.Log(gungnir.Event{Name: gungnir.EventCheckResult, Node: n.ID, Attempt: attempt, Result: result, Realm: realmName, Note: note}); err != nil {
 			return err
 		}
 		if cmdErr != nil {
-			return &checkFailed{name: c, err: cmdErr, log: logPath}
+			return &checkFailed{name: c, err: cmdErr, log: logPath, website: website, rest: rest}
 		}
 	}
 	return nil
+}
+
+// acceptance is what an acceptance check is about: a website, when the project has several, and how many come after it.
+type acceptance struct {
+	website string
+	left    int
+}
+
+// rest says what became of the other websites when this one failed: those before it passed.
+func (a acceptance) rest() string {
+	switch a.left {
+	case 0:
+		return "every other website passed"
+	case 1:
+		return "1 other website was not checked yet"
+	}
+	return fmt.Sprintf("%d other websites were not checked yet", a.left)
 }
 
 // checkFailed is a check that ran and failed: the work's failure, which a gate may send back to the
@@ -534,9 +556,15 @@ type checkFailed struct {
 	name string
 	err  error
 	log  string
+
+	website string // of an acceptance check of one website of several, with what became of the others in rest
+	rest    string
 }
 
 func (c *checkFailed) Error() string {
+	if c.website != "" {
+		return fmt.Sprintf("check %s of the website %s failed: %v (output: %s); %s", c.name, c.website, c.err, c.log, c.rest)
+	}
 	return fmt.Sprintf("check %s failed: %v (output: %s)", c.name, c.err, c.log)
 }
 

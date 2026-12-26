@@ -280,6 +280,108 @@ func (s *Setup) acceptanceRealms(check string, extra []*realm.Realm) ([]*realm.R
 	return slices.DeleteFunc(all, func(r *realm.Realm) bool { return !DefinesAcceptance(r, check) }), nil
 }
 
+// AcceptanceRun is one run of an acceptance check at a pointer move: the check of Realm on the whole project, or, with
+// Leaf, on that website (change changes-across-repositories, R20). Realm then has the shape of the leaf.
+type AcceptanceRun struct {
+	Realm *realm.Realm
+	Leaf  string // the path of the website; "" when the check is about none
+	API   string // the path of the API that Leaf consumes; "" for none, or when it is not one
+}
+
+// AcceptanceRuns are the runs of the acceptance check at a move: one for each realm that defines it (AcceptanceRealms), but
+// one for each leaf of a realm whose leaves keep a copy of an API's contract, in the order of their paths. The scenarios
+// check, and every check of a run with no sandbox, run once for each realm. It is an error when the realm's check cannot
+// be told that a leaf consumes no API, and the project has one that the check would take for the leaf's.
+func (s *Setup) AcceptanceRuns(check string) ([]AcceptanceRun, error) {
+	realms, err := s.AcceptanceRealms(check)
+	if err != nil {
+		return nil, err
+	}
+	var runs []AcceptanceRun
+	for _, rl := range realms {
+		var websites []AcceptanceRun
+		if s.Config.Sandbox != nil && check != ScenariosCheck && rl.Pack.Leaf != nil && rl.Pack.Leaf.ContractCopy != nil {
+			if websites, err = s.websites(rl.Name, check); err != nil {
+				return nil, err
+			}
+		}
+		if len(websites) == 0 {
+			websites = []AcceptanceRun{{Realm: rl}}
+		}
+		runs = append(runs, websites...)
+	}
+	return runs, nil
+}
+
+// websites are the runs of the check on each leaf of the realm.
+func (s *Setup) websites(realmName, check string) ([]AcceptanceRun, error) {
+	var runs []AcceptanceRun
+	for _, leaf := range s.projectLeaves() {
+		rl, err := s.RealmOf(leaf)
+		if err != nil {
+			return nil, err
+		}
+		if rl.Name != realmName || !DefinesAcceptance(rl, check) {
+			continue
+		}
+		if rl.Standalone {
+			if err := s.checkStandaloneCommand(rl, leaf, check); err != nil {
+				return nil, err
+			}
+		}
+		owners, err := s.ContractOwners(leaf)
+		if err != nil {
+			return nil, err
+		}
+		one := AcceptanceRun{Realm: rl, Leaf: leaf}
+		if len(owners) == 1 {
+			one.API = owners[0]
+		}
+		runs = append(runs, one)
+	}
+	return runs, nil
+}
+
+// checkStandaloneCommand refuses the check on the standalone leaf when its realm rl runs the same command as for a leaf
+// with an API, and the project has an API: a realm from before the command looks at the project to tell them apart.
+func (s *Setup) checkStandaloneCommand(rl *realm.Realm, leaf, check string) error {
+	pinned := s.Realms.Realms[rl.Name]
+	if pinned == nil {
+		pinned = s.GraphPack
+	}
+	if !slices.Equal(pinned.Pack.Checks[check], rl.Pack.Checks[check]) {
+		return nil
+	}
+	for _, other := range s.projectLeaves() {
+		o, err := s.RealmOf(other)
+		if err != nil {
+			return err
+		}
+		if o.Pack.Leaf != nil && o.Pack.Leaf.Contract != "" {
+			return fmt.Errorf("the realm %s %s has no command of its acceptance check %s for a website that consumes nothing, as %s, and could take the API %s for its own: pin a newer version of that realm (realm_version of each of its leaves in %s)",
+				rl.Name, rl.Version, check, leaf, other, schema.UmbrellaFile)
+		}
+	}
+	return nil
+}
+
+// ContractOwners are the leaves that the leaf at repo consumes and whose realm owns an API's contract.
+func (s *Setup) ContractOwners(repo string) ([]string, error) {
+	var owners []string
+	if u := s.Project.Umbrella; u != nil {
+		for _, q := range u.Children[repo].Consumes {
+			rl, err := s.RealmOf(q)
+			if err != nil {
+				return nil, err
+			}
+			if rl.Pack.Leaf != nil && rl.Pack.Leaf.Contract != "" {
+				owners = append(owners, q)
+			}
+		}
+	}
+	return owners, nil
+}
+
 // CheckAcceptance refuses, before any leaf exists or any sandbox starts, a graph whose nodes ask for an
 // acceptance check that no leaf's realm defines, and, with a sandbox, a realm that defines one and names no
 // acceptance stack to run it on. extra are the realms of the leaves init is about to create. A project with
@@ -304,6 +406,9 @@ func (s *Setup) CheckAcceptance(extra []*realm.Realm) error {
 				if r.Acceptance == "" {
 					return fmt.Errorf("node %s runs acceptance checks, which need a sandbox that holds a snapshot of the project; the realm %s defines the check %s and names no acceptance stack (sandbox.acceptance in its pack.yaml)", n.ID, r.Name, c)
 				}
+			}
+			if _, err := s.AcceptanceRuns(c); err != nil {
+				return err
 			}
 		}
 	}

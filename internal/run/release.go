@@ -348,7 +348,7 @@ func (s *sandboxReleaser) Build(ctx context.Context, spec ReleaseSpec) (dir stri
 	}
 	// No service: a build needs none, and a sandbox with services did not stop on the real engine (its
 	// Down failed on a running postgres container), which would refuse every grade with a release.
-	runner, err := r.snapshotRunner(bctx, releaseNode, s.realm, spec.Revs, false)
+	runner, err := r.snapshotRunner(bctx, SnapshotKey(releaseNode, s.realm, ""), s.realm, spec.Revs, false)
 	if err != nil {
 		return "", ended(err)
 	}
