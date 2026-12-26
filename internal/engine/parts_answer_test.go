@@ -53,6 +53,33 @@ func TestAnApprovalLooksAgain(t *testing.T) {
 	ends(t, r)
 }
 
+// Only a note can be given with an approval at part-done, since no stage reads what is decided there.
+func TestPartDoneTakesNoDecisions(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "a.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	isMerged(r, api)
+	before := ledgerText(t, r)
+	for _, d := range []schema.Decisions{
+		{Decisions: []schema.Decision{{ID: "scope", Text: "Leave the page out."}}},
+		{Decisions: []schema.Decision{{ID: "note-part-done", Text: "Merged."}, {ID: "scope", Text: "Leave the page out."}}},
+	} {
+		if err := Approve(bg, r, "part-done", d); err == nil || !strings.Contains(err.Error(), "no stage reads a decision or an answer that is given at part-done") {
+			t.Errorf("Approve(%+v) = %v", d, err)
+		}
+	}
+	if err := onlyANote(schema.Decisions{Answers: []schema.Answer{{Question: "q1", Text: "Yes."}}}); err == nil {
+		t.Error("an answer to a question of the design is taken")
+	}
+	if after := ledgerText(t, r); after != before || r.State.PendingGate != gungnir.GatePartDone {
+		t.Errorf("a refused answer changed the run:\n%s", after)
+	}
+	if err := Approve(bg, r, "part-done", Note(r, "part-done", "Merged.")); err != nil {
+		t.Errorf("a note is refused: %v", err)
+	}
+}
+
 // The same approval tries a delivery again that failed, and the gate file then says what is left.
 func TestAnApprovalTriesAFailedDeliveryAgain(t *testing.T) {
 	t.Parallel()
@@ -69,7 +96,7 @@ func TestAnApprovalTriesAFailedDeliveryAgain(t *testing.T) {
 	}
 	out := standsAt(t, r, report, api)
 	text, err := os.ReadFile(filepath.Join(r.Dir, "gates", "part-done-2.md"))
-	if err != nil || !strings.Contains(out.Waits[0].Line(), "merge the pull request") || !strings.Contains(string(text), out.Waits[0].Line()) {
+	if err != nil || !strings.Contains(out.Waits[0].Line(), "open a pull request there") || !strings.Contains(string(text), out.Waits[0].Line()) {
 		t.Errorf("the line is %q, and the gate file (%v)\n%s", out.Waits[0].Line(), err, text)
 	}
 	if at := branchIn(t, r, api); at != r.State.Leaves[api].Landed {

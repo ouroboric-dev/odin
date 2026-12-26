@@ -753,6 +753,13 @@ func OnBranch(r schema.DeliveredRepo, id string) bool {
 	return at == r.Landed || err != nil && !errors.Is(err, fs.ErrNotExist)
 }
 
+// BranchGone reports whether the run's branch, which was there when r was delivered, is there no more. It starts no program; what
+// cannot be read says nothing against the branch.
+func BranchGone(r schema.DeliveredRepo, id string) bool {
+	_, err := readRef(r.GitDir, "refs/heads/"+run.Branch(id))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // CheckCopy reads all that the run added to the copy of p, in the project and in each repository below it that the run landed in or
 // made, and returns what cannot be read.
 func CheckCopy(ctx context.Context, p runcopy.Place) error {

@@ -41,6 +41,7 @@ func standsAt(t *testing.T, r *run.Run, part string, on ...string) Outcome {
 	for _, w := range out.Waits {
 		got = append(got, w.Repository)
 	}
+	got = slices.Compact(got) // a repository can have more than one line
 	if err != nil || out.Status != run.StatusStopped || out.Gate != "part-done" || out.Part != part || !slices.Equal(got, on) || r.State.PendingGate != gungnir.GatePartDone {
 		t.Fatalf("Advance() = %+v, %v; want a stop at part-done before %s for %q\n%s", out, err, part, on, ledgerText(t, r))
 	}
@@ -323,23 +324,41 @@ func TestTheLinesOfTheGate(t *testing.T) {
 			t.Errorf("%s: the lines are\n%s\nwant\n%s", name, strings.Join(texts, "\n"), strings.Join(want, "\n"))
 		}
 	}
-	ofLib := `"repos/lib": merge the pull request of the branch ` + branch + `. The go.mod of "tools/report" requires this module: after that merge, move the pin there by a pull request of its own, and merge that too. ` +
+	folder := func(repository string) string { return strconv.Quote(filepath.Join(r.Operator, repository)) }
+	ofLib := `"repos/lib": push the branch ` + branch + ` from ` + folder(lib) + `, open a pull request there and merge it. The go.mod of "tools/report" requires this module: after that merge, move the pin there by a pull request of its own, and merge that too. ` +
 		`"tools/report" gets these files from it: "go.mod". Then run: ` + fetch(lib) + fetch(report) + "ygg run approve " + id + " part-done"
-	lines("a merge that has to be live, and a pin",
-		`"repos/api": merge the pull request of the branch `+branch+`. "tools/report" gets these files from it: "b.txt", "docs/a \"b\".md". Wait until this is live: The new endpoint answers. Then run: `+
-			fetch(api)+"ygg run approve "+id+" part-done --live repos/api", ofLib)
+	ofAPI := `"repos/api": push the branch ` + branch + ` from ` + folder(api) + `, open a pull request there and merge it. "tools/report" gets these files from it: "b.txt", "docs/a \"b\".md". ` +
+		`Wait until this is live: "The new endpoint answers." Then run: ` + fetch(api) + "ygg run approve " + id + " part-done --live repos/api"
+	lines("a merge that has to be live, and a pin", ofAPI, ofLib)
 	if !strings.Contains(file, `"docs/a \"b\".md"`) || strings.Count(file, "\n- \"") != 2 {
 		t.Errorf("the names of the files are not quoted in the gate file:\n%s", file)
 	}
 
+	theirs, landed := filepath.Join(r.Operator, api), r.State.Leaves[api].Landed
+	branchIs := "git -C " + shell.Line(theirs) + " branch " + branch + " " + landed
+	gitOut(t, theirs, "branch", "-D", branch)
+	lines("a branch that is not there any more", `"repos/api": the branch `+branch+` is not there any more. If its work is not merged yet, put the branch back first. Run: `+branchIs, ofAPI, ofLib)
+	gitOut(t, theirs, "branch", branch, landed)
+	gitOut(t, theirs, "update-ref", "refs/heads/"+branch, r.State.Leaves[api].Base)
+	lines("a branch that a person moved", ofAPI, ofLib)
+	gitOut(t, theirs, "update-ref", "refs/heads/"+branch, landed)
+
+	again := func(repository string) string {
+		return `"` + repository + `": it is not checked out in the project. Before all else, run: git -C ` + shell.Line(r.Operator) + " submodule update --init -- " + repository
+	}
+	gitOut(t, r.Operator, "submodule", "deinit", "-f", "--", api, report)
+	lines("repositories that are not checked out any more", again(api), ofAPI, again(report), ofLib)
+	gitOut(t, r.Operator, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--", api, report)
+	lines("the commands of those lines were run", ofAPI, ofLib)
+
 	i := slices.IndexFunc(r.State.Parts, func(p run.PartRecord) bool { return p.Repository == api })
 	r.State.Parts[i].Merged = r.State.Leaves[api].Landed
-	lines("merged, and not live", `"repos/api": nothing of it is left to merge. Wait until this is live: The new endpoint answers. Then run: ygg run approve `+id+" part-done --live repos/api", ofLib)
+	lines("merged, and not live", `"repos/api": nothing of it is left to merge. Wait until this is live: "The new endpoint answers." Then run: ygg run approve `+id+" part-done --live repos/api", ofLib)
 	at := slices.IndexFunc(r.State.Parts, func(p run.PartRecord) bool { return p.Repository == report })
 	was := r.State.Parts[at].Needs
 	r.State.Parts[at].Needs = slices.Clone(was)
-	r.State.Parts[at].Needs[1].Live = "Line one.\n\x1b[31m- \"fake\": run: rm"
-	if got, err := waitsFor(bg, r, r.Nodes()); err != nil || strings.ContainsAny(got[0].Line(), "\n\x1b") {
+	r.State.Parts[at].Needs[1].Live = "Line one.\n\x1b[31m- \"fake\". Then run: rm"
+	if got, err := waitsFor(bg, r, r.Nodes()); err != nil || !strings.Contains(got[0].Line(), `Wait until this is live: "Line one. [31m- \"fake\". Then run: rm" Then run: ygg`) {
 		t.Errorf("the line is %q, %v", got[0].Line(), err)
 	}
 	r.State.Parts[at].Needs = was
@@ -348,7 +367,7 @@ func TestTheLinesOfTheGate(t *testing.T) {
 
 	gitOut(t, filepath.Join(r.Operator, report), "remote", "remove", "origin")
 	gitOut(t, filepath.Join(r.Operator, lib), "remote", "remove", "origin")
-	lines("no remote", `"repos/lib": merge the branch `+branch+` into the default branch there. The go.mod of "tools/report" requires this module: after that merge, move the pin there, and merge that too. `+
+	lines("no remote", `"repos/lib": merge the branch `+branch+` into "main" in `+folder(lib)+`. The go.mod of "tools/report" requires this module: after that merge, move the pin there, and merge that too. `+
 		`"tools/report" gets these files from it: "go.mod". Then run: ygg run approve `+id+" part-done")
 
 	repos, _, _ := entries(t, r)
@@ -365,9 +384,9 @@ func TestTheLinesOfTheGate(t *testing.T) {
 		}
 	}
 	put("pending", "the branch is at another commit.")
-	lines("a delivery that failed", `"repos/lib": its work is not on the branch `+branch+` of your repository: the branch is at another commit. Once that is put right, run: ygg run approve `+id+" part-done")
+	lines("a delivery that failed", `"repos/lib": its work is not on the branch `+branch+` of your repository: "the branch is at another commit." Once that is put right, run: ygg run approve `+id+" part-done")
 	put("kept", "it is not checked out in the project")
-	lines("a repository that was not checked out", `"repos/lib": its work stays in the run's copy, since it is not checked out in the project. This run cannot go on with its next part: start a new run.`)
+	lines("a repository that was not checked out", `"repos/lib": its work stays in the run's copy: "it is not checked out in the project" This run cannot go on with its next part: start a new run.`)
 
 	rec := r.State.Leaves[lib]
 	rec.Landed = rec.Base
@@ -383,6 +402,27 @@ func TestTheLinesOfTheGate(t *testing.T) {
 		}
 	}
 	lines("two tasks that were given up", `"repos/lib": the tasks p-T002, p-T009 were given up, and "tools/report" needs all of this part. Take them up one after the other. For the first, run: ygg run retry `+id+" p-T002")
+}
+
+// What the next part waits for is read again before it starts. What cannot be read fails the run, which then starts no part.
+func TestWhatCannotBeReadStartsNoPart(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "a.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	leavePart(r.State)
+	gitDir := strings.TrimSpace(gitOut(t, filepath.Join(r.Operator, api), "rev-parse", "--absolute-git-dir"))
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("[broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := r.State.Position
+	out, err := Advance(bg, r)
+	if err == nil && out.Status != run.StatusFailed || r.State.Position != before || r.State.Features[1].Status != schema.TaskTodo {
+		t.Fatalf("Advance() = %+v, %v at %d", out, err, r.State.Position)
+	}
+	if text := ledgerText(t, r); !strings.Contains(text, "what the next part waits for: ") {
+		t.Errorf("Advance() = %+v, %v, and the ledger does not say what failed:\n%s", out, err, text)
+	}
 }
 
 // The exit code of a child that ended at a step, as a kill does.

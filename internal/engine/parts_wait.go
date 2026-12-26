@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,22 +85,21 @@ func waitsFor(ctx context.Context, r *run.Run, nodes []schema.Node) ([]Wait, err
 			continue
 		}
 		seen[need.Repository] = true
-		w, err := waitFor(ctx, r, part, need.Repository)
+		more, err := waitFor(ctx, r, part, need.Repository)
 		if err != nil {
 			return nil, err
 		}
-		if w != nil {
-			waits = append(waits, *w)
-		}
+		waits = append(waits, more...)
 	}
 	return waits, nil
 }
 
-// waitFor is what part waits for in the part of repository, nil when each of its needs there is met.
-func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository string) (*Wait, error) {
+// waitFor is what part waits for in the part of repository, nothing when each of its needs there is met. Each line has one command
+// at most, at its end. What has to be put right first comes first.
+func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository string) ([]Wait, error) {
 	s := r.State
-	do := func(sentences ...string) *Wait {
-		return &Wait{Repository: repository, Do: strings.Join(sentences, " ")}
+	do := func(sentences ...string) []Wait {
+		return []Wait{{Repository: repository, Do: strings.Join(sentences, " ")}}
 	}
 	if tasks := givenUpIn(s, repository); len(tasks) > 0 {
 		what := fmt.Sprintf("the task %s was given up, and %q needs all of this part. To take it up again and go on, run:", tasks[0], part.Repository)
@@ -130,7 +131,7 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 	untilLive := ""
 	if !isLive {
 		approve = s.Command("run approve", string(gungnir.GatePartDone), "--live", repository)
-		untilLive = "Wait until this is live: " + spoken(live)
+		untilLive = "Wait until this is live: " + spoken(live...)
 	}
 	switch {
 	case merged && isLive:
@@ -145,9 +146,9 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 	}
 	switch e := entries[repository]; {
 	case e.State == partKept:
-		return do("its work stays in the run's copy, since", spoken([]string{e.Reason}), "This run cannot go on with its next part: start a new run."), nil
+		return do("its work stays in the run's copy:", spoken(e.Reason), "This run cannot go on with its next part: start a new run."), nil
 	case e.State != partDelivered:
-		return do(fmt.Sprintf("its work is not on the branch %s of your repository:", branch), spoken([]string{cmp.Or(e.Reason, "it was not delivered")}),
+		return do(fmt.Sprintf("its work is not on the branch %s of your repository:", branch), spoken(cmp.Or(e.Reason, "it was not delivered")),
 			"Once that is put right, run:", s.Command("run approve", string(gungnir.GatePartDone))), nil
 	}
 	theirs, err := operatorsPin(ctx, r, repository)
@@ -162,9 +163,18 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 	if err != nil {
 		return nil, err
 	}
-	steps := []string{fmt.Sprintf("merge the branch %s into the default branch there.", branch)}
+	waits, err := checkOutFirst(r, repository)
+	if err != nil {
+		return nil, err
+	}
+	if delivery.BranchGone(entries[repository], s.ID) {
+		waits = append(waits, do(fmt.Sprintf("the branch %s is not there any more. If its work is not merged yet, put the branch back first. Run:", branch),
+			shell.Line("git", "-C", folderOf(r, repository), "branch", branch, entries[repository].Landed))...)
+	}
+	folder := metrics.Clean(strconv.Quote(folderOf(r, repository)))
+	steps := []string{fmt.Sprintf("merge the branch %s into %s in %s.", branch, cmp.Or(quotedName(theirs.Default), "the default branch"), folder)}
 	if theirs.Origin {
-		steps[0] = fmt.Sprintf("merge the pull request of the branch %s.", branch)
+		steps[0] = fmt.Sprintf("push the branch %s from %s, open a pull request there and merge it.", branch, folder)
 	}
 	commands := fetchOf(r, repository, theirs)
 	if pinned {
@@ -174,6 +184,11 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 		}
 		steps = append(steps, fmt.Sprintf("The go.mod of %q requires this module: after that merge, move the pin there%s, and merge that too.", part.Repository, by))
 		commands = append(commands, fetchOf(r, part.Repository, next)...)
+		more, err := checkOutFirst(r, part.Repository)
+		if err != nil {
+			return nil, err
+		}
+		waits = append(waits, more...)
 	}
 	if len(files) > 0 {
 		slices.Sort(files)
@@ -182,7 +197,7 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, repository st
 	if untilLive != "" {
 		steps = append(steps, untilLive)
 	}
-	return do(append(steps, "Then run:", inOrder(append(commands, approve)))...), nil
+	return append(waits, do(append(steps, "Then run:", inOrder(append(commands, approve)))...)...), nil
 }
 
 // The states of an entry of delivery.json that a wait asks about.
@@ -202,13 +217,37 @@ func givenUpIn(s *run.State, repository string) []string {
 	return ids
 }
 
-// spoken is what a planner or a program said, as sentences on one line, with no character that a terminal would act on.
-func spoken(texts []string) string {
+// spoken is what a planner or a program said, between quote marks as the name of a file is, so that nobody takes it for words of
+// Odin. It is on one line, with no character that a terminal would act on.
+func spoken(texts ...string) string {
 	var out []string
 	for _, text := range texts {
-		out = append(out, strings.TrimRight(strings.TrimSpace(metrics.Clean(text)), ".")+".")
+		out = append(out, metrics.Clean(text))
 	}
-	return strings.Join(out, " ")
+	return quoted(out)
+}
+
+// quotedName is name between quote marks, "" for none.
+func quotedName(name string) string {
+	if name == "" {
+		return ""
+	}
+	return metrics.Clean(strconv.Quote(name))
+}
+
+// folderOf is the folder of repository in the operator's project.
+func folderOf(r *run.Run, repository string) string {
+	return filepath.Join(cmp.Or(r.Operator, r.Project), repository)
+}
+
+// checkOutFirst is the line for a repository that the project does not have checked out any more, none for one that it has. Without
+// its .git, git takes the folder for a part of the project, and each command there is for the project.
+func checkOutFirst(r *run.Run, repository string) ([]Wait, error) {
+	if _, err := os.Lstat(filepath.Join(folderOf(r, repository), ".git")); !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return []Wait{{repository, "it is not checked out in the project. Before all else, run: " +
+		shell.Line("git", "-C", cmp.Or(r.Operator, r.Project), "submodule", "update", "--init", "--", repository)}}, nil
 }
 
 // operatorsPin is the pin of repository in the project, with how the operator's repository stands to it.
@@ -243,7 +282,7 @@ func fetchOf(r *run.Run, repository string, pin runcopy.Pin) []string {
 	if !pin.Origin {
 		return nil
 	}
-	return []string{shell.Line("git", "-C", filepath.Join(cmp.Or(r.Operator, r.Project), repository), "fetch", "origin")}
+	return []string{shell.Line("git", "-C", folderOf(r, repository), "fetch", "origin")}
 }
 
 // inOrder is the commands as one line for a shell, each only when the one before it went well. A phrase that stands for a command
@@ -268,7 +307,9 @@ func stopAtPart(r *run.Run, nodes []schema.Node, waits []Wait) (Outcome, error) 
 	reached("the gate file")
 	var on []string
 	for _, w := range waits {
-		on = append(on, w.Repository)
+		if !slices.Contains(on, w.Repository) {
+			on = append(on, w.Repository)
+		}
 	}
 	if err := r.Log(gungnir.Event{Name: gungnir.EventGatePending, Node: n.ID, Gate: string(gungnir.GatePartDone), GateFile: file,
 		Note: fmt.Sprintf("%s: the part %q waits for %s", gungnir.GatePartDone, partAt(s, nodes), quoted(on))}); err != nil {

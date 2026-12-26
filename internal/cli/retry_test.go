@@ -258,12 +258,15 @@ func TestARunThatWaitsBeforeAPart(t *testing.T) {
 			t.Errorf("%q wrote to the ledger", args)
 		}
 	}
+	if code, out, errOut := ygg(t, "view", "status", id, "--project", dir); code != ExitDone || !strings.Contains(out, "\nwaiting:  part-done, before ") {
+		t.Errorf("status: exit %d, without the name that approve takes:\n%s%s", code, out, errOut)
+	}
 	if code, _, errOut := ygg(t, "run", "reject", id, "part-done", "--reason", "No.", "--project", dir); code != ExitRefused {
 		t.Errorf("reject: exit %d, %s", code, errOut)
 	}
 	// The retry builds the task and goes on. This run is in place, so nothing can be delivered, and the part waits for that now.
 	code, out, errOut := ygg(t, "run", "retry", id, "gallery-T002", "--project", dir)
-	if code != ExitStopped || !strings.Contains(out, "\n- \""+on+"\": its work is not on the branch "+run.Branch(id)+" of your repository: it was not delivered. Once that is put right, run: ygg run approve "+id+" part-done") {
+	if code != ExitStopped || !strings.Contains(out, "\n- \""+on+"\": its work is not on the branch "+run.Branch(id)+" of your repository: \"it was not delivered\" Once that is put right, run: ygg run approve "+id+" part-done") {
 		t.Errorf("retry: exit %d, want %d:\n%s%s", code, ExitStopped, out, errOut)
 	}
 	if s, err = run.LoadState(runDir); err != nil || s.Features[1].ID != "gallery-T002" || s.Features[1].Status != schema.TaskDone {

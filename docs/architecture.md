@@ -170,13 +170,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   met by the landed commit or by the merge, as at the plan gate. A task that was given up meets none. While something is missing
   the run stops at `part-done`, in every mode. No later part goes ahead, no task of the waiting part is blocked, and the run has
   no session, no sandbox and no lock. Its pending node is the first one of the part, and the commands take the gate's name
-  (`State.WaitsAt`). The gate file, `gates/part-done-<n>.md` for the n-th part, and the output have one line for each part
-  that is waited for. It says what to do and gives the whole command: merge, then `git fetch` in each repository where
-  something was merged, then `ygg run approve <run-id> part-done`. The fetch is left out where there is no `origin`. A delivery that
-  failed gives its reason. A given-up task names `ygg run retry`, which ends this wait and no other. A direct requirement in the
+  (`State.WaitsAt`). The gate file, `gates/part-done-<n>.md` for the n-th part, and the output have a line for each part
+  that is waited for. It says where the work is and gives the whole command: push the branch, open a pull request and merge it, or
+  merge the branch into the default one where there is no `origin`; then `git fetch` in each repository where
+  something was merged, then `ygg run approve <run-id> part-done`. The fetch is left out where there is no `origin`. A line of
+  its own comes first for a repository that is not checked out any more (`git submodule update --init`, since git would take the
+  folder for a part of the project) and for a branch that was deleted (`delivery.BranchGone`; the command puts it back at the landed
+  commit). What the plan and a failed delivery say is between quote marks. A given-up task names `ygg run retry`, which ends this wait and no other. A direct requirement in the
   `go.mod` of the waiting repository says that the pin is to be moved there first. `ygg run approve` tries a failed delivery again
   and asks once more: with something still missing the run stays, the gate file is written again, and the ledger gets no
-  `gate_approved`. `ygg run reject` is refused. So no run ends with a part that is held back: it stops before the first part that needs it. A part in which nothing landed has nothing to merge. Nothing in this version
+  `gate_approved`. It takes a note, and refuses decisions and answers, which no stage would read. `ygg run reject` is refused. So no run ends with a part that is held back: it stops before the first part that needs it. A part in which nothing landed has nothing to merge. Nothing in this version
   records a merge or the word on what is live, and no plan of several parts starts yet.
 - Finishes a delivery with `ygg run resume` (`internal/cli/deliver.go`). The command looks at `run.json` and `delivery.Undelivered` before
   it reads a config, sends a tracker update that waits or opens the run, so nothing but the copy and the operator's repositories

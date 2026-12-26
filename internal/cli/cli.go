@@ -880,7 +880,11 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		}
 	}
 	if s.Pending != "" {
-		fmt.Fprintf(c.out, "waiting:  %s (%s)\n", s.Pending, s.PendingGate)
+		if at := s.WaitsAt(); at != s.Pending { // no node of the graph has that name
+			fmt.Fprintf(c.out, "waiting:  %s, before %s\n", at, s.Pending)
+		} else {
+			fmt.Fprintf(c.out, "waiting:  %s (%s)\n", at, s.PendingGate)
+		}
 	}
 	for _, why := range owed {
 		fmt.Fprintf(c.out, "delivery: %s\n", why)
