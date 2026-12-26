@@ -64,6 +64,9 @@ func runInit(ctx context.Context, r *run.Run, n schema.Node) error {
 	if err := r.Setup.CheckAcceptance(leafRealms); err != nil {
 		return &nodeFailure{err}
 	}
+	if err := r.Setup.CheckNewLeaves(set, spec.Leaves); err != nil {
+		return &nodeFailure{fmt.Errorf("the leaves of the spec can't be checked at a move, so nothing was created; change them in the spec: %w", err)}
+	}
 	if err := r.Setup.CheckNeedsWith(runtime, leafRealms); err != nil {
 		return &nodeFailure{err}
 	}

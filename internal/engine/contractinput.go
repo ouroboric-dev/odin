@@ -50,18 +50,9 @@ func apiContractOf(ctx context.Context, r *run.Run, n schema.Node) (apiContract,
 	if rl.Pack.Leaf == nil || rl.Pack.Leaf.ContractCopy == nil {
 		return apiContract{None: "this leaf's realm keeps no copy of another leaf's contract"}, nil
 	}
-	var owners []string
-	var owner *realm.Realm
-	if u := r.Setup.Project.Umbrella; u != nil {
-		for _, q := range u.Children[n.Repo].Consumes {
-			qr, err := r.Setup.RealmOf(q)
-			if err != nil {
-				return apiContract{}, &nodeFailure{err}
-			}
-			if qr.Pack.Leaf != nil && qr.Pack.Leaf.Contract != "" {
-				owners, owner = append(owners, q), qr
-			}
-		}
+	owners, err := r.Setup.ContractOwners(n.Repo)
+	if err != nil {
+		return apiContract{}, &nodeFailure{err}
 	}
 	switch len(owners) {
 	case 0:
@@ -69,6 +60,10 @@ func apiContractOf(ctx context.Context, r *run.Run, n schema.Node) (apiContract,
 	case 1:
 	default:
 		return apiContract{None: fmt.Sprintf("this leaf consumes %d leaves that own a contract (%s), and its realm keeps one copy", len(owners), strings.Join(owners, ", "))}, nil
+	}
+	owner, err := r.Setup.RealmOf(owners[0])
+	if err != nil {
+		return apiContract{}, &nodeFailure{err}
 	}
 	c := apiContract{Leaf: owners[0], File: owner.Pack.Leaf.Contract, Copy: rl.Pack.Leaf.ContractCopy.Path}
 	c.Data, c.Commit, err = r.RecordedFile(ctx, c.Leaf, c.File, maxAPIContract)
