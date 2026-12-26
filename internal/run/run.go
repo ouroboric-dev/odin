@@ -879,10 +879,28 @@ func (r *Run) startLeaf(ctx context.Context, l *leaf.Leaf, repo string) (LeafRec
 	if err != nil {
 		return LeafRecord{}, err
 	}
+	if at, err := l.Rev(ctx, "refs/heads/"+rec.Branch); err == nil && at == base {
+		return rec, takeBranch(ctx, l, rec.Branch)
+	}
 	if _, err := l.StartBranch(ctx, rec.Branch, base); err != nil {
 		return LeafRecord{}, err
 	}
 	return rec, nil
+}
+
+// takeBranch checks out the run's own branch, which stands where it started and has no record: a kill came between the
+// two. A leaf with uncommitted changes is refused, as when a branch starts.
+func takeBranch(ctx context.Context, l *leaf.Leaf, branch string) error {
+	if err := l.Guard(); err != nil {
+		return err
+	}
+	if st, err := l.Git(ctx, "status", "--porcelain"); err != nil {
+		return err
+	} else if st != "" {
+		return fmt.Errorf("the leaf %s has uncommitted changes; commit or remove them first:\n%s", l.Dir(), st)
+	}
+	_, err := l.Git(ctx, "switch", "-q", branch)
+	return err
 }
 
 // leafRecord is the record of a leaf that joins the run at head: its branch, the realm that provides it and, in a run

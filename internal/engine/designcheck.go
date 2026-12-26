@@ -45,8 +45,28 @@ func commitDesign(ctx context.Context, r *run.Run, rl *realm.Realm, n schema.Nod
 	if err != nil || why == "" {
 		return "", err
 	}
-	return fmt.Sprintf("the commit does not hold the same design: %s. No task changes design/: put each file of it back as the task found it, and delete what was added. "+
-		"When a person changed design/ on main during the run, no task can mend this: start a new run.", why), nil
+	return fmt.Sprintf("the commit does not hold the same design: %s. No task changes design/: put each file of it back as the task found it, and delete what was added.", why), nil
+}
+
+// designMoved is a person's change to design/ on main during the run. The node stops for a person: the task does not go
+// back, since its session would put the old design back over the person's.
+type designMoved struct{ msg string }
+
+func (d *designMoved) Error() string { return d.msg }
+
+// personsDesign is a *designMoved when design/ changed on main, the commit of main of n's leaf, since the run took the leaf
+// or last landed there (run.DesignMoved). not says what the node did not do.
+func personsDesign(ctx context.Context, r *run.Run, n schema.Node, main, not string) error {
+	rl, err := r.Setup.NodeRealm(n)
+	if err != nil {
+		return &nodeFailure{err}
+	}
+	commit, err := r.DesignMoved(ctx, rl, n.Repo, main)
+	if err != nil || commit == "" {
+		return err
+	}
+	return &designMoved{fmt.Sprintf("a person changed design/ on main of %s during the run (commit %.12s): %s, and main keeps that design. "+
+		"This run checks the website against the design that it started with. Start a new run, which takes the new design, or take the change back on main and resume this one.", n.Repo, commit, not)}
 }
 
 // landsDesign is commitDesign for the landing of merge node n: a *checkFailed, with its log and its line in the ledger,

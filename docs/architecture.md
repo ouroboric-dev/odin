@@ -271,10 +271,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   passed check holds the hash that the check was given, and the land uses the check again only when it is the leaf's.
   The commit holds the same design: before each check of a loop's attempt, and at the landing, Odin compares `design/` of
   the commit itself with the hash the leaf is judged by, on the host, from git (`commitDesign`), with `--design` too. An
-  attempt that breaks the rule fails with a finding that says so, and nothing lands.
+  attempt that breaks the rule fails with a finding that says so, and nothing lands. `init` asks it of its copy of the
+  design input too, and stops when a `.gitattributes` of the website makes git store something else.
+  The run never undoes a person's change of `design/` on `main`. When `design/` of `main` changed since the run took the
+  leaf, or since its last landing there (`run.DesignMoved`), a landing stops before any check, and so does a pointer move
+  that failed or an attempt that breaks the rule above. The node fails for a person, the task does not go back, and `main`
+  keeps the person's design. A new run takes it; once the person takes the change back, a resume goes on.
   A leaf whose `design/` git cannot read stops the run where the leaf joins it, before its branch is made, so a resume
-  goes on once it can be read. The start of a run without `--design` says that the run cannot change the `design/` of a
-  website, and names each website of the project whose `design/` is not sound, cannot be read or is not checked out
+  goes on once it can be read. A kill between the branch and its record is mended too: a branch of the run that stands at
+  the leaf's `main` and has no record is taken. The start of a run without `--design` says that the run cannot change the `design/` of a
+  website, and names the websites of the project whose `design/` is not sound, is missing, cannot be read or is not checked out
   (`Setup.designNotes`); it stops for none of them. With `--design` it names those that cannot be read, which stop the run
   at their first check.
 - Takes a run's resource files: `ygg run --resources DIR` names a folder of reference files with a `resources.yaml`

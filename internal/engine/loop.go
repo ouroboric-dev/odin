@@ -251,6 +251,17 @@ func (l *loopSteps) Check(ctx context.Context, attempt int, name string) (jormun
 	if why, err := commitDesign(ctx, r, rl, n, commit); err != nil {
 		return jormungandr.CheckOutcome{}, err
 	} else if why != "" {
+		if lf, err := r.Leaf(n.Repo); err != nil {
+			return jormungandr.CheckOutcome{}, err
+		} else if main, err := lf.Rev(ctx, "main"); err != nil {
+			return jormungandr.CheckOutcome{}, err
+		} else if err := personsDesign(ctx, r, n, main, "the task stops here"); err != nil {
+			var dm *designMoved
+			if errors.As(err, &dm) {
+				return jormungandr.CheckOutcome{}, &nodeFailure{err}
+			}
+			return jormungandr.CheckOutcome{}, err
+		}
 		res, err := designResult(name, filepath.Join(r.Dir, rel), why)
 		if err != nil {
 			return jormungandr.CheckOutcome{}, err

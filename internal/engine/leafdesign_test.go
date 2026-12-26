@@ -174,42 +174,41 @@ func TestAStartSaysWhatItCannotDoWithTheDesigns(t *testing.T) {
 	unsound["design/logo/.gitignore"] = "*.png\n"
 	broken, _ := ownDesign(t, "")
 	delete(broken, "design/tokens.json")
-	leaves := map[string]map[string]string{"repos/shop": sound, "repos/dotgit": unsound, "repos/half": broken, "repos/none": {}, "repos/shut": sound, "repos/away": unsound}
-	o := websitesSetup(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), "", leaves)
-	o.built = func(p string) {
-		withLeaves(t, p, "repos/dotgit", "repos/half", "repos/none")
+	leaves := map[string]map[string]string{"repos/shop": sound, "repos/dotgit": unsound, "repos/half": broken, "repos/none": {}, "repos/bare": {},
+		"repos/shut": sound, "repos/away": unsound, "repos/far": sound}
+	built := func(p string) {
+		withLeaves(t, p, "repos/dotgit", "repos/half", "repos/none", "repos/bare")
 		unreadable(t, p, "repos/shut")
 	}
-	r := startRealms(t, o)
-	if len(r.Notes) != 6 {
-		t.Fatalf("the start says %d things, want 6:\n%s", len(r.Notes), strings.Join(r.Notes, "\n"))
-	}
-	for i, want := range [][]string{
-		{"cannot change design/ of a website", "on main yourself first"},
-		{"repos/away", "not checked out"},
-		{"repos/dotgit", "logo/.gitignore", "git file"},
-		{"repos/half", "tokens.json"},
-		{"repos/none", "there is no design/"},
-		{"repos/shut", "cannot be read", "partial clone"},
-	} {
-		for _, w := range want {
-			if !strings.Contains(r.Notes[i], w) || strings.Contains(r.Notes[i], "\n") {
-				t.Errorf("the note %q lacks %q, or is more than one line", r.Notes[i], w)
+	says := func(r *run.Run, lines ...[]string) {
+		t.Helper()
+		if len(r.Notes) != len(lines) {
+			t.Fatalf("the start says %d things, want %d:\n%s", len(r.Notes), len(lines), strings.Join(r.Notes, "\n"))
+		}
+		for i, want := range lines {
+			for _, w := range want {
+				if !strings.Contains(r.Notes[i], w) || strings.Contains(r.Notes[i], "\n") {
+					t.Errorf("the note %q lacks %q, or is more than one line", r.Notes[i], w)
+				}
 			}
 		}
 	}
+	o := websitesSetup(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), "", leaves)
+	o.built = built
+	r := startRealms(t, o)
+	says(r,
+		[]string{"cannot change design/ of a website", "on main yourself first"},
+		[]string{"repos/away, repos/far", "Not checked out"},
+		[]string{"repos/bare, repos/none", "no design/"},
+		[]string{"repos/dotgit", "logo/.gitignore", "git file"},
+		[]string{"repos/half", "tokens.json"},
+		[]string{"repos/shut", "cannot be read", "partial clone"})
 	toTheEnd(t, r)
 
 	dir, _ := designFixture(t)
 	o = websitesSetup(t, websiteNodes("shop", "repos/shop"), builds("shop", "a.txt", "a"), dir, leaves)
-	o.built = func(p string) {
-		withLeaves(t, p, "repos/dotgit", "repos/half", "repos/none")
-		unreadable(t, p, "repos/shut")
-	}
-	r = startRealms(t, o)
-	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "repos/shut") || !strings.Contains(r.Notes[0], "cannot be read") || !strings.Contains(r.Notes[0], "partial clone") {
-		t.Errorf("a run with a design input says %q, want one line on the website that cannot be read", r.Notes)
-	}
+	o.built = built
+	says(startRealms(t, o), []string{"repos/shut", "cannot be read", "partial clone"})
 }
 
 func toTheEnd(t *testing.T, r *run.Run) {
@@ -272,7 +271,6 @@ const notTheSame = "the commit does not hold the same design"
 func TestASessionThatChangesTheDesignChangesNoHash(t *testing.T) {
 	t.Parallel()
 	files, hash := ownDesign(t, "")
-	page := "design/reference/playground.html"
 	was := strings.ReplaceAll(strings.TrimSuffix(files[page], "\n"), `"`, `\"`)
 	attempts := builds("one", page, "mine") + strings.TrimPrefix(builds("one", page, was), "  one:\n")
 	r, fake := websites(t, websiteNodes("one", "repos/web")+websiteNodes("two", "repos/web"),
@@ -424,9 +422,16 @@ func TestAResumedRunKeepsTheHash(t *testing.T) {
 	if got := r.State.Leaves["repos/web"].DesignSHA256; got != hash {
 		t.Errorf("the resumed run has the hash %q, want %s", got, hash)
 	}
-	// The task passes with the recorded hash. What would land has the other design by then, so the landing is refused.
-	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusFailed || !strings.Contains(ledgerText(t, r), "one-merge") || !strings.Contains(ledgerText(t, r), notTheSame) {
-		t.Fatalf("Advance() = %+v, %v, want a landing that is refused\n%s", out, err, ledgerText(t, r))
+	// The task passes with the recorded hash. The other design on main is a person's, so the landing stops for them.
+	out, err := Advance(bg, r)
+	if err != nil || out.Status != run.StatusFailed || out.Err == nil || !strings.Contains(out.Err.Error(), "node one-merge: a person changed design/ on main of repos/web") || !strings.Contains(out.Err.Error(), other[:12]) {
+		t.Fatalf("Advance() = %+v, %v, want a landing that stops for the person's commit %s\n%s", out, err, other, ledgerText(t, r))
+	}
+	if web, err = r.Leaf("repos/web"); err != nil {
+		t.Fatal(err)
+	}
+	if main, err := web.Git(bg, "rev-parse", "refs/heads/main"); err != nil || main != other {
+		t.Errorf("main is at %s, %v, want the person's commit %s", main, err, other)
 	}
 	wantHashes(t, r, fake, "repos/web", hash)
 }
@@ -458,4 +463,276 @@ func TestACheckWithTheWebsitesHashIsUsedAgain(t *testing.T) {
 	r, fake := websites(t, nodes, builds("one", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files})
 	toTheEnd(t, r)
 	wantHashes(t, r, fake, "repos/web", hash)
+}
+
+// changesMain commits change, made in the leaf's folder, on the leaf's main as a person does, and puts the leaf back where
+// it was. It returns main.
+func changesMain(t *testing.T, r *run.Run, repo string, change func(dir string)) string {
+	t.Helper()
+	l, err := r.Leaf(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(args ...string) string {
+		t.Helper()
+		out, err := l.Git(bg, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	branch := do("branch", "--show-current")
+	do("switch", "-q", "main")
+	change(l.Dir())
+	do("add", "-A")
+	do("commit", "-q", "-m", "a person's commit")
+	main := do("rev-parse", "HEAD")
+	do("switch", "-q", branch)
+	return main
+}
+
+func putFile(t *testing.T, name, text string) func(dir string) {
+	return func(dir string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+const page = "design/reference/playground.html"
+
+// stoppedBefore is a run of the websites leaves in which a person approves each gate node of nodes.
+func stoppedBefore(t *testing.T, gate, nodes, steps, designDir string, leaves map[string]map[string]string) (*run.Run, *sandboxfake.Sandbox) {
+	t.Helper()
+	o := websitesSetup(t, nodes, steps, designDir, leaves)
+	o.mode, o.roles = "key-points", defaultRoles+"gates:\n  merge: stop\n"
+	r := startRealms(t, o)
+	if out, err := Advance(bg, r); err != nil || out.Status != run.StatusStopped || out.Gate != gate {
+		t.Fatalf("Advance() = %+v, %v, want a stop at %s\n%s", out, err, gate, ledgerText(t, r))
+	}
+	return r, o.sandbox
+}
+
+func approved(t *testing.T, r *run.Run, gate string) Outcome {
+	t.Helper()
+	if err := Approve(bg, r, gate, Note(r, gate, "")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Advance(bg, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+const gatedLanding = "  - { id: one-gate, kind: gate, gate: merge }\n" +
+	"  - { id: one-merge, kind: merge, repo: repos/web, checks: [gate], back_to: one }\n"
+
+func loopOf(id string) string { return strings.SplitAfter(websiteNodes(id, "repos/web"), "\n")[0] }
+
+// The four steps: the task passes, a person commits another design to main, and the landing stops for a person. It does
+// not go back to the task, and main keeps the person's design. A resume says the same again, until the person takes the
+// change back.
+func TestALandingStopsForAPersonWhoChangedTheDesignOnMain(t *testing.T) {
+	t.Parallel()
+	input, _ := designFixture(t)
+	for name, designDir := range map[string]string{"its own": "", "the run's": input} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files, _ := ownDesign(t, "")
+			r, _ := stoppedBefore(t, "one-gate", loopOf("one")+gatedLanding, builds("one", "a.txt", "a"), designDir, map[string]map[string]string{"repos/web": files})
+			main := changesMain(t, r, "repos/web", putFile(t, page, "a person's\n"))
+			sessions := len(eventsNamed(t, r, gungnir.EventNodeStarted))
+			stops := func(out Outcome) {
+				t.Helper()
+				if out.Status != run.StatusFailed || out.Err == nil {
+					t.Fatalf("Advance() = %+v, want a stop\n%s", out, ledgerText(t, r))
+				}
+				for _, want := range []string{main[:12], "design/ on main", "nothing was landed", "new run"} {
+					if !strings.Contains(out.Err.Error(), want) {
+						t.Errorf("the stop does not say %q: %v", want, out.Err)
+					}
+				}
+				web, err := r.Leaf("repos/web")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := web.Rev(bg, "main"); err != nil || got != main {
+					t.Errorf("main is at %s (%v), want the person's %s", got, err, main)
+				}
+				if got := eventsNamed(t, r, gungnir.EventNodeReturned); len(got) != 0 {
+					t.Errorf("the task went back: %+v", got)
+				}
+				for _, e := range eventsNamed(t, r, gungnir.EventNodeStarted)[sessions:] {
+					if e.Node != "one-merge" {
+						t.Errorf("%s ran after the stop", e.Node)
+					}
+				}
+			}
+			stops(approved(t, r, "one-gate"))
+			again, err := Advance(bg, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stops(again)
+			changesMain(t, r, "repos/web", putFile(t, page, files[page]))
+			toTheEnd(t, r)
+		})
+	}
+}
+
+// A task whose branch starts from a person's design, as after a task that was given up, stops for a person at its first
+// attempt: no session is told to put a design back.
+func TestATaskThatStartsFromAPersonsDesignStops(t *testing.T) {
+	t.Parallel()
+	files, _ := ownDesign(t, "")
+	first := strings.SplitAfter(websiteNodes("zero", "repos/site"), "\n")[0]
+	r, _ := stoppedBefore(t, "one-gate", first+"  - { id: one-gate, kind: gate, gate: merge }\n"+websiteNodes("one", "repos/web"),
+		builds("zero", "a.txt", "a")+builds("one", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files, "repos/site": files})
+	main := changesMain(t, r, "repos/web", putFile(t, page, "a person's\n"))
+	if _, err := git.Run(bg, r.RepoDir("repos/web"), "merge", "-q", "--ff-only", "main"); err != nil {
+		t.Fatal(err)
+	}
+	out := approved(t, r, "one-gate")
+	if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), main[:12]) || len(eventsNamed(t, r, gungnir.EventFindingRaised)) != 0 {
+		t.Errorf("Advance() = %+v, want a stop for a person and no finding\n%s", out, ledgerText(t, r))
+	}
+}
+
+// What a person changes on main outside design/ is merged, as before.
+func TestAPersonsOtherChangeOnMainLands(t *testing.T) {
+	t.Parallel()
+	files, _ := ownDesign(t, "")
+	r, _ := stoppedBefore(t, "one-gate", loopOf("one")+gatedLanding, builds("one", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files})
+	changesMain(t, r, "repos/web", putFile(t, "b.txt", "a person's\n"))
+	if out := approved(t, r, "one-gate"); out.Status != run.StatusDone {
+		t.Fatalf("Advance() = %+v\n%s", out, ledgerText(t, r))
+	}
+	for _, f := range []string{"a.txt", "b.txt"} {
+		if _, err := os.Stat(filepath.Join(r.RepoDir("repos/web"), f)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// A failed check at a pointer move goes back to the task, but not when a person changed design/ on main since the landing.
+func TestAPointerMoveStopsForAPersonWhoChangedTheDesignOnMain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		file  string
+		moved bool // the leaf is at the person's commit too, so the checks run on it
+		back  int
+	}{"the design": {page, true, 0}, "the design, on main alone": {page, false, 0}, "another file": {"b.txt", true, 1}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files, _ := ownDesign(t, "")
+			nodes := loopOf("one") + "  - { id: one-merge, kind: merge, repo: repos/web, checks: [gate] }\n" +
+				"  - { id: one-gate, kind: gate, gate: merge }\n" +
+				"  - { id: one-move, kind: pointer, repo: repos/web, checks: [fails], back_to: one, returns: 1 }\n"
+			o := websitesSetup(t, nodes, builds("one", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files})
+			o.realms[0].pack = strings.Replace(o.realms[0].pack, "  gate: [", "  fails: [\"false\"]\n  gate: [", 1)
+			o.mode, o.roles = "key-points", defaultRoles+"gates:\n  merge: stop\n"
+			r := startRealms(t, o)
+			if out, err := Advance(bg, r); err != nil || out.Gate != "one-gate" {
+				t.Fatalf("Advance() = %+v, %v\n%s", out, err, ledgerText(t, r))
+			}
+			main := changesMain(t, r, "repos/web", putFile(t, c.file, "a person's\n"))
+			if c.moved {
+				if _, err := git.Run(bg, r.RepoDir("repos/web"), "merge", "-q", "--ff-only", "main"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := approved(t, r, "one-gate")
+			if got := len(eventsNamed(t, r, gungnir.EventNodeReturned)); got != c.back {
+				t.Errorf("the task went back %d times, want %d\n%s", got, c.back, ledgerText(t, r))
+			}
+			if c.back == 0 && (out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), main[:12]) || !strings.Contains(out.Err.Error(), "pointer")) {
+				t.Errorf("Advance() = %+v, want a stop that names %.12s", out, main)
+			}
+		})
+	}
+}
+
+// A second task that starts after main got another design is given the recorded hash all the same.
+func TestATaskThatStartsAfterMainChangedIsGivenTheRecordedHash(t *testing.T) {
+	t.Parallel()
+	files, hash := ownDesign(t, "")
+	shape := strings.Replace(taskShape, "      - { id: move, kind: pointer, realm: leaf }\n", "", 1)
+	gate := "      - { id: feature-gate, kind: gate, gate: feature }\n"
+	shape = strings.Replace(shape, gate, "", 1) + strings.Replace(gate, "gate: feature", "gate: merge", 1)
+	shape = strings.Replace(shape, "kind: merge, realm: leaf }", "kind: merge, realm: leaf, recheck: changed }", 1) // the check runs in the loop alone
+	plan := planOf(taskOf("p-T001", "repos/web", "S"), taskOf("p-T002", "repos/web", "S", "p-T001"))
+	steps := "  plan:\n    - result: { status: ok, summary: planned, output: " + plan + " }\n" +
+		builds("p-t001-implement", "a.txt", "a") + builds("p-t002-implement", "b.txt", "b")
+	r, fake := stoppedBefore(t, "p-t001-feature-gate", shape, steps, "", map[string]map[string]string{"repos/web": files})
+	main := changesMain(t, r, "repos/web", putFile(t, page, "a person's\n"))
+	out := approved(t, r, "p-t001-feature-gate")
+	wantHashes(t, r, fake, "repos/web", hash, hash)
+	if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), main[:12]) {
+		t.Errorf("Advance() = %+v, want the landing of the second task to stop at the person's change", out)
+	}
+}
+
+// A website whose .gitattributes changes what git stores cannot hold the design input: init stops there.
+func TestInitStopsWhenGitStoresAnotherDesign(t *testing.T) {
+	t.Parallel()
+	input := t.TempDir()
+	from, _ := designFixture(t)
+	if err := os.CopyFS(input, os.DirFS(from)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(input, "reference", "playground.html"), []byte("one\r\ntwo\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		attributes string
+		status     run.Status
+	}{"line ends": {"* text=auto\n", run.StatusFailed}, "none": {"", run.StatusDone}} {
+		realms := uiRealms(true)
+		if c.attributes != "" {
+			realms[0].files["templates/leaf/.gitattributes"] = c.attributes
+		}
+		r := uiRun(t, input, realms)
+		out, err := Advance(bg, r)
+		if err != nil || out.Status != c.status {
+			t.Fatalf("%s: Advance() = %+v, %v, want %s", name, out, err, c.status)
+		}
+		if c.status == run.StatusFailed && (!strings.Contains(out.Err.Error(), ".gitattributes") || !strings.Contains(out.Err.Error(), "repos/web")) {
+			t.Errorf("the stop is %v, want one that names the website and .gitattributes", out.Err)
+		}
+	}
+}
+
+// A run that was killed after a leaf got its branch, and before run.json had its record, takes the branch when it stands
+// exactly at main. With a branch anywhere else it is refused, as ever.
+func TestAStartTakesTheBranchOfAKilledOne(t *testing.T) {
+	t.Parallel()
+	files, hash := ownDesign(t, "")
+	for name, ahead := range map[string]bool{"at main": false, "with a commit": true} {
+		r, _ := websites(t, websiteNodes("one", "repos/web"), builds("one", "a.txt", "a"), "", map[string]map[string]string{"repos/web": files, "repos/site": files})
+		withLeaves(t, r.Project, "repos/site")
+		site, branch := filepath.Join(r.Project, "repos/site"), run.Branch(r.State.ID)
+		if _, err := git.Run(bg, site, "switch", "-q", "-c", branch, "main"); err != nil {
+			t.Fatal(err)
+		}
+		if ahead {
+			if _, err := git.Run(bg, site, "commit", "-q", "--allow-empty", "-m", "work"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := r.AddLeaf(bg, "repos/site")
+		if ahead {
+			if err == nil || !strings.Contains(err.Error(), "already exists") {
+				t.Errorf("%s: AddLeaf() = %v, want a refusal", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: AddLeaf() = %v", name, err)
+		}
+		if rec := r.State.Leaves["repos/site"]; rec.DesignSHA256 != hash || rec.Branch != branch || rec.Base == "" {
+			t.Errorf("%s: the record is %+v", name, rec)
+		}
+	}
 }

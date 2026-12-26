@@ -256,3 +256,73 @@ func TestTheCommitHoldsTheSameDesign(t *testing.T) {
 		}
 	}
 }
+
+// DesignMoved compares design/ of main with what it was when the run took the leaf, or last landed there.
+func TestAPersonsChangeOfTheDesignOnMain(t *testing.T) {
+	t.Parallel()
+	in, err := design.Load("../../testdata/design-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	commit := func(change func()) string {
+		t.Helper()
+		change()
+		var out string
+		for _, a := range [][]string{{"add", "-A"}, {"commit", "-q", "--allow-empty", "-m", "a leaf"}, {"rev-parse", "HEAD"}} {
+			if out, err = git.Run(ctx, dir, a...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	page := filepath.Join(dir, "design", "reference", "playground.html")
+	write := func(name, text string) func() {
+		return func() {
+			if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := git.Run(ctx, dir, "init", "-q", "-b", "main"); err != nil {
+		t.Fatal(err)
+	}
+	none := commit(func() {})
+	input := commit(func() {
+		if err := os.CopyFS(filepath.Join(dir, "design"), os.DirFS("../../testdata/design-input")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	was, err := os.ReadFile(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := commit(write(page, "another\n"))
+	beside := commit(write(filepath.Join(dir, "a.txt"), "a\n"))
+	back := commit(write(page, string(was)))
+	again := commit(write(page, "another\n"))
+	site := &realm.Realm{Pack: &schema.Pack{Leaf: &schema.PackRecipe{UI: true}}}
+	tool := &realm.Realm{Pack: &schema.Pack{Leaf: &schema.PackRecipe{}}}
+	n := tree.Node{Dir: dir, GitDir: filepath.Join(dir, ".git"), Kind: schema.ChildLeaf, Present: true}
+	for name, c := range map[string]struct {
+		rl                       *realm.Realm
+		run, own                 string
+		base, landed, main, want string
+	}{
+		"nothing":                              {site, "", in.SHA256, input, "", input, ""},
+		"another design":                       {site, "", in.SHA256, input, "", other, other},
+		"another design, and a commit since":   {site, "", in.SHA256, input, "", beside, other},
+		"taken back":                           {site, "", in.SHA256, input, "", back, ""},
+		"another file":                         {site, in.SHA256, "", other, "", beside, ""},
+		"the copy of the run's design input":   {site, in.SHA256, "", none, "", input, ""},
+		"back to the start, since the landing": {site, in.SHA256, "", other, back, again, again},
+		"a leaf with no hash":                  {site, "", "", none, "", other, other},
+		"a leaf that is no website":            {tool, "", "", input, "", other, ""},
+	} {
+		r := &Run{State: &State{DesignSHA256: c.run, Leaves: map[string]LeafRecord{"repos/web": {Base: c.base, Landed: c.landed, DesignSHA256: c.own}}},
+			Setup: &Setup{Repos: map[string]tree.Node{"repos/web": n}}}
+		if got, err := r.DesignMoved(ctx, c.rl, "repos/web", c.main); err != nil || got != c.want {
+			t.Errorf("%s: DesignMoved() = %q, %v; want %q", name, got, err, c.want)
+		}
+	}
+}

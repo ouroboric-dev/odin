@@ -287,6 +287,9 @@ func runMerge(ctx context.Context, r *run.Run, n schema.Node) error {
 	// the one that the stop showed.
 	guarded := shownAt(r.State, n.ID, l.Dir())
 	spec.Guard = func(ctx context.Context, base, head string) error {
+		if err := personsDesign(ctx, r, n, base, "nothing was landed"); err != nil {
+			return err
+		}
 		return guarded.pass(ctx, leafGit{l}, guardrail.Check(ctx, leafGit{l}, base, head, nil), base, func() (string, error) { return head, nil })
 	}
 	res, landErr := merge.Land(ctx, spec)
@@ -495,6 +498,9 @@ func runPointer(ctx context.Context, r *run.Run, n schema.Node) error {
 	ev := gungnir.Event{Name: gungnir.EventNodeFinished, Node: n.ID, Attempt: attempt, Task: n.Task,
 		DurationMS: time.Since(began).Milliseconds()}
 	if moveErr != nil {
+		if err := personsDesign(ctx, r, n, to, "the pointer was not moved"); err != nil {
+			moveErr = err
+		}
 		return failLanding(r, n, ev, moveErr)
 	}
 	if guarded.shown != "" {
@@ -617,11 +623,13 @@ func runAcceptance(ctx context.Context, r *run.Run, n schema.Node, attempt int, 
 // the work sends the work back into the loop that made it when the node names one (spec §4.5, back_to); a
 // base that doesn't merge cleanly, a target another process holds, and a refusal for Odin's own failure
 // under the checks (an interrupt, a sandbox that failed, a check the realm lacks, a leaf that couldn't be
-// tidied) fail the node, since the implementer can't fix any of them (review I-5).
+// tidied) fail the node, since the implementer can't fix any of them (review I-5). So does a person's change to design/
+// on main (designMoved).
 func failLanding(r *run.Run, n schema.Node, ev gungnir.Event, err error) error {
 	var mr *merge.Refused
 	var pr *pointer.Refused
-	if !errors.As(err, &mr) && !errors.As(err, &pr) && !errors.Is(err, lock.ErrHeld) {
+	var dm *designMoved
+	if !errors.As(err, &mr) && !errors.As(err, &pr) && !errors.As(err, &dm) && !errors.Is(err, lock.ErrHeld) {
 		return err
 	}
 	ev.Name, ev.Result = gungnir.EventNodeFailed, err.Error()
