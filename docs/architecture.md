@@ -774,6 +774,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   githooks(5) is switched off by its own setting, `hook.<event>.enabled=false`, beside `core.hooksPath`. A git before 2.54 has no
   hooks in its config and ignores the setting. Git 2.54 has them without the setting, so Odin refuses to run it and asks for 2.55.
   A test compares the list with the documentation of the installed git, so an event that a later git adds fails there.
+  One exception: when git pushes to a repository on the same machine, that repository's own hooks run on the receiving side, since
+  git drops these settings there. No command of Odin pushes.
 - Puts the task's diff in every task reviewer's prompt (change review-diff). A read-only reviewer has no shell, so
   it cannot run `git diff`. Odin records the leaf's commit in the loop's record (`LoopRecord.Base`) when the loop
   starts, keeps it across resumes (a state without it records the leaf's commit when the loop next runs), and

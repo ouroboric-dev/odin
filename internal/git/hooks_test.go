@@ -206,7 +206,7 @@ func TestTheListOfHooksIsGits(t *testing.T) {
 		break
 	}
 	if doc == "" {
-		t.Skip("the documentation of git is not installed here, so its list of hooks is not known")
+		t.Skip("the documentation of git is not installed here, so its list of hooks is not known. Nothing else notices a new event of git: run this test where the documentation is")
 	}
 	var theirs []string
 	for _, m := range title.FindAllStringSubmatch(doc, -1) {
@@ -225,11 +225,34 @@ func TestTheListOfHooksIsGits(t *testing.T) {
 
 // A git that takes hooks from its config and cannot switch them off by event is not run.
 func TestAGitThatCannotSwitchHooksOffIsRefused(t *testing.T) {
-	for version, refused := range map[string]bool{"2.39.5": false, "2.53.1": false, "2.54.0": true, "2.54.3 (Apple Git-160)": true, "2.54.0-rc1": true,
-		"2.55.0": false, "2.56.1": false, "3.0.0": false, "12.54.0": false, "": false} {
-		t.Run(strings.Fields(version + " none")[0], func(t *testing.T) {
+	for name, c := range map[string]struct {
+		said    string
+		refused bool
+	}{
+		"2.39":               {"git version 2.39.5", false},
+		"2.53":               {"git version 2.53.1", false},
+		"2.54":               {"git version 2.54.0", true},
+		"2.54 of Apple":      {"git version 2.54.3 (Apple Git-160)", true},
+		"2.54 with no patch": {"git version 2.54", true},
+		"2.54 custom":        {"git version 2.54-custom", true},
+		"2.54 rc":            {"git version 2.54rc0", true},
+		"2.54 with a v":      {"git version v2.54.0", true},
+		"2.54 with zeros":    {"git version 2.054.0", true},
+		"2.54 after a line":  {"wrapper: starting git\ngit version 2.54.1", true},
+		"2.55":               {"git version 2.55.0", false},
+		"2.56":               {"git version 2.56.1", false},
+		"2.5":                {"git version 2.5.4", false},
+		"2.540":              {"git version 2.540.0", false},
+		"3.0":                {"git version 3.0.0", false},
+		"3.2.54":             {"git version 3.2.54", false},
+		"12.54":              {"git version 12.54.0", false},
+		"no number":          {"git version unknown", false},
+		"nothing":            {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			version, refused := c.said, c.refused
 			bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "ran")
-			write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in version) echo 'git version "+version+"';; *) echo ran >>"+marker+";; esac\n")
+			write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in version) echo '"+version+"';; *) echo ran >>"+marker+";; esac\n")
 			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 			dir := t.TempDir()
 			_, errRun := Run(ctx, dir, "status")
@@ -243,5 +266,28 @@ func TestAGitThatCannotSwitchHooksOffIsRefused(t *testing.T) {
 				t.Errorf("git %s ran: %q", version, ran(t, marker))
 			}
 		})
+	}
+}
+
+// A git that was refused is asked again, since a person updates it while a dashboard runs. One that passed is not.
+func TestARefusalIsNotKept(t *testing.T) {
+	bin, asked := t.TempDir(), filepath.Join(t.TempDir(), "asked")
+	says := func(version string) {
+		t.Helper()
+		write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in version) echo asked >>"+asked+"; echo git version "+version+";; esac\n")
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for _, c := range []struct {
+		version string
+		refused bool
+		asked   string // how often until now
+	}{{"2.54.0", true, "asked"}, {"2.54.0", true, "asked asked"}, {"2.55.0", false, "asked asked asked"}, {"2.55.0", false, "asked asked asked"}} {
+		says(c.version)
+		if _, err := Run(ctx, bin, "status"); (err != nil) != c.refused {
+			t.Errorf("git %s gives %v", c.version, err)
+		}
+		if got := ran(t, asked); got != c.asked {
+			t.Errorf("git %s: %q, want %q", c.version, got, c.asked)
+		}
 	}
 }

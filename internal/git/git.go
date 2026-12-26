@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,7 +55,8 @@ var hookEvents = strings.Fields(`applypatch-msg commit-msg fsmonitor-watchman p4
 	proc-receive push-to-checkout reference-transaction sendemail-validate update`)
 
 // hooksOff is the settings that switch every event of hookEvents off. core.hooksPath stops only the hooks that are files:
-// since git 2.54 a config names hooks too.
+// since git 2.54 a config names hooks too. When git pushes to a repository on the same machine, git drops all of Odin's settings on the
+// receiving side, and that repository's own hooks run there. No command of Odin pushes.
 func hooksOff() []string {
 	var args []string
 	for _, e := range hookEvents {
@@ -62,15 +65,18 @@ func hooksOff() []string {
 	return args
 }
 
-// usable holds what checkGit found, by the path of the git.
+// usable holds the path of each git that checkGit found good.
 var usable sync.Map
 
+// versionNumber finds the first <major>.<minor> in what git version says, which a wrapper or a vendor may word in its own way.
+var versionNumber = regexp.MustCompile(`([0-9]+)\.([0-9]+)`)
+
 // checkGit refuses git 2.54, which runs the hooks that a config names and has no setting that switches an event off: that
-// came with 2.55. An older git knows no such hooks. It asks each git once.
+// came with 2.55. An older git knows no such hooks. A git that passed is not asked again. One that was refused is, since a
+// person may update it while this process runs.
 func checkGit(ctx context.Context, path string) error {
-	if known, ok := usable.Load(path); ok {
-		err, _ := known.(error)
-		return err
+	if _, ok := usable.Load(path); ok {
+		return nil
 	}
 	cmd := exec.CommandContext(ctx, path, "version")
 	cmd.Env = env()
@@ -78,13 +84,17 @@ func checkGit(ctx context.Context, path string) error {
 	if err != nil {
 		return nil //nolint:nilerr // the command itself then says what is wrong with this git
 	}
-	version, _ := strings.CutPrefix(strings.TrimSpace(string(out)), "git version ")
-	var refused error
-	if strings.HasPrefix(version, "2.54.") {
-		refused = fmt.Errorf("ygg does not run git %s, in which the hooks of a config cannot be switched off: install git 2.55 or later (%s)", version, path)
+	n := versionNumber.FindSubmatch(out)
+	if n == nil {
+		return nil // no version that is known: the command itself shows what this git is
 	}
-	usable.Store(path, refused)
-	return refused
+	major, errMajor := strconv.Atoi(string(n[1]))
+	minor, errMinor := strconv.Atoi(string(n[2]))
+	if errMajor == nil && errMinor == nil && major == 2 && minor == 54 {
+		return fmt.Errorf("ygg does not run git 2.54, in which the hooks of a config cannot be switched off: install git 2.55 or later (%s)", path)
+	}
+	usable.Store(path, true)
+	return nil
 }
 
 // env is the operator's environment without any GIT_* variable, plus Odin's own.
