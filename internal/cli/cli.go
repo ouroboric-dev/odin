@@ -492,7 +492,7 @@ func (c *command) open(f *flags, id string) (*run.Run, int) {
 	return r, ExitDone
 }
 
-// sayOfGateway shows one line of the run's gateway, such as that of a restart.
+// sayOfGateway shows one line that the run has to say while it goes on, such as that of a restart of its gateway.
 func (c *command) sayOfGateway(line string) { shell.Tell(c.err, "%s\n", line) }
 
 func (c *command) resume(args []string) int {

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -1090,7 +1091,8 @@ type Run struct {
 	Saved    []string        // one note per leaf whose discarded changes Open saved to a ref, or discarded unsaved, before resetting it
 	SetAside []string        // the notes of Saved from the set-aside of a session whose spend the journal couldn't take, for its gate (review I4)
 	Gateway  Gateway         // nil for a run with none, and until its first sandbox that can hold a session
-	Say      func(string)    // shows one line of the gateway on the terminal; nil shows none
+	Say      func(string)    // shows one line on the terminal while the run goes on; nil shows none
+	sayOnce  sync.Once
 	Warn     []string        // what this process could not do and the operator can, each with its next step; the engine's Advance hands them on
 	Sandbox  gungnir.Sandbox // runs the leaves' commands; nil when the config has no sandbox section
 	Grader   Grader          // runs the hidden suite; nil unless the config has a grader and a sandbox section
