@@ -5,6 +5,7 @@
 package delivery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
@@ -67,6 +69,9 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 	} else if !info.IsDir() {
 		return nil, fmt.Errorf("%s is not a folder, and ygg made one", d.own)
 	}
+	if d.head, err = commitOf(ctx, d.own, mainRef); err != nil {
+		return nil, err
+	}
 	if err := d.collect(ctx, before); err != nil {
 		return nil, err
 	}
@@ -75,7 +80,7 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 	}
 	missing := "" // a created repository that is not delivered
 	for _, e := range d.entries {
-		if e.State == stateKept {
+		if e.State != statePending {
 			continue
 		}
 		switch {
@@ -88,7 +93,7 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 			if ctx.Err() != nil {
 				return nil, ctx.Err() // delivery.json says pending
 			}
-			if e.State, e.Reason = stateDelivered, ""; err != nil {
+			if e.State, e.Reason = stateDelivered, e.note; err != nil {
 				e.State, e.Reason = statePending, text(err)
 			}
 		}
@@ -99,8 +104,15 @@ func Deliver(ctx context.Context, p runcopy.Place, s *run.State, runDir string) 
 			return nil, err
 		}
 	}
+	// Only now: a delivery that is stopped before is not one of this commit (Undelivered).
+	if _, err := repo(d.own).Run(ctx, "update-ref", "--no-deref", lookedAt(d.id), d.head); err != nil {
+		return nil, err
+	}
 	return d.file(), nil
 }
+
+// lookedAt is the ref in the project's copy that names the commit of its main which the last whole delivery was made from.
+func lookedAt(id string) string { return "refs/ygg/" + id + "/delivered" }
 
 // Undelivered says whether a done run in a copy still has something to deliver, and why. It starts no program.
 func Undelivered(p runcopy.Place, s *run.State, runDir string) (bool, []string) {
@@ -134,6 +146,21 @@ func Undelivered(p runcopy.Place, s *run.State, runDir string) (bool, []string) 
 			why = append(why, path+": the run landed more after its last delivery")
 		}
 	}
+	own := filepath.Join(p.Dir, ".git")
+	head, err := readRef(own, mainRef)
+	if err != nil {
+		return true, append(why, projectPath+": "+text(err))
+	}
+	switch last, err := readRef(own, lookedAt(s.ID)); {
+	case errors.Is(err, fs.ErrNotExist): // stopped before its end: an entry says so, unless all of them were delivered
+		if len(why) == 0 {
+			why = append(why, projectPath+": the last delivery was stopped before its end")
+		}
+	case err != nil:
+		why = append(why, projectPath+": "+text(err))
+	case last != head && len(why) == 0: // a moved pointer alone is no more than what a leaf's line says
+		why = append(why, projectPath+": the run changed the project after its last delivery")
+	}
 	return len(why) > 0, why
 }
 
@@ -142,6 +169,7 @@ type delivery struct {
 	id      string
 	copy    *runcopy.Copy
 	own     string // the git folder of the project's copy
+	head    string // the commit of its main
 	branch  string // the full name of the run's branch
 	entries []*entry
 }
@@ -151,6 +179,7 @@ type entry struct {
 	schema.DeliveredRepo
 	source  string // the git folder in the copy that holds the commit
 	refused string // why it cannot be delivered at all
+	note    string // what the person is told of it once it is delivered
 }
 
 // collect fills in the entries, each pending or kept, in the order in which they are delivered: created repositories, leaves, the
@@ -166,7 +195,7 @@ func (d *delivery) collect(ctx context.Context, before *schema.Delivery) error {
 	if err != nil {
 		return err
 	}
-	now, err := pins(ctx, d.own, mainRef)
+	now, err := pins(ctx, d.own, d.head)
 	if err != nil {
 		return err
 	}
@@ -198,6 +227,12 @@ func (d *delivery) collect(ctx context.Context, before *schema.Delivery) error {
 	e, err := d.umbrella(ctx, start, now, created, earlier[projectPath])
 	if e != nil {
 		d.entries = append(d.entries, e)
+	}
+	for _, e := range d.entries {
+		// Nothing landed there since it was delivered: a branch that the person removed or built on stays as it is.
+		if was := earlier[e.Path]; e.refused == "" && e.State == statePending && was.State == stateDelivered && was.Landed == e.Landed {
+			e.State, e.Previous, e.Reason = stateDelivered, was.Previous, e.note
+		}
 	}
 	return err
 }
@@ -235,16 +270,29 @@ func (d *delivery) previous(ctx context.Context, gitDir string, was schema.Deliv
 	return "", nil
 }
 
+// deliveredAt is the commit that was says was delivered, "" when it says none was.
+func deliveredAt(was schema.DeliveredRepo) string {
+	if was.State == stateDelivered {
+		return was.Landed
+	}
+	return ""
+}
+
 // leaf is the entry of a leaf of the start commit, nil when nothing landed in it.
 func (d *delivery) leaf(ctx context.Context, path string, was schema.DeliveredRepo) (*entry, error) {
 	l := d.copy.Leaves[path]
 	source, err := runcopy.GitDirOf(d.own, l.Name)
-	if err != nil {
-		return nil, err
+	landed := ""
+	if err == nil {
+		landed, err = commitOf(ctx, source, mainRef)
 	}
-	landed, err := commitOf(ctx, source, mainRef)
-	if err != nil {
-		return nil, err
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil { // it stops no other
+		return &entry{refused: text(err), DeliveredRepo: schema.DeliveredRepo{Path: path, Kind: leaf, State: statePending, Branch: run.Branch(d.id),
+			Base: l.Start, Landed: cmp.Or(was.Landed, l.Start), Previous: cmp.Or(deliveredAt(was), was.Previous),
+			GitDir: cmp.Or(l.GitDir, d.copy.GitDir), Pushed: was.Pushed, PushedAt: was.PushedAt}}, nil
 	}
 	if l.GitDir == "" {
 		if landed == l.Start {
@@ -269,7 +317,7 @@ func (d *delivery) leaf(ctx context.Context, path string, was schema.DeliveredRe
 func (d *delivery) created(ctx context.Context, path, name string, badNames error, pin string, was schema.DeliveredRepo) (*entry, error) {
 	refuse := func(why string) (*entry, error) {
 		return &entry{refused: why, DeliveredRepo: schema.DeliveredRepo{Path: path, Kind: leaf, State: statePending, Created: true,
-			Branch: run.Branch(d.id), Base: pin, Landed: pin, GitDir: d.copy.GitDir, Previous: was.Previous}}, nil
+			Branch: run.Branch(d.id), Base: pin, Landed: pin, GitDir: d.copy.GitDir, Previous: cmp.Or(deliveredAt(was), was.Previous)}}, nil
 	}
 	if badNames != nil {
 		return refuse(text(badNames))
@@ -285,16 +333,25 @@ func (d *delivery) created(ctx context.Context, path, name string, badNames erro
 	if err != nil {
 		return refuse(text(err))
 	}
+	for above := filepath.Dir(target); len(above) > len(filepath.Join(d.copy.GitDir, "modules")); above = filepath.Dir(above) {
+		if inside, err := runcopy.IsGitDir(above); err != nil {
+			return refuse(text(err))
+		} else if inside {
+			return refuse(fmt.Sprintf("its place %s is inside another repository, %s", target, above))
+		}
+	}
 	e, err := d.entry(ctx, path, leaf, target, was)
 	if err != nil {
 		return nil, err
 	}
 	e.Created, e.source = true, source
-	if e.Landed, err = commitOf(ctx, source, mainRef); err != nil {
-		return nil, fmt.Errorf("the created repository %s: %w", path, err)
+	if e.Landed, err = commitOf(ctx, source, mainRef); err == nil {
+		e.Base, err = repo(source).Run(ctx, "rev-list", "--max-parents=0", "--first-parent", e.Landed)
 	}
-	if e.Base, err = repo(source).Run(ctx, "rev-list", "--max-parents=0", "--first-parent", e.Landed); err != nil {
-		return nil, err
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if err != nil { // it stops no other but the umbrella
+		return refuse(text(err))
 	}
 	if ours, err := d.isOurs(ctx, e); err != nil {
 		return nil, err
@@ -305,12 +362,16 @@ func (d *delivery) created(ctx context.Context, path, name string, badNames erro
 }
 
 // isOurs reports whether the git folder of the created repository e in the operator's project is one that this run made: its
-// branch is at the commit to deliver, or where an earlier delivery left it.
+// branch is at the commit to deliver, or where an earlier delivery left it. A person may remove the branch once it is merged:
+// the repository then still has the commit of the earlier delivery.
 func (d *delivery) isOurs(ctx context.Context, e *entry) (bool, error) {
 	if ok, err := runcopy.IsGitDir(e.GitDir); !ok || err != nil {
 		return false, nil //nolint:nilerr // what cannot be read is not known to be ours
 	}
 	at, err := resolve(ctx, e.GitDir, d.branch)
+	if err == nil && at == "" && e.Previous != "" {
+		at, err = resolve(ctx, e.GitDir, e.Previous)
+	}
 	return at != "" && (at == e.Landed || at == e.Previous), err
 }
 
@@ -362,7 +423,12 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 	if slices.Contains(strings.Split(trees, "\n"), "branch "+d.branch) {
 		return fmt.Errorf("the branch %s is checked out in a working tree of %s, so it is not moved: switch to another branch there", e.Branch, e.GitDir)
 	}
-	if err := runcopy.Fetch(ctx, e.source, e.Landed, e.GitDir); err != nil {
+	if busy, err := d.inUse(e.GitDir); err != nil {
+		return err
+	} else if busy != "" {
+		return fmt.Errorf("a rebase or a bisect of the branch %s goes on (%s), so it is not moved: end it first", e.Branch, busy)
+	}
+	if err := bring(ctx, e, e.GitDir); err != nil {
 		return err
 	}
 	step("fetched " + e.Path)
@@ -370,6 +436,49 @@ func (d *delivery) deliver(ctx context.Context, e *entry) error {
 		return err
 	}
 	step("branch of " + e.Path)
+	return nil
+}
+
+// inUse is the file by which git knows that a rebase or a bisect works on the run's branch in the repository of gitDir or in a
+// linked working tree of it, "" for none. git worktree list does not say it: the HEAD is detached meanwhile.
+func (d *delivery) inUse(gitDir string) (string, error) {
+	dirs := []string{gitDir}
+	linked, err := os.ReadDir(filepath.Join(gitDir, "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	for _, l := range linked {
+		dirs = append(dirs, filepath.Join(gitDir, "worktrees", l.Name()))
+	}
+	for _, dir := range dirs {
+		for _, name := range []string{"rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name", "BISECT_START"} {
+			file := filepath.Join(dir, name)
+			data, err := os.ReadFile(file)
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				continue
+			} else if err != nil {
+				return "", err
+			}
+			for line := range strings.Lines(string(data)) {
+				if line = strings.TrimSpace(line); line == d.branch || line == run.Branch(d.id) {
+					return file, nil
+				}
+			}
+		}
+	}
+	return "", nil
+}
+
+// bring fetches e's commit into the repository of the git folder to, and fails unless its whole history is there. What lies
+// before the edge of a repository that was shallow is not missed.
+func bring(ctx context.Context, e *entry, to string) error {
+	if err := runcopy.Fetch(ctx, e.source, e.Landed, to); err != nil {
+		return err
+	}
+	// What the refs there name is whole, as git itself takes it.
+	if _, err := repo(to).Run(ctx, "rev-list", "--objects", "--quiet", e.Landed, "--not", "--all"); err != nil {
+		return fmt.Errorf("the history of %s did not arrive whole from the run's copy: %w", e.Landed, err)
+	}
 	return nil
 }
 
@@ -394,7 +503,7 @@ func (d *delivery) make(ctx context.Context, e *entry) error {
 		return err
 	}
 	step("began " + e.Path)
-	if err := runcopy.Fetch(ctx, e.source, e.Landed, aside); err != nil {
+	if err := bring(ctx, e, aside); err != nil {
 		return err
 	}
 	made := repo(aside)
@@ -470,6 +579,31 @@ func read(runDir, id string) (*schema.Delivery, error) {
 		return nil, fmt.Errorf("%s is of run %s", file, d.Run)
 	}
 	return d, err
+}
+
+// readRef is the commit of ref in the repository of gitDir, read from its files so that no program starts. The repository is
+// the project's copy, which ygg made.
+func readRef(gitDir, ref string) (string, error) {
+	dir, err := os.OpenRoot(gitDir)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	data, err := dir.ReadFile(ref)
+	if err == nil {
+		return strings.TrimSpace(string(data)), nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if data, err = dir.ReadFile("packed-refs"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	for line := range strings.Lines(string(data)) {
+		if commit, name, _ := strings.Cut(strings.TrimSpace(line), " "); name == ref {
+			return commit, nil
+		}
+	}
+	return "", fmt.Errorf("%s has no %s: %w", gitDir, ref, fs.ErrNotExist)
 }
 
 // text is err as a reason of delivery.json, which holds only UTF-8.

@@ -94,14 +94,21 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   operator's repositories as the branch `ygg/<run-id>`, and changes no other ref, index, working tree or `FETCH_HEAD` there. A
   leaf's branch is at the leaf's `main` in the copy. The project's is one commit on the start commit (`refs/ygg/<run-id>/umbrella`
   in the copy holds it), with the run's documents and pins: the pointers of the submodules that were there stay at the start
-  commit, and `umbrella.yaml` keeps its text but for the top-level entries that changed. A run that only moved pointers gives the
+  commit, and `umbrella.yaml` keeps its text but for the top-level entries that changed; where that cannot be, the branch has the run's
+  whole file, and the project's entry in `delivery.json` says so. A run that only moved pointers gives the
   project no branch. A repository that the run created is made whole in `<git folder>/ygg-<run-id>` and moved to
-  `<git folder>/modules/<name>` in one step; one that is there and is not this run's is left alone. The commits are fetched by
-  id from the copy's git folders that Odin names, so nothing that a session wrote in the copy is run.
+  `<git folder>/modules/<name>` in one step; one that is there and is not this run's is left alone, and so is a place inside another git
+  folder. (An empty folder that somebody makes there at that very moment is replaced, and git looks in that place only from the
+  project's main working tree.) The commits are fetched by id from the copy's git folders that Odin names, over the file protocol alone,
+  so nothing that a session wrote in the copy is run and no setting there or of the operator leads elsewhere. A branch
+  moves only once the whole history of the commit is in the operator's repository, up to the edge of one that was shallow.
   `delivery.json` in the run's folder says `pending` for every repository before the first branch moves, then `delivered`, or
   the reason; `kept` is a leaf that is not checked out. A branch moves only from where this run left it, and never while a working
-  tree has it checked out. So `Deliver` can be called again after a stop at any point; it looks at every repository again
-  each time, and makes a branch that was removed since. `Undelivered` says what is left to deliver and starts no program.
+  tree has it checked out, rebases it or bisects it. `Deliver` can be called again after a stop at any point. It touches a repository
+  only when something landed there since it was delivered: until then a branch that the person removed or built on stays as it is, and
+  the entry stays `delivered`; after that a removed branch is made again. `Undelivered` says what is left to deliver and starts no
+  program: it reads `delivery.json`, the checkpoints of `run.json`, and, for the project itself, whether the copy's `main` is still
+  the commit that `refs/ygg/<run-id>/delivered` names, which `Deliver` sets at its end.
 - Lists the runs of a project (`runcopy.RunsOf`): those in place in it and those of every copy whose `copy.json` names it, links
   resolved, in the order of their ids. The range of `view metrics`, `view board`, `run rm` and `run clean` with `--project`,
   `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be

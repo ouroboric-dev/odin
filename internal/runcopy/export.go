@@ -8,9 +8,10 @@ import (
 )
 
 // Fetch brings commit from the repository of the git folder source into the one of the git folder to, and changes no ref
-// and no FETCH_HEAD there. The working tree that source belongs to need not be there.
+// and no FETCH_HEAD there. The working tree that source belongs to need not be there. No setting of to runs a program or turns
+// source into an address: only the file protocol is open.
 func Fetch(ctx context.Context, source, commit, to string) error {
-	_, err := git.RunAlone(ctx, to, "--git-dir="+to, "--work-tree="+to, "fetch", "-q", uploadPack, "--no-tags",
+	_, err := git.RunAloneEnv(ctx, to, []string{"GIT_ALLOW_PROTOCOL=file"}, "--git-dir="+to, "--work-tree="+to, "-c", "core.alternateRefsCommand=true", "fetch", "-q", uploadPack, "--no-tags",
 		"--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--", source, commit)
 	return err
 }

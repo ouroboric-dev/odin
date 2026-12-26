@@ -74,6 +74,46 @@ func TestAShallowLeaf(t *testing.T) {
 	same(t, "the file shallow", string(after), string(before))
 }
 
+// A branch never stands on a history with a hole in it.
+func TestAHoleInTheHistory(t *testing.T) {
+	for name, shallow := range map[string]bool{"the operator's is whole": false, "the operator's is shallow": true} {
+		t.Run(name, func(t *testing.T) {
+			base, dir := project(t, "engine/a")
+			leafDir, leafGit := filepath.Join(dir, "engine/a"), filepath.Join(dir, ".git", "modules", "engine/a")
+			if shallow {
+				put(t, filepath.Join(leafGit, "shallow"), gitIn(t, leafDir, "rev-parse", "HEAD")+"\n")
+			}
+			r := copyOf(t, base, dir)
+			r.land(t, "engine/a", "one.txt")
+			landed := r.land(t, "engine/a", "two.txt")
+			r.create(t, "repos/new")
+			r.land(t, "repos/new", "one.txt")
+			top := r.land(t, "repos/new", "two.txt")
+			for path, commit := range map[string]string{"engine/a": landed, "repos/new": top} {
+				file := filepath.Join(r.place.Dir, ".git", "modules", path, "shallow")
+				was, err := os.ReadFile(file)
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+				put(t, file, commit+"\n")
+				defer func() { _ = os.WriteFile(file, was, 0o644) }()
+			}
+			before := refs(t, leafGit)
+			d := r.deliver(t)
+			if got := of(t, d, "engine/a"); got.State != statePending || !strings.Contains(got.Reason, landed) {
+				t.Errorf("the entry of the leaf is %+v", got)
+			}
+			if got := of(t, d, "repos/new"); got.State != statePending {
+				t.Errorf("the entry of the created repository is %+v", got)
+			}
+			same(t, "the leaf's refs", refs(t, leafGit), before)
+			if _, err := os.Lstat(r.modules("repos/new")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the created repository is there: %v", err)
+			}
+		})
+	}
+}
+
 func TestUmbrellaMovesNoOldPointer(t *testing.T) {
 	const pin = "a123456789012345678901234567890123456789"
 	t.Run("documents, a pin and pointers", func(t *testing.T) {
@@ -210,7 +250,9 @@ children:
 			func(u *schema.Umbrella) { u.Owner = "example-studio" }, ""},
 		"an anchor given twice": {"root: true\nowner: &x ouroboric-dev\nvisibility: private\nlibraries:\n  voluspa: &x " + pin + "\nchildren:\n  *x : {kind: leaf, owner: ouroboric-dev, visibility: private}\n",
 			pinned("jormungandr"), ""}, // it still reads, with another child
-		"one line": {"{root: true, owner: ouroboric-dev, visibility: private, children: {}}\n", twoPins, ""},
+		"lines that end in a carriage return alone": {"# a\r# b\r# c\r# d\r# e\nroot: true\nowner: ouroboric-dev\nvisibility: private\nchildren: {}\n", twoPins, ""},
+		"a line separator":                          {"# a\u2028# b\nroot: true\nowner: ouroboric-dev\nvisibility: private\nchildren: {}\n", twoPins, ""},
+		"lines that end in both":                    {strings.ReplaceAll(file, "\n", "\r\n"), twoPins, strings.ReplaceAll(file, "\n", "\r\n") + libraries},
 	} {
 		t.Run(name, func(t *testing.T) {
 			u, err := schema.ParseUmbrella("start", []byte(c.start))
@@ -229,10 +271,42 @@ children:
 			if c.want == "" {
 				c.want = string(theirs)
 			}
-			same(t, "the file", string(withRunsEntries([]byte(c.start), theirs)), c.want)
+			got, whole := withRunsEntries([]byte(c.start), theirs)
+			same(t, "the file", string(got), c.want)
+			if whole != (c.want == string(theirs)) {
+				t.Errorf("that the whole file was taken is %v", whole)
+			}
 		})
 	}
 
+	t.Run("the run's whole file is taken", func(t *testing.T) {
+		base, dir := project(t, "engine/a")
+		text, err := os.ReadFile(filepath.Join(dir, schema.UmbrellaFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		anchored := strings.Replace(string(text), "owner: ouroboric-dev", "owner: &o ouroboric-dev", 1)
+		anchored = strings.Replace(anchored, "    owner: ouroboric-dev", "    owner: *o", 1)
+		if !strings.Contains(anchored, "*o") {
+			t.Fatalf("the file has another form:\n%s", text)
+		}
+		commitIn(t, dir, schema.UmbrellaFile, "# Mine.\n"+anchored)
+		r := copyOf(t, base, dir)
+		u, err := schema.LoadUmbrella(r.place.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Owner = "example-studio"
+		if err := u.Save(r.place.Dir); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, r.place.Dir, "commit", "-q", "-a", "-m", "Another owner")
+		for range 2 { // said again as long as the branch has it
+			d := r.deliver(t)
+			wantStates(t, d, ". delivered")
+			holds(t, "the line", of(t, d, ".").Reason, schema.UmbrellaFile, "comments")
+		}
+	})
 	t.Run("delivered", func(t *testing.T) {
 		base, dir := project(t, "engine/a", "engine/b")
 		commitIn(t, dir, schema.UmbrellaFile, file)
@@ -246,7 +320,9 @@ children:
 			t.Fatal(err)
 		}
 		gitIn(t, r.place.Dir, "commit", "-q", "-a", "-m", "Pin two")
-		wantStates(t, r.deliver(t), ". delivered")
+		d := r.deliver(t)
+		wantStates(t, d, ". delivered")
+		same(t, "the reason", of(t, d, ".").Reason, "")
 		same(t, "the lines", gitIn(t, dir, "diff", "--numstat", r.place.Copy.Start, branch), "3\t0\tumbrella.yaml")
 	})
 }
@@ -289,6 +365,52 @@ func TestCreated(t *testing.T) {
 		}
 		same(t, "the address", gitIn(t, r.project, "config", "--blob", branch+":.gitmodules", "submodule.repos/new.url"), "https://host.example/new.git")
 		same(t, "the umbrella's parent", gitIn(t, r.project, "rev-parse", branch+"^"), umbrellaWas)
+	})
+	t.Run("its branch is gone after a merge", func(t *testing.T) {
+		r := begin(t, "engine/a")
+		r.create(t, "repos/new")
+		first := r.land(t, "repos/new", "one.txt")
+		r.deliver(t)
+		gitDir := r.modules("repos/new")
+		gitIn(t, gitDir, "--git-dir="+gitDir, "update-ref", mainRef, first)
+		gitIn(t, gitDir, "--git-dir="+gitDir, "update-ref", "-d", branch)
+		wantStates(t, r.deliver(t), "repos/new delivered, . delivered")
+		same(t, "the branch with nothing new", at(t, gitDir), "")
+
+		landed := r.land(t, "repos/new", "two.txt")
+		put(t, filepath.Join(gitDir, "refs/heads/ygg.lock"), "") // keeps nothing: only the next line stops the first try
+		put(t, filepath.Join(gitDir, "refs/heads", "ygg", runID+".lock"), "")
+		wantStates(t, r.deliver(t), "repos/new pending, . pending")
+		if err := os.Remove(filepath.Join(gitDir, "refs/heads", "ygg", runID+".lock")); err != nil {
+			t.Fatal(err)
+		}
+		wantStates(t, r.deliver(t), "repos/new delivered, . delivered")
+		same(t, "its refs", refs(t, gitDir), mainRef+" "+first+"\n"+branch+" "+landed)
+	})
+	t.Run("another repository took its place", func(t *testing.T) {
+		r := begin(t, "engine/a")
+		r.create(t, "repos/new")
+		r.deliver(t)
+		gitDir := r.modules("repos/new")
+		if err := os.RemoveAll(gitDir); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, r.project, "clone", "-q", "--bare", r.modules("engine/a"), gitDir)
+		before := refs(t, gitDir)
+		r.land(t, "repos/new", "one.txt")
+		wantStates(t, r.deliver(t), "repos/new pending, . pending")
+		same(t, "their refs", refs(t, gitDir), before)
+	})
+	t.Run("its place is inside another repository", func(t *testing.T) {
+		r := begin(t, "engine/a")
+		r.create(t, "repos/new")
+		gitIn(t, r.project, "clone", "-q", "--bare", r.modules("engine/a"), r.modules("repos")) // of a submodule that is gone
+		d := r.deliver(t)
+		wantStates(t, d, "repos/new pending, . pending")
+		holds(t, "the reason", of(t, d, "repos/new").Reason, r.modules("repos/new"), "inside")
+		if _, err := os.Lstat(r.modules("repos/new")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("something stands there: %v", err)
+		}
 	})
 	t.Run("nothing landed", func(t *testing.T) {
 		r := begin(t)
@@ -435,6 +557,126 @@ func TestAgain(t *testing.T) {
 				same(t, "the branch once it was removed", at(t, r.modules("engine/a")), landed)
 			})
 		}
+	})
+	t.Run("nothing new, and the branch is not where it was", func(t *testing.T) {
+		for name, change := range map[string]func(t *testing.T, dir string){
+			"removed": func(t *testing.T, dir string) { gitIn(t, dir, "update-ref", "-d", branch) },
+			"built on": func(t *testing.T, dir string) {
+				gitIn(t, dir, "update-ref", branch, commitIn(t, dir, "mine.txt", "mine\n"))
+			},
+			"behind a symbolic ref": func(t *testing.T, dir string) {
+				gitIn(t, dir, "update-ref", "refs/heads/theirs", branch)
+				gitIn(t, dir, "symbolic-ref", branch, "refs/heads/theirs")
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				r := begin(t, "engine/a", "engine/b")
+				r.land(t, "engine/a", "one.txt")
+				commitIn(t, r.place.Dir, "docs/one.md", "one\n")
+				first := r.deliver(t)
+				leafDir := filepath.Join(r.project, "engine/a")
+				change(t, leafDir)
+				change(t, r.project)
+				leafGit, own := r.modules("engine/a"), filepath.Join(r.project, ".git")
+				before := refs(t, leafGit) + refs(t, own)
+				for range 2 {
+					d := r.deliver(t)
+					wantStates(t, d, "engine/a delivered, . delivered")
+					for _, e := range d.Repositories {
+						same(t, "the commit of "+e.Path, e.Landed, of(t, first, e.Path).Landed)
+					}
+				}
+				same(t, "the refs", refs(t, leafGit)+refs(t, own), before)
+				landed := r.land(t, "engine/b", "one.txt") // more in another repository
+				wantStates(t, r.deliver(t), "engine/a delivered, engine/b delivered, . delivered")
+				same(t, "the refs once another landed more", refs(t, leafGit)+refs(t, own), before)
+				same(t, "the other's branch", at(t, r.modules("engine/b")), landed)
+			})
+		}
+	})
+	t.Run("the branch is being rebased", func(t *testing.T) {
+		for name, c := range map[string]struct{ file, text string }{
+			"rebase":                    {"rebase-merge/head-name", branch + "\n"},
+			"rebase with the apply way": {"rebase-apply/head-name", branch + "\n"},
+			"rebase of a branch on it":  {"rebase-merge/update-refs", branch + "\n" + strings.Repeat("1", 40) + "\n" + strings.Repeat("2", 40) + "\n"},
+			"bisect":                    {"BISECT_START", "ygg/" + runID + "\n"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				r, first, landed := twice(t)
+				leafGit, own := r.modules("engine/a"), filepath.Join(r.project, ".git")
+				linked := filepath.Join(own, "worktrees", "aside")
+				gitIn(t, r.project, "worktree", "add", "-q", "--detach", filepath.Join(r.base, "aside"))
+				put(t, filepath.Join(leafGit, c.file), c.text)
+				put(t, filepath.Join(linked, c.file), c.text)
+				d := r.deliver(t)
+				wantStates(t, d, "engine/a pending, . pending")
+				holds(t, "the reason", of(t, d, "engine/a").Reason, "ygg/"+runID, leafGit)
+				holds(t, "the umbrella's reason", of(t, d, ".").Reason, linked)
+				same(t, "the branch", at(t, leafGit), of(t, first, "engine/a").Landed)
+				if err := errors.Join(os.Remove(filepath.Join(leafGit, c.file)), os.Remove(filepath.Join(linked, c.file))); err != nil {
+					t.Fatal(err)
+				}
+				wantStates(t, r.deliver(t), "engine/a delivered, . delivered")
+				same(t, "the branch", at(t, leafGit), landed)
+			})
+		}
+	})
+	t.Run("a person moves the branch at the last moment", func(t *testing.T) {
+		for name, was := range map[string]bool{"of a first delivery": false, "of a later one": true} {
+			t.Run(name, func(t *testing.T) {
+				r := begin(t, "engine/a")
+				r.land(t, "engine/a", "one.txt")
+				if was {
+					r.deliver(t)
+					r.land(t, "engine/a", "two.txt")
+				}
+				leafDir := filepath.Join(r.project, "engine/a")
+				theirs := commitIn(t, leafDir, "mine.txt", "mine\n")
+				stepped = func(s string) {
+					if s == "fetched engine/a" {
+						gitIn(t, leafDir, "update-ref", branch, theirs)
+					}
+				}
+				t.Cleanup(func() { stepped = nil })
+				wantStates(t, r.deliver(t), "engine/a pending")
+				same(t, "the branch", at(t, r.modules("engine/a")), theirs)
+			})
+		}
+	})
+	t.Run("a kill after the branch moved, and then more landed", func(t *testing.T) {
+		r, _, second := twice(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		stepped = func(s string) {
+			if s == "branch of engine/a" {
+				cancel()
+			}
+		}
+		t.Cleanup(func() { stepped = nil })
+		if _, err := Deliver(ctx, r.place, r.state, r.runDir); err == nil {
+			t.Fatal("it was not stopped")
+		}
+		stepped = nil
+		same(t, "the branch after the kill", at(t, r.modules("engine/a")), second)
+		third := r.land(t, "engine/a", "three.txt")
+		d := r.deliver(t)
+		wantStates(t, d, "engine/a delivered, . delivered")
+		same(t, "previous", of(t, d, "engine/a").Previous, second)
+		same(t, "the branch", at(t, r.modules("engine/a")), third)
+	})
+	t.Run("a leaf of the copy with no main", func(t *testing.T) {
+		r := begin(t, "engine/a", "engine/b")
+		r.land(t, "engine/a", "one.txt")
+		landed := r.land(t, "engine/b", "one.txt")
+		commitIn(t, r.place.Dir, "docs/one.md", "one\n")
+		leafDir := filepath.Join(r.place.Dir, "engine/a")
+		gitIn(t, leafDir, "checkout", "-q", "--detach")
+		gitIn(t, leafDir, "update-ref", "-d", mainRef)
+		d := r.deliver(t)
+		wantStates(t, d, "engine/a pending, engine/b delivered, . delivered")
+		holds(t, "the reason", of(t, d, "engine/a").Reason, mainRef)
+		same(t, "the other's branch", at(t, r.modules("engine/b")), landed)
+		gitIn(t, leafDir, "update-ref", mainRef, "HEAD")
+		wantStates(t, r.deliver(t), "engine/a delivered, engine/b delivered, . delivered")
 	})
 	t.Run("the branch is made before the first", func(t *testing.T) {
 		for name, first := range map[string]bool{"at the start commit": true, "at a commit of a person": false} {
@@ -709,6 +951,28 @@ func TestTheFileCannotBeWritten(t *testing.T) {
 	wantStates(t, r.deliver(t), "engine/a delivered, . delivered")
 }
 
+// A delivery.json or a copy.json of another run is not this run's.
+func TestAnotherRunsFiles(t *testing.T) {
+	const other = "20261225-120000-bbbbbb"
+	r := begin(t, "engine/a")
+	r.land(t, "engine/a", "one.txt")
+	nothing := func(what string) {
+		t.Helper()
+		if d, err := Deliver(t.Context(), r.place, r.state, r.runDir); err == nil {
+			t.Errorf("%s of another run was taken: %+v", what, d)
+		}
+		same(t, "the branch", at(t, r.modules("engine/a")), "")
+	}
+	r.place.Copy.Run = other
+	nothing("copy.json")
+	r.place.Copy.Run = runID
+	put(t, filepath.Join(r.runDir, schema.DeliveryFile), `{"version":1,"run":"`+other+`","repositories":[]}`)
+	nothing("delivery.json")
+	if open, why := Undelivered(r.place, r.state, r.runDir); !open || len(why) != 1 || !strings.Contains(why[0], other) {
+		t.Errorf("Undelivered is %v, %q", open, why)
+	}
+}
+
 func TestALinkIsNoDeliveryFile(t *testing.T) {
 	r := begin(t, "engine/a")
 	r.land(t, "engine/a", "one.txt")
@@ -775,6 +1039,33 @@ func TestDeliverIgnoresAHostileCopy(t *testing.T) {
 	_ = plain.Run()
 	if _, err := os.Stat(mark); err != nil {
 		t.Errorf("a plain git status leaves no mark, so the plant does not work: %v", err)
+	}
+}
+
+// The fetch into the operator's repository runs no program of their config and goes nowhere but to the copy.
+func TestTheFetchStaysHere(t *testing.T) {
+	r := begin(t, "engine/a")
+	landed := r.land(t, "engine/a", "one.txt")
+	leafDir, leafGit := filepath.Join(r.project, "engine/a"), r.modules("engine/a")
+	aside, mark, program := filepath.Join(r.base, "aside"), filepath.Join(r.base, "mark"), filepath.Join(r.base, "program")
+	put(t, program, "#!/bin/sh\necho \"$0 $*\" >>'"+mark+"'\n")
+	gitIn(t, r.base, "clone", "-q", "--bare", leafDir, aside)
+	put(t, filepath.Join(leafGit, "objects", "info", "alternates"), filepath.Join(aside, "objects")+"\n")
+	gitIn(t, leafDir, "config", "core.alternateRefsCommand", program)
+	wantStates(t, r.deliver(t), "engine/a delivered")
+	same(t, "the branch", at(t, leafGit), landed)
+
+	landed = r.land(t, "engine/a", "two.txt")
+	gitIn(t, leafDir, "config", "protocol.ext.allow", "always")
+	gitIn(t, leafDir, "config", "url.ext::"+program+" .insteadOf", "/")
+	d := r.deliver(t)
+	wantStates(t, d, "engine/a pending")
+	holds(t, "the reason", of(t, d, "engine/a").Reason, "ext")
+	gitIn(t, leafDir, "config", "--unset", "url.ext::"+program+" .insteadOf")
+	wantStates(t, r.deliver(t), "engine/a delivered")
+	same(t, "the branch", at(t, leafGit), landed)
+	if b, err := os.ReadFile(mark); err == nil {
+		t.Errorf("a program ran: %s", b)
 	}
 }
 
@@ -886,6 +1177,55 @@ func TestUndelivered(t *testing.T) {
 	record(first, second) // the task was given up after its land
 	if open, why := Undelivered(r.place, r.state, r.runDir); open {
 		t.Errorf("a run whose second task was given up after its land: %q", why)
+	}
+}
+
+// What a retry changed in the umbrella alone is not delivered yet.
+func TestUndeliveredUmbrella(t *testing.T) {
+	r := begin(t, "engine/a")
+	r.deliver(t) // nothing to deliver, and that is known
+	for i, change := range []func(){
+		func() { commitIn(t, r.place.Dir, "docs/one.md", "one\n") },
+		func() { commitIn(t, r.place.Dir, "docs/two.md", "two\n") },
+		func() {
+			commitIn(t, r.place.Dir, "docs/three.md", "three\n")
+			gitIn(t, r.place.Dir, "pack-refs", "--all")
+		},
+	} {
+		change()
+		if open, why := Undelivered(r.place, r.state, r.runDir); !open || len(why) != 1 || !strings.HasPrefix(why[0], ".: ") {
+			t.Errorf("change %d: Undelivered is %v, %q", i, open, why)
+		}
+		wantStates(t, r.deliver(t), ". delivered") // which checks that nothing is left
+	}
+	gitIn(t, r.place.Dir, "pack-refs", "--all")
+	if open, why := Undelivered(r.place, r.state, r.runDir); open {
+		t.Errorf("with packed refs: %q", why)
+	}
+	// A kill before the end of a delivery leaves it to be done.
+	commitIn(t, r.place.Dir, "docs/four.md", "four\n")
+	for _, last := range []string{"commit of the umbrella", "fetched .", "branch of ."} {
+		ctx, cancel := context.WithCancel(t.Context())
+		stepped = func(s string) {
+			if s == last {
+				cancel()
+			}
+		}
+		if _, err := Deliver(ctx, r.place, r.state, r.runDir); err == nil {
+			t.Fatalf("it was not stopped at %q", last)
+		}
+		stepped = nil
+		if open, _ := Undelivered(r.place, r.state, r.runDir); !open {
+			t.Errorf("stopped at %q, nothing is left", last)
+		}
+	}
+	wantStates(t, r.deliver(t), ". delivered")
+	if err := os.Remove(filepath.Join(r.place.Dir, ".git", "refs", "heads", "main")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, r.place.Dir, "update-ref", "-d", mainRef)
+	if open, why := Undelivered(r.place, r.state, r.runDir); !open || len(why) != 1 {
+		t.Errorf("with no main to read: %v, %q", open, why)
 	}
 }
 

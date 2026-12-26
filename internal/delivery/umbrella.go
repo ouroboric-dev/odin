@@ -28,19 +28,19 @@ func (d *delivery) umbrella(ctx context.Context, start, now map[string]string, c
 	}
 	e.source, e.Base = d.own, d.copy.Start
 	e.Address = addressIn(ctx, d.copy.GitDir)
-	head, err := commitOf(ctx, d.own, mainRef)
-	if err != nil {
-		return nil, err
-	}
+	head := d.head
 	if why, err := d.changedOld(ctx, start, now); err != nil {
 		return nil, err
 	} else if why != "" {
 		e.Landed, e.refused = head, why
 		return e, nil
 	}
-	made, err := d.tree(ctx, start, created, was.Landed)
+	made, whole, err := d.tree(ctx, start, created, was.Landed)
 	if err != nil {
 		return nil, fmt.Errorf("the umbrella's branch: %w", err)
+	}
+	if whole {
+		e.note = "the branch has the run's whole " + schema.UmbrellaFile + ", since the run's changes could not be put into your text: your comments and layout are not in it"
 	}
 	treeOf := func(commit string) (string, error) { return repo(d.own).Run(ctx, "rev-parse", commit+"^{tree}") }
 	parent := d.copy.Start
@@ -135,21 +135,21 @@ func moduleSettings(ctx context.Context, gitDir, rev string) (map[string][]strin
 
 // tree makes the tree that the umbrella's branch gets, and returns its id: that of the copy's main, with the start commit's pin
 // for each submodule that was there before, each created repository at its landed commit and with its own address, and
-// umbrella.yaml with the start commit's text where the run changed nothing. The report in the commit last is kept. Git's
+// umbrella.yaml with the start commit's text where the run changed nothing; whole says that the run's file was taken as it is. The report in the commit last is kept. Git's
 // plumbing makes it with an index of its own, so nothing of the copy's working tree is read.
-func (d *delivery) tree(ctx context.Context, start map[string]string, created []*entry, last string) (string, error) {
+func (d *delivery) tree(ctx context.Context, start map[string]string, created []*entry, last string) (made string, whole bool, err error) {
 	aside := filepath.Join(d.own, "ygg-delivery") // a kill can leave it, with the lock of its index
 	if err := os.RemoveAll(aside); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := os.Mkdir(aside, 0o700); err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer os.RemoveAll(aside)
 	r := repo(d.own)
 	r.Env = append(r.Env, "GIT_INDEX_FILE="+filepath.Join(aside, "index"))
 	if _, err := r.Run(ctx, "read-tree", mainRef); err != nil {
-		return "", err
+		return "", false, err
 	}
 	set := func(mode, object, path string) error {
 		_, err := r.Run(ctx, "update-index", "--add", "--cacheinfo", mode+","+object+","+path)
@@ -157,7 +157,7 @@ func (d *delivery) tree(ctx context.Context, start map[string]string, created []
 	}
 	for path, pin := range start {
 		if err := set("160000", pin, path); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	modules := filepath.Join(aside, "gitmodules")
@@ -167,7 +167,7 @@ func (d *delivery) tree(ctx context.Context, start map[string]string, created []
 			continue // the branch is not delivered
 		}
 		if err := set("160000", e.Landed, e.Path); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if e.Address == "" {
 			continue
@@ -175,93 +175,95 @@ func (d *delivery) tree(ctx context.Context, start map[string]string, created []
 		if !addressed {
 			data, err := r.Output(ctx, "cat-file", "blob", mainRef+":"+modulesFile)
 			if err != nil {
-				return "", err
+				return "", false, err
 			}
 			if err := os.WriteFile(modules, data, 0o600); err != nil {
-				return "", err
+				return "", false, err
 			}
 			addressed = true
 		}
 		name, err := filepath.Rel(filepath.Join(d.copy.GitDir, "modules"), e.GitDir)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if _, err := r.Run(ctx, "config", "--file", modules, "submodule."+name+".url", e.Address); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	if addressed {
 		blob, err := r.Run(ctx, "hash-object", "-w", "--no-filters", "--", modules)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if err := set("100644", blob, modulesFile); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	if err := d.umbrellaFile(ctx, aside, set); err != nil {
-		return "", err
+	if whole, err = d.umbrellaFile(ctx, aside, set); err != nil {
+		return "", false, err
 	}
 	if last != "" {
 		// The commit of the last try can be gone with a copy that was put back from elsewhere: it then holds no report.
 		if held, err := resolve(ctx, d.own, last); err != nil {
-			return "", err
+			return "", false, err
 		} else if held != "" {
 			report, err := entryAt(ctx, d.own, last, reportFile(d.id))
 			if err != nil {
-				return "", err
+				return "", false, err
 			}
 			if report.blob != "" {
 				if err := set(report.mode, report.blob, reportFile(d.id)); err != nil {
-					return "", err
+					return "", false, err
 				}
 			}
 		}
 	}
-	return r.Run(ctx, "write-tree")
+	made, err = r.Run(ctx, "write-tree")
+	return made, whole, err
 }
 
-// umbrellaFile puts umbrella.yaml into the index with set, as withRunsEntries puts it together.
-func (d *delivery) umbrellaFile(ctx context.Context, aside string, set func(mode, object, path string) error) error {
+// umbrellaFile puts umbrella.yaml into the index with set, as withRunsEntries puts it together, and says when that is the run's whole file.
+func (d *delivery) umbrellaFile(ctx context.Context, aside string, set func(mode, object, path string) error) (whole bool, err error) {
 	was, err := entryAt(ctx, d.own, d.copy.Start, schema.UmbrellaFile)
 	if err != nil {
-		return err
+		return false, err
 	}
 	is, err := entryAt(ctx, d.own, mainRef, schema.UmbrellaFile)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if is.blob == "" || is.blob == was.blob || !strings.HasPrefix(was.mode, "100") || !strings.HasPrefix(is.mode, "100") {
-		return nil // as the run has it
+		return false, nil // as the run has it
 	}
 	var text [2][]byte
 	for i, blob := range []string{was.blob, is.blob} {
 		if text[i], err = repo(d.own).Output(ctx, "cat-file", "blob", blob); err != nil {
-			return err
+			return false, err
 		}
 	}
+	made, whole := withRunsEntries(text[0], text[1])
 	file := filepath.Join(aside, schema.UmbrellaFile)
-	if err := os.WriteFile(file, withRunsEntries(text[0], text[1]), 0o600); err != nil {
-		return err
+	if err := os.WriteFile(file, made, 0o600); err != nil {
+		return false, err
 	}
 	blob, err := repo(d.own).Run(ctx, "hash-object", "-w", "--no-filters", "--", file)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return set(is.mode, blob, schema.UmbrellaFile)
+	return whole, set(is.mode, blob, schema.UmbrellaFile)
 }
 
 // withRunsEntries is the umbrella.yaml start with the top-level entries that the file of the run changed, added or took out,
-// and all else as start has it. When that does not read as the run's file does, it is the run's file.
-func withRunsEntries(start, theirs []byte) []byte {
+// and all else as start has it. When that does not read as the run's file does, it is the run's file, and whole is true.
+func withRunsEntries(start, theirs []byte) (file []byte, whole bool) {
 	want, err := schema.ParseUmbrella(schema.UmbrellaFile, theirs)
 	if err != nil {
-		return theirs
+		return theirs, true
 	}
 	old, okOld := entriesOf(start)
 	changed, okNew := entriesOf(theirs)
 	if !okOld || !okNew {
-		return theirs
+		return theirs, true
 	}
 	var out []byte
 	next := 0 // of the lines of start, the first that is not dealt with
@@ -292,9 +294,9 @@ func withRunsEntries(start, theirs []byte) []byte {
 		}
 	}
 	if got, err := schema.ParseUmbrella(schema.UmbrellaFile, out); err != nil || !reflect.DeepEqual(got, want) {
-		return theirs
+		return theirs, true
 	}
-	return out
+	return out, false
 }
 
 // topEntry is a top-level entry of a YAML file: its lines from from up to, and not with, to, counted from 0. The blank lines
@@ -309,6 +311,10 @@ type topEntry struct {
 // entriesOf is the top-level entries of data in their order. ok is false when data is not one mapping with each entry on lines of
 // its own.
 func entriesOf(data []byte) (all []topEntry, ok bool) {
+	// YAML ends a line at each of these too, so its line numbers would not be those of lines.
+	if bytes.ContainsAny(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), "\r\u0085\u2028\u2029") {
+		return nil, false
+	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, false
@@ -325,7 +331,7 @@ func entriesOf(data []byte) (all []topEntry, ok bool) {
 		if i+2 < len(top) {
 			e.to = top[i+2].Line - 1
 		}
-		if key.Column != 1 || e.from < 0 || e.from >= e.to {
+		if key.Column != 1 || e.from < 0 || e.from >= e.to || e.to > len(lines) {
 			return nil, false
 		}
 		for e.to > e.from+1 {
