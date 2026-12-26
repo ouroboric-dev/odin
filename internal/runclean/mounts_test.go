@@ -19,9 +19,27 @@ func TestTheListOfMounts(t *testing.T) {
 36 22 98:0 /a /srv/a\040b\011c\134d\012e rw,noatime - ext3 /dev/root rw
 37 22 0:5 / /proc rw shared:2 master:1 - proc proc rw
 `
-	got, err := mountPoints(strings.NewReader(whole))
-	if want := []string{"/", "/srv/a b\tc\\d\ne", "/proc"}; err != nil || !slices.Equal(got, want) {
+	// The kernel leaves every other byte as it is, also one that is white space elsewhere.
+	const odd = "38 22 98:0 /a\u00a0b\r /srv/no\u00a0break\rreturn\vtab\u2028 rw - ext3 /dev/no\u00a0break rw\n"
+	got, err := mountPoints(strings.NewReader(whole + odd))
+	if want := []string{"/", "/srv/a b\tc\\d\ne", "/proc", "/srv/no\u00a0break\rreturn\vtab\u2028"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("the mounts are %q, %v, want %q", got, err, want)
+	}
+	// Such a mount elsewhere is no reason to refuse a removal, and one in the folder is.
+	for _, odd := range []string{"\u00a0", "\r"} {
+		dir := filepath.Join(t.TempDir(), "my"+odd+"work")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for line, stops := range map[string]bool{"/a" + odd + "b /mnt/no" + odd + "break": false, "/ " + dir + "/data": true} {
+			probe := newProbe()
+			probe.mounts = func() ([]string, error) {
+				return mountPoints(strings.NewReader(whole + "39 22 98:0 " + line + " rw - ext3 /dev/root rw\n"))
+			}
+			if why := mounted(dir, probe); (why != "") != stops || stops && !strings.Contains(why, "is a mount in") {
+				t.Errorf("a mount %q: %q", line, why)
+			}
+		}
 	}
 	for name, text := range map[string]string{
 		"nothing":              "",
@@ -29,6 +47,7 @@ func TestTheListOfMounts(t *testing.T) {
 		"no separator":         "22 1 0:21 / / rw,relatime shared:1 btrfs /dev/sda2 rw\n",
 		"an escape cut short":  "22 1 0:21 / /a\\04 rw - btrfs /dev/sda2 rw\n",
 		"an escape of no byte": "22 1 0:21 / /a\\777 rw - btrfs /dev/sda2 rw\n",
+		"two spaces":           "22 1 0:21 /  / rw - btrfs /dev/sda2 rw\n",
 		"a relative path":      "22 1 0:21 / a rw - btrfs /dev/sda2 rw\n",
 	} {
 		if got, err := mountPoints(strings.NewReader(text)); err == nil {
@@ -129,11 +148,11 @@ func TestTheFilesBehindABindMountStay(t *testing.T) {
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		t.Skipf("mount: %v", err)
 	}
-	for _, late := range []bool{false, true} {
-		work, outside := t.TempDir(), t.TempDir()
+	for name, late := range map[string]bool{"my data": false, "late": true, "no\u00a0break": false, "a\rreturn": false} {
+		work, outside := filepath.Join(t.TempDir(), name), t.TempDir()
 		write(t, filepath.Join(outside, "kept"), "kept")
 		root, a := addCopy(t, work, idA)
-		at := filepath.Join(root, "studio", "my data")
+		at := filepath.Join(root, "studio", name)
 		bind := func() {
 			t.Helper()
 			if err := os.MkdirAll(at, 0o755); err != nil {
@@ -159,7 +178,7 @@ func TestTheFilesBehindABindMountStay(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !late && !p.Decisions[0].Refused {
-			t.Error("the plan does not refuse a copy with a mount in it")
+			t.Errorf("%q: the plan does not refuse a copy with a mount in it", name)
 		}
 		gone, err := Apply(p, ix, probe, func(string) error {
 			if late {
@@ -168,10 +187,10 @@ func TestTheFilesBehindABindMountStay(t *testing.T) {
 			return nil
 		})
 		if err == nil || gone != nil {
-			t.Errorf("late %v: removed %q, %v", late, gone, err)
+			t.Errorf("%q, late %v: removed %q, %v", name, late, gone, err)
 		}
 		if _, err := os.Stat(filepath.Join(outside, "kept")); err != nil {
-			t.Errorf("late %v: the files behind the mount went: %v", late, err)
+			t.Errorf("%q, late %v: the files behind the mount went: %v", name, late, err)
 		}
 	}
 }

@@ -262,6 +262,9 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		return reason
 	}
 	if reason := runFolder(d.Project, ref.Dir); reason != "" {
+		if root != "" && strings.HasSuffix(reason, forgetLines) {
+			reason += leftCopy
+		}
 		return reason
 	}
 	if reason := mounted(ref.Dir, probe); reason != "" {
@@ -430,13 +433,20 @@ func sameEngine(dir, engine, named string, probe Probe) string {
 	return ""
 }
 
-// runFolder is why the folders from project down to the run folder dir are not each a real folder, or "".
+// The ways on from a run folder that is gone, and from what is left of a copy.
+const (
+	forgetLines = ": --level forget removes its lines"
+	leftCopy    = ", and ygg doctor --host names a folder that is left"
+)
+
+// runFolder is why the folders from project down to the run folder dir are not each a real folder, or "". A project that
+// is there with no such folder may be what a killed removal left.
 func runFolder(project, dir string) string {
 	factory := filepath.Join(project, ".factory")
 	for _, p := range []string{project, factory, filepath.Join(factory, "runs"), dir} {
 		if reason := realDir(p); reason != "" {
-			if p == dir && strings.HasSuffix(reason, "is gone") {
-				return reason + ": --level forget removes its lines"
+			if p != project && strings.HasSuffix(reason, "is gone") {
+				return reason + forgetLines
 			}
 			return reason
 		}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -27,8 +28,9 @@ func (probe) Mounts() ([]string, error) {
 	return mounts, nil
 }
 
-// mountPoints is the mount point of each line of a mountinfo (proc_pid_mountinfo(5)): the fifth field, in which the
-// kernel writes a space and other bytes in octal. A list with no line, or with a line of another form, is an error: a
+// mountPoints is the mount point of each line of a mountinfo (proc_pid_mountinfo(5)): the fifth field. One
+// space stands between two fields, and the kernel writes a space, a tab, a newline and a backslash of a path in octal and
+// every other byte as it is, a no-break space and a carriage return too. A list with no line, or with a line of another form, is an error: a
 // mount that this misses is a folder whose files a removal would take.
 func mountPoints(r io.Reader) ([]string, error) {
 	b, err := io.ReadAll(r)
@@ -37,8 +39,8 @@ func mountPoints(r io.Reader) ([]string, error) {
 	}
 	var out []string
 	for line := range strings.Lines(string(b)) {
-		fields := strings.Fields(line)
-		if len(fields) < 6 || !strings.Contains(line, " - ") {
+		fields := strings.Split(strings.TrimSuffix(line, "\n"), " ") // strings.Fields would cut a path at a no-break space
+		if len(fields) < 6 || !slices.Contains(fields[6:], "-") {
 			return nil, fmt.Errorf("a line of a form that ygg does not know: %q", line)
 		}
 		at, err := unescape(fields[4])

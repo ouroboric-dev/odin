@@ -401,16 +401,27 @@ func TestACopyThatGoesInPart(t *testing.T) {
 	}
 }
 
-// A ygg that was killed between the last two steps leaves copy.json alone: the refusal says how to go on.
+// A ygg that was killed between the last steps leaves copy.json alone, or beside empty folders: the refusal says how to go
+// on.
 func TestACopyOfWhichCopyJSONAloneIsLeft(t *testing.T) {
 	t.Parallel()
-	work := t.TempDir()
-	root, a := addCopy(t, work, idA)
-	if err := os.RemoveAll(filepath.Join(root, "studio")); err != nil {
-		t.Fatal(err)
+	for name, left := range map[string]string{
+		"copy.json alone": "", "an empty project": "studio", "an empty .factory": "studio/.factory", "no run": "studio/.factory/runs",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			work := t.TempDir()
+			root, a := addCopy(t, work, idA)
+			if err := os.RemoveAll(filepath.Join(root, "studio")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(left)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, one(t, []runindex.Ref{a}, Request{Dirs: []string{a.Dir}, Level: Run, Work: work, DiscardUnpushed: true}, newProbe()),
+				"is gone", "--level forget", "ygg doctor --host")
+		})
 	}
-	refused(t, one(t, []runindex.Ref{a}, Request{Dirs: []string{a.Dir}, Level: Run, Work: work, DiscardUnpushed: true}, newProbe()),
-		"is gone", "--level forget", "ygg doctor --host")
 }
 
 // Only a folder in runs/ of the work folder is the place of a copy.

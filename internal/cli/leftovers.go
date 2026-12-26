@@ -148,30 +148,45 @@ func anyLocked(dirs []string) (held, known bool) {
 }
 
 // lockedElsewhere is anyLocked of the places of run id that dirs, its run folders, lack: its copy in the work folder,
-// whichever project it is of, and for a copy the operator's project. A ygg that works in the copy holds the copy's runs
-// lock too. The engine's labels name the id alone, so what is live there may own what looks left here. known is false for a
-// copy that cannot be read, and why says so.
+// whichever project it is of, for a copy the operator's project, and each folder that the run index holds for the id. A ygg
+// that works in the copy holds the copy's runs lock too. The engine's labels name the id alone, so what is live there may own
+// what looks left here. known is false for a copy or an index that cannot be read, and why says so. A run in place that
+// the index lacks is not found.
 func lockedElsewhere(id string, dirs []string) (held, known bool, why error) {
-	work, err := copiesFolder()
-	if err != nil { // then no command finds a run in a copy, and each says so
-		return false, true, nil
-	}
-	at, found, err := runcopy.CopyOf(work, id)
+	ix, err := index()
 	if err != nil {
 		return false, false, err
 	}
-	if !found {
-		return false, true, nil
+	all, err := ix.All()
+	if err != nil {
+		return false, false, err
 	}
 	var others []string
-	for _, dir := range []string{run.Dir(at.Dir, id), run.Dir(at.Project, id)} {
-		if !slices.Contains(dirs, dir) {
+	add := func(dir string) {
+		if !slices.Contains(dirs, dir) && !slices.Contains(others, dir) {
 			others = append(others, dir)
 		}
 	}
+	for _, r := range all {
+		if r.Run == id {
+			add(filepath.Clean(r.Dir))
+		}
+	}
+	copied := ""
+	if work, err := copiesFolder(); err == nil { // else no command finds a run in a copy, and each says so
+		at, found, err := runcopy.CopyOf(work, id)
+		if err != nil {
+			return false, false, err
+		}
+		if found {
+			copied = at.Dir
+			add(run.Dir(at.Dir, id))
+			add(run.Dir(at.Project, id))
+		}
+	}
 	held, known = anyLocked(others)
-	if slices.Contains(others, run.Dir(at.Dir, id)) && !held {
-		busy, sure := lock.HeldOrUnknown(run.RunsLock(at.Dir))
+	if copied != "" && !slices.Contains(dirs, run.Dir(copied, id)) && !held {
+		busy, sure := lock.HeldOrUnknown(run.RunsLock(copied))
 		held, known = busy, busy || known && sure
 	}
 	return held, known, nil

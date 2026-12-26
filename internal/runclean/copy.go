@@ -40,7 +40,7 @@ func copyOf(work string, ref runindex.Ref) (root, reason string) {
 	for _, dir := range []string{copies, root, project} {
 		if reason := realDir(dir); reason != "" {
 			if strings.HasSuffix(reason, "is gone") {
-				reason += forget + ", and ygg doctor --host names a folder that is left"
+				reason += forget + leftCopy
 			}
 			return "", reason
 		}

@@ -95,8 +95,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the range and the board then show the folder of each, and `graph` says that its page shows the one in place. `run clean --workspace`
   and the sweep of `run rm` read one folder's own runs, since the index names each copy's folder.
 - Leaves what the engine holds of an id alone when any run of that id is live: a container's labels name the id and no
-  project. Besides the runs of the project it asks the locks of the copy `<work>/runs/<run-id>`, whichever project that is of, and
-  of the project of that copy (`lockedElsewhere` in `internal/cli`). A copy that cannot be read counts as one that may be live.
+  project. Besides the runs of the project it asks the locks of the copy `<work>/runs/<run-id>`, whichever project that is of,
+  of the project of that copy, and of each folder that the run index holds for the id (`lockedElsewhere` in `internal/cli`). A
+  copy or an index that cannot be read counts as one that may be live. A run in place in another project that the index does not
+  hold cannot be found, so its containers are not protected.
 - Removes a run in a copy with its whole copy (`internal/runclean/copy.go`), and only one that is certainly the run's:
   `<work>/runs/<run-id>` of the work folder of `config.yaml`, each folder from `runs/` to the project's copy a real one, and a
   `copy.json` of that run and name. The plan checks it, and the removal does twice more, the last time with the run's lock and the

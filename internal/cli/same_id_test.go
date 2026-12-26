@@ -59,6 +59,12 @@ func TestALiveRunOfTheSameIDKeepsItsContainers(t *testing.T) {
 		}, rmB, func(w *copyWorld) []string {
 			return []string{"run", "clean", "--project", w.p, "--config", w.config, "--apply"}
 		}},
+		"run clean --project of a copy with a live run in another project": {func(t *testing.T, w *copyWorld) string {
+			bare(t, copied(t, w.work, w.q, rmB), rmB)
+			return filepath.Join(w.dirs[rmB], "lock")
+		}, rmB, func(w *copyWorld) []string {
+			return []string{"run", "clean", "--project", w.q, "--config", w.config, "--apply"}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, live := range []bool{true, false} {
@@ -91,6 +97,29 @@ func TestALiveRunOfTheSameIDKeepsItsContainers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Without the run index nobody can tell whether a run of that id is live in another project.
+//
+// serial: sets YGG_HOME and PATH.
+func TestAnIndexThatCannotBeReadKeepsTheContainers(t *testing.T) {
+	log := stubEngine(t)
+	w := newCopyWorld(t)
+	file := filepath.Join(w.cfg, "ygg", "index.jsonl")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubSays(t, log, "left", leftoverJSON(rmB, "repos/app", "ygg-p1"))
+	code, out, errOut := ygg(t, "run", "clean", "--project", w.p, "--config", w.config, "--apply")
+	if code != ExitRefused || !strings.Contains(errOut, "index.jsonl") {
+		t.Errorf("exit %d, want a refusal that names the index:\n%s%s", code, out, errOut)
+	}
+	if calls := engineCalls(t, log); calls != "" {
+		t.Errorf("containers that may be of a live run went:\n%s", calls)
 	}
 }
 
