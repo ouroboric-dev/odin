@@ -181,7 +181,8 @@ func hadNoSandbox(dir string, must bool) (bool, error) {
 			}
 			session, sandbox = false, false
 		case e.Name == gungnir.EventSandboxUp,
-			e.Name == gungnir.EventRunFailed && strings.HasPrefix(e.Result, "node "+e.Node+": "+run.SandboxNotStarted):
+			e.Name == gungnir.EventRunFailed && strings.HasPrefix(e.Result, "node "+e.Node+": "+run.SandboxNotStarted),
+			e.Name == gungnir.EventGatePending && strings.HasPrefix(e.Note, string(gungnir.GatePolicyViolation)+": "+run.SandboxNotStarted):
 			sandbox = true
 		case e.Adapter != "":
 			session = true
@@ -334,6 +335,14 @@ func (u *Push) inCopy(ctx context.Context, e *entry) error {
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+	if err := filepath.WalkDir(filepath.Join(e.GitDir, "objects"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type()&fs.ModeSymlink != 0 {
+			err = fmt.Errorf("its repository in the run's copy has a symbolic link at %s, which can lead git to another repository, and ygg made none: nothing of it is pushed. Look at it first", path)
+		}
+		return err
+	}); err != nil {
+		return err
 	}
 	if u.state.Leaves[e.Path].Landed == e.Landed {
 		return nil

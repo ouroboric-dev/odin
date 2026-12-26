@@ -177,6 +177,10 @@ func TestASandboxThatBreaksTheRulesIsAHardStopAndOneThatWontStartAFailure(t *tes
 	if err != nil || out.Status != run.StatusStopped || r.State.PendingGate != gungnir.GatePolicyViolation {
 		t.Fatalf("a hostile config: %+v, %v, gate %s", out, err, r.State.PendingGate)
 	}
+	// ygg run push reads this in the ledger: no session ran.
+	if text := ledgerText(t, r); !strings.Contains(text, `"policy-violation: `+run.SandboxNotStarted) || strings.Contains(text, `"event":"sandbox_up"`) {
+		t.Errorf("the ledger does not say that the sandbox did not start:\n%s", text)
+	}
 	r2, fake2 := startSandboxed(t, buildNodes+"  - { id: check, kind: exec, run: [\"true\"], repo: repos/app }\n", buildScript)
 	fake2.UpErr = errors.New("podman: connection refused")
 	out, err = Advance(context.Background(), r2)

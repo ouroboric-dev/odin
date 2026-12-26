@@ -71,13 +71,19 @@ func TestOdinHasNoRemoteOfAHost(t *testing.T) {
 
 // waysOutKnown is all of Odin that has to do with a push, and how often. One function pushes, git.PushAsOperator, for ygg run push
 // alone, which a person runs (change run-copy-and-single-repository, R17): Push.one calls it, on a Push that OpenPush gave to runPush.
-// A new line here is a new way to push, which a person decides.
+// A new line here is a new way to push, which a person decides. In internal/delivery, whose code can go past OpenPush and its checks, each
+// place that makes a Push, or names its Do or its one, is on the list too.
+//
+// The test does not see a command that is put together at run time, such as "pu" + "sh" or the words of a printed command, nor a local
+// name that hides the package shell, so that shell.Line is another function.
 var waysOutKnown = map[string]int{
 	"internal/git/operator.go, PushAsOperator: declares PushAsOperator": 1,
 	`internal/git/operator.go, PushAsOperator: "push"`:                  1, // the push
 	"internal/git/operator.go, PushAsOperator: a string with git push":  1, // its error
 	"internal/delivery/push.go, one: calls PushAsOperator":              1,
 	"internal/delivery/push.go, OpenPush: declares OpenPush":            1,
+	"internal/delivery/push.go, OpenPush: makes Push":                   1,
+	"internal/delivery/push.go, Do: names one":                          1,
 	"internal/cli/push.go, runPush: calls OpenPush":                     1,
 	"internal/cli/push.go, runPush: declares runPush":                   1,
 	"internal/cli/groups.go, runGroup: names runPush":                   1,
@@ -131,6 +137,23 @@ func waysOut(t *testing.T, path, src string) (places []string) {
 			parent := func(i int) ast.Node { return above[max(0, len(above)-1-i)] }
 			switch n := n.(type) {
 			case *ast.Ident:
+				if strings.HasPrefix(path, "internal/delivery/") {
+					switch by := parent(1).(type) {
+					case *ast.SelectorExpr:
+						if by.Sel == n && (n.Name == "one" || n.Name == "Do") {
+							place("names " + n.Name)
+						}
+					case *ast.StarExpr: // a pointer to one that was made
+					case *ast.TypeSpec:
+						if by.Name != n && n.Name == "Push" {
+							place("makes Push") // under another name
+						}
+					default:
+						if n.Name == "Push" {
+							place("makes Push")
+						}
+					}
+				}
 				if n.Name != "PushAsOperator" && n.Name != "OpenPush" && n.Name != "runPush" {
 					break
 				}
@@ -188,6 +211,9 @@ func TestANewWayToPushIsSeen(t *testing.T) {
 		"the function in its own caller":   {push, "p := git.OperatorPush{", "goes := git.PushAsOperator\n\t_ = goes\n\tp := git.OperatorPush{"},
 		"a second call in its own caller":  {push, "p := git.OperatorPush{", "_ = git.PushAsOperator(ctx, git.OperatorPush{}, nil)\n\tp := git.OperatorPush{"},
 		"a call by another function":       {push, "", "func other() { _ = git.PushAsOperator(nil, git.OperatorPush{}, nil) }"},
+		"a push that was not opened":       {push, "", "func other(e *entry) { u := &Push{}; _, _ = u.Do(nil, nil, nil) }"},
+		"one repository of a push":         {push, "", "func (u *Push) other(e *entry) { _, _ = u.one(nil, e, PushLine{}, nil, nil) }"},
+		"a push that is made empty":        {push, "", "func other() *Push { return new(Push) }"},
 		"the opening as a value":           {command, "", "var opens = delivery.OpenPush"},
 		"the command by another command":   {rm, "", "func (c *command) other() int { return c.runPush(nil) }"},
 		"a printed command that is run":    {push, printed, `git.Run(nil, "", "--git-dir="+e.GitDir, "push", remote, `},

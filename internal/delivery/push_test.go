@@ -408,6 +408,17 @@ func TestPushOfALeafThatIsNotCheckedOut(t *testing.T) {
 		"objects that the copy borrows": {func(t *testing.T, r result, _ string) {
 			put(t, filepath.Join(theirs(t, r), "objects", "info", "alternates"), filepath.Join(r.project, ".git", "objects")+"\n")
 		}, "objects/info/alternates"},
+		"a link in place of the objects": {func(t *testing.T, r result, _ string) {
+			real, away := filepath.Join(theirs(t, r), "objects"), filepath.Join(r.base, "objects")
+			if err := errors.Join(os.Rename(real, away), os.Symlink(away, real)); err != nil {
+				t.Fatal(err)
+			}
+		}, "symbolic link"},
+		"a link among the objects": {func(t *testing.T, r result, _ string) {
+			if err := os.Symlink(filepath.Join(r.base, "x.pack"), filepath.Join(theirs(t, r), "objects", "pack", "x.pack")); err != nil {
+				t.Fatal(err)
+			}
+		}, "symbolic link"},
 		"another repository that the copy leads to": {func(t *testing.T, r result, _ string) {
 			put(t, filepath.Join(theirs(t, r), "commondir"), ".\n")
 		}, "commondir"},
@@ -710,6 +721,8 @@ func TestPushRefusals(t *testing.T) {
 	begins := gungnir.Event{Name: gungnir.EventNodeStarted, Adapter: "scripted"}
 	started, resumed, changed := event(gungnir.EventRunStarted), event(gungnir.EventRunResumed), event(gungnir.EventConfigChanged)
 	noStart := gungnir.Event{Name: gungnir.EventRunFailed, Node: "a", Result: "node a: " + run.SandboxNotStarted + "podman: connection refused"}
+	broken := gungnir.Event{Name: gungnir.EventGatePending, Node: "a", Note: string(gungnir.GatePolicyViolation) + ": " + run.SandboxNotStarted + "the sandbox configuration breaks the hardening rules"}
+	readOnly := gungnir.Event{Name: gungnir.EventGatePending, Node: "a", Note: string(gungnir.GatePolicyViolation) + ": policy violation: the read-only role planner changed the leaf"}
 	for name, c := range map[string]struct {
 		events []gungnir.Event
 		open   bool
@@ -721,6 +734,8 @@ func TestPushRefusals(t *testing.T) {
 		"a session that a kill cut off":                         {[]gungnir.Event{started, begins, resumed, begins, aSandbox, aSession}, true},
 		"a sandbox each time":                                   {[]gungnir.Event{started, begins, aSandbox, aSession, resumed, begins, aSandbox, aSession}, false},
 		"a stretch with no session":                             {[]gungnir.Event{started, begins, aSandbox, aSession, changed, resumed}, false},
+		"a sandbox whose config broke a rule, and was mended":   {[]gungnir.Event{started, begins, broken, changed, begins, aSandbox, aSession}, false},
+		"another stop at the policy":                            {[]gungnir.Event{started, begins, readOnly, changed, begins, aSandbox, aSession}, true},
 		"a sandbox that did not start, so no session ran in it": {[]gungnir.Event{started, begins, noStart, resumed, begins, aSandbox, aSession}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
