@@ -81,6 +81,13 @@ func readPlan(r *run.Run, n schema.Node) (fs []schema.Feature, source, sum strin
 	if p.Blocked != nil {
 		return nil, "", "", nil, "", &hardStop{gate: gungnir.GateExternalInput, err: fmt.Errorf("the plan is blocked: %s", p.Blocked.Reason)}
 	}
+	// Parts say what waits for a merge, and a plan built without the wait would be worse than none.
+	if len(p.Parts) > 0 && !n.Parts {
+		return nil, "", "", nil, "this graph asks for no parts: leave parts out of the plan", nil
+	}
+	if len(p.Parts) > 0 {
+		return nil, "", "", nil, "", &nodeFailure{errors.New("the plan has parts, and this ygg does not build in parts yet")}
+	}
 	ref := r.State.Outputs[n.From]
 	if source, err = filepath.Rel(r.Project, filepath.Join(r.Dir, filepath.FromSlash(ref.Path))); err != nil {
 		return nil, "", "", nil, "", err

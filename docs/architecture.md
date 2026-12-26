@@ -121,6 +121,32 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Surveys the copies for `doctor --host` (`runcopy.Look`): a count and the bytes, what a killed `ygg` left in `runs/` and `push/`
   that nothing changed for a day, and folders that can hold work and that no command can use. In `runs/` it looks only at folders
   whose name is a run id, and only for those does `doctor` print an `rm -r`. It removes nothing.
+- Finds the merge of a delivered change in what the operator last fetched (`internal/delivery`, `delivery.FindMerge`; no
+  command uses it yet). It reads the default branch of `origin` as the remote-tracking ref has it, never the local
+  branch of that name, or `main` in a repository with no remote (`runcopy.Fetched`), and looks at the newest 1,000
+  commits of its first-parent line. A merge commit or a squash has the files that `git merge-tree --write-tree` gives for
+  the landed commit and the commit's first parent; a rebase has them commit by commit; a fast-forward is the landed
+  commit. A squash, a merge commit and a rebase of one commit must also change as many lines of each file as the
+  change does: otherwise the last commit of an altered rebase would pass. That does not tell a squash from a step
+  of an altered rebase when commits of the change undo each other. So a squash that comes after a commit on a file that
+  several commits of the change have changed is not taken for the merge, and is listed, also when it is a clean one; so
+  is any squash of a change with an empty commit. A merge commit is taken there only when the landed commit is in its
+  history. Each commit of a rebase must change as many lines, and the same modes, as its own commit of the change. The
+  history cannot tell an alteration from the work of others when a reviewer commits something more by itself before the
+  squash, or renames the file of a step that is undone. And there is a wrong yes when the default branch renamed a
+  folder in which an undone step adds a file, and the change was rebased by hand and altered. So a merge with a further commit, or one with
+  a conflict solved by hand, is not found, and the answer lists the commits that may be it, those on
+  the files of the change first and then those on files that only its steps changed, with a `git diff` command
+  that shows the difference; a squash into a file that was renamed meanwhile is listed too, and not found. It is an error,
+  and never a "no", when git cannot make a merge, when there are more than 1,000 commits and the merge is in none of
+  them, when the part changes no file, and when a partial clone lacks an object. The command names no file, or is left
+  out, when a name holds what a terminal would not show. After a rebase or a fast-forward, later commits on the same files, and what the branch of
+  the run has of its own or shares with the default branch after the merge, are to be asked about; after a squash or a merge commit, later commits on the same files are
+  only a warning. The commands run in an empty bare repository in a temporary folder, with the operator's objects as its
+  alternates, so no config, attribute, merge driver or hook of the operator counts and nothing is written in their
+  repository, but for the time of an object that git would have written and finds there. They may not use the
+  network (`git.NoFetchEnv`). `git merge-tree --write-tree` came with git 2.38: `ygg doctor --host` is an ERROR with an older one
+  (`git.CheckMergeTree`), and a run of a graph whose `tasks` node has `parts: true` is refused with it (exit code 2).
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.
 - Walks the graph and runs exec, agent, loop, gate and grade nodes; checkpoints runs and resumes them. A
@@ -243,7 +269,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   starts. `tasks` reads the plan node's kept output (`ygg.plan/v1`, as Odin validated it; nothing reads a `tasks.md`),
   applies the Definition of Ready and writes `features.json` with every field of each task. A task that is not ready,
   such as one whose text or contract is over its bound or whose contract is not OpenAPI, goes back to the planner as
-  its `refusal`; a blocked plan stops the run at `external-input` for a person, as at a publish, and what they give
+  its `refusal`, and so does a plan with `parts` in a graph whose `tasks` node has no `parts: true`. In a graph that has
+  it, such a plan fails the node: no run builds in parts yet. A blocked plan stops the run at `external-input` for a
+  person, as at a publish, and what they give
   at approval goes to the planner as its `rejection` (a second line, for a graph that reads the plan before publishing
   it; R44). The `task` input of every session of a task holds its title, layer, criteria, named
   test and dependencies, then its text under "What the plan says" and its contract under "The contract", in a

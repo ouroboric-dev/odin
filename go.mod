@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/ouroboric-dev/gleipnir v0.0.0-20261225224008-a53cbea165c8
-	github.com/ouroboric-dev/gungnir v0.0.0-20261225214138-6cf658171900
+	github.com/ouroboric-dev/gungnir v0.0.0-20261226041541-ab030b0090c3
 	github.com/ouroboric-dev/havamal v0.0.0-20261024200105-144be35b94e2
 	github.com/ouroboric-dev/jormungandr v0.0.0-20261225180931-11668bcad7f0
 	github.com/yuin/goldmark v1.7.4

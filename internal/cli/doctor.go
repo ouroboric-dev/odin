@@ -36,7 +36,7 @@ func (c *command) doctor(args []string) int {
 	f, _, ok := c.parse("doctor", args, 0, func(fs *flag.FlagSet, f *flags) {
 		fs.StringVar(&f.config, "config", "factory.yaml", "the factory config")
 		fs.StringVar(&f.root, "root", "", "a tree's root to check, without a project")
-		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, subuid, cgroups")
+		fs.BoolVar(&f.host, "host", false, "check the host: engine, devcontainer CLI, git, subuid, cgroups")
 		fs.BoolVar(&f.gpu, "gpu", false, "check the GPU: toolkit, CDI spec, CUDA container")
 		fs.BoolVar(&f.models, "models", false, "check the model server: running, a model loaded")
 	})

@@ -64,33 +64,72 @@ func (p *project) start(ctx context.Context, from string) (branch, commit string
 // defaultBranch is the default branch of the repository of gitDir and its head, by the rule of Start. With no such
 // branch commit is "", and branch is what is missing instead.
 func defaultBranch(ctx context.Context, gitDir string) (branch, commit string, err error) {
-	remotes, err := read(ctx, gitDir, "remote")
-	if err != nil {
-		return "", "", err
+	branch, remote, missing, err := defaultName(ctx, gitDir)
+	if err != nil || missing != "" {
+		return missing, "", err
 	}
-	if remotes == "" {
-		if commit, err = resolve(ctx, gitDir, localRefs+mainBranch); err != nil || commit != "" {
-			return mainBranch, commit, err
-		}
-		return "has no remote and no branch " + mainBranch, "", nil
+	refs := []string{localRefs + branch}
+	if remote {
+		refs = append(refs, originRefs+branch)
 	}
-	if !slices.Contains(strings.Split(remotes, "\n"), "origin") {
-		return "has remotes and none is named origin, so its default branch is not known", "", nil
-	}
-	head, err := ask(ctx, gitDir, "symbolic-ref", "--quiet", originHead)
-	if err != nil {
-		return "", "", err
-	}
-	branch, ok := strings.CutPrefix(head, originRefs)
-	if !ok {
-		return "has an origin that names no default branch (git remote set-head origin --auto asks it)", "", nil
-	}
-	for _, ref := range []string{localRefs + branch, originRefs + branch} {
+	for _, ref := range refs {
 		if commit, err = resolve(ctx, gitDir, ref); err != nil || commit != "" {
 			return branch, commit, err
 		}
 	}
-	return "has no branch " + branch + ", the default one of origin", "", nil
+	if remote {
+		return "has no branch " + branch + ", the default one of origin", "", nil
+	}
+	return "has no remote and no branch " + branch, "", nil
+}
+
+// defaultName is the name of the default branch of the repository of gitDir, by the rule of Start, and whether origin
+// gives it. missing says why there is none.
+func defaultName(ctx context.Context, gitDir string) (branch string, remote bool, missing string, err error) {
+	remotes, err := read(ctx, gitDir, "remote")
+	if err != nil {
+		return "", false, "", err
+	}
+	if remotes == "" {
+		return mainBranch, false, "", nil
+	}
+	if !slices.Contains(strings.Split(remotes, "\n"), "origin") {
+		return "", false, "has remotes and none is named origin, so its default branch is not known", nil
+	}
+	head, err := ask(ctx, gitDir, "symbolic-ref", "--quiet", originHead)
+	if err != nil {
+		return "", false, "", err
+	}
+	branch, ok := strings.CutPrefix(head, originRefs)
+	if !ok {
+		return "", false, "has an origin that names no default branch (git remote set-head origin --auto asks it)", nil
+	}
+	return branch, true, "", nil
+}
+
+// Fetched is what the operator's repository of gitDir last fetched from origin: the head of the default branch, and that
+// of branch, "" when origin has no such branch there. A local branch of either name is not read, for it can be ahead. In
+// a repository with no remote they are its own main and its own branch. Fetched fetches nothing.
+func Fetched(ctx context.Context, gitDir, branch string) (head, tip string, err error) {
+	name, remote, missing, err := defaultName(ctx, gitDir)
+	if err != nil {
+		return "", "", err
+	}
+	refs := localRefs
+	if remote {
+		refs = originRefs
+	}
+	if missing == "" {
+		if head, err = resolve(ctx, gitDir, refs+name); err != nil {
+			return "", "", err
+		}
+		missing = "has no " + strings.TrimPrefix(refs+name, "refs/")
+	}
+	if head == "" {
+		return "", "", fmt.Errorf("the repository %s %s", gitDir, missing)
+	}
+	tip, err = resolve(ctx, gitDir, refs+branch)
+	return head, tip, err
 }
 
 // named is the commit that from names, and the local branch when from is the name of one.
@@ -144,9 +183,10 @@ func openProject(ctx context.Context, dir string) (*project, error) {
 	return &project{dir: abs, own: own, common: common}, nil
 }
 
-// at is the repository of gitDir with no working tree named. A partial clone fetches nothing that it lacks.
+// at is the repository of gitDir with no working tree named. A partial clone fetches nothing that it lacks, and no command
+// may use the network.
 func at(gitDir string) git.Repo {
-	return git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: []string{"GIT_NO_LAZY_FETCH=1"}}
+	return git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: git.NoFetchEnv}
 }
 
 // read is the output of a git command that only reads the repository of gitDir.

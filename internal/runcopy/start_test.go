@@ -2,6 +2,7 @@ package runcopy
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,4 +150,38 @@ func TestStart(t *testing.T) {
 		bad(t, inner, "", inner)
 		bad(t, t.TempDir(), "", "no git repository")
 	})
+}
+
+// A git before 2.45 does not know GIT_NO_LAZY_FETCH, so a partial clone would ask for a commit that it lacks by the ssh of
+// the operator's config.
+func TestReadingAsksNoHost(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	run(t, dir, "init", "-q", "-b", "main")
+	commit(t, dir, "a.txt", "a\n")
+	for key, value := range map[string]string{"remote.origin.url": "ssh://forge.example/a.git", "remote.origin.promisor": "true",
+		"remote.origin.partialclonefilter": "blob:none", "extensions.partialClone": "origin", "core.repositoryFormatVersion": "1",
+		"core.sshCommand": "touch '" + ran + "'; false"} {
+		run(t, dir, "config", key, value)
+	}
+	put(t, filepath.Join(dir, ".git/refs/remotes/origin/main"), strings.Repeat("1", 40)+"\n")
+	put(t, filepath.Join(dir, ".git/refs/remotes/origin/HEAD"), "ref: refs/remotes/origin/main\n")
+	bin := t.TempDir()
+	put(t, filepath.Join(bin, "git"), "#!/bin/sh\nunset GIT_NO_LAZY_FETCH\nexec '"+real+"' \"$@\"\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := git.Run(t.Context(), dir, "cat-file", "-e", strings.Repeat("1", 40)); err == nil {
+		t.Fatal("the commit is there")
+	}
+	if err := os.Remove(ran); err != nil {
+		t.Fatalf("a plain git does not ask the host, so this test shows nothing: %v", err)
+	}
+	if _, _, err := Fetched(t.Context(), filepath.Join(dir, ".git"), "ygg/r1"); err == nil {
+		t.Error("a default branch whose commit is not there gives no error")
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the ssh of the operator's config ran")
+	}
 }
