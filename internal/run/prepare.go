@@ -156,10 +156,8 @@ func (s *Setup) ProjectLeaves() []string { return s.projectLeaves() }
 
 // VisibilityOf says who can read the repository at repo, by its umbrella; "" for one that no umbrella lists.
 func (s *Setup) VisibilityOf(repo string) gungnir.Visibility {
-	if s.Project.Umbrella == nil {
-		return ""
-	}
-	return s.Project.Umbrella.Children[repo].Visibility
+	_, _, c, _ := s.UmbrellaOf(repo)
+	return c.Visibility
 }
 
 // leafRealms are the distinct realms of the project's leaves, sorted by name: the realm each leaf of the

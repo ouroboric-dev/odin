@@ -534,6 +534,41 @@ func TestRunItemCannot(t *testing.T) {
 	}
 }
 
+// A repository below a project that the project lists counts too, and so does an umbrella there that cannot be read.
+func TestPrivateProjectBelow(t *testing.T) {
+	t.Parallel()
+	umbrella := func(children string) string { return "owner: acme\nvisibility: public\nchildren:\n" + children }
+	child := func(path, kind, visibility string) string {
+		return "  " + path + ":\n    kind: " + kind + "\n    owner: acme\n    visibility: " + visibility + "\n"
+	}
+	for name, c := range map[string]struct {
+		shop string
+		want bool
+	}{
+		"all are public":      {umbrella(child("repos/api", "leaf", "public")), false},
+		"a private one of it": {umbrella(child("repos/api", "leaf", "private")), true},
+		"it is not there":     {"", true},
+		"it cannot be read":   {"visibility: [", true},
+	} {
+		dir := t.TempDir()
+		files := map[string]string{"umbrella.yaml": umbrella(child("products/shop", "umbrella", "public"))}
+		if c.shop != "" {
+			files["products/shop/umbrella.yaml"] = c.shop
+		}
+		for p, body := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, p), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := privateProject(dir); got != c.want {
+			t.Errorf("%s: privateProject() = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestRunItemPrivate(t *testing.T) {
 	t.Parallel()
 	pub := []string{"visibility: private\n", "visibility: public\n"}

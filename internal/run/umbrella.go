@@ -83,6 +83,19 @@ func (s *Setup) Consumes(repo string) []string {
 	return out
 }
 
+// PinnedRealms are the realms that the leaves of the project's tree pin, by the leaf's path from the project; "" for a leaf that pins none.
+func (s *Setup) PinnedRealms() map[string]string {
+	out := map[string]string{}
+	for _, u := range s.umbrellas() {
+		for p, c := range u.node.Umbrella.Children {
+			if c.Kind == schema.ChildLeaf {
+				out[u.from(p)] = c.Realm
+			}
+		}
+	}
+	return out
+}
+
 // lists reports whether an umbrella of the project's tree lists a leaf at repo.
 func (s *Setup) lists(repo string) bool {
 	_, _, c, ok := s.listing(repo)

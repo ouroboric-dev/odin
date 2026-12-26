@@ -439,7 +439,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `ygg doctor` reports such a run as a WARN.
 - Judges a leaf by the umbrella that lists it (change changes-across-repositories, R18). A project may list projects of its own, as a
   company lists its products. `Setup.UmbrellaOf` finds the umbrella of a repository, which a run names by its path from the project. The leaf's realm, what it
-  consumes, its services and its runtime realm are what that umbrella says, and never those of the one above. One version of a realm serves
+  consumes, its services and its runtime realm are what that umbrella says, and never those of the one above. A part of a plan
+  may need any other part, also one of another umbrella. The merge meets such a need, since `consumes` holds inside one umbrella. One version of a realm serves
   the whole tree: two are refused before a session, with the file of each pin. An umbrella that is not checked out is left out, with its
   leaves. `ygg run` still refuses a project whose umbrella lists another, until a landing there is built.
 - Loads the project's runtime realm (change gallery-runtime, spec §9.4): a realm with no leaf that names

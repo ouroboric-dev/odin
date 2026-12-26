@@ -82,7 +82,7 @@ func runInParts(t *testing.T, mode string, p schema.Plan, steps string, more ...
 		t.Fatalf("Advance() = %+v, %v", out, err)
 	}
 	r.Sandbox = was
-	ordered := order(orderParts(r.Setup.Project.Umbrella, p.Parts))
+	ordered := order(orderParts(r.Setup.Consumes, p.Parts))
 	fs := schema.FeaturesFromPlan(p)
 	slices.SortStableFunc(fs, func(a, b schema.Feature) int {
 		return cmp.Compare(slices.Index(ordered, a.Layer), slices.Index(ordered, b.Layer))
@@ -90,7 +90,7 @@ func runInParts(t *testing.T, mode string, p schema.Plan, steps string, more ...
 	for _, f := range fs {
 		r.State.Features = append(r.State.Features, schema.FeatureRecord{Feature: f, Status: schema.TaskTodo})
 	}
-	r.State.Parts = partRecords(r.Setup.Project.Umbrella, p)
+	r.State.Parts = partRecords(r.Setup.Consumes, p)
 	r.State.Position += 2 // past the plan gate too, which only a run with a sandbox passes
 	if err := writeFeatures(r); err != nil {
 		t.Fatal(err)

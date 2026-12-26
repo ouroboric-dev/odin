@@ -59,7 +59,7 @@ type contractFile struct {
 	sum              string
 }
 
-// Wiring reads the project umbrella at dir: umbrella.yaml, the packs of the realms it names, and in each
+// Wiring reads the project umbrella at dir, and those below it that are checked out: umbrella.yaml, the packs of the realms it names, and in each
 // leaf that is checked out go.mod, go.sum, package.json, package-lock.json, OpenAPI files and Go imports.
 // A leaf that isn't checked out has the edges umbrella.yaml gives it, and no more.
 func Wiring(dir string, packs map[string]*schema.Pack) (*Result, error) {
@@ -68,29 +68,8 @@ func Wiring(dir string, packs map[string]*schema.Pack) (*Result, error) {
 		return nil, err
 	}
 	w := &wiring{root: dir, modules: map[string]string{}}
-	var leaves []string
-	for p, c := range u.Children {
-		if c.Kind == schema.ChildLeaf {
-			leaves = append(leaves, p)
-		}
-	}
+	leaves := w.umbrella("", u, packs)
 	slices.Sort(leaves)
-	for _, l := range leaves {
-		c := u.Children[l]
-		for _, q := range c.Consumes {
-			w.add(l, "consumes", q, Extracted, schema.UmbrellaFile)
-		}
-		realm, ver := c.Realm, c.RealmVersion
-		if realm != "" {
-			w.add(l, "uses-realm", "realm:"+realm+"@"+ver, Extracted, schema.UmbrellaFile)
-			if packs[realm] != nil {
-				w.needs(u, packs, l, "realm:"+realm+"/pack.yaml")
-			}
-		}
-		if m := w.goModule(l); m != "" {
-			w.modules[m] = l
-		}
-	}
 	var contracts []contractFile
 	for _, l := range leaves {
 		w.goDeps(l)
@@ -108,11 +87,48 @@ func Wiring(dir string, packs map[string]*schema.Pack) (*Result, error) {
 	return res, nil
 }
 
-// needs adds an edge from the leaf to each service its realm's sandbox starts, as services.For names them: the
+// umbrella adds what the umbrella u at the path at, and those below it, say of their leaves, and returns the paths of these from the root.
+func (w *wiring) umbrella(at string, u *schema.Umbrella, packs map[string]*schema.Pack) (leaves []string) {
+	file := path.Join(at, schema.UmbrellaFile)
+	for _, p := range u.Paths() {
+		c, l := u.Children[p], path.Join(at, p)
+		if c.Kind != schema.ChildLeaf {
+			below := path.Join(l, schema.UmbrellaFile)
+			data := w.read(below)
+			if data == nil {
+				continue // not checked out, or read has said why
+			}
+			sub, err := schema.ParseUmbrella(below, data)
+			if err != nil {
+				w.skip("%s: %v", below, err)
+				continue
+			}
+			leaves = append(leaves, w.umbrella(l, sub, packs)...)
+			continue
+		}
+		leaves = append(leaves, l)
+		for _, q := range c.Consumes {
+			w.add(l, "consumes", path.Join(at, q), Extracted, file)
+		}
+		realm, ver := c.Realm, c.RealmVersion
+		if realm != "" {
+			w.add(l, "uses-realm", "realm:"+realm+"@"+ver, Extracted, file)
+			if packs[realm] != nil {
+				w.needs(at, u, packs, p, "realm:"+realm+"/pack.yaml")
+			}
+		}
+		if m := w.goModule(l); m != "" {
+			w.modules[m] = l
+		}
+	}
+	return leaves
+}
+
+// needs adds an edge from the leaf, a path from the umbrella u at the path at, to each service its realm's sandbox starts, as services.For names them: the
 // runtime realm's provider of each need of the leaf's realm, and the services the realm's pack names itself.
 // The leaves it consumes are left out: their realms' needs are their own edges. A need with no provider gives
 // no edge, and is reported; the services the pack names itself keep their edges.
-func (w *wiring) needs(u *schema.Umbrella, packs map[string]*schema.Pack, leaf, source string) {
+func (w *wiring) needs(at string, u *schema.Umbrella, packs map[string]*schema.Pack, leaf, source string) {
 	svcs, err := services.For(nil, []string{leaf}, packLoader{u, packs})
 	if err != nil {
 		w.skip("%s: %v", source, err)
@@ -121,7 +137,7 @@ func (w *wiring) needs(u *schema.Umbrella, packs map[string]*schema.Pack, leaf, 
 		}
 	}
 	for _, s := range svcs {
-		w.add(leaf, "needs", "service:"+s.Name, Extracted, source)
+		w.add(path.Join(at, leaf), "needs", "service:"+s.Name, Extracted, source)
 	}
 }
 

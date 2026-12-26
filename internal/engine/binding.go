@@ -143,14 +143,7 @@ func boundKey(env map[string]string) string {
 // project's leaves and those of the leaves file spec (nil for none); "" when there is none, which readiness refuses
 // as Odin's own mistake (schema.ErrContractLeaf). More than one fails the node: a run binds one contract.
 func contractLeaf(r *run.Run, spec *schema.Leaves) (string, error) {
-	realmOf := map[string]string{}
-	if u := r.Setup.Project.Umbrella; u != nil {
-		for _, p := range u.Paths() {
-			if u.Children[p].Kind == schema.ChildLeaf {
-				realmOf[p] = u.Children[p].Realm
-			}
-		}
-	}
+	realmOf := r.Setup.PinnedRealms()
 	var pins []schema.Pin
 	if spec != nil {
 		for _, p := range spec.Paths() {

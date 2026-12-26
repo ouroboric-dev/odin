@@ -299,14 +299,7 @@ type scenariosRealm struct {
 // scenariosLeaves are the realms that run the scenarios, by name, of the project's leaves and of those of the leaves
 // file spec (nil for none), each with its leaves, sorted.
 func scenariosLeaves(r *run.Run, spec *schema.Leaves) ([]scenariosRealm, error) {
-	realmOf := map[string]string{}
-	if u := r.Setup.Project.Umbrella; u != nil {
-		for _, p := range u.Paths() {
-			if u.Children[p].Kind == schema.ChildLeaf {
-				realmOf[p] = u.Children[p].Realm
-			}
-		}
-	}
+	realmOf := r.Setup.PinnedRealms()
 	var pins []schema.Pin
 	if spec != nil {
 		for _, p := range spec.Paths() {

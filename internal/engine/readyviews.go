@@ -146,12 +146,7 @@ func uiDesignOf(r *run.Run, plan string) (*schema.UI, error) {
 // layerHasUI returns, for the leaves of the project and of spec (nil for none), whether the leaf at a path is of a
 // realm whose leaf has a user interface (spec §9.4). A path that is no leaf has none.
 func layerHasUI(r *run.Run, spec *schema.Leaves) (func(string) bool, error) {
-	realmOf := map[string]string{}
-	if u := r.Setup.Project.Umbrella; u != nil {
-		for _, p := range u.Paths() {
-			realmOf[p] = u.Children[p].Realm
-		}
-	}
+	realmOf := r.Setup.PinnedRealms()
 	var pins []schema.Pin
 	if spec != nil {
 		for _, p := range spec.Paths() {

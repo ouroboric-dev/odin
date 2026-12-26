@@ -300,3 +300,46 @@ func TestWiringNeedsEdgesKeepAnOwnServiceWhenANeedIsUnmet(t *testing.T) {
 		t.Errorf("skipped = %v; want the unmet need reported", res.Skipped)
 	}
 }
+
+// The leaves of a project below have their edges too, by their paths from the root, and their services from the runtime realm of their own.
+func TestWiringOfATree(t *testing.T) {
+	dir := t.TempDir()
+	for p, body := range map[string]string{
+		"umbrella.yaml": "root: true\nowner: acme\nvisibility: private\nruntime: cloud\nruntime_version: 0.1.0\nchildren:\n" +
+			"  products/shop: { kind: umbrella, owner: acme, visibility: private }\n  products/away: { kind: umbrella, owner: acme, visibility: private }\n" +
+			"  products/site: { kind: leaf, owner: acme, visibility: private, realm: helheim-go, realm_version: 0.2.0 }\n",
+		"products/shop/umbrella.yaml": "owner: acme\nvisibility: private\nruntime: local\nruntime_version: 0.1.0\nchildren:\n" +
+			"  repos/api: { kind: leaf, owner: acme, visibility: private, realm: helheim-go, realm_version: 0.2.0 }\n" +
+			"  repos/web: { kind: leaf, owner: acme, visibility: private, consumes: [repos/api] }\n",
+		"products/shop/repos/api/go.mod": "module example.org/api\n",
+		"products/site/go.mod":           "module example.org/site\nrequire example.org/api v0.1.0\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := Wiring(dir, map[string]*schema.Pack{
+		"helheim-go": {Name: "helheim-go", Needs: []string{"postgres"}},
+		"local":      {Name: "local", Services: map[string]schema.PackService{"pg-local": {}}, Provides: map[string]string{"postgres": "pg-local"}},
+		"cloud":      {Name: "cloud", Services: map[string]schema.PackService{"pg-cloud": {}}, Provides: map[string]string{"postgres": "pg-cloud"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const api, web, site, file = "products/shop/repos/api", "products/shop/repos/web", "products/site", "products/shop/umbrella.yaml"
+	if want := []string{api, web, site}; !slices.Equal(res.Leaves, want) || len(res.Skipped) > 0 {
+		t.Errorf("leaves = %q, skipped %q; want %q", res.Leaves, res.Skipped, want)
+	}
+	for _, w := range [][4]string{{web, "consumes", api, file}, {api, "uses-realm", "realm:helheim-go@0.2.0", file}, {api, "needs", "service:pg-local", "realm:helheim-go/pack.yaml"},
+		{site, "needs", "service:pg-cloud", "realm:helheim-go/pack.yaml"}, {site, "requires", api, "products/site/go.mod"}} {
+		if e := find(res.Edges, w[0], w[1], w[2]); e == nil || e.Source != w[3] {
+			t.Errorf("%s -%s-> %s is %+v, want it from %s", w[0], w[1], w[2], e, w[3])
+		}
+	}
+	if e := find(res.Edges, api, "needs", "service:pg-cloud"); e != nil {
+		t.Errorf("the shop's API has a service of the company: %+v", e)
+	}
+}

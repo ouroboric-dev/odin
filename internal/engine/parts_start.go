@@ -60,7 +60,7 @@ func startPart(ctx context.Context, r *run.Run, at int) ([]Wait, error) {
 func builtOnLanded(r *run.Run, part run.PartRecord) []string {
 	var out []string
 	for _, n := range part.Needs {
-		if !waitsForMerge(r.Setup.Project.Umbrella, part.Repository, n) && !slices.Contains(out, n.Repository) {
+		if !waitsForMerge(r.Setup.Consumes, part.Repository, n) && !slices.Contains(out, n.Repository) {
 			out = append(out, n.Repository)
 		}
 	}

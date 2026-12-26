@@ -89,6 +89,9 @@ func TestALeafHasItsOwnUmbrella(t *testing.T) {
 			t.Errorf("UmbrellaOf(%q) = %q, %q; no umbrella lists it", repo, u.Path, child)
 		}
 	}
+	if in, out := s.VisibilityOf(api), s.VisibilityOf("repos/api"); in != gungnir.VisibilityPrivate || out != "" {
+		t.Errorf("VisibilityOf() = %q of the shop's API and %q of what no umbrella lists", in, out)
+	}
 	if got, want := s.ProjectLeaves(), []string{api, web, site}; !slices.Equal(got, want) {
 		t.Errorf("ProjectLeaves() = %q, want the leaves of the whole tree, %q", got, want)
 	}
@@ -238,15 +241,8 @@ var readsChildren = map[string]string{
 	"internal/remote/local.go":           "it makes a repository, for a new project",
 	"internal/starter/starter.go":        "it makes a new project",
 	"internal/cli/deps.go":               "ygg project deps bump: of no run",
-	"internal/engine/binding.go":         "cross-repo T005, its second pull request",
-	"internal/engine/parts.go":           "cross-repo T005, its second pull request",
-	"internal/engine/ownercheck.go":      "cross-repo T005, its second pull request",
-	"internal/engine/readyviews.go":      "cross-repo T005, its second pull request",
-	"internal/engine/realmrules.go":      "cross-repo T005, its second pull request",
-	"internal/engine/scenarios.go":       "cross-repo T005, its second pull request",
-	"internal/engine/stages.go":          "cross-repo T005, its second pull request",
-	"internal/routing/wiring.go":         "cross-repo T005, its second pull request",
-	"internal/cli/runitem.go":            "cross-repo T005, its second pull request",
+	"internal/routing/wiring.go":         "it reads each umbrella of the tree, of no run",
+	"internal/cli/runitem.go":            "it reads each umbrella of the tree, before there is a run",
 	"internal/tree/treetest/treetest.go": "it makes the trees of tests",
 }
 

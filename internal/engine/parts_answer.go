@@ -309,7 +309,7 @@ func samePlan(r *run.Run) error {
 	for _, part := range r.State.Parts {
 		now = append(now, part.Part)
 	}
-	was, err := json.Marshal(orderParts(r.Setup.Project.Umbrella, p.Parts))
+	was, err := json.Marshal(orderParts(r.Setup.Consumes, p.Parts))
 	if err != nil {
 		return err
 	}

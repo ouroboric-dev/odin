@@ -33,6 +33,7 @@ type realmsSetup struct {
 	realms                             []realmFiles
 	leaves                             map[string]string
 	consumes                           map[string][]string          // the leaves each leaf of the project consumes
+	below                              string                       // a project that the project lists: the leaves under this path are its own, and are checked out
 	leafFiles                          map[string]map[string]string // more files of a leaf's commit, by its path
 	runtime                            string                       // the realm the project pins as its runtime realm, at its version; "" pins none
 	design                             string                       // the run's design input folder; "" gives none
@@ -108,7 +109,20 @@ func tryRealms(t *testing.T, o realmsSetup) (*run.Run, error) {
 	if o.runtime != "" {
 		root.RuntimePin = treetest.Pin{Realm: o.runtime, Version: version[o.runtime]}
 	}
+	if o.below != "" {
+		shop := treetest.Node{Owner: root.Owner, Visibility: root.Visibility, RuntimePin: root.RuntimePin, Children: map[string]treetest.Node{}}
+		for path, leaf := range root.Children {
+			if own, in := strings.CutPrefix(path, o.below+"/"); in {
+				shop.Children[own] = leaf
+				delete(root.Children, path)
+			}
+		}
+		root.Children[o.below] = shop
+	}
 	project := treetest.Build(t, root)
+	if o.below != "" {
+		treetest.Git(t, project, "submodule", "update", "-q", "--init", "--recursive")
+	}
 	if o.project != nil {
 		*o.project = project
 	}

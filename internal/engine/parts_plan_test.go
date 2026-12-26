@@ -76,9 +76,7 @@ func order(parts []schema.Part) (out []string) {
 	return out
 }
 
-func consuming() *schema.Umbrella {
-	return &schema.Umbrella{Children: map[string]schema.Child{api: {}, web: {Consumes: []string{api}}, lib: {}, report: {}}}
-}
+func consuming(repository string) []string { return map[string][]string{web: {api}}[repository] }
 
 // The landed commit meets a need of a repository that consumes the other one. Any other need waits for the merge.
 func TestWhatMeetsANeed(t *testing.T) {
@@ -94,7 +92,7 @@ func TestWhatMeetsANeed(t *testing.T) {
 		"report, and api must live":          {report, needsLive(api), true},
 		"api does not consume web, but back": {api, needs(web, "a.txt"), true},
 	} {
-		if got := waitsForMerge(consuming(), c.part, c.need); got != c.want {
+		if got := waitsForMerge(consuming, c.part, c.need); got != c.want {
 			t.Errorf("%s: waitsForMerge() = %v, want %v", name, got, c.want)
 		}
 	}
@@ -114,7 +112,7 @@ func TestTheOrderOfParts(t *testing.T) {
 		"one that waits before the last": {[]schema.Part{partOf(web, needs(api), needs(lib, "go.mod")), partOf(report, needsLive(web)), partOf(lib), partOf(api)},
 			[]string{lib, api, web, report}},
 	} {
-		if got := order(orderParts(consuming(), c.parts)); !slices.Equal(got, c.want) {
+		if got := order(orderParts(consuming, c.parts)); !slices.Equal(got, c.want) {
 			t.Errorf("%s: the order is %v, want %v", name, got, c.want)
 		}
 	}
