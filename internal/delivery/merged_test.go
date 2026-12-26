@@ -3,6 +3,7 @@ package delivery
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -61,6 +62,14 @@ func (f *forge) commit(file, body string) string {
 	f.Helper()
 	f.put(file, body)
 	return f.commitAll("change " + file)
+}
+
+// mode lets file run as a program.
+func (f *forge) mode(file string) {
+	f.Helper()
+	if err := os.Chmod(filepath.Join(f.dir, file), 0o755); err != nil {
+		f.Fatal(err)
+	}
 }
 
 func (f *forge) commitAll(message string) string {
@@ -277,11 +286,7 @@ func TestAnAlteredChangeIsNoMerge(t *testing.T) {
 			return []string{f.squash(func() { f.put(shop, goFile(map[string]string{"Sell": "\t\tpay()\n"})) })}, "\t\tpay()"
 		}},
 		"a squash with another file mode": {three, func(f *forge) ([]string, string) {
-			return []string{f.squash(func() {
-				if err := os.Chmod(filepath.Join(f.dir, price), 0o755); err != nil {
-					f.Fatal(err)
-				}
-			})}, "new mode 100755"
+			return []string{f.squash(func() { f.mode(price) })}, "new mode 100755"
 		}},
 		"a squash with another binary file": {three, func(f *forge) ([]string, string) {
 			return []string{f.squash(func() { f.put("logo.bin", "\x00\x01logO") })}, "logo.bin"
@@ -329,6 +334,19 @@ func TestAnAlteredChangeIsNoMerge(t *testing.T) {
 			theirs := f.commit(shop, goFile(map[string]string{"Sell": "\tgive()\n"}))
 			return []string{theirs, f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))}, ""
 		}},
+		// The second commit has the right files and as many lines as the part, but not its mode, which was there before.
+		"one commit, put in as a mode with a file more and then the edit": {func(t *testing.T) *forge {
+			return delivered(t, func(f *forge) {
+				f.mode(shop)
+				f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))
+				f.git("reset", "-q", "--soft", f.base)
+				f.commitAll("the edit and the mode")
+			})
+		}, func(f *forge) ([]string, string) {
+			f.mode(shop)
+			first := f.commit("extra.go", "package shop // extra\n")
+			return []string{first, f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))}, "// extra"
+		}},
 		"other work alone": {three, func(f *forge) ([]string, string) { return nil, "" }},
 		"other work on the same file": {three, func(f *forge) ([]string, string) {
 			return []string{f.closeBy()}, "begin(1)"
@@ -352,8 +370,15 @@ func TestAnAlteredChangeIsNoMerge(t *testing.T) {
 // A name of a file is text that anyone chose: none reads as a commit, and none breaks the command that is printed.
 func TestOddNamesOfFiles(t *testing.T) {
 	t.Parallel()
-	names := []string{"it's $(touch ran).go", ":(exclude)a.go", "\nfirst.go", "commit x y z", "[id].tsx", "tab\t.go"}
+	names := []string{"it's $(touch ran).go", ":(exclude)a.go", "commit x y z", "[id].tsx", "é \\n.go"}
+	hostile := append(slices.Clone(names), "\nfirst.go", "tab\t.go", "\x1b[31m.go", "\xff.go")
 	part := func(f *forge) {
+		for _, name := range hostile {
+			f.put(name, "one\n")
+		}
+		f.commitAll("odd names")
+	}
+	plain := func(f *forge) {
 		for _, name := range names {
 			f.put(name, "one\n")
 		}
@@ -367,9 +392,37 @@ func TestOddNamesOfFiles(t *testing.T) {
 		f.fetched()
 		f.want(f.find(), Merge{Commit: want})
 	})
+	for _, name := range hostile[len(names):] {
+		t.Run(fmt.Sprintf("%q is in no command", name), func(t *testing.T) {
+			t.Parallel()
+			f := delivered(t, func(f *forge) { f.put("a.go", "one\n"); f.commit(name, "one\n") })
+			altered := f.squash(func() { f.put(name, "two\n") })
+			f.fetched()
+			m := f.find()
+			f.want(m, Merge{Altered: []string{altered}})
+			f.shows(m.Diff, "+two")
+			if strings.Contains(m.Diff, name) || strings.Contains(m.Diff, "a.go") {
+				t.Errorf("the command names files: %q", m.Diff)
+			}
+		})
+	}
+	t.Run("no command for a git folder with a control character", func(t *testing.T) {
+		t.Parallel()
+		f := one(t)
+		altered := f.squash(func() { f.put("extra.go", "package shop\n") })
+		f.fetched()
+		dir := filepath.Join(t.TempDir(), "a\x1b[31mb")
+		if err := os.Rename(f.dir, dir); err != nil {
+			t.Fatal(err)
+		}
+		f.dir = dir
+		if m := f.find(); !slices.Equal(m.Altered, []string{altered}) || m.Diff != "" {
+			t.Errorf("Altered %q, Diff %q; want %s and no command", m.Altered, m.Diff, altered)
+		}
+	})
 	t.Run("altered", func(t *testing.T) {
 		t.Parallel()
-		f := delivered(t, part)
+		f := delivered(t, plain)
 		f.elsewhere()
 		altered := f.squash(func() { f.put(names[1], "two\n"); f.put(names[0], "three\n") })
 		f.fetched()
@@ -395,6 +448,146 @@ func TestOddNamesOfFiles(t *testing.T) {
 			t.Errorf("the command names %d files: %s", maxDiffFiles+1, m.Diff)
 		}
 	})
+}
+
+// A squash into a file that the default branch renamed has other files than the part, so it is not taken for the merge. The
+// gate must show it all the same. A rebase of several commits is found there, commit by commit.
+func TestAMergeAfterARename(t *testing.T) {
+	t.Parallel()
+	renamed := func(f *forge) string {
+		f.git("mv", shop, "store.go")
+		return f.commitAll("rename")
+	}
+	t.Run("a squash is listed", func(t *testing.T) {
+		t.Parallel()
+		f := three(t)
+		rename := renamed(f)
+		f.elsewhere()
+		c := f.squash()
+		f.elsewhere() // empty: the file is there
+		f.fetched()
+		m := f.find()
+		f.want(m, Merge{Altered: []string{rename, c}})
+		f.shows(m.Diff, "store.go")
+	})
+	t.Run("a squash of one commit, whose file is all it changes, is listed", func(t *testing.T) {
+		t.Parallel()
+		f := one(t)
+		rename := renamed(f)
+		c := f.squash()
+		f.commit("more.txt", "more\n")
+		f.fetched()
+		f.want(f.find(), Merge{Altered: []string{rename, c}})
+	})
+	t.Run("a rebase is found", func(t *testing.T) {
+		t.Parallel()
+		f := delivered(t, func(f *forge) {
+			f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))
+			f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n", "Open": "\tcash()\n"}))
+		})
+		renamed(f)
+		want := f.rebase()
+		f.fetched()
+		f.want(f.find(), Merge{Commit: want})
+	})
+}
+
+// others puts n empty commits on trunk.
+func (f *forge) others(n int) {
+	f.Helper()
+	var in strings.Builder
+	from := f.git("rev-parse", "HEAD")
+	for i := range n {
+		fmt.Fprintf(&in, "commit refs/heads/trunk\nmark :%d\ncommitter x <x@example.com> 0 +0000\ndata 0\nfrom %s\n", i+1, from)
+		from = fmt.Sprintf(":%d", i+1)
+	}
+	repo := git.Repo{GitDir: filepath.Join(f.dir, ".git"), WorkTree: f.dir}
+	err := repo.PipeIn(f.Context(), strings.NewReader(in.String()), func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err }, "fast-import", "--quiet")
+	if err != nil {
+		f.Fatal(err)
+	}
+}
+
+// Only the newest commits are looked at, and an answer that did not see them all is no "no".
+func TestMoreCommitsThanAreLookedAt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		squash        bool
+		others        int
+		found, refuse bool
+	}{
+		"the merge is the oldest one looked at": {true, maxLine - 1, true, false},
+		"the merge is one before":               {true, maxLine, false, true},
+		"no merge, and all are looked at":       {false, maxLine, false, false},
+		"no merge, and one is not looked at":    {false, maxLine + 1, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := one(t)
+			want := ""
+			if c.squash {
+				want = f.squash()
+			}
+			f.others(c.others)
+			f.fetched()
+			m, err := FindMerge(t.Context(), filepath.Join(f.dir, ".git"), f.base, f.landed, runBranch)
+			if (err != nil) != c.refuse {
+				t.Fatalf("FindMerge() = %+v, %v; want an error: %v", m, err, c.refuse)
+			}
+			if err != nil && (!strings.Contains(err.Error(), "--merged") || !strings.Contains(err.Error(), "1000")) {
+				t.Errorf("the error does not say what to do: %v", err)
+			}
+			if !c.found {
+				want = ""
+			}
+			if m.Commit != want {
+				t.Errorf("the merge is %q, want %q", m.Commit, want)
+			}
+		})
+	}
+}
+
+// A part whose commits undo each other changes no file, so any commit that changes none would pass for it.
+func TestAPartThatChangesNothing(t *testing.T) {
+	t.Parallel()
+	f := delivered(t, func(f *forge) {
+		f.commit(shop, goFile(map[string]string{"Sell": "\tpay()\n"}))
+		f.commit(shop, goFile(nil))
+	})
+	f.commitAll("empty")
+	f.fetched()
+	if m, err := FindMerge(t.Context(), filepath.Join(f.dir, ".git"), f.base, f.landed, runBranch); err == nil || !strings.Contains(err.Error(), "no file") {
+		t.Errorf("FindMerge() = %+v, %v; want an error that says it changes no file", m, err)
+	}
+}
+
+// A partial clone lacks files that the search reads. The error says so, and what it says to run mends it.
+func TestAPartialClone(t *testing.T) {
+	t.Parallel()
+	f := three(t)
+	f.closeBy()
+	want := f.squash()
+	f.git("checkout", "-q", "main")
+	f.git("reset", "-q", "--hard", "trunk")
+	f.git("branch", "-q", runBranch, "review")
+	f.git("config", "uploadpack.allowFilter", "true")
+	clone := filepath.Join(t.TempDir(), "it's a clone")
+	if _, err := git.Run(t.Context(), t.TempDir(), "clone", "-q", "--filter=blob:none", "--no-checkout", "file://"+f.dir, clone); err != nil {
+		t.Fatal(err)
+	}
+	f.dir = clone
+	gitDir := filepath.Join(clone, ".git")
+	_, err := FindMerge(t.Context(), gitDir, f.base, f.landed, runBranch)
+	if err == nil {
+		t.Fatal("a clone with no blobs gives no error")
+	}
+	for _, w := range []string{"partial clone", "lacks", "git fetch --refetch --no-filter origin", fmt.Sprintf("%q", gitDir)} {
+		if !strings.Contains(err.Error(), w) {
+			t.Errorf("the error does not say %q: %v", w, err)
+		}
+	}
+	f.git("fetch", "-q", "--refetch", "--no-filter", "origin")
+	f.want(f.find(), Merge{Commit: want})
 }
 
 // A repository that says no default branch of origin cannot be searched, and the error says what to run.
@@ -477,6 +670,24 @@ func TestWhatAsks(t *testing.T) {
 		f.fetched()
 		f.want(f.find(), Merge{Commit: want, Ask: []string{topic}})
 	})
+	// The host rebases the branch itself and then moves the default branch to it, so the reviewer's commit is the same one
+	// on both.
+	for name, part := range map[string]func(*testing.T) *forge{"three commits": three, "one commit": one} {
+		for file, body := range map[string]string{"extra.go": "package shop // extra\n", shop: goFile(map[string]string{"Sell": "\tpay()\n", "Close": "\textra()\n"})} {
+			t.Run("a branch of "+name+" that the host rebased, with a further commit on "+file, func(t *testing.T) {
+				t.Parallel()
+				f := part(t)
+				f.elsewhere()
+				f.onReview(file, body)
+				ask := f.rebase()
+				f.git("branch", "-q", "-f", "review", "trunk")
+				f.fetched()
+				m := f.find()
+				f.want(m, Merge{Commit: f.git("rev-parse", ask+"~1"), Ask: []string{ask}})
+				f.shows(m.Diff, "extra")
+			})
+		}
+	}
 	t.Run("Update branch asks nothing after a rebase", func(t *testing.T) {
 		t.Parallel()
 		f := three(t)
@@ -605,4 +816,94 @@ func digest(t *testing.T, dir string) map[string]string {
 		t.Fatal(err)
 	}
 	return all
+}
+
+// onPath puts a git before the real one on PATH: script runs first, with the arguments of git and with $REAL, the real one.
+func onPath(t *testing.T, script string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nREAL="+quote(real)+"\n"+script+"\nexec \"$REAL\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// No git that the search starts may use the network, by the environment that each one gets. And a window of commits that
+// share no file with the part costs no merge.
+func TestEveryGitIsKeptFromTheNetwork(t *testing.T) {
+	f := three(t)
+	f.elsewhere()
+	for i := range 5 {
+		f.commit("other.txt", fmt.Sprintln("more", i))
+	}
+	f.fetched()
+	calls := filepath.Join(t.TempDir(), "calls")
+	onPath(t, `echo "$GIT_NO_LAZY_FETCH,${GIT_ALLOW_PROTOCOL-unset} $*" >>`+quote(calls))
+	f.want(f.find(), Merge{})
+	out, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) < 5 {
+		t.Errorf("%d calls of git are logged:\n%s", len(lines), out)
+	}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "1,"+git.NoTransport+" ") {
+			t.Errorf("a git that may use the network: %s", line)
+		}
+		if strings.Contains(line, " merge-tree ") {
+			t.Errorf("a merge was made for commits that share no file with the part: %s", line)
+		}
+	}
+}
+
+// A merge that git could not make is an error, and never a "no": the change could be there.
+func TestAFailedMergeIsNoAnswer(t *testing.T) {
+	refused := func(t *testing.T, f *forge) {
+		t.Helper()
+		if m, err := FindMerge(t.Context(), filepath.Join(f.dir, ".git"), f.base, f.landed, runBranch); err == nil {
+			t.Errorf("FindMerge() = %+v and no error", m)
+		}
+	}
+	// lose deletes the object name, so that git ends a merge that needs it with an error.
+	lose := func(f *forge, name string) {
+		f.Helper()
+		id := f.git("rev-parse", name)
+		if err := os.Remove(filepath.Join(f.dir, ".git", "objects", id[:2], id[2:])); err != nil {
+			f.Fatal(err)
+		}
+	}
+	t.Run("in a rebase", func(t *testing.T) {
+		f := delivered(t, func(f *forge) {
+			f.commit(shop, goFile(map[string]string{"Sell": "\tpay(1)\n"}))
+			f.commit(shop, goFile(map[string]string{"Sell": "\tpay(2)\n"}))
+			f.commit("price.go", "package shop\n")
+		})
+		f.closeBy()
+		f.rebase()
+		f.fetched()
+		lose(f, f.landed+"~2:"+shop)
+		refused(t, f)
+	})
+	t.Run("after a rename", func(t *testing.T) {
+		f := one(t)
+		f.git("mv", shop, "store.go")
+		f.commit("store.go", strings.Replace(goFile(nil), "func Sell() {\n\tbegin()\n", "func Sell() {\n\tbegin(1)\n", 1))
+		c := f.squash()
+		f.fetched()
+		lose(f, c+"~1:store.go")
+		refused(t, f)
+	})
+	t.Run("in a squash", func(t *testing.T) {
+		f := one(t)
+		f.squash()
+		f.fetched()
+		onPath(t, `for a; do [ "$a" != merge-tree ] || exit 128; done`)
+		refused(t, f)
+	})
 }

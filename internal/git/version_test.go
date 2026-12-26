@@ -1,6 +1,7 @@
 package git
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,11 @@ func TestCheckMergeTree(t *testing.T) {
 			t.Errorf("the refusal of %q names no 2.38: %v", said, err)
 		}
 	}
+}
+
+// A TMPDIR that is not there says nothing of git.
+func TestCheckMergeTreeNeedsNoTemporaryFolder(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "gone"))
 	if err := CheckMergeTree(t.Context()); err != nil {
 		t.Errorf("the git of this machine: %v", err)
 	}

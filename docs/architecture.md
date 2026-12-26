@@ -129,12 +129,15 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   commit. A squash, a merge commit and a rebase of one commit must also change as many lines of each file as the
   change does: otherwise the last commit of an altered rebase would pass. So a merge with a further commit, or one with
   a conflict solved by hand, is not found, and the answer lists the commits that may be it, with a `git diff` command
-  that shows the difference. After a rebase or a fast-forward, later commits on the same files, and what the branch of
-  the run has of its own, are to be asked about; after a squash or a merge commit, later commits on the same files are
+  that shows the difference; a squash into a file that was renamed meanwhile is listed too, and not found. It is an error,
+  and never a "no", when git cannot make a merge, when there are more than 1,000 commits and the merge is in none of
+  them, when the part changes no file, and when a partial clone lacks an object. The command names no file, or is left
+  out, when a name holds what a terminal would not show. After a rebase or a fast-forward, later commits on the same files, and what the branch of
+  the run has of its own or shares with the default branch after the merge, are to be asked about; after a squash or a merge commit, later commits on the same files are
   only a warning. The commands run in an empty bare repository in a temporary folder, with the operator's objects as its
   alternates, so no config, attribute, merge driver or hook of the operator counts and nothing is written in their
   repository, but for the time of an object that git would have written and finds there. They may not use the
-  network. `git merge-tree --write-tree` came with git 2.38: `ygg doctor --host` is an ERROR with an older one
+  network (`git.NoFetchEnv`). `git merge-tree --write-tree` came with git 2.38: `ygg doctor --host` is an ERROR with an older one
   (`git.CheckMergeTree`).
 - Counts the budget caps. The dollar caps count `Usage.BilledUSD`, which the engine sets for a session of a paid adapter
   (`billed`), and not the session's cost figure: a subscription's sessions have a figure and bill nothing.

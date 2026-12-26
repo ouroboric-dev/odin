@@ -183,9 +183,10 @@ func openProject(ctx context.Context, dir string) (*project, error) {
 	return &project{dir: abs, own: own, common: common}, nil
 }
 
-// at is the repository of gitDir with no working tree named. A partial clone fetches nothing that it lacks.
+// at is the repository of gitDir with no working tree named. A partial clone fetches nothing that it lacks, and no command
+// may use the network.
 func at(gitDir string) git.Repo {
-	return git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: []string{"GIT_NO_LAZY_FETCH=1"}}
+	return git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: git.NoFetchEnv}
 }
 
 // read is the output of a git command that only reads the repository of gitDir.

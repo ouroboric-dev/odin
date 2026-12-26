@@ -3,7 +3,6 @@ package git
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -11,7 +10,7 @@ import (
 // CheckMergeTree refuses a host git with no `git merge-tree --write-tree`, which came with 2.38. The error names the
 // version found and the one needed.
 func CheckMergeTree(ctx context.Context) error {
-	said, err := Run(ctx, os.TempDir(), "version")
+	said, err := Run(ctx, "/", "version") // in a folder that is always there
 	if err != nil {
 		return fmt.Errorf("the version of git is not known, and Odin needs 2.38 or later: %w", err)
 	}

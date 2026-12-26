@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -23,13 +25,13 @@ type Merge struct {
 	Ask     []string // found, and one of these may be the reviewer's
 	Warn    []string // found, and one of these may be a revert
 	// Diff is a command that shows how the last of Altered, or of Ask, differs from the delivered change, in the files of
-	// both; "" when there are none. It runs in any folder.
+	// both; "" when there are none, or when the path of the repository cannot be printed. It runs in any folder.
 	Diff string
 }
 
 const (
 	maxLine      = 1000 // the commits of the default branch that FindMerge looks at, the newest ones
-	maxDiffFiles = 20   // the files that Merge.Diff names; with more it shows every file
+	maxDiffFiles = 20   // the files that Merge.Diff names; with more, or with one that cannot be printed, it shows every file
 )
 
 // FindMerge looks for the delivered change, the commits base..landed, in the default branch of the operator's
@@ -48,7 +50,23 @@ const (
 // run in an empty repository of their own that borrows the operator's objects: what git writes stays there, and no
 // setting, attribute or program of the operator's repository counts. Only the time of an object that git would have
 // written, and that the operator has, is set to now. Nothing is fetched. It needs git 2.38 (git.CheckMergeTree).
+//
+// It is an error when git cannot say, when the change is in none of the newest maxLine commits and there are more, and
+// when the change changes no file.
 func FindMerge(ctx context.Context, gitDir, base, landed, branch string) (Merge, error) {
+	m, err := findMerge(ctx, gitDir, base, landed, branch)
+	if exitCode(err) == 0 { // no error, or none of git's
+		return m, err
+	}
+	var partial *git.PartialCloneError
+	if _, why := git.OpenForeign(ctx, gitDir, gitDir); errors.As(why, &partial) {
+		err = fmt.Errorf("the repository %q is a partial clone (its config sets %s), which lacks objects that this can need: run git fetch --refetch --no-filter origin in it to get them: %w",
+			gitDir, partial.Key, err)
+	}
+	return Merge{}, err
+}
+
+func findMerge(ctx context.Context, gitDir, base, landed, branch string) (Merge, error) {
 	head, tip, err := runcopy.Fetched(ctx, gitDir, branch)
 	if err != nil {
 		return Merge{}, err
@@ -66,13 +84,10 @@ func FindMerge(ctx context.Context, gitDir, base, landed, branch string) (Merge,
 	return f.find(ctx)
 }
 
-// offline keeps a git command from the network, whatever the repository's config says, and from fetching an object that a
-// partial clone lacks.
-var offline = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL="}
-
-// borrow makes an empty bare repository in dir that reads the objects of gitDir's.
+// borrow makes an empty bare repository in dir that reads the objects of gitDir's. No command in either may use the
+// network, or fetch an object that a partial clone lacks.
 func borrow(ctx context.Context, gitDir, dir string) (git.Repo, error) {
-	operator := git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: offline}
+	operator := git.Repo{GitDir: gitDir, WorkTree: gitDir, Env: git.NoFetchEnv}
 	out, err := operator.Run(ctx, "rev-parse", "--path-format=absolute", "--show-object-format", "--git-path", "objects", "--git-path", "shallow")
 	if err != nil {
 		return git.Repo{}, err
@@ -81,7 +96,7 @@ func borrow(ctx context.Context, gitDir, dir string) (git.Repo, error) {
 	if len(said) != 3 {
 		return git.Repo{}, fmt.Errorf("the git folder %q is not understood", gitDir)
 	}
-	if _, err := git.Run(ctx, dir, "init", "-q", "--bare", "--template=", "--object-format="+said[0], dir); err != nil {
+	if _, err := git.OutputEnv(ctx, dir, git.NoFetchEnv, "init", "-q", "--bare", "--template=", "--object-format="+said[0], dir); err != nil {
 		return git.Repo{}, err
 	}
 	info := filepath.Join(dir, "objects", "info")
@@ -99,7 +114,7 @@ func borrow(ctx context.Context, gitDir, dir string) (git.Repo, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return git.Repo{}, err
 	}
-	return git.Repo{GitDir: dir, WorkTree: dir, Env: offline}, nil
+	return git.Repo{GitDir: dir, WorkTree: dir, Env: git.NoFetchEnv}, nil
 }
 
 type finder struct {
@@ -112,6 +127,7 @@ type finder struct {
 	files []string // the files that it changes
 	stat  string   // the lines that it changes in each
 	line  []commit // the first-parent line of the default branch after base
+	moved int      // the first of line that deletes a file of the change, as a rename does, or len(line); -1 is before it
 }
 
 // commit is one of a line, with the files that it changes against its first parent.
@@ -129,16 +145,33 @@ func (f *finder) find(ctx context.Context) (Merge, error) {
 	if len(f.part) == 0 {
 		return Merge{}, fmt.Errorf("the delivered commit %s adds nothing to its base %s", f.landed, f.base)
 	}
-	if f.line, err = f.log(ctx, "--first-parent", fmt.Sprintf("--max-count=%d", maxLine), f.base+".."+f.head); err != nil {
+	newest := []string{"--first-parent", fmt.Sprintf("--max-count=%d", maxLine+1), f.base + ".." + f.head}
+	if f.line, err = f.log(ctx, newest...); err != nil {
 		return Merge{}, err
+	}
+	more := len(f.line) > maxLine
+	if more {
+		f.line = f.line[1:]
 	}
 	out, err := f.repo.Output(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", f.base, f.landed)
 	if err != nil {
 		return Merge{}, err
 	}
 	f.files = strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 })
+	if len(f.files) == 0 {
+		return Merge{}, fmt.Errorf("the delivered commits up to %s change no file of their base %s, so no merge of them can be told", f.landed, f.base)
+	}
 	if f.stat, err = f.stats(ctx, f.base, f.landed); err != nil {
 		return Merge{}, err
+	}
+	deletes, err := f.log(ctx, append([]string{"--diff-filter=D"}, newest...)...)
+	if err != nil {
+		return Merge{}, err
+	}
+	f.moved = len(f.line)
+	if k := slices.IndexFunc(deletes, f.touches); k >= 0 {
+		// -1 is the one commit more, which came before the line.
+		f.moved = slices.IndexFunc(f.line, func(c commit) bool { return c.id == deletes[k].id })
 	}
 	for i := range f.line {
 		found, linear, err := f.isMerge(ctx, i)
@@ -148,6 +181,9 @@ func (f *finder) find(ctx context.Context) (Merge, error) {
 		if found {
 			return f.after(ctx, i, linear)
 		}
+	}
+	if more {
+		return Merge{}, fmt.Errorf("the merge of %s is not in the newest %d commits of the default branch, and there are more since its base: name the merge with --merged <repository>=<commit>", f.landed, maxLine)
 	}
 	return f.altered(ctx)
 }
@@ -183,6 +219,10 @@ func (f *finder) isRebase(ctx context.Context, i int) (bool, error) {
 		if len(window[k].parents) != 1 || len(f.part[k].parents) != 1 {
 			return false, nil
 		}
+	}
+	// Without a rename, the commits of a rebase change the files of the change. This saves the merges for all other work.
+	if first <= f.moved && !slices.ContainsFunc(window, f.touches) {
+		return false, nil
 	}
 	if len(window) == 1 {
 		if ok, err := f.sameLines(ctx, window[0]); !ok || err != nil {
@@ -245,12 +285,19 @@ func (f *finder) after(ctx context.Context, i int, linear bool) (Merge, error) {
 	}
 	// What a reviewer added to the branch went into the default branch as commits like any later work.
 	var own []commit
+	shared := map[string]bool{} // the commits after the merge that the branch has too
 	if f.tip != "" {
+		out, err := f.repo.Run(ctx, "rev-list", m.Commit+".."+f.tip)
+		if err != nil {
+			return Merge{}, err
+		}
+		for _, id := range strings.Fields(out) {
+			shared[id] = true
+		}
 		args := []string{f.landed + ".." + f.tip}
 		if m.Commit != f.landed { // a rebase makes new commits, so Update branch and what it brought are not in question
 			args = append(args, "--no-merges", "^"+f.head)
 		}
-		var err error
 		if own, err = f.log(ctx, args...); err != nil {
 			return Merge{}, err
 		}
@@ -258,7 +305,11 @@ func (f *finder) after(ctx context.Context, i int, linear bool) (Merge, error) {
 		m.Warn = ids(other)
 	}
 	ask := own
-	for _, c := range same {
+	for _, c := range f.line[i+1:] {
+		// A host that rebases the branch and then moves the default branch to it leaves the same commits on both.
+		if !f.touches(c) && !shared[c.id] {
+			continue
+		}
 		if !slices.ContainsFunc(own, func(o commit) bool { return o.id == c.id }) {
 			ask = append(ask, c)
 		}
@@ -287,7 +338,14 @@ func (f *finder) altered(ctx context.Context) (Merge, error) {
 	}
 	var may []commit
 	for i, c := range f.line {
-		if i == holds || f.touches(c) {
+		ok := i == holds || f.touches(c)
+		if !ok && i > f.moved && len(c.files) > 0 && len(c.parents) > 0 {
+			// A squash into a file that has another name now: its files are not those of the change.
+			if ok, err = f.merges(ctx, c.parents[0], f.landed, c.tree); err != nil {
+				return Merge{}, err
+			}
+		}
+		if ok {
 			may = append(may, c)
 		}
 	}
@@ -311,7 +369,7 @@ func ids(commits []commit) []string {
 
 // diff is the command of Merge.Diff for commits.
 func (f *finder) diff(commits []commit) string {
-	if len(commits) == 0 {
+	if len(commits) == 0 || !printable(f.gitDir) {
 		return ""
 	}
 	files := slices.Clone(f.files)
@@ -321,7 +379,7 @@ func (f *finder) diff(commits []commit) string {
 	slices.Sort(files)
 	files = slices.Compact(files)
 	command := fmt.Sprintf("git --git-dir=%s diff %s %s", quote(f.gitDir), f.landed, commits[len(commits)-1].id)
-	if len(files) > maxDiffFiles {
+	if len(files) > maxDiffFiles || slices.ContainsFunc(files, func(file string) bool { return !printable(file) }) {
 		return command
 	}
 	command += " --"
@@ -329,6 +387,11 @@ func (f *finder) diff(commits []commit) string {
 		command += " " + quote(":(top,literal)"+file)
 	}
 	return command
+}
+
+// printable reports whether a terminal shows s as it is, and does nothing else with it.
+func printable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsGraphic(r) })
 }
 
 // quote is s as one word of a shell.
