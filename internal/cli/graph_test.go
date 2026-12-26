@@ -192,7 +192,7 @@ func TestGraphRefusesAPackWithNoGraphAsRunDoes(t *testing.T) {
 	t.Parallel()
 	config := graphConfig(t, true)
 	noGraph := filepath.Join(realmsDir(t), "helheim-toy")
-	code, _, runErr := ygg(t, "run", "--project", treetest.Project(t), "--config", config, "--graph", noGraph, "--brief", writeFile(t, "brief.md", "x\n"))
+	code, _, runErr := ygg(t, "run", "--disposable-clone", "--project", treetest.Project(t), "--config", config, "--graph", noGraph, "--brief", writeFile(t, "brief.md", "x\n"))
 	if code != ExitRefused {
 		t.Fatalf("run: exit %d: %s", code, runErr)
 	}

@@ -3,6 +3,7 @@ package runcopy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -24,7 +26,8 @@ var errWork = errors.New("work")
 // holdsWork reports whether root, a folder in runs/, can hold work of its run or of a person. Work is a branch or a ref of the run, which
 // begins with a branch in each leaf once its run.json is there, a commit that ygg did not copy there, and a file that is not as git has it.
 // Anything that Make does not put there counts too, and so does a repository that is gone or cannot be read, with the error. c is the
-// folder's note, nil with none.
+// folder's copy.json. With nil, Make's note of a copy that is not finished tells what it was about to put there, and a part of that is no
+// work; with no such note either, all counts.
 func holdsWork(ctx context.Context, root string, c *Copy) (bool, error) {
 	err := lookForWork(ctx, root, c)
 	if errors.Is(err, errWork) {
@@ -33,33 +36,51 @@ func holdsWork(ctx context.Context, root string, c *Copy) (bool, error) {
 	return err != nil, err
 }
 
+// leftNote is the name of a copy.json whose Make was killed when it wrote it: os.CreateTemp gives it digits.
+var leftNote = regexp.MustCompile(`^copy-[0-9]+$`)
+
 func lookForWork(ctx context.Context, root string, c *Copy) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
 	}
-	name := ""
-	for _, e := range entries {
+	part := c == nil
+	if part {
+		if len(entries) == 0 {
+			return nil
+		}
+		c, err = readNote(filepath.Join(root, Making), filepath.Base(root))
+		var cut *json.SyntaxError
 		switch {
-		case c != nil && e.Name() == File:
-		case c == nil && e.Type().IsRegular() && strings.HasPrefix(e.Name(), "copy-"): // of a Make that was killed when it wrote the note
-		case !e.IsDir() || name != "" || c != nil && e.Name() != c.Name:
+		case errors.Is(err, fs.ErrNotExist):
 			return errWork
+		case len(entries) == 1 && entries[0].Type().IsRegular() && errors.As(err, &cut): // Make was killed when it wrote it
+			return nil
+		case err != nil:
+			return err
+		}
+	}
+	there := false
+	for _, e := range entries {
+		switch file := e.Type().IsRegular(); {
+		case e.IsDir() && e.Name() == c.Name:
+			there = true
+		case file && e.Name() == Making, file && !part && e.Name() == File, file && part && leftNote.MatchString(e.Name()):
 		default:
-			name = e.Name()
-		}
-	}
-	if name == "" {
-		if c != nil {
 			return errWork
 		}
-		return nil
 	}
-	dir := filepath.Join(root, name)
+	if !there {
+		if part {
+			return nil
+		}
+		return errWork
+	}
+	dir := filepath.Join(root, c.Name)
 	top := filepath.Join(dir, ".git")
 	if info, err := os.Lstat(top); errors.Is(err, fs.ErrNotExist) {
-		if inside, err := os.ReadDir(dir); err != nil || c == nil && len(inside) == 0 { // a Make that was killed at once
-			return err
+		if part {
+			return nothingIn(dir, "")
 		}
 		return errWork
 	} else if err != nil {
@@ -71,19 +92,24 @@ func lookForWork(ctx context.Context, root string, c *Copy) error {
 	if err != nil {
 		return err
 	}
-	trees := map[string]string{".": dir} // the working tree of each repository
-	if c != nil {
-		for path, l := range c.Leaves {
-			at := filepath.Join("modules", l.Name)
-			if !slices.Contains(repos, at) {
-				return errWork
-			}
-			trees[at] = filepath.Join(dir, path)
+	trees, starts := map[string]string{".": dir}, map[string]string{".": c.Start} // by repository
+	known := map[string]bool{}                                                    // the working trees that are looked at
+	for path, l := range c.Leaves {
+		at, tree := filepath.Join("modules", l.Name), filepath.Join(dir, path)
+		known[tree] = true
+		if slices.Contains(repos, at) {
+			trees[at], starts[at] = tree, l.Start
+		} else if !part {
+			return errWork
+		} else if err := nothingIn(tree, ".git"); err != nil {
+			return err
 		}
 	}
-	known := map[string]bool{}
 	for _, rel := range repos {
 		if trees[rel] == "" { // no note tells it
+			if part {
+				return errWork
+			}
 			at, err := ask(ctx, filepath.Join(top, rel), "config", "--get", "core.worktree")
 			if err != nil {
 				return err
@@ -97,29 +123,55 @@ func lookForWork(ctx context.Context, root string, c *Copy) error {
 	}
 	for _, rel := range repos {
 		gitDir := filepath.Join(top, rel)
-		if err := historyOf(ctx, gitDir, rel, filepath.Base(root), c); err != nil {
-			return err
+		if part {
+			err = lookAtPart(ctx, gitDir, trees[rel], starts[rel], filepath.Base(root), known)
+		} else if err = historyOf(ctx, gitDir, rel, filepath.Base(root), c); err == nil {
+			err = filesOf(ctx, at(gitDir), trees[rel], known)
 		}
-		if err := filesOf(ctx, gitDir, trees[rel], known); err != nil {
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// nothingIn is errWork when dir, which need not be there, holds anything but the entry but.
+func nothingIn(dir, but string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, e := range entries {
+		if e.Name() != but {
+			return errWork
+		}
+	}
+	return err
+}
+
 // repositories is the git folders in the .git of the project's copy at dir, from there: "." and those of its submodules. A repository in
-// the working tree, and a git folder that lost its HEAD, is errWork.
+// the working tree, a git folder that lost its HEAD, and a file beside the git folders of the submodules is errWork.
 func repositories(dir string) (found []string, err error) {
 	top := filepath.Join(dir, ".git")
 	return found, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		is, err := isGitDir(p)
 		if err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(top, p)
+		if err != nil {
+			return err
+		}
+		inside, err := isGitDir(filepath.Dir(p)) // a part of a git folder
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			if filepath.IsLocal(rel) && !inside {
+				return errWork
+			}
+			return nil
+		}
+		is, err := isGitDir(p)
 		if err != nil {
 			return err
 		}
@@ -129,10 +181,8 @@ func repositories(dir string) (found []string, err error) {
 			}
 			return nil
 		}
-		if part, err := isGitDir(filepath.Dir(p)); err != nil {
-			return err
-		} else if part && rel != "." && d.Name() != "modules" {
-			return fs.SkipDir // a part of a git folder, but for the one of its submodules
+		if inside && rel != "." && d.Name() != "modules" {
+			return fs.SkipDir // but for the one of its submodules
 		}
 		if is {
 			found = append(found, rel)
@@ -145,9 +195,22 @@ func repositories(dir string) (found []string, err error) {
 	})
 }
 
-// filesOf is errWork when a file of the working tree tree of gitDir is not as git has it, or when git keeps something of a person that is
-// on no branch: a linked working tree, or a command that has not ended. known is the working trees that are looked at.
-func filesOf(ctx context.Context, gitDir, tree string, known map[string]bool) error {
+// filesOf is errWork when a file of the working tree tree of the repository g is not as git has it, or when git keeps something of a
+// person that is on no branch (setAside). known is the working trees that are looked at.
+func filesOf(ctx context.Context, g git.Repo, tree string, known map[string]bool) error {
+	if err := setAside(g.GitDir); err != nil {
+		return err
+	}
+	g.WorkTree = tree
+	changed, err := Changed(ctx, g)
+	if err != nil {
+		return err
+	}
+	return hiddenIn(ctx, g, known, len(changed))
+}
+
+// setAside is errWork when the repository of gitDir has a linked working tree, or a command there has not ended.
+func setAside(gitDir string) error {
 	for _, name := range []string{"worktrees", "rebase-merge", "rebase-apply", "MERGE_AUTOSTASH"} {
 		if _, err := os.Lstat(filepath.Join(gitDir, name)); err == nil {
 			return errWork
@@ -155,43 +218,118 @@ func filesOf(ctx context.Context, gitDir, tree string, known map[string]bool) er
 			return err
 		}
 	}
-	g := at(gitDir)
-	g.WorkTree = tree
-	changed, err := Changed(ctx, g)
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+// hiddenIn is errWork when there are changed files, or files that git status does not name.
+func hiddenIn(ctx context.Context, g git.Repo, known map[string]bool, changed int) error {
 	hidden, others, err := Hidden(ctx, g, known)
-	if err != nil {
-		return err
-	}
-	if len(changed)+len(hidden)+len(others) > 0 {
+	if err == nil && changed+len(hidden)+len(others) > 0 {
 		return errWork
 	}
-	return nil
+	return err
+}
+
+// lookAtPart is errWork when the repository of gitDir with the working tree tree holds what no clone, and no checkout of the commit start
+// after it, leaves there when it is killed.
+func lookAtPart(ctx context.Context, gitDir, tree, start, id string, known map[string]bool) error {
+	if err := noRefOf(ctx, gitDir, id); err != nil {
+		return err
+	}
+	// Make leaves all that it fetches in packs, keeps no log of the refs, and has git tidy up nothing. An object that stands alone, and what
+	// a tidying git leaves, are of somebody else, whose work can be in no ref.
+	if out, err := read(ctx, gitDir, "count-objects"); err != nil {
+		return err
+	} else if !strings.HasPrefix(out, "0 objects") {
+		return errWork
+	}
+	for _, dir := range []string{"logs", filepath.Join("objects", "info")} {
+		if err := filepath.WalkDir(filepath.Join(gitDir, dir), func(_ string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			} else if err == nil && !d.IsDir() {
+				return errWork
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	packs, err := os.ReadDir(filepath.Join(gitDir, "objects", "pack"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, p := range packs {
+		if !ofAClone.MatchString(p.Name()) {
+			return errWork
+		}
+	}
+
+	// A checkout writes the index when all its files are there.
+	if _, err := os.Lstat(filepath.Join(gitDir, "index")); err == nil {
+		return filesOf(ctx, at(gitDir), tree, known)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := setAside(gitDir); err != nil {
+		return err
+	}
+	if ok, err := has(ctx, gitDir, start+"^{commit}"); err != nil {
+		return err
+	} else if !ok {
+		return nothingIn(tree, ".git")
+	}
+	// The files are compared with an index of their own, with the start commit in it.
+	dir, err := os.MkdirTemp("", "ygg-look-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	g := at(gitDir)
+	g.WorkTree = tree
+	g.Env = append(slices.Clone(g.Env), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
+	if _, err := g.Run(ctx, git.NoFetchArgs("read-tree", start)...); err != nil {
+		return err
+	}
+	entries, err := status(ctx, g)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries { // the first letter is on HEAD, which the checkout moves last
+		switch e.about[1] {
+		case ' ', 'D':
+			continue
+		case 'M':
+			info, err := os.Lstat(filepath.Join(tree, e.path))
+			if err != nil {
+				return err
+			}
+			if info.Size() == 0 { // the kill came before its first bytes
+				continue
+			}
+		}
+		return errWork
+	}
+	return hiddenIn(ctx, g, known, 0)
+}
+
+// ofAClone is a file that git clone and git fetch leave among the packs, also when they are killed. Other commands give other names.
+var ofAClone = regexp.MustCompile(`^(pack-[0-9a-f]+\.(pack|idx|rev|keep)|tmp_.*)$`)
+
+// noRefOf is errWork when the repository of gitDir has a ref of the run id or a stash.
+func noRefOf(ctx context.Context, gitDir, id string) error {
+	refs, err := read(ctx, gitDir, "for-each-ref", "--count=1", "--format=%(refname)", localRefs+runs.Branch(id), "refs/ygg/", "refs/stash")
+	if err == nil && refs != "" {
+		return errWork
+	}
+	return err
 }
 
 // historyOf is errWork when the repository of gitDir, which is at rel in the git folder of the project's copy, has a ref of the run id or a
 // commit that ygg did not copy there.
 func historyOf(ctx context.Context, gitDir, rel, id string, c *Copy) error {
-	refs, err := read(ctx, gitDir, "for-each-ref", "--count=1", "--format=%(refname)", localRefs+runs.Branch(id), "refs/ygg/", "refs/stash")
-	if err != nil {
+	if err := noRefOf(ctx, gitDir, id); err != nil {
 		return err
-	} else if refs != "" {
-		return errWork
-	}
-	if c == nil { // which commits were copied is not known, but what git did there is
-		log, err := read(ctx, gitDir, "log", "--walk-reflogs", "--all", "--format=%gs")
-		if err != nil {
-			return err
-		}
-		for line := range strings.Lines(log) {
-			what, _, _ := strings.Cut(strings.TrimSpace(line), ":")
-			if !slices.Contains([]string{"", "clone", "checkout", "branch", "fetch"}, what) {
-				return errWork
-			}
-		}
-		return nil
 	}
 	var known []string
 	if rel == "." {
@@ -207,7 +345,7 @@ func historyOf(ctx context.Context, gitDir, rel, id string, c *Copy) error {
 		not.WriteString("^" + commit + "\n")
 	}
 	own := ""
-	err = at(gitDir).PipeIn(ctx, strings.NewReader(not.String()), func(r io.Reader) error {
+	err := at(gitDir).PipeIn(ctx, strings.NewReader(not.String()), func(r io.Reader) error {
 		data, err := io.ReadAll(r)
 		own = string(data)
 		return err
@@ -219,7 +357,19 @@ func historyOf(ctx context.Context, gitDir, rel, id string, c *Copy) error {
 }
 
 // Changed is the files of the working tree of g that are changed, staged or not tracked. The files that git ignores do not count.
-func Changed(ctx context.Context, g git.Repo) ([]string, error) {
+func Changed(ctx context.Context, g git.Repo) (changed []string, err error) {
+	entries, err := status(ctx, g)
+	for _, e := range entries {
+		changed = append(changed, e.path)
+	}
+	return changed, err
+}
+
+// entry is a file that git status names: about is its two letters, for the index and for the working tree.
+type entry struct{ about, path string }
+
+// status is what git status says of the working tree of g.
+func status(ctx context.Context, g git.Repo) (entries []entry, err error) {
 	// git status starts the filters that the repository's config names. An empty one is none.
 	names, err := ask(ctx, g.GitDir, "config", "--null", "--name-only", "--get-regexp", `^filter\.`)
 	if err != nil {
@@ -247,13 +397,12 @@ func Changed(ctx context.Context, g git.Repo) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var changed []string
-	for entry := range bytes.SplitSeq(out, []byte{0}) {
-		if len(entry) >= 4 {
-			changed = append(changed, string(entry[3:]))
+	for e := range bytes.SplitSeq(out, []byte{0}) {
+		if len(e) >= 4 {
+			entries = append(entries, entry{string(e[:2]), string(e[3:])})
 		}
 	}
-	return changed, nil
+	return entries, nil
 }
 
 // Hidden is what git status does not say of the working tree of g, by the index: the files on the disk that a flag of the index hides

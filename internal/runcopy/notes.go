@@ -2,6 +2,7 @@ package runcopy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -10,10 +11,11 @@ import (
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	runs "github.com/ouroboric-dev/odin/internal/run"
 )
 
 // Notes is one line for each thing that a run of the project, started at from, leaves out or brings along: uncommitted
-// changes, commits of the start that origin lacks, a start branch behind origin, a leaf pinned behind its default
+// changes, commits of what is checked out that the run does not start from, commits of the start that origin lacks, a start branch behind origin, a leaf pinned behind its default
 // branch, and files in Git LFS. It changes nothing in the operator's repositories and fetches nothing. It refuses what
 // no copy can be made of.
 func Notes(ctx context.Context, project, from string) ([]string, error) {
@@ -46,6 +48,15 @@ func (s *source) notes(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	add("the project", n, "files", uncommitted)
+	if where, at, n, err := aside(ctx, s.own, s.commit); err != nil {
+		return nil, err
+	} else if n > 0 {
+		from := cmp.Or(where, at)
+		if b, _, err := named(ctx, s.own, from); where != "" && (err != nil || b != where) { // a tag has that name too
+			from = localRefs + where
+		}
+		lines = append(lines, away("the project", where, n, "start with --from "+runs.ShellWord(from)))
+	}
 	if err := s.remoteNotes(ctx, add); err != nil {
 		return nil, err
 	}
@@ -56,10 +67,31 @@ func (s *source) notes(ctx context.Context) ([]string, error) {
 
 	for _, l := range s.leaves {
 		if s.inWorkTree(l) {
-			if n, err = uncommittedFiles(ctx, l.gitDir, filepath.Join(s.dir, l.path), ignore); err != nil {
+			if n, err = uncommittedFiles(ctx, l.gitDir, filepath.Join(s.dir, l.path), ignore, ""); err != nil {
 				return nil, err
 			}
 			add(l.path, n, "files", uncommitted)
+			if where, at, n, err := aside(ctx, l.gitDir, l.pin); err != nil {
+				return nil, err
+			} else if n > 0 {
+				said, err := onDefault(ctx, l, at)
+				if err != nil {
+					return nil, err
+				}
+				// The line on the project tells how to start from what is checked out there, which may pin it already.
+				if head, err := resolve(ctx, s.own, "HEAD"); err != nil {
+					return nil, err
+				} else if head != "" {
+					pin, err := pinOf(ctx, s.own, head, l.path)
+					if err != nil {
+						return nil, err
+					}
+					said = said || pin == at
+				}
+				if !said {
+					lines = append(lines, away(l.path, where, n, "commit the new pin of "+l.path+" in the project, and start from that commit"))
+				}
+			}
 		} else if s.strayFiles(l) {
 			lines = append(lines, l.path+": the folder holds files and is not checked out: the run does not have them")
 		}
@@ -77,6 +109,44 @@ func (s *source) notes(ctx context.Context) ([]string, error) {
 		add(l.path, n, ".gitattributes files", lfs)
 	}
 	return lines, nil
+}
+
+// away is the line on n commits of what is checked out in who, on branch or on none, that the run does not have.
+func away(who, branch string, n int, help string) string {
+	if branch == "" {
+		branch = "no branch"
+	}
+	commits, them := "commits", "them"
+	if n == 1 {
+		commits, them = "commit", "it"
+	}
+	return fmt.Sprintf("%s: you are on %s, with %d %s that the run does not have: to have %s, %s", who, branch, n, commits, them, help)
+}
+
+// aside is the branch and the commit that are checked out in the repository of gitDir, and how many commits there start lacks. branch
+// is "" on none, and a repository with no commit gives 0.
+func aside(ctx context.Context, gitDir, start string) (branch, commit string, n int, err error) {
+	if commit, err = resolve(ctx, gitDir, "HEAD"); err != nil || commit == "" {
+		return "", "", 0, err
+	}
+	if branch, err = ask(ctx, gitDir, "symbolic-ref", "--quiet", "HEAD"); err != nil {
+		return "", "", 0, err
+	}
+	if ok, err := has(ctx, gitDir, start+"^{commit}"); err != nil || !ok {
+		return "", "", 0, err
+	}
+	n, err = count(ctx, gitDir, commit, "--not", start)
+	return strings.TrimPrefix(branch, localRefs), commit, n, err
+}
+
+// onDefault reports whether the default branch of l, the local one or the one last fetched, holds commit: behindDefault counts it then.
+func onDefault(ctx context.Context, l leaf, commit string) (bool, error) {
+	_, heads, err := defaultHeads(ctx, l)
+	if err != nil || len(heads) == 0 {
+		return false, err
+	}
+	n, err := count(ctx, l.objects, append([]string{commit, "--not"}, heads...)...)
+	return n == 0, err
 }
 
 // remoteNotes compares the start with origin, as last fetched.
@@ -110,19 +180,26 @@ func (s *source) remoteNotes(ctx context.Context, add func(who string, n int, th
 // behindDefault is the default branch of l's repository, and how many of its commits, local ones and those of origin as
 // last fetched, the pin lacks. A repository with no known default branch gives 0.
 func behindDefault(ctx context.Context, l leaf) (branch string, n int, err error) {
-	branch, local, err := defaultBranch(ctx, l.objects)
-	if err != nil || local == "" {
+	branch, heads, err := defaultHeads(ctx, l)
+	if err != nil || len(heads) == 0 {
 		return "", 0, err
-	}
-	heads := []string{local}
-	theirs, err := resolve(ctx, l.objects, originRefs+branch)
-	if err != nil {
-		return "", 0, err
-	} else if theirs != "" {
-		heads = append(heads, theirs)
 	}
 	n, err = count(ctx, l.objects, append(heads, "--not", l.pin)...)
 	return branch, n, err
+}
+
+// defaultHeads is the default branch of l's repository and its commits, the local one and the one last fetched, none when it is not known.
+func defaultHeads(ctx context.Context, l leaf) (branch string, heads []string, err error) {
+	branch, local, err := defaultBranch(ctx, l.objects)
+	if err != nil || local == "" {
+		return "", nil, err
+	}
+	heads = []string{local}
+	theirs, err := resolve(ctx, l.objects, originRefs+branch)
+	if err == nil && theirs != "" {
+		heads = append(heads, theirs)
+	}
+	return branch, heads, err
 }
 
 func count(ctx context.Context, gitDir string, revs ...string) (int, error) {
@@ -143,7 +220,7 @@ func lfsFiles(ctx context.Context, gitDir, commit string) (int, error) {
 // uncommitted is how many files of the project's working tree are not as its HEAD has them, with one for each leaf that
 // is checked out at another commit. git status would ask each leaf's .git file for that, so it is told to leave them out.
 func (s *source) uncommitted(ctx context.Context, ignore string) (int, error) {
-	n, err := uncommittedFiles(ctx, s.own, s.dir, ignore)
+	n, err := uncommittedFiles(ctx, s.own, s.dir, ignore, ".factory/")
 	if err != nil {
 		return 0, err
 	}
@@ -190,8 +267,9 @@ func (s *source) strayFiles(l leaf) bool {
 	return len(entries) > 0
 }
 
-// uncommittedFiles is how many files of the working tree dir are not as the HEAD of gitDir has them.
-func uncommittedFiles(ctx context.Context, gitDir, dir, ignore string) (int, error) {
+// uncommittedFiles is how many files of the working tree dir are not as the HEAD of gitDir has them. New files in the folder but, such
+// as the one of the records of runs in place, are none of them.
+func uncommittedFiles(ctx context.Context, gitDir, dir, ignore, but string) (int, error) {
 	repo := at(gitDir)
 	repo.WorkTree = dir
 	off, err := noFilters(ctx, gitDir)
@@ -201,7 +279,11 @@ func uncommittedFiles(ctx context.Context, gitDir, dir, ignore string) (int, err
 	repo.Env = append(repo.Env, off...)
 	out, err := repo.Output(ctx, "--no-optional-locks", "-c", "core.excludesFile="+ignore, "status", "--porcelain=v1", "-z",
 		"--no-renames", "--untracked-files=all", "--ignore-submodules=all")
-	return bytes.Count(out, []byte{0}), err
+	n := bytes.Count(out, []byte{0})
+	if but != "" {
+		n -= bytes.Count(append([]byte{0}, out...), []byte("\x00?? "+but))
+	}
+	return n, err
 }
 
 // noFilters is the environment that turns off each filter program that the config of gitDir names. git status starts one

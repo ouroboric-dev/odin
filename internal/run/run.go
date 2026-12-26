@@ -202,7 +202,7 @@ func Prepare(ctx context.Context, o Options) (_ *Setup, err error) {
 		}
 	}
 	if s.GraphPack.Pack.Graph == "" {
-		return nil, fmt.Errorf("the pack %s holds no graph; --graph names a graph pack, such as software in Voluspa", s.GraphPack.Name)
+		return nil, noGraph(s.GraphPack)
 	}
 	graphPath := filepath.Join(s.GraphPack.Dir, s.GraphPack.Pack.Graph)
 	graphData, err := os.ReadFile(graphPath)

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
 	runs "github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/tree"
@@ -21,9 +22,22 @@ import (
 // mounts, and is written last: a folder with none is a copy that was never finished.
 const File = "copy.json"
 
+// Making is the name of the same note, without the tips, while the copy is made: Make writes it first and removes it when File is
+// there. With it and no File, Make was cut off, and what is in the folder can be compared with what Make was about to put there. With
+// neither, nobody knows what became of the copy.
+const Making = "unfinished.json"
+
 // Spec says what to copy: the project at the commit that From names (see Start), for the run Run, into the work folder.
 type Spec struct {
 	Work, Run, Project, From string
+	// Begin, when it is set, is told what the run starts from, before Make makes anything. Its error is Make's, as it is.
+	Begin func(Begin) error
+}
+
+// Begin is what a run starts from: the commit, its branch, "" when a commit was named, and the project file there.
+type Begin struct {
+	Branch, Commit string
+	Umbrella       *schema.Umbrella
 }
 
 // Copy is copy.json, version 1.
@@ -93,10 +107,16 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	for _, l := range src.leaves {
 		c.Leaves[l.path] = Leaf{Name: l.name, Start: l.pin, GitDir: l.gitDir}
 	}
-	if _, err := c.encode(); err != nil {
+	note, err := c.encode()
+	if err != nil {
 		return nil, nil, err
 	}
 
+	if s.Begin != nil {
+		if err := s.Begin(Begin{Branch: src.branch, Commit: src.commit, Umbrella: src.umbrella}); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil { //nolint:gosec // a sandbox's user goes through it
 		return nil, nil, err
 	}
@@ -114,6 +134,9 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 		}
 	}()
 
+	if err := os.WriteFile(filepath.Join(root, Making), note, 0o600); err != nil {
+		return nil, nil, err
+	}
 	project := git.Repo{GitDir: filepath.Join(root, name, ".git"), WorkTree: filepath.Join(root, name)}
 	if err := clone(ctx, src.common, src.commit, project); err != nil {
 		return nil, nil, err
@@ -142,6 +165,9 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 		return nil, nil, err
 	}
 	if err := c.write(root); err != nil {
+		return nil, nil, err
+	}
+	if err := os.Remove(filepath.Join(root, Making)); err != nil {
 		return nil, nil, err
 	}
 	return c, notes, nil
@@ -235,7 +261,7 @@ func copyName(origin, project string) (string, error) {
 		return r
 	}, name)
 	err := checkPlain(name)
-	if err == nil && strings.EqualFold(name, File) {
+	if err == nil && (strings.EqualFold(name, File) || strings.EqualFold(name, Making)) {
 		err = fmt.Errorf("the name %q is refused: Odin's own note stands there", name)
 	}
 	if err != nil {
@@ -244,8 +270,9 @@ func copyName(origin, project string) (string, error) {
 	return name, nil
 }
 
-// quiet keeps the address of the source out of the logs of a copy, and git from tidying up in the background.
-var quiet = []string{"-c", "core.logAllRefUpdates=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
+// quiet keeps the address of the source out of the logs of a copy, and git from tidying up in the background. What git fetches stays in
+// packs, so an object that stands alone in a copy is not of Make (standsAlone).
+var quiet = []string{"-c", "core.logAllRefUpdates=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.unpackLimit=1"}
 
 func quietly(ctx context.Context, r git.Repo, args ...string) error {
 	_, err := r.Run(ctx, slices.Concat(quiet, args)...)

@@ -190,7 +190,7 @@ func TestDoctorChecksTheEngineAndStopsLeftoverSandboxes(t *testing.T) {
 	dir, plain := project(t, "script.yaml", "")
 	config := withSandbox(t, plain)
 	// A run of this project that no ygg holds: its sandbox is a leftover.
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
 	}
 	id := runID(t, dir)
@@ -214,7 +214,7 @@ func TestDoctorLeavesWhatALiveRunOrAnotherProjectOwns(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
 	config := withSandbox(t, plain)
-	if code, _, _ := ygg(t, "run", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, _ := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatal("run")
 	}
 	id := runID(t, dir)
@@ -250,7 +250,7 @@ func podOf(id string) string { return "pod_" + sandbox.RunPrefix(id) + "reposapp
 // stoppedRun makes a run of the project that no ygg holds and returns its id.
 func stoppedRun(t *testing.T, dir, plain string) string {
 	t.Helper()
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
 	}
 	return runID(t, dir)

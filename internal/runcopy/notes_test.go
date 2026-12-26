@@ -53,6 +53,87 @@ func TestNotes(t *testing.T) {
 				run(t, leaf, "checkout", "-q", "-b", "wip")
 				commit(t, leaf, "new.txt", "new\n")
 			},
+			want: []string{"the project: 1 file " + missing,
+				"engine/a: you are on wip, with 1 commit that the run does not have: to have it, commit the new pin of engine/a in the project, and start from that commit"},
+		},
+		"a branch of the project": {
+			change: func(t *testing.T, _, dir, _ string) {
+				run(t, dir, "checkout", "-q", "-b", "my$work")
+				commit(t, dir, "one.txt", "1\n")
+				commit(t, dir, "two.txt", "2\n")
+			},
+			want: []string{"the project: you are on my$work, with 2 commits that the run does not have: to have them, start with --from 'my$work'"},
+		},
+		"a branch of the project that the run starts from": {
+			change: func(t *testing.T, _, dir, _ string) {
+				run(t, dir, "checkout", "-q", "-b", "wip")
+				run(t, dir, "update-ref", "refs/remotes/origin/wip", commit(t, dir, "one.txt", "1\n"))
+			},
+			from: "wip",
+		},
+		"a branch with no commit of its own": {
+			change: func(t *testing.T, _, dir, _ string) {
+				run(t, dir, "checkout", "-q", "-b", "wip")
+			},
+		},
+		"no branch, in the project and a leaf": {
+			change: func(t *testing.T, _, dir, leaf string) {
+				run(t, leaf, "checkout", "-q", "--detach")
+				commit(t, leaf, "new.txt", "new\n")
+				run(t, dir, "checkout", "-q", "--detach")
+				run(t, dir, "commit", "-q", "-m", "a pin", "--", "engine/a")
+			},
+			want: []string{"the project: you are on no branch, with 1 commit that the run does not have: to have it, start with --from COMMIT"},
+		},
+		"a leaf ahead of what the project's branch pins": {
+			change: func(t *testing.T, _, dir, leaf string) {
+				run(t, leaf, "checkout", "-q", "-b", "wip")
+				commit(t, leaf, "new.txt", "new\n")
+				run(t, dir, "checkout", "-q", "-b", "feat")
+				run(t, dir, "commit", "-q", "-m", "a pin", "--", "engine/a")
+				commit(t, leaf, "newer.txt", "new\n")
+			},
+			want: []string{"the project: 1 file " + missing, "the project: you are on feat, with 1 commit that the run does not have: to have it, start with --from feat",
+				"engine/a: you are on wip, with 2 commits that the run does not have: to have them, commit the new pin of engine/a in the project, and start from that commit"},
+		},
+		"a branch with the name of a tag": {
+			change: func(t *testing.T, _, dir, _ string) {
+				run(t, dir, "tag", "feat")
+				run(t, dir, "checkout", "-q", "-b", "feat")
+				commit(t, dir, "new.txt", "new\n")
+			},
+			want: []string{"the project: you are on feat, with 1 commit that the run does not have: to have it, start with --from refs/heads/feat"},
+		},
+		"new files in the folder .factory of a leaf": {
+			change: func(t *testing.T, _, _, leaf string) { put(t, filepath.Join(leaf, ".factory", "mine.txt"), "x\n") },
+			want:   []string{"engine/a: 1 file " + missing},
+		},
+		"a leaf ahead on its default branch": {
+			change: func(t *testing.T, _, _, leaf string) {
+				run(t, leaf, "checkout", "-q", "main")
+				commit(t, leaf, "new.txt", "new\n")
+			},
+			want: []string{"the project: 1 file " + missing, "engine/a: 1 commit on main that the pinned commit lacks: the run does not have them"},
+		},
+		"a branch with no commit yet": {
+			change: func(t *testing.T, _, dir, _ string) {
+				run(t, dir, "symbolic-ref", "HEAD", "refs/heads/new")
+				run(t, dir, "read-tree", "--empty")
+			},
+			want: []string{"the project: 4 files " + missing},
+		},
+		"the records of runs in place": {
+			change: func(t *testing.T, _, dir, leaf string) {
+				put(t, filepath.Join(dir, ".factory", "runs", "x", "run.json"), "{}\n")
+				put(t, filepath.Join(dir, ".factory-mine"), "x\n")
+			},
+			want: []string{"the project: 1 file " + missing},
+		},
+		"a changed file in .factory that git has": {
+			change: func(t *testing.T, _, dir, _ string) {
+				run(t, dir, "update-ref", "refs/remotes/origin/main", commit(t, dir, ".factory/notes.md", "one\n"))
+				put(t, filepath.Join(dir, ".factory", "notes.md"), "two\n")
+			},
 			want: []string{"the project: 1 file " + missing},
 		},
 		"files in a leaf that is not checked out": {
@@ -128,8 +209,21 @@ func TestNotes(t *testing.T) {
 			dir := checkedOut(t, "engine/a", "engine/b")
 			c.change(t, h, dir, filepath.Join(dir, "engine", "a"))
 			got, err := Notes(t.Context(), dir, c.from)
+			for i := range c.want {
+				if strings.Contains(c.want[i], "COMMIT") {
+					c.want[i] = strings.Replace(c.want[i], "COMMIT", run(t, dir, "rev-parse", "HEAD"), 1)
+				}
+			}
 			if err != nil || !slices.Equal(got, c.want) {
 				t.Errorf("Notes() = %q, %v; want %q", got, err, c.want)
+			}
+			for _, line := range got { // what it tells a person to type brings the commits in
+				if _, from, ok := strings.Cut(line, "start with --from "); ok {
+					_, commit, err := Start(t.Context(), dir, strings.Trim(from, "'"))
+					if head := run(t, dir, "rev-parse", "HEAD"); err != nil || commit != head {
+						t.Errorf("--from %s starts at %q, %v; want %s", from, commit, err, head)
+					}
+				}
 			}
 		})
 	}

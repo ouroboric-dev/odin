@@ -56,7 +56,7 @@ func uiToy(t *testing.T) (dir, id string) {
 		t.Fatal(err)
 	}
 	dir = treetest.Project(t)
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", "midgard-toy", "--design", input, "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", "midgard-toy", "--design", input, "--brief", writeFile(t, "brief.md", "Build the toy product.\n"))
 	if code != ExitStopped {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}

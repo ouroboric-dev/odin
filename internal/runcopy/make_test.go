@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -111,6 +112,9 @@ func digest(t *testing.T, dir string) string {
 // and with every object that the commit needs.
 func whole(t *testing.T, c *Copy, dir string) {
 	t.Helper()
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), Making)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the copy holds the note of one that is not finished: %v", err)
+	}
 	for p, info := range files(t, filepath.Dir(dir)) {
 		if st, ok := info.Sys().(*syscall.Stat_t); !ok || info.Mode().IsRegular() && st.Nlink != 1 {
 			t.Errorf("%s has more than one link", p)
@@ -138,6 +142,9 @@ func whole(t *testing.T, c *Copy, dir string) {
 			t.Errorf("%q is not clean: %s", path, st)
 		}
 		run(t, repo, "fsck", "--connectivity-only")
+		if out := run(t, repo, "count-objects"); !strings.HasPrefix(out, "0 objects") { // lookAtPart takes one for a person's
+			t.Errorf("%q has an object that is in no pack: %s", path, out)
+		}
 	}
 	if st := run(t, dir, "submodule", "status"); strings.ContainsAny(st, "+U") {
 		t.Errorf("git submodule status: %s", st)
@@ -418,7 +425,7 @@ func TestMakeLeaves(t *testing.T) {
 			if c.Leaves["engine/a"].GitDir == "" {
 				t.Error("the leaf was cloned from its address")
 			}
-			if notes, err := Notes(t.Context(), project, ""); err != nil || len(notes) > 0 {
+			if notes, err := Notes(t.Context(), project, ""); err != nil || slices.ContainsFunc(notes, func(n string) bool { return !strings.HasPrefix(n, "the project: you are on old") }) {
 				t.Errorf("Notes() = %q, %v; want none of leaves that are not in this working tree", notes, err)
 			}
 		}

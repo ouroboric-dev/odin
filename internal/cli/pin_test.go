@@ -49,7 +49,7 @@ func newLibProject(t *testing.T) libProject {
 // runToGate starts the library graph and returns the run's id, stopped at its design gate.
 func (p libProject) runToGate(t *testing.T) string {
 	t.Helper()
-	code, out, errOut := ygg(t, "run", "--project", p.dir, "--config", p.config, "--graph", "flow/short")
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", p.dir, "--config", p.config, "--graph", "flow/short")
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}

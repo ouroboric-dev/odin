@@ -94,7 +94,7 @@ func TestALibraryGraphRunsFromTheCommandLine(t *testing.T) {
 		"--library with no dir": {"--library", "flow"},
 		"--library twice":       {"--library", "flow=" + flow, "--library", "flow=" + parts},
 	} {
-		code, _, errOut := ygg(t, append([]string{"run", "--project", dir, "--config", config, "--graph", "flow/short"}, args...)...)
+		code, _, errOut := ygg(t, append([]string{"run", "--disposable-clone", "--project", dir, "--config", config, "--graph", "flow/short"}, args...)...)
 		if code != ExitRefused {
 			t.Errorf("%s: exit %d, %q; want %d", name, code, errOut, ExitRefused)
 		}
@@ -108,7 +108,7 @@ func TestALibraryGraphRunsFromTheCommandLine(t *testing.T) {
 	if err := os.CopyFS(local, os.DirFS(parts)); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", "flow/short", "--set", "turns=4", "--library", "parts="+local)
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", "flow/short", "--set", "turns=4", "--library", "parts="+local)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}

@@ -121,7 +121,7 @@ func TestEveryPrintedCommandNamesTheProject(t *testing.T) {
 		dir, config := project(t, "script.yaml", "")
 		graph := toyRealm(t)
 		t.Chdir(filepath.Dir(dir))
-		code, out, errOut := ygg(t, "run", "--project", filepath.Base(dir), "--config", config, "--graph", graph, "--mode", "step-by-step")
+		code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", filepath.Base(dir), "--config", config, "--graph", graph, "--mode", "step-by-step")
 		if code != ExitStopped {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}
@@ -504,6 +504,7 @@ func TestARefusalOfTheFinderSaysWhatToDo(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(runcopy.Root(work, unknown), "studio"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	put(t, filepath.Join(runcopy.Root(work, unknown), runcopy.Making), `{"version":1,"run":"`+unknown+`","project":"/p","name":"studio"}`)
 	aged(t, runcopy.Root(work, unknown), 2*time.Hour)
 	refusal([]string{runcopy.Root(work, unknown), "never began", "may be deleted", "start the run again, as a new one"}, unknown)
 	if err := os.RemoveAll(runcopy.Root(work, unknown)); err != nil {

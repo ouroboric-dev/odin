@@ -42,6 +42,7 @@ func TestFindRun(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(Root(work, half), "root"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	put(t, filepath.Join(Root(work, half), Making), `{"version":1,"run":"`+half+`","project":"/p","name":"root"}`)
 	thawed := filepath.Join(t.TempDir(), "thawed")
 	if err := os.CopyFS(thawed, os.DirFS(Root(work, runID))); err != nil {
 		t.Fatal(err)

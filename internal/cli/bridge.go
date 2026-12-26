@@ -86,6 +86,7 @@ func (c *command) bridge(args []string) int {
 	}()
 	// The run prints to standard error: standard output is the bridge.
 	sub := c.sub(runCtx, c.err)
+	sub.ownProject = true
 	sub.in = nil                 // standard input is the bridge
 	defer sub.closeCredentials() // it has a holder of its own: no credential's command outlives ygg
 	stopSpend := c.reportSpend(conn, project, cancelRun)

@@ -32,8 +32,10 @@ func (c *command) resumeDelivery(place runcopy.Place, id string) (code int, ok b
 	if err := s.Newer(dir); err != nil {
 		return c.refuse(err), true
 	}
-	if _, err := os.Lstat(filepath.Join(dir, pendingFile)); err == nil {
-		fmt.Fprintf(c.err, "ygg: an update of the tracker is kept, and this command sends it: %s\n", run.Command("", "run report", id))
+	_, err = os.Lstat(filepath.Join(dir, pendingFile))
+	kept := err == nil
+	if kept {
+		fmt.Fprint(c.err, keptUpdate(id))
 	}
 	if open, _ := delivery.Undelivered(place, s, dir); !open {
 		return c.refuse(nothingToResume(id)), true
@@ -54,7 +56,18 @@ func (c *command) resumeDelivery(place runcopy.Place, id string) (code int, ok b
 	call(c.beforeDelivery)
 	d, err := delivery.Deliver(c.ctx, place, s, dir)
 	c.indexEnded(dir, s)
-	return c.reportDone(s, place, d, err), true
+	code = c.reportDone(s, place, d, err)
+	if now, err := keepMoment(s, dir, code); err != nil {
+		fmt.Fprintf(c.err, "ygg: warning: item %s: the update of the tracker could not be kept: %v\n", s.Item, err)
+	} else if now && !kept {
+		fmt.Fprint(c.err, keptUpdate(id))
+	}
+	return code, true
+}
+
+// keptUpdate says which command sends the update that is kept of run id: a resume that only delivers asks for no credential.
+func keptUpdate(id string) string {
+	return fmt.Sprintf("ygg: an update of the tracker is kept, and this command sends it: %s\n", run.Command("", "run report", id))
 }
 
 // call calls hook, which only a test sets.
@@ -97,7 +110,11 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 		}
 	}
 	var l deliveryLines
+	again := "Once that is put right"
 	switch {
+	case failed != nil && c.ctx.Err() != nil: // git's own message says that it was killed
+		say(false, "the delivery of its work was stopped by you.\n")
+		again = "To go on with it"
 	case failed != nil:
 		say(false, "the delivery of its work did not end: %s\n", sentence(failed.Error()))
 	case d == nil:
@@ -134,10 +151,10 @@ func (c *command) reportDone(s *run.State, place runcopy.Place, d *schema.Delive
 	// The reason can lie in the copy, and a delivery that was interrupted does not say.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), copyWait)
 	defer cancel()
-	if delivery.CheckCopy(ctx, place) == nil {
+	if place.InCopy() && delivery.CheckCopy(ctx, place) == nil {
 		fmt.Fprintf(c.out, "Nothing is lost: the work is in the run's copy, %s.\n", shown(place.Dir))
 	}
-	fmt.Fprintf(c.out, "Once that is put right, run:\n%s\n", run.Command("", "run resume", s.ID))
+	fmt.Fprintf(c.out, "%s, run:\n%s\n", again, run.Command("", "run resume", s.ID))
 	return ExitFailed
 }
 

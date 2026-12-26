@@ -82,6 +82,7 @@ func TestARunInACopyGoesWithItsCopy(t *testing.T) {
 		work, outside := t.TempDir(), t.TempDir()
 		write(t, filepath.Join(outside, "kept"), "kept")
 		root, a := addCopy(t, work, idA)
+		write(t, filepath.Join(root, runcopy.Making), "{") // of a ygg that was killed just before it removed it
 		link(t, outside, filepath.Join(a.Dir, "..", "..", "..", "out"))
 		_, b := addCopy(t, work, idB)
 		ix, probe := index(t, a, b), newProbe()
@@ -204,6 +205,9 @@ func TestACopyThatMayNotGo(t *testing.T) {
 		"another folder beside the project's copy": {func(t *testing.T, _, root string, _ *fakeProbe) {
 			write(t, filepath.Join(root, "my notes", "x"), "")
 		}, []string{"my notes", "copy.json"}},
+		"a folder with the name of the note of a copy that is not finished": {func(t *testing.T, _, root string, _ *fakeProbe) {
+			write(t, filepath.Join(root, runcopy.Making, "x"), "")
+		}, []string{runcopy.Making}},
 		"a file beside the project's copy": {func(t *testing.T, _, root string, _ *fakeProbe) {
 			write(t, filepath.Join(root, "notes.md"), "")
 		}, []string{"notes.md"}},

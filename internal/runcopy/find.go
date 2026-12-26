@@ -266,8 +266,10 @@ func holdsRun(dir, id string) (bool, error) {
 var errNewerCopy = errors.New("a newer ygg wrote it")
 
 // readCopy is the copy.json in root, the folder of run id. One that is not there is an error that wraps fs.ErrNotExist.
-func readCopy(root, id string) (*Copy, error) {
-	file := filepath.Join(root, File)
+func readCopy(root, id string) (*Copy, error) { return readNote(filepath.Join(root, File), id) }
+
+// readNote is readCopy for the note in file, which may be a Making one.
+func readNote(file, id string) (*Copy, error) {
 	data, err := tree.ReadNote(file)
 	if err != nil {
 		return nil, err

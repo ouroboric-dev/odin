@@ -20,6 +20,7 @@ type source struct {
 	*project
 	branch, commit string
 	origin         string // the address of the project's origin, "" for none; it can hold a password
+	umbrella       *schema.Umbrella
 	leaves         []leaf // in the order of their paths
 }
 
@@ -67,16 +68,15 @@ func openSource(ctx context.Context, dir, from string) (*source, error) {
 	if err != nil {
 		return nil, err
 	}
-	umbrella, err := schema.ParseUmbrella(schema.UmbrellaFile+" of the commit "+s.commit, data)
-	if err != nil {
+	if s.umbrella, err = schema.ParseUmbrella(schema.UmbrellaFile+" of the commit "+s.commit, data); err != nil {
 		return nil, err
 	}
 	modules, err := submodules(ctx, p.own, s.commit)
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range umbrella.Paths() {
-		if umbrella.Children[path].Kind == schema.ChildUmbrella { // its own leaves would not be in the copy
+	for _, path := range s.umbrella.Paths() {
+		if s.umbrella.Children[path].Kind == schema.ChildUmbrella { // its own leaves would not be in the copy
 			return nil, fmt.Errorf("the project lists %s as a project of its own (kind: umbrella), and a run's copy does not hold the leaves of such a one: start the run in %s", path, filepath.Join(s.dir, path))
 		}
 		l := leaf{path: path, submodule: modules[path]}

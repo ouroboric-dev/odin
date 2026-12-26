@@ -23,7 +23,7 @@ func waiting(t *testing.T, at func(dir string) string) (dir, file, id, raised st
 	}
 	file = at(dir)
 	put(t, file, string(good))
-	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", file, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
+	if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", file, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	raised = strings.Replace(string(good), "tokens: 100000", "tokens: 199999", 1)
@@ -172,7 +172,7 @@ func heldItem(t *testing.T) (dir, adir, id, file string, back func()) {
 	good := read(t, config)
 	file = inTheProject(treetest.Project(t)) // no config with a tracker may lie in the run's own project
 	put(t, file, good)
-	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", file, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+	if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", file, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	id = runID(t, dir)
@@ -324,7 +324,7 @@ func usesConfigs(t *testing.T, first func(dir string) string) (dir, id, one, two
 	late, _ := printer(t, fromClaude, "")
 	put(t, one, "credentials:\n  claude:\n    command: "+early+"\n"+good)
 	put(t, two, "credentials:\n  claude:\n    command: "+late+"\n"+good)
-	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", one, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
+	if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", one, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	id = runID(t, dir)

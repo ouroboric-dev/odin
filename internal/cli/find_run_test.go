@@ -36,7 +36,7 @@ func intoItsCopy(t *testing.T, work, dir, id string) string {
 func runAtAGate(t *testing.T) (dir, id string) {
 	t.Helper()
 	dir, config := project(t, "script.yaml", "")
-	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
+	if code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	return dir, runID(t, dir)

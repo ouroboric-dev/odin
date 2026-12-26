@@ -43,7 +43,7 @@ func plantBump(t *testing.T, project, id string, verdicts ...string) {
 // withLeaf makes the leaf repos/app, by a run that stops at its first gate.
 func withLeaf(t *testing.T, dir, config string) {
 	t.Helper()
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: exit %d: %s", code, errOut)
 	}
 }
@@ -70,7 +70,7 @@ func TestDoctorAndStatusAreSilentOnABumpThatEnded(t *testing.T) {
 	if _, out, _ := ygg(t, "doctor", "--project", dir, "--config", config); strings.Contains(out, "bump") {
 		t.Errorf("doctor on a bump that ended:\n%s", out)
 	}
-	if code, _, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, _ := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatal("run")
 	}
 	if _, out, _ := ygg(t, "view", "status", runID(t, dir), "--project", dir); strings.Contains(out, "bump") {
@@ -156,7 +156,7 @@ func TestDoctorLeavesTheContainersOfARunningBump(t *testing.T) {
 func TestStatusListsAnUnfinishedBumpAndItsContainers(t *testing.T) {
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: %s", errOut)
 	}
 	id := runID(t, dir)
@@ -190,7 +190,7 @@ func TestDoctorAndStatusDoNotOfferGitInAProductWhoseGitWasChanged(t *testing.T) 
 	log := stubEngine(t)
 	dir, plain := project(t, "script.yaml", "")
 	config := withSandbox(t, plain)
-	if code, _, errOut := ygg(t, "run", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
+	if code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", plain, "--graph", toyRealm(t)); code != ExitStopped {
 		t.Fatalf("run: %s", errOut)
 	}
 	plantBump(t, dir, bumpID, "")

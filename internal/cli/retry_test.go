@@ -19,7 +19,7 @@ import (
 func givenUpGallery(t *testing.T) (dir, id, runDir, store, brief string) {
 	t.Helper()
 	dir, cfg, store, brief := givenUpProject(t)
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", brief)
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", "midgard-toy", "--brief", brief)
 	if code != ExitBlocked || !strings.Contains(out, "gallery-T004: it depends on gallery-T002, which is blocked") {
 		t.Fatalf("run: exit %d, want %d with tasks 2 and 4 given up:\n%s%s", code, ExitBlocked, out, errOut)
 	}

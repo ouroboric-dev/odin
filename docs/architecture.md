@@ -28,8 +28,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   whose commit it is. The bytes are compared as they are: a file that `core.autocrlf` rewrote at the checkout is refused, and
   `--config` names it. A file below `.factory/` of a project is refused before git is asked. The check starts no program but git and
   fetches nothing: it checks no leaf out, and `GIT_NO_LAZY_FETCH` keeps a partial clone from a fetch (git 2.45, and 2.39.4 and 2.44.1 of
-  the older lines; an older git ignores it). At the start of a run this lasts until no run works in the operator's
-  project; for the commands below that ask a run's engine, and for `ygg run clean --workspace`, it stays.
+  the older lines; an older git ignores it). At the start of a run this lasts until no run can work in place; for the commands below that ask a run's engine, and for `ygg run clean --workspace`, it stays.
 - Holds a run to its config (`continued`, `run.KeptConfig`): a command that goes on with a run, and one that starts the run's
   tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
   `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
@@ -64,10 +63,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   finish it with the program from before the last build or to start a new run. One is also created for a node of a
   graph whose own `pack.yaml` holds a recipe for it. It is made on this machine, inside the project, with no remote:
   Odin creates none on GitHub or any other host. A graph with no `init` node and no such recipe creates none.
-- Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; `command.beginCopy` of the CLI calls it before `run.Start`, and no command does yet). `runcopy.Start`
+- Judges where a run may start, and makes the run's own copy of the project (`internal/runcopy`; `ygg run` calls it through `command.beginCopy` before `run.Start`). `Spec.Begin` is told the branch, the start
+  commit and the project file before a folder is made: `ygg run` prints them there, and refuses a graph or a role that is not there (`run.CheckGraph`).
+  With `--disposable-clone`, and for `ygg bridge`, which makes a project of its own, the run works in place. `runcopy.Start`
   is the head of the default branch, the one that `refs/remotes/origin/HEAD` names: the local branch, else the
   remote-tracking one, and `main` in a project with no remote. A commit that is named, by id, branch or tag, counts
-  before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits that
+  before that. The commit must hold `umbrella.yaml`. `runcopy.Notes` gives a line for uncommitted files, commits of what is checked out that the start or the pin lacks, commits that
   `origin` lacks, a branch behind `origin`, a pin behind the leaf's default branch, and files in Git LFS. Both only read, and fetch
   nothing. A name or path from a repository is joined to a folder only when it is plain (`runcopy.GitDirOf`), and no
   part of the way is a symbolic link. A status names the git folder that Odin chose, takes no lock, leaves submodules
@@ -103,8 +104,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   began, whose folder may be deleted; one that a ygg may be starting now, when something changed there in the last hour; and a
   damaged one. It is damaged when it can hold work: a line of a ledger, a ref of the run, a commit that `copy.json` does not know, a
   file that git does not have as it is, a linked working tree, anything beside the copy, or a repository that is gone or cannot be read. A
-  run's first branch comes after its `run.json`. `ygg doctor --host` gives no `rm -r` for a damaged one either. Not seen: a commit of a person in
-  a copy that lost its `copy.json`, when git kept no log of its refs there.
+  run's first branch comes after its `run.json`. `ygg doctor --host` gives no `rm -r` for a damaged one either. While
+  `runcopy.Make` works, the same note stands there as `unfinished.json`, without the tips; it is written before the first clone and removed after
+  `copy.json`, which counts when both are there. With `unfinished.json` alone the copy was cut off (`lookAtPart`): a repository with no index is
+  compared with the start commit that the note names, and files that are missing or empty are no work; one with an index must be as git has it. An
+  object in no pack, a log, and what `git gc` or `git maintenance` leaves are of somebody else, since Make leaves none. A folder
+  with neither note is damaged, unless it is empty. So is one with a git folder that has no `HEAD`, and one in which the kill cut a file off within its bytes.
   A link to a copy is that copy (`runcopy.Beside`). A folder with no `copy.json` is a copy that was never finished and is passed
   over; a `copy.json` that is not a regular file of at most 16 MB (`tree.ReadNote`, which never waits), does not parse, has
   another version, or names another run or a name that is not plain, is
@@ -117,7 +122,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
 - Prints a command for a run through `State.Command`, on the terminal, in the gate files and on the review page. It names the project
   when the command was given `--project` and the run is in place (`State.CommandProject`, not kept in `run.json`), so what a person
   copies acts on the same run. The evidence of `run report --redact` names none.
-- Delivers a finished run of a copy (`internal/delivery`; `ygg run resume` calls it for a run that is done and not delivered): `Deliver` puts what landed into the
+- Delivers a finished run of a copy (`internal/delivery`; the command that ends a run calls it, and `ygg run resume` for a run that is done and not delivered): `Deliver` puts what landed into the
   operator's repositories as the branch `ygg/<run-id>`, and changes no other ref, index, working tree or `FETCH_HEAD` there. A
   leaf's branch is at the leaf's `main` in the copy. The project's is one commit on the start commit (`refs/ygg/<run-id>/umbrella`
   in the copy holds it), with the run's documents and pins: the pointers of the submodules that were there stay at the start
@@ -1562,7 +1567,8 @@ Settings and the answer (tracker protocol version 2):
 - Copy: the run keeps `item.json`; the `run_started` ledger entry carries the note `; item: <key> sha256:<hash>`, and
   run.json holds `item`, `item_sha256`, `item_revision`, `item_state` and `item_sent`.
 - Reference: the key is the run's `reference`, and the item's title is its `title`.
-- Moments: `started` when the run starts, `needs you` when it stops for a person, and `delivered` when it ends done.
+- Moments: `started` when the run starts, `needs you` when it stops for a person, and `delivered` when it ends done and its work is delivered. A
+  failed delivery is a `needs you`, and the resume that delivers keeps the `delivered` for the next command that may ask for the tracker's credential (`keepMoment`).
   Only `ygg run rm` at level `run` or `clone` of an unfinished run sends `ended: given up` today.
 - Comment: one comment with the id `ygg-run-<run-id>`, edited in place at each moment.
 - Moves: with `moves` on, the item goes to `active`, `review` and `ready`, each request with `state` and `expected`; the

@@ -60,7 +60,7 @@ func TestARunWithPartsNeedsAGitThatFindsTheirMerges(t *testing.T) {
 	parts, none := graphWith(", parts: true"), graphWith("")
 	run := func(graph string) (string, int, string) {
 		dir, config := project(t, "script.yaml", "")
-		code, _, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", graph)
+		code, _, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", graph)
 		return dir, code, errOut
 	}
 	if _, code, errOut := run(parts); code != ExitStopped {

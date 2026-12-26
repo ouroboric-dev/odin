@@ -33,6 +33,7 @@ func TestDoctorCountsCopies(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(half, "slotbook"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	rmWrite(t, filepath.Join(half, runcopy.Making), `{"version":1,"run":"20261220-100000-aaaaaa","project":"/p","name":"slotbook"}`)
 	unbegun := runcopy.Root(h.work, "20261220-110000-bbbbbb")
 	empty := copied(t, h.work, p, filepath.Base(unbegun))
 	if err := os.Remove(filepath.Join(empty, "README.md")); err != nil {

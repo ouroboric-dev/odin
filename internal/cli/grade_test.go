@@ -173,7 +173,7 @@ func TestGradeNeedsADoneRunAndTheGraderSection(t *testing.T) {
 	// A run that did not finish is not graded: its sandboxes may be up and its work is not final.
 	p, _ := filepath.Abs("../../testdata/toy")
 	dir2, config2 := project(t, "script.yaml", "")
-	ygg(t, "run", "--project", dir2, "--config", config2, "--graph", p)
+	ygg(t, "run", "--disposable-clone", "--project", dir2, "--config", config2, "--graph", p)
 	if code, _, errOut := ygg(t, "run", "grade", runID(t, dir2), "--project", dir2); code != ExitRefused {
 		t.Errorf("grade of a stopped run: exit %d, %q", code, errOut)
 	}

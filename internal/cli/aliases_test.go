@@ -64,8 +64,8 @@ func TestNewNamesPrintNoNotice(t *testing.T) {
 	t.Parallel()
 	p := t.TempDir()
 	for _, args := range [][]string{
-		{"run", "--graph", "nosuch", "--project", p},
-		{"run", "start", "--graph", "nosuch", "--project", p},
+		{"run", "--disposable-clone", "--graph", "nosuch", "--project", p},
+		{"run", "start", "--disposable-clone", "--graph", "nosuch", "--project", p},
 		{"bridge", "--bogus"},
 		{"init", "--yes", "--bogus"},
 		{"runs", "rename"},
@@ -83,7 +83,7 @@ func TestNewNamesPrintNoNotice(t *testing.T) {
 func TestOldRunNamesAreUnknown(t *testing.T) {
 	t.Parallel()
 	dir, config := project(t, "script.yaml", "")
-	code, out, _ := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t))
+	code, out, _ := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t))
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d, %q; want 3 at design-gate", code, out)
 	}

@@ -394,7 +394,7 @@ func (r *realRealms) build(t *testing.T, config, graph string) (dir, id string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", graph, "--brief", brief, "--design", input)
+	code, out, errOut := ygg(t, "run", "--disposable-clone", "--project", dir, "--config", config, "--graph", graph, "--brief", brief, "--design", input)
 	if code != ExitStopped || !strings.Contains(out, "stopped at approval point design-gate") {
 		t.Fatalf("run: exit %d:\n%s%s", code, out, errOut)
 	}

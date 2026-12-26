@@ -57,17 +57,26 @@ func TestARunThatNeverBeganIsNamed(t *testing.T) {
 		aged(t, root, 2*time.Hour)
 		named(t, true)
 	})
-	t.Run("a copy with no note", func(t *testing.T) {
+	t.Run("a copy that is not finished", func(t *testing.T) {
 		if err := os.Rename(filepath.Join(copied, ".factory"), filepath.Join(work, "aside")); err != nil {
 			t.Fatal(err)
 		}
 		note := filepath.Join(root, runcopy.File)
 		kept := read(t, note)
+		making := filepath.Join(root, runcopy.Making)
+		put(t, making, kept) // killed between the two notes
+		aged(t, root, 2*time.Hour)
+		named(t, true)
 		if err := os.Remove(note); err != nil {
 			t.Fatal(err)
 		}
 		aged(t, root, 2*time.Hour)
 		named(t, true)
+		if err := os.Remove(making); err != nil { // and nobody knows what became of it
+			t.Fatal(err)
+		}
+		aged(t, root, 48*time.Hour)
+		named(t, false)
 		put(t, note, kept)
 		if err := os.Rename(filepath.Join(work, "aside"), filepath.Join(copied, ".factory")); err != nil {
 			t.Fatal(err)

@@ -25,7 +25,7 @@ func itemInItsCopy(t *testing.T, update string) (work, dir, copied, config, adir
 	work = workFolder(t)
 	dir, config = project(t, "script.yaml", "")
 	adir = folderEntry(t, dir, config, update)
-	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+	if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	id = runID(t, dir)
@@ -168,7 +168,7 @@ func TestTheTrackerEntryIsTheOperatorsProject(t *testing.T) {
 		work := workFolder(t)
 		dir, config, _, _ := givenUpProject(t)
 		adir := folderEntry(t, dir, config, updateAns)
-		if code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", "midgard-toy", "--item", "B-7"); code != ExitBlocked {
+		if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", "midgard-toy", "--item", "B-7"); code != ExitBlocked {
 			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 		}
 		id := runID(t, dir)
@@ -353,7 +353,7 @@ func TestATrackersConfigLiesOutsideTheCopies(t *testing.T) {
 	put(t, inside, read(t, config))
 	t.Setenv("MY_TOKEN", "x")
 	for _, args := range [][]string{
-		{"run", "start", "--project", dir, "--config", inside, "--graph", realm, "--mode", "step-by-step", "--item", "B-7"},
+		{"run", "start", "--disposable-clone", "--project", dir, "--config", inside, "--graph", realm, "--mode", "step-by-step", "--item", "B-7"},
 		{"backlog", "get", "B-7", "--project", dir, "--config", inside},
 	} {
 		if code, out, errOut := ygg(t, args...); code != ExitRefused || !strings.Contains(errOut, "a run could change a factory.yaml inside") {

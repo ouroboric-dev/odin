@@ -69,7 +69,7 @@ func TestBacklogShowsItemTextClean(t *testing.T) {
 			t.Errorf("err %q", errOut)
 		}
 		dir, cfg := itemProject(t, map[string]string{"describe": describeGithub, "get": `{"version":1,"op":"get","item":` + odd + `}`})
-		_, _, errOut = runItem(t, "start", "--project", dir, "--config", cfg, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "K-1")
+		_, _, errOut = runItem(t, "start", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "K-1")
 		if want := "item K-1 is in the state od d, which the stage map does not name"; !strings.Contains(errOut, want) {
 			t.Errorf("err %q", errOut)
 		}
@@ -83,7 +83,7 @@ func TestRunStartItemTitleIsCleanedWhereItEnters(t *testing.T) {
 	dir, config := itemProject(t, map[string]string{"get": get, "update": updateAns,
 		"describe": describeWith(canAll)})
 	itemEdit(t, dir, "visibility: private\n", "visibility: public\n") // else the comment does not name the run
-	code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+	code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 	if code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
@@ -187,7 +187,7 @@ func TestJSONHoldsNoControlOrFormatCharacterAsItIs(t *testing.T) {
 		check(args[0]+" --json", out, args[0] == "list")
 	}
 	dir, cfg := itemProject(t, answers)
-	if code, out, errOut := runItem(t, "start", "--project", dir, "--config", cfg, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
+	if code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", cfg, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7"); code != ExitStopped {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, ".factory", "runs", runID(t, dir), "item.json"))
@@ -207,7 +207,7 @@ func TestRunStartItemTitleWithNothingSeenIsEmpty(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir, config := itemProject(t, map[string]string{"describe": describeGithub, "get": `{"version":1,"op":"get","item":` + item("B-7", "todo", c.title) + `}`})
-			code, out, errOut := runItem(t, "start", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
+			code, out, errOut := runItem(t, "start", "--disposable-clone", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "step-by-step", "--item", "B-7")
 			if code != ExitStopped {
 				t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 			}
