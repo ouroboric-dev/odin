@@ -20,7 +20,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
-	runs "github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -354,7 +354,7 @@ func TestMakeLeaves(t *testing.T) {
 		gone := strings.Repeat("ab", 20)
 		run(t, dir, "update-index", "--cacheinfo", "160000,"+gone+",engine/a")
 		run(t, dir, "commit", "-q", "-m", "a pin that is nowhere")
-		notMade(t, dir, "engine/a", gone, "git fetch")
+		notMade(t, dir, "engine/a", gone, "run "+shell.Line("git", "-C", filepath.Join(dir, "engine/a"), "fetch"))
 	})
 	t.Run("a leaf that is not checked out", func(t *testing.T) {
 		dir := grown(t, "engine/a", "engine/b")
@@ -383,7 +383,7 @@ func TestMakeLeaves(t *testing.T) {
 		if err := os.Rename(address, address+".gone"); err != nil {
 			t.Fatal(err)
 		}
-		notMade(t, dir, "engine/b", "git submodule update --init")
+		notMade(t, dir, "engine/b", "run "+shell.Line("git", "-C", dir, "submodule", "update", "--init", "--", "engine/b"))
 	})
 	t.Run("a leaf that is a clone of its own", func(t *testing.T) {
 		dir := grown(t, "engine/a")
@@ -590,7 +590,7 @@ func TestMakeAddresses(t *testing.T) {
 			}
 			words := []string{"the leaf engine/a", c.word}
 			if strings.Contains(c.word, "password") {
-				words = append(words, "run git submodule update --init -- engine/a in "+dir)
+				words = append(words, "run "+shell.Line("git", "-C", dir, "submodule", "update", "--init", "--", "engine/a"))
 			}
 			notMade(t, dir, words...)
 			if _, _, err := Make(t.Context(), Spec{Work: t.TempDir(), Run: runID, Project: dir}); err != nil && strings.Contains(strings.ReplaceAll(err.Error(), "password", ""), "word") {
@@ -605,7 +605,7 @@ func TestMakeAddresses(t *testing.T) {
 	t.Run("an ssh that fails", func(t *testing.T) {
 		put(t, filepath.Join(h, "bin", "ssh"), "#!/bin/sh\nexit 255\n")
 		dir, _ := without(t, "git@host.example:a.git")
-		notMade(t, dir, "the leaf engine/a", "a key with a passphrase needs an agent", "run git submodule update --init -- engine/a in "+dir)
+		notMade(t, dir, "the leaf engine/a", "a key with a passphrase needs an agent", "run "+shell.Line("git", "-C", dir, "submodule", "update", "--init", "--", "engine/a"))
 	})
 	put(t, filepath.Join(h, "bin", "ssh"), "#!/bin/sh\necho \"$@\" >>'"+log+"'\nfor last; do :; done\nexec sh -c \"$last\"\n")
 	for name, module := range map[string]string{"with a user over ssh": "ssh://git@host.example" + "REMOTE", "relative to an origin": "../root-a.git"} {
@@ -922,7 +922,7 @@ func TestMakeRefusesAFactoryFolderThatLeadsAway(t *testing.T) {
 			c.plant(t, dir)
 			run(t, dir, "add", "-f", "--", strings.Split(c.at, "/")[0])
 			run(t, dir, "commit", "-q", "-m", "plant")
-			way := "(git rm " + runs.ShellWord(c.at) + ")" // it goes from the disk too, where the next run would follow it
+			way := "(git rm " + shell.Line(c.at) + ")" // it goes from the disk too, where the next run would follow it
 			if name == "a repository" {
 				way = "(git rm --cached .factory)"
 			}
@@ -947,7 +947,7 @@ func TestMakeRefusesAPartialClone(t *testing.T) {
 		}{
 			"a promisor remote":  {[]string{"config", "remote.origin.promisor", "true"}, []string{"partial clone", "full clone"}},
 			"a partial clone":    {[]string{"config", "extensions.partialClone", "origin"}, []string{"partial clone", "full clone"}},
-			"a branch named ygg": {[]string{"branch", "ygg"}, []string{"git branch -m ygg"}},
+			"a branch named ygg": {[]string{"branch", "ygg"}, []string{" branch -m ygg '<another name>'"}},
 		} {
 			t.Run(name+" in "+path, func(t *testing.T) {
 				dir := checkedOut(t, "engine/a")

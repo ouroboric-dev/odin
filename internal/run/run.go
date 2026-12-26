@@ -39,6 +39,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/remote"
 	"github.com/ouroboric-dev/odin/internal/resources"
 	"github.com/ouroboric-dev/odin/internal/runname"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/version"
 	"github.com/ouroboric-dev/odin/internal/views"
@@ -458,7 +459,7 @@ func (s *Setup) NoNewRepository(why string) string {
 	text := "the graph " + s.graphName() + " changes existing software, so it creates no repository, and " + why +
 		". To build new software, run a graph such as voluspa/software."
 	if lib, _, ok := strings.Cut(s.graphRef, "/"); ok && !s.localLibs {
-		text += " If this is one already, its library is older than this ygg: run ygg library pin " + lib + "."
+		text += " If this is one already, its library is older than this ygg: run " + shell.Line("ygg", "library", "pin", lib) + "."
 	}
 	if s.older {
 		text = "If this run started with an older ygg, nothing is lost: " + olderRun + " If not, " + text
@@ -1951,7 +1952,7 @@ func (r *Run) DiscardWork(ctx context.Context, p string) error {
 	if ok, err := l.Save(ctx, ref, rec.Checkpoint, msg); err != nil {
 		return fmt.Errorf("saving %s before resetting it to its checkpoint: %w", p, err)
 	} else if ok {
-		r.Saved = append(r.Saved, fmt.Sprintf("%s: the changes since its checkpoint are saved as %s (git -C %s show --stat %s)", p, ref, r.RepoDir(p), ref))
+		r.Saved = append(r.Saved, fmt.Sprintf("%s: the changes since its checkpoint are saved as %s (%s)", p, ref, shell.Line("git", "-C", r.RepoDir(p), "show", "--stat", ref)))
 	}
 	if err := l.Reset(ctx, rec.Branch, rec.Checkpoint); err != nil {
 		return fmt.Errorf("resetting %s to its checkpoint: %w", p, err)
@@ -2019,7 +2020,7 @@ func (r *Run) discardUnscanned(ctx context.Context, l *leaf.Leaf, p, ref string,
 		notes = append(notes, "the uncommitted changes since its checkpoint are discarded and not saved: they ran in the sandbox and were never scanned for secrets")
 	}
 	if kept {
-		notes = append(notes, fmt.Sprintf("the commits on its branch past the checkpoint are kept as %s (git -C %s log %s)", ref, r.RepoDir(p), ref))
+		notes = append(notes, fmt.Sprintf("the commits on its branch past the checkpoint are kept as %s (%s)", ref, shell.Line("git", "-C", r.RepoDir(p), "log", ref)))
 	}
 	if len(notes) > 0 {
 		r.Saved = append(r.Saved, p+": "+strings.Join(notes, "; "))

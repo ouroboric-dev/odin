@@ -13,6 +13,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // source is a project at its start commit, with the leaves that it lists there: what a copy is made from.
@@ -128,8 +129,8 @@ func (s *source) find(ctx context.Context, l *leaf) error {
 	if ok, err := has(ctx, l.gitDir, l.pin+"^{commit}"); err != nil {
 		return err
 	} else if !ok {
-		return fmt.Errorf("its repository lacks the commit %s, which the project pins: run git fetch in %s, then start again",
-			l.pin, filepath.Join(s.dir, l.path))
+		return fmt.Errorf("its repository lacks the commit %s, which the project pins: run %s, then start again",
+			l.pin, shell.Line("git", "-C", filepath.Join(s.dir, l.path), "fetch"))
 	}
 	return nil
 }
@@ -155,7 +156,7 @@ func (s *source) checkAddress(l *leaf) error {
 
 // checkOut says how a person checks l out, for the end of a refusal.
 func (s *source) checkOut(l *leaf) string {
-	return fmt.Sprintf("run git submodule update --init -- %s in %s, then start again", l.path, s.dir)
+	return "run " + shell.Line("git", "-C", s.dir, "submodule", "update", "--init", "--", l.path) + ", then start again"
 }
 
 // gitDirOf is the git folder of l's repository in the operator's project, "" when l is not checked out: the one that the
@@ -205,7 +206,7 @@ func checkRepository(ctx context.Context, what, gitDir string) error {
 	}
 	commit, err := resolve(ctx, gitDir, localRefs+"ygg")
 	if err == nil && commit != "" {
-		err = fmt.Errorf("%s, %s, has a branch named ygg, so git can hold no branch ygg/<run-id> there: rename it with git branch -m ygg <another name>", what, gitDir)
+		err = fmt.Errorf("%s, %s, has a branch named ygg, so git can hold no branch ygg/<run-id> there: rename it with %s", what, gitDir, shell.Line("git", "--git-dir="+gitDir, "branch", "-m", "ygg", "<another name>"))
 	}
 	return err
 }

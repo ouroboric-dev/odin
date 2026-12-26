@@ -134,9 +134,10 @@ func short(sha string) string {
 
 // syncLeaf brings one leaf to origin/main by a fast-forward alone, or says why it leaves it as it is.
 func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
+	name := shown(l.Path)
 	skip := func(format string, a ...any) {
 		t.skipped++
-		fmt.Fprintf(c.out, "SKIPPED %s: %s\n", l.Path, fmt.Sprintf(format, a...))
+		fmt.Fprintf(c.out, "SKIPPED %s: %s\n", name, shown(fmt.Sprintf(format, a...)))
 	}
 	if l.Dir == "" {
 		skip("path leaves the project")
@@ -149,7 +150,7 @@ func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
 	ctx := c.ctx
 	if _, err := os.Stat(filepath.Join(l.Dir, ".git")); err != nil {
 		if dry {
-			fmt.Fprintf(c.out, "would initialise %s and sync it\n", l.Path)
+			fmt.Fprintf(c.out, "would initialise %s and sync it\n", name)
 			t.updated++
 			return
 		}
@@ -191,7 +192,7 @@ func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
 	if err == nil { // on main
 		if head == target {
 			t.already++
-			fmt.Fprintf(c.out, "already %s at origin/main (%s)\n", l.Path, short(target))
+			fmt.Fprintf(c.out, "already %s at origin/main (%s)\n", name, short(target))
 			return
 		}
 		if !isAncestor(head, target) {
@@ -199,7 +200,7 @@ func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
 			return
 		}
 		if dry {
-			fmt.Fprintf(c.out, "would update %s %s..%s\n", l.Path, short(head), short(target))
+			fmt.Fprintf(c.out, "would update %s %s..%s\n", name, short(head), short(target))
 			t.updated++
 			return
 		}
@@ -208,7 +209,7 @@ func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
 			return
 		}
 		t.updated++
-		fmt.Fprintf(c.out, "updated %s %s..%s\n", l.Path, short(head), short(target))
+		fmt.Fprintf(c.out, "updated %s %s..%s\n", name, short(head), short(target))
 		return
 	}
 	// detached
@@ -228,7 +229,7 @@ func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
 		return
 	}
 	if dry {
-		fmt.Fprintf(c.out, "would check out main at origin/main in %s\n", l.Path)
+		fmt.Fprintf(c.out, "would check out main at origin/main in %s\n", name)
 		t.updated++
 		return
 	}
@@ -238,8 +239,8 @@ func (c *command) syncLeaf(l leafRef, dry bool, t *syncTally) {
 	}
 	t.updated++
 	if head != target {
-		fmt.Fprintf(c.out, "updated %s %s..%s\n", l.Path, short(head), short(target))
+		fmt.Fprintf(c.out, "updated %s %s..%s\n", name, short(head), short(target))
 	} else {
-		fmt.Fprintf(c.out, "checked out main at origin/main in %s\n", l.Path)
+		fmt.Fprintf(c.out, "checked out main at origin/main in %s\n", name)
 	}
 }

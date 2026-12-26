@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // addCopy makes the copy of a project for run id in the work folder, with the run's records in it, a file of the
@@ -397,11 +398,11 @@ func TestACopyThatGoesInPart(t *testing.T) {
 			if err == nil || gone != nil {
 				t.Fatalf("removed %q, %v", gone, err)
 			}
-			refused(t, Decision{Refused: true, Reason: err.Error()}, "podman unshare rm -rf '"+stuck+"'", "the same command again, with --discard-unpushed")
+			refused(t, Decision{Refused: true, Reason: err.Error()}, shell.Line("podman", "unshare", "rm", "-rf", stuck), "the same command again, with --discard-unpushed")
 			if _, err := os.Lstat(filepath.Join(root, "studio", "README.md")); at == "studio/.factory/cache" && err == nil {
 				t.Error("nothing went, so this is no removal that stopped halfway")
 			}
-			if strings.Contains(err.Error(), "rm -rf '"+filepath.Join(root, "studio")+"'") {
+			if strings.Contains(err.Error(), shell.Line("rm", "-rf", filepath.Join(root, "studio"))+";") {
 				t.Errorf("the command takes the records too, so that no second try can go: %v", err)
 			}
 			if got := dirsOf(t, ix); !slices.Equal(got, []string{a.Dir}) {
@@ -421,7 +422,7 @@ func TestACopyThatGoesInPart(t *testing.T) {
 			if err == nil || gone != nil {
 				t.Fatalf("removed %q, %v", gone, err)
 			}
-			refused(t, Decision{Refused: true, Reason: err.Error()}, "podman unshare rm -rf '"+stuck+"'", "the same command again")
+			refused(t, Decision{Refused: true, Reason: err.Error()}, shell.Line("podman", "unshare", "rm", "-rf", stuck), "the same command again")
 			if err := os.Chmod(stuck, 0o700); err != nil {
 				t.Fatal(err)
 			}

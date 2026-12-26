@@ -6,20 +6,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
-// commandLine is the command line that a person gave, with the positional arguments and no flag, for them to give again.
-func commandLine(name string, pos ...string) string {
-	words := []string{"ygg", name}
-	for _, p := range pos {
-		words = append(words, run.ShellWord(p))
-	}
-	return strings.Join(words, " ")
+// commandLine is the words of the command line that a person gave, with the positional arguments and no flag, for them to give
+// again.
+func commandLine(name string, pos ...string) []string {
+	return slices.Concat([]string{"ygg"}, strings.Fields(name), pos)
 }
 
 // named is the folder that a printed command for f's run names with --project (run.State.CommandProject): a run in place
@@ -46,7 +45,7 @@ func (c *command) findRun(f *flags, id string) (err error) {
 // missing or cannot be read hides no run in place, but for one that may be in a copy (maybeCopy): the refusal of a run that
 // is found nowhere says why the work folder was not looked into. A run in place that is taken for the current folder while
 // the work folder gives no answer is said in one line, since a session may have written it.
-func (c *command) runPlace(line, project string, named bool, id string) (runcopy.Place, error) {
+func (c *command) runPlace(line []string, project string, named bool, id string) (runcopy.Place, error) {
 	if !run.ValidID(id) {
 		return runcopy.Place{Dir: project, Project: project}, nil
 	}
@@ -64,7 +63,7 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 	if errors.As(err, &unsure) {
 		again := ""
 		for _, dir := range unsure.Dirs {
-			again += "\n  " + line + " --project " + run.ShellWord(dir)
+			again += "\n  " + shell.Line(slices.Concat(line, []string{"--project", dir})...)
 		}
 		err = fmt.Errorf("%w. With the other flags that you gave:%s", err, again)
 	}
@@ -83,7 +82,7 @@ func (c *command) runPlace(line, project string, named bool, id string) (runcopy
 		}
 		if reason != "" {
 			fmt.Fprintf(c.err, "ygg: warning: run %s is taken from %s, which may have been written by a run: %s. --project names the project of the run that you mean.\n",
-				id, run.ShellWord(place.Dir), reason)
+				id, shown(place.Dir), reason)
 		}
 	}
 	return place, err

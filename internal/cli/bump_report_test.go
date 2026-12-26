@@ -54,7 +54,7 @@ func TestDoctorListsAnUnfinishedBump(t *testing.T) {
 	withLeaf(t, dir, config)
 	plantBump(t, dir, bumpID, "")
 	code, out, _ := ygg(t, "doctor", "--project", dir, "--config", config)
-	want := "WARN  bump " + bumpID + ": the bump of golang.org/x/text stopped in repos/app before it ended; the product may be changed. Run: git -C " + filepath.Join(dir, "repos/app") + " diff\nThen, once the product is as you want it, remove " + filepath.Join(dir, ".factory", "deps", bumpID)
+	want := "WARN  bump " + bumpID + ": the bump of golang.org/x/text stopped in repos/app before it ended; the product may be changed. Once the product is as you want it, remove " + filepath.Join(dir, ".factory", "deps", bumpID) + ". This shows what changed in it: git -C " + filepath.Join(dir, "repos/app") + " diff\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("doctor lacks %q:\n%s", want, out)
 	}

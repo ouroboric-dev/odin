@@ -31,6 +31,11 @@ type Leftover struct {
 	State     string // of a container
 }
 
+// Named says whether container l has the form of name that ygg gives the gateway of its run. Leftovers has no other.
+func (l Leftover) Named() bool {
+	return runID.MatchString(l.Run) && strings.HasPrefix(l.Name, "ygg-gateway-"+l.Run+"-")
+}
+
 // Leftovers lists what the engine holds of the gateways of all runs, live ones included: the containers, then the
 // networks. The label alone does not decide: the run is a run id, and the name has the form that ygg gives.
 func Leftovers(ctx context.Context, e gleipnir.Engine) ([]Leftover, error) {
@@ -47,7 +52,7 @@ func Leftovers(ctx context.Context, e gleipnir.Engine) ([]Leftover, error) {
 	}
 	var left []Leftover
 	for _, c := range containers {
-		if runID.MatchString(c.Run) && strings.HasPrefix(c.Name, "ygg-gateway-"+c.Run+"-") {
+		if c.Named() {
 			left = append(left, c)
 		}
 	}

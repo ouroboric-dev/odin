@@ -64,7 +64,7 @@ func (c *command) projectGuardrails(args []string) int {
 func (c *command) repoGuardrails(dir string) bool {
 	g, err := schema.LoadGuardrails(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(c.err, "%s: %v\n", dir, err)
+		fmt.Fprintf(c.err, "%s: %s\n", shown(dir), shown(err.Error()))
 		return false
 	}
 	if g == nil {
@@ -72,7 +72,7 @@ func (c *command) repoGuardrails(dir string) bool {
 	}
 	out, err := git.Output(c.ctx, dir, "ls-files", "-z")
 	if err != nil {
-		fmt.Fprintf(c.err, "%s: cannot list tracked files: %v\n", dir, err)
+		fmt.Fprintf(c.err, "%s: cannot list tracked files: %s\n", shown(dir), shown(err.Error()))
 		return false
 	}
 	var tracked []string
@@ -89,7 +89,7 @@ func (c *command) repoGuardrails(dir string) bool {
 				n++
 			}
 		}
-		s := fmt.Sprintf("%s\t%s\t%d files\t%s", dir, label, n, note)
+		s := fmt.Sprintf("%s\t%s\t%d files\t%s", shown(dir), shown(label), n, shown(note))
 		if n == 0 && wanted {
 			s += "\tUNMATCHED"
 			sound = false
@@ -100,7 +100,7 @@ func (c *command) repoGuardrails(dir string) bool {
 		return func(p string) bool { return schema.MatchGlob(pattern, p) }
 	}
 	if len(g.Guarded) == 0 && len(g.Suite) == 0 {
-		fmt.Fprintf(c.out, "%s: guards nothing of its own\n", dir)
+		fmt.Fprintf(c.out, "%s: guards nothing of its own\n", shown(dir))
 	}
 	for _, e := range g.Guarded {
 		line(e.Path, e.Why, glob(e.Path), true)

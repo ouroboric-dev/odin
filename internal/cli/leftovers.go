@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // The kinds of leftover a ygg that was killed leaves behind.
@@ -79,7 +80,7 @@ func (l leftover) describe() string {
 
 // advice is the line ygg doctor prints for it: it names the leftover and the command that cleans it.
 func (l leftover) advice(project string) string {
-	return l.describe() + "; run: ygg run clean --project " + project
+	return l.describe() + "; run: " + shell.Line("ygg", "run", "clean", "--project", project)
 }
 
 // findLeftovers lists what the project's runs and bumps left in the engine, when no live ygg holds it: the containers
@@ -371,11 +372,11 @@ func liveNow(id string, dirs []string) (held, known bool) {
 func byHand(g gateway.Leftover) string {
 	switch {
 	case g.Network:
-		return "podman network rm " + g.Name
+		return shell.Line("podman", "network", "rm", g.Name)
 	case g.State == "running" || g.State == "paused":
-		return "podman rm -f " + g.Name
+		return shell.Line("podman", "rm", "-f", g.Name)
 	}
-	return "podman rm " + g.Name
+	return shell.Line("podman", "rm", g.Name)
 }
 
 // stands says why a standing gateway is left, and what to do.
@@ -386,10 +387,10 @@ func (l leftover) stands() string {
 		return fmt.Sprintf("cannot tell whether a ygg works on run %s, which has %s %s", l.id, l.kind, l.thing)
 	case "paused":
 		return what + " is paused, so it is left alone. It does not end by itself, and it still holds the credential; " +
-			"if no ygg works on the run: podman rm -f " + l.thing
+			"if no ygg works on the run: " + shell.Line("podman", "rm", "-f", l.thing)
 	}
 	return what + " is " + l.state + ", so a ygg may be working on the run, and it is left alone. After a ygg that ended " +
-		"seconds ago: run this again in ten seconds; if it still runs and no ygg works on the run: podman rm -f " + l.thing
+		"seconds ago: run this again in ten seconds; if it still runs and no ygg works on the run: " + shell.Line("podman", "rm", "-f", l.thing)
 }
 
 // findProcess is the process group that the exec node of a run left running, when no live ygg holds the run. When

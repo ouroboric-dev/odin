@@ -10,13 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
@@ -637,12 +637,18 @@ func TestCleanUsesTheConfigTheRunRan(t *testing.T) {
 	if p := getPlan(t, x, "example-studio", x.done, "run", discard); p.Decision != "ok" {
 		t.Errorf("the same path, not clean: %+v", p)
 	}
-	other := filepath.Join(t.TempDir(), "with\nnewline", "factory.yaml")
+	other := filepath.Join(t.TempDir(), "with\nnewline", "factory.yaml") // no command can hold it
 	recordConfig(t, run.Dir(x.b, x.done), other)
 	p := getPlan(t, x, "example-studio", x.done, "run", discard)
-	if p.Decision != "refused" || !strings.Contains(p.Reason, "ygg run rm "+x.done+" --level run") ||
-		!strings.Contains(p.Reason, strconv.Quote(other)) || strings.Contains(p.Reason, "\n") {
+	if p.Decision != "refused" || strings.Contains(p.Reason, "ygg run rm") || !strings.Contains(p.Reason, "by hand") ||
+		!strings.Contains(p.Reason, "the config "+shell.Shown(other)+",") || strings.Contains(p.Reason, "\n") {
 		t.Errorf("another config: %+v", p)
+	}
+	other = filepath.Join(t.TempDir(), `it's a \ file`, "factory.yaml")
+	recordConfig(t, run.Dir(x.b, x.done), other)
+	p = getPlan(t, x, "example-studio", x.done, "run", discard)
+	if want := shell.Line("ygg", "run", "rm", x.done, "--level", "run", "--config", other, "--project", x.b); p.Decision != "refused" || !strings.Contains(p.Reason, want) {
+		t.Errorf("another config: %+v, want %s", p, want)
 	}
 	if w := cleanPost(x, "example-studio", "api/clean", cleanBodyOf(x.done, "run", true), nil); w.Code != http.StatusConflict {
 		t.Errorf("clean with another config = %d: %s; want 409", w.Code, w.Body)

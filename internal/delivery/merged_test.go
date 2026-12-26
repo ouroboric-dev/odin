@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 const (
@@ -1100,7 +1101,7 @@ func onPath(t *testing.T, script string) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nREAL="+quote(real)+"\n"+script+"\nexec \"$REAL\" \"$@\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nREAL="+shell.Line(real)+"\n"+script+"\nexec \"$REAL\" \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -1116,7 +1117,7 @@ func TestEveryGitIsKeptFromTheNetwork(t *testing.T) {
 	}
 	f.fetched()
 	calls := filepath.Join(t.TempDir(), "calls")
-	onPath(t, `echo "$GIT_NO_LAZY_FETCH,${GIT_ALLOW_PROTOCOL-unset} $*" >>`+quote(calls))
+	onPath(t, `echo "$GIT_NO_LAZY_FETCH,${GIT_ALLOW_PROTOCOL-unset} $*" >>`+shell.Line(calls))
 	f.want(f.find(), Merge{})
 	out, err := os.ReadFile(calls)
 	if err != nil {

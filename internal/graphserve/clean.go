@@ -11,17 +11,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
 	"github.com/ouroboric-dev/gleipnir/adapters"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
@@ -312,8 +311,9 @@ func (d *Dashboard) cleanDecision(ws workspace.Entry, ref runindex.Ref, level ru
 	if why != "" {
 		dec.Refused, dec.Bytes = true, 0
 		dec.Reason = fmt.Sprintf("the dashboard removes a run's folder only once the sandbox engine of the config the run ran with "+
-			"has stopped the run's containers, and %s: run ygg run rm %s --level %s --project %s --config %s in a shell, "+
-			"or use --level forget, which removes only the run's lines of the index", why, ref.Run, level, quoted(runindex.ProjectOf(ref.Dir)), way)
+			"has stopped the run's containers, and %s: run %s in a shell, "+
+			"or use --level forget, which removes only the run's lines of the index", why,
+			run.Command(runindex.ProjectOf(ref.Dir), "run rm", ref.Run, "--level", level.String(), "--config", way))
 	}
 	return dec, config, nil
 }
@@ -333,13 +333,13 @@ func cleanConfig(ws workspace.Entry, dir string) (config, engine, why, way strin
 		return "", "", "its run.json records no config, so the engine that holds its containers is not known", way
 	}
 	recorded := filepath.Clean(st.ConfigPath)
-	way = quoted(recorded)
+	way = recorded
 	if ws.Name == "" || !filepath.IsAbs(ws.Dir) {
-		return "", "", fmt.Sprintf("the run ran with the config %s and is of no workspace, so the dashboard has no factory.yaml to match it", way), way
+		return "", "", fmt.Sprintf("the run ran with the config %s and is of no workspace, so the dashboard has no factory.yaml to match it", quoted(way)), way
 	}
 	p := filepath.Join(ws.Dir, "factory.yaml")
 	if recorded != p {
-		return "", "", fmt.Sprintf("the run ran with the config %s, not %s, the factory.yaml of the workspace %s", way, quoted(p), ws.Name), way
+		return "", "", fmt.Sprintf("the run ran with the config %s, not %s, the factory.yaml of the workspace %s", quoted(way), quoted(p), ws.Name), way
 	}
 	f, _, err := credentials.Load(p, adapters.All)
 	switch {
@@ -353,14 +353,8 @@ func cleanConfig(ws workspace.Entry, dir string) (config, engine, why, way strin
 	return p, f.Sandbox.Engine, "", ""
 }
 
-// quoted is s as it is when it holds no control or format character, else quoted with those escaped, so a path with a
-// newline in it cannot forge a line of what the page shows (the rule of ygg run rm's output).
-func quoted(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
-		return s
-	}
-	return strconv.Quote(s)
-}
+// quoted is s as the page shows it (shell.Shown), so a path with a newline in it cannot forge a line there.
+func quoted(s string) string { return shell.Shown(s) }
 
 // The clean logs: <config>/clean-logs/<run id>.log, one per run id, begun again by each clean of the id. They are
 // outside every project and run folder, so a clean that removes the run's folder, or fails half way through it, keeps

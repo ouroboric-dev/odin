@@ -15,7 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/ouroboric-dev/odin/internal/lock"
-	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/programtest"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // removing is the command that a refusal gives a person, as it stands in what ygg printed.
@@ -33,9 +34,7 @@ func typed(t *testing.T, command string) []string {
 	t.Helper()
 	bin := t.TempDir()
 	for _, program := range []string{"podman", "ygg"} {
-		if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\nprintf '%s\\0' "+program+" \"$@\" >> \"$GOT\"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		programtest.Write(t, filepath.Join(bin, program), "#!/bin/sh\nprintf '%s\\0' "+program+" \"$@\" >> \"$GOT\"\n")
 	}
 	var first []string
 	for _, shell := range [][]string{{"sh"}, {"zsh", "-f"}, {"fish", "--no-config"}} {
@@ -199,7 +198,7 @@ func TestNoCommandWhileAContainerOfTheRunIsThere(t *testing.T) {
 	stubSays(t, log, "gateways", gatewayJSON([3]string{name, rmA, "running"}))
 	text = ask()
 	wants(t, "a gateway is there", text, stuck, name, stop)
-	lacks(t, "a gateway is there", text, "podman unshare")
+	lacks(t, "a gateway is there", text, "podman unshare", "remove it with podman")
 
 	// The last look is made with the run's lock held, and sees the same.
 	release, err := lock.Take(filepath.Join(dir, "lock"))
@@ -218,9 +217,17 @@ func TestNoCommandWhileAContainerOfTheRunIsThere(t *testing.T) {
 	// The label says whose a container is, whatever its name.
 	stubSays(t, log, "gateways", gatewayJSON([3]string{"another-name", rmA, "running"}))
 	text = ask()
-	wants(t, "a gateway of another name is there", text, stuck, "another-name", stop)
+	wants(t, "a gateway of another name is there", text, stuck, "another-name", "ygg run clean leaves it", "remove it with podman")
 	lacks(t, "a gateway of another name is there", text, "podman unshare")
 	stubSays(t, log, "gateways", "[]")
+
+	stubSays(t, log, "graders", graderJSON(rmA))
+	text = ask()
+	wants(t, "a grader is there", text, stuck, "d2d2d2", "a grader", stop)
+	lacks(t, "a grader is there", text, "podman unshare")
+	stubSays(t, log, "graders", graderJSON(rmB))
+	wants(t, "a grader of another run is there", ask(), "podman unshare rm -rf")
+	stubSays(t, log, "graders", "[]")
 
 	text = ask("--no-containers")
 	wants(t, "nobody looks", text, stuck, "did not look")
@@ -299,7 +306,7 @@ func TestRunsRmTakesAConfigOfAProjectAsItWasRecorded(t *testing.T) {
 		}
 		t.Chdir(c.from)
 		_, out, errOut := ygg(t, "run", "rm", c.id, "--dry-run", "--discard-unpushed")
-		if asked := strings.Contains(out, "on the engine "+run.ShellWord(f.Sandbox.Engine)+" of "+config); asked != c.ok {
+		if asked := strings.Contains(out, "on the engine "+shell.Line(f.Sandbox.Engine)+" of "+config); asked != c.ok {
 			t.Errorf("%s: the engine of the config is named: %v, want %v:\n%s%s", name, asked, c.ok, out, errOut)
 		}
 		if !c.ok {

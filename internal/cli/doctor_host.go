@@ -13,8 +13,8 @@ import (
 	"github.com/ouroboric-dev/gleipnir/sandbox"
 	"github.com/ouroboric-dev/odin/internal/engineenv"
 	"github.com/ouroboric-dev/odin/internal/git"
-	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -269,7 +269,7 @@ func (c *command) checkHostCopies(work string, fail func(level, what, msg, fix s
 	}
 	for _, dir := range s.Left {
 		fail("WARN", what, shown(dir)+" was left behind by a ygg that was killed: it holds no run, and nothing changed in it for a day",
-			"rm -r "+run.ShellWord(dir))
+			shell.LineOr("remove it by hand: a command cannot hold its name", "rm", "-r", dir))
 	}
 	for _, dir := range s.Pushes {
 		fail("WARN", what, shown(dir)+" may have been left behind by a ygg that was killed: nothing changed in it for a day",

@@ -146,7 +146,7 @@ func (s *Server) serveAnswer(w http.ResponseWriter, r *http.Request, verb string
 	held, known := run.Locked(dir)
 	if !known { // the command takes the run's lock itself, and so finds out
 		s.release(dir)
-		cmd, unsent := fmt.Sprintf("ygg run %s %s %s --project %s", verb, id, run.ShellWord(b.Gate), run.ShellWord(project)), ""
+		cmd, unsent := run.Command(project, "run "+verb, id, b.Gate), ""
 		if text != "" {
 			cmd += " --" + field + ` "..."`
 			unsent = " Your " + field + " was not sent: put it in place of the dots."

@@ -27,6 +27,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -47,6 +48,7 @@ func (c *command) doctor(args []string) int {
 	}
 	bad, cannot := false, false
 	report := func(level, what, msg string) {
+		what, msg = shown(what), shown(msg) // both can hold a text of a repository, a run or the engine
 		if level == "fix" {
 			fmt.Fprintf(c.out, "fix: %s\n", msg)
 			return
@@ -238,7 +240,7 @@ func (c *command) checkProject(f *flags, project string, read configReader, repo
 			c.checkRun(project, "", r.Records(), r.Place, report)
 		}
 	}
-	ids, msgs, err := c.unfinishedBumps(project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: ygg doctor --project "+project)
+	ids, msgs, err := c.unfinishedBumps(project, settled, "The sandbox containers of the bump are not known to be stopped, so git is not safe in the product yet. Once the engine answers, run: "+shell.Line("ygg", "doctor", "--project", project))
 	if err != nil {
 		report("ERROR", "bumps", err.Error())
 	}
@@ -520,11 +522,11 @@ func (c *command) checkGatewayImage(d *sandbox.Driver, configPath string, f *sch
 	case err != nil:
 		report("ERROR", "gateway", "cannot tell whether the image "+image+" is there: "+err.Error())
 	case !has:
-		of := "--all"
+		build := []string{"ygg", "sandbox", "build", "--all"}
 		if f.Realms == nil {
-			of = "--realm <realm>"
+			build = []string{"ygg", "sandbox", "build", "--realm", "<realm>"}
 		}
-		report("ERROR", "gateway", fmt.Sprintf("the image %s is missing; build it: ygg sandbox build %s --config %s", image, of, run.ShellWord(configPath)))
+		report("ERROR", "gateway", fmt.Sprintf("the image %s is missing; build it: %s", image, shell.Line(append(build, "--config", configPath)...)))
 	default:
 		report("OK", "gateway", "the image "+image+" is there")
 	}

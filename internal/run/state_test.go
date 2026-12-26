@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -112,46 +111,6 @@ func TestLockedHasThreeAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("a lock that cannot be looked at", false, false)
-}
-
-// Both forms are one word that sh, zsh and fish read as it is.
-func TestQuotesThatEveryShellReads(t *testing.T) {
-	t.Parallel()
-	words := []string{"/srv/slotbook", "a b", "it's", `\`, `\\`, `a\b`, `end\`, `end\\`, `a\'b`, `a\\'b`, `a'\b`, `''`, "", "=ls", "%self", "$HOME", "a;b", "!!"}
-	var quoted, short []string
-	for _, w := range words {
-		quoted, short = append(quoted, ShellQuote(w)), append(short, ShellWord(w))
-	}
-	for _, shell := range [][]string{{"sh"}, {"bash", "--norc"}, {"zsh", "-f"}, {"fish", "--no-config"}} {
-		path, err := exec.LookPath(shell[0])
-		if err != nil {
-			t.Logf("%s is not installed", shell[0])
-			continue
-		}
-		for _, line := range [][]string{quoted, short} {
-			cmd := exec.Command(path, append(shell[1:], "-c", "printf '%s|' "+strings.Join(line, " "))...)
-			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "LANG=C.UTF-8"}
-			if out, err := cmd.CombinedOutput(); err != nil || string(out) != strings.Join(words, "|")+"|" {
-				t.Errorf("%s reads %s as %s, %v", shell[0], strings.Join(line, " "), out, err)
-			}
-		}
-	}
-}
-
-func TestShellWordIsOneWordOfAShell(t *testing.T) {
-	t.Parallel()
-	for _, s := range []string{"/srv/slotbook", "/srv/slot book", "/srv/it's; echo $HOME `x`", "a\nb's \"c\"", ""} {
-		out, err := exec.Command("bash", "-c", "printf %s "+ShellWord(s)).Output()
-		if err != nil || string(out) != s {
-			t.Errorf("ShellWord(%q) = %s, which a shell reads as %q, %v", s, ShellWord(s), out, err)
-		}
-		if strings.Contains(ShellWord(s), "\n") {
-			t.Errorf("ShellWord(%q) holds a line break", s)
-		}
-	}
-	if got := ShellWord("/srv/slotbook"); got != "/srv/slotbook" {
-		t.Errorf("a plain path is quoted: %s", got)
-	}
 }
 
 // newerRunJSON is the run.json of a saved state, with fields this build does not know, as a newer ygg would write

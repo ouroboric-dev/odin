@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/workspace"
 )
 
@@ -340,7 +341,7 @@ func TestInitSaysHowToInstallTheCLIByHand(t *testing.T) {
 				t.Fatal(err)
 			}
 			code, out, e := yggIn(t, "", "init", "--folder", w.work, "--yes")
-			want := "npm install --prefix " + filepath.Join(w.work, "dc") + " @devcontainers/cli@0.89.0"
+			want := shell.Line("npm", "install", "--prefix", filepath.Join(w.work, "dc"), "@devcontainers/cli@0.89.0")
 			if code != ExitFailed || !strings.Contains(out+e, want) {
 				t.Errorf("exit %d, out %q, err %q; want exit 1 naming: %s", code, out, e, want)
 			}

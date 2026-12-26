@@ -49,6 +49,7 @@ import (
 	"time"
 
 	"github.com/ouroboric-dev/odin/internal/fixture"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 const usage = "usage: impeccable-fixture generate <fixtures dir> <id>/<version> --state NAME [--since DURATION] [--port N] --out DIR\n" +
@@ -232,7 +233,6 @@ func generate(args []string, stdout, stderr io.Writer, clock func() time.Time) i
 		fmt.Fprintf(stderr, "impeccable-fixture: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "ygg graph --port %d --project %s --run %s --config %s\n",
-		port, filepath.Join(dir, "proj"), t.Run, filepath.Join(dir, "factory.yaml"))
+	fmt.Fprintln(stdout, shell.Line("ygg", "graph", "--port", strconv.Itoa(port), "--project", filepath.Join(dir, "proj"), "--run", t.Run, "--config", filepath.Join(dir, "factory.yaml")))
 	return 0
 }

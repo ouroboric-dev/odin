@@ -19,6 +19,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
 	"github.com/ouroboric-dev/odin/internal/runindex"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // Level is how much of a run goes; each level is the one before and more.
@@ -399,7 +400,7 @@ func running(id, dir string, level Level, probe Probe) string {
 
 // shows is the command that shows run id of project, as the start of a sentence, or "" for a path that no command can hold.
 func shows(id, project string) string {
-	if !run.Copyable(project) {
+	if !shell.Copyable(project) {
 		return ""
 	}
 	return run.Command(project, "view status", id) + " shows it; "
@@ -430,8 +431,8 @@ func twin(project, id string, all []runindex.Ref) string {
 			}
 			// Stopping the other run lifts nothing: its folder still holds the id. Forgetting it does.
 			forget := ""
-			if other := runindex.ProjectOf(r.Dir); run.Copyable(other) && run.ValidID(r.Run) {
-				forget = fmt.Sprintf(" (ygg run rm %s --project %s --level forget)", r.Run, run.ShellWord(other))
+			if other := runindex.ProjectOf(r.Dir); shell.Copyable(other) && run.ValidID(r.Run) {
+				forget = " (" + shell.Line("ygg", "run", "rm", r.Run, "--project", other, "--level", "forget") + ")"
 			}
 			return fmt.Sprintf("%sanother run folder holds the same run id (an experiment cell?), %s: the container sweep cannot tell them apart; "+
 				"use --no-containers, or forget the other folder first%s", whose, quote(r.Dir), forget)
@@ -443,7 +444,7 @@ func twin(project, id string, all []runindex.Ref) string {
 // quote is s as it is when each character of it shows, else quoted with the others escaped: the dashboard sends a reason
 // as it is, and the command prints it as it is only when all of it shows.
 func quote(s string) string {
-	if run.Copyable(s) {
+	if shell.Copyable(s) {
 		return s
 	}
 	return strconv.Quote(s)
@@ -457,8 +458,8 @@ func sameEngine(dir, engine, named string, probe Probe) string {
 	way := "--config <the run's factory.yaml> names it, or --no-containers removes the folder and leaves its containers"
 	shown := quote(config)
 	flag := "--config with its path"
-	if run.Copyable(config) {
-		flag = "--config " + run.ShellWord(config)
+	if shell.Copyable(config) {
+		flag = shell.Line("--config", config)
 	}
 	if config != "" {
 		way = flag + " names it, or --no-containers removes the folder and leaves its containers"

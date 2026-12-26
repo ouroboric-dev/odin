@@ -170,7 +170,7 @@ func TestRefusedBeforeACopy(t *testing.T) {
 		},
 		"a branch ygg": func(t *testing.T, work, dir, _ string) (string, []string) {
 			gitIn(t, dir, "branch", "ygg")
-			return work, []string{"git branch -m ygg"}
+			return work, []string{" branch -m ygg '<another name>'"}
 		},
 		"a config that cannot be read": func(t *testing.T, work, _, config string) (string, []string) {
 			put(t, config, "roles: [\n")

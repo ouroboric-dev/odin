@@ -1,15 +1,20 @@
 package run
 
-import "strings"
+import (
+	"slices"
+	"strings"
 
-// Command is the ygg command verb ("run approve") for run id with its other arguments, as a person copies it. It names
+	"github.com/ouroboric-dev/odin/internal/shell"
+)
+
+// Command is the ygg command verb ("run approve") for run id with its other arguments, as a person copies it (shell.Line). It names
 // project with --project, unless that is "": see State.CommandProject.
 func Command(project, verb, id string, args ...string) string {
-	words := append([]string{"ygg", verb, id}, args...)
+	words := slices.Concat([]string{"ygg"}, strings.Fields(verb), []string{id}, args)
 	if project != "" {
-		words = append(words, "--project", ShellWord(project))
+		words = append(words, "--project", project)
 	}
-	return strings.Join(words, " ")
+	return shell.Line(words...)
 }
 
 // Command is Command for the run of s. Every command that Odin prints for a run, or writes in its gate files, is one.

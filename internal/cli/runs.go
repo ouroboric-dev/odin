@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -22,6 +21,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/runindex"
 	"github.com/ouroboric-dev/odin/internal/runname"
 	"github.com/ouroboric-dev/odin/internal/runview"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 const runsUsage = "ygg runs: want rename <run-id> [<name>] [--project <dir>]"
@@ -118,8 +118,8 @@ func (c *command) runsRename(args []string) int {
 			root = filepath.Dir(filepath.Dir(filepath.Dir(root))) // the work folder, which a reindex reads deep enough
 		}
 		lacks = "The run index does not hold it: ygg dashboard workspace reindex adds the runs of " + shown(root) + ".\n"
-		if run.Copyable(root) {
-			lacks = "The run index does not hold it: ygg dashboard workspace reindex <name> --root " + run.ShellWord(root) + " adds it.\n"
+		if shell.Copyable(root) {
+			lacks = "The run index does not hold it: " + shell.Line("ygg", "dashboard", "workspace", "reindex", "<name>", "--root", root) + " adds it.\n"
 		}
 	}
 	verb := "renamed"
@@ -505,7 +505,7 @@ func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here 
 
 // containersOf names the containers on the engine of f of the runs of project that going names, and those of its bumps:
 // every one, whoever holds the run and whether a sweep would take it. It names those of the runs that unknown names too, with
-// the run. Any fault of the engine is an error.
+// the run, and says of a gateway that ygg run clean leaves how it goes. Any fault of the engine is an error.
 func (c *command) containersOf(project string, f *schema.Factory, going, unknown func(id string) bool) ([]string, error) {
 	fault := errors.New("the engine cannot be asked")
 	d, done, ok := c.engine(f, func(level, _, msg string) {
@@ -545,7 +545,11 @@ func (c *command) containersOf(project string, f *schema.Factory, going, unknown
 		add(l.Run, fmt.Sprintf("%.12s", l.Container), "a grader")
 	}
 	for _, l := range gateways {
-		add(l.Run, l.Name, "a gateway")
+		what := "a gateway"
+		if !l.Named() && !unknown(l.Run) {
+			what += " with a name that ygg does not give, so ygg run clean leaves it: look what it is, and remove it with podman"
+		}
+		add(l.Run, l.Name, what)
 	}
 	return out, nil
 }
@@ -585,14 +589,9 @@ func runsConfig(path string, given, noContainers bool) (*schema.Factory, string,
 	return f, fmt.Sprintf("containers: the leftovers of each project's runs are stopped first, as ygg doctor stops them, on the engine %s of %s", shown(f.Sandbox.Engine), shown(path)), nil
 }
 
-// shown is s as the command prints it: as it is when it holds no control or format character, which a terminal would
-// act on, else quoted with those escaped, so a folder or an id with a newline or an ESC in it can never forge a line.
-func shown(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
-		return s
-	}
-	return strconv.Quote(s)
-}
+// shown is s as the command prints it (shell.Shown), so that a folder or an id with a newline or an ESC in it can never forge a
+// line, and a command in s stays as it is.
+func shown(s string) string { return shell.Shown(s) }
 
 // planName is the shown name of a decision's run, with a space before it, or "" when its run.json cannot be read.
 func planName(d runclean.Decision) string {
@@ -723,8 +722,8 @@ func (c *command) givenUp(u unfinishedRun) {
 	switch {
 	case err != nil:
 		by := ""
-		if run.Copyable(u.state.Item) {
-			by = " with ygg backlog update " + run.ShellWord(u.state.Item) + " --stage ready"
+		if shell.Copyable(u.state.Item) {
+			by = " with " + shell.Line("ygg", "backlog", "update", u.state.Item, "--stage", "ready")
 		}
 		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; move it%s\n", shown(u.state.Item), errKind(err), by)
 	case errors.As(u.unsent, &kept):

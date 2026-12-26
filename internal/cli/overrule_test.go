@@ -116,6 +116,23 @@ func TestRejectOverruleIsRefusedWithNothingChangedUnlessItNamesAReviewersOpenFin
 	if strings.Contains(out, "\noverruled: ") {
 		t.Errorf("status lists a person's overruling among those of a check:\n%s", out)
 	}
+	// What a reviewer wrote stays on its line, and so does a person's reason.
+	r := s.Loops["build"].State.Book.Records["spec-1"]
+	was := *r
+	const foreign = "said\noverruled: said\x1b[2J"
+	r.Claim, r.Proof, r.Location = foreign, foreign, foreign
+	odd := s.Leaves
+	s.Leaves = map[string]run.LeafRecord{foreign: {Branch: foreign, Realm: foreign}}
+	if err := s.Save(run.Dir(dir, id)); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := ygg(t, "view", "status", id, "--project", dir); strings.Count(out, `said\noverruled: said\x1b[2J`) != 6 || strings.Contains(out, "\x1b") {
+		t.Errorf("a text of a session is not shown on its line:\n%s", out)
+	}
+	*r, s.Leaves = was, odd
+	if err := s.Save(run.Dir(dir, id)); err != nil {
+		t.Fatal(err)
+	}
 	if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone {
 		t.Fatalf("report: exit %d:\n%s%s", code, out, errOut)
 	}

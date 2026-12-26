@@ -25,6 +25,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // Exit codes.
@@ -161,7 +162,7 @@ type flags struct {
 	from                                   string            // run: --from, the commit that the run starts from
 	item                                   string            // run: --item, the tracker item key
 	place                                  runcopy.Place     // a command with a run id: where the run is (findRun)
-	command                                string            // the command with its positional arguments (commandLine)
+	command                                []string          // the command with its positional arguments (commandLine)
 }
 
 // operator is the operator's project of a run that works in a copy, "" for one in place.
@@ -819,7 +820,7 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		if l.Realm != "" {
 			from = fmt.Sprintf(" (%s %s)", l.Realm, l.RealmVersion)
 		}
-		fmt.Fprintf(c.out, "leaf:     %s on %s at %.12s%s\n", p, l.Branch, l.Checkpoint, from)
+		fmt.Fprintf(c.out, "leaf:     %s on %s at %.12s%s\n", shown(p), shown(l.Branch), shown(l.Checkpoint), shown(from))
 	}
 	if len(s.Features) > 0 {
 		counts := map[schema.TaskStatus]int{}
@@ -841,17 +842,17 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 		fmt.Fprintf(c.out, "loop:     %s: %s\n", id, line)
 		for _, o := range engine.Overruled(&l.State) {
 			// A person audits these: the reviewer's claim, then the implementer's evidence and the check run.
-			fmt.Fprintf(c.out, "overruled: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, o.ID, o.Severity, o.Source, o.Location,
-				strings.TrimSpace(o.Claim), strings.ReplaceAll(strings.TrimSpace(o.Proof), "\n", "\n  "))
+			fmt.Fprintf(c.out, "overruled: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, shown(o.ID), shown(string(o.Severity)), shown(o.Source), shown(o.Location),
+				shown(strings.TrimSpace(o.Claim)), shown(strings.TrimSpace(o.Proof)))
 		}
 		for _, o := range engine.ByPerson(&l.State) {
 			// Apart from those: no check backs these, only the reason a person gave at a rejection (spec §4.6).
-			fmt.Fprintf(c.out, "overruled by a person: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, o.ID, o.Severity, o.Source, o.Location,
-				strings.TrimSpace(o.Claim), strings.ReplaceAll(strings.TrimSpace(o.Proof), "\n", "\n  "))
+			fmt.Fprintf(c.out, "overruled by a person: %s: %s (%s, from %s) at %s\n  reviewer's claim: %s\n  %s\n", id, shown(o.ID), shown(string(o.Severity)), shown(o.Source), shown(o.Location),
+				shown(strings.TrimSpace(o.Claim)), shown(strings.TrimSpace(o.Proof)))
 		}
 	}
 	if s.Paused != nil {
-		fmt.Fprintf(c.out, "paused:   at %s since %s: %s\n", s.Paused.Node, s.Paused.Since.Format(time.RFC3339), oneLine(s.Paused.Reason))
+		fmt.Fprintf(c.out, "paused:   at %s since %s: %s\n", shown(s.Paused.Node), s.Paused.Since.Format(time.RFC3339), oneLine(s.Paused.Reason))
 	}
 	if s.Error != "" {
 		fmt.Fprintf(c.out, "error:    %s\n", oneLine(s.Error))
@@ -921,15 +922,15 @@ func describeCaps(cfg *schema.Factory, runUse, dayUse gungnir.Usage) string {
 
 // bumpLines says what a killed bump left in the project: an unfinished ledger, and its containers.
 func (c *command) bumpLines(project, configPath string) {
-	ids, msgs, err := c.unfinishedBumps(project, false, "A container of its sandbox may still hold the product, so git is not safe there yet. Run: ygg doctor --project "+project)
+	ids, msgs, err := c.unfinishedBumps(project, false, "A container of its sandbox may still hold the product, so git is not safe there yet. Run: "+shell.Line("ygg", "doctor", "--project", project))
 	for i := range ids {
-		fmt.Fprintf(c.out, "bump:     %s: %s\n", ids[i], msgs[i])
+		fmt.Fprintf(c.out, "bump:     %s: %s\n", shown(ids[i]), shown(msgs[i]))
 	}
 	if err != nil {
-		fmt.Fprintf(c.out, "bump:     %v\n", err)
+		fmt.Fprintf(c.out, "bump:     %s\n", shown(err.Error()))
 	}
 	cfg, _ := loadFactory(configPath)
 	for _, l := range c.bumpContainers(project, cfg) {
-		fmt.Fprintf(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: ygg doctor --project %s\n", l.Run, l.Leaf, l.State, project)
+		fmt.Fprintf(c.out, "bump:     %s: a container of the sandbox of %s is left (%s). Run: %s\n", shown(l.Run), shown(l.Leaf), shown(l.State), shell.Line("ygg", "doctor", "--project", project))
 	}
 }

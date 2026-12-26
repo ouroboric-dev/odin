@@ -13,6 +13,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/sandboxfake"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 const (
@@ -285,7 +286,7 @@ func TestAPartThatCannotBegin(t *testing.T) {
 		t.Parallel()
 		r := fourRepositories(t, "unattended", readyParts, nil, plan)
 		notCheckedOut(t, r.Project, web)
-		stops(t, r, "not checked out", "git -C "+run.ShellWord(r.Project)+" submodule update --init -- repos/web")
+		stops(t, r, "not checked out", "git -C "+shell.Line(r.Project)+" submodule update --init -- repos/web")
 		withLeaves(t, r.Project, web)
 		passes(t, r)
 	})
@@ -295,7 +296,7 @@ func TestAPartThatCannotBegin(t *testing.T) {
 		was := at(t, r, web, "rev-parse", "refs/remotes/origin/main")
 		other := at(t, r, web, "commit-tree", "-m", "another start", "HEAD^{tree}")
 		at(t, r, web, "update-ref", "refs/remotes/origin/main", other)
-		stops(t, r, was[:12], "git -C "+run.ShellWord(filepath.Join(r.Project, web))+" fetch origin")
+		stops(t, r, was[:12], "git -C "+shell.Line(filepath.Join(r.Project, web))+" fetch origin")
 		at(t, r, web, "update-ref", "refs/remotes/origin/main", was)
 		passes(t, r)
 	})
@@ -331,6 +332,6 @@ func TestAPartThatCannotBegin(t *testing.T) {
 		own := fourRepositories(t, "unattended", readyParts, nil, plan)
 		notCheckedOut(t, own.Project, web)
 		r.Operator = own.Project
-		stops(t, r, "not checked out", "git -C "+run.ShellWord(own.Project))
+		stops(t, r, "not checked out", "git -C "+shell.Line(own.Project))
 	})
 }
