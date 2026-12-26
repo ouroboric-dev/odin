@@ -100,6 +100,23 @@ func (w world) create(t *testing.T, path string) {
 	}
 }
 
+// nested is the folder of libs/deep, a submodule of engine/a that a session checked out in the copy. All that it has is in the
+// operator's repository of it too.
+func (w world) nested(t *testing.T) string {
+	t.Helper()
+	a, from := w.leaf("engine/a"), w.theirs("engine/b")
+	gitIn(t, a, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "--name", "low", "--", from, "libs/deep")
+	gitIn(t, a, "commit", "-q", "-m", "a submodule")
+	dir := filepath.Join(a, "libs", "deep")
+	gitIn(t, dir, "checkout", "-q", "-B", "main")
+	to := filepath.Join(w.project, ".git", "modules", "engine", "a", "modules", "low")
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, w.project, "clone", "-q", "--bare", from, to)
+	return dir
+}
+
 func (w world) deliver(t *testing.T) {
 	t.Helper()
 	s, err := run.LoadStateToRead(w.ref.Dir)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -35,14 +36,12 @@ const copyMain = "refs/heads/main"
 func (probe) Only(p runcopy.Place, id string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), onlyWait)
 	defer cancel()
-	o := &only{place: p, id: id, own: filepath.Join(p.Dir, ".git")}
+	o := &only{place: p, id: id, own: filepath.Join(p.Dir, ".git"), dirs: map[string]bool{}}
 	runDir := run.Dir(p.Dir, id)
 	if s, err := run.LoadStateToRead(runDir); err != nil {
 		o.unsure("the run", err)
 	} else if open, why := delivery.Undelivered(p, s, runDir); open {
-		for _, w := range why {
-			o.add("not delivered: " + w)
-		}
+		o.add(fmt.Sprintf("not delivered (%s): %s", run.Command("", "run resume", id), strings.Join(why, "; ")))
 	}
 	var err error
 	if o.recorded, err = delivery.Recorded(runDir, id); err != nil {
@@ -52,8 +51,13 @@ func (probe) Only(p runcopy.Place, id string) []string {
 		o.unsure("the project", errors.New(reason))
 		return o.found
 	}
-	o.project(ctx)
 	repos, err := o.modules(ctx)
+	for _, r := range repos {
+		if r.dir != "" {
+			o.dirs[filepath.Clean(r.dir)] = true
+		}
+	}
+	o.project(ctx)
 	if err != nil {
 		o.unsure("the leaves", err)
 	}
@@ -68,6 +72,7 @@ type only struct {
 	place    runcopy.Place
 	id, own  string // own is the git folder of the project's copy
 	recorded map[string]schema.DeliveredRepo
+	dirs     map[string]bool // the working trees of the repositories that are looked at, but for the project's own
 	found    []string
 }
 
@@ -86,6 +91,7 @@ type repoIn struct {
 	known    []string
 	pushed   string
 	ours     []string // refs that are judged in another way
+	main     string   // the ref of ours that hides no ref which stands behind it, "" for none
 }
 
 // modules is each repository below the project, those that the run made among them.
@@ -132,14 +138,15 @@ func (o *only) modules(ctx context.Context) ([]repoIn, error) {
 		if err != nil || seen[name] {
 			return err
 		}
-		h := repoIn{path: name, gitDir: at}
+		h := repoIn{path: strings.ReplaceAll(name, "/modules/", "/"), gitDir: at}
 		if p, ok := paths[name]; ok {
+			h.path, h.pushed = p, o.recorded[p].Pushed
+		} else if p := o.checkout(ctx, at); p != "" { // of a leaf of a leaf, or of one that main does not have
 			h.path = p
 		}
 		if dir := filepath.Join(o.place.Dir, h.path); realDir(dir) == "" {
 			h.dir = dir
 		}
-		h.pushed = o.recorded[h.path].Pushed
 		if g, err := runcopy.GitDirOf(o.place.Copy.GitDir, name); err == nil {
 			h.operator = g
 		}
@@ -154,6 +161,22 @@ func (o *only) modules(ctx context.Context) ([]repoIn, error) {
 	return all, errors.Join(err, werr)
 }
 
+// checkout is the folder that the repository of gitDir says is its working tree, from the project, "" for none in the project.
+func (o *only) checkout(ctx context.Context, gitDir string) string {
+	at, err := no(read(ctx, repoIn{gitDir: gitDir}, nil, "config", "--get", "core.worktree"))
+	if err != nil || at == "" {
+		return ""
+	}
+	if !filepath.IsAbs(at) {
+		at = filepath.Join(gitDir, at)
+	}
+	path, err := filepath.Rel(o.place.Dir, at)
+	if err != nil || path == "." || !filepath.IsLocal(path) {
+		return ""
+	}
+	return path
+}
+
 // repository adds what r holds alone.
 func (o *only) repository(ctx context.Context, r repoIn) {
 	what := r.path
@@ -164,20 +187,84 @@ func (o *only) repository(ctx context.Context, r repoIn) {
 		o.unsure(what, errors.Join(err, fmt.Errorf("%s is no git folder", r.gitDir)))
 		return
 	}
-	if line, err := o.commits(ctx, r); err != nil {
+	if line, alone, err := o.commits(ctx, r); err != nil {
 		o.unsure(what, err)
 	} else if line != "" {
+		if was := o.recorded[r.path]; alone[was.Landed] {
+			line += o.branchGone(ctx, r)
+		}
 		o.add(what + ": " + line)
+	}
+	if trees, err := linked(r.gitDir); err != nil {
+		o.unsure(what, err)
+	} else if len(trees) > 0 {
+		o.add(fmt.Sprintf("%s: %d linked working tree(s), which ygg does not look into: %s", what, len(trees), firstOf(trees)))
 	}
 	if r.dir == "" {
 		return
 	}
-	n, err := files(ctx, r)
+	if info, err := os.Lstat(filepath.Join(r.dir, ".git")); err == nil && info.IsDir() && r.path != "." {
+		o.add(what + ": its .git is a folder, which ygg did not make")
+	}
+	if changed, err := o.files(ctx, r); err != nil {
+		o.unsure(what, err)
+	} else if len(changed) > 0 {
+		o.add(fmt.Sprintf("%s: %d file(s) changed or not in git: %s", what, len(changed), firstOf(changed)))
+	}
+	hidden, others, err := o.index(ctx, r)
 	if err != nil {
 		o.unsure(what, err)
-	} else if n > 0 {
-		o.add(fmt.Sprintf("%s: %d file(s) changed or not in git", what, n))
 	}
+	if len(hidden) > 0 {
+		o.add(fmt.Sprintf("%s: ygg cannot tell: %d file(s) are hidden from git status: %s", what, len(hidden), firstOf(hidden)))
+	}
+	if len(others) > 0 {
+		o.add(fmt.Sprintf("%s: files in %s, which git has as a repository of its own", what, firstOf(others)))
+	}
+}
+
+// firstOf is the first three of names, and how many more there are.
+func firstOf(names []string) string {
+	const most = 3
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+}
+
+// branchGone is what a person is told of work in r that was delivered once and whose branch is not in the operator's repository
+// any more, "" when it is there.
+func (o *only) branchGone(ctx context.Context, r repoIn) string {
+	branch := run.Branch(o.id)
+	if is, err := runcopy.IsGitDir(r.operator); o.recorded[r.path].State != "delivered" || r.operator == "" || err != nil || !is {
+		return ""
+	}
+	if at, err := no(read(ctx, repoIn{gitDir: r.operator}, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)); err != nil || at != "" {
+		return ""
+	}
+	return fmt.Sprintf(", delivered as %s, and that branch is gone. If it was squash-merged, its changes are in your main, and only these commits are not", branch)
+}
+
+// linked is the working trees that were linked to the repository of gitDir, by their folders. Such a tree has a HEAD and files of
+// its own, and is of no use without the repository.
+func linked(gitDir string) (trees []string, err error) {
+	at := filepath.Join(gitDir, "worktrees")
+	entries, err := os.ReadDir(at)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	for _, e := range entries {
+		tree := filepath.Join(at, e.Name())
+		if data, err := os.ReadFile(filepath.Join(tree, "gitdir")); err == nil { //nolint:gosec // it is only named
+			to := strings.TrimSpace(string(data))
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(tree, to)
+			}
+			tree = filepath.Dir(to)
+		}
+		trees = append(trees, tree)
+	}
+	return trees, err
 }
 
 // project adds what the project's own copy holds alone. The commits of its main mix documents with moves of pointers, so the
@@ -186,7 +273,7 @@ func (o *only) project(ctx context.Context) {
 	c := o.place.Copy
 	mine := "refs/ygg/" + o.id + "/umbrella"
 	r := repoIn{path: ".", gitDir: o.own, dir: o.place.Dir, operator: c.GitDir, known: append([]string{c.Start}, c.Tips...),
-		pushed: o.recorded["."].Pushed, ours: []string{copyMain, mine}}
+		pushed: o.recorded["."].Pushed, ours: []string{copyMain, mine}, main: copyMain}
 	if is, err := runcopy.IsGitDir(r.gitDir); err != nil || !is {
 		o.unsure("the project", errors.Join(err, fmt.Errorf("%s is no git folder", r.gitDir)))
 		return
@@ -197,7 +284,11 @@ func (o *only) project(ctx context.Context) {
 	case why != "":
 		o.add("the project's documents and pins: " + why)
 	case at != "":
-		o.add("the project: documents or pins at " + at)
+		line := "the project: documents or pins at " + at
+		if at == o.recorded["."].Landed {
+			line += o.branchGone(ctx, r)
+		}
+		o.add(line)
 	}
 	o.repository(ctx, r)
 }
@@ -237,28 +328,33 @@ func (o *only) documents(ctx context.Context, r repoIn) (at, why string, err err
 	return at, "", nil
 }
 
-// commits is one line on the commits of r that are nowhere else, with their number and the refs that hold them.
-func (o *only) commits(ctx context.Context, r repoIn) (string, error) {
+// commits is one line on the commits of r that are nowhere else, with their number and the refs that hold them, and these commits.
+func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, error) {
 	type ref struct{ name, commit string }
 	var refs []ref
 	out, err := read(ctx, r, nil, "for-each-ref", "--format=%(objectname) %(objecttype) %(refname)")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var odd []string // the refs of what is no commit
+	main := ""
 	for line := range strings.Lines(out) {
 		f := strings.SplitN(strings.TrimSpace(line), " ", 3)
 		if len(f) != 3 {
-			return "", fmt.Errorf("git lists the ref %q", line)
+			return "", nil, fmt.Errorf("git lists the ref %q", line)
 		}
 		object, kind, name := f[0], f[1], f[2]
 		if slices.Contains(r.ours, name) {
-			r.known = append(r.known, object)
+			if name == r.main {
+				main = object
+			} else {
+				r.known = append(r.known, object)
+			}
 			continue
 		}
 		if kind == "tag" {
 			if object, err = no(read(ctx, r, nil, "rev-parse", "--verify", "--quiet", object+"^{commit}")); err != nil {
-				return "", err
+				return "", nil, err
 			}
 		}
 		switch {
@@ -270,19 +366,44 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, error) {
 	}
 	head, err := no(read(ctx, r, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if head != "" && !slices.ContainsFunc(refs, func(x ref) bool { return x.commit == head }) {
 		refs = append(refs, ref{"HEAD", head})
 	}
-	var tips []string
+	behind := map[string]bool{} // the refs that main has passed: what they hold may be gone from its files
+	if main != "" {
+		out, err := read(ctx, r, nil, "for-each-ref", "--merged="+main, "--format=%(refname)")
+		if err != nil {
+			return "", nil, err
+		}
+		for _, name := range strings.Fields(out) {
+			behind[name] = true
+		}
+	}
+	var tips, passed []string
 	for _, x := range refs {
-		tips = append(tips, x.commit)
+		if !behind[x.name] {
+			tips = append(tips, x.commit)
+		} else if x.commit != main {
+			passed = append(passed, x.commit)
+		}
 	}
-	alone, err := o.alone(ctx, r, tips)
+	alone, err := o.alone(ctx, r, passed)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	if main != "" {
+		r.known = append(r.known, main)
+	}
+	more, err := o.alone(ctx, r, tips)
+	if err != nil {
+		return "", nil, err
+	}
+	if alone == nil {
+		alone = map[string]bool{}
+	}
+	maps.Copy(alone, more)
 	var at []string
 	for _, x := range refs {
 		if alone[x.commit] {
@@ -296,18 +417,18 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, error) {
 	if len(odd) > 0 {
 		said = append(said, "what "+strings.Join(odd, ", ")+" names")
 	}
-	return strings.Join(said, "; "), nil
+	return strings.Join(said, "; "), alone, nil
 }
 
-// alone is the commits that tips lead to and that neither the start of the run, nor a ref of the operator's repository, nor
-// a push holds. An operator's repository that cannot be read holds nothing.
+// alone is the commits that tips lead to and that neither the start of the run, nor a branch, a tag or a remote-tracking ref of the
+// operator's repository, nor a push holds. Any other ref there, as of a bisect or a stash, goes without a word. An operator's repository that cannot be read holds nothing.
 func (o *only) alone(ctx context.Context, r repoIn, tips []string) (map[string]bool, error) {
 	if len(tips) == 0 {
 		return nil, nil
 	}
 	theirs, borrow := []string(nil), []string(nil)
 	if is, err := runcopy.IsGitDir(r.operator); r.operator != "" && err == nil && is {
-		out, err := read(ctx, repoIn{gitDir: r.operator}, nil, "rev-list", "--no-walk", "--glob=refs/*")
+		out, err := read(ctx, repoIn{gitDir: r.operator}, nil, "rev-list", "--no-walk", "--branches", "--tags", "--remotes")
 		if err == nil {
 			theirs, borrow = strings.Fields(out), []string{filepath.Join(r.operator, "objects")}
 		}
@@ -346,13 +467,13 @@ func (o *only) alone(ctx context.Context, r repoIn, tips []string) (map[string]b
 	return all, err
 }
 
-// files is how many files of r's working tree are changed or not tracked. The files that git ignores and the records of the run do
-// not count.
-func files(ctx context.Context, r repoIn) (int, error) {
+// files is the files of r's working tree that are changed or not tracked. The files that git ignores, the records of the run
+// and the lock files of ygg do not count.
+func (o *only) files(ctx context.Context, r repoIn) ([]string, error) {
 	// git status starts the filters that the repository's config names. An empty one is none.
 	names, err := no(read(ctx, r, nil, "config", "--null", "--name-only", "--get-regexp", `^filter\.`))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	g := reader(r, nil)
 	n := 0
@@ -367,23 +488,70 @@ func files(ctx context.Context, r repoIn) (int, error) {
 		}
 	}
 	for _, d := range slices.Sorted(maps.Keys(drivers)) {
-		set(d+".clean", "")
+		set(d+".clean", "") // git 2.56 runs no clean beside a process that is set, also to nothing: this line does not lean on it
 		set(d+".process", "")
 		set(d+".required", "false")
 	}
 	g.Env = append(g.Env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n))
 	out, err := g.Output(ctx, git.NoFetchArgs("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")...)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	count := 0
+	records := run.Dir("", o.id) + "/"
+	locks := filepath.Join(".factory", "locks") + "/"
+	var changed []string
 	for entry := range bytes.SplitSeq(out, []byte{0}) {
-		if len(entry) < 4 || r.path == "." && bytes.HasPrefix(entry[3:], []byte(".factory/")) {
+		if len(entry) < 4 {
 			continue
 		}
-		count++
+		path := string(entry[3:])
+		if r.path == "." && (strings.HasPrefix(path, records) || strings.HasPrefix(path, locks) && strings.HasSuffix(path, ".lock")) {
+			continue
+		}
+		changed = append(changed, path)
 	}
-	return count, nil
+	return changed, nil
+}
+
+// index is what git status does not say of r's working tree, by the index: the files on the disk that a flag of the index hides
+// from it, and the folders with files that the index has as a repository, and that are none of those that are looked at.
+func (o *only) index(ctx context.Context, r repoIn) (hidden, others []string, err error) {
+	out, err := reader(r, nil).Output(ctx, git.NoFetchArgs("ls-files", "-v", "--stage", "-z")...)
+	if err != nil {
+		return nil, nil, err
+	}
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		about, path, ok := strings.Cut(entry, "\t") // <flag> <mode> <object> <stage>
+		if !ok {
+			continue
+		}
+		at := filepath.Join(r.dir, path)
+		repository := strings.Contains(about, " 160000 ")
+		if flag := about[0]; !repository && flag != 'S' && (flag < 'a' || flag > 'z') || repository && o.dirs[at] {
+			continue
+		}
+		info, err := os.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		} else if err != nil {
+			return hidden, others, err
+		}
+		if !repository {
+			hidden = append(hidden, path)
+			continue
+		}
+		if info.IsDir() {
+			inside, err := os.ReadDir(at)
+			if err != nil {
+				return hidden, others, err
+			}
+			if len(inside) == 0 {
+				continue
+			}
+		}
+		others = append(others, path)
+	}
+	return hidden, others, nil
 }
 
 // reader is the repository r for git commands that only read, with the objects in the folders borrow beside its own.

@@ -547,21 +547,22 @@ func TestACopyThatHoldsTheOnlyWorkStays(t *testing.T) {
 	}{
 		"not delivered": {make: func(t *testing.T, w world) []string {
 			at := commit(t, w.leaf("engine/a"), "one.txt")
-			return []string{"nothing was delivered yet", "engine/a: 1 commit(s), at refs/heads/main (" + at[:12] + ")"}
-		}, lacks: []string{"engine/b"}},
+			return []string{"not delivered (ygg run resume " + idA + "): nothing was delivered yet", "engine/a: 1 commit(s), at refs/heads/main (" + at[:12] + ")"}
+		}, lacks: []string{"engine/b", "is gone"}},
 		"the branch was deleted after a squash merge": {make: func(t *testing.T, w world) []string {
 			at := commit(t, w.leaf("engine/a"), "one.txt")
 			w.deliver(t)
 			commit(t, w.theirs("engine/a"), "one.txt") // the same change, as another commit
 			gitIn(t, w.theirs("engine/a"), "update-ref", "-d", branch)
-			return []string{"engine/a: 1 commit(s)", at[:12]}
+			return []string{"engine/a: 1 commit(s), at refs/heads/main (" + at[:12] + "), delivered as ygg/" + idA + ", and that branch is gone. " +
+				"If it was squash-merged, its changes are in your main, and only these commits are not"}
 		}, lacks: []string{"not delivered", "the project"}},
 		"the umbrella's branch was deleted": {make: func(t *testing.T, w world) []string {
 			commit(t, w.place.Dir, "docs/one.md")
 			w.deliver(t)
 			at := gitIn(t, w.project, "rev-parse", branch)
 			gitIn(t, w.project, "update-ref", "-d", branch)
-			return []string{"the project: documents or pins at " + at}
+			return []string{"the project: documents or pins at " + at + ", delivered as ygg/" + idA + ", and that branch is gone. If"}
 		}, lacks: []string{"not delivered", "engine/"}},
 		"a document since the delivery": {make: func(t *testing.T, w world) []string {
 			commit(t, w.place.Dir, "docs/one.md")
@@ -573,7 +574,7 @@ func TestACopyThatHoldsTheOnlyWorkStays(t *testing.T) {
 			w.create(t, "repos/new")
 			write(t, filepath.Join(w.project, ".git", "modules", "repos", "new", "HEAD"), "ref: refs/heads/main\n")
 			w.deliver(t)
-			return []string{"not delivered: repos/new", "not delivered: .:", "repos/new: 1 commit(s)", "the project: documents or pins"}
+			return []string{"not delivered (ygg run resume " + idA + "): repos/new: ", "; .: ", "repos/new: 1 commit(s)", "the project: documents or pins"}
 		}},
 		"an operator's repository is gone": {make: func(t *testing.T, w world) []string {
 			commit(t, w.leaf("engine/a"), "one.txt")
@@ -602,6 +603,16 @@ func TestACopyThatHoldsTheOnlyWorkStays(t *testing.T) {
 			w.deliver(t)
 			return []string{"engine/a: 1 commit(s), at refs/ygg/" + idA + "/discarded/1"}
 		}},
+		"commits put aside in a leaf whose branch was merged and removed": {make: func(t *testing.T, w world) []string {
+			dir := w.leaf("engine/a")
+			gitIn(t, dir, "update-ref", "refs/ygg/"+idA+"/discarded/1", commit(t, dir, "one.txt"))
+			gitIn(t, dir, "reset", "-q", "--hard", w.base["engine/a"])
+			at := commit(t, dir, "two.txt")
+			w.deliver(t)
+			gitIn(t, w.theirs("engine/a"), "update-ref", "refs/heads/work", at)
+			gitIn(t, w.theirs("engine/a"), "update-ref", "-d", branch)
+			return []string{"engine/a: 1 commit(s), at refs/ygg/" + idA + "/discarded/1"}
+		}, lacks: []string{"delivered as", "refs/heads/main"}},
 		"a tag that a session made": {make: func(t *testing.T, w world) []string {
 			dir := w.leaf("engine/a")
 			commit(t, dir, "one.txt")
@@ -639,6 +650,89 @@ func TestACopyThatHoldsTheOnlyWorkStays(t *testing.T) {
 			w.deliver(t)
 			write(t, filepath.Join(w.ref.Dir, schema.DeliveryFile), "{")
 			return []string{schema.DeliveryFile + ": ygg cannot tell"}
+		}},
+		"a repository in the folder of a submodule that nobody checked out": {make: func(t *testing.T, w world) []string {
+			dir := w.leaf("engine/a")
+			gitIn(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+w.base["engine/a"]+",libs/deep")
+			gitIn(t, dir, "commit", "-q", "-m", "a submodule")
+			w.deliver(t)
+			gitIn(t, dir, "init", "-q", "libs/deep")
+			commit(t, filepath.Join(dir, "libs/deep"), "one.txt")
+			return []string{"engine/a: files in libs/deep, which git has as a repository of its own"}
+		}, lacks: []string{"commit(s)", "changed or not in git"}},
+		"a file in the folder of a submodule that nobody checked out": {make: func(t *testing.T, w world) []string {
+			gitIn(t, w.place.Dir, "update-index", "--add", "--cacheinfo", "160000,"+w.base["engine/a"]+",engine/c")
+			gitIn(t, w.place.Dir, "commit", "-q", "-m", "a pointer")
+			write(t, w.leaf("engine/c/one.txt"), "")
+			return []string{"the project: files in engine/c, which git has as a repository of its own"}
+		}},
+		"a leaf with a git folder of its own": {make: func(t *testing.T, w world) []string {
+			dir := w.leaf("engine/a")
+			w.deliver(t)
+			if err := os.Remove(filepath.Join(dir, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, dir, "init", "-q")
+			return []string{"engine/a: its .git is a folder, which ygg did not make"}
+		}},
+		"changes in a leaf of a leaf": {make: func(t *testing.T, w world) []string {
+			dir := w.nested(t)
+			w.deliver(t)
+			write(t, filepath.Join(dir, "README.md"), "changed\n")
+			at := commit(t, dir, "one.txt")
+			return []string{"engine/a/libs/deep: 1 commit(s), at refs/heads/main (" + at[:12] + ")", "engine/a/libs/deep: 1 file(s) changed or not in git: README.md"}
+		}, lacks: []string{"modules", "engine/a: files in"}},
+		"linked working trees": {make: func(t *testing.T, w world) []string {
+			w.deliver(t)
+			tree := filepath.Join(filepath.Dir(w.project), "beside")
+			gitIn(t, w.leaf("engine/a"), "worktree", "add", "-q", "--detach", tree)
+			gitIn(t, w.leaf("engine/a"), "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "--detach", tree+"-2")
+			return []string{"engine/a: 2 linked working tree(s), which ygg does not look into: " + tree + ", " + tree + "-2"}
+		}},
+		"files that are hidden from git status": {make: func(t *testing.T, w world) []string {
+			w.deliver(t)
+			dir := w.leaf("engine/a")
+			gitIn(t, dir, "update-index", "--skip-worktree", "README.md")
+			write(t, filepath.Join(dir, "README.md"), "changed\n")
+			gitIn(t, w.place.Dir, "update-index", "--assume-unchanged", "umbrella.yaml")
+			return []string{"engine/a: ygg cannot tell: 1 file(s) are hidden from git status: README.md", "the project: ygg cannot tell: 1 file(s) are hidden from git status: umbrella.yaml"}
+		}, lacks: []string{"changed or not in git"}},
+		"a commit that only a bisect of the operator holds": {make: func(t *testing.T, w world) []string {
+			at := commit(t, w.leaf("engine/a"), "one.txt")
+			w.deliver(t)
+			for _, ref := range []string{"refs/bisect/bad", "refs/stash", "refs/notes/x"} {
+				gitIn(t, w.theirs("engine/a"), "update-ref", ref, at)
+			}
+			gitIn(t, w.theirs("engine/a"), "update-ref", "-d", branch)
+			return []string{"engine/a: 1 commit(s)"}
+		}},
+		"a document on a branch that main then lost": {make: func(t *testing.T, w world) []string {
+			at := commit(t, w.place.Dir, "docs/one.md")
+			gitIn(t, w.place.Dir, "branch", "keep")
+			gitIn(t, w.place.Dir, "rm", "-q", "docs/one.md")
+			gitIn(t, w.place.Dir, "commit", "-q", "-m", "drop it")
+			w.deliver(t)
+			return []string{"the project: 1 commit(s), at refs/heads/keep (" + at[:12] + ")"}
+		}, lacks: []string{"refs/heads/main", "HEAD", "documents or pins"}},
+		"what lies beside the run's records": {make: func(t *testing.T, w world) []string {
+			w.deliver(t)
+			write(t, filepath.Join(w.place.Dir, ".gitignore"), "!.factory/\n")
+			write(t, filepath.Join(w.place.Dir, ".factory", "notes"), "")
+			write(t, filepath.Join(w.place.Dir, ".factory", "locks", "notes"), "")
+			return []string{"the project: 3 file(s) changed or not in git: .factory/locks/notes, .factory/notes, .gitignore"}
+		}},
+		"many files": {make: func(t *testing.T, w world) []string {
+			w.deliver(t)
+			for _, name := range []string{"a", "b", "c", "d", "e"} {
+				write(t, filepath.Join(w.leaf("engine/a"), "new", name), "")
+			}
+			return []string{"engine/a: 5 file(s) changed or not in git: new/a, new/b, new/c and 2 more"}
+		}},
+		"documents that no branch can have": {make: func(t *testing.T, w world) []string {
+			w.deliver(t)
+			gitIn(t, w.place.Dir, "rm", "-q", "--cached", "engine/b")
+			gitIn(t, w.place.Dir, "commit", "-q", "-m", "drop engine/b")
+			return []string{"the project's documents and pins: ", "engine/b"}
 		}},
 		"a git folder of the copy that is gone": {make: func(t *testing.T, w world) []string {
 			w.deliver(t)
@@ -866,20 +960,40 @@ func TestWhatTheRunDidNotAddDoesNotCount(t *testing.T) {
 // Work that comes about while the containers are swept is seen with the locks held.
 func TestLateWorkKeepsTheCopy(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "engine/a")
-	w.deliver(t)
-	ix, probe := index(t, w.ref), NewProbe()
-	p, err := Make([]runindex.Ref{w.ref}, w.request(false), probe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ok(t, p.Decisions[0])
-	gone, err := Apply(p, ix, probe, func(string) error { commit(t, w.leaf("engine/a"), "late.txt"); return nil })
-	if err == nil || len(gone) != 0 || !strings.Contains(err.Error(), "engine/a: 1 commit(s)") {
-		t.Errorf("removed %q, %v", gone, err)
-	}
-	if _, err := os.Lstat(w.ref.Dir); err != nil {
-		t.Error(err)
+	for name, c := range map[string]struct {
+		late func(t *testing.T, w world)
+		word string
+	}{
+		"a commit": {func(t *testing.T, w world) { commit(t, w.leaf("engine/a"), "late.txt") }, "engine/a: 1 commit(s)"},
+		"a repository in the folder of a submodule": {func(t *testing.T, w world) {
+			gitIn(t, w.leaf("engine/a"), "init", "-q", "libs/deep")
+			commit(t, w.leaf("engine/a/libs/deep"), "late.txt")
+		}, "engine/a: files in libs/deep"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "engine/a")
+			gitIn(t, w.leaf("engine/a"), "update-index", "--add", "--cacheinfo", "160000,"+w.base["engine/a"]+",libs/deep")
+			gitIn(t, w.leaf("engine/a"), "commit", "-q", "-m", "a submodule")
+			if err := os.MkdirAll(w.leaf("engine/a/libs/deep"), 0o755); err != nil { // empty, as git leaves it: no reason to stay
+				t.Fatal(err)
+			}
+			w.deliver(t)
+			ix, probe := index(t, w.ref), NewProbe()
+			p, err := Make([]runindex.Ref{w.ref}, w.request(false), probe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ok(t, p.Decisions[0])
+			gone, err := Apply(p, ix, probe, func(string) error { c.late(t, w); return nil })
+			if err == nil || len(gone) != 0 || !strings.Contains(err.Error(), c.word) ||
+				!strings.HasSuffix(err.Error(), "--level forget leaves the folder. Nothing of "+w.place.Dir+" was removed") {
+				t.Errorf("removed %q, %v", gone, err)
+			}
+			if _, err := os.Lstat(w.ref.Dir); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 
@@ -910,8 +1024,13 @@ func TestRemoveIgnoresAHostileCopy(t *testing.T) {
 	}
 	write(t, filepath.Join(leafDir, ".git"), "gitdir: "+planted+"\n")
 	write(t, filepath.Join(leafDir, ".gitattributes"), "* filter=x\n*.md filter=a.b=c\n")
-	write(t, filepath.Join(leafDir, "README.md"), "changed\n")
-	write(t, filepath.Join(leafDir, "one.txt"), "one.TXT\n") // of the same size
+	// Each of the same size as before, so that git must read it, one through each kind of filter.
+	readme, err := os.ReadFile(filepath.Join(leafDir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(leafDir, "README.md"), strings.ToUpper(string(readme)))
+	write(t, filepath.Join(leafDir, "one.txt"), "one.TXT\n")
 	// The start of the run is given the run's commit as its parent, which would make that commit older than the start.
 	write(t, filepath.Join(real, "info", "grafts"), w.base["engine/a"]+" "+at+"\n")
 	gitIn(t, real, "--git-dir="+real, "update-ref", "refs/replace/"+at, w.base["engine/a"])

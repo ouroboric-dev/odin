@@ -141,12 +141,19 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   and in an order that lets the same command, with `--discard-unpushed`, end a removal that stopped halfway: the project's files, `.factory` but for the
   run's `run.json`, that, and `copy.json`. Before it, `ygg-<run-id>` goes from the operator's git folder, the rest of a killed delivery.
 - Keeps a copy that holds what is nowhere else, unless `--discard-unpushed` is given (`internal/runclean/only.go`), looked at in the
-  plan and again with the locks held. In each repository of the copy, those that the run made too, every ref and `HEAD` is counted
-  against the start and tips of `copy.json`, every ref of the operator's repository (its objects borrowed for that one command)
-  and the recorded push. The commits of the project's own `main` mix documents with moves of pointers, so the tree that its
-  branch would get (`delivery.UmbrellaTree`) is compared with that of the start and of the delivered commit. Then come the files that `git status`
-  names, and what `delivery.Undelivered` says. All of it is one refusal, and what cannot be told is a line of it. The look
+  plan and again with the locks held. In each repository of the copy, those that the run made and the leaves of a leaf too, every ref
+  and `HEAD` is counted against the start and tips of `copy.json`, the branches, tags and remote-tracking refs of the operator's
+  repository (its objects borrowed for that one command) and the recorded push. The commits of the project's own `main` mix documents
+  with moves of pointers, so the tree that its branch would get (`delivery.UmbrellaTree`) is compared with that of the start and of
+  the delivered commit; a ref behind that `main` is counted as if `main` did not have it, since a later commit may have removed its files.
+  Then come the files that `git status` names, and what it does not say: files that a flag of the index hides from it, files in the
+  folder of a submodule that is no repository the look knows, a `.git` that is a folder, and linked working trees. Last,
+  what `delivery.Undelivered` says. All of it is one refusal, and what cannot be told is a line of it. The look
   writes in a temporary folder alone, and runs no filter, hook or monitor that the copy's config names.
+  It has limits. It does not name a commit that only a reflog holds, the message of an annotated tag whose commit is held, or a file
+  that git ignores, by `info/exclude` of the copy too. A repository of the operator that is shallow may lack the history of a
+  commit that it holds. A push that `delivery.json` records is believed, and the remote is not asked. An editor that writes
+  into the copy after the second look loses what it wrote.
 - Removes no folder with a mount in it (`internal/runclean/mounts.go`), of a run in place, a copy or a clone: the files behind a
   bind mount lie elsewhere and would go too. The kernel's list of mounts tells, in the plan and again with the locks held; one
   that cannot be read refuses the removal.

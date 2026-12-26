@@ -304,10 +304,12 @@ is refused until `--project <dir>` names the one. Or they are selected by `--old
 they select the runs that match each. `--project` takes the project's runs in place and those in copies. A run in a copy goes
 at levels `run` and `clone` with its whole copy, `<work>/runs/<id>`, and everything in it, as the plan says. It is
 refused without `--discard-unpushed` when the copy holds what is nowhere else, and the message lists all of it by
-repository: work that was not delivered, commits that no ref of your repositories and no recorded push holds (with the
-refs of the copy that lead to them), documents and pins of the project, and files that are changed or not in git. Files that git ignores and
-the run's own records do not count. A commit that only a detached `HEAD` of yours holds counts as nowhere else, and so does one
-whose branch you deleted after a squash merge. What `ygg` cannot tell keeps the copy too. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
+repository: work that was not delivered (`ygg run resume <run-id>` delivers it), commits that no branch, tag or remote-tracking ref
+of your repositories and no recorded push holds (with the refs of the copy that lead to them), documents and pins of the project, files that
+are changed or not in git, files in the folder of a submodule that `ygg` did not check out, and linked working trees. Files that git
+ignores and the run's own records do not count. A commit that only a detached `HEAD`, a stash, a bisect or a reflog of yours holds
+counts as nowhere else, and so does one whose branch you deleted after a squash merge: the message then says that the branch is gone.
+A commit that only a reflog of the copy holds is not looked for. What `ygg` cannot tell keeps the copy too. It is refused, with that flag too, when it is not certain that the folder is that run's copy in the work folder
 of `config.yaml`, when a link stands in place of it, `runs/`, the project's copy or `copy.json`, or when the copy holds
 another run or a bump, or a `ygg` works in it, or when anything but the project's copy and `copy.json` lies in `<work>/runs/<id>`. A removal of a copy that stops halfway
 says what to do: the same command with `--discard-unpushed` then ends it. No folder that something is mounted in is removed at any level: unmount it first. A run those flags cannot judge, whose `run.json` cannot be read or has no last
