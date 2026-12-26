@@ -83,8 +83,30 @@ func TestNotes(t *testing.T) {
 				run(t, dir, "checkout", "-q", "--detach")
 				run(t, dir, "commit", "-q", "-m", "a pin", "--", "engine/a")
 			},
-			want: []string{"the project: you are on no branch, with 1 commit that the run does not have: to have it, start with --from COMMIT",
-				"engine/a: you are on no branch, with 1 commit that the run does not have: to have it, commit the new pin of engine/a in the project, and start from that commit"},
+			want: []string{"the project: you are on no branch, with 1 commit that the run does not have: to have it, start with --from COMMIT"},
+		},
+		"a leaf ahead of what the project's branch pins": {
+			change: func(t *testing.T, _, dir, leaf string) {
+				run(t, leaf, "checkout", "-q", "-b", "wip")
+				commit(t, leaf, "new.txt", "new\n")
+				run(t, dir, "checkout", "-q", "-b", "feat")
+				run(t, dir, "commit", "-q", "-m", "a pin", "--", "engine/a")
+				commit(t, leaf, "newer.txt", "new\n")
+			},
+			want: []string{"the project: 1 file " + missing, "the project: you are on feat, with 1 commit that the run does not have: to have it, start with --from feat",
+				"engine/a: you are on wip, with 2 commits that the run does not have: to have them, commit the new pin of engine/a in the project, and start from that commit"},
+		},
+		"a branch with the name of a tag": {
+			change: func(t *testing.T, _, dir, _ string) {
+				run(t, dir, "tag", "feat")
+				run(t, dir, "checkout", "-q", "-b", "feat")
+				commit(t, dir, "new.txt", "new\n")
+			},
+			want: []string{"the project: you are on feat, with 1 commit that the run does not have: to have it, start with --from refs/heads/feat"},
+		},
+		"new files in the folder .factory of a leaf": {
+			change: func(t *testing.T, _, _, leaf string) { put(t, filepath.Join(leaf, ".factory", "mine.txt"), "x\n") },
+			want:   []string{"engine/a: 1 file " + missing},
 		},
 		"a leaf ahead on its default branch": {
 			change: func(t *testing.T, _, _, leaf string) {
@@ -194,6 +216,14 @@ func TestNotes(t *testing.T) {
 			}
 			if err != nil || !slices.Equal(got, c.want) {
 				t.Errorf("Notes() = %q, %v; want %q", got, err, c.want)
+			}
+			for _, line := range got { // what it tells a person to type brings the commits in
+				if _, from, ok := strings.Cut(line, "start with --from "); ok {
+					_, commit, err := Start(t.Context(), dir, strings.Trim(from, "'"))
+					if head := run(t, dir, "rev-parse", "HEAD"); err != nil || commit != head {
+						t.Errorf("--from %s starts at %q, %v; want %s", from, commit, err, head)
+					}
+				}
 			}
 		})
 	}

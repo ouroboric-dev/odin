@@ -51,7 +51,11 @@ func (s *source) notes(ctx context.Context) ([]string, error) {
 	if where, at, n, err := aside(ctx, s.own, s.commit); err != nil {
 		return nil, err
 	} else if n > 0 {
-		lines = append(lines, away("the project", where, n, "start with --from "+runs.ShellWord(cmp.Or(where, at))))
+		from := cmp.Or(where, at)
+		if b, _, err := named(ctx, s.own, from); where != "" && (err != nil || b != where) { // a tag has that name too
+			from = localRefs + where
+		}
+		lines = append(lines, away("the project", where, n, "start with --from "+runs.ShellWord(from)))
 	}
 	if err := s.remoteNotes(ctx, add); err != nil {
 		return nil, err
@@ -63,16 +67,28 @@ func (s *source) notes(ctx context.Context) ([]string, error) {
 
 	for _, l := range s.leaves {
 		if s.inWorkTree(l) {
-			if n, err = uncommittedFiles(ctx, l.gitDir, filepath.Join(s.dir, l.path), ignore); err != nil {
+			if n, err = uncommittedFiles(ctx, l.gitDir, filepath.Join(s.dir, l.path), ignore, ""); err != nil {
 				return nil, err
 			}
 			add(l.path, n, "files", uncommitted)
 			if where, at, n, err := aside(ctx, l.gitDir, l.pin); err != nil {
 				return nil, err
 			} else if n > 0 {
-				if said, err := onDefault(ctx, l, at); err != nil {
+				said, err := onDefault(ctx, l, at)
+				if err != nil {
 					return nil, err
-				} else if !said {
+				}
+				// The line on the project tells how to start from what is checked out there, which may pin it already.
+				if head, err := resolve(ctx, s.own, "HEAD"); err != nil {
+					return nil, err
+				} else if head != "" {
+					pin, err := pinOf(ctx, s.own, head, l.path)
+					if err != nil {
+						return nil, err
+					}
+					said = said || pin == at
+				}
+				if !said {
 					lines = append(lines, away(l.path, where, n, "commit the new pin of "+l.path+" in the project, and start from that commit"))
 				}
 			}
@@ -204,7 +220,7 @@ func lfsFiles(ctx context.Context, gitDir, commit string) (int, error) {
 // uncommitted is how many files of the project's working tree are not as its HEAD has them, with one for each leaf that
 // is checked out at another commit. git status would ask each leaf's .git file for that, so it is told to leave them out.
 func (s *source) uncommitted(ctx context.Context, ignore string) (int, error) {
-	n, err := uncommittedFiles(ctx, s.own, s.dir, ignore)
+	n, err := uncommittedFiles(ctx, s.own, s.dir, ignore, ".factory/")
 	if err != nil {
 		return 0, err
 	}
@@ -251,9 +267,9 @@ func (s *source) strayFiles(l leaf) bool {
 	return len(entries) > 0
 }
 
-// uncommittedFiles is how many files of the working tree dir are not as the HEAD of gitDir has them. The records of runs in place, new
-// files in .factory at its top, are none of them.
-func uncommittedFiles(ctx context.Context, gitDir, dir, ignore string) (int, error) {
+// uncommittedFiles is how many files of the working tree dir are not as the HEAD of gitDir has them. New files in the folder but, such
+// as the one of the records of runs in place, are none of them.
+func uncommittedFiles(ctx context.Context, gitDir, dir, ignore, but string) (int, error) {
 	repo := at(gitDir)
 	repo.WorkTree = dir
 	off, err := noFilters(ctx, gitDir)
@@ -263,7 +279,11 @@ func uncommittedFiles(ctx context.Context, gitDir, dir, ignore string) (int, err
 	repo.Env = append(repo.Env, off...)
 	out, err := repo.Output(ctx, "--no-optional-locks", "-c", "core.excludesFile="+ignore, "status", "--porcelain=v1", "-z",
 		"--no-renames", "--untracked-files=all", "--ignore-submodules=all")
-	return bytes.Count(out, []byte{0}) - bytes.Count(append([]byte{0}, out...), []byte("\x00?? .factory/")), err
+	n := bytes.Count(out, []byte{0})
+	if but != "" {
+		n -= bytes.Count(append([]byte{0}, out...), []byte("\x00?? "+but))
+	}
+	return n, err
 }
 
 // noFilters is the environment that turns off each filter program that the config of gitDir names. git status starts one

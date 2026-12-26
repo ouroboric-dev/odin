@@ -22,6 +22,11 @@ import (
 // mounts, and is written last: a folder with none is a copy that was never finished.
 const File = "copy.json"
 
+// Making is the name of the same note, without the tips, while the copy is made: Make writes it first and removes it when File is
+// there. With it and no File, Make was cut off, and what is in the folder can be compared with what Make was about to put there. With
+// neither, nobody knows what became of the copy.
+const Making = "unfinished.json"
+
 // Spec says what to copy: the project at the commit that From names (see Start), for the run Run, into the work folder.
 type Spec struct {
 	Work, Run, Project, From string
@@ -102,7 +107,8 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 	for _, l := range src.leaves {
 		c.Leaves[l.path] = Leaf{Name: l.name, Start: l.pin, GitDir: l.gitDir}
 	}
-	if _, err := c.encode(); err != nil {
+	note, err := c.encode()
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -128,6 +134,9 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 		}
 	}()
 
+	if err := os.WriteFile(filepath.Join(root, Making), note, 0o600); err != nil {
+		return nil, nil, err
+	}
 	project := git.Repo{GitDir: filepath.Join(root, name, ".git"), WorkTree: filepath.Join(root, name)}
 	if err := clone(ctx, src.common, src.commit, project); err != nil {
 		return nil, nil, err
@@ -156,6 +165,9 @@ func Make(ctx context.Context, s Spec) (_ *Copy, notes []string, err error) {
 		return nil, nil, err
 	}
 	if err := c.write(root); err != nil {
+		return nil, nil, err
+	}
+	if err := os.Remove(filepath.Join(root, Making)); err != nil {
 		return nil, nil, err
 	}
 	return c, notes, nil
@@ -249,7 +261,7 @@ func copyName(origin, project string) (string, error) {
 		return r
 	}, name)
 	err := checkPlain(name)
-	if err == nil && strings.EqualFold(name, File) {
+	if err == nil && (strings.EqualFold(name, File) || strings.EqualFold(name, Making)) {
 		err = fmt.Errorf("the name %q is refused: Odin's own note stands there", name)
 	}
 	if err != nil {

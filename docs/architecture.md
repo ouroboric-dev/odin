@@ -104,10 +104,12 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   began, whose folder may be deleted; one that a ygg may be starting now, when something changed there in the last hour; and a
   damaged one. It is damaged when it can hold work: a line of a ledger, a ref of the run, a commit that `copy.json` does not know, a
   file that git does not have as it is, a linked working tree, anything beside the copy, or a repository that is gone or cannot be read. A
-  run's first branch comes after its `run.json`. `ygg doctor --host` gives no `rm -r` for a damaged one either. With no `copy.json` the
-  copy may be one that a killed ygg did not finish: a clone or a checkout that was cut off is then no work, but for a file whose content git does
-  not have and an object that is in no pack, since `runcopy.Make` leaves all that it fetches in packs. A file that the kill cut off within its bytes counts
-  as work. Not seen: a commit of a person in a copy that lost its `copy.json`, when git packed it and kept no log of its refs there.
+  run's first branch comes after its `run.json`. `ygg doctor --host` gives no `rm -r` for a damaged one either. While
+  `runcopy.Make` works, the same note stands there as `unfinished.json`, without the tips; it is written before the first clone and removed after
+  `copy.json`, which counts when both are there. With `unfinished.json` alone the copy was cut off (`lookAtPart`): a repository with no index is
+  compared with the start commit that the note names, and files that are missing or empty are no work; one with an index must be as git has it. An
+  object in no pack, a log, and what `git gc` or `git maintenance` leaves are of somebody else, since Make leaves none. A folder
+  with neither note is damaged, unless it is empty. So is one with a git folder that has no `HEAD`, and one in which the kill cut a file off within its bytes.
   A link to a copy is that copy (`runcopy.Beside`). A folder with no `copy.json` is a copy that was never finished and is passed
   over; a `copy.json` that is not a regular file of at most 16 MB (`tree.ReadNote`, which never waits), does not parse, has
   another version, or names another run or a name that is not plain, is

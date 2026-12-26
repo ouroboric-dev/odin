@@ -82,6 +82,7 @@ func TestARunInACopyGoesWithItsCopy(t *testing.T) {
 		work, outside := t.TempDir(), t.TempDir()
 		write(t, filepath.Join(outside, "kept"), "kept")
 		root, a := addCopy(t, work, idA)
+		write(t, filepath.Join(root, runcopy.Making), "{") // of a ygg that was killed just before it removed it
 		link(t, outside, filepath.Join(a.Dir, "..", "..", "..", "out"))
 		_, b := addCopy(t, work, idB)
 		ix, probe := index(t, a, b), newProbe()

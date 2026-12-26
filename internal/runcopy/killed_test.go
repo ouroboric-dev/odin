@@ -1,6 +1,7 @@
 package runcopy
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -119,7 +120,10 @@ kill -9 $PPID
 				all, _ := exec.CommandContext(t.Context(), "find", root, "-not", "-path", "*/hooks/*").Output()
 				t.Fatalf("%s: %s\n%s", at, said, all)
 			}
-			copied, _ := filepath.Glob(filepath.Join(root, "*"))
+			copied, _ := filepath.Glob(filepath.Join(root, "*", ".git"))
+			for i := range copied {
+				copied[i] = filepath.Dir(copied[i])
+			}
 			if len(copied) != 1 {
 				continue
 			}
@@ -153,46 +157,173 @@ kill -9 $PPID
 	}
 }
 
-// What a kill leaves by itself may go, and what stands beside it or lost more may not.
+// A note of a copy that is not finished lets the folder go when all that is in it is as Make can have left it. What a person did there
+// keeps it, wherever git put that, and so does a folder with no such note.
 //
 // serial: sets HOME.
-func TestAPartOfACopyWithNoNote(t *testing.T) {
+func TestAPartOfACopy(t *testing.T) {
+	const name, email = "user.name=t", "user.email=t@example.com"
+	staged := func(t *testing.T, copied string, how ...string) {
+		put(t, filepath.Join(copied, "mine.txt"), "a person's\n")
+		run(t, copied, append(how, "add", "mine.txt")...)
+		remove(t, filepath.Join(copied, "mine.txt"))
+	}
+	// takenBack leaves a commit that no ref has.
+	takenBack := func(t *testing.T, copied string) {
+		run(t, copied, "-c", name, "-c", email, "commit", "-q", "--allow-empty", "-m", "mine")
+		run(t, copied, "reset", "-q", "HEAD^")
+		remove(t, filepath.Join(copied, ".git", "ORIG_HEAD"))
+	}
+	leafOf := func(copied string) (tree, gitDir string) {
+		return filepath.Join(copied, "engine", "a"), filepath.Join(copied, ".git", "modules", "engine", "a")
+	}
+	// begun puts the project of the copy back to a checkout that was cut off: no index, and a part of the files.
+	begun := func(t *testing.T, copied string) {
+		_, gitDir := leafOf(copied)
+		remove(t, gitDir)
+		remove(t, filepath.Join(copied, "engine", "a", ".git"))
+		empty(t, filepath.Join(copied, "engine", "a"))
+		remove(t, filepath.Join(copied, ".git", "index"))
+		remove(t, filepath.Join(copied, ".gitmodules"))
+		put(t, filepath.Join(copied, "umbrella.yaml"), "")
+	}
 	for name, c := range map[string]struct {
 		change func(t *testing.T, copied, mark string)
 		gone   bool
 	}{
-		"a git folder with nothing in it": {func(t *testing.T, copied, _ string) {
-			empty(t, copied)
-			put(t, filepath.Join(copied, ".git", "description"), "x\n")
-			if err := os.MkdirAll(filepath.Join(copied, ".git", "objects", "pack"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+		"all of it":            {func(*testing.T, string, string) {}, true},
+		"nothing but the note": {func(t *testing.T, copied, _ string) { remove(t, copied) }, true},
+		"an empty folder":      {func(t *testing.T, copied, _ string) { empty(t, copied) }, true},
+		"a note cut off": {func(t *testing.T, copied, _ string) {
+			remove(t, copied)
+			put(t, filepath.Join(filepath.Dir(copied), Making), "{")
 		}, true},
-		"a file beside such a git folder": {func(t *testing.T, copied, _ string) {
-			empty(t, copied)
-			put(t, filepath.Join(copied, ".git", "description"), "x\n")
-			put(t, filepath.Join(copied, "mine.txt"), "x\n")
+		"a note cut off, beside a copy": {func(t *testing.T, copied, _ string) {
+			put(t, filepath.Join(filepath.Dir(copied), Making), "{")
 		}, false},
-		"a git folder that lost its HEAD": {func(t *testing.T, copied, _ string) {
-			remove(t, filepath.Join(copied, ".git", "HEAD"))
-			entries, err := os.ReadDir(copied)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, e := range entries {
-				if e.Name() != ".git" {
-					remove(t, filepath.Join(copied, e.Name()))
-				}
-			}
+		"copy.json cut off": {func(t *testing.T, copied, _ string) {
+			put(t, filepath.Join(filepath.Dir(copied), "copy-123456"), "{")
+		}, true},
+		"a file named almost so": {func(t *testing.T, copied, _ string) {
+			put(t, filepath.Join(filepath.Dir(copied), "copy-notes"), "a person's\n")
+		}, false},
+		"no note": {func(t *testing.T, copied, _ string) {
+			remove(t, filepath.Join(filepath.Dir(copied), Making))
 		}, false},
 		"a leaf that is not joined yet": {func(t *testing.T, copied, _ string) { unjoined(t, copied) }, true},
 		"a file in such a leaf": {func(t *testing.T, copied, _ string) {
 			unjoined(t, copied)
 			put(t, filepath.Join(copied, "engine", "a", "mine.txt"), "x\n")
 		}, false},
+		"a rebase in such a leaf": {func(t *testing.T, copied, _ string) {
+			unjoined(t, copied)
+			_, gitDir := leafOf(copied)
+			put(t, filepath.Join(gitDir, "rebase-merge", "autostash"), "x\n")
+		}, false},
+		"a working tree linked to such a leaf": {func(t *testing.T, copied, _ string) {
+			unjoined(t, copied)
+			_, gitDir := leafOf(copied)
+			run(t, copied, "--git-dir="+gitDir, "worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "linked"))
+		}, false},
+		"a checkout cut off": {func(t *testing.T, copied, _ string) { begun(t, copied) }, true},
+		"a new file in it": {func(t *testing.T, copied, _ string) {
+			begun(t, copied)
+			put(t, filepath.Join(copied, "mine.txt"), "")
+		}, false},
+		"a changed file in it": {func(t *testing.T, copied, _ string) {
+			begun(t, copied)
+			put(t, filepath.Join(copied, "umbrella.yaml"), "x\n")
+		}, false},
+		"another mode in it": {func(t *testing.T, copied, _ string) {
+			begun(t, copied)
+			put(t, filepath.Join(copied, "umbrella.yaml"), run(t, copied, "show", "main:umbrella.yaml")+"\n")
+			if err := os.Chmod(filepath.Join(copied, "umbrella.yaml"), 0o755); err != nil { //nolint:gosec // the change to find
+				t.Fatal(err)
+			}
+		}, false},
+		"a file in the folder of a leaf that is not there yet": {func(t *testing.T, copied, _ string) {
+			begun(t, copied)
+			put(t, filepath.Join(copied, "engine", "a", "mine.txt"), "x\n")
+		}, false},
+		"staged, and git gc": {func(t *testing.T, copied, _ string) {
+			staged(t, copied)
+			run(t, copied, "gc", "-q")
+		}, false},
+		"staged, and git repack": {func(t *testing.T, copied, _ string) {
+			staged(t, copied)
+			run(t, copied, "repack", "-q", "-adk")
+		}, false},
+		"staged, and the loose objects packed": {func(t *testing.T, copied, _ string) {
+			staged(t, copied)
+			run(t, copied, "maintenance", "run", "--task=loose-objects")
+			run(t, copied, "maintenance", "run", "--task=loose-objects") // the second removes them
+		}, false},
+		"a large file staged, which git packs at once": {func(t *testing.T, copied, _ string) {
+			staged(t, copied, "-c", "core.bigFileThreshold=1")
+		}, false},
+		"a commit taken back, and its log": {func(t *testing.T, copied, _ string) {
+			takenBack(t, copied)
+			run(t, copied, "repack", "-q", "-ad", "-n")
+		}, false},
+		"a commit taken back, and what git repack leaves": {func(t *testing.T, copied, _ string) {
+			takenBack(t, copied)
+			run(t, copied, "repack", "-q", "-ad")
+			remove(t, filepath.Join(copied, ".git", "logs"))
+		}, false},
+		"a commit taken back, and the pack of the maintenance": {func(t *testing.T, copied, _ string) {
+			takenBack(t, copied)
+			run(t, copied, "maintenance", "run", "--task=loose-objects")
+			run(t, copied, "maintenance", "run", "--task=loose-objects")
+			remove(t, filepath.Join(copied, ".git", "logs"))
+		}, false},
+		"a checkout cut off, where git splits the index": {func(t *testing.T, copied, _ string) {
+			begun(t, copied)
+			run(t, copied, "config", "core.splitIndex", "true")
+		}, true},
+		"files in a submodule that the project does not list": {func(t *testing.T, copied, _ string) {
+			begun(t, copied)
+			put(t, filepath.Join(copied, "unlisted", "mine.txt"), "x\n")
+		}, false},
+		"the git folder lost its HEAD and objects, and a leaf has a commit": {func(t *testing.T, copied, _ string) {
+			tree, _ := leafOf(copied)
+			commit(t, tree, "mine.txt", "x\n")
+			remove(t, filepath.Join(copied, ".git", "HEAD"))
+			remove(t, filepath.Join(copied, ".git", "objects"))
+			alone(t, copied)
+		}, false},
+		"a git folder that lost its HEAD": {func(t *testing.T, copied, _ string) {
+			remove(t, filepath.Join(copied, ".git", "HEAD"))
+			alone(t, copied)
+		}, false},
+		"a file alone in the git folder": {func(t *testing.T, copied, _ string) {
+			empty(t, copied)
+			put(t, filepath.Join(copied, ".git", "mine.txt"), "x\n")
+		}, false},
+		"a file among the git folders of the leaves": {func(t *testing.T, copied, _ string) {
+			put(t, filepath.Join(copied, ".git", "modules", "engine", "mine.txt"), "x\n")
+		}, false},
+		"a repository that ygg did not make": {func(t *testing.T, copied, _ string) {
+			run(t, copied, "init", "-q", "--bare", filepath.Join(copied, ".git", "modules", "mine"))
+		}, false},
+		"git mv":     {func(t *testing.T, copied, _ string) { run(t, copied, "mv", "umbrella.yaml", "mine.yaml") }, false},
+		"a deletion": {func(t *testing.T, copied, _ string) { remove(t, filepath.Join(copied, "umbrella.yaml")) }, false},
+		"another mode": {func(t *testing.T, copied, _ string) {
+			if err := os.Chmod(filepath.Join(copied, "umbrella.yaml"), 0o755); err != nil { //nolint:gosec // the change to find
+				t.Fatal(err)
+			}
+		}, false},
+		"an empty new file": {func(t *testing.T, copied, _ string) { put(t, filepath.Join(copied, "mine.txt"), "") }, false},
 		"a file with a filter": {func(t *testing.T, copied, mark string) {
 			put(t, filepath.Join(copied, ".git", "info", "attributes"), "*.txt filter=x\n")
 			put(t, filepath.Join(copied, "mine.txt"), "x\n")
+			for _, key := range []string{"clean", "process"} {
+				run(t, copied, "config", "filter.x."+key, "touch '"+mark+"'; cat")
+			}
+		}, false},
+		"a changed file with a filter in a checkout cut off": {func(t *testing.T, copied, mark string) {
+			begun(t, copied)
+			put(t, filepath.Join(copied, ".git", "info", "attributes"), "* filter=x\n")
+			put(t, filepath.Join(copied, "umbrella.yaml"), "x\n")
 			for _, key := range []string{"clean", "process"} {
 				run(t, copied, "config", "filter.x."+key, "touch '"+mark+"'; cat")
 			}
@@ -201,14 +332,18 @@ func TestAPartOfACopyWithNoNote(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home(t)
 			work, mark := t.TempDir(), filepath.Join(t.TempDir(), "mark")
-			copied, _, err := Make(t.Context(), Spec{Work: work, Run: killedRun, Project: checkedOut(t, "engine/a")})
+			dir := checkedOut(t, "engine/a")
+			run(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+run(t, dir, "rev-parse", "HEAD:engine/a")+",unlisted")
+			run(t, dir, "commit", "-q", "-m", "a submodule that is no leaf")
+			copied, _, err := Make(t.Context(), Spec{Work: work, Run: killedRun, Project: dir})
 			if err != nil {
 				t.Fatal(err)
 			}
 			root := Root(work, killedRun)
-			remove(t, filepath.Join(root, File))
+			unfinished(t, root)
 			c.change(t, filepath.Join(root, copied.Name), mark)
 			anHourAgo(t, root)
+			before := files(t, root)
 			want := "look into it first"
 			if c.gone {
 				want = "never began"
@@ -219,7 +354,47 @@ func TestAPartOfACopyWithNoNote(t *testing.T) {
 			if _, err := os.Lstat(mark); err == nil {
 				t.Error("a filter of the copy ran")
 			}
+			if after := files(t, root); len(after) != len(before) {
+				t.Errorf("the look changed the folder: %d files, and %d before", len(after), len(before))
+			}
 		})
+	}
+}
+
+// unfinished puts the note of the copy in root back to what it is while the copy is made.
+func unfinished(t *testing.T, root string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c Copy
+	if err := json.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Tips = nil
+	for path, l := range c.Leaves {
+		l.Tips = nil
+		c.Leaves[path] = l
+	}
+	if data, err = json.Marshal(c); err != nil {
+		t.Fatal(err)
+	}
+	remove(t, filepath.Join(root, File))
+	put(t, filepath.Join(root, Making), string(data))
+}
+
+// alone leaves nothing in dir but its git folder.
+func alone(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != ".git" {
+			remove(t, filepath.Join(dir, e.Name()))
+		}
 	}
 }
 

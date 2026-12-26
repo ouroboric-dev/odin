@@ -504,6 +504,7 @@ func TestARefusalOfTheFinderSaysWhatToDo(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(runcopy.Root(work, unknown), "studio"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	put(t, filepath.Join(runcopy.Root(work, unknown), runcopy.Making), `{"version":1,"run":"`+unknown+`","project":"/p","name":"studio"}`)
 	aged(t, runcopy.Root(work, unknown), 2*time.Hour)
 	refusal([]string{runcopy.Root(work, unknown), "never began", "may be deleted", "start the run again, as a new one"}, unknown)
 	if err := os.RemoveAll(runcopy.Root(work, unknown)); err != nil {

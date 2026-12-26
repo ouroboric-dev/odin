@@ -87,7 +87,7 @@ func copyHolds(project, id string, probe Probe, busy bool) string {
 		return fmt.Sprintf("cannot read %s: %s", quote(root), quote(err.Error()))
 	}
 	for _, e := range beside {
-		if e.Name() != filepath.Base(project) && e.Name() != runcopy.File {
+		if e.Name() != filepath.Base(project) && e.Name() != runcopy.File && e.Name() != runcopy.Making {
 			return fmt.Sprintf("%s holds %s beside the project's copy and %s, and it would go too: move or remove it first", quote(root), quote(e.Name()), runcopy.File)
 		}
 	}

@@ -137,6 +137,7 @@ func TestSurveyOfAWorkFolder(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(Root(work, half), "studio"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	put(t, filepath.Join(Root(work, half), Making), `{"version":1,"run":"`+half+`","project":"/p","name":"studio"}`)
 	run(t, Root(work, half), "init", "-q", noted(t, work, "/p", unbegun))
 	inPlace(t, filepath.Join(Root(work, damaged), "studio"), damaged)
 	inPlace(t, filepath.Join(Root(work, unread), "studio"), unread)
