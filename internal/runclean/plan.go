@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -71,7 +70,12 @@ type Request struct {
 	// Work is the operator's work folder, whose runs/ holds the copies that runs work in, or "" when it is not known. A
 	// run in a copy goes at levels run and clone with its whole copy, and only one of this work folder does.
 	Work string
+	// Left lists the containers of the runs of project that going names; an error when that cannot be told. A refusal gives a
+	// person the command that removes a folder only when it lists none. nil when nobody looks.
+	Left func(project string, going func(id string) bool) ([]string, error)
 }
+
+func (r Request) advice() advice { return advice{left: r.Left, work: r.Work, config: r.Config} }
 
 // Decision is what the plan says of one run.
 type Decision struct {
@@ -102,7 +106,10 @@ type Plan struct {
 	engine                                   string
 	work                                     string // the request's Work
 	config                                   string // the file that names engine, or ""
+	left                                     containersLeft
 }
+
+func (p *Plan) advice() advice { return advice{left: p.left, work: p.work, config: p.config} }
 
 // Blocked reports whether a decision is refused and the request did not say to skip the refused.
 func (p *Plan) Blocked() bool {
@@ -153,7 +160,7 @@ func Make(all []runindex.Ref, req Request, probe Probe) (*Plan, error) {
 	if len(req.IDs)+len(req.Dirs) == 0 {
 		return nil, errors.New("no run to clean")
 	}
-	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine, config: req.Config, work: req.Work}
+	p := &Plan{made: true, skipRefused: req.SkipRefused, discard: req.DiscardUnpushed, noContainers: req.NoContainers, engine: req.Engine, config: req.Config, work: req.Work, left: req.Left}
 	var refs []*runindex.Ref // the ref of each decision, nil for one the index does not hold
 	seen := map[string]bool{}
 	add := func(key string, ref *runindex.Ref, d Decision) {
@@ -284,6 +291,14 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 	if reason := linkedRecord(ref.Dir); reason != "" {
 		return reason
 	}
+	// The containers that Left lists are the run's only on the run's own engine.
+	advise := func() advice {
+		a := req.advice()
+		if !req.NoContainers && sameEngine(ref.Dir, req.Engine, req.Config, probe) != "" {
+			a.left, a.config = nil, ""
+		}
+		return a
+	}
 	var err error
 	if d.Bytes, err = bytesIn(ref.Dir); err != nil {
 		return fmt.Sprintf("cannot read %s: %v", ref.Dir, err)
@@ -296,8 +311,8 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		if !req.DiscardUnpushed {
 			reason, notes := onlyCopy(req.Work, ref, probe)
 			if reason != "" {
-				if way := stuck(Decision{Dir: ref.Dir, Copy: root}); way != "" {
-					reason += ". Also, " + way
+				if way := advise().stuck(Decision{Run: ref.Run, Dir: ref.Dir, Project: d.Project, Level: Run, Copy: root}); way != "" {
+					reason = quote(reason) + ". Also, " + way
 				}
 				return reason
 			}
@@ -329,7 +344,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 		return reason
 	}
 	if level != Clone {
-		return cmp.Or(stuck(*d), engine())
+		return cmp.Or(advise().stuck(*d), engine())
 	}
 	if !ref.Disposable {
 		return fmt.Sprintf("the project %s is not a disposable clone: the index has no marker for run %s; --level run removes the run alone",
@@ -343,7 +358,7 @@ func decide(d *Decision, ref runindex.Ref, all []runindex.Ref, req Request, prob
 			return reason
 		}
 	}
-	if reason := cmp.Or(stuck(*d), engine()); reason != "" {
+	if reason := cmp.Or(advise().stuck(*d), engine()); reason != "" {
 		return reason
 	}
 	cloneBytes, err := bytesIn(d.Project)
@@ -374,11 +389,19 @@ func running(id, dir string, level Level, probe Probe) string {
 		}
 		return ""
 	}
-	status := fmt.Sprintf("ygg view status %s --project %s", id, runindex.ProjectOf(dir))
+	status := shows(id, runindex.ProjectOf(dir))
 	if !known {
-		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s shows it; %s", id, status, stopIt)
+		return fmt.Sprintf("the lock of run %s cannot be read and its run.json says running: %s%s", id, status, stopIt)
 	}
-	return fmt.Sprintf("run %s is running: %s shows it; it can go once it has stopped: %s", id, status, stopIt)
+	return fmt.Sprintf("run %s is running: %sit can go once it has stopped: %s", id, status, stopIt)
+}
+
+// shows is the command that shows run id of project, as the start of a sentence, or "" for a path that no command can hold.
+func shows(id, project string) string {
+	if !run.Copyable(project) {
+		return ""
+	}
+	return run.Command(project, "view status", id) + " shows it; "
 }
 
 // stopIt is the way out of a run that runs: ygg has no command that stops one.
@@ -405,18 +428,21 @@ func twin(project, id string, all []runindex.Ref) string {
 				whose = fmt.Sprintf("the project %s holds the run %s, which the sweep reaches too, and ", quote(project), quote(r.Run))
 			}
 			// Stopping the other run lifts nothing: its folder still holds the id. Forgetting it does.
+			forget := ""
+			if other := runindex.ProjectOf(r.Dir); run.Copyable(other) && run.ValidID(r.Run) {
+				forget = fmt.Sprintf(" (ygg run rm %s --project %s --level forget)", r.Run, run.ShellWord(other))
+			}
 			return fmt.Sprintf("%sanother run folder holds the same run id (an experiment cell?), %s: the container sweep cannot tell them apart; "+
-				"use --no-containers, or forget the other folder first (ygg run rm %s --project %s --level forget)",
-				whose, quote(r.Dir), quote(r.Run), quote(runindex.ProjectOf(r.Dir)))
+				"use --no-containers, or forget the other folder first%s", whose, quote(r.Dir), forget)
 		}
 	}
 	return ""
 }
 
-// quote is s as it is when it holds no control or format character, else quoted with those escaped: the dashboard
-// sends a reason as it is, so a path with a newline in it cannot forge a line of what the page or the command shows.
+// quote is s as it is when each character of it shows, else quoted with the others escaped: the dashboard sends a reason
+// as it is, and the command prints it as it is only when all of it shows.
 func quote(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 {
+	if run.Copyable(s) {
 		return s
 	}
 	return strconv.Quote(s)
@@ -429,15 +455,19 @@ func sameEngine(dir, engine, named string, probe Probe) string {
 	config, recorded, err := probe.Engine(dir, named)
 	way := "--config <the run's factory.yaml> names it, or --no-containers removes the folder and leaves its containers"
 	shown := quote(config)
+	flag := "--config with its path"
+	if run.Copyable(config) {
+		flag = "--config " + run.ShellWord(config)
+	}
 	if config != "" {
-		way = fmt.Sprintf("--config %s names it, or --no-containers removes the folder and leaves its containers", shown)
+		way = flag + " names it, or --no-containers removes the folder and leaves its containers"
 	}
 	switch {
 	case err != nil && config == "":
 		return fmt.Sprintf("the config the run ran with is not known (%s), so the engine that holds its containers is not known: %s", quote(err.Error()), way)
 	case errors.Is(err, run.ErrConfigChanged):
-		return fmt.Sprintf("the engine that holds the run's containers is not known (%s): put it back or commit it, and --config %s names it; "+
-			"or --config names an unchanged copy of the file; or --no-containers removes the folder and leaves its containers", quote(err.Error()), run.ShellWord(config))
+		return fmt.Sprintf("the engine that holds the run's containers is not known (%s): put it back or commit it, and %s names it; "+
+			"or --config names an unchanged copy of the file; or --no-containers removes the folder and leaves its containers", quote(err.Error()), flag)
 	case err != nil:
 		return fmt.Sprintf("the config the run ran with, %s, does not load with a sandbox engine (%s): once it does, %s", shown, quote(err.Error()), way)
 	case recorded != engine:
@@ -486,9 +516,9 @@ func realDir(p string) string {
 
 func symlink(dir, link string) string {
 	if dir == link {
-		return fmt.Sprintf("%s is a symlink, which ygg never follows or removes through: remove it by hand", link)
+		return fmt.Sprintf("%s is a symlink, which ygg never follows or removes through: remove it by hand", quote(link))
 	}
-	return fmt.Sprintf("%s holds a symlink, %s, which ygg never follows or removes through: remove it by hand, or use --level forget", dir, link)
+	return fmt.Sprintf("%s holds a symlink, %s, which ygg never follows or removes through: remove it by hand, or use --level forget", quote(dir), quote(link))
 }
 
 // linkedRecord is why the run folder dir cannot go for a link among the names in it, or "". ygg makes each of them, a file
@@ -620,8 +650,8 @@ func cloneHolds(project string, going func(dir string) bool, probe Probe, busy b
 			return fmt.Sprintf("the clone %s holds the run %s, which is not in the request: name it too, or use --level run", project, e.Name())
 		}
 		if on, _ := probe.Running(dir); on {
-			return fmt.Sprintf("the clone %s holds the run %s, which is running: ygg view status %s --project %s shows it; %s",
-				project, e.Name(), e.Name(), project, stopIt)
+			return fmt.Sprintf("the clone %s holds the run %s, which is running: %s%s",
+				quote(project), quote(e.Name()), shows(e.Name(), project), stopIt)
 		}
 	}
 	deps := filepath.Join(project, ".factory", "deps")

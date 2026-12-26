@@ -42,7 +42,7 @@ var goings = map[string]func(t *testing.T) going{
 
 func (g going) plan(t *testing.T, probe Probe) *Plan {
 	t.Helper()
-	return mustMake(t, []runindex.Ref{g.ref}, Request{Dirs: []string{g.ref.Dir}, Level: g.level, Work: g.work, DiscardUnpushed: true}, probe)
+	return mustMake(t, []runindex.Ref{g.ref}, Request{Dirs: []string{g.ref.Dir}, Level: g.level, Work: g.work, DiscardUnpushed: true, Left: noneLeft}, probe)
 }
 
 // bin is the folder of a snapshot in which a package manager puts links to the programs of the packages.
@@ -186,7 +186,7 @@ func TestALinkForARecordOfTheRunIsRefused(t *testing.T) {
 			ok(t, p.Decisions[0])
 			link(t, filepath.Join(outside, "ledger.jsonl"), at)
 			before := snapshot(t, g.root)
-			refused(t, one(t, []runindex.Ref{g.ref}, Request{Dirs: []string{g.ref.Dir}, Level: g.level, Work: g.work, DiscardUnpushed: true}, probe), "holds a symlink", at, "--level forget")
+			refused(t, one(t, []runindex.Ref{g.ref}, Request{Dirs: []string{g.ref.Dir}, Level: g.level, Work: g.work, DiscardUnpushed: true, Left: noneLeft}, probe), "holds a symlink", at, "--level forget")
 			doc := &doctor{}
 			if gone, err := Apply(p, ix, probe, doc.run); err == nil || !strings.Contains(err.Error(), at) || gone != nil || doc.calls != nil {
 				t.Errorf("removed %q, swept %q, %v", gone, doc.calls, err)

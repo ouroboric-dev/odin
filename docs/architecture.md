@@ -33,8 +33,8 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   tracker adapter, refuses the recorded file when it lies inside a project and its bytes are not those of the run's
   `config_sha256`. `--config` on the command names the file to go on with; the run records it, with `config_changed`.
   A config outside every project may change between commands, and is logged. What asks only the engine that the config
-  names (`run rm`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
-  a `--config` file with the recorded bytes. With no `--config`, `run rm` asks the engine of the first config that the runs recorded and that can be used, then of `factory.yaml` in the current folder. `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
+  names (`run rm --config`, `run clean`, `view status`) also takes a changed file that is committed (`run.EngineConfig`), and `run rm`
+  a `--config` file with the recorded bytes. With no `--config`, `run rm` asks the engine of the first config that the runs recorded and that can be used, then of `factory.yaml` in the current folder; inside a project either counts only with the bytes that a run recorded (`run.KeptConfig`). `run.json` keeps each earlier config of the run (`earlier_configs`: path and hash),
   and `run report --redact` hides the values of all of them: it is refused when the current one lies inside a project and changed or is
   gone, unless `--config` names a copy of it, and it warns when any other changed or is gone, or when the run recorded none.
 - Guards every file named `factory.yaml` in each repository of a run (`internal/guardrail`), with no list to name it:
@@ -210,8 +210,10 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   into the copy after the second look loses what it wrote.
 - Looks for what this user may not remove before it removes anything (`internal/runclean/stuck.go`): in the plan, before the containers are swept, and
   last with the locks held. The kernel's answer for each folder with something in it tells (`access(2)`, and the owners where the sticky bit is set), not the owner alone; one that cannot be
-  listed counts. The refusal gives `podman unshare rm -rf` for the topmost of them, and no command for a folder that holds a run's records,
-  without which the next try would not find the run. A folder that changes after the last look still stops a removal halfway.
+  listed counts. The refusal names the topmost of them, and gives `podman unshare rm -rf` for them only when `Request.Left` lists no container of the run
+  (`command.containersOf` asks the run's engine, whoever holds the run; the dashboard does not ask). There is no command for a path with a character that does not show (`run.Copyable`), and none for a folder that holds a run's records,
+  without which the next try would not find the run. A folder outside `.factory/` that cannot be listed can hold work, so the command that lists it comes first. A folder that changes after the last look still stops a removal halfway; the error names the folders by the same rules.
+- Takes a run's lock only in the run's own folder, each folder above it a real one, and only a lock file with one name, since it writes into it. Level `forget` goes on without the lock of any other run, once the run is seen not to run.
 - Follows no symlink when it removes a run in place, a copy or a clone: each folder on the way is opened as an `os.Root` once it is seen
   to be a real one, and everything below goes through it, so a link there goes as a link, also one that is put there meanwhile. A
   link directly in the run's folder is refused (`linkedRecord`), in the plan and again with the locks held: `ygg` writes its records there before the folder goes.

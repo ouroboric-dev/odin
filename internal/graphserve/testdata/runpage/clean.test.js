@@ -28,8 +28,8 @@ const UMBRELLA = "the clone holds the run's documents for the umbrella's pull re
 const COPY = "run r1 works in a copy, /w/runs/r1, which holds what is nowhere else: engine/a: 2 commit(s), at refs/heads/main (abc123). Keep what you want of it, then pass --discard-unpushed, which lets all of it go; --level forget leaves the folder";
 const UNTOLD = "cannot read what run r1 landed: no such file; --discard-unpushed lets it go";
 const MOUNT = "/w/runs/r1/p/data is a mount in /w/runs/r1, and a removal would take the files behind it: unmount it first";
-const STUCK = "/w/runs/r1 holds folders that ygg may not empty, as a container's user may own them: podman unshare rm -rf '/w/runs/r1/p/data' removes them; then run the same command again";
-const HALF = "ygg: remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them\nexit 1\n";
+const STUCK = "/w/runs/r1 holds folders that ygg may not empty, as a container's user may own them: /w/runs/r1/p/data. ygg did not look whether a container of the run is still there. Before you remove a folder, stop them first: ygg run clean --project /w/p --config <factory.yaml> --apply; then ygg run rm r1 says how to remove the folders";
+const HALF = "ygg: remove /w/p/data: permission denied. /w/p holds folders that ygg may not empty, as a container's user may own them. This removes them: podman unshare rm -rf '/w/p/data'; then run the same command again\nexit 1\n";
 const TWIN = "another run folder holds the same run id (an experiment cell?), /w/cell/project/.factory/runs/r1: the container sweep cannot tell them apart; use --no-containers, or forget the other folder first (ygg run rm r1 --project /w/cell/project --level forget)";
 const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot tell a live run of /w/p from a stopped one: --level forget removes its lines alone";
 
@@ -141,7 +141,7 @@ const NOLOCK = "the lock of run r1 cannot be read, so the container sweep cannot
   // The list's line for a delete whose run left the list, but that did not end with exit 0: the error it printed.
   assert.strictEqual(C.goneNote("r1", "--- clean r1\nremoved run r1 (/w/p)\nexit 0\n"), "");
   assert.strictEqual(C.goneNote("r1", "--- clean r1\nremoved run r1 (/w/p)\n" + HALF), "Run r1 left the list, but its delete ended with exit 1: " +
-    "remove /w/p: permission denied; it may hold files that a container's user owns: podman unshare rm -rf '/w/p' removes them");
+    "remove /w/p/data: permission denied. /w/p holds folders that ygg may not empty, as a container's user may own them. This removes them: podman unshare rm -rf '/w/p/data'; then run the same command again");
   assert.strictEqual(C.goneNote("r1", "--- clean r1\nended: signal: killed\n"), "Run r1 left the list, but its delete ended with ended: signal: killed.");
 
   // The log, and whether the clean ended.

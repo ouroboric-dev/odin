@@ -303,11 +303,8 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want %s removed and an error", removed, err, a.Dir)
 		}
-		if !strings.Contains(err.Error(), filepath.Dir(b.Dir)) || !strings.Contains(err.Error(), "nothing of "+p2+" removed") {
+		if !strings.Contains(err.Error(), filepath.Dir(b.Dir)) || !strings.Contains(err.Error(), "Nothing of "+p2+" removed") {
 			t.Errorf("error %q does not name the folder in the way", err)
-		}
-		if err := removeRun(p2, idB); err == nil || !strings.Contains(err.Error(), "podman unshare rm -rf '"+b.Dir+"'") || !strings.Contains(err.Error(), "container") {
-			t.Errorf("error %q does not name the way out", err)
 		}
 		if _, err := os.Lstat(b.Dir); err != nil {
 			t.Errorf("%s: %v", b.Dir, err)
@@ -352,8 +349,8 @@ func TestApplyKeepsTheIndexTrue(t *testing.T) {
 		if err == nil || !slices.Equal(removed, []string{a.Dir}) {
 			t.Fatalf("Apply = %v, %v; want the run removed and an error", removed, err)
 		}
-		if !strings.Contains(err.Error(), "podman unshare rm -rf '"+project+"'") || !strings.Contains(err.Error(), "container") {
-			t.Errorf("error %q does not name the way out", err)
+		if !strings.Contains(err.Error(), project) || !strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "podman") {
+			t.Errorf("error %q does not say what stopped it, or gives a command for the whole clone", err)
 		}
 		if got := dirsOf(t, ix); len(got) != 0 {
 			t.Errorf("index %v, want the removed run gone", got)

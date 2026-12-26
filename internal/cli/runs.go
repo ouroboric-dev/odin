@@ -15,6 +15,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runclean"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -116,7 +117,10 @@ func (c *command) runsRename(args []string) int {
 		if f.place.InCopy() {
 			root = filepath.Dir(filepath.Dir(filepath.Dir(root))) // the work folder, which a reindex reads deep enough
 		}
-		lacks = "The run index does not hold it: ygg dashboard workspace reindex <name> --root " + run.ShellWord(root) + " adds it.\n"
+		lacks = "The run index does not hold it: ygg dashboard workspace reindex adds the runs of " + shown(root) + ".\n"
+		if run.Copyable(root) {
+			lacks = "The run index does not hold it: ygg dashboard workspace reindex <name> --root " + run.ShellWord(root) + " adds it.\n"
+		}
 	}
 	verb := "renamed"
 	if name == "" {
@@ -268,7 +272,9 @@ func (c *command) runsRm(args []string) int {
 		var note, why string
 		config, done := f.config, func() {}
 		if !f.set["config"] && !o.noContainers {
-			config, done, why = c.recordedConfig(all, req, f.config)
+			if config, done, why, err = c.recordedConfig(all, req, f.config); err != nil {
+				return c.refuse(err)
+			}
 		}
 		factory, note, err = runsConfig(config, f.set["config"], o.noContainers)
 		done()
@@ -279,6 +285,9 @@ func (c *command) runsRm(args []string) int {
 		if factory != nil {
 			req.Config = config
 			req.Engine = factory.Sandbox.Engine // each run's recorded config must name it (runclean)
+			req.Left = func(project string, going func(id string) bool) ([]string, error) {
+				return c.containersOf(project, factory, going)
+			}
 		}
 	}
 	probe := runclean.NewProbe()
@@ -443,10 +452,12 @@ func parseAge(s string) (time.Duration, error) {
 }
 
 // recordedConfig is the config that a run of req recorded, the first that loads with a sandbox engine, as ygg run approve
-// and resume find it: any other run must have run on the same engine (runclean). A config inside a project counts as
-// run.EngineConfig says; done ends that check, once the config is loaded. When there is none it is here, the file of the
-// current folder, and why says what is wrong with the first that was recorded.
-func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here string) (config string, done func(), why string) {
+// and resume find it: any other run must have run on the same engine (runclean). When there is none it is here, the file of
+// the current folder, and why says what is wrong with the first that was recorded. Nobody named the file, so one inside a
+// project, here too, is taken only with bytes that a run recorded (run.KeptConfig); done ends that check, once the
+// config is loaded.
+func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here string) (config string, done func(), why string, err error) {
+	var states []*run.State
 	for _, ref := range all {
 		if !slices.Contains(req.IDs, ref.Run) && !slices.Contains(req.Dirs, ref.Dir) {
 			continue
@@ -455,12 +466,13 @@ func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here 
 		if err != nil || s.ConfigPath == "" {
 			continue
 		}
+		states = append(states, s)
 		path := filepath.Clean(s.ConfigPath)
-		done, err := run.EngineConfig(c.ctx, s)
+		done, err := run.KeptConfig(s)
 		if err == nil {
 			f, lerr := loadFactory(path)
 			if lerr == nil && f.Sandbox != nil {
-				return path, done, ""
+				return path, done, "", nil
 			}
 			done()
 			if err = lerr; err == nil {
@@ -471,7 +483,64 @@ func (c *command) recordedConfig(all []runindex.Ref, req runclean.Request, here 
 			why = fmt.Sprintf("; the config that run %s recorded, %s, cannot be used: %s", ref.Run, shown(path), shown(err.Error()))
 		}
 	}
-	return here, func() {}, why
+	at, err := filepath.Abs(here)
+	if err != nil {
+		return "", nil, "", err
+	}
+	if missing(at) || !run.ConfigInProject(at) {
+		return here, func() {}, why, nil
+	}
+	for _, s := range states {
+		if done, err := run.KeptUsed(run.UsedConfig{Path: at, SHA256: s.ConfigSHA256}); err == nil {
+			return at, done, why, nil
+		}
+	}
+	return "", nil, "", fmt.Errorf("%s lies in a project, and it is not known to be as a run recorded it: --config <factory.yaml> names the config to use, "+
+		"or --no-containers removes the folders and leaves the containers%s", shown(at), why)
+}
+
+// containersOf names the containers on the engine of f of the runs of project that going names, and those of its bumps:
+// every one, whoever holds the run and whether a sweep would take it. Any fault of the engine is an error.
+func (c *command) containersOf(project string, f *schema.Factory, going func(id string) bool) ([]string, error) {
+	fault := errors.New("the engine cannot be asked")
+	d, done, ok := c.engine(f, func(level, _, msg string) {
+		if level == "ERROR" {
+			fault = errors.New(msg)
+		}
+	})
+	if !ok {
+		return nil, fault
+	}
+	defer done()
+	sandboxes, err := d.Leftovers(c.ctx)
+	if err != nil {
+		return nil, err
+	}
+	graders, err := d.GraderLeftovers(c.ctx)
+	if err != nil {
+		return nil, err
+	}
+	gateways, err := gateway.Leftovers(c.ctx, gateway.EngineOf(d, ""))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range sandboxes {
+		if going(l.Run) || isBump(project, l.Run) {
+			out = append(out, fmt.Sprintf("%.12s (the sandbox of %s)", l.Container, l.Leaf))
+		}
+	}
+	for _, l := range graders {
+		if going(l.Run) {
+			out = append(out, fmt.Sprintf("%.12s (a grader)", l.Container))
+		}
+	}
+	for _, l := range gateways {
+		if !l.Network && going(l.Run) {
+			out = append(out, l.Name+" (a gateway)")
+		}
+	}
+	return out, nil
 }
 
 // runsConfig loads the config whose sandbox engine holds the runs' containers, and returns the line that says what is
@@ -494,7 +563,7 @@ func runsConfig(path string, given, noContainers bool) (*schema.Factory, string,
 	case f.Sandbox == nil:
 		return nil, "", fmt.Errorf("%s has no sandbox section: %s", shown(path), ways)
 	}
-	return f, fmt.Sprintf("containers: the leftovers of each project's runs are stopped first, as ygg doctor stops them, on the engine of %s", shown(path)), nil
+	return f, fmt.Sprintf("containers: the leftovers of each project's runs are stopped first, as ygg doctor stops them, on the engine %s of %s", shown(f.Sandbox.Engine), shown(path)), nil
 }
 
 // shown is s as the command prints it: as it is when it holds no control or format character, which a terminal would
@@ -634,8 +703,12 @@ func (c *command) givenUp(u unfinishedRun) {
 	var kept *keptError
 	switch {
 	case err != nil:
-		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; move it with ygg backlog update %s --stage ready\n", u.state.Item, errKind(err), u.state.Item)
+		by := ""
+		if run.Copyable(u.state.Item) {
+			by = " with ygg backlog update " + run.ShellWord(u.state.Item) + " --stage ready"
+		}
+		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; move it%s\n", shown(u.state.Item), errKind(err), by)
 	case errors.As(u.unsent, &kept):
-		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; an earlier update of the run was not sent, and is gone with its folder\n", u.state.Item, kept.kind)
+		fmt.Fprintf(c.err, "ygg: warning: item %s: %s; an earlier update of the run was not sent, and is gone with its folder\n", shown(u.state.Item), kept.kind)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gleipnir/skills"
 	"github.com/ouroboric-dev/gungnir"
@@ -807,6 +808,12 @@ func ShellWord(s string) string {
 		return "$'" + strings.ReplaceAll(q[1:len(q)-1], "'", `\'`) + "'"
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// Copyable reports whether s can stand in a command that a person copies from a terminal or a page: each character of it
+// is one that shows. A command that would hold any other word is not printed.
+func Copyable(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
 }
 
 // checkRealms refuses a resume when a realm changed under the run, or the project now names a realm the run
