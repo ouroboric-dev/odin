@@ -540,12 +540,14 @@ type Report struct {
 	Last        *Answer  // the last answer: of Ended, and of the lines when there is no report
 	Refused     []Answer // the refusals of the session's requests
 	CountFailed []Answer // the requests to count tokens that the provider did not answer well
-	Asked       bool     // the session sent a request, HEAD /api/hello aside
-	Cut         bool     // a connection to the provider broke, and no later answer of the session followed
-	Stranger    bool     // a request with no live placeholder came while the session ran
-	Rejected    bool     // the token was rejected
-	NoReport    bool     // the gateway lives, and its report did not come in time
-	Gone        error    // why the gateway ended or does not know the session
+	// The refusals and failed counts past the 200 of each that are kept.
+	RefusedLeft, CountFailedLeft int
+	Asked                        bool  // the session sent a request, HEAD /api/hello aside
+	Cut                          bool  // a connection to the provider broke, and no later answer of the session followed
+	Stranger                     bool  // a request with no live placeholder came while the session ran
+	Rejected                     bool  // the token was rejected
+	NoReport                     bool  // the gateway lives, and its report did not come in time
+	Gone                         error // why the gateway ended or does not know the session
 }
 
 // The paths that are never the last answer of a session (R19).
@@ -553,6 +555,16 @@ const (
 	countPath = "/v1/messages/count_tokens"
 	helloPath = "/api/hello"
 )
+
+// reportKept is how many refusals, and how many failed counts, a session's report keeps.
+const reportKept = 200
+
+func bounded(kept []Answer, left int, a Answer) ([]Answer, int) {
+	if len(kept) >= reportKept {
+		return kept, left + 1
+	}
+	return append(kept, a), left
+}
 
 // keep takes what a line says of the sessions.
 func (g *Gateway) keep(l Line) {
@@ -584,11 +596,11 @@ func (g *Gateway) keep(l Line) {
 	}
 	s.seen.Asked = true
 	if refused {
-		s.seen.Refused = append(s.seen.Refused, *a)
+		s.seen.Refused, s.seen.RefusedLeft = bounded(s.seen.Refused, s.seen.RefusedLeft, *a)
 	}
 	if a.Path == countPath {
 		if !refused && !cut && a.Status >= 400 {
-			s.seen.CountFailed = append(s.seen.CountFailed, *a)
+			s.seen.CountFailed, s.seen.CountFailedLeft = bounded(s.seen.CountFailed, s.seen.CountFailedLeft, *a)
 		}
 		return
 	}

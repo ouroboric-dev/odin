@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // reporting is a gateway that says lines of its own when a session ends, before the report.
@@ -110,5 +111,49 @@ func TestTheReportOfAGatewayThatEnded(t *testing.T) {
 	})
 	if r.Ended != nil || r.Gone == nil || errors.Is(r.Gone, ErrNoReport) || !r.Cut || r.Last == nil || r.Last.Kind != "a field" {
 		t.Errorf("report %+v", r)
+	}
+}
+
+// A session can have thousands of requests refused: the report keeps 200 of each kind and counts the rest.
+func TestTheReportIsBounded(t *testing.T) {
+	t.Parallel()
+	lines := make([]string, 0, 500)
+	for range 250 {
+		lines = append(lines, `{"refused":{"name":"s1","path":"/v1/messages","status":403,"kind":"a field","refused":"speed"}}`,
+			`{"answered":{"name":"s1","path":"/v1/messages/count_tokens","status":529}}`)
+	}
+	r, _ := finished(t, reporting(lines...))
+	if len(r.Refused) != 200 || r.RefusedLeft != 50 || len(r.CountFailed) != 200 || r.CountFailedLeft != 50 {
+		t.Errorf("%d refused and %d left, %d failed counts and %d left", len(r.Refused), r.RefusedLeft, len(r.CountFailed), r.CountFailedLeft)
+	}
+}
+
+// The real Finish of a session that the gateway does not know, and of one whose report does not come.
+func TestAReportThatSaysNothing(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		answer         string
+		unknown, noone bool
+	}{
+		"unknown":   {`{"ended":{"name":"s1","unknown":true}}`, true, false},
+		"no report": {"", false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld()
+			w.reply = func(w *world, key string, value map[string]any, say func(string)) {
+				if key != "end" {
+					good(w, key, value, say)
+				} else if c.answer != "" {
+					say(c.answer)
+				}
+			}
+			o := w.options()
+			o.endWait = 100 * time.Millisecond
+			r := begin(t, open(t, o)).Finish(context.Background())
+			if (r.Gone != nil) != c.unknown || r.NoReport != c.noone || r.Ended != nil {
+				t.Errorf("report %+v", r)
+			}
+		})
 	}
 }

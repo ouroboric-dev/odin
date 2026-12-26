@@ -1195,7 +1195,7 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 
 | What happened | Kind | The run |
 | --- | --- | --- |
-| the gateway reported `rejected`, for any session | fault of the factory | stops at once with every live session, exit code 1 |
+| the gateway reported `rejected`, for any session | fault of the factory | stops at once with every live session, also one of a role that needs no gateway, exit code 1 |
 | the session reached its cap on turns, tokens or time, or its silence limit | as the adapter says | as without a gateway |
 | its last answer was the provider's 403, or a 401 that nothing confirmed | fault of the factory | the sessions beside it go on to their end; then the run stops, exit code 1 |
 | its last answer was the provider's 429, and `anthropic-ratelimit-unified-status` does not begin with `allowed` | quota | pauses at once, exit code 4 |
@@ -1203,21 +1203,26 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
 | its last answer was a refusal of the gateway | fault of the factory | as for a 403 |
 | the gateway cannot be started again | fault of the factory | stops, exit code 1 |
 | the gateway ended while the session ran, or its connection to the provider broke and no later answer followed | transient | tries again; then stops, exit code 1 |
-| the gateway lives and did not report the session's end in time | fault of the factory | stops, exit code 1 |
+| the gateway lives and did not report the session's end in time | transient | tries again; then stops, exit code 1 |
 | the session sent no request, and a request with an unknown placeholder came while it ran | fault of the factory | stops, exit code 1 |
 | nothing of these | what the adapter says | as without a gateway |
 
 - **The last answer** is the last one to a request other than `HEAD /api/hello` and `count_tokens`. A cut connection is
   no answer. When the gateway's report did not come, the lines that it wrote before stand for it.
 - **A fault of the factory** and a 429 spend no loop attempt. The message names what was refused, or the provider's
-  status and error type, and says that the leaf holds the uncommitted work until the resume. After the refusal of a
-  path, query, field, type, value or model, the same build would refuse again: the message says so, and the hint to
+  status and error type. A message that stops or pauses the run says that the leaf holds the uncommitted work until
+  the resume. After the refusal of a path, query, field, type, value, model, encoding or upgrade, the same build would
+  refuse again: the message says so, and the hint to
   resume is not printed under it.
 - **The message of a pause** gives the header's value, and says that a quota is used up only for `rejected`.
 - **Warnings.** A run that is done ends with one warning for each thing that a session was refused and still
-  succeeded, and for each request to count tokens that was refused or failed.
+  succeeded, and for each request to count tokens that was refused or failed. A report keeps 200 refusals and 200
+  failed counts of a session, and a run keeps 50 warnings; one line says how many more there were. A warning has no
+  control character.
+- **An interrupt** while a session begins is the operator's, and no fault of the factory.
 - **The silence limit** is read from the words of Gleipnir's runner, the one place where words decide; a test runs
-  that runner and pins them.
+  that runner and pins them. They count only at the end of the error, since the error of another failure ends with what
+  the program wrote on standard error.
 - **Who gives the gateway.** The engine asks the run's `Gateway` for each try and ends it afterwards. No run has one
   yet. The restarts, the limit on them and the error that says the gateway cannot be started again come with
   credential-gateway-claude-code-T021.

@@ -165,6 +165,8 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		tctx, live := actx, context.CancelFunc(func() {})
 		if gs != nil {
 			task.Gateway = gs.Gateway()
+		}
+		if r.Gateway != nil { // a rejected token ends every live session, also one of a role that needs no gateway
 			actx, live = untilRejected(actx, r.Gateway)
 		}
 		began := time.Now()
@@ -219,6 +221,12 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		if gs != nil && ctx.Err() == nil {
 			res, runErr = judge(r, res, runErr, report, atCap, try > r.Setup.Backoff.Retries)
 			gatewayWarnings(r, report, runErr == nil && res.Status != gungnir.StatusFailed)
+		} else if r.Gateway != nil && ctx.Err() == nil {
+			select {
+			case <-r.Gateway.Rejected():
+				res, runErr = judge(r, res, runErr, gateway.Report{Rejected: true}, false, false)
+			default:
+			}
 		}
 		ev = ev.WithUsage(spent)
 		ev.DurationMS = time.Since(began).Milliseconds()

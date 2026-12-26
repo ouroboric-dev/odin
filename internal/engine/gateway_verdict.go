@@ -17,6 +17,7 @@ import (
 	"github.com/ouroboric-dev/jormungandr"
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/gateway"
+	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -35,8 +36,10 @@ func NoResumeHint(err error) bool {
 }
 
 const (
-	held  = " Until the resume, the leaf holds the session's uncommitted work."
-	fault = " This is a fault of the factory, and no attempt was spent." + held
+	// held is said of a session that stops or pauses the run; one that is tried again keeps nothing of its work.
+	held    = " Until the resume, the leaf holds the session's uncommitted work."
+	noSpend = " This is a fault of the factory, and no attempt was spent."
+	fault   = noSpend + held
 	// The end of the message for what this build will refuse again (R19).
 	notAgain = " This build will refuse it again. Do not resume with it: update ygg, or file the line above."
 )
@@ -44,7 +47,7 @@ const (
 // The kinds of the gateway's refusals that the same build would make again: of a path, query, field, type, value or
 // model. Its limits, and a body it could not read, are not among them.
 var refusedAgain = []string{"a method, path or query", "a path", "a way out", "a field", "a type", "a block with no type at",
-	"a value of anthropic-beta", "a value at", "a model"}
+	"a value of anthropic-beta", "a value at", "a model", "an encoding", "an upgrade"}
 
 // atItsCap says whether the session ended at its own cap on turns, tokens or time, or by its silence limit: the
 // gateway then judges nothing. tctx is the session's context with its time cap. Gleipnir's runner tells of a stalled
@@ -53,7 +56,7 @@ func atItsCap(tctx context.Context, res gungnir.Result, err error) bool {
 	kind, _ := jormungandr.Classify(res, err)
 	return kind == gungnir.FailureTokenLimit || kind == gungnir.FailureTurnLimit ||
 		errors.Is(tctx.Err(), context.DeadlineExceeded) ||
-		err != nil && strings.Contains(err.Error(), "the session was ended as stalled")
+		err != nil && strings.HasSuffix(err.Error(), ": the session was ended as stalled")
 }
 
 // judge returns how a session with a gateway ended: the adapter's result and error, or a *gungnir.SessionError of its
@@ -101,22 +104,30 @@ func judge(r *run.Run, res gungnir.Result, err error, rep gateway.Report, capped
 			if value == "rejected" {
 				msg += ": a quota is used up"
 			}
-			kind := gungnir.FailureQuota
-			if (value == "absent" || strings.HasPrefix(value, "allowed")) && !lastTry {
-				kind = gungnir.FailureTransient
+			if value == "absent" || strings.HasPrefix(value, "allowed") {
+				if !lastTry {
+					return as(gungnir.FailureTransient, msg+".", false)
+				}
 			}
-			return as(kind, msg+"."+held, false)
+			return as(gungnir.FailureQuota, msg+"."+held, false)
 		}
+	}
+	transient := func(msg string) (gungnir.Result, error) {
+		if lastTry {
+			msg += held
+		}
+		return as(gungnir.FailureTransient, msg, false)
 	}
 	switch {
 	case errors.Is(rep.Gone, gateway.ErrGivenUp):
 		return factory(rep.Gone.Error() + ".")
 	case rep.Gone != nil:
-		return as(gungnir.FailureTransient, "the gateway ended while the session ran: "+rep.Gone.Error()+"."+held, false)
+		return transient("the gateway ended while the session ran: " + rep.Gone.Error() + ".")
 	case rep.Cut:
-		return as(gungnir.FailureTransient, "the connection to the provider broke, and no answer followed."+held, false)
+		return transient("the connection to the provider broke, and no answer followed.")
 	case rep.NoReport:
-		return factory("the gateway did not report the session's end in time, so the session cannot be judged.")
+		// A machine that stalls for a while must not end an unattended run.
+		return transient("the gateway did not report the session's end in time.")
 	case rep.Stranger && !rep.Asked:
 		return factory("a request with an unknown placeholder came while the session ran, and none with its own: the gateway may not have learned the placeholder.")
 	}
@@ -150,12 +161,25 @@ func refusalText(a gateway.Answer) string {
 	return fmt.Sprintf("%s (HTTP %d on %s)", what, a.Status, a.Path)
 }
 
+// maxWarnings is how many warnings of the gateway a run keeps; the rest are counted. What a session asks for is what
+// they quote, so without a limit a session could fill the run's state.
+const maxWarnings = 50
+
 // gatewayWarnings keeps a warning for each thing that a session was refused and still succeeded (succeeded), and for
 // each request to count tokens that was refused or failed, which decides nothing. Each is kept once in a run, and the
 // run ends with them.
 func gatewayWarnings(r *run.Run, rep gateway.Report, succeeded bool) {
+	kept := map[string]bool{}
+	for _, w := range r.State.GatewayWarnings {
+		kept[w] = true
+	}
 	add := func(w string) {
-		if !slices.Contains(r.State.GatewayWarnings, w) {
+		switch w = metrics.Clean(w); {
+		case kept[w]:
+		case len(r.State.GatewayWarnings) >= maxWarnings:
+			r.State.GatewayWarningsLeft++
+		default:
+			kept[w] = true
 			r.State.GatewayWarnings = append(r.State.GatewayWarnings, w)
 		}
 	}
@@ -166,6 +190,10 @@ func gatewayWarnings(r *run.Run, rep gateway.Report, succeeded bool) {
 	}
 	for _, a := range rep.CountFailed {
 		add(fmt.Sprintf("a request to %s was answered %d%s. It decides nothing, and there is nothing to do unless it repeats.", a.Path, a.Status, inBrackets(a.Type)))
+	}
+	r.State.GatewayWarningsLeft += rep.CountFailedLeft
+	if succeeded {
+		r.State.GatewayWarningsLeft += rep.RefusedLeft
 	}
 }
 
@@ -178,12 +206,15 @@ func beginAtGateway(ctx context.Context, r *run.Run, sp sessionSpec) (run.Gatewa
 	}
 	select {
 	case <-r.Gateway.Rejected():
-		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{rejectedMessage(r) + held, true}}
+		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{rejectedMessage(r), true}}
 	default:
 	}
 	s, err := r.Gateway.Begin(ctx, sp.key, sp.role)
 	if err != nil {
-		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{Msg: err.Error() + "." + fault}}
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // the operator's interrupt, which is no fault of the factory
+		}
+		return nil, &gungnir.SessionError{Kind: gungnir.FailureInfra, Err: &GatewayFault{Msg: err.Error() + "." + noSpend}}
 	}
 	return s, nil
 }

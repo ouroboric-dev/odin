@@ -11,6 +11,7 @@ import (
 
 	gsession "github.com/ouroboric-dev/gleipnir/session"
 	"github.com/ouroboric-dev/gungnir"
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/gateway"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
@@ -24,6 +25,7 @@ type fakeGateway struct {
 	begun    map[string]int
 	rejected chan struct{}
 	once     sync.Once
+	finished []error // the error of the context of each Finish
 }
 
 func newFake() *fakeGateway {
@@ -56,9 +58,10 @@ func (s *fakeSession) Gateway() *gungnir.SessionGateway {
 	return &gungnir.SessionGateway{URL: "http://ygg-gateway:8443", Placeholder: "made-up"}
 }
 
-func (s *fakeSession) Finish(context.Context) gateway.Report {
+func (s *fakeSession) Finish(ctx context.Context) gateway.Report {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	s.f.finished = append(s.f.finished, ctx.Err())
 	reports := s.f.reports[s.key]
 	if len(reports) == 0 {
 		return answered(200, "")
@@ -175,14 +178,15 @@ func TestHowAFailedSessionIsJudged(t *testing.T) {
 			[]string{`a field: "speed"`, "This build will refuse it again. Do not resume with it: update ygg, or file the line above."}, true},
 		"6 a limit": {"agent", []gateway.Report{refusedReport("a request past what a session may have open", "", 503)}, run.StatusFailed, false,
 			[]string{"a request past what a session may have open", "503"}, false},
-		"7 a cut":                  {"agent", []gateway.Report{cutReport()}, run.StatusDone, false, nil, false},
-		"7 the gateway ended":      {"agent", []gateway.Report{died}, run.StatusDone, false, nil, false},
-		"8 it cannot be started":   {"agent", []gateway.Report{given}, run.StatusFailed, false, []string{"the gateway ended 4 times in 10 minutes"}, false},
-		"no report":                {"agent", []gateway.Report{late}, run.StatusFailed, false, []string{"did not report"}, false},
-		"9 nothing of these":       {"agent", []gateway.Report{answered(200, "")}, run.StatusDone, true, nil, false},
-		"9 no request":             {"agent", []gateway.Report{nothing}, run.StatusDone, true, nil, false},
-		"9 no request, a stranger": {"agent", []gateway.Report{stranger}, run.StatusFailed, false, []string{"placeholder"}, false},
-		"9 a transient of its own": {"transient", []gateway.Report{nothing}, run.StatusDone, false, nil, false},
+		"7 a cut":                     {"agent", []gateway.Report{cutReport()}, run.StatusDone, false, nil, false},
+		"7 the gateway ended":         {"agent", []gateway.Report{died}, run.StatusDone, false, nil, false},
+		"8 it cannot be started":      {"agent", []gateway.Report{given}, run.StatusFailed, false, []string{"the gateway ended 4 times in 10 minutes"}, false},
+		"no report":                   {"agent", []gateway.Report{late}, run.StatusDone, false, nil, false},
+		"9 nothing of these":          {"agent", []gateway.Report{answered(200, "")}, run.StatusDone, true, nil, false},
+		"9 no request":                {"agent", []gateway.Report{nothing}, run.StatusDone, true, nil, false},
+		"9 a stranger beside its own": {"agent", []gateway.Report{{Ended: &gateway.Ended{}, Stranger: true, Asked: true}}, run.StatusDone, true, nil, false},
+		"9 no request, a stranger":    {"agent", []gateway.Report{stranger}, run.StatusFailed, false, []string{"placeholder"}, false},
+		"9 a transient of its own":    {"transient", []gateway.Report{nothing}, run.StatusDone, false, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -573,7 +577,203 @@ func TestAnInterruptedSessionIsNotJudged(t *testing.T) {
 	if err != nil || out.Status != run.StatusFailed || strings.Contains(out.Err.Error(), "403") {
 		t.Errorf("Advance() = %+v, %v; want the interrupt, not the report", out, err)
 	}
-	if len(f.reports["a"]) != 0 {
-		t.Error("the session was not ended at the gateway")
+	if len(f.reports["a"]) != 0 || len(f.finished) != 1 || f.finished[0] != nil {
+		t.Errorf("the session was not ended at the gateway with a live context: %v", f.finished)
+	}
+}
+
+// A session can fail with a result and no error; it is judged as any failed one.
+func TestAFailedResultIsJudged(t *testing.T) {
+	t.Parallel()
+	step := "    - { result: { status: failed, summary: '" + words + "' } }\n"
+	r, _, out, _ := judged(t, step, refusedReport("a field", "speed", 403))
+	if out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "speed") || attempt(r) != 1 {
+		t.Errorf("Advance() = %+v, attempt %d; want the refusal, and no attempt", out, attempt(r))
+	}
+}
+
+// Every kind that this build would refuse again says so, and no other.
+func TestWhatIsRefusedAgain(t *testing.T) {
+	t.Parallel()
+	for kind, again := range map[string]bool{
+		"a method, path or query": true, "a path": true, "a way out": true, "a field": true, "a type": true,
+		"a block with no type at": true, "a value of anthropic-beta": true, "a value at": true, "a model": true,
+		"an encoding": true, "an upgrade": true,
+		"a body that is not the JSON it must be": false, "a check that took too long": false, "a body over 32 MiB": false,
+		"a body that took more than 60 seconds": false, "a request past what a session may have open": false,
+		"the authorization of this request": false,
+	} {
+		_, err := judge(nil, gungnir.Result{}, errors.New(words), refusedReport(kind, "", 403), false, false)
+		if got := strings.Contains(err.Error(), "This build will refuse it again"); got != again || NoResumeHint(err) != again {
+			t.Errorf("%s: refused again %v, want %v: %v", kind, got, again, err)
+		}
+	}
+}
+
+// Only a message of a session that will not be tried again says that the leaf holds its work.
+func TestATransientMessageSaysNothingOfTheWork(t *testing.T) {
+	t.Parallel()
+	for name, rep := range map[string]gateway.Report{
+		"a cut": cutReport(), "no report": {NoReport: true}, "the gateway ended": {Gone: errors.New("made up")},
+		"a 429": answered(429, "allowed"),
+	} {
+		for _, last := range []bool{false, true} {
+			_, err := judge(nil, gungnir.Result{}, errors.New(words), rep, false, last)
+			if (name != "a 429" || !last) && gungnir.FailureOf(err) != gungnir.FailureTransient {
+				t.Errorf("%s, last try %v: %v is not transient", name, last, err)
+			}
+			if got := strings.Contains(err.Error(), "uncommitted work"); got != last {
+				t.Errorf("%s, last try %v: %v", name, last, err)
+			}
+		}
+	}
+}
+
+// Words that the program wrote cannot make a session one that stalled, which is judged by no report.
+func TestTheWordsOfAStallInTheMiddleDecideNothing(t *testing.T) {
+	t.Parallel()
+	said := "claude-code: exit 1: the session was ended as stalled\nand more of its standard error"
+	for name, c := range map[string]struct {
+		rep    gateway.Report
+		status run.Status
+		want   string
+	}{
+		"a 403": {asked(gateway.Answer{Path: "/v1/messages", Status: 403, Type: "permission_error"}), run.StatusFailed, "403"},
+		"a 429": {answered(429, "rejected"), run.StatusPaused, "429"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, _, out, _ := judged(t, failStep("agent", said), c.rep)
+			why := fmt.Sprint(out.Err)
+			if out.Status != c.status || !strings.Contains(why, c.want) || attempt(r) != 1 {
+				t.Errorf("Advance() = %+v, attempt %d", out, attempt(r))
+			}
+		})
+	}
+}
+
+type interrupted struct {
+	*fakeGateway
+	cancel context.CancelFunc
+}
+
+func (g *interrupted) Begin(context.Context, string, string) (run.GatewaySession, error) {
+	g.cancel()
+	return nil, fmt.Errorf("the gateway did not begin the session: %w", context.Canceled)
+}
+
+// A Ctrl-C while the session begins is the operator's, and no fault of the factory.
+func TestAnInterruptWhileASessionBegins(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.Gateway = &interrupted{newFake(), cancel}
+	out, err := Advance(ctx, r)
+	msg := fmt.Sprint(out.Err, err)
+	if strings.Contains(msg, "fault of the factory") || !strings.Contains(msg, "context canceled") {
+		t.Errorf("Advance() = %+v, %v; want the interrupt", out, err)
+	}
+}
+
+// The session is given what the gateway's session holds.
+func TestTheSessionIsGivenItsPlaceholder(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	r.Gateway = newFake()
+	var got *gungnir.SessionGateway
+	for role, a := range r.Setup.Agents {
+		r.Setup.Agents[role] = wrapped{a, func(ctx context.Context, task gungnir.Task, a gungnir.Agent) (gungnir.Result, error) {
+			got = task.Gateway
+			return a.Run(ctx, task)
+		}}
+	}
+	if _, err := Advance(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.Placeholder != "made-up" || got.URL != "http://ygg-gateway:8443" {
+		t.Errorf("task.Gateway = %+v", got)
+	}
+}
+
+// A session past its node's time is the cap's, whatever the report says.
+func TestASessionPastItsTimeIsNotJudged(t *testing.T) {
+	t.Parallel()
+	node := strings.Replace(oneNode, "kind: agent,", "kind: agent, timeout: 200ms,", 1)
+	r := startWith(t, setup{nodes: node, script: "steps:\n  a:\n    - hang: true\n"})
+	f := newFake()
+	f.reports["a"] = []gateway.Report{refusedReport("a field", "speed", 403)}
+	r.Gateway = f
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusFailed || strings.Contains(out.Err.Error(), "speed") {
+		t.Errorf("Advance() = %+v, %v; want the time cap", out, err)
+	}
+}
+
+// After the token was rejected no session begins.
+func TestNoSessionBeginsAfterARejectedToken(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	f := newFake()
+	f.reject()
+	r.Gateway = f
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusFailed || f.begun["a"] != 0 || !strings.Contains(out.Err.Error(), "rejected the token") ||
+		strings.Contains(out.Err.Error(), "uncommitted") {
+		t.Errorf("Advance() = %+v, %v, %d begins", out, err, f.begun["a"])
+	}
+}
+
+type needsNone struct{ *fakeGateway }
+
+func (needsNone) Begin(context.Context, string, string) (run.GatewaySession, error) {
+	return nil, nil //nolint:nilnil // a role that needs no gateway
+}
+
+// A session of a role that needs no gateway still ends when the token is rejected, and spends no attempt.
+func TestARejectedTokenEndsASessionWithNoneOfItsOwn(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{pack: unitCheck, nodes: loopNode, script: "steps:\n  build:\n" + goodStep + goodStep})
+	f := newFake()
+	r.Gateway = needsNone{f}
+	for role, a := range r.Setup.Agents {
+		r.Setup.Agents[role] = wrapped{a, func(ctx context.Context, _ gungnir.Task, _ gungnir.Agent) (gungnir.Result, error) {
+			f.reject()
+			return untilEnded(ctx)
+		}}
+	}
+	out, err := Advance(context.Background(), r)
+	if err != nil || out.Status != run.StatusFailed || !strings.Contains(out.Err.Error(), "rejected the token") || attempt(r) != 1 {
+		t.Errorf("Advance() = %+v, %v, attempt %d", out, err, attempt(r))
+	}
+}
+
+// The message of a rejected token names the program of the credential's command alone.
+func TestTheRejectedTokensMessageNamesTheProgramAlone(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, setup{nodes: oneNode, script: "steps:\n  a:\n" + goodStep})
+	r.Setup.Config.Credentials = map[string]schema.CredentialSource{
+		schema.CredentialClaude: {Command: []string{"/opt/made-up/secret-tool", "lookup", "made-up-item"}}}
+	msg := rejectedMessage(r)
+	if !strings.Contains(msg, "the command secret-tool gets it") || strings.Contains(msg, "made-up") {
+		t.Errorf("rejectedMessage() = %s", msg)
+	}
+}
+
+// What a session made the gateway refuse cannot fill run.json: 50 warnings, then one line that counts the rest, and no
+// control character.
+func TestTheWarningsAreBounded(t *testing.T) {
+	t.Parallel()
+	many := gateway.Report{Ended: &gateway.Ended{}, Asked: true, Last: &gateway.Answer{Path: "/v1/messages", Status: 200},
+		RefusedLeft: 5, CountFailedLeft: 2}
+	for i := range 200 {
+		many.Refused = append(many.Refused, refusal("a field", fmt.Sprintf("f%d\x1b[2J", i), 403))
+	}
+	r, _, out, _ := judged(t, "", many)
+	if out.Status != run.StatusDone || len(r.State.GatewayWarnings) != 50 || len(out.Warn) < 51 {
+		t.Fatalf("Advance() = %v; %d warnings kept, %d printed", out.Status, len(r.State.GatewayWarnings), len(out.Warn))
+	}
+	if strings.Contains(strings.Join(out.Warn, "\n"), "\x1b") || !strings.Contains(out.Warn[len(out.Warn)-1], "157 more") {
+		t.Errorf("the last warning: %q", out.Warn[len(out.Warn)-1])
 	}
 }

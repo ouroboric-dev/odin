@@ -155,7 +155,8 @@ type State struct {
 	// not know, sorted: a newer ygg wrote them. It is never written.
 	Unknown []string `json:"-"`
 	// GatewayWarnings are what the gateway refused that decided nothing, each once; a run that is done ends with them.
-	GatewayWarnings []string `json:"gateway_warnings,omitempty"`
+	GatewayWarnings     []string `json:"gateway_warnings,omitempty"`
+	GatewayWarningsLeft int      `json:"gateway_warnings_left,omitempty"` // how many more there were than are kept
 }
 
 // GateDecisions is what a person gave at a gate node, approving or rejecting it (spec §7.2, change typed-boundaries):

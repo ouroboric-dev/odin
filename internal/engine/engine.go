@@ -47,6 +47,9 @@ func Advance(ctx context.Context, r *run.Run) (out Outcome, err error) {
 		r.Warn = nil
 		if out.Status == run.StatusDone {
 			out.Warn = append(out.Warn, r.State.GatewayWarnings...)
+			if n := r.State.GatewayWarningsLeft; n > 0 {
+				out.Warn = append(out.Warn, fmt.Sprintf("%d more warnings of the gateway were left out.", n))
+			}
 		}
 		if derr := r.DownSandboxes(context.WithoutCancel(ctx)); derr != nil {
 			out.Warn = append(out.Warn, derr.Error()+"; ygg doctor finds and stops what is left")
