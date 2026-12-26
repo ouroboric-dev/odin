@@ -1,9 +1,14 @@
 package runcopy
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/ouroboric-dev/gungnir/schema"
+	"github.com/ouroboric-dev/odin/internal/git"
 )
 
 // Address is raw, an address of a repository, as a copy and a run's records may hold it, or "" when they may not hold it
@@ -55,4 +60,72 @@ func lastPart(address string) string {
 		i = strings.LastIndex(address, ":") // git@host:name.git
 	}
 	return strings.TrimSuffix(address[i+1:], ".git")
+}
+
+// LeafAddress is where the leaf at path, which is not checked out, is pushed to: its address in the .gitmodules of the run's start
+// commit, read in the operator's repository, a relative one resolved against the origin there. What host git may not reach, or what
+// holds a password or a token, is an error, which does not repeat it.
+func (c *Copy) LeafAddress(ctx context.Context, path string) (string, error) {
+	modules, err := submodules(ctx, c.GitDir, c.Start)
+	if err != nil {
+		return "", err
+	}
+	m, what := modules[path], "its address in .gitmodules"
+	address := m.address
+	if m.relative() {
+		origin, err := originOf(ctx, c.GitDir)
+		if err != nil {
+			return "", err
+		}
+		if origin == "" {
+			origin = c.Project // as git takes it
+		} else {
+			what = "the project's origin, which its address in .gitmodules is relative to,"
+			if err := git.CheckURL(origin); err != nil {
+				return "", fmt.Errorf("%s is refused: %w", what, err)
+			}
+		}
+		var ok bool
+		if address, ok = againstOrigin(origin, m.address); !ok {
+			return "", errors.New("its address in .gitmodules leads out of the project's origin, which it is relative to")
+		}
+		if i := strings.IndexAny(address, "/:"); i < 0 || address[i] == '/' {
+			if !filepath.IsAbs(address) {
+				address = filepath.Join(c.Project, address)
+			}
+		}
+	}
+	if err := git.CheckURL(address); err != nil {
+		return "", fmt.Errorf("%s is refused: %w", what, err)
+	}
+	if Address(address) != address {
+		return "", fmt.Errorf("%s is refused: it holds a password or a token, or a host that git could read as an option", what)
+	}
+	return address, nil
+}
+
+// againstOrigin is the relative address of a submodule against origin, by the rule of git submodule init. ok is false when it has more ../
+// than origin has parts.
+func againstOrigin(origin, address string) (_ string, ok bool) {
+	origin = strings.TrimSuffix(origin, "/")
+	between := "/"
+	for {
+		if rest, is := strings.CutPrefix(address, "./"); is {
+			address = rest
+			continue
+		}
+		rest, is := strings.CutPrefix(address, "../")
+		if !is {
+			return strings.TrimSuffix(origin+between+address, "/"), true
+		}
+		address = rest
+		i := strings.LastIndex(origin, "/")
+		if i < 0 {
+			if i = strings.LastIndex(origin, ":"); i < 0 { // git@host:name.git
+				return "", false
+			}
+			between = ":"
+		}
+		origin = origin[:i]
+	}
 }

@@ -56,7 +56,7 @@ var hookEvents = strings.Fields(`applypatch-msg commit-msg fsmonitor-watchman p4
 
 // hooksOff is the settings that switch every event of hookEvents off. core.hooksPath stops only the hooks that are files:
 // since git 2.54 a config names hooks too. When git pushes to a repository on the same machine, git drops all of Odin's settings on the
-// receiving side, and that repository's own hooks run there. No command of Odin pushes.
+// receiving side, and that repository's own hooks run there. PushAsOperator alone pushes.
 func hooksOff() []string {
 	var args []string
 	for _, e := range hookEvents {

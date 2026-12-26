@@ -25,7 +25,9 @@ func TestANewRepositoryIsOnThisMachineOnly(t *testing.T) {
 	}
 }
 
-// This package holds the one remote there is, and no code of Odin pushes or starts the command of a host.
+// This package holds the one remote there is, and no code of Odin starts the command of a host. One function pushes,
+// git.PushAsOperator, for ygg run push alone, which a person runs (change run-copy-and-single-repository, R17). Each word below stands
+// in the files that are named, as often as that, and in no other: a new one is a new way to push, which a person decides.
 func TestOdinHasNoRemoteOfAHost(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -36,6 +38,18 @@ func TestOdinHasNoRemoteOfAHost(t *testing.T) {
 			t.Errorf("%s: a new remote? Only a person decides that Odin creates repositories elsewhere", n)
 		}
 	}
+	known := map[string]map[string]int{
+		`"push"`: {
+			"internal/git/operator.go":  1, // the push
+			"internal/cli/groups.go":    1, // the name of the command
+			"internal/delivery/push.go": 2, // commands that are printed for a person
+			"internal/runcopy/push.go":  1, // the name of a folder
+		},
+		"PushAsOperator(": {"internal/git/operator.go": 1, "internal/delivery/push.go": 1},
+		"OpenPush(":       {"internal/delivery/push.go": 1, "internal/cli/push.go": 1},
+		"runPush":         {"internal/cli/push.go": 2, "internal/cli/groups.go": 1}, // the comment, the function and the command
+		`"gh"`:            {}, `"glab"`: {}, "api.github.com": {},
+	}
 	files := 0
 	for _, dir := range []string{"../../internal", "../../cmd"} {
 		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -44,12 +58,9 @@ func TestOdinHasNoRemoteOfAHost(t *testing.T) {
 			}
 			files++
 			b, err := os.ReadFile(p)
-			for _, word := range []string{`"push"`, `"gh"`, `"glab"`, "api.github.com"} {
-				if word == `"push"` && filepath.ToSlash(p) == "../../internal/runcopy/list.go" {
-					continue // the name of a folder
-				}
-				if strings.Contains(string(b), word) {
-					t.Errorf("%s holds %s", p, word)
+			for word, in := range known {
+				if n, want := strings.Count(string(b), word), in[strings.TrimPrefix(filepath.ToSlash(p), "../../")]; n != want {
+					t.Errorf("%s holds %s %d time(s), want %d", p, word, n, want)
 				}
 			}
 			return err

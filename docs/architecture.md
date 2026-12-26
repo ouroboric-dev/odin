@@ -237,6 +237,17 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `doctor` and the lists (`runview.Reader.Work` is the work folder that they look for copies in) ask `Undelivered` too, and
   say nothing while a ygg holds the run's lock, since that one may be delivering. The status of `run report --redact` leaves the reasons
   out: they name folders.
+- Pushes with `ygg run push` alone (`internal/cli/push.go`, `internal/delivery/push.go`). `git.PushAsOperator` is the one host git with the
+  operator's own settings: it takes the variables that `git rev-parse --local-env-vars` lists, and `GIT_NAMESPACE`, out of the environment, switches every hook
+  off, and pushes one commit to `refs/heads/ygg/<run-id>`, without force, tags or submodules. `TestOnlyPushUsesTheOperatorsSettings` fails when another function starts `git` itself.
+  It pushes the commit by its id, so a branch that moves while git asks for a password changes nothing. `OpenPush` refuses before
+  any push, with the run's lock held: it compares each `git_dir` of `delivery.json` with the one that Odin works out from `copy.json`, and reads the
+  ledgers of the run and of the project's runs in place for a session with no `sandbox_up`; a ledger that cannot be read counts as one. `Push.Do` then goes on whatever becomes of one repository. A
+  repository is pushed when its branch is still where the delivery put it. A `kept` leaf goes through a new bare repository in `<work>/push/`
+  (`runcopy.PushFolder`), into which Odin's own git fetches the commit from the copy, to `Copy.LeafAddress`: the address in `.gitmodules` of the start commit, judged by `git.CheckURL`
+  and with no password or token. The project waits while its branch has a submodule that the start commit lacks. Each push that arrived is written
+  into `delivery.json` at once (`pushed`, `pushed_at`), so after a kill the next one repeats at most a push that changes nothing. The remote is never asked what it has. What it prints is
+  cut to 200 lines, loses the user part of an address over http, and never stands on a line of `ygg`.
 - Lists the runs of a project (`runcopy.RunsOf`): those in place in it and those of every copy whose `copy.json` names it, links
   resolved, in the order of their ids. The range of `view metrics`, `view board`, `run rm` and `run clean` with `--project`,
   `run report --redact` with no id, `graph` and `doctor` read it (`projectRuns` in `internal/cli`). A `copy.json` that cannot be
@@ -313,7 +324,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   that cannot be read refuses the removal.
 - Surveys the copies for `doctor --host` (`runcopy.Look`): a count and the bytes, what a killed `ygg` left in `runs/` and `push/`
   that nothing changed for a day, and folders that can hold work and that no command can use. In `runs/` it looks only at folders
-  whose name is a run id, and only for those does `doctor` print an `rm -r`. It removes nothing.
+  whose name is a run id. `doctor` prints an `rm -r` only for those, and for a folder in `push/` whose name `ygg run push` gave (`runcopy.IsPushFolder`). It removes nothing.
 - Finds the merge of a delivered change in what the operator last fetched (`internal/delivery`, `delivery.FindMerge`; no
   command uses it yet). It reads the default branch of `origin` as the remote-tracking ref has it, never the local
   branch of that name, or `main` in a repository with no remote (`runcopy.Fetched`), and looks at the newest 1,000
@@ -1046,7 +1057,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   hooks in its config and ignores the setting. Git 2.54 has them without the setting, so Odin refuses to run it and asks for 2.55.
   A test compares the list with the documentation of the installed git, so an event that a later git adds fails there.
   One exception: when git pushes to a repository on the same machine, that repository's own hooks run on the receiving side, since
-  git drops these settings there. No command of Odin pushes.
+  git drops these settings there. `ygg run push` is the one command of Odin that pushes.
 - Puts the task's diff in every task reviewer's prompt (change review-diff). A read-only reviewer has no shell, so
   it cannot run `git diff`. Odin records the leaf's commit in the loop's record (`LoopRecord.Base`) when the loop
   starts, keeps it across resumes (a state without it records the leaf's commit when the loop next runs), and

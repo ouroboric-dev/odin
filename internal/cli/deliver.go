@@ -187,7 +187,8 @@ func linesOf(place runcopy.Place, id string, d *schema.Delivery) (l deliveryLine
 		case r.State == "pending":
 			l.pending = append(l.pending, line("NOT DELIVERED: "+sentence(cmp.Or(r.Reason, "the delivery was stopped"))))
 		case r.State == "kept":
-			l.kept = append(l.kept, line(fmt.Sprintf("stays in the run's copy, %s: it is not checked out in the project", shown(filepath.Join(place.Dir, r.Path)))))
+			l.kept = append(l.kept, line(fmt.Sprintf("stays in the run's copy, %s: it is not checked out in the project. This pushes it from there: %s",
+				shown(filepath.Join(place.Dir, r.Path)), run.Command("", "run push", id))))
 		case r.Reason != "":
 			l.look = append(l.look, line(at+". Look first: "+sentence(r.Reason)))
 		case !there:

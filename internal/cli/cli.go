@@ -58,6 +58,7 @@ const usage = `usage:
   ygg run        record  <run-id> [--project <dir>]
   ygg run        report  <run-id> [--commit] [--project <dir>]
   ygg run        report  [<run-id>] --redact [--config <factory.yaml>] [--output <file>] [--project <dir>]
+  ygg run        push    <run-id> [--project <dir>]
   ygg run        rm [<run-id>...] [--level forget|run|clone] [--older-than <duration>] [--state <state>] [--workspace <name>] [--project <dir>] [--config <factory.yaml> | --no-containers] [--dry-run] [--apply] [--skip-refused] [--discard-unpushed]
   ygg run        clean [--project <dir> | --workspace <name>] [--config <factory.yaml>] [--apply]
   ygg view       status  <run-id> [--watch [--interval <duration>]] [--project <dir>]
@@ -77,7 +78,7 @@ const usage = `usage:
   ygg models     [--models <file>] [--folder <dir>] start | stop | status | load <name> | template <name> | clean [--state] [--weights]
   ygg models     preset <models.yaml> | server <models.yaml> [--config <factory.yaml>] | sources <models.yaml> | image [--cuda-arch <list>] | build [--cuda-arch <list>] [--config <factory.yaml>]   (advanced)
   ygg sandbox    build (--realm <name|dir>)... | --all [--config <factory.yaml>]
-exit codes: 0 done, 1 a node failed, or a branch could not be delivered, 2 refused, 3 stopped at an approval point, 4 paused: the provider takes no more requests for now,
+exit codes: 0 done, 1 a node failed, or a branch could not be delivered or pushed, 2 refused, 3 stopped at an approval point, 4 paused: the provider takes no more requests for now,
   5 done, with tasks given up (unattended)
 `
 
