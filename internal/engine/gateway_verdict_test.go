@@ -848,7 +848,7 @@ func TestTheRejectedTokensCommandFindsTheRun(t *testing.T) {
 type lostGateway struct{}
 
 func (lostGateway) Error() string {
-	return "the gateway ended 4 times in 10 minutes (last: made up). This is a fault of the factory, and no attempt was spent. Until the resume, a leaf holds the uncommitted work of its session. Run: ygg doctor. Then: ygg run resume r1 --project /made/up"
+	return "the gateway ended 4 times in 10 minutes (last: made up). This is a fault of the factory, and no attempt was spent. Until the resume, a leaf may hold uncommitted work of its session. Run: ygg doctor. Then: ygg run resume r1 --project /made/up"
 }
 func (lostGateway) Is(target error) bool { return target == gateway.ErrGivenUp }
 

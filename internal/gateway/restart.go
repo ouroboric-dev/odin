@@ -7,10 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	gleipnir "github.com/ouroboric-dev/gleipnir/gateway"
 )
@@ -59,10 +62,16 @@ func (g *Gateway) spawn(ctx context.Context, address, token string) *generation 
 	select {
 	case <-g.stop: // a start that came back after Close gave up on it gets no token
 		if err == nil {
+			// Nothing reads it, so its end is not waited for: its input is closed and its container removed.
+			g.broke(gen, errClosed)
+			_ = proc.stdin.Close()
+			go func() { // its client is waited for, so that none is left as a zombie
+				_, _ = io.Copy(io.Discard, proc.stdout)
+				proc.wait()
+			}()
 			after, cancel := context.WithTimeout(context.Background(), g.o.closing)
 			defer cancel()
-			_ = g.remove(after, gen)
-			g.broke(gen, errClosed)
+			_ = g.discard(after, proc)
 		}
 		return gen
 	default:
@@ -264,7 +273,18 @@ func (g *Gateway) join(ctx context.Context, gen *generation) (failed string, err
 	case ended():
 		return failed, nil
 	}
-	return "the engine gave no address for it", nil
+	return "the engine gave no address for it: " + oneLine(err.Error()), nil
+}
+
+// oneLine makes the engine's words safe to print: one line, and no control or format character, which a terminal would
+// act on. It is the rule of metrics.Clean, which this package cannot import.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
 }
 
 // supervise starts the gateway again each time it ends, until Close or until ygg gives up.
@@ -347,7 +367,7 @@ func (g *Gateway) giveUp(times int, span time.Duration, last string) error {
 	g.mu.Unlock()
 	held := ""
 	if ran {
-		held = "Until the resume, a leaf holds the uncommitted work of its session. "
+		held = "Until the resume, a leaf may hold uncommitted work of its session. "
 	}
 	g.log.gaveUp(times, last)
 	// The command ends the message, with nothing after it: it can end in a path.

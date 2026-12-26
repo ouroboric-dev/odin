@@ -1196,7 +1196,7 @@ names a need for it.
 - **When `ygg` gives up:** at the fourth end within ten minutes, at the tenth end of the gateway's life, and after three
   first starts that fail. A start that fails counts as an end. These counts are of one `ygg`: they start again at a
   resume. The live sessions end, and the run stops with `the gateway ended N times in M minutes (last: <reason>). This is
-  a fault of the factory, and no attempt was spent. Until the resume, a leaf holds the uncommitted work of its session.
+  a fault of the factory, and no attempt was spent. Until the resume, a leaf may hold uncommitted work of its session.
   Run: ygg doctor. Then: <command>`, where the sentence about the leaf is there only when a session ran, and the command
   is the run's own `ygg run resume`, with no other hint under it and nothing after it.
 - **The end.** The container and the network are removed when the run ends, is interrupted or panics. A container that
@@ -1237,7 +1237,7 @@ interrupted. A session without a gateway is judged by its adapter alone. The fir
   no answer. When the gateway's report did not come, the lines that it wrote before stand for it.
 - **A fault of the factory** and a 429 spend no loop attempt. The message names what was refused, or the provider's
   status and error type. A message that stops or pauses the run says that the leaf holds the uncommitted work until
-  the resume. After the refusal of a path, query, field, type, value, model, encoding or upgrade, the same build would
+  the resume; that of a gateway given up says that a leaf may hold it. After the refusal of a path, query, field, type, value, model, encoding or upgrade, the same build would
   refuse again: the message says so, and the hint to
   resume is not printed under it.
 - **The message of a pause** gives the header's value, and says that a quota is used up only for `rejected`.

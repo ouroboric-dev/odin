@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -200,9 +202,11 @@ func TestAGatewayThatDiesBeforeItsAddress(t *testing.T) {
 	}
 
 	w = newWorld()
-	w.addr = func(int) (string, error) { return "", errors.New(raw) }
+	w.addr = func(int) (string, error) { return "", errors.New("\x1b[31m" + raw + "\nof two lines\u202e") }
 	_, err := Open(t.Context(), w.options())
-	if !errors.Is(err, ErrGivenUp) || strings.Contains(err.Error(), raw) || !strings.Contains(err.Error(), "address") {
+	// The engine's words are there, as one line that no terminal acts on.
+	const cleaned = "the engine gave no address for it: [31m" + raw + " of two lines)"
+	if !errors.Is(err, ErrGivenUp) || !strings.Contains(err.Error(), cleaned) {
 		t.Errorf("Open() = %v", err)
 	}
 	if w.started() != 3 || len(w.running) != 0 || len(w.networks) != 0 {
@@ -513,4 +517,140 @@ func TestTheEnginesClientThatLeavesAChild(t *testing.T) {
 			t.Error("the call succeeded")
 		}
 	})
+}
+
+func TestAStartThatReturnsAfterClose(t *testing.T) {
+	t.Parallel()
+	const second = "ygg-gateway-20261225-100000-abc123-1"
+	// The second start returns when the test says.
+	held := func(closing time.Duration) (w *world, g *Gateway, release func()) {
+		w = newWorld()
+		hold := make(chan struct{})
+		release = sync.OnceFunc(func() { close(hold) })
+		t.Cleanup(release)
+		w.starter = func(n int) error {
+			if n > 1 {
+				<-hold
+			}
+			return nil
+		}
+		o := w.options()
+		if closing > 0 {
+			o.closing = closing
+		}
+		g = open(t, o)
+		w.end(1)
+		until(t, "the second start", func() bool { return w.started() == 2 })
+		return w, g, release
+	}
+	gone := func(w *world) {
+		t.Helper()
+		until(t, "the late gateway is removed", func() bool {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return !w.running[second]
+		})
+		if got := w.sent(2); len(got) != 0 {
+			t.Errorf("a gateway that started after Close got %q", got)
+		}
+	}
+
+	w, g, release := held(100 * time.Millisecond)
+	inTime(t, "Close", func() { _ = g.Close() })
+	release()
+	gone(w)
+
+	// One that comes back just after Close began holds it for no time.
+	w, g, release = held(0)
+	go func() { <-g.stop; release() }()
+	inTime(t, "Close", func() {
+		if err := g.Close(); err != nil {
+			t.Errorf("Close() = %v", err)
+		}
+	})
+	gone(w)
+}
+
+func TestASessionLearnsThatItGaveUp(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	later := func(n int) bool { return n > 1 }
+	w.mute, w.hangs = later, later
+	w.reply = func(w *world, key string, value map[string]any, say func(string)) {
+		if key == "end" && w.started() > 1 {
+			return // a start that hangs says nothing
+		}
+		good(w, key, value, say)
+	}
+	w.released(t)
+	o := short(w.options())
+	o.endWait = 3 * time.Second
+	g := open(t, o)
+	s := begin(t, g)
+	w.end(1)
+	until(t, "the last start", func() bool { return w.started() == 4 })
+	inTime(t, "End", func() {
+		if _, err := s.End(t.Context()); !errors.Is(err, ErrGivenUp) {
+			t.Errorf("End() at the last start = %v", err)
+		}
+	})
+}
+
+func TestAStartsCallsHaveALimit(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	o := short(w.options())
+	var starts atomic.Int32
+	o.start = func(ctx context.Context, e gleipnir.Engine, s gleipnir.Spec) (*process, error) {
+		if starts.Add(1) == 2 {
+			<-ctx.Done() // an engine that does not answer
+			return nil, ctx.Err()
+		}
+		return w.start(ctx, e, s)
+	}
+	g := open(t, o)
+	w.end(1)
+	until(t, "a start after the one that did not return", func() bool { return starts.Load() == 3 && g.up() })
+}
+
+func TestAGoodStartEndsTheWaits(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	w.starter = func(n int) error {
+		if n == 2 {
+			return errors.New("made-up engine failure")
+		}
+		return nil
+	}
+	o := w.options()
+	o.retryWait = 500 * time.Millisecond
+	g := open(t, o)
+	w.end(1)
+	until(t, "the start after the failed one", func() bool { return w.started() == 3 && g.up() })
+	at := time.Now()
+	w.end(3) // the one that was ready
+	until(t, "the next start", func() bool { return w.started() == 4 })
+	if d := time.Since(at); d >= 500*time.Millisecond {
+		t.Errorf("a gateway that had been ready was started again after %s", d)
+	}
+}
+
+func TestTheLogsRestIsWrittenWhenTheGatewayEnds(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	o := w.options()
+	o.Log = filepath.Join(t.TempDir(), "gateway.jsonl")
+	g := open(t, o)
+	w.mu.Lock()
+	say := w.say
+	w.mu.Unlock()
+	for range 103 {
+		say(`{"refused":{"name":"","path":"/v1/messages","status":401,"kind":"a placeholder"}}`)
+	}
+	begin(t, g) // what was said before is read now
+	w.restart(t, 1)
+	lines, _ := logged(t, o.Log) // before Close, which counts too
+	if rest := of(lines, "refused-rest", ""); len(rest) != 1 || rest[0]["n"] != 3.0 {
+		t.Errorf("the count at the gateway's end: %v", rest)
+	}
 }

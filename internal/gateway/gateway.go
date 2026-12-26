@@ -573,6 +573,8 @@ func (s *Session) End(ctx context.Context) (*Ended, error) {
 			default:
 				return came(gen.why)
 			}
+		case <-g.givenUp: // the client of the last start may never end
+			return came(g.lost)
 		case <-wait.C:
 			if rest := g.o.rejectWait - time.Since(from); s.unauthorized.Load() && rest > 0 {
 				wait.Reset(rest)

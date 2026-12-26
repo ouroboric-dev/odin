@@ -184,7 +184,7 @@ func TestWhileItIsDown(t *testing.T) {
 
 const (
 	fault = ". This is a fault of the factory, and no attempt was spent. "
-	held  = "Until the resume, a leaf holds the uncommitted work of its session. "
+	held  = "Until the resume, a leaf may hold uncommitted work of its session. "
 	then  = "Run: ygg doctor. Then: ygg run resume 20261225-100000-abc123"
 	tail  = fault + held + then // of a run with a session that ran
 )
