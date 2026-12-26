@@ -77,7 +77,7 @@ func TestRunPushOutput(t *testing.T) {
 	if code, out, errOut := ygg(t, "run", "resume", id); code != ExitDone || !strings.Contains(out, "This pushes it from there: ygg run push "+id+"\n") {
 		t.Fatalf("the delivery: exit %d:\n%s%s", code, out, errOut)
 	}
-	refuses("a run with no sandbox", []string{id}, "run "+id+" had no sandbox", "\n    git --git-dir="+filepath.Join(dir, ".git")+" push origin ygg/"+id+"\n",
+	refuses("a run with no sandbox", []string{id}, "run "+id+" had a session with no sandbox", "\n    git --git-dir="+filepath.Join(dir, ".git")+" push origin ygg/"+id+"\n",
 		"\"repos/app\" is not checked out in the project")
 
 	ledger := filepath.Join(records, "ledger.jsonl")
@@ -138,6 +138,24 @@ func TestRunPushOutput(t *testing.T) {
 		if got := gitIn(t, remote, "rev-parse", "refs/heads/ygg/"+id); got != d.Repositories[i].Landed {
 			t.Errorf("%s has %s", remote, got)
 		}
+	}
+
+	// A run that is not done lands more, which no push has yet.
+	saved, err := run.LoadStateToRead(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Status = run.StatusStopped
+	if err := saved.Save(records); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = ygg(t, "run", "push", id)
+	if want := "Run " + id + " is not done: what it lands from here on needs another push. This says where it stands: ygg view status " + id + "\n"; code != ExitDone || !strings.HasSuffix(out, want) {
+		t.Errorf("a run that is not done: exit %d:\n%s%s\nwant the end\n%s", code, out, errOut, want)
+	}
+	saved.Status = run.StatusDone
+	if err := saved.Save(records); err != nil {
+		t.Fatal(err)
 	}
 
 	// What landed after the delivery is said, and not pushed.

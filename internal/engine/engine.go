@@ -732,7 +732,7 @@ func checkReadOnly(ctx context.Context, r *run.Run, sp sessionSpec, ev gungnir.E
 // failed with no retry loop (spec §12), and a resume tries again.
 type sandboxFailure struct{ err error }
 
-func (f *sandboxFailure) Error() string { return "the sandbox didn't start: " + f.err.Error() }
+func (f *sandboxFailure) Error() string { return run.SandboxNotStarted + f.err.Error() }
 func (f *sandboxFailure) Unwrap() error { return f.err }
 
 // sandboxStart classifies an error from starting a sandbox: a configuration that breaks the

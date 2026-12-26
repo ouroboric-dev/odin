@@ -399,6 +399,56 @@ func TestPushOfALeafThatIsNotCheckedOut(t *testing.T) {
 			r.noPushes(t)
 		})
 	}
+	// What the copy and delivery.json say of the commit is compared.
+	theirs := func(t *testing.T, r result) string { return filepath.Join(r.place.Dir, ".git", "modules", "engine/a") }
+	for name, c := range map[string]struct {
+		change func(t *testing.T, r result, landed string)
+		want   string
+	}{
+		"objects that the copy borrows": {func(t *testing.T, r result, _ string) {
+			put(t, filepath.Join(theirs(t, r), "objects", "info", "alternates"), filepath.Join(r.project, ".git", "objects")+"\n")
+		}, "objects/info/alternates"},
+		"another repository that the copy leads to": {func(t *testing.T, r result, _ string) {
+			put(t, filepath.Join(theirs(t, r), "commondir"), ".\n")
+		}, "commondir"},
+		"a commit beside the main of the copy": {func(t *testing.T, r result, landed string) {
+			beside := gitIn(t, r.base, "--git-dir="+theirs(t, r), "commit-tree", "-p", landed, "-m", "beside", landed+"^{tree}")
+			edit(t, r, func(d *schema.Delivery) { d.Repositories[0].Landed = beside })
+		}, "is not on the main"},
+		"a history that does not come from the start": {func(t *testing.T, r result, landed string) {
+			alone := gitIn(t, r.base, "--git-dir="+theirs(t, r), "commit-tree", "-m", "alone", landed+"^{tree}")
+			gitIn(t, r.base, "--git-dir="+theirs(t, r), "update-ref", "refs/heads/main", alone)
+			edit(t, r, func(d *schema.Delivery) { d.Repositories[0].Landed = alone })
+		}, "does not come from"},
+		"a history that does not come from the start of its part": {func(t *testing.T, r result, landed string) {
+			later := gitIn(t, r.base, "--git-dir="+theirs(t, r), "commit-tree", "-p", landed+"^", "-m", "merged", landed+"^{tree}")
+			r.state.Parts = []run.PartRecord{{Part: schema.Part{Repository: "engine/a"}, Start: later}}
+		}, "does not come from"},
+	} {
+		t.Run("refused is "+name, func(t *testing.T) {
+			r, bare, landed := start(t, "")
+			c.change(t, r, landed)
+			p := r.push(t)
+			p.want(t, false, "engine/a not pushed, . pushed")
+			holds(t, "the line", p.lines["engine/a"].Why, c.want)
+			same(t, "the remote", at(t, bare), "")
+			r.noPushes(t)
+		})
+	}
+	t.Run("a commit that the run recorded, and one behind the main of the copy", func(t *testing.T) {
+		r, bare, landed := start(t, "")
+		before := gitIn(t, r.base, "--git-dir="+theirs(t, r), "rev-parse", landed+"^")
+		gitIn(t, r.base, "--git-dir="+theirs(t, r), "update-ref", "refs/heads/main", before)
+		r.push(t).want(t, false, "engine/a not pushed, . pushed")
+		r.state.Leaves = map[string]run.LeafRecord{"engine/a": {Landed: landed}}
+		r.push(t).want(t, true, "engine/a pushed, . was pushed")
+		same(t, "the remote", at(t, bare), landed)
+
+		r, bare, landed = start(t, "")
+		r.land(t, "engine/a", "two.txt")
+		r.push(t).want(t, true, "engine/a pushed, . pushed")
+		same(t, "the remote", at(t, bare), landed)
+	})
 	t.Run("a push that is refused, and one that is stopped", func(t *testing.T) {
 		r, bare, landed := start(t, "")
 		theirs := filepath.Join(bare, "hooks", "pre-receive")
@@ -625,14 +675,16 @@ func TestPushRefusals(t *testing.T) {
 			}
 		}, func(result) []string { return []string{"ygg view status " + runID} }},
 		"no sandbox": {func(t *testing.T, r *result) { records(t, r.runDir, aSession) },
-			func(r result) []string { return append(byHand(r), runID+" had no sandbox") }},
+			func(r result) []string { return append(byHand(r), runID+" had a session with no sandbox") }},
 		"no ledger": {func(t *testing.T, r *result) {
 			if err := os.Remove(filepath.Join(r.runDir, "ledger.jsonl")); err != nil {
 				t.Fatal(err)
 			}
 		}, func(r result) []string { return append(byHand(r), "cannot tell whether run "+runID) }},
 		"a run in place with no sandbox": {func(t *testing.T, r *result) { records(t, run.Dir(r.project, other), aSession) },
-			func(r result) []string { return append(byHand(r), other+", which worked in place", "no sandbox") }},
+			func(r result) []string {
+				return append(byHand(r), other+", which worked in place", "had a session with no sandbox")
+			}},
 		"a run in place whose ledger cannot be read": {func(t *testing.T, r *result) {
 			put(t, filepath.Join(run.Dir(r.project, other), "ledger.jsonl"), "x\n")
 		}, func(r result) []string { return append(byHand(r), "cannot tell whether run "+other) }},
@@ -650,6 +702,38 @@ func TestPushRefusals(t *testing.T) {
 			holds(t, "the refusal", err.Error(), c.words(r)...)
 			for path := range landed {
 				same(t, "the remote of "+path, at(t, r.remote(t, path)), "")
+			}
+		})
+	}
+	// A run goes on with another config, and gets its sandbox or loses it.
+	event := func(name gungnir.EventName) gungnir.Event { return gungnir.Event{Name: name} }
+	begins := gungnir.Event{Name: gungnir.EventNodeStarted, Adapter: "scripted"}
+	started, resumed, changed := event(gungnir.EventRunStarted), event(gungnir.EventRunResumed), event(gungnir.EventConfigChanged)
+	noStart := gungnir.Event{Name: gungnir.EventRunFailed, Node: "a", Result: "node a: " + run.SandboxNotStarted + "podman: connection refused"}
+	for name, c := range map[string]struct {
+		events []gungnir.Event
+		open   bool
+	}{
+		"a sandbox only after a resume":                         {[]gungnir.Event{started, begins, aSession, resumed, begins, aSandbox, aSession}, true},
+		"no sandbox any more after a resume":                    {[]gungnir.Event{started, begins, aSandbox, aSession, resumed, begins, aSession}, true},
+		"no sandbox any more after an approval":                 {[]gungnir.Event{started, begins, aSandbox, aSession, changed, begins, aSession}, true},
+		"no sandbox in the middle":                              {[]gungnir.Event{started, begins, aSandbox, aSession, resumed, aSession, resumed, aSandbox, aSession}, true},
+		"a session that a kill cut off":                         {[]gungnir.Event{started, begins, resumed, begins, aSandbox, aSession}, true},
+		"a sandbox each time":                                   {[]gungnir.Event{started, begins, aSandbox, aSession, resumed, begins, aSandbox, aSession}, false},
+		"a stretch with no session":                             {[]gungnir.Event{started, begins, aSandbox, aSession, changed, resumed}, false},
+		"a sandbox that did not start, so no session ran in it": {[]gungnir.Event{started, begins, noStart, resumed, begins, aSandbox, aSession}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := ready(t, "engine/a")
+			records(t, r.runDir, c.events...)
+			_, err := OpenPush(t.Context(), r.place, r.state, r.runDir)
+			if c.open {
+				if err == nil {
+					t.Fatal("the push is not refused")
+				}
+				holds(t, "the refusal", err.Error(), append(byHand(r), runID+" had a session with no sandbox")...)
+			} else if err != nil {
+				t.Errorf("the push is refused: %v", err)
 			}
 		})
 	}

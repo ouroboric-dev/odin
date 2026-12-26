@@ -476,9 +476,16 @@ what git and the remote say after `git says:`, and prints one line for each repo
 `already pushed`, also when the branch is gone from the remote. The exit code is 1 when something was not pushed, and its line says what to do: a
 remote that refused, a repository that did not get the work yet, a branch that you moved or removed. The others are pushed all the same. A
 repository that the run created is not pushed yet, and neither is a project whose branch points at one, since nobody else could get it: the
-lines have the commands to do it by hand. A push is refused with 2 for a run in place, for a run of which nothing was delivered, and when the run, or a
-run in place that the project still has the records of, had sessions and no sandbox: such a run could write to any folder of yours. The refusal then has the `git push` commands
+lines have the commands to do it by hand. While the run is not done, a last line says that what it lands later needs another push. A push is refused with 2 for a run in place, for a run of which nothing was delivered, and when the run, or a
+run in place that the project still has the records of, had a session with no sandbox, also when it had one before or after: such a run could write to any folder of yours. The refusal then has the `git push` commands
 to give yourself, once you have looked.
+
+Three things to know of a push:
+
+- The address in a line of `ygg` is the one of the remote. A `pushInsteadOf` or `insteadOf` in your git config can send the push elsewhere: the line
+  `git says: To …` has the address that git used.
+- Git LFS uploads its files in a `pre-push` hook, which is off here. In a repository with LFS, run `git lfs push <remote> ygg/<run-id>` there yourself.
+- A `kill` of `ygg` while git asks for a password can leave the terminal without echo: `stty sane` brings it back.
 
 `--project` names a project umbrella. A project is usually its own tree, its `umbrella.yaml` setting
 `root: true`; inside a company umbrella, every umbrella above it lists the one below, up to the one

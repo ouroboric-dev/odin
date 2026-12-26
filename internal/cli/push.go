@@ -85,6 +85,9 @@ func (c *command) runPush(args []string) int {
 		shell.Tell(c.out, "The run landed more since its work was put into your repositories. This puts the rest there, and then a push takes it: %s\n", run.Command("", "run resume", id))
 		all = false
 	}
+	if s.Status != run.StatusDone {
+		shell.Tell(c.out, "Run %s is not done: what it lands from here on needs another push. This says where it stands: %s\n", id, run.Command("", "view status", id))
+	}
 	if !all {
 		return ExitFailed
 	}

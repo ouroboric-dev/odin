@@ -119,14 +119,14 @@ func (u *Push) compare(ctx context.Context) error {
 	return nil
 }
 
-// sandboxed refuses the push when this run, or one in place that the project still has the records of, had sessions and no sandbox:
+// sandboxed refuses the push when this run, or one in place that the project still has the records of, had a session with no sandbox:
 // such a run could write any folder of the operator, what ygg reads here too.
 func (u *Push) sandboxed(ctx context.Context) error {
 	why := ""
 	if open, err := hadNoSandbox(u.runDir, true); err != nil {
 		why = fmt.Sprintf("ygg cannot tell whether run %s had a sandbox (%s)", u.state.ID, shell.Shown(err.Error()))
 	} else if open {
-		why = fmt.Sprintf("run %s had no sandbox", u.state.ID)
+		why = fmt.Sprintf("run %s had a session with no sandbox", u.state.ID)
 	}
 	if why == "" {
 		list, _, err := runcopy.RunsOf("", u.place.Project)
@@ -137,7 +137,7 @@ func (u *Push) sandboxed(ctx context.Context) error {
 			if open, err := hadNoSandbox(r.Records(), false); err != nil {
 				why = fmt.Sprintf("ygg cannot tell whether run %s, which worked in place in %s, had a sandbox (%s)", r.ID, shell.Shown(r.Dir), shell.Shown(err.Error()))
 			} else if open {
-				why = fmt.Sprintf("run %s, which worked in place in %s, had no sandbox", r.ID, shell.Shown(r.Dir))
+				why = fmt.Sprintf("run %s, which worked in place in %s, had a session with no sandbox", r.ID, shell.Shown(r.Dir))
 			}
 			if why != "" {
 				break
@@ -165,21 +165,35 @@ func (u *Push) sandboxed(ctx context.Context) error {
 	return errors.New(strings.Join(lines, "\n"))
 }
 
-// hadNoSandbox reports whether the run with the records in dir had a session and never a sandbox. A run whose ledger is gone is an
-// error, but for a folder that holds no run at all, when it may be one.
+// hadNoSandbox reports whether the run with the records in dir had a session with no sandbox. The config decides that there is one, and a
+// command that goes on with the run may bring another, so each stretch of the ledger is judged for itself: one ends where the run goes on or
+// its config changes. A command stops its sandboxes when it ends, so each stretch with a session has a sandbox_up of its own. A session is
+// logged before its sandbox starts: when that failed, the ledger says so, and the session did not run. A run whose ledger is gone is
+// an error, but for a folder that holds no run at all, when it may be one.
 func hadNoSandbox(dir string, must bool) (bool, error) {
 	file := filepath.Join(dir, "ledger.jsonl")
-	session, err := ledger.Has(file, func(e gungnir.Event) bool { return e.Adapter != "" })
+	session, sandbox := false, false // of the stretch
+	open, err := ledger.Has(file, func(e gungnir.Event) bool {
+		switch {
+		case e.Name == gungnir.EventRunStarted || e.Name == gungnir.EventRunResumed || e.Name == gungnir.EventConfigChanged:
+			if session && !sandbox {
+				return true
+			}
+			session, sandbox = false, false
+		case e.Name == gungnir.EventSandboxUp,
+			e.Name == gungnir.EventRunFailed && strings.HasPrefix(e.Result, "node "+e.Node+": "+run.SandboxNotStarted):
+			sandbox = true
+		case e.Adapter != "":
+			session = true
+		}
+		return false
+	})
 	if errors.Is(err, fs.ErrNotExist) && !must {
 		if _, none := os.Lstat(filepath.Join(dir, "run.json")); errors.Is(none, fs.ErrNotExist) {
 			return false, nil
 		}
 	}
-	if err != nil || !session {
-		return false, err
-	}
-	up, err := ledger.Has(file, func(e gungnir.Event) bool { return e.Name == gungnir.EventSandboxUp })
-	return !up, err
+	return open || session && !sandbox, err
 }
 
 // byHand is the command with which a person pushes the run's branch from the repository of e.
@@ -243,6 +257,9 @@ func (u *Push) one(ctx context.Context, e *entry, line PushLine, tell func(PushL
 			return line, fmt.Errorf("%w. Check the leaf out in the project, fetch the commit from %s, and push it from there", err, e.GitDir)
 		}
 		line.To = p.Remote
+		if err := u.inCopy(ctx, e); err != nil {
+			return line, err
+		}
 		folder, err := runcopy.PushFolder(u.place)
 		if err != nil {
 			return line, err
@@ -253,6 +270,11 @@ func (u *Push) one(ctx context.Context, e *entry, line PushLine, tell func(PushL
 		}
 		if err := bring(ctx, &entry{DeliveredRepo: e.DeliveredRepo, source: e.GitDir}, folder); err != nil {
 			return line, err
+		}
+		if from, err := ask(ctx, folder, "merge-base", u.startOf(e.Path), e.Landed); err != nil {
+			return line, err
+		} else if from != u.startOf(e.Path) {
+			return line, fmt.Errorf("the commit %s does not come from %s, where the run started, so ygg cannot tell that it is the run's work: look at it in %s", e.Landed, u.startOf(e.Path), e.GitDir)
 		}
 		step("made the folder of " + e.Path)
 		p.GitDir, p.Dir = folder, folder
@@ -291,6 +313,35 @@ func (u *Push) one(ctx context.Context, e *entry, line PushLine, tell func(PushL
 	}
 	line.State = Pushed
 	return line, nil
+}
+
+// startOf is the commit that the run's work in the leaf at path begins at: that of its part, in a run of several.
+func (u *Push) startOf(path string) string {
+	for _, p := range u.state.Parts {
+		if p.Repository == path && p.Start != "" {
+			return p.Start
+		}
+	}
+	return u.place.Copy.Leaves[path].Start
+}
+
+// inCopy is an error unless the commit of e, a leaf that is not checked out, is work that landed in the run's copy, in a repository there
+// that has all its objects itself: one that borrows them could bring the commits of another repository of the operator.
+func (u *Push) inCopy(ctx context.Context, e *entry) error {
+	for _, name := range []string{"objects/info/alternates", "commondir"} {
+		if _, err := os.Lstat(filepath.Join(e.GitDir, name)); err == nil {
+			return fmt.Errorf("its repository in the run's copy, %s, has a file %s, which leads git to another repository, and ygg made none: nothing of it is pushed. Look at it first", e.GitDir, name)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if u.state.Leaves[e.Path].Landed == e.Landed {
+		return nil
+	}
+	if on, err := ask(ctx, e.GitDir, "merge-base", e.Landed, mainRef); err != nil || on == e.Landed {
+		return err
+	}
+	return fmt.Errorf("the commit %s is not on the main of the run's copy, and the run did not record that it landed: look at it in %s", e.Landed, e.GitDir)
 }
 
 func isFolder(dir string) bool {
