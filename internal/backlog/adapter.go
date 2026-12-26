@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
@@ -153,7 +154,19 @@ func (c *Config) Do(ctx context.Context, req gungnir.TrackerRequest) (gungnir.Tr
 func (c *Config) redactText(ans *gungnir.TrackerAnswer) {
 	ans.NotSent, ans.Stale = redact(ans.NotSent, c.Token), redact(ans.Stale, c.Token)
 	item := func(it *gungnir.TrackerWireItem) {
-		it.Title, it.Body = redact(it.Title, c.Token), redact(it.Body, c.Token)
+		texts := []*string{&it.Ref, &it.Key, &it.Title, &it.Body, &it.State, &it.URL, &it.Parent, &it.Priority, &it.Type}
+		for i := range it.DependsOn {
+			texts = append(texts, &it.DependsOn[i])
+		}
+		for i := range it.Labels {
+			texts = append(texts, &it.Labels[i])
+		}
+		if it.Approved != nil {
+			texts = append(texts, &it.Approved.By, &it.Approved.At)
+		}
+		for _, t := range texts {
+			*t = redact(*t, c.Token)
+		}
 	}
 	if ans.Item != nil {
 		item(ans.Item)
@@ -224,24 +237,49 @@ func News(ans gungnir.TrackerAnswer, now time.Time) []string {
 	return lines
 }
 
-// redact puts [REDACTED] for the token in s. It also looks for the token in s without the characters that Tame drops
-// and those of no width, which would else hide it until Tame joins its halves; when it is there, the text comes back
-// without them.
+// redact puts [REDACTED] for the token in s. It also looks for it in a bare copy of s, without the format characters and
+// the nonspacing marks (unicode.Cf and unicode.Mn), which would else hide it. Only the stretch of s that holds it is
+// replaced: the rest stays as written, since in many languages such a mark is part of a letter.
 func redact(s, token string) string {
 	if token == "" {
 		return s
 	}
 	s = strings.ReplaceAll(s, token, "[REDACTED]")
-	bare := strings.Map(func(r rune) rune {
-		if turnsText(r) || r == '\u200b' || r == '\ufeff' || r == '\u00ad' || r == '\u2060' {
-			return -1
-		}
-		return r
-	}, s)
-	if strings.Contains(bare, token) {
-		return strings.ReplaceAll(bare, token, "[REDACTED]")
+	want, _ := bare(token)
+	if want == "" {
+		return s
 	}
-	return s
+	copied, at := bare(s)
+	var out strings.Builder
+	done := 0 // how much of s is written
+	for from := 0; ; {
+		i := strings.Index(copied[from:], want)
+		if i < 0 {
+			break
+		}
+		first, last := from+i, from+i+len(want)-1
+		out.WriteString(s[done:at[first]])
+		out.WriteString("[REDACTED]")
+		done, from = at[last]+1, last+1
+	}
+	out.WriteString(s[done:])
+	return out.String()
+}
+
+// bare is s without its format characters and nonspacing marks, and for each of its bytes the place in s. Bytes that are
+// no UTF-8 are kept.
+func bare(s string) (string, []int) {
+	out, at := make([]byte, 0, len(s)), make([]int, 0, len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.Mn, r) {
+			for k := range size {
+				out, at = append(out, s[i+k]), append(at, i+k)
+			}
+		}
+		i += size
+	}
+	return string(out), at
 }
 
 // turnsText says that r changes the direction of text.
