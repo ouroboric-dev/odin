@@ -1,10 +1,12 @@
 package runcopy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/ouroboric-dev/odin/internal/git"
@@ -19,6 +21,7 @@ type Pin struct {
 	Origin bool   // the default branch is that of an origin, so a fetch brings what was merged there
 	// Default is the name of its default branch, "" when that cannot be told.
 	Default string
+	Head    string // the commit of that branch as last fetched, "" for none
 	Fetch   string // the arguments of a git fetch that can mend that; "" when none can
 }
 
@@ -54,6 +57,7 @@ func (p *Pin) compare(ctx context.Context) error {
 		return err
 	}
 	p.Origin, p.Default = d.refs == originRefs, d.name
+	p.Head = d.head
 	if d.missing != "" {
 		p.Lacks = d.missing
 		return nil
@@ -86,7 +90,28 @@ func (p *Pin) compare(ctx context.Context) error {
 
 // FileAt is the regular file at path in the commit of the repository, nil when it has none there.
 func (p Pin) FileAt(ctx context.Context, path string) ([]byte, error) {
-	out, err := read(ctx, p.GitDir, "--literal-pathspecs", "ls-tree", "-z", p.Commit, "--", filepath.ToSlash(path))
+	return p.fileAt(ctx, p.Commit, path)
+}
+
+// FetchedFile is that file in the default branch as last fetched, and in the commit of the pin when there is no such branch.
+func (p Pin) FetchedFile(ctx context.Context, path string) ([]byte, error) {
+	return p.fileAt(ctx, cmp.Or(p.Head, p.Commit), path)
+}
+
+// CommitOf is the commit that a version of a Go module names, whose go.mod is at the top of the repository: a tag, or the
+// commit at the end of a pseudo-version. It is "" when the repository has none, as last fetched.
+func (p Pin) CommitOf(ctx context.Context, version string) (string, error) {
+	name := "refs/tags/" + strings.TrimSuffix(version, "+incompatible")
+	if m := pseudo.FindStringSubmatch(version); m != nil {
+		name = m[1]
+	}
+	return resolve(ctx, p.GitDir, name)
+}
+
+var pseudo = regexp.MustCompile(`^v[0-9].*[.-][0-9]{14}-([0-9a-f]{12})(?:\+incompatible)?$`)
+
+func (p Pin) fileAt(ctx context.Context, commit, path string) ([]byte, error) {
+	out, err := read(ctx, p.GitDir, "--literal-pathspecs", "ls-tree", "-z", commit, "--", filepath.ToSlash(path))
 	if err != nil {
 		return nil, err
 	}

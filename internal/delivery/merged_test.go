@@ -1185,3 +1185,25 @@ func TestAFailedMergeIsNoAnswer(t *testing.T) {
 		refused(t, f)
 	})
 }
+
+// A person names a commit by its id, on the line of the default branch after the base, and by nothing else.
+func TestNamedMerge(t *testing.T) {
+	f := three(t)
+	want := f.squash()
+	f.elsewhere()
+	f.fetched()
+	name := func(name string) (string, error) {
+		return NamedMerge(t.Context(), filepath.Join(f.dir, ".git"), f.base, name, runBranch)
+	}
+	for _, id := range []string{want, want[:7], want[:20]} {
+		if got, err := name(id); err != nil || got != want {
+			t.Errorf("NamedMerge(%s) = %s, %v; want %s", id, got, err, want)
+		}
+	}
+	for id, word := range map[string]string{"trunk": "no commit id", want[:6]: "no commit id", "HEAD": "no commit id", "--all": "no commit id", strings.ToUpper(want): "no commit id",
+		f.base: "after " + f.base[:12], f.landed: "first-parent line", strings.Repeat("0", 40): "first-parent line"} {
+		if got, err := name(id); err == nil || !strings.Contains(err.Error(), word) {
+			t.Errorf("NamedMerge(%s) = %s, %v; want a refusal with %q", id, got, err, word)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -95,6 +96,46 @@ func findMerge(ctx context.Context, gitDir, base, landed, branch string) (Merge,
 	}
 	f := &finder{repo: repo, gitDir: gitDir, base: base, landed: landed, head: head, tip: tip}
 	return f.find(ctx)
+}
+
+// namedCommit is what a person gives of a commit's id: enough of it to be no word and no other commit.
+var namedCommit = regexp.MustCompile("^[0-9a-f]{7,64}$")
+
+// IsCommitID reports whether name can name a commit by its id. Nothing else names one: a branch can move.
+func IsCommitID(name string) bool { return namedCommit.MatchString(name) }
+
+// NamedMerge is the commit that a person named as the last one of the change, by its id or the start of it. It must be on the
+// first-parent line of the default branch after base, in the repository of gitDir as it was last fetched. Like FindMerge it fetches
+// nothing and changes nothing there.
+func NamedMerge(ctx context.Context, gitDir, base, name, branch string) (string, error) {
+	if !IsCommitID(name) {
+		return "", fmt.Errorf("%q is no commit id: give the whole id, or at least its first 7 characters, in small letters", name)
+	}
+	head, _, err := runcopy.Fetched(ctx, gitDir, branch)
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "ygg-merge-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	repo, err := borrow(ctx, gitDir, dir)
+	if err != nil {
+		return "", err
+	}
+	out, err := repo.Run(ctx, "rev-list", "--first-parent", base+".."+head)
+	if err != nil {
+		return "", err
+	}
+	found := slices.DeleteFunc(strings.Fields(out), func(id string) bool { return !strings.HasPrefix(id, name) })
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no commit %s is on the first-parent line of the default branch, as last fetched, after %.12s, where the part began", name, base)
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("%s is the start of %d commits there: give more of the id", name, len(found))
 }
 
 // borrow makes an empty bare repository in dir that reads the objects of gitDir's. No command in either may use the

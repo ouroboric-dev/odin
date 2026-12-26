@@ -161,12 +161,34 @@ type State struct {
 }
 
 // PartRecord is a part of the plan and how far it is with the others (change changes-across-repositories, R11). It is the one record
-// of what is merged, of what is live and of where a part started: the ledger and delivery.json are never asked.
+// of what is merged, of what is live and of where a part started: the ledger and delivery.json are never asked. A merge is for all that
+// need this part. It counts while the default branch has the work, as last fetched. The words and the tries belong to the stop before this part.
 type PartRecord struct {
 	schema.Part
-	Start  string    `json:"start,omitempty"`  // the commit it started from; empty before it began
-	Merged string    `json:"merged,omitempty"` // the merged commit, found or named
-	LiveAt time.Time `json:"live_at,omitzero"` // when a person said that it is live
+	Start  string     `json:"start,omitempty"`      // the commit it started from; empty before it began
+	Merged string     `json:"merged,omitempty"`     // the merged commit, found or named
+	Words  []LiveWord `json:"live_words,omitempty"` // what a person said is live of the parts that this one needs
+	Tries  []PartTry  `json:"tries,omitempty"`      // the approvals that left the run at the stop, when they say something new
+}
+
+// LiveWord is a person's word on what one need asks to be live. It answers that need, and no need of another part.
+type LiveWord struct {
+	Repository string    `json:"repository"`
+	Asked      string    `json:"asked"` // the live text of the need: another text is asked again
+	At         time.Time `json:"at"`
+}
+
+// PartTry is an approval at part-done after which something was still missing, with what the person gave. Looked are the delivered
+// parts whose merge the person said was there, by approving, and that was not found.
+type PartTry struct {
+	At     time.Time `json:"at"`
+	Looked []string  `json:"looked,omitempty"`
+	Note   string    `json:"note,omitempty"`
+}
+
+// HasLooked reports whether an approval at the stop before this part looked for the merge of repository in vain.
+func (p PartRecord) HasLooked(repository string) bool {
+	return slices.ContainsFunc(p.Tries, func(t PartTry) bool { return slices.Contains(t.Looked, repository) })
 }
 
 // WaitsAt is what a person names to answer the stop at which the run waits: the gate's node, and for a wait between two parts,
