@@ -120,6 +120,10 @@ func TestTheRetroRunsAfterTheGradeAndSeesTotalsOnly(t *testing.T) {
 	if err := g.r.Log(gungnir.Event{Name: gungnir.EventJudged, Result: strconv.Itoa(judged.Score), Time: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
+	// So is the person who answered at part-done, by their login name.
+	if err := g.r.Log(gungnir.Event{Name: gungnir.EventGateApproved, Gate: string(gungnir.GatePartDone), Login: approver, Time: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 	g.grader.Results = tasktest.Results(map[string]string{"a thing is private": "failed"})
 	if out := g.advance(t); out.Status != run.StatusDone {
 		t.Fatalf("Advance() = %+v", out)
@@ -170,7 +174,7 @@ func TestTheRetroRunsAfterTheGradeAndSeesTotalsOnly(t *testing.T) {
 		return nil
 	})
 	for name, body := range seen {
-		for _, w := range append(hiddenWords, judged.Well) {
+		for _, w := range append(hiddenWords, judged.Well, approver) {
 			if strings.Contains(body, w) {
 				t.Errorf("%s holds %q", name, w)
 			}
@@ -193,6 +197,9 @@ func TestTheRetroRunsAfterTheGradeAndSeesTotalsOnly(t *testing.T) {
 	if strings.Contains(led, `"event":"judged"`) {
 		t.Errorf("the ledger's copy holds the operator's judgement:\n%s", led)
 	}
+	if !strings.Contains(text, `"ygg.person.login":"`+approver+`"`) || !strings.Contains(led, `"ygg.gate.name":"part-done"`) {
+		t.Errorf("want the login name in the run's ledger, and the approval without it in the copy:\n%s", led)
+	}
 	if want := strings.Count(text[:started], "\n") - 1; strings.Count(led, "\n") != want {
 		t.Errorf("the ledger's copy has %d lines, want the %d written before the retro started, but the judged one", strings.Count(led, "\n"), want)
 	}
@@ -200,6 +207,38 @@ func TestTheRetroRunsAfterTheGradeAndSeesTotalsOnly(t *testing.T) {
 	for _, want := range []string{"transcripts/", "ledger.jsonl"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt does not tell the retro of %s:\n%s", want, prompt)
+		}
+	}
+}
+
+const approver = "sam-the-approver"
+
+// Every event that may hold a login name loses it in the copy, and nothing else; a line with none is copied as it is.
+func TestTheLedgersCopyDropsTheLoginNameAlone(t *testing.T) {
+	t.Parallel()
+	for _, name := range []gungnir.EventName{gungnir.EventGateApproved, gungnir.EventPartMerged, gungnir.EventPartLive} {
+		for _, node := range []string{"build", "grade"} {
+			e := gungnir.Event{Name: name, Node: node, Repository: "repos/api", Commit: "abc", Login: approver}
+			with, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.Login = ""
+			without, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ledgerLine(with, []string{"grade"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var g, w map[string]any
+			if json.Unmarshal(got, &g) != nil || json.Unmarshal(without, &w) != nil || !reflect.DeepEqual(g, w) {
+				t.Errorf("%s of %s is copied as %s, want %s", name, node, got, without)
+			}
+			if same, err := ledgerLine(without, []string{"grade"}); node == "build" && (err != nil || string(same) != string(without)) {
+				t.Errorf("a line with no login name is copied as %s, %v, want %s", same, err, without)
+			}
 		}
 	}
 }

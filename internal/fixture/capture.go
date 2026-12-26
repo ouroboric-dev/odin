@@ -936,7 +936,7 @@ func (c *capturer) readRunState(tmpl string) error {
 	return nil
 }
 
-// addLedger adds the ledger, each line without schema, seq and prev, and with its time a placeholder.
+// addLedger adds the ledger, each line as ledgerLine writes it.
 func (c *capturer) addLedger() {
 	var b strings.Builder
 	for _, line := range ledgerLines(c.ledger) {
@@ -946,8 +946,9 @@ func (c *capturer) addLedger() {
 	c.files["proj/.factory/runs/"+c.runID+"/ledger.jsonl"] = &capFile{data: []byte(b.String()), orig: c.ledger, rewrite: true}
 }
 
-// ledgerLine is a line of the ledger as the template holds it: its fields in their order, but schema, seq and prev,
-// and its time from the run's start. readRun read every line.
+// ledgerLine is a line of the ledger as the template holds it: its fields in their order, but schema, seq, prev
+// and the login name of a person who answered (a fixture is public), and its time from the run's start. readRun read
+// every line.
 func (c *capturer) ledgerLine(line string) string {
 	dec := json.NewDecoder(strings.NewReader(line))
 	var b strings.Builder
@@ -964,7 +965,7 @@ func (c *capturer) ledgerLine(line string) string {
 			return line
 		}
 		switch key {
-		case "schema", "seq", "prev":
+		case "schema", "seq", "prev", "ygg.person.login":
 			continue
 		case "time":
 			var tm time.Time

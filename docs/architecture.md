@@ -1391,10 +1391,11 @@ The retrospective is an ordinary agent node after the grade: a scratch node that
 gets none, and a retrospective that fails fails the run with the grade kept in the record. Its record input is the
 record without the judgements and without its own answer, and of the hidden suite the score's totals only (no
 category, no test); it is built apart from the whole record, so a record.json that cannot be written does not stop it.
-Its workspace holds `ledger.jsonl`, a copy of the ledger with no `judged` line and whose grade lines lose their result
-and note, and `transcripts/`, a copy of the run's transcripts in name order of at most 2,000 files and 64 MiB: a file
-larger than the bytes left is skipped, and its prompt says how many were skipped or left out. A `transcripts` folder
-that is a link is refused. Its kept answer is the record's `retro`.
+Its workspace holds `ledger.jsonl`, a copy of the ledger with no `judged` line, without the login name of a person who
+answered (`ygg.person.login`), and whose grade lines lose their result and note, and `transcripts/`, a copy of the
+run's transcripts in name order of at most 2,000 files and 64 MiB: a file larger than the bytes left is skipped, and
+its prompt says how many were skipped or left out. A `transcripts` folder that is a link is refused. Its kept answer
+is the record's `retro`.
 
 `ygg view metrics` counts the compactions of a session's context (`Usage.Compactions`, from the ledger's `ygg.usage.compactions`) beside
 the turns, for the run, each role, task and leaf, and keeps the run's total in the record. It is `omitempty`: a ledger from before the
