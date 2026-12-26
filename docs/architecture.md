@@ -182,7 +182,7 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   the run stops at `part-done`, in every mode. No later part goes ahead, no task of the waiting part is blocked, and the run has
   no session, no sandbox and no lock. Its pending node is the first one of the part, and the commands take the gate's name
   (`State.WaitsAt`). The gate file, `gates/part-done-<n>.md` for the n-th part, and the output have a line for each part
-  that is waited for. It says where the work is and gives the whole command: push the branch, open a pull request and merge it, or
+  that is waited for. It says where the work is and gives the whole command: push the branch (a line of its own, with `ygg run push`), open a pull request and merge it, or
   merge the branch into the default one where there is no `origin`; then `git fetch` in each repository where
   something was merged, then `ygg run approve <run-id> part-done`. The fetch is left out where there is no `origin`. A line of
   its own comes first for a repository that is not checked out any more (`git submodule update --init`, since git would take the
@@ -204,8 +204,9 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   `start` delivers nothing. The pointer in the copy follows at the first landing. A run that works in the project itself takes no plan of several parts.
 - Shows the parts (`delivery.Parts`; R14): to do, waiting, building, delivered or merged, in the order in which they are built. `ygg view status` and
   `ygg.run-view/v1` (`parts`) both take it, and it asks no repository. The lines of the gate stand in `run.json` (`waits` of the part that waits), as last looked at, and
-  go when the wait ends. The status prints the shortest form of each first, what to merge and the command, and then the lines whole; the text of
-  `run report --redact` has the states alone, since the lines name folders. A part that was built on the landed commit of another (`on`, written with its start) names
+  go when the wait ends. A `ygg run resume` at the stop looks again and saves the lines that are new. `delivery.WaitsOf` names the gate file for a run of an older ygg, which has none on record.
+  When `delivery.json` cannot be read the view has no `parts`, and the status says why. The status prints the shortest form of each first, what to merge and the command, and then the lines whole; the text of
+  `run report --redact` has the states alone, since the lines name folders, and the folders of the project, of the run's copy and of the home are `[REDACTED]` in all of it (`foldersOf`). A part that was built on the landed commit of another (`on`, written with its start) names
   that one as the first to merge, until it is merged. The check of the view refuses a part that waits with no line.
 - Gives a session `merged_files` (`withMergedFiles`; R13): the `files` that the part of its task needs, as they were at the merged commit, whatever
   came after it. They are in `.ygg-inputs/merged_files/<repository>/<path>`, each once, with the repository and the commit in the prompt, and go after the

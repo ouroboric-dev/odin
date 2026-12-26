@@ -84,7 +84,7 @@ func (r *Reader) View(dir string) (*schema.RunView, error) {
 		in.lock = "free"
 	}
 	if in.parts, err = delivery.Parts(at.dir, st); err != nil {
-		return nil, err
+		in.parts = nil // the view has the rest; ygg view status says why
 	}
 	v := view(in)
 	if w := v.Waiting; w != nil && w.File != "" {

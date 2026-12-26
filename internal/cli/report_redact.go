@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/odin/internal/credentials"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
+	"github.com/ouroboric-dev/odin/internal/runindex"
 )
 
 const redacted = "[REDACTED]"
@@ -129,6 +130,20 @@ func (c *command) captured(f func(*command) int) string {
 	return b.String()
 }
 
+// foldersOf are the folders of this machine that an error of the run in dir can name: that of the run, the project's and the person's own.
+func (c *command) foldersOf(dir string) []string {
+	folders := []string{runindex.ProjectOf(dir)}
+	if place, err := placeOf(dir); err == nil {
+		folders = append(folders, place.Dir, place.Project)
+	}
+	for _, kv := range c.env() {
+		if home, ok := strings.CutPrefix(kv, "HOME="); ok {
+			folders = append(folders, home)
+		}
+	}
+	return folders
+}
+
 // reportRedact runs ygg run report --redact: evidence of a run, safe to paste. It writes no file.
 func (c *command) reportRedact(project, id, config, output string) int {
 	if st, err := os.Stat(project); err != nil || !st.IsDir() {
@@ -161,6 +176,8 @@ func (c *command) reportRedact(project, id, config, output string) int {
 	if err != nil {
 		return c.refuse(err)
 	}
+
+	hidden = append(hidden, c.foldersOf(run.Dir(project, id))...)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ygg evidence: run %s\n\n## status\n\n", id)

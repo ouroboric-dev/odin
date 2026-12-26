@@ -332,6 +332,9 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, next runcopy.
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if err != nil && theirs.HeadGone() { // to name the merge would not help: the default branch has to have it
+			return append(first, line(append([]string{"its merge can't be looked for:", spoken(err.Error()), "Its default branch may have another name now, which this asks."}, then...)...)), nil
+		}
 		if err != nil {
 			return append(first, line(append([]string{"its merge can't be looked for:", spoken(err.Error()), "Put that right."}, then...)...),
 				line("if you know the merge, name the last commit of the change.", planHolds, "Run:", name)), nil
@@ -340,7 +343,7 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, next runcopy.
 	switch found := cmp.Or(m.Commit, st.commit); {
 	case back:
 		return append(first, inShort(line(append([]string{removedLater(found) + ". If it was taken back, merge it again."}, then...)...),
-			append([]string{"its merge was taken back or changed. Merge it again."}, end...)...),
+			append([]string{"its merge was taken back or changed. If it was taken back, merge it again; if not, see below."}, end...)...),
 			line(append(append([]string{"if the work is still there in another form, name the newest commit that has it.", planHolds}, untilLive...), "Then run:", name)...)), nil
 	case found != "" && len(m.Ask) == 0:
 		return append(first, inShort(line(append([]string{fmt.Sprintf("its merge is there, as %.12s.", found)}, append(also, "Then run:", approve)...)...),
@@ -363,12 +366,22 @@ func waitFor(ctx context.Context, r *run.Run, part run.PartRecord, next runcopy.
 	folder := metrics.Clean(strconv.Quote(folderOf(r, repository)))
 	merge := fmt.Sprintf("merge the branch %s into %s in %s.", branch, cmp.Or(quotedName(theirs.Default), "the default branch"), folder)
 	if theirs.Origin {
-		merge = fmt.Sprintf("push the branch %s from %s, open a pull request there and merge it.", branch, folder)
+		merge = fmt.Sprintf("open a pull request for the branch %s in %s and merge it.", branch, folder)
+		push := s.Command("run push")
+		w := line(fmt.Sprintf("if the branch %s is not pushed yet, push it. Where ygg can't push it, this prints the git command. Run:", branch), push)
+		if !looked {
+			w = inShort(w, "push its branch. Run:", push)
+		}
+		first = append(first, w)
 	}
-	short := append([]string{fmt.Sprintf("merge its branch %s.", branch)}, end...)
 	if !looked {
-		return append(first, inShort(line(append([]string{merge}, then...)...), short...)), nil
+		return append(first, inShort(line(append([]string{merge}, then...)...), append([]string{fmt.Sprintf("merge its branch %s.", branch)}, end...)...)), nil
 	}
+	toMerge := "merge its branch " + branch
+	if theirs.Origin {
+		toMerge = "push and " + toMerge
+	}
+	short := append([]string{fmt.Sprintf("no merge of it was found. If it is not merged yet, %s; if it is, see below.", toMerge)}, end...)
 	waits := append(first, inShort(line(append([]string{"no merge of it was found in the default branch there, as last fetched. If it is not merged yet, " + merge}, then...)...), short...))
 	other := []string{"if you did merge it, ygg can't tell which commit it was."}
 	if len(m.Altered) > 0 {
@@ -535,12 +548,18 @@ func requiresModuleOf(ctx context.Context, one, other runcopy.Pin) (module, vers
 	return module, version, version == "" && slices.Contains(requires, module), nil
 }
 
-// fetchOf is the command that fetches what was merged into repository, none when it has no origin.
+// fetchOf is the command that fetches what was merged into repository, none when it has no origin. When git knows no default branch there
+// any more, one that asks origin for its name follows.
 func fetchOf(r *run.Run, repository string, pin runcopy.Pin) []string {
 	if !pin.Origin {
 		return nil
 	}
-	return []string{shell.Line("git", "-C", folderOf(r, repository), "fetch", "origin")}
+	in := []string{"git", "-C", folderOf(r, repository)}
+	commands := []string{shell.Line(append(slices.Clip(in), "fetch", "origin")...)}
+	if pin.HeadGone() {
+		commands = append(commands, shell.Line(append(slices.Clip(in), runcopy.SetHead...)...))
+	}
+	return commands
 }
 
 // inOrder is the commands as one line for a shell, each only when the one before it went well. A phrase that stands for a command
@@ -625,7 +644,8 @@ func leavePart(s *run.State) {
 	}
 }
 
-// waiting is the outcome of a run that stands at a stop. At part-done it says again what the part waits for, and changes nothing.
+// waiting is the outcome of a run that stands at a stop. At part-done it looks again at what the part waits for, and saves the lines that
+// are new, as the status and the views show them.
 func waiting(ctx context.Context, r *run.Run) (Outcome, error) {
 	out := Outcome{Status: run.StatusStopped, Gate: r.State.WaitsAt()}
 	if r.State.PendingGate != gungnir.GatePartDone {
@@ -638,8 +658,22 @@ func waiting(ctx context.Context, r *run.Run) (Outcome, error) {
 			return Outcome{}, errors.Join(ctx.Err(), err)
 		}
 		out.Warn = append(out.Warn, fmt.Sprintf("what the next part waits for can't be read again: %v. The gate file has it as it was", err))
+		return out, nil
 	}
-	return out, nil
+	at := partToStart(r.State, r.Nodes())
+	if at < 0 {
+		return out, nil
+	}
+	if len(out.Waits) == 0 {
+		out.Waits = []Wait{{Repository: out.Part, Do: "nothing is left to wait for. Run: " + r.State.Command("run approve", out.Gate)}}
+	}
+	if slices.Equal(out.Waits, r.State.Parts[at].Waits) {
+		return out, nil
+	}
+	if _, err := writePartFile(r, r.Nodes(), out.Waits); err != nil {
+		return Outcome{}, err
+	}
+	return out, r.Save()
 }
 
 // stepped is called after each node and after each write between two parts, where a kill can come. It is nil outside tests.

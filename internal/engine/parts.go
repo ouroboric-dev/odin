@@ -256,3 +256,14 @@ func quoted(names []string) string {
 	}
 	return strings.Join(out, ", ")
 }
+
+// mostFiles is how many files a warning names.
+const mostFiles = 5
+
+// fewOf is names, each between quote marks, and how many it leaves out.
+func fewOf(names []string) string {
+	if left := len(names) - mostFiles; left > 0 {
+		return fmt.Sprintf("%s and %d more", quoted(names[:mostFiles]), left)
+	}
+	return quoted(names)
+}

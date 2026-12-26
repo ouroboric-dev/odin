@@ -1,13 +1,26 @@
 package delivery
 
 import (
+	"fmt"
+	"path/filepath"
 	"slices"
+	"strconv"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/metrics"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
+
+// WaitsOf is what the part at i of the run s in runDir waits for, as last looked at. The run of an older ygg has no lines on record: the one line then
+// names the gate file.
+func WaitsOf(runDir string, s *run.State, i int) []run.PartWait {
+	if p := s.Parts[i]; len(p.Waits) == 0 {
+		file := filepath.Join(runDir, "gates", fmt.Sprintf("%s-%d.md", gungnir.GatePartDone, i+1))
+		return []run.PartWait{{Repository: p.Repository, Do: "what it waits for is in the file " + metrics.Clean(strconv.Quote(file)) + "."}}
+	}
+	return s.Parts[i].Waits
+}
 
 // Parts is how far each part of the run s is, in the order in which they are built, nil for a run with none (change
 // changes-across-repositories, R14). The status and the run view both read it. runDir has the run's delivery.json. What waits, for what,
@@ -31,7 +44,7 @@ func Parts(runDir string, s *run.State) ([]schema.RunViewPart, error) {
 		switch {
 		case i == next:
 			v.State = schema.PartWaiting
-			for _, w := range p.Waits {
+			for _, w := range WaitsOf(runDir, s, i) {
 				v.Lines = append(v.Lines, w.Line())
 			}
 		case p.Merged != "":

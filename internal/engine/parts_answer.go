@@ -131,7 +131,7 @@ func ApprovePart(ctx context.Context, r *run.Run, d schema.Decisions, a PartAnsw
 				unchanged = append(unchanged, fmt.Sprintf("%q: the commit %.12s that you named has no change in the files of this part.", repository, commit))
 			} else if len(same) > 0 {
 				unchanged = append(unchanged, fmt.Sprintf("%q: at the commit %.12s that you named, these files of the part are as they were before it: %s.",
-					repository, commit, metrics.Clean(quoted(same))))
+					repository, commit, metrics.Clean(fewOf(same))))
 			}
 			if st.commit != commit {
 				st.unsaid = st.live // what was live goes with the merge

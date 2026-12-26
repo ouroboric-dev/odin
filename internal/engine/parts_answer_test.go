@@ -15,6 +15,7 @@ import (
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
+	"github.com/ouroboric-dev/odin/internal/shell"
 )
 
 // approvals are the lines of the ledger that say that part-done was approved.
@@ -102,8 +103,8 @@ func TestAnApprovalTriesAFailedDeliveryAgain(t *testing.T) {
 	}
 	out := standsAt(t, r, report, api)
 	text, err := os.ReadFile(filepath.Join(r.Dir, "gates", "part-done-2.md"))
-	if err != nil || !strings.Contains(out.Waits[0].Line(), "open a pull request there") || !strings.Contains(string(text), out.Waits[0].Line()) {
-		t.Errorf("the line is %q, and the gate file (%v)\n%s", out.Waits[0].Line(), err, text)
+	if err != nil || !strings.Contains(out.Waits[1].Line(), "open a pull request for the branch ") || !strings.Contains(string(text), out.Waits[1].Line()) {
+		t.Errorf("the line is %q, and the gate file (%v)\n%s", out.Waits[1].Line(), err, text)
 	}
 	if at := branchIn(t, r, api); at != r.State.Leaves[api].Landed {
 		t.Errorf("the branch is at %q", at)
@@ -453,7 +454,7 @@ func TestLiveNeedsAPerson(t *testing.T) {
 	p := planInParts(partOf(api), partOf(lib, needsLive(api)), partOf(report, other))
 	r := runInParts(t, "unattended", p, buildSteps(p))
 	standsAt(t, r, lib, api)
-	refusedAt(t, r, PartAnswer{Live: []string{api}}, `--live is refused for "repos/api"`, "only after its merge", "open a pull request there and merge it")
+	refusedAt(t, r, PartAnswer{Live: []string{api}}, `--live is refused for "repos/api"`, "only after its merge", "open a pull request for the branch ")
 	refusedAt(t, r, PartAnswer{Live: []string{web}}, `--live "repos/web" is refused`, `it takes "repos/api"`)
 	refusedAt(t, r, PartAnswer{Live: []string{lib}}, `it takes "repos/api"`)
 
@@ -698,14 +699,94 @@ func TestAMergeThatCannotBeLookedFor(t *testing.T) {
 	theirs := filepath.Join(r.Operator, api)
 	head := gitOut(t, theirs, "rev-parse", "refs/remotes/origin/main")
 	gitOut(t, theirs, "update-ref", "-d", "refs/remotes/origin/main")
+	asksOrigin := " fetch origin && " + shell.Line("git", "-C", theirs, "remote", "set-head", "origin", "--auto") + " && ygg run approve "
+	if lines := linesAt(t, r); !strings.Contains(lines, asksOrigin) {
+		t.Errorf("before a look, no line asks origin for the name of its default branch:\n%s", lines)
+	}
 	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	if lines := linesAt(t, r); !strings.Contains(lines, "its merge can't be looked for") || !strings.Contains(lines, asksOrigin) || strings.Contains(lines, "--merged") {
+		t.Errorf("after a look, the lines do not mend the default branch alone:\n%s", lines)
+	}
+	gitOut(t, theirs, "update-ref", "refs/remotes/origin/main", head)
+	leaf := r.State.Leaves[api]
+	unknown := leaf
+	unknown.Landed = strings.Repeat("e", 40)
+	r.State.Leaves[api] = unknown
 	if lines := linesAt(t, r); !strings.Contains(lines, "its merge can't be looked for") || !strings.Contains(lines, "--merged") {
 		t.Errorf("the lines are\n%s", lines)
 	}
-	gitOut(t, theirs, "update-ref", "refs/remotes/origin/main", head)
+	r.State.Leaves[api] = leaf
 	squashed(t, r, api)
 	answersPart(t, r, schema.Decisions{}, PartAnswer{})
 	ends(t, r)
+}
+
+// After a look, the shortest lines do not tell a person who has merged only to merge.
+func TestTheShortLinesAfterALook(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "built.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	short := func(want string) {
+		t.Helper()
+		answersPart(t, r, schema.Decisions{}, PartAnswer{})
+		standsAt(t, r, report, api)
+		waits, whole := partRecord(r, report).Waits, linesAt(t, r)
+		waits = slices.DeleteFunc(slices.Clone(waits), func(w Wait) bool { return w.Short == "" })
+		if len(waits) != 1 || !strings.HasPrefix(waits[0].Short, want) || !strings.Contains(waits[0].Short, " Then run: ") || !strings.Contains(whole, "--merged 'repos/api=") {
+			t.Errorf("the short lines are %+v, want %q; the lines are\n%s", waits, want, whole)
+		}
+	}
+	short("no merge of it was found. If it is not merged yet, push and merge its branch " + run.Branch(r.State.ID) + "; if it is, see below.")
+	squashed(t, r, api)
+	fetched(t, r, api, func(in func(...string) string, _ func(string, string)) { in("revert", "--no-edit", "HEAD") })
+	short("its merge was taken back or changed. If it was taken back, merge it again; if not, see below.")
+}
+
+// A resume at the stop saves what it saw, for the status and the views, also after a kill between the gate file and run.json. When nothing
+// is left to wait for, it says so.
+func TestAResumeSavesWhatItSaw(t *testing.T) {
+	t.Parallel()
+	p := planInParts(partOf(api), partOf(report, needs(api, "built.txt")))
+	r := runInParts(t, "unattended", p, buildSteps(p))
+	standsAt(t, r, report, api)
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	old := partRecord(r, report).Waits
+	merged := squashed(t, r, api)
+	saved := func(want string) {
+		t.Helper()
+		out := waitingAt(t, r)
+		s, err := run.LoadState(r.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waits := s.Parts[1].Waits
+		if !slices.Equal(waits, out.Waits) || len(waits) != 1 || !strings.Contains(waits[0].Do, want) || !strings.Contains(partFile(t, r, "part-done-2.md"), waits[0].Line()) {
+			t.Errorf("run.json has the lines %+v, the resume said %+v, want %q in both and in the gate file", waits, out.Waits, want)
+		}
+	}
+	saved("its merge is there, as " + merged[:12])
+	partRecord(r, report).Waits = old // as after a kill once the gate file was written
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	saved("its merge is there, as " + merged[:12])
+	partRecord(r, api).Merged = merged
+	saved("nothing is left to wait for. Run: ygg run approve " + r.State.ID + " part-done")
+	answersPart(t, r, schema.Decisions{}, PartAnswer{})
+	ends(t, r)
+}
+
+// A warning names five files at most.
+func TestALongListOfFilesIsCut(t *testing.T) {
+	t.Parallel()
+	names := []string{"a", "b", "c", "d", "e"}
+	if got, want := fewOf(names), `"a", "b", "c", "d", "e"`; got != want {
+		t.Errorf("fewOf() = %s, want %s", got, want)
+	}
+	if got, want := fewOf(append(names, "f", "g")), `"a", "b", "c", "d", "e" and 2 more`; got != want {
+		t.Errorf("fewOf() = %s, want %s", got, want)
+	}
 }
 
 // A commit that a person names is their word, but not against what the default branch has.
@@ -934,7 +1015,7 @@ func TestARefusedAnswerWritesTheGateFileAgain(t *testing.T) {
 	if saved, err := run.LoadState(r.Dir); err != nil || strings.Contains(saved.Parts[1].Waits[0].Do, "its work is not on the branch") {
 		t.Errorf("run.json still has the old line (%v)", err)
 	}
-	if text := partFile(t, r, "part-done-2.md"); strings.Contains(text, "its work is not on the branch") || !strings.Contains(text, "open a pull request there and merge it") {
+	if text := partFile(t, r, "part-done-2.md"); strings.Contains(text, "its work is not on the branch") || !strings.Contains(text, "open a pull request for the branch ") {
 		t.Errorf("the gate file is\n%s", text)
 	}
 }

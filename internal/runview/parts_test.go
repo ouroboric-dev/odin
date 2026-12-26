@@ -83,11 +83,19 @@ func TestTheViewHasTheParts(t *testing.T) {
 		}
 	}
 
-	v, err := NewReader(1).View(build(9, func(st *run.State) { waits(st); st.Parts[2].Waits = nil }))
-	if err != nil {
+	// A run of an older ygg has no lines in run.json.
+	dir := build(8, func(st *run.State) { waits(st); st.Parts[2].Waits = nil })
+	want := fmt.Sprintf(`"tools/report": what it waits for is in the file %q.`, filepath.Join(dir, "gates", "part-done-3.md"))
+	if v := viewOf(t, NewReader(1), dir); !slices.Equal(v.Parts[2].Lines, []string{want}) {
+		t.Errorf("the lines of a part with none on record are %q, want %q", v.Parts[2].Lines, want)
+	}
+
+	// Without a delivery.json that can be read, the view has all but the parts.
+	dir = build(9, waits)
+	if err := os.WriteFile(filepath.Join(dir, schema.DeliveryFile), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Check(); err == nil || !strings.Contains(err.Error(), "has no line that says for what") {
-		t.Errorf("Check() of a part that waits with no line = %v", err)
+	if v := viewOf(t, NewReader(1), dir); v.Parts != nil || v.Waiting == nil {
+		t.Errorf("the view has the parts %+v and waits at %+v", v.Parts, v.Waiting)
 	}
 }

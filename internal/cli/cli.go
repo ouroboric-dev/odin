@@ -1019,6 +1019,10 @@ func (c *command) printStatus(place runcopy.Place, named, id string) (*run.State
 // does not know the plan, and then the lines of the gate, whole. Those name folders.
 func (c *command) printParts(dir string, s *run.State) {
 	parts, err := delivery.Parts(dir, s)
+	if err != nil && c.noFolders {
+		fmt.Fprintln(c.out, "parts:    can't be told")
+		return
+	}
 	if err != nil {
 		shell.Tell(c.out, "parts:    can't be told: %s\n", oneLine(err.Error()))
 		return
@@ -1028,14 +1032,16 @@ func (c *command) printParts(dir string, s *run.State) {
 		if len(p.MergeFirst) > 0 {
 			shell.Tell(c.out, ". It was built on %s, so merge that first.", strings.Join(p.MergeFirst, " and "))
 		}
-		fmt.Fprintln(c.out)
 		if p.State != schema.PartWaiting || c.noFolders {
+			fmt.Fprintln(c.out)
 			continue
 		}
+		fmt.Fprintln(c.out, ". As last looked at:")
+		waits := delivery.WaitsOf(dir, s, i)
 		var short []string
-		for _, w := range s.Parts[i].Waits {
+		for _, w := range waits {
 			inShort := func(o run.PartWait) bool { return o.Repository == w.Repository && o.Short != "" }
-			if w.Short != "" || !slices.ContainsFunc(s.Parts[i].Waits, inShort) {
+			if w.Short != "" || !slices.ContainsFunc(waits, inShort) {
 				short = append(short, w.ShortLine())
 			}
 		}

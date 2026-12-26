@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/run"
 )
 
@@ -35,9 +36,10 @@ func TestStatusOfParts(t *testing.T) {
 			t.Fatalf("exit %d, want %d: %s%s", code, want, out, errOut)
 		}
 	}
-	short := `to do:    "repos/web": merge its branch ` + run.Branch(id) + `. Wait until this is live: "The page is up." Then run: git -C `
+	const waiting = "part:     repos/api: waiting. As last looked at:\n"
+	short := `to do:    "repos/web": no merge of it was found. If it is not merged yet, push and merge its branch ` + run.Branch(id) + `; if it is, see below. Wait until this is live: "The page is up." Then run: git -C `
 	approve(ExitStopped)
-	out := status("part:     repos/web: delivered\n", "part:     repos/api: waiting\n", short, "in full:\n", "no merge of it was found", "if you did merge it")
+	out := status("part:     repos/web: delivered\n", waiting, short, "in full:\n", "no merge of it was found in the default branch", "if you did merge it")
 	gate, err := os.ReadFile(filepath.Join(runDir, "gates", "part-done-2.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +51,7 @@ func TestStatusOfParts(t *testing.T) {
 	}
 	merge()
 	approve(ExitStopped)
-	out = status("part:     repos/web: merged\n", "part:     repos/api: waiting\n", `to do:    "repos/web": it is merged. Wait until this is live: "The page is up." Then run: ygg run approve `)
+	out = status("part:     repos/web: merged\n", waiting, `to do:    "repos/web": it is merged. Wait until this is live: "The page is up." Then run: ygg run approve `)
 	if strings.Contains(out, "in full:") {
 		t.Errorf("the one line is there twice:\n%s", out)
 	}
@@ -59,6 +61,45 @@ func TestStatusOfParts(t *testing.T) {
 	if !strings.Contains(redacted, "part:     repos/api: waiting\n") || strings.Contains(redacted, "to do: ") {
 		t.Errorf("the evidence is\n%s", redacted)
 	}
+
+	// The run of an older ygg has no lines in run.json.
+	edit := func(change func(*run.State)) {
+		t.Helper()
+		s, err := run.LoadState(runDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(s)
+		if err := s.Save(runDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var was []run.PartWait
+	edit(func(s *run.State) { was, s.Parts[1].Waits = s.Parts[1].Waits, nil })
+	out = status(waiting, `to do:    "repos/api": what it waits for is in the file "`+filepath.Join(runDir, "gates", "part-done-2.md"))
+	if strings.Contains(out, "in full:") {
+		t.Errorf("the one line is there twice:\n%s", out)
+	}
+
+	// A delivery.json that cannot be read, and an error of the run, can name folders.
+	delivered := filepath.Join(runDir, schema.DeliveryFile)
+	raw, err := os.ReadFile(delivered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(delivered, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edit(func(s *run.State) { s.Parts[1].Waits, s.Error = was, "look in "+filepath.Join(dir, "repos/web") })
+	status("parts:    can't be told: ")
+	_, redacted, _ = ygg(t, "run", "report", "--redact", id, "--project", dir)
+	if !strings.Contains(redacted, "parts:    can't be told\n") || !strings.Contains(redacted, "error:    look in [REDACTED]/repos/web\n") || strings.Contains(redacted, dir) {
+		t.Errorf("the evidence is\n%s", redacted)
+	}
+	if err := os.WriteFile(delivered, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edit(func(s *run.State) { s.Error = "" })
 	approve(ExitDone, "--live", "repos/web")
 	if out := status("part:     repos/web: merged\n"); strings.Contains(out, "to do: ") {
 		t.Errorf("a run that is done has something to do:\n%s", out)
