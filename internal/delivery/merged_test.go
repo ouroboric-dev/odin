@@ -14,6 +14,7 @@ import (
 
 	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/shell"
+	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
 const (
@@ -44,11 +45,7 @@ type forge struct {
 
 func (f *forge) git(args ...string) string {
 	f.Helper()
-	out, err := git.Run(f.Context(), f.dir, args...)
-	if err != nil {
-		f.Fatal(err)
-	}
-	return out
+	return treetest.Git(f, f.dir, args...)
 }
 
 func (f *forge) put(file, body string) {

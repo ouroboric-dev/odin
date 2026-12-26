@@ -15,11 +15,7 @@ import (
 // run is git in dir, as Odin runs it.
 func run(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := git.Run(t.Context(), dir, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return treetest.Git(t, dir, args...)
 }
 
 func put(t *testing.T, path, body string) {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
-	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/remote"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runcopy"
@@ -27,11 +26,7 @@ const (
 // gitIn is git in dir, as Odin runs it.
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := git.Run(t.Context(), dir, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return treetest.Git(t, dir, args...)
 }
 
 func put(t *testing.T, path, body string) {

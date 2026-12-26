@@ -1,13 +1,11 @@
 package runclean
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/ouroboric-dev/odin/internal/git"
 	"github.com/ouroboric-dev/odin/internal/lock"
 	"github.com/ouroboric-dev/odin/internal/run"
 	"github.com/ouroboric-dev/odin/internal/runindex"
@@ -16,12 +14,7 @@ import (
 
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	// git's maintenance goes on in the background after a commit, and its files come and go while a test looks at the folder.
-	out, err := git.Run(context.Background(), dir, append([]string{"-c", "maintenance.auto=false"}, args...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return treetest.Git(t, dir, args...)
 }
 
 // The real probe: the run's lock, the leaves it landed in run.json with their git dirs, prs.txt and origin/main.

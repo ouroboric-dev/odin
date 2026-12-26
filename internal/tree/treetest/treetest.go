@@ -129,11 +129,20 @@ func build(t testing.TB, ctx context.Context, remotes, name string, n Node, root
 	return bare
 }
 
-func run(t testing.TB, ctx context.Context, dir string, args ...string) {
+// Git is git in dir, as Odin runs it, for the steps of a test itself. It starts no maintenance: that goes on in the background after a
+// commit, and its files come and go while a test looks at the folder.
+func Git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
-	if _, err := git.Run(ctx, dir, args...); err != nil {
+	out, err := git.Run(context.Background(), dir, append([]string{"-c", "maintenance.auto=false"}, args...)...)
+	if err != nil {
 		t.Fatal(err)
 	}
+	return out
+}
+
+func run(t testing.TB, _ context.Context, dir string, args ...string) {
+	t.Helper()
+	Git(t, dir, args...)
 }
 
 func write(t testing.TB, path, body string) {
