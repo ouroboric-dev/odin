@@ -400,6 +400,7 @@ section it refuses (exit 2) unless you pass `--host`, which runs the bump on the
 your user id, and records that in the first line of the bump's ledger. With a sandbox section `--host` has no effect.
 
 ygg project guardrails lists the guarded paths of each repository of the project, the root first and then each checked-out leaf, in the tree `--project` names (default the project the current folder is in), and in nothing outside it.
+A `guardrails.yaml` guards files of its own repository only. A pattern such as `products/shop/**` guards the pointer of the repository `products/shop` at most, and nothing inside it: write that pattern in the `guardrails.yaml` of the shop. The command warns of such a pattern on standard error, and the warning alone does not change its exit code.
 The last lines of each repository are the built-in entries. A run that would add, change or delete one of these stops at `guardrail-change` until a person approves, with or without a `guardrails.yaml`, and no list can take one off:
 
 - a file named `factory.yaml`, in any folder of any repository;
