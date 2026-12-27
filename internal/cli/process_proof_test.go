@@ -26,6 +26,41 @@ import (
 // from the parts of the libraries voluspa and jormungandr, is the legacy graph pack software. Each test reads the
 // repos beside odin, as they are in the yggdrasil umbrella, from copies, and skips without them.
 
+// The one input that the parts have and the legacy pack, which no change adds inputs to any more, has not (change
+// changes-across-repositories, T017): the implementer and each reviewer of its loop read merged_files. In a run of one repository each gets
+// the same words there. The proofs want this input in these nodes and sessions and nowhere else.
+const (
+	addedInput   = "merged_files"
+	addedSection = "\n## Input: merged_files\n\nNone: the plan names no file of another repository that this one needs from a merge.\n"
+)
+
+var (
+	addedNodes    = []string{"software/tasks/implement", "software/tasks/implement reviewer spec-compliance", "software/tasks/implement reviewer simplicity", "software/tasks/implement reviewer quality"}
+	addedSessions = regexp.MustCompile(`^gallery-t[0-9]+-implement(-spec-compliance|-simplicity|-quality)?-[0-9]+\.json$`)
+)
+
+// partsInput is the input of the node or reviewer at where in the parts, whose legacy input is legacy.
+func partsInput(where string, legacy []string) []string {
+	if !slices.Contains(addedNodes, where) {
+		return legacy
+	}
+	return slices.Insert(slices.Clone(legacy), len(legacy)-1, addedInput) // before resources
+}
+
+// partsPrompt is the prompt of session in a run from parts, whose legacy prompt is legacy.
+func partsPrompt(t *testing.T, session, legacy string) string {
+	t.Helper()
+	if !addedSessions.MatchString(session) {
+		return legacy
+	}
+	at := strings.LastIndex(legacy, "\n## Your answer\n") // Odin's own, after the inputs: a prompt can have such a heading too
+	if at < 0 {
+		t.Errorf("the legacy prompt of %s has no section on the answer", session)
+		return legacy
+	}
+	return legacy[:at] + addedSection + legacy[at:]
+}
+
 // fieldDiffs lists the fields of a and b, two values of one struct type, that differ, but the fields in skip. It
 // refuses a field it cannot read: a field the schema adds is compared, or the test is told.
 func fieldDiffs(t *testing.T, a, b any, skip ...string) []string {
@@ -70,7 +105,7 @@ func samePrompt(t *testing.T, where, dir, legacy, flat string, files map[string]
 }
 
 // sameNodes compares the legacy nodes with the resolved ones, in order, field by field: every field but prompt is
-// equal, each prompt has the bytes of the legacy one, and so for the reviewers and the bodies.
+// equal but for the input that the parts add (partsInput), each prompt has the bytes of the legacy one, and so for the reviewers and the bodies.
 func sameNodes(t *testing.T, scope, dir string, legacy, flat []schema.Node, files map[string][]byte) {
 	t.Helper()
 	ids := func(nodes []schema.Node) []string {
@@ -86,6 +121,7 @@ func sameNodes(t *testing.T, scope, dir string, legacy, flat []schema.Node, file
 	}
 	for i, l := range legacy {
 		f, where := flat[i], scope+"/"+l.ID
+		l.Input = partsInput(where, l.Input)
 		for _, d := range fieldDiffs(t, l, f, "Prompt", "Reviewers", "Body") {
 			t.Errorf("%s: %s", where, d)
 		}
@@ -95,6 +131,7 @@ func sameNodes(t *testing.T, scope, dir string, legacy, flat []schema.Node, file
 		} else {
 			for j, lr := range l.Reviewers {
 				fr, rw := f.Reviewers[j], where+" reviewer "+lr.ID
+				lr.Input = partsInput(rw, lr.Input)
 				for _, d := range fieldDiffs(t, lr, fr, "Prompt") {
 					t.Errorf("%s: %s", rw, d)
 				}
@@ -208,7 +245,7 @@ func promptsOf(t *testing.T, dir, id string) map[string]string {
 
 // Criterion 2: the scripted run of the real realms, on the legacy pack and on voluspa/software from its libraries,
 // writes the same ledger names in the same order, stops at the same gates with the same outcomes, and gives every
-// session the same prompt, byte for byte. What is a run's own and not its graph's is set aside: the run's id and the
+// session the same prompt, byte for byte but for the section of the input that the parts add (partsPrompt). What is a run's own and not its graph's is set aside: the run's id and the
 // commits of its project in a prompt (ownValues), the order in which reviewers that run side by side finish
 // (ledgerNames), and the sections of the retrospective's record that differ by the run's clock and config or that the
 // spec adds to a library run's record (sameRecordInput). The libraries are git repos, so the run reads them at a
@@ -271,18 +308,25 @@ func TestTheRealRealmsBuildTheSameProductFromPartsAsFromThePack(t *testing.T) {
 	if l, p := slices.Sorted(maps.Keys(lp)), slices.Sorted(maps.Keys(pp)); !slices.Equal(l, p) {
 		t.Errorf("the sessions differ:\n legacy %q\n parts  %q", l, p)
 	}
+	added := 0
 	for name, want := range lp {
+		if addedSessions.MatchString(name) {
+			added++
+		}
 		got, ok := pp[name]
 		if !ok {
 			continue
 		}
-		l, p := withoutRecord(ownValues(want, legacyID)), withoutRecord(ownValues(got, partsID))
+		l, p := withoutRecord(ownValues(partsPrompt(t, name, want), legacyID)), withoutRecord(ownValues(got, partsID))
 		if l.record != nil || p.record != nil {
 			sameRecordInput(t, name, l.record, p.record, pairs)
 		}
 		if p.rest != l.rest {
 			t.Errorf("the prompt of %s differs from the legacy run's:\n%s", name, firstDiff(l.rest, p.rest))
 		}
+	}
+	if added < len(addedNodes) {
+		t.Errorf("%d sessions are to have the input %s, want at least the %d of one task", added, addedInput, len(addedNodes))
 	}
 }
 
