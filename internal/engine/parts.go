@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/mdsafe"
 	"github.com/ouroboric-dev/odin/internal/metrics"
@@ -233,9 +232,8 @@ func partsSection(ctx context.Context, r *run.Run, p schema.Plan) (string, error
 		}
 		for _, n := range part.Needs {
 			item(fmt.Sprintf("needs %q: ", n.Repository), n.Reason)
-			if len(n.Files) > 0 && r.Setup.VisibilityOf(n.Repository) == gungnir.VisibilityPrivate && r.Setup.VisibilityOf(part.Repository) == gungnir.VisibilityPublic {
-				b.WriteString(partItem(i+1) + fmt.Sprintf("**%q is private and %q is public: the session that writes %q reads these files of %q:** ",
-					n.Repository, part.Repository, part.Repository, n.Repository) + mdsafe.Line(metrics.Clean(quoted(n.Files))) + "\n")
+			if len(n.Files) > 0 && fromPrivate(r, n.Repository, part.Repository) {
+				b.WriteString(partItem(i+1) + "**" + privateFiles(n.Repository, part.Repository) + "** " + mdsafe.Line(metrics.Clean(quoted(n.Files))) + "\n")
 			}
 			if !waitsForMerge(u, part.Repository, n) {
 				item("", "The landed commit meets it: this part waits for no merge.")

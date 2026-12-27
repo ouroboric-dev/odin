@@ -114,6 +114,9 @@ func runPublish(ctx context.Context, r *run.Run, n schema.Node) error {
 	} else {
 		ev.Note = fmt.Sprintf("%d file(s) under %s: %s", len(paths), n.To, strings.Join(paths, ", "))
 	}
+	if err := keepPrivate(ctx, r, n, docs, &ev); err != nil {
+		return err
+	}
 	if len(gone) > 0 {
 		ev.Note += fmt.Sprintf("; removed %d of an earlier answer: %s", len(gone), strings.Join(gone, ", "))
 	}

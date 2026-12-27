@@ -217,6 +217,16 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   else the run waits at `part-done` with the path. A later commit that mends it is given with `--merged`.
   A session that writes a public repository can read files of a private one this way, so the plan gate says it for each such need, with the
   files (`partsSection`, `Setup.VisibilityOf`).
+- Says what goes from a private repository to a public one, and refuses none of it (`internal/engine/private.go`, `internal/private`). In a public project
+  the plan gate lists every document of the run so far that names a private repository of the tree, published or not. Another gate lists the documents that it decides on
+  when one of them names a repository that no document before it named, so a person hears of it before it is published. A document that Odin cannot read again for this is said to be unknown.
+  The plan gate also says which session of a public repository gets the `api_contract` of a private one, in the words that it has for `merged_files`.
+  A name is the path from the project, `owner/name`, the name in the address, or the name of the submodule, as a whole word. A bare name does not count when it is an everyday word
+  such as `api` (`everyday`) or a public repository has it too. An umbrella that cannot be read counts as private.
+  `run.json` keeps the sentences (`private`): of a document from its publication on, and of what a session reads where a gate passed with no person, whose ledger line `gate_auto_passed` has all of them.
+  `ygg view status` prints them. The report, the line `docs_published` and the evidence of `--redact` have the number alone, since these can be passed on.
+  `ygg run report --commit`, the lines of a delivery and `ygg run push` say it of the report and of `spec.md`, which a person puts into a public repository.
+  A project with nothing private gets no word of this anywhere.
 - Keeps what a run started with (`internal/run/kept.go`; change changes-across-repositories, T022): each realm, the skills that the graph names, as a
   session gets them, and a graph given as a folder, in `<run>/kept/`. A library graph is in `<run>/process/`. The run reads the copies from its
   first session on, and every open checks them by the hashes in `run.json`: a changed file, a link and an extra file are refused. A copy is made

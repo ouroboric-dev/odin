@@ -52,6 +52,15 @@ func Write(w io.Writer, m *metrics.Run, st *run.State) error {
 		b.WriteString("\n")
 	}
 
+	// A person can commit the report in a public repository, so it does not name what is private.
+	if len(st.Private) > 0 {
+		b.WriteString("## From a private repository to a public one\n\n")
+		for _, id := range slices.Sorted(maps.Keys(st.Private)) {
+			fmt.Fprintf(&b, "- %s: %d time(s)\n", inline(id), len(st.Private[id]))
+		}
+		fmt.Fprintf(&b, "\nA document that names a private repository, or files of one that a session read. This says which: %s\n\n", code(run.Command("", "view status", m.ID)))
+	}
+
 	gave := false
 	for _, id := range slices.Sorted(maps.Keys(st.Loops)) {
 		if e := st.Loops[id].Escalation; e != nil {
