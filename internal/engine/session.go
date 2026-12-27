@@ -188,6 +188,9 @@ func session(ctx context.Context, r *run.Run, sp sessionSpec) (gungnir.Result, g
 		})
 		live()
 		cancel()
+		if gs != nil {
+			res, runErr, report = withoutPlaceholder(gs.Gateway().Placeholder, res, runErr, report)
+		}
 		var spent gungnir.Usage
 		var se *gungnir.SessionError
 		switch {

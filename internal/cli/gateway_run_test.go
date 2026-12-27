@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ouroboric-dev/gungnir"
 	"github.com/ouroboric-dev/odin/internal/credentials"
@@ -232,5 +234,81 @@ func TestAResumeOfAnOlderRun(t *testing.T) {
 	}
 	if opened, _ := c.engines.Count(); opened != 1 || downs == 0 || len(c.box.Ups) != 1 || c.box.Ups[0].Gateway == nil {
 		t.Errorf("%d gateway(s), %d sandbox(es) stopped before the first session, sandboxes %+v", opened, downs, c.box.Ups)
+	}
+}
+
+// A session holds a placeholder in place of the token, and may quote it, in its result or in its error. It is cut out of
+// both before they are recorded, so it is in no ledger, run.json, report or page. The gateway's address may stay: it is
+// a fixed name inside the run's own network, which nothing outside reaches. The transcript is what the agent wrote, and
+// is left as it is.
+// serial: uses a helper that changes the process environment.
+func TestAPlaceholderThatASessionQuotesIsNotRecorded(t *testing.T) {
+	const quoted = "PLACEHOLDER at http://ygg-gateway:8443"
+	for name, session := range map[string]struct {
+		stdout, stderr string
+		exit           int
+		status         run.Status
+	}{
+		"in its result":                {stdout: strings.ReplaceAll(claudeDone, "done", quoted), status: run.StatusDone},
+		"in the error that it reports": {stdout: strings.Replace(claudeRefused, "Failed to authenticate. API Error: 401", quoted, 1), status: run.StatusFailed},
+		"in what it dies with":         {stderr: "panic: " + quoted + "\n", exit: 1, status: run.StatusFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engineStub(t, "{}", "[]")
+			c := newClaudeRun(t, "sonnet")
+			c.options.Hooks.Sleep = func(context.Context, time.Duration) error { return nil } // a dead session is tried again
+			version := c.box.Intercept
+			c.box.Intercept = func(cmd gungnir.Cmd) (gungnir.ExecResult, bool) {
+				if cmd.Argv[0] != "claude" || slices.Contains(cmd.Argv, "--version") {
+					return version(cmd)
+				}
+				held := ""
+				for _, v := range cmd.Env {
+					if strings.HasPrefix(v, "made-up-placeholder") {
+						held = v
+					}
+				}
+				if held == "" {
+					t.Error("the session holds no placeholder")
+				}
+				_, _ = io.WriteString(cmd.Stdout, strings.ReplaceAll(session.stdout, "PLACEHOLDER", held))
+				if cmd.Stderr != nil {
+					_, _ = io.WriteString(cmd.Stderr, strings.ReplaceAll(session.stderr, "PLACEHOLDER", held))
+				}
+				return gungnir.ExecResult{ExitCode: session.exit}, true
+			}
+			out, shown := c.advance(context.Background(), t)
+			if out.Status != session.status {
+				t.Fatalf("status %s: %s", out.Status, shown)
+			}
+			id := runID(t, c.dir)
+			code, report, errOut := ygg(t, "run", "report", id, "--redact", "--project", c.dir)
+			if code != ExitDone {
+				t.Fatalf("exit %d: %s%s", code, report, errOut)
+			}
+			if strings.Contains(shown+report+errOut, "made-up-placeholder") {
+				t.Errorf("the placeholder is shown:\n%s\n%s", shown, report)
+			}
+			quotes := 0
+			if err := filepath.WalkDir(run.Dir(c.dir, id), func(path string, d fs.DirEntry, err error) error {
+				if d != nil && d.IsDir() && d.Name() == "transcripts" {
+					return filepath.SkipDir
+				}
+				if err != nil || !d.Type().IsRegular() {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				if bytes.Contains(data, []byte("made-up-placeholder")) {
+					t.Errorf("the placeholder is in %s", path)
+				}
+				quotes += bytes.Count(data, []byte(" at http://ygg-gateway:8443"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if quotes == 0 {
+				t.Error("no file holds what the session quoted, so this shows nothing")
+			}
+		})
 	}
 }
