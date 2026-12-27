@@ -215,19 +215,66 @@ func TestTwoVersionsOfARealm(t *testing.T) {
 	}
 }
 
-// A project whose umbrella below is not checked out runs as before: that one's leaves are none of the run's.
+// Nobody can say which repositories an umbrella below lists, nor who judges them, while it is not checked out.
 func TestAnUmbrellaBelowThatIsNotCheckedOut(t *testing.T) {
 	t.Parallel()
-	studio := exampleStudio()
-	cfg := graphOnlyStoreWith(t, "  - { id: look, kind: exec, run: [echo, hi], repo: . }\n")
-	delete(studio.Children, "products/site")
-	studio.RuntimePin = treetest.Pin{}
-	s, err := Prepare(ctx, Options{Project: treetest.Build(t, studio), Config: cfg, Graph: "softy"})
-	if err != nil {
-		t.Fatalf("Prepare() = %v", err)
+	project := treetest.Build(t, exampleStudio())
+	o := Options{Project: project, Config: studioStore(t), Graph: "softy"}
+	command := "git -C " + project + " submodule update --init -- products/shop"
+	if _, err := Prepare(ctx, o); err == nil || !strings.Contains(err.Error(), "the project products/shop: it is not checked out") || !strings.Contains(err.Error(), command) {
+		t.Fatalf("Prepare() = %v, want it refused with %q", err, command)
 	}
-	if got := s.ProjectLeaves(); len(got) != 0 {
-		t.Errorf("ProjectLeaves() = %q", got)
+	treetest.Git(t, project, "submodule", "update", "-q", "--init", "--", "products/shop")
+	if _, err := Prepare(ctx, o); err != nil {
+		t.Errorf("Prepare() = %v after the command, though no leaf of the shop is checked out", err)
+	}
+}
+
+// A repository that two umbrellas list, or one twice, would be judged by the entry whose path a plan names. So a run refuses it, however the
+// two addresses are written.
+func TestOneRepositoryListedTwice(t *testing.T) {
+	t.Parallel()
+	const shop = "products/shop"
+	for name, c := range map[string]struct {
+		in, path, a string // the umbrella and the repository whose address is a
+		other, b    string // the path in the company whose address is b
+		want        []string
+	}{
+		"in two umbrellas":         {shop, "repos/api", "https://example.org/studio/api", "products/site", "git@example.org:Studio/API.git", []string{"products/shop/repos/api", "products/site"}},
+		"in one umbrella":          {"", "products/tool", "ssh://git@example.org:2222/studio/api/", "products/site", "https://example.org/studio/api", []string{"products/tool", "products/site"}},
+		"an umbrella and its leaf": {"", "products/shop", "https://example.org/studio/shop", "products/site", "https://example.org/studio/shop.git", []string{"products/shop", "products/site"}},
+		"relative to its umbrella": {shop, "repos/api", "../site.git", "products/site", "https://example.org/studio/site", []string{"products/shop/repos/api", "products/site"}},
+		"two repositories":         {shop, "repos/api", "https://example.org/studio/api", "products/site", "https://example.org/studio/site", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			studio := exampleStudio()
+			studio.Children["products/tool"] = studio.Children["products/site"]
+			project := cloned(t, studio)
+			lgit(t, filepath.Join(project, shop), "remote", "set-url", "origin", "https://example.org/studio/shop")
+			address := func(in, p, to string) {
+				names := lgit(t, filepath.Join(project, in), "config", "-f", ".gitmodules", "--get-regexp", `\.path$`)
+				for line := range strings.Lines(names) {
+					if key, at, _ := strings.Cut(strings.TrimSpace(line), " "); at == p {
+						lgit(t, filepath.Join(project, in), "config", "-f", ".gitmodules", strings.TrimSuffix(key, "path")+"url", to)
+					}
+				}
+			}
+			address(c.in, c.path, c.a)
+			address("", c.other, c.b)
+			_, err := Prepare(ctx, Options{Project: project, Config: studioStore(t), Graph: "softy"})
+			if len(c.want) == 0 {
+				if err != nil {
+					t.Errorf("Prepare() = %v", err)
+				}
+				return
+			}
+			for _, w := range append(c.want, "are one repository", "list it once") {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("Prepare() = %v, want %q", err, w)
+				}
+			}
+		})
 	}
 }
 
@@ -240,11 +287,12 @@ var readsChildren = map[string]string{
 	"internal/engine/init.go":            "it makes a new project",
 	"internal/services/services.go":      "it is given the umbrella",
 	"internal/tree/tree.go":              "it reads the tree",
+	"internal/tree/address.go":           "it reads the tree",
 	"internal/runcopy/source.go":         "it copies the tree",
 	"internal/remote/local.go":           "it makes a repository, for a new project",
 	"internal/starter/starter.go":        "it makes a new project",
 	"internal/cli/deps.go":               "ygg project deps bump: of no run",
-	"internal/routing/wiring.go":         "it reads each umbrella of the tree, of no run",
+	"internal/routing/wiring.go":         "it reads each umbrella of the tree itself, for the indexes that a run ships",
 	"internal/cli/runitem.go":            "it reads each umbrella of the tree, before there is a run",
 	"internal/tree/treetest/treetest.go": "it makes the trees of tests",
 }

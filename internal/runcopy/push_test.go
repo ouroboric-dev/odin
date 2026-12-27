@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ouroboric-dev/odin/internal/tree"
 	"github.com/ouroboric-dev/odin/internal/tree/treetest"
 )
 
@@ -26,7 +27,7 @@ func TestAgainstOriginIsGitsOwnRule(t *testing.T) {
 			} else {
 				want = run(t, dir, "config", "submodule.engine/a.url")
 			}
-			got, ok := againstOrigin(origin, address)
+			got, ok := tree.AgainstOrigin(origin, address)
 			if strings.HasPrefix(want, ".:") { // git goes on where nothing is left of the host
 				wantOK = false
 			}

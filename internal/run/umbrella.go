@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/realm"
 	"github.com/ouroboric-dev/odin/internal/services"
+	"github.com/ouroboric-dev/odin/internal/shell"
 	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
@@ -34,19 +36,63 @@ func (s *Setup) umbrellas() []umbrella {
 	return append([]umbrella{{"", s.Project}}, s.below...)
 }
 
-// findBelow reads the umbrellas below the project. One that is not checked out is left out, with its leaves: the copy that a run works
-// in has them all.
+// findBelow reads the umbrellas below the project. It refuses one that is not checked out, since nobody can say what it lists, and a
+// repository that the tree lists twice.
 func (s *Setup) findBelow(ctx context.Context) error {
 	s.below = nil
 	nodes, err := tree.UmbrellasBelow(ctx, s.Project)
-	for _, n := range nodes {
-		at, relErr := filepath.Rel(filepath.Join("/", s.Project.Path), filepath.Join("/", n.Path))
-		if relErr != nil {
-			return relErr
-		}
-		s.below = append(s.below, umbrella{filepath.ToSlash(at), n})
+	if err != nil {
+		return err
 	}
-	return err
+	for _, n := range nodes {
+		at, err := s.fromProject(n.Path)
+		if err != nil {
+			return err
+		}
+		if !n.Present {
+			above, child := s.Project.Dir, at
+			for _, u := range s.below {
+				if rest, in := strings.CutPrefix(at, u.at+"/"); in {
+					above, child = u.node.Dir, rest
+				}
+			}
+			return fmt.Errorf("the project %s: it is not checked out, so nobody can say which repositories it lists: run %s, then give the command again",
+				at, shell.Line("git", "-C", above, "submodule", "update", "--init", "--", child))
+		}
+		s.below = append(s.below, umbrella{at, n})
+	}
+	return s.listedOnce(ctx)
+}
+
+// fromProject is the path from the project of p, a path from the root of the tree.
+func (s *Setup) fromProject(p string) (string, error) {
+	at, err := filepath.Rel(filepath.Join("/", s.Project.Path), filepath.Join("/", p))
+	return filepath.ToSlash(at), err
+}
+
+// listedOnce refuses a repository that the project's tree lists at two paths. It would be judged by the entry whose path a plan names, and so
+// the one with the weaker checks could be chosen. Two entries are one repository when they have one address.
+func (s *Setup) listedOnce(ctx context.Context) error {
+	at := map[string]string{} // by address
+	for _, u := range s.umbrellas() {
+		repositories, err := tree.Repositories(ctx, u.node)
+		if err != nil {
+			return u.names(err)
+		}
+		for _, r := range repositories {
+			here, err := s.fromProject(r.Path)
+			if err != nil {
+				return err
+			}
+			for _, a := range r.Addresses {
+				if other, ok := at[a]; ok && other != here {
+					return fmt.Errorf("%s and %s are one repository, %s. The umbrella that lists a repository says what judges it, so list it once", other, here, a)
+				}
+				at[a] = here
+			}
+		}
+	}
+	return nil
 }
 
 // listing is the umbrella that lists repo, a path from the project, and repo's path from it.

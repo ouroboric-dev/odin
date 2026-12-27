@@ -443,8 +443,13 @@ The orchestrator: the graph engine and the `ygg` CLI, with routing and the ledge
   company lists its products. `Setup.UmbrellaOf` finds the umbrella of a repository, which a run names by its path from the project. The leaf's realm, what it
   consumes, its services and its runtime realm are what that umbrella says, and never those of the one above. A part of a plan
   may need any other part, also one of another umbrella. The merge meets such a need, since `consumes` holds inside one umbrella. One version of a realm serves
-  the whole tree: two are refused before a session, with the file of each pin. An umbrella that is not checked out is left out, with its
-  leaves. `ygg run` still refuses a project whose umbrella lists another, until a landing there is built.
+  the whole tree: two are refused before a session, with the file of each pin. An umbrella that is not checked out is refused with
+  the command that checks it out, since nobody can say what it lists (`findBelow`). A repository that the tree lists at two paths is refused
+  too, with both: else the path that a plan names would choose what judges it (`listedOnce`). Two entries are one repository when an
+  address of the one, in `.gitmodules` or as the origin of its git folder, is that of the other, without scheme, user, port, letter case,
+  `.git` or a slash at the end (`tree.Repositories`); a host that only the machine's ssh or git settings rename is not seen. `ygg run`
+  still refuses a project whose umbrella lists another, also with `--disposable-clone` and under `ygg bridge` (`runcopy.InPlace`),
+  until a landing there is built.
 - Loads the project's runtime realm (change gallery-runtime, spec §9.4): a realm with no leaf that names
   services and the needs they provide (`provides`), pinned once per project as `runtime` and
   `runtime_version` in `umbrella.yaml`. The spec stage names it under `runtime` in `docs/leaves.yaml`, and

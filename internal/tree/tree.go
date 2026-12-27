@@ -153,8 +153,8 @@ func walk(ctx context.Context, n Node, fn func(Node) error) error {
 	return nil
 }
 
-// UmbrellasBelow are the umbrellas below the umbrella n that are checked out, a parent before its own, in path order. It checks out
-// nothing, and does not look at a leaf.
+// UmbrellasBelow are the umbrellas below the umbrella n, a parent before its own, in path order. One that is not checked out has Present
+// false, and nobody knows what is below it. It checks out nothing, and does not look at a leaf.
 func UmbrellasBelow(ctx context.Context, n Node) ([]Node, error) {
 	if n.Umbrella == nil {
 		return nil, nil
@@ -168,10 +168,7 @@ func UmbrellasBelow(ctx context.Context, n Node) ([]Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !c.Present {
-			continue
-		}
-		more, err := UmbrellasBelow(ctx, c)
+		more, err := UmbrellasBelow(ctx, c) // none of one that is not checked out
 		if err != nil {
 			return nil, err
 		}
@@ -246,6 +243,13 @@ func child(ctx context.Context, parent Node, p string, checkout bool) (Node, err
 	return n, nil
 }
 
+// noSubmodule says that the umbrella in dir lists the child p, and that its .gitmodules does not.
+type noSubmodule struct{ dir, p string }
+
+func (e noSubmodule) Error() string {
+	return fmt.Sprintf("the umbrella %s lists %s as a child, but has no submodule there", e.dir, e.p)
+}
+
 // submodule returns the name and URL that dir's .gitmodules records for path p.
 func submodule(ctx context.Context, dir, p string) (name, url string, err error) {
 	out, err := git.Run(ctx, dir, "config", "-f", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
@@ -259,7 +263,7 @@ func submodule(ctx context.Context, dir, p string) (name, url string, err error)
 		}
 	}
 	if name == "" {
-		return "", "", fmt.Errorf("the umbrella %s lists %s as a child, but has no submodule there", dir, p)
+		return "", "", noSubmodule{dir, p}
 	}
 	url, err = git.Run(ctx, dir, "config", "-f", ".gitmodules", "--get", "submodule."+name+".url")
 	return name, url, err

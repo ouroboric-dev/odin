@@ -217,12 +217,15 @@ func TestUmbrellasBelow(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, n := range nodes {
+			if !n.Present {
+				n.Path = "no " + n.Path
+			}
 			paths = append(paths, n.Path)
 		}
 		return paths
 	}
 	dir := treetest.Build(t, treetest.Deep())
-	if got := below(dir); len(got) != 0 {
+	if got := below(dir); !slices.Equal(got, []string{"no projects/gallery"}) {
 		t.Errorf("UmbrellasBelow() = %q with nothing checked out", got)
 	}
 	treetest.Git(t, dir, "submodule", "update", "-q", "--init", "--recursive")

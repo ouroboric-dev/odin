@@ -9,6 +9,7 @@ import (
 
 	"github.com/ouroboric-dev/gungnir/schema"
 	"github.com/ouroboric-dev/odin/internal/git"
+	"github.com/ouroboric-dev/odin/internal/tree"
 )
 
 // Address is raw, an address of a repository, as a copy and a run's records may hold it, or "" when they may not hold it
@@ -86,7 +87,7 @@ func (c *Copy) LeafAddress(ctx context.Context, path string) (string, error) {
 			}
 		}
 		var ok bool
-		if address, ok = againstOrigin(origin, m.address); !ok {
+		if address, ok = tree.AgainstOrigin(origin, m.address); !ok {
 			return "", errors.New("its address in .gitmodules leads out of the project's origin, which it is relative to")
 		}
 		if i := strings.IndexAny(address, "/:"); i < 0 || address[i] == '/' {
@@ -102,30 +103,4 @@ func (c *Copy) LeafAddress(ctx context.Context, path string) (string, error) {
 		return "", fmt.Errorf("%s is refused: it holds a password or a token, or a host that git could read as an option", what)
 	}
 	return address, nil
-}
-
-// againstOrigin is the relative address of a submodule against origin, by the rule of git submodule init. ok is false when it has more ../
-// than origin has parts.
-func againstOrigin(origin, address string) (_ string, ok bool) {
-	origin = strings.TrimSuffix(origin, "/")
-	between := "/"
-	for {
-		if rest, is := strings.CutPrefix(address, "./"); is {
-			address = rest
-			continue
-		}
-		rest, is := strings.CutPrefix(address, "../")
-		if !is {
-			return strings.TrimSuffix(origin+between+address, "/"), true
-		}
-		address = rest
-		i := strings.LastIndex(origin, "/")
-		if i < 0 {
-			if i = strings.LastIndex(origin, ":"); i < 0 { // git@host:name.git
-				return "", false
-			}
-			between = ":"
-		}
-		origin = origin[:i]
-	}
 }
