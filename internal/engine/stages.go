@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,7 +52,7 @@ func runTasks(ctx context.Context, r *run.Run, n schema.Node) error {
 		}
 		return &nodeFailure{errors.New(refusal)}
 	}
-	if err := checkLeavesNeeds(r, spec); err != nil {
+	if err := cmp.Or(checkLeavesNeeds(r, spec), checkMoves(r, fs)); err != nil {
 		if lerr := r.Log(gungnir.Event{Name: gungnir.EventNodeFailed, Node: n.ID, Attempt: attempt, Result: firstLine(err.Error())}); lerr != nil {
 			return lerr
 		}
@@ -182,6 +183,56 @@ func checkLeavesNeeds(r *run.Run, spec *schema.Leaves) error {
 		return nil // init's refusal, which it makes before it creates anything
 	}
 	return r.Setup.CheckNeedsWith(runtime, leafRealms)
+}
+
+// checkMoves refuses a plan with a task that the graph could not land where it works, before its first task: the acceptance check of a move
+// that no realm of the leaf's umbrella has, and in a project below also what works for the leaves of the project itself alone. A leaf that
+// init is to make is init's to check.
+func checkMoves(r *run.Run, fs []schema.Feature) error {
+	var leaves []string
+	for _, f := range fs {
+		if _, _, _, ok := r.Setup.UmbrellaOf(f.Layer); ok && !slices.Contains(leaves, f.Layer) {
+			leaves = append(leaves, f.Layer)
+		}
+	}
+	for _, each := range r.Setup.Graph.Nodes {
+		if each.Kind != schema.KindForeach {
+			continue
+		}
+		for _, n := range each.Body {
+			for _, leaf := range leaves {
+				if err := checkMove(r, n, leaf); err != nil {
+					return fmt.Errorf("%s cannot have a task in this graph: %w", leaf, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkMove(r *run.Run, n schema.Node, leaf string) error {
+	for _, c := range n.Acceptance {
+		if err := r.Setup.CheckMove(leaf, c); err != nil {
+			return fmt.Errorf("its node %s: %w", n.ID, err)
+		}
+	}
+	u, _, _, _ := r.Setup.UmbrellaOf(leaf)
+	if u.Dir == r.Project {
+		return nil
+	}
+	at, err := filepath.Rel(r.Project, u.Dir)
+	if err != nil {
+		return err
+	}
+	there := filepath.Join(cmp.Or(r.Operator, r.Project), at) // the person's, and not the copy's
+	switch {
+	case n.Kind == schema.KindPointer && len(n.Generated) > 0:
+		return fmt.Errorf("its node %s commits %s with the move, and ygg makes those for the project of the run alone, not for %s. For this task, start a run in %s", n.ID, strings.Join(n.Generated, " and "), at, there)
+	case n.Gate == gungnir.GatePointerContract:
+		// The full rule is the index of each umbrella above the leaf, and the strictest answer.
+		return fmt.Errorf("its node %s is a %s gate. It reads who uses a contract in the index of %s alone, and would pass a change that breaks a repository outside it. For this task, use a graph without the gate. A run in %s has it, and sees no more", n.ID, n.Gate, at, there)
+	}
+	return nil
 }
 
 // planLeaves returns the leaves a task may work in: those the project has, and those the spec stage named

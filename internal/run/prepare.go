@@ -160,26 +160,26 @@ func (s *Setup) VisibilityOf(repo string) gungnir.Visibility {
 	return c.Visibility
 }
 
-// leafRealms are the distinct realms of the project's leaves, sorted by name: the realm each leaf of the
-// project provides, and the graph pack when Start creates a leaf from it. extra are realms of leaves that
+// leafRealms are the distinct realms of the leaves of the part p, sorted by name: the realm each leaf
+// provides, and the graph pack when Start creates a leaf from it. extra are realms of leaves that
 // init is about to create.
 // A leaf whose realm does not resolve is an error, never a leaf that adds nothing. Realms are told apart
 // by name: init's planned realms are not the pointers the run loaded.
-func (s *Setup) leafRealms(extra []*realm.Realm) ([]*realm.Realm, error) {
+func (s *Setup) leafRealms(p part, extra []*realm.Realm) ([]*realm.Realm, error) {
 	var out []*realm.Realm
 	add := func(r *realm.Realm) {
 		if r != nil && !slices.ContainsFunc(out, func(x *realm.Realm) bool { return x.Name == r.Name }) {
 			out = append(out, r)
 		}
 	}
-	for _, p := range s.projectLeaves() {
-		r, err := s.RealmOf(p)
+	for _, leaf := range s.leavesOf(p) {
+		r, err := s.RealmOf(leaf)
 		if err != nil {
 			return nil, err
 		}
 		add(r)
 	}
-	if len(s.Create) > 0 {
+	if p.in("") && len(s.Create) > 0 {
 		add(s.GraphPack)
 	}
 	for _, r := range extra {
@@ -231,14 +231,14 @@ func (s *Setup) leafShapes(leaves []string, extra []*realm.Realm, creates bool) 
 // acceptance check (DefinesAcceptance), sorted by name: a pointer move runs the check of each, in this order (change voluspa).
 // A leaf whose realm does not resolve is an error.
 func (s *Setup) AcceptanceRealms(check string) ([]*realm.Realm, error) {
-	return s.acceptanceRealms(check, nil)
+	return s.acceptanceRealms(wholeTree, check, nil)
 }
 
 // ScenariosRealm is the realm of the project's leaves that runs the scenarios (pack.yaml scenarios, change
 // binding-contract-and-scenarios): the scenarios of every task run on its acceptance stack, whatever the task's leaf.
 // None, or more than one, is an error: a run's scenarios run in one place.
 func (s *Setup) ScenariosRealm() (*realm.Realm, error) {
-	all, err := s.leafRealms(nil)
+	all, err := s.leafRealms(wholeTree, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -272,28 +272,42 @@ func DefinesAcceptance(r *realm.Realm, check string) bool {
 	return len(r.Pack.Checks[check]) > 0
 }
 
-func (s *Setup) acceptanceRealms(check string, extra []*realm.Realm) ([]*realm.Realm, error) {
-	all, err := s.leafRealms(extra)
+func (s *Setup) acceptanceRealms(p part, check string, extra []*realm.Realm) ([]*realm.Realm, error) {
+	all, err := s.leafRealms(p, extra)
 	if err != nil {
 		return nil, err
 	}
 	return slices.DeleteFunc(all, func(r *realm.Realm) bool { return !DefinesAcceptance(r, check) }), nil
 }
 
-// AcceptanceRun is one run of an acceptance check at a pointer move: the check of Realm on the whole project, or, with
+// AcceptanceRun is one run of an acceptance check at a pointer move: the check of Realm on the whole product, or, with
 // Leaf, on that website (change changes-across-repositories, R20). Realm then has the shape of the leaf.
 type AcceptanceRun struct {
 	Realm *realm.Realm
-	Leaf  string // the path of the website; "" when the check is about none
-	API   string // the path of the API that Leaf consumes; "" for none, or when it is not one
+	Leaf  string // the path of the website from the project; "" when the check is about none
+	Dir   string // the path of Leaf from its umbrella, which is at the top of the snapshot
+	API   string // the path from there of the API that Leaf consumes; "" for none, or when it is not one
 }
 
-// AcceptanceRuns are the runs of the acceptance check at a move: one for each realm that defines it (AcceptanceRealms), but
-// one for each leaf of a realm whose leaves keep a copy of an API's contract, in the order of their paths. The scenarios
-// check, and every check of a run with no sandbox, run once for each realm. It is an error when the realm's check cannot
-// be told that a leaf consumes no API, and the project has one that the check would take for the leaf's.
+// MoveRuns are the runs of the acceptance check at a move of the leaf at repo. It judges the umbrella that lists the leaf, with
+// its direct leaves: one run for each realm of those that defines the check, but one for each leaf of a realm whose leaves
+// keep a copy of an API's contract, in the order of their paths. The scenarios check, and every check of a run with no sandbox, run once for each realm. It is an error when the realm's check cannot
+// be told that a leaf consumes no API, and the umbrella has one that the check would take for the leaf's. In a project below
+// the scenarios check is an error: the scenarios stand in the documents of the project itself, which its snapshot does not hold.
+func (s *Setup) MoveRuns(repo, check string) ([]AcceptanceRun, error) {
+	return s.acceptanceRuns(s.productOf(repo), check)
+}
+
+// AcceptanceRuns are the runs of the acceptance check on the whole tree.
 func (s *Setup) AcceptanceRuns(check string) ([]AcceptanceRun, error) {
-	realms, err := s.AcceptanceRealms(check)
+	return s.acceptanceRuns(wholeTree, check)
+}
+
+func (s *Setup) acceptanceRuns(p part, check string) ([]AcceptanceRun, error) {
+	if check == ScenariosCheck && !p.in("") {
+		return nil, fmt.Errorf("the acceptance check %s cannot run for %s: the scenarios stand in the documents of the project of the run, and a snapshot of %s does not hold them", check, p.at, p.at)
+	}
+	realms, err := s.acceptanceRealms(p, check, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +315,7 @@ func (s *Setup) AcceptanceRuns(check string) ([]AcceptanceRun, error) {
 	for _, rl := range realms {
 		var websites []AcceptanceRun
 		if s.Config.Sandbox != nil && check != ScenariosCheck && rl.Pack.Leaf != nil && rl.Pack.Leaf.ContractCopy != nil {
-			if websites, err = s.websites(rl.Name, check); err != nil {
+			if websites, err = s.websites(p, rl.Name, check); err != nil {
 				return nil, err
 			}
 		}
@@ -313,10 +327,10 @@ func (s *Setup) AcceptanceRuns(check string) ([]AcceptanceRun, error) {
 	return runs, nil
 }
 
-// websites are the runs of the check on each leaf of the realm.
-func (s *Setup) websites(realmName, check string) ([]AcceptanceRun, error) {
+// websites are the runs of the check on each leaf of the realm in the part p.
+func (s *Setup) websites(p part, realmName, check string) ([]AcceptanceRun, error) {
 	var runs []AcceptanceRun
-	for _, leaf := range s.projectLeaves() {
+	for _, leaf := range s.leavesOf(p) {
 		rl, err := s.RealmOf(leaf)
 		if err != nil {
 			return nil, err
@@ -333,9 +347,9 @@ func (s *Setup) websites(realmName, check string) ([]AcceptanceRun, error) {
 		if err != nil {
 			return nil, err
 		}
-		one := AcceptanceRun{Realm: rl, Leaf: leaf}
+		one := AcceptanceRun{Realm: rl, Leaf: leaf, Dir: p.from(leaf)}
 		if len(owners) == 1 {
-			one.API = owners[0]
+			one.API = p.from(owners[0])
 		} else if err := s.checkConsumesAnAPI(rl, leaf, check, owners); err != nil {
 			return nil, err
 		}
@@ -416,7 +430,7 @@ func (s *Setup) CheckAcceptance(extra []*realm.Realm) error {
 	}
 	for _, n := range s.Graph.All() {
 		for _, c := range n.Acceptance {
-			realms, err := s.acceptanceRealms(c, extra)
+			realms, err := s.acceptanceRealms(wholeTree, c, extra)
 			if err != nil {
 				return err
 			}
@@ -431,8 +445,13 @@ func (s *Setup) CheckAcceptance(extra []*realm.Realm) error {
 					return fmt.Errorf("node %s runs acceptance checks, which need a sandbox that holds a snapshot of the project; the realm %s defines the check %s and names no acceptance stack (sandbox.acceptance in its pack.yaml)", n.ID, r.Name, c)
 				}
 			}
-			if _, err := s.AcceptanceRuns(c); err != nil {
-				return err
+			for _, u := range s.umbrellas() {
+				if c == ScenariosCheck && u.at != "" {
+					continue // a task there is refused once a plan has one (CheckMove)
+				}
+				if _, err := s.acceptanceRuns(part{at: u.at}, c); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -455,18 +474,47 @@ func (s *Setup) CheckNewLeaves(set *realm.Set, leaves map[string]schema.LeafSpec
 		}
 	}
 	planned.Project.Umbrella, planned.Realms = &umbrella, set
-	return planned.CheckAcceptance(nil)
+	if err := planned.CheckAcceptance(nil); err != nil {
+		return err
+	}
+	if s.Config.Sandbox == nil || len(s.below) == 0 {
+		return nil
+	}
+	for _, n := range s.Graph.All() { // a project below can have the check, and the project itself, which gets the leaves, not
+		for _, c := range n.Acceptance {
+			for _, p := range slices.Sorted(maps.Keys(leaves)) {
+				if err := planned.CheckMove(p, c); err != nil {
+					return fmt.Errorf("node %s: %w", n.ID, err)
+				}
+			}
+		}
+	}
+	return nil
 }
 
-// SnapshotSandbox says what the sandbox that holds a snapshot of the project starts, for the acceptance
+// CheckMove refuses the acceptance check of the pointer move of the leaf at repo that nothing could judge: no realm of its umbrella
+// defines the check, whatever the others in the tree do, or the check cannot run there.
+func (s *Setup) CheckMove(repo, check string) error {
+	runs, err := s.MoveRuns(repo, check)
+	if err == nil && len(runs) == 0 {
+		of := "the project"
+		if p := s.productOf(repo); p.at != "" {
+			of = p.at
+		}
+		err = fmt.Errorf("no realm of the leaves of %s has an acceptance check %s", of, check)
+	}
+	return err
+}
+
+// snapshotSandbox says what the sandbox that holds a snapshot of the part p starts, for the acceptance
 // checks of realm rl (change voluspa): rl's acceptance stack, the services services.For gives every leaf of
-// the project, since the checks run the whole product, and the registries of those leaves' realms. Never
+// the part, since the checks run the whole product, and the registries of those leaves' realms. Never
 // wider than the leaves' realms and the runtime realm give.
-func (s *Setup) SnapshotSandbox(rl *realm.Realm) (stack string, egress []string, svcs []gungnir.Service, err error) {
+func (s *Setup) snapshotSandbox(rl *realm.Realm, p part) (stack string, egress []string, svcs []gungnir.Service, err error) {
 	if rl.Acceptance == "" {
 		return "", nil, nil, fmt.Errorf("the realm %s names no acceptance stack, so there is no sandbox for a snapshot of the project (sandbox.acceptance in its pack.yaml)", rl.Name)
 	}
-	leaves, err := s.leafRealms(nil)
+	leaves, err := s.leafRealms(p, nil)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -475,7 +523,11 @@ func (s *Setup) SnapshotSandbox(rl *realm.Realm) (stack string, egress []string,
 			egress = append(egress, r.Pack.Sandbox.Egress...)
 		}
 	}
-	if svcs, err = s.servicesOf(sortedUnique(slices.Concat(s.projectLeaves(), s.Create))); err != nil {
+	all := s.leavesOf(p)
+	if p.in("") {
+		all = append(all, s.Create...)
+	}
+	if svcs, err = s.servicesOf(sortedUnique(all)); err != nil {
 		return "", nil, nil, fmt.Errorf("the snapshot of the project: %w", err)
 	}
 	return rl.Acceptance, sortedUnique(egress), svcs, nil

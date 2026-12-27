@@ -124,6 +124,40 @@ func (s *Setup) UmbrellaOf(repo string) (u tree.Node, child string, c schema.Chi
 	return at.node, child, c, ok
 }
 
+// part is what of the project's tree a snapshot holds: all of it, or the umbrella at the path at with its direct leaves. An umbrella
+// is a product, and the acceptance check at a move judges that one alone (change changes-across-repositories, R19).
+type part struct {
+	whole bool
+	at    string
+}
+
+var wholeTree = part{whole: true}
+
+// productOf is the umbrella that lists repo with its direct leaves.
+func (s *Setup) productOf(repo string) part {
+	u, _, _, _ := s.listing(repo)
+	return part{at: u.at}
+}
+
+// in reports whether the part holds what the umbrella at lists.
+func (p part) in(at string) bool { return p.whole || p.at == at }
+
+// from is the path in a snapshot of the part of the repository at repo, a path from the project.
+func (p part) from(repo string) string {
+	if p.whole || p.at == "" {
+		return repo
+	}
+	return strings.TrimPrefix(repo, p.at+"/")
+}
+
+// leavesOf are the leaves of the part p, sorted, as paths from the project. A leaf that no umbrella lists yet joins the project's own.
+func (s *Setup) leavesOf(p part) []string {
+	return slices.DeleteFunc(s.projectLeaves(), func(leaf string) bool {
+		u, _, _, _ := s.listing(leaf)
+		return !p.in(u.at)
+	})
+}
+
 // Above are the umbrellas from the project down to the one that lists repo, a path from the project; the project alone for a repository
 // that no umbrella lists.
 func (s *Setup) Above(repo string) []tree.Node {

@@ -18,6 +18,9 @@ import (
 // mustGit runs git in dir and returns its trimmed output.
 func mustGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	if dir == "" {
+		t.Fatal("no folder: git would work in the repository of this test")
+	}
 	out, err := git.Run(ctx, dir, args...)
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +31,9 @@ func mustGit(t *testing.T, dir string, args ...string) string {
 // writeFiles writes files, by path under dir.
 func writeFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
+	if dir == "" {
+		t.Fatal("no folder: the files would go beside this test")
+	}
 	for p, body := range files {
 		f := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {

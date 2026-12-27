@@ -139,8 +139,8 @@ func TestALeafHasItsOwnUmbrella(t *testing.T) {
 	}
 	rl, _ := s.RealmOf(site)
 	rl.Acceptance = nodeStack
-	if _, _, svcs, err := s.SnapshotSandbox(rl); err != nil || serviceNames(svcs) != "postgres="+pgImage+",s3="+s3Image {
-		t.Errorf("SnapshotSandbox() starts %q, %v; want what the shop and the company each need", serviceNames(svcs), err)
+	if _, _, svcs, err := s.snapshotSandbox(rl, wholeTree); err != nil || serviceNames(svcs) != "postgres="+pgImage+",s3="+s3Image {
+		t.Errorf("snapshotSandbox() starts %q, %v; want what the shop and the company each need", serviceNames(svcs), err)
 	}
 }
 
