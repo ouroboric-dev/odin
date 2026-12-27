@@ -84,6 +84,7 @@ func (c *command) report(args []string) int {
 	}
 	shell.Tell(c.out, "report: %s\n", path)
 	if !commit {
+		c.beware(project, f.place.Project, path, b.Bytes(), []string{"."}) // for a run in a copy a person takes it from there
 		return ExitDone
 	}
 	rel := filepath.Join("docs", "runs", pos[0]+".md")
@@ -100,6 +101,6 @@ func (c *command) report(args []string) int {
 		return c.refuse(err)
 	}
 	shell.Tell(c.out, "committed: %s\n", rel)
-	c.beware(project, rel, b.Bytes(), []string{"."})
+	c.beware(project, project, rel, b.Bytes(), []string{"."})
 	return ExitDone
 }

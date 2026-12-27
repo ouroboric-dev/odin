@@ -132,3 +132,39 @@ func TestAnUmbrellaBelowThatCannotBeReadIsPrivate(t *testing.T) {
 		}
 	}
 }
+
+// A name with a dot is the name of a folder or a site too, and an everyday name is a word. Each counts with its owner, or in a path of the project.
+func TestANameThatIsMeantOnlyInAPath(t *testing.T) {
+	t.Parallel()
+	n, err := Of(t.Context(), project(t, map[string]string{
+		"umbrella.yaml": umbrella("public", "  org/settings: {kind: leaf, owner: studio, visibility: private}\n  sites/acme.dev: {kind: leaf, owner: studio, visibility: private}\n"+
+			"  api: {kind: leaf, owner: studio, visibility: private}\n  repos/web: {kind: leaf, owner: studio, visibility: private}\n  repos/zephyr: {kind: leaf, owner: studio, visibility: private}\n"),
+		".gitmodules": "[submodule \"org/settings\"]\n\tpath = org/settings\n\turl = ../.github.git\n[submodule \"sites/acme.dev\"]\n\tpath = sites/acme.dev\n\turl = ../acme.dev.git\n" +
+			"[submodule \"api\"]\n\tpath = api\n\turl = ../api.git\n[submodule \"repos/web\"]\n\tpath = repos/web\n\turl = ../web.git\n[submodule \"repos/zephyr\"]\n\tpath = repos/zephyr\n\turl = ../zephyr.git\n"}), "/home/someone/Checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string][]string{
+		"CI is in .github/workflows/ci.yml, see .github.": nil,
+		"Write to https://acme.dev/contact or acme.dev":   nil,
+		"studio/.github":                   {"org/settings"},
+		"see org/settings":                 {"org/settings"},
+		"studio/acme.dev":                  {"sites/acme.dev"},
+		"sites/acme.dev/index.html":        {"sites/acme.dev"},
+		"The api answers.":                 nil,
+		"api/main.go":                      {"api"},
+		"/work/company/repos/web":          {"repos/web"},
+		"company/repos/web/main.go":        {"repos/web"},
+		"/home/someone/checkout/repos/web": {"repos/web"}, // the folder that the caller knows of
+		"mycompany/repos/web":              nil,
+		"other/repos/web":                  nil,
+		"_zephyr_ and __more__":            {"repos/zephyr"},
+		"__Zephyr__":                       {"repos/zephyr"},
+		"_repos/web_":                      {"repos/web"},
+		"a_zephyr, zephyr_1, _zephyr_1":    nil,
+	} {
+		if got := n.In("a.md", []byte(text)); !slices.Equal(got, want) {
+			t.Errorf("In(%q) = %q, want %q", text, got, want)
+		}
+	}
+}

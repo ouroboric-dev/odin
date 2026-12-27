@@ -26,16 +26,18 @@ type Names struct {
 	Public       bool // the project itself is public, and so is what is committed in it
 	repositories []repository
 	open         []string // the paths of the public ones, "." for the project
+	called       []string // what the project is called, as a path to its folder ends
 }
 
 type repository struct {
 	path  string   // from the project, "." for the project itself
 	child bool     // the project's own umbrella.yaml and .gitmodules name it
-	from  string   // its path as a text gives it, "" for none
+	from  string   // its path as a text gives it, "" for none and for one that is no more than a name with another meaning
 	words []string // owner/name, and each name that is no everyday word, in lower case
 }
 
-// everyday are names that a repository often has and that a text has for other reasons. Such a name counts with its owner or as a path.
+// everyday are names that a repository often has and that a text has for other reasons. Such a name counts with its owner or as a path, and so does
+// one with a dot, which can be a folder that many repositories have, or a site.
 var everyday = strings.Fields(`admin android api app application apps assets auth backend blog book books build cli client cloud common company config
 	console core dashboard data database db deploy design desktop dev docs documentation engine events example examples frontend gateway home images
 	infra infrastructure internal ios jobs landing lib library libs main mobile models monitoring node notes ops packages payments platform plugin
@@ -47,8 +49,9 @@ var everyday = strings.Fields(`admin android api app application apps assets aut
 var escaped = regexp.MustCompile(`\\([[:punct:]])`)
 
 // Of reads the names of the project at dir from its umbrella.yaml and .gitmodules, and from those of the umbrellas below it. An umbrella
-// below that is not checked out or can't be read is private. A folder with no umbrella.yaml has no names.
-func Of(ctx context.Context, dir string) (*Names, error) {
+// below that is not checked out or can't be read is private. A folder with no umbrella.yaml has no names. folders are others that the project is in,
+// "" for none: a run works in a copy, and a text can have a path to the operator's.
+func Of(ctx context.Context, dir string, folders ...string) (*Names, error) {
 	u, err := schema.LoadUmbrella(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return &Names{}, nil
@@ -60,6 +63,15 @@ func Of(ctx context.Context, dir string) (*Names, error) {
 	if err != nil {
 		return nil, err
 	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil, err
+	}
+	n.called = []string{lastOf(origin), lastOf(dir)}
+	for _, folder := range folders {
+		n.called = append(n.called, lastOf(folder))
+	}
+	slices.Sort(n.called)
+	n.called = slices.DeleteFunc(slices.Compact(n.called), func(name string) bool { return name == "" })
 	open := map[string]bool{} // what the public repositories are called
 	n.add(open, repository{path: "."}, n.Public, u.Owner, origin)
 	if err := n.below(ctx, open, dir, "", u); err != nil {
@@ -91,7 +103,16 @@ func (n *Names) below(ctx context.Context, open map[string]bool, dir, at string,
 		if name := names[p]; name != p { // git gives the path as the name when nobody chooses one
 			more = append(more, name)
 		}
-		n.add(open, repository{path: here, child: at == "", from: strings.ToLower(here)}, public, c.Owner, more...)
+		r := repository{path: here, child: at == "", from: strings.ToLower(here)}
+		for _, project := range n.called {
+			r.words = append(r.words, project+"/"+r.from)
+		}
+		if !strings.Contains(r.from, "/") && !telling(r.from) {
+			if r.from += "/"; strings.Contains(r.from, ".") {
+				r.from = ""
+			}
+		}
+		n.add(open, r, public, c.Owner, more...)
 		if sub != nil {
 			if err := n.below(ctx, open, filepath.Join(dir, p), here, sub); err != nil {
 				return err
@@ -116,7 +137,7 @@ func (n *Names) add(open map[string]bool, r repository, public bool, owner strin
 				r.words = append(r.words, parts[len(parts)-2]+"/"+name)
 			}
 		}
-		if !slices.Contains(everyday, name) && utf8.RuneCountInString(name) > 2 {
+		if telling(name) {
 			r.words = append(r.words, name)
 		}
 	}
@@ -128,6 +149,17 @@ func (n *Names) add(open map[string]bool, r repository, public bool, owner strin
 	for _, w := range r.words {
 		open[w] = true
 	}
+}
+
+// telling says whether name alone, in lower case, means the repository.
+func telling(name string) bool {
+	return !slices.Contains(everyday, name) && !strings.Contains(name, ".") && utf8.RuneCountInString(name) > 2
+}
+
+// lastOf is the last name of address, which can be a folder, in lower case, "" for none.
+func lastOf(address string) string {
+	address = strings.ToLower(strings.TrimSuffix(strings.TrimRight(address, "/"), ".git"))
+	return address[strings.LastIndexAny(address, "/:")+1:]
 }
 
 // Any says whether anything of the project is private.
@@ -231,7 +263,8 @@ func words(b *strings.Builder, v any) {
 	}
 }
 
-// has reports whether text has word as a whole word. A path from the project is none when it is the end of a longer path.
+// has reports whether text has word as a whole word, which the lines of Markdown's emphasis can stand around. A path from the project is none when it
+// is the end of a longer path.
 func has(text, word string, isPath bool) bool {
 	for from := 0; ; {
 		i := strings.Index(text[from:], word)
@@ -239,10 +272,10 @@ func has(text, word string, isPath bool) bool {
 			return false
 		}
 		i += from
-		before, _ := utf8.DecodeLastRuneInString(text[:i])
-		after, _ := utf8.DecodeRuneInString(text[i+len(word):])
+		before, _ := utf8.DecodeLastRuneInString(strings.TrimRight(text[:i], "_"))
+		after, _ := utf8.DecodeRuneInString(strings.TrimLeft(text[i+len(word):], "_"))
 		longer := isPath && before == '/' && !strings.HasSuffix(text[:i], "./")
-		if !joins(before) && !joins(after) && !longer {
+		if !joins(before) && (!joins(after) || strings.HasSuffix(word, "/")) && !longer {
 			return true
 		}
 		from = i + len(word)
@@ -250,7 +283,7 @@ func has(text, word string, isPath bool) bool {
 }
 
 func joins(r rune) bool {
-	return r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+	return r == '-' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 // submodules are the names and the addresses in the .gitmodules of dir, by path.

@@ -14,9 +14,9 @@ import (
 )
 
 // beware prints a line when text, which a person can put into a public repository as file, names a private repository of the project.
-// at are the repositories to put it in. Where that is the project alone, a name that the project lists gets a short line.
-func (c *command) beware(project, file string, text []byte, at []string) {
-	names, err := private.Of(c.ctx, project)
+// The run works in dir, which is project or a copy of it. at are the repositories to put it in. Where that is the project alone, a name that the project lists gets a short line.
+func (c *command) beware(dir, project, file string, text []byte, at []string) {
+	names, err := private.Of(c.ctx, dir, project)
 	if err != nil {
 		shell.Tell(c.out, "ygg can't tell whether %s names a private repository: %s\n", shown(file), sentence(err.Error()))
 		return
@@ -45,7 +45,7 @@ func (c *command) bewareSpec(place runcopy.Place, id string, paths []string) {
 	if err != nil {
 		return // only a run of several parts has one
 	}
-	c.beware(place.Project, file, text, paths)
+	c.beware(place.Project, place.Project, file, text, paths)
 }
 
 // printPrivate prints what goes from a private repository to a public one in the run s.

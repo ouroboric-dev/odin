@@ -71,6 +71,46 @@ func TestACommittedReportThatNamesAPrivateRepository(t *testing.T) {
 		if code != ExitDone || !strings.HasPrefix(out, quiet) || out[len(quiet):] != c.more {
 			t.Errorf("%s: exit %d:\n%s%s\nwant\n%s%s", c.name, code, out, errOut, quiet, c.more)
 		}
+		// Without a commit the person takes the file from the run's folder, which is the only way of a run in a copy.
+		file := filepath.Join(run.Dir(dir, id), "report.md")
+		want := "report: " + file + "\n" + strings.Replace(c.more, rel, file, 1)
+		if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone || out != want {
+			t.Errorf("%s, with no commit: exit %d:\n%s%s\nwant\n%s", c.name, code, out, errOut, want)
+		}
+	}
+}
+
+// The report of a run in a copy goes into the project by hand, so ygg run report says it when it writes the file.
+//
+// serial: sets HOME and YGG_HOME.
+func TestTheReportOfARunInACopyThatNamesAPrivateRepository(t *testing.T) {
+	work := workFolder(t)
+	dir, config := project(t, "script.yaml", "")
+	readable(t, dir, gungnir.VisibilityPublic, false)
+	if code, out, errOut := ygg(t, "run", "--project", dir, "--config", config, "--graph", toyRealm(t), "--mode", "key-points"); code != ExitStopped {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	place, id := onlyRun(t, work)
+	u, err := schema.LoadUmbrella(place.Dir) // the run can make a repository, which the project's own file does not have yet
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Children = map[string]schema.Child{"repos/app": {Kind: schema.ChildLeaf, Owner: "example-studio", Visibility: gungnir.VisibilityPrivate}}
+	if err := u.Save(place.Dir); err != nil {
+		t.Fatal(err)
+	}
+	s, err := run.LoadStateToRead(run.Dir(place.Dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Loops = map[string]*run.LoopRecord{"build": {Escalation: &run.Escalation{Reason: "checks", Detail: "a check of repos/app failed"}}}
+	if err := s.Save(run.Dir(place.Dir, id)); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(run.Dir(place.Dir, id), "report.md")
+	want := "report: " + file + "\n" + file + ` names "repos/app". This repository lists it already.` + "\n"
+	if code, out, errOut := ygg(t, "run", "report", id, "--project", dir); code != ExitDone || out != want {
+		t.Errorf("exit %d:\n%s%s\nwant\n%s", code, out, errOut, want)
 	}
 }
 
