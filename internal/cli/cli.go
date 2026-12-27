@@ -344,6 +344,11 @@ func (c *command) runStart(args []string) int {
 		return c.refuse(err)
 	}
 	inPlace := f.disposable || c.ownProject
+	if inPlace {
+		if err := runcopy.InPlace(f.project); err != nil {
+			return c.refuse(err)
+		}
+	}
 	if inPlace && c.learnt[f.config] != nil { // it loaded; run.Start refuses one that did not, in its own words
 		shell.Tell(c.out, "project: %s\nconfig: %s\n", f.project, absolute(f.config))
 	}
