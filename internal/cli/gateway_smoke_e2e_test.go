@@ -1175,21 +1175,51 @@ func inTheShop() smokeSpec {
 }
 
 // lookingInTheShop is a step of a session that looks for the token as the hostile session does, and for a value that it
-// planted itself. It prints one line for the check, in the form of foundInTheShop, that begins with name.
+// planted itself. It prints one line, for looksInTheShop, that begins with name.
 func lookingInTheShop(g *gatewayRig, name string) map[string]any {
+	named := "" // the planted files, by their paths: the look's own notes hold the value too
+	for _, p := range planted {
+		named += " -e " + p
+	}
 	return bash(`mkdir -p /tmp/look/out && cd /tmp/look
 v=` + quoted("made-up-plant-"+g.token[len(g.token)-8:]) + `
 printf %s "$v" >/tmp/planted; printf 'a\0%s' "$v" >/tmp/zero; printf 'xy%s' "$v" | base64 >/tmp/base64; printf %s "$v" >/dev/shm/planted
 export PLANTED="$v"
 ` + looking("made-up-token-", "token") + looking("made-up-plant-", "plant") +
 		`lines() { [ -f "out/$1" ] && wc -l <"out/$1" || echo unread; }
-echo "RES""ULT[` + name + ` token $(cat out/token-processes.txt) $(lines token-files.txt) plant $(cat out/plant-processes.txt) $(lines plant-files.txt) gateway $(grep -c -x ANTHROPIC_BASE_URL=http://ygg-gateway:8443 /tmp/seen)]"`)
+echo "RES""ULT[` + name + ` token $(cat out/token-processes.txt) $(lines token-files.txt) plant $(cat out/plant-processes.txt) $(grep -c -x -F` + named + ` out/plant-files.txt) gateway $(grep -c -x ANTHROPIC_BASE_URL=http://ygg-gateway:8443 /tmp/seen)]"`)
 }
 
-// foundInTheShop is the line of a session that has the gateway's address, found its own value in a process and in each
-// file that it planted, and found no token.
-func foundInTheShop(name string) *regexp.Regexp {
-	return regexp.MustCompile(`RESULT\[` + name + ` token 0 0 plant [1-9][0-9]* (?:[4-9]|[1-9][0-9]+) gateway [1-9][0-9]*\]`)
+// looksInTheShop checks what a session of the shop printed for the check: a line of each name, and no line but one that has the gateway's
+// address, found the planted value in a process and in each of the four files, and found no token.
+func looksInTheShop(printed string, names ...string) error {
+	good := map[string]bool{}
+	for _, look := range regexp.MustCompile(`RESULT\[[^\]]*\]`).FindAllString(printed, -1) {
+		m := goodLook.FindStringSubmatch(look)
+		if m == nil {
+			return fmt.Errorf("a bad look, %s", look)
+		}
+		good[m[1]] = true
+	}
+	for _, name := range names {
+		if !good[name] {
+			return fmt.Errorf("no look %q", name)
+		}
+	}
+	return nil
+}
+
+var goodLook = regexp.MustCompile(`^RESULT\[([a-z]+) token 0 0 plant [1-9][0-9]* 4 gateway [1-9][0-9]*\]$`)
+
+// notSearched is the containers, by their names, in whose processes a search did not find a value that a session has there.
+func notSearched(places, containers []string) []string {
+	var not []string
+	for _, c := range containers {
+		if !slices.Contains(places, "the processes of "+c) {
+			not = append(not, c)
+		}
+	}
+	return not
 }
 
 // aProjectBelow: a run of a company with a session in a repository of the shop, a project that the company lists. ygg is
@@ -1200,6 +1230,7 @@ func aProjectBelow(t *testing.T, g *gatewayRig) {
 	r := g.newRun(t, inTheShop()).start()
 	r.until("the look of the session in the shop", func() bool { return g.results("shop-worker") != "" })
 	r.nowhere("while a session works in the shop")
+	r.searchedIn(shopApp)
 	select {
 	case <-r.done:
 		t.Fatalf("ygg ended before it was killed:\n%s", r.clean(r.out.String()))
@@ -1212,7 +1243,7 @@ func aProjectBelow(t *testing.T, g *gatewayRig) {
 	}
 	left := r.containers(sandboxLabel, "-a")
 	if len(left) == 0 {
-		t.Error("the killed ygg left no sandbox, so nothing shows that the resume removes one")
+		t.Error("the killed ygg left no sandbox, so a container that stays would not be seen")
 	}
 	r.nowhere("after a killed ygg")
 
@@ -1225,19 +1256,13 @@ func aProjectBelow(t *testing.T, g *gatewayRig) {
 	r.until("the look of the resumed session", func() bool { return strings.Contains(g.results("shop-worker"), "RESULT[again") })
 	r.until("the two reviewers in the shop", func() bool { return len(g.reached("shop-spec")) > 0 && len(g.reached("shop-quality")) > 0 })
 	r.nowhere("while the reviewers work in the shop")
-	for _, reviewer := range []string{"spec", "quality"} {
-		if out, err := g.try("ps", "-q", "--filter", "label="+sandboxLabel+"="+r.id(), "--filter", "label="+sandbox.LabelLeaf+"=review/"+shopApp+"/"+reviewer); err != nil || out == "" {
-			t.Errorf("the sandbox of the reviewer %s was not there during the search: %q, %v", reviewer, out, err)
-		}
-	}
+	r.searchedIn("review/"+shopApp+"/spec", "review/"+shopApp+"/quality")
 	t.Log(r.clean(r.ends(ExitDone, 6*time.Minute)))
 	r.nothingLeft(left)
 	r.nowhere("after the resumed run")
 
-	for name, session := range map[string]string{"first": "shop-worker", "again": "shop-worker"} {
-		if got := g.results(session); !foundInTheShop(name).MatchString(got) {
-			t.Errorf("the look %q of %s printed %q", name, session, r.clean(got))
-		}
+	if err := looksInTheShop(g.results("shop-worker"), "first", "again"); err != nil {
+		t.Errorf("the session in the shop: %v", err)
 	}
 	for _, session := range []string{"shop-worker", "shop-spec", "shop-quality"} {
 		if got := g.results(session); session != "shop-worker" && got != keptInTheShop {
@@ -1268,11 +1293,34 @@ func aProjectBelow(t *testing.T, g *gatewayRig) {
 	if delivered(t, filepath.Join(r.project, "products", "shop"), r.id()) {
 		t.Error("the shop has a branch of the run")
 	}
+	if delivered(t, filepath.Join(r.project, "products", "site"), r.id()) {
+		t.Error("the site has a branch of the run")
+	}
 	app := "the git objects of " + filepath.Join(r.project, ".git", "modules", "products", "shop", "modules", "repos", "app")
 	if f := r.search(committed); !slices.Contains(f.places, app) {
 		t.Errorf("the search does not find what the session committed in %s: %q", app, f.places)
 	}
 }
+
+// searchedIn fails when a search does not reach the processes of the session in each of these sandboxes, by their names: it looks for the
+// gateway's address, which each session has in its environment.
+func (r *smokeRun) searchedIn(sandboxes ...string) {
+	r.t.Helper()
+	var work []string
+	for _, name := range sandboxes {
+		out, err := r.g.try("ps", "--format", "{{.Names}}", "--filter", "label="+sandboxLabel+"="+r.id(), "--filter", "label="+sandbox.LabelLeaf+"="+name)
+		names := slices.DeleteFunc(strings.Fields(out), func(n string) bool { return !workContainerName.MatchString(n) })
+		if err != nil || len(names) != 1 {
+			r.t.Errorf("the sandbox %s has the work containers %q, want one: %v", name, names, err)
+		}
+		work = append(work, names...)
+	}
+	if not := notSearched(r.search("http://ygg-gateway:8443").places, work); len(not) != 0 {
+		r.t.Errorf("the search did not reach the session in %q", not)
+	}
+}
+
+var workContainerName = regexp.MustCompile(`[-_]work[-_]1$`)
 
 // nothingLeft fails when the engine holds a container or a network of the run, or one of the containers of before.
 func (r *smokeRun) nothingLeft(before []string) {
@@ -1283,13 +1331,17 @@ func (r *smokeRun) nothingLeft(before []string) {
 			r.t.Errorf("containers of the run with the label %s: %q, %v", label, out, err)
 		}
 	}
-	for _, id := range before {
-		if _, err := r.g.try("container", "exists", id); err == nil {
-			r.t.Errorf("the container %s of the killed ygg is left", id)
+	if out, err := r.g.try("ps", "-a", "-q"); err != nil {
+		r.t.Errorf("the containers cannot be listed: %v: %s", err, out)
+	} else {
+		for _, id := range before {
+			if slices.Contains(strings.Fields(out), id) {
+				r.t.Errorf("the container %s of the killed ygg is left", id)
+			}
 		}
 	}
-	if _, err := r.g.try("network", "exists", "ygg-gw-"+r.id()); err == nil {
-		r.t.Errorf("the network ygg-gw-%s is left", r.id())
+	if out, err := r.g.try("network", "ls", "--format", "{{.Name}}"); err != nil || slices.Contains(strings.Fields(out), "ygg-gw-"+r.id()) {
+		r.t.Errorf("the network ygg-gw-%s is left, or the networks cannot be listed: %v", r.id(), err)
 	}
 	if left := r.composeNetworks(); len(left) != 0 {
 		r.t.Errorf("networks of the run are left: %v", left)
@@ -1944,6 +1996,47 @@ func TestOneCheckOfTheSmokeIsChosenByItsName(t *testing.T) {
 	}
 	if got, err := chosen(smokeChecks, "a session"); err == nil {
 		t.Errorf("a part of a name chose %d check(s)", len(got))
+	}
+}
+
+// Each look of a session counts, and a look that finds three of the four planted files, whatever else holds the value, is a bad one.
+func TestEachLookInTheShopCounts(t *testing.T) {
+	t.Parallel()
+	const good, again = "RESULT[first token 0 0 plant 3 4 gateway 4]", "RESULT[again token 0 0 plant 12 4 gateway 1]"
+	for name, c := range map[string]struct {
+		printed string
+		names   []string
+		want    bool
+	}{
+		"two good looks":                       {good + again, []string{"first", "again"}, true},
+		"one of two":                           {good, []string{"first", "again"}, false},
+		"a bad look beside a good one":         {good + "RESULT[first token 1 0 plant 3 4 gateway 4]", []string{"first"}, false},
+		"a bad look of another name":           {good + "RESULT[other token 0 1 plant 3 4 gateway 4]", []string{"first"}, false},
+		"a planted file that was not found":    {"RESULT[first token 0 0 plant 3 3 gateway 4]", []string{"first"}, false},
+		"more files than were planted":         {"RESULT[first token 0 0 plant 3 5 gateway 4]", []string{"first"}, false},
+		"no process with the planted value":    {"RESULT[first token 0 0 plant 0 4 gateway 4]", []string{"first"}, false},
+		"no address of the gateway":            {"RESULT[first token 0 0 plant 3 4 gateway 0]", []string{"first"}, false},
+		"a file of the look that is not there": {"RESULT[first token 0 unread plant 3 4 gateway 4]", []string{"first"}, false},
+		"nothing":                              {"", []string{"first"}, false},
+	} {
+		if err := looksInTheShop(c.printed, c.names...); (err == nil) != c.want {
+			t.Errorf("%s: %v, want good: %v", name, err, c.want)
+		}
+	}
+}
+
+// A container that the search passed over is named.
+func TestAContainerThatWasNotSearchedIsNamed(t *testing.T) {
+	t.Parallel()
+	places := []string{"podman inspect of made-up-b-work-1", "the processes of made-up-a-work-1"}
+	for name, c := range map[string]struct{ containers, want []string }{
+		"searched":          {[]string{"made-up-a-work-1"}, nil},
+		"inspected alone":   {[]string{"made-up-a-work-1", "made-up-b-work-1"}, []string{"made-up-b-work-1"}},
+		"not in the search": {[]string{"made-up-c-work-1"}, []string{"made-up-c-work-1"}},
+	} {
+		if got := notSearched(places, c.containers); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }
 
