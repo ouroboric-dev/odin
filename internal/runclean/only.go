@@ -92,6 +92,7 @@ type repoIn struct {
 	operator string // the git folder of the operator's repository, "" for none
 	known    []string
 	pushed   string
+	umbrella bool     // it is a project below, in which the run moved pointers
 	ours     []string // refs that are judged in another way
 	main     string   // the ref of ours that hides no ref which stands behind it, "" for none
 }
@@ -105,26 +106,43 @@ func (r repoIn) name() string {
 }
 
 // modules is each repository below the project, those that the run made among them.
-func (o *only) modules(ctx context.Context) ([]repoIn, error) {
-	paths := map[string]string{} // by name
-	names, err := runcopy.SubmoduleNames(ctx, o.own, copyMain)
-	for path, name := range names {
-		paths[name] = path
-	}
-	var all []repoIn
-	seen := map[string]bool{}
+func (o *only) modules(ctx context.Context) (all []repoIn, err error) {
+	seen := map[string]bool{} // by git folder: two umbrellas can each have a submodule of one name
 	for _, path := range slices.Sorted(maps.Keys(o.place.Copy.Leaves)) {
 		l := o.place.Copy.Leaves[path]
-		seen[l.Name] = true
-		gitDir, gerr := runcopy.GitDirOf(o.own, l.Name)
+		gitDir, gerr := o.place.Copy.GitDirIn(o.place.Dir, path)
 		if gerr != nil {
 			err = errors.Join(err, gerr)
 			continue
 		}
+		seen[gitDir] = true
 		all = append(all, repoIn{path: path, gitDir: gitDir, dir: filepath.Join(o.place.Dir, path), operator: l.GitDir,
-			known: append([]string{l.Start}, l.Tips...), pushed: o.recorded[path].Pushed})
+			known: append([]string{l.Start}, l.Tips...), pushed: o.recorded[path].Pushed, umbrella: l.Kind == schema.ChildUmbrella})
 	}
-	top := filepath.Join(o.own, "modules")
+	below, werr := o.modulesOf(ctx, repoIn{gitDir: o.own, operator: o.place.Copy.GitDir}, seen)
+	all, err = append(all, below...), errors.Join(err, werr)
+	for _, r := range slices.Clone(all) {
+		if !r.umbrella {
+			continue
+		}
+		if is, ierr := runcopy.IsGitDir(r.gitDir); ierr != nil || !is {
+			continue // the look at it says so
+		}
+		below, werr := o.modulesOf(ctx, r, seen)
+		all, err = append(all, below...), errors.Join(err, werr)
+	}
+	return all, err
+}
+
+// modulesOf is each repository in the git folder of the umbrella u that is not in seen.
+func (o *only) modulesOf(ctx context.Context, u repoIn, seen map[string]bool) ([]repoIn, error) {
+	paths := map[string]string{} // by name
+	names, err := runcopy.SubmoduleNames(ctx, u.gitDir, copyMain)
+	for path, name := range names {
+		paths[name] = filepath.Join(u.path, path)
+	}
+	var all []repoIn
+	top := filepath.Join(u.gitDir, "modules")
 	werr := filepath.WalkDir(top, func(at string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -145,10 +163,10 @@ func (o *only) modules(ctx context.Context) ([]repoIn, error) {
 			return err
 		}
 		name, err := filepath.Rel(top, at)
-		if err != nil || seen[name] {
+		if err != nil || seen[at] {
 			return err
 		}
-		h := repoIn{path: strings.ReplaceAll(name, "/modules/", "/"), gitDir: at}
+		h := repoIn{path: filepath.Join(u.path, strings.ReplaceAll(name, "/modules/", "/")), gitDir: at}
 		if p, ok := paths[name]; ok {
 			h.path, h.pushed = p, o.recorded[p].Pushed
 		} else if p := o.checkout(ctx, at); p != "" { // of a leaf of a leaf, or of one that main does not have
@@ -157,7 +175,7 @@ func (o *only) modules(ctx context.Context) ([]repoIn, error) {
 		if dir := filepath.Join(o.place.Dir, h.path); realDir(dir) == "" {
 			h.dir = dir
 		}
-		if g, err := runcopy.GitDirOf(o.place.Copy.GitDir, name); err == nil {
+		if g, err := runcopy.GitDirOf(u.operator, name); err == nil {
 			h.operator = g
 		}
 		all = append(all, h)
@@ -214,7 +232,7 @@ func (o *only) repository(ctx context.Context, r repoIn) {
 	if r.dir == "" {
 		return
 	}
-	if info, err := os.Lstat(filepath.Join(r.dir, ".git")); err == nil && info.IsDir() && r.path != "." {
+	if info, err := os.Lstat(filepath.Join(r.dir, ".git")); err == nil && info.IsDir() && r.path != "." && !r.umbrella {
 		o.add(what + ": its .git is a folder, which ygg did not make")
 	}
 	if changed, err := o.files(ctx, r); err != nil {
@@ -373,6 +391,7 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 		return "", nil, err
 	}
 	var odd []string // the refs of what is no commit
+	var tags []ref   // those with words of a person, which a move of the run does not have
 	main := ""
 	for line := range strings.Lines(out) {
 		f := strings.SplitN(strings.TrimSpace(line), " ", 3)
@@ -392,6 +411,7 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 			if object, err = no(read(ctx, r, nil, "rev-parse", "--verify", "--quiet", object+"^{commit}")); err != nil {
 				return "", nil, err
 			}
+			tags = append(tags, ref{name, object})
 		}
 		switch {
 		case (kind == "commit" || kind == "tag") && object != "":
@@ -425,6 +445,7 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 			passed = append(passed, x.commit)
 		}
 	}
+	moves, own := map[string]bool{}, map[string]bool{} // what isMove said of a commit, and those that are the run's own moves
 	// The commits of the refs that no other place holds, when the commits held and their history do not count.
 	count := func(held []string) (map[string]bool, error) {
 		all, r := map[string]bool{}, r
@@ -437,6 +458,21 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 			maps.Copy(all, alone)
 			if main != "" {
 				r.known = append(r.known, main)
+			}
+		}
+		for commit := range all {
+			if !r.umbrella {
+				break
+			}
+			if _, judged := moves[commit]; !judged {
+				var err error
+				if moves[commit], err = o.isMove(ctx, r, commit); err != nil {
+					return nil, err
+				}
+			}
+			if moves[commit] {
+				own[commit] = true
+				delete(all, commit)
 			}
 		}
 		return all, nil
@@ -470,8 +506,13 @@ func (o *only) commits(ctx context.Context, r repoIn) (string, map[string]bool, 
 	}
 	var at []string
 	for _, x := range refs {
-		if alone[x.commit] {
+		if alone[x.commit] || len(alone) > 0 && own[x.commit] { // work can lie below a move of the run
 			at = append(at, fmt.Sprintf("%s (%.12s)", quote(x.name), x.commit))
+		}
+	}
+	for _, x := range tags {
+		if own[x.commit] {
+			odd = append(odd, quote(x.name))
 		}
 	}
 	var said []string

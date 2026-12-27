@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -134,7 +133,7 @@ func cannotStart(r *run.Run, repository string, own runcopy.Pin) []Wait {
 	switch {
 	case own.GitDir == "":
 		return line("it is not checked out in the project, so its part cannot start. This checks it out.",
-			shell.Line("git", "-C", cmp.Or(r.Operator, r.Project), "submodule", "update", "--init", "--", repository))
+			shell.Line(append([]string{"git"}, own.Out...)...))
 	case own.Fetch != "":
 		return line(fmt.Sprintf("it %s, so its part cannot start. If that commit was never merged there, merge it first.", metrics.Clean(own.Lacks)),
 			shell.Line(slices.Concat([]string{"git", "-C", folderOf(r, repository)}, strings.Fields(own.Fetch))...))

@@ -716,6 +716,20 @@ func TestPushRefusals(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a run in place with no sandbox, in a project that the project lists", func(t *testing.T) {
+		r := beginNested(t)
+		landed := r.work(t, shopAPI)
+		records(t, run.Dir(filepath.Join(r.project, theShop), other), aSession)
+		_, err := OpenPush(t.Context(), r.place, r.state, r.runDir)
+		if err == nil {
+			t.Fatal("the push is not refused")
+		}
+		holds(t, "the refusal", err.Error(), other+", which worked in place in "+filepath.Join(r.project, theShop), "had a session with no sandbox",
+			"git --git-dir="+inShop(filepath.Join(r.project, ".git"), ownAPI)+" push origin ygg/"+runID)
+		for path := range landed {
+			same(t, "the remote of "+path, at(t, r.remote(t, path)), "")
+		}
+	})
 	// A run goes on with another config, and gets its sandbox or loses it.
 	event := func(name gungnir.EventName) gungnir.Event { return gungnir.Event{Name: name} }
 	begins := gungnir.Event{Name: gungnir.EventNodeStarted, Adapter: "scripted"}

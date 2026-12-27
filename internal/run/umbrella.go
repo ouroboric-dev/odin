@@ -124,6 +124,19 @@ func (s *Setup) UmbrellaOf(repo string) (u tree.Node, child string, c schema.Chi
 	return at.node, child, c, ok
 }
 
+// Above are the umbrellas from the project down to the one that lists repo, a path from the project; the project alone for a repository
+// that no umbrella lists.
+func (s *Setup) Above(repo string) []tree.Node {
+	in, _, _, _ := s.listing(repo)
+	above := []tree.Node{s.Project}
+	for _, u := range s.below {
+		if u.at == in.at || strings.HasPrefix(in.at, u.at+"/") {
+			above = append(above, u.node)
+		}
+	}
+	return above
+}
+
 // Consumes are the leaves that the leaf at repo consumes, as paths from the project.
 func (s *Setup) Consumes(repo string) []string {
 	u, _, c, _ := s.listing(repo)

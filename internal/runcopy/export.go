@@ -70,10 +70,17 @@ func OriginAddress(ctx context.Context, gitDir string) (string, error) {
 	return Address(raw), nil
 }
 
-// SubmoduleAddress is the address of the submodule name that the project's copy got when it was made: that of .gitmodules at
-// the start commit, a relative one resolved, as Address has it. gitDir is the copy's.
-func SubmoduleAddress(ctx context.Context, gitDir, name string) (string, error) {
-	raw, err := ask(ctx, gitDir, "config", "--get", "submodule."+name+".url")
+// AddressIn is the address of the leaf at path that its umbrella in the project's copy at dir got when the copy was made: that of
+// .gitmodules there at the start commit, a relative one resolved, as Address has it.
+func (c *Copy) AddressIn(ctx context.Context, dir, path string) (string, error) {
+	l := c.Leaves[path]
+	if l.Umbrella != "" {
+		var err error
+		if dir, err = under(dir, l.Umbrella); err != nil {
+			return "", err
+		}
+	}
+	raw, err := ask(ctx, filepath.Join(dir, ".git"), "config", "--get", "submodule."+l.Name+".url")
 	if err != nil || raw == "" {
 		return "", err
 	}
